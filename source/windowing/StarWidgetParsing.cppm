@@ -50,83 +50,113 @@ class Widget;
 class Pane;
 
 struct WidgetParserExceptionTag {
-  static constexpr std::string_view name() { return "WidgetParserException"; }
+    static constexpr std::string_view name() {
+        return "WidgetParserException";
+    }
 };
 using WidgetParserException = StarError<WidgetParserExceptionTag, StarException>;
 
 struct WidgetConstructResult {
-  WidgetConstructResult();
-  WidgetConstructResult(std::shared_ptr<Widget> obj, String const& name, float zlevel);
+    WidgetConstructResult();
+    WidgetConstructResult(std::shared_ptr<Widget> obj, String const& name, float zlevel);
 
-  std::shared_ptr<Widget> obj;
-  String name;
-  float zlevel;
+    std::shared_ptr<Widget> obj;
+    String name;
+    float zlevel;
 };
 
 using ConstuctorFunc =
-  std::function<std::expected<WidgetConstructResult, StarException>(String const& name, Json const& config)>;
+    std::function<std::expected<WidgetConstructResult, StarException>(String const& name,
+                                                                      Json const& config)>;
 
 class WidgetParser {
 public:
-  WidgetParser(GuiContext& context);
-  virtual ~WidgetParser() = default;
+    WidgetParser(GuiContext& context);
+    virtual ~WidgetParser() = default;
 
-  [[nodiscard]] virtual std::expected<void, StarException> construct(Json const& config, Widget& widget);
-  void registerCallback(String const& name, WidgetCallbackFunc callback);
-  [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> makeSingle(String const& name, Json const& config);
-
+    [[nodiscard]] virtual std::expected<void, StarException> construct(Json const& config,
+                                                                       Widget& widget);
+    void register_callback(String const& name, WidgetCallbackFunc callback);
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
+    make_single(String const& name, Json const& config);
 protected:
-  [[nodiscard]] std::expected<void, StarException> constructImpl(Json const& config, Widget& widget);
-  [[nodiscard]] std::expected<List<WidgetConstructResult>, StarException> constructor(Json const& config);
+    [[nodiscard]] std::expected<void, StarException> construct_impl(Json const& config,
+                                                                    Widget& widget);
+    [[nodiscard]] std::expected<List<WidgetConstructResult>, StarException>
+    constructor(Json const& config);
 
-  // Parents
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> stackHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> scrollAreaHandler(String const& name, Json const& config);
+    // Parents
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    stack_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    scroll_area_handler(String const& name, Json const& config);
 
-  // Interactive
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> radioGroupHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> buttonHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> spinnerHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> textboxHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> itemSlotHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> itemGridHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> listHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> sliderHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> largeCharPlateHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> tabSetHandler(String const& name, Json const& config);
+    // Interactive
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    radio_group_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    button_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    spinner_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    textbox_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    item_slot_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    item_grid_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    list_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    slider_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    large_char_plate_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    tab_set_handler(String const& name, Json const& config);
 
-  // Non-interactive
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> widgetHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> imageHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> imageStretchHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> portraitHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> labelHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> canvasHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> fuelGaugeHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> progressHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> containerHandler(String const& name, Json const& config);
-  [[nodiscard]] std::expected<WidgetConstructResult, StarException> layoutHandler(String const& name, Json const& config);
+    // Non-interactive
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    widget_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    image_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    image_stretch_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    portrait_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    label_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    canvas_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    fuel_gauge_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    progress_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    container_handler(String const& name, Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    layout_handler(String const& name, Json const& config);
 
-  // Utilities
-  [[nodiscard]] std::expected<void, StarException> common(std::shared_ptr<Widget> widget, Json const& config, bool getChildren = true);
-  [[nodiscard]] std::expected<ImageStretchSet, StarException> parseImageStretchSet(Json const& config);
+    // Utilities
+    [[nodiscard]] std::expected<void, StarException>
+    common(std::shared_ptr<Widget> widget, Json const& config, bool getChildren = true);
+    [[nodiscard]] std::expected<ImageStretchSet, StarException>
+    parse_image_stretch_set(Json const& config);
 
-  GuiContext& m_context;
-  std::weak_ptr<Pane> m_pane;
-  StringMap<ConstuctorFunc> m_constructors;
-  StringMap<WidgetCallbackFunc> m_callbacks;
+    GuiContext& context;
+    std::weak_ptr<Pane> ownerPane;
+    StringMap<ConstuctorFunc> constructors;
+    StringMap<WidgetCallbackFunc> callbacks;
 };
 
-}
+}  // namespace Star
 
 export module star.widget_parsing;
 
 export namespace Star {
-  using ::Star::WidgetParserExceptionTag;
-  using ::Star::WidgetConstructResult;
-  using ::Star::WidgetParser;
-  using ::Star::Widget;
-  using ::Star::Pane;
-  using ::Star::WidgetParserException;
-  using ::Star::ConstuctorFunc;
-}
+using ::Star::WidgetParserExceptionTag;
+using ::Star::WidgetConstructResult;
+using ::Star::WidgetParser;
+using ::Star::Widget;
+using ::Star::Pane;
+using ::Star::WidgetParserException;
+using ::Star::ConstuctorFunc;
+}  // namespace Star

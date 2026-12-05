@@ -1,346 +1,411 @@
+import std;
+import star.algorithm;
+import star.behavior_lua_bindings;
+import star.bi_map;
+import star.byte_array;
+import star.config_lua_bindings;
+import star.data_stream_devices;
+import star.data_stream_extra;
+import star.entity;
+import star.entity_lua_bindings;
+import star.format;
+import star.game_types;
 import star.json;
 import star.json_extra;
-import star.id_map;
-import star.casting;
-import star.vector;
-import star.data_stream;
-import star.game_types;
-import star.message_types;
-import star.poly;
-import star.strong_typedef;
-import star.bi_map;
-import star.lua;
-import star.ordered_map;
-import star.rect;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
 import star.logging;
-import star.listener;
-import std;
-import star.format;
-import star.string;
-import star.data_stream_extra;
-
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
+import star.lua;
 import star.lua_components;
-import star.scripted_entity;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
+import star.lua_converters;
+import star.map;
+import star.message_types;
+import star.net_compatibility;
+import star.poly;
+import star.rect;
 import star.root;
 import star.stagehand;
-import star.lua_game_converters;
+import star.string;
+import star.vector;
+import star.world;
 
-import star.behavior_lua_bindings;
-import star.entity_lua_bindings;
-import star.config_lua_bindings;
-
-import star.behavior_state;
-
-import star.data_stream_devices;
-
-import star.net_compatibility;
-import star.byte_array;
 namespace Star {
 
-std::expected<std::shared_ptr<Stagehand>, StarException> Stagehand::create(Root& rootContext, Json const& config) {
-  struct MakeShared final : Stagehand {
-    explicit MakeShared(Root& root) : Entity(root), Stagehand(root) {}
-  };
-  auto stagehand = std::make_shared<MakeShared>(rootContext);
-  if (auto result = stagehand->m_netGroup.add_net_element(stagehand->m_xPosition); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = stagehand->m_netGroup.add_net_element(stagehand->m_yPosition); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = stagehand->m_netGroup.add_net_element(stagehand->m_uniqueIdNetState); !result) return std::unexpected(std::move(result.error()));
-  auto uniqueId = config.opt_string("uniqueId");
-  if (!uniqueId)
-    return std::unexpected(std::move(uniqueId.error()));
-  stagehand->set_unique_id(std::move(*uniqueId));
-  if (auto result = stagehand->readConfig(config); !result)
-    return std::unexpected(std::move(result.error()));
-  return stagehand;
+std::expected<std::shared_ptr<Stagehand>, StarException> Stagehand::create(Root& root,
+                                                                           Json config) {
+    return create_from_config_(root, std::move(config), ConfigSource::Local);
 }
 
-std::expected<std::shared_ptr<Stagehand>, StarException> Stagehand::create(Root& rootContext, ByteArray const& net_store, NetCompatibilityRules) {
-  auto config = DataStreamBuffer::deserialize<Json>(net_store.span());
-  if (!config)
-    return std::unexpected(std::move(config.error()));
-  struct MakeShared final : Stagehand {
-    explicit MakeShared(Root& root) : Entity(root), Stagehand(root) {}
-  };
-  auto stagehand = std::make_shared<MakeShared>(rootContext);
-  if (auto result = stagehand->m_netGroup.add_net_element(stagehand->m_xPosition); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = stagehand->m_netGroup.add_net_element(stagehand->m_yPosition); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = stagehand->m_netGroup.add_net_element(stagehand->m_uniqueIdNetState); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = stagehand->readConfig(std::move(*config)); !result)
-    return std::unexpected(std::move(result.error()));
-  return stagehand;
+std::expected<std::shared_ptr<Stagehand>, StarException>
+Stagehand::create(Root& root, ByteArray const& storeData, NetCompatibilityRules) {
+    auto config = DataStreamBuffer::deserialize<Json>(storeData.span());
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    return create_from_config_(root, std::move(*config), ConfigSource::Network);
 }
 
-std::expected<Json, StarException> Stagehand::diskStore() const {
-  auto saveData = m_config.set_all({{"position", json_from_vec2f({m_xPosition.get(), m_yPosition.get()})},
-                                    {"uniqueId", json_from_optional(uniqueId())}});
-  if (!saveData)
-    return std::unexpected(std::move(saveData.error()));
-  if (!m_scripted)
-    return saveData;
-  auto storage = m_scriptComponent.get_script_storage();
-  if (!storage)
-    return std::unexpected(std::move(storage.error()));
-  return saveData->set("scriptStorage", std::move(*storage));
-}
+std::expected<std::shared_ptr<Stagehand>, StarException>
+Stagehand::create_from_config_(Root& root, Json&& config, ConfigSource source) {
+    auto stagehand = std::make_shared<Stagehand>(ConstructionKey{}, root);
 
-std::expected<ByteArray, StarException> Stagehand::net_store(NetCompatibilityRules) {
-  return DataStreamBuffer::serialize(m_config);
-}
+    // The first network state encodes these fields in registration order.
+    if (auto result = stagehand->netGroup_.add_net_element(stagehand->xPosition_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = stagehand->netGroup_.add_net_element(stagehand->yPosition_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = stagehand->netGroup_.add_net_element(stagehand->uniqueIdNetState_); !result)
+        return std::unexpected(std::move(result.error()));
 
-std::expected<void, StarException> Stagehand::init(World& world, EntityId entityId, EntityMode mode) {
-  if (auto result = Entity::init(world, entityId, mode); !result)
-    return result;
-  auto initialize = [&self = *this, &world]() -> std::expected<void, StarException> {
-    if (self.isMaster() && self.m_scripted) {
-      auto stagehandCallbacks = self.makeStagehandCallbacks();
-      if (!stagehandCallbacks)
-        return std::unexpected(std::move(stagehandCallbacks.error()));
-      if (auto result = self.m_scriptComponent.add_callbacks("stagehand", std::move(*stagehandCallbacks)); !result)
-        return result;
-      auto configCallbacks = LuaBindings::makeConfigCallbacks([&self](String const& name, Json const& def) {
-          return self.m_config.query(name, def);
-        });
-      if (!configCallbacks)
-        return std::unexpected(std::move(configCallbacks.error()));
-      if (auto result = self.m_scriptComponent.add_callbacks("config", std::move(*configCallbacks)); !result)
-        return result;
-      auto entityCallbacks = LuaBindings::makeEntityCallbacks(self);
-      if (!entityCallbacks)
-        return std::unexpected(std::move(entityCallbacks.error()));
-      if (auto result = self.m_scriptComponent.add_callbacks("entity", std::move(*entityCallbacks)); !result)
-        return result;
-      auto behavior_callbacks = LuaBindings::make_behavior_callbacks(self.root(), self.m_behaviors);
-      if (!behavior_callbacks)
-        return std::unexpected(std::move(behavior_callbacks.error()));
-      if (auto result = self.m_scriptComponent.add_callbacks("behavior", std::move(*behavior_callbacks)); !result)
-        return result;
-      return recover_lua_script_error(self.m_scriptComponent.init(world));
+    // For a network replica the ID comes from that state, not the creation config.
+    if (source == ConfigSource::Local) {
+        auto uniqueId = config.opt_string("uniqueId");
+        if (!uniqueId)
+            return std::unexpected(std::move(uniqueId.error()));
+        stagehand->set_unique_id(std::move(*uniqueId));
     }
-    return {};
-  }();
-  if (!initialize) {
-    auto cleanup = uninit();
-    if (!cleanup)
-      return std::unexpected(initialize.error().with_context(std::string("Stagehand initialization rollback also failed: ") + cleanup.error().what()));
-  }
-  return initialize;
+    stagehand->config_ = std::move(config);
+    if (auto result = stagehand->read_config_(); !result)
+        return std::unexpected(std::move(result.error()));
+    return stagehand;
+}
+
+std::expected<Json, StarException> Stagehand::disk_store() const {
+    auto saveData = config_.to_object();
+    if (!saveData)
+        return std::unexpected(std::move(saveData.error()));
+    (*saveData)["position"] = json_from_vec2f(position());
+    (*saveData)["uniqueId"] = json_from_optional(unique_id());
+    if (scripted_) {
+        if (script_) {
+            auto storage = script_->get_script_storage();
+            if (!storage)
+                return std::unexpected(std::move(storage.error()));
+            (*saveData)["scriptStorage"] = Json(std::move(*storage));
+        } else {
+            (*saveData)["scriptStorage"] = Json(scriptStorage_.value_or(JsonObject{}));
+        }
+    }
+    return Json(std::move(*saveData));
+}
+
+std::expected<ByteArray, StarException> Stagehand::net_store(NetCompatibilityRules) const {
+    return DataStreamBuffer::serialize(config_);
+}
+
+std::expected<void, StarException> Stagehand::ScriptHost::context_shutdown() {
+    auto result = LuaStoredEntityScript::context_shutdown();
+    // Lua's uninit hook can still use its behavior handles. No behavior from a
+    // retired context may survive into the next script session.
+    behaviors.clear();
+    return result;
+}
+
+template <typename Function>
+requires std::invocable<Function&> &&
+         std::same_as<typename std::invoke_result_t<Function&>::error_type, StarException>
+auto Stagehand::run_script_(Function&& function) -> std::invoke_result_t<Function&> {
+    auto const nested = std::exchange(executingScript_, true);
+    auto restore = make_scope_exit([&] { executingScript_ = nested; });
+    auto result = recover_lua_script_error(std::invoke(function));
+    // Keep the component and old Entity identity until its last Lua frame,
+    // including any deferred shutdown hooks, has returned to native code.
+    if (!nested && scriptUninitPending_) {
+        if (auto detached = finish_script_uninit_(); !detached) {
+            if (!result)
+                return std::unexpected(
+                    std::move(result.error())
+                        .with_related(detached.error(), "Stagehand script detachment also failed"));
+            return std::unexpected(std::move(detached.error()));
+        }
+    }
+    return result;
+}
+
+std::expected<void, StarException> Stagehand::init(World& world, EntityId entityId,
+                                                   EntityMode mode) {
+    if (auto result = Entity::init(world, entityId, mode); !result)
+        return result;
+    if (!scripted_ || mode != EntityMode::Master)
+        return {};
+
+    auto result = init_script_(world);
+    if (!result) {
+        if (auto cleanup = uninit(); !cleanup)
+            return std::unexpected(
+                std::move(result.error())
+                    .with_related(cleanup.error(),
+                                  "Stagehand initialization rollback also failed"));
+    } else if (!in_world()) {
+        return std::unexpected(
+            EntityException("Stagehand was uninitialized during initialization"));
+    }
+    return result;
+}
+
+std::expected<void, StarException> Stagehand::init_script_(World& world) {
+    auto& script = script_.emplace(root());
+    script.set_update_delta(scriptDelta_);
+    if (scriptStorage_) {
+        if (auto result = script.set_script_storage(std::move(*scriptStorage_)); !result)
+            return result;
+        scriptStorage_.reset();
+    }
+    if (auto result = script.set_scripts(std::move(scripts_)); !result)
+        return result;
+
+    auto add = [&](String name, std::expected<LuaCallbacks, StarException> callbacks)
+        -> std::expected<void, StarException> {
+        if (!callbacks)
+            return std::unexpected(std::move(callbacks.error()));
+        return script.add_callbacks(std::move(name), std::move(*callbacks));
+    };
+    if (auto result = add("stagehand", make_stagehand_callbacks_()); !result)
+        return result;
+    if (auto result = add("config", lua_bindings::make_config_callbacks(
+                                        [this](String const& name, Json const& defaultValue) {
+                                            return config_.query(name, defaultValue);
+                                        }));
+        !result)
+        return result;
+    if (auto result = add("entity", lua_bindings::make_entity_callbacks(*this)); !result)
+        return result;
+    if (auto result =
+            add("behavior", lua_bindings::make_behavior_callbacks(root(), script.behaviors));
+        !result)
+        return result;
+    return run_script_([&] { return script.init(world); });
 }
 
 std::expected<void, StarException> Stagehand::uninit() {
-  std::optional<StarException> error;
-  auto remember = [&](auto result) {
-    if (!result && !error)
-      error = std::move(result.error());
-  };
-  remember(Entity::uninit());
-  if (m_scripted) {
-    remember(recover_lua_script_error(m_scriptComponent.uninit()));
-    remember(m_scriptComponent.remove_callbacks("stagehand"));
-    remember(m_scriptComponent.remove_callbacks("config"));
-    remember(m_scriptComponent.remove_callbacks("entity"));
-  }
-  if (error)
-    return std::unexpected(std::move(*error));
-  return {};
+    if (scriptUninitPending_ || !in_world())
+        return {};
+    if (!script_)
+        return Entity::uninit();
+    scriptUninitPending_ = true;
+    return run_script_([this] { return script_->uninit(); });
+}
+
+std::expected<void, StarException> Stagehand::finish_script_uninit_() {
+    scripts_ = std::move(*script_).take_scripts();
+    scriptStorage_ = std::move(*script_).take_saved_storage();
+    scriptDelta_ = script_->update_delta();
+    // The context and its threads are gone; discard all installed callbacks,
+    // including "behavior", before the host can be constructed for a new world.
+    script_.reset();
+    scriptUninitPending_ = false;
+    return Entity::uninit();
 }
 
 EntityType Stagehand::entity_type() const {
-  return EntityType::Stagehand;
+    return EntityType::Stagehand;
 }
 
-void Stagehand::setPosition(Vec2F const& position) {
-  m_xPosition.set(position[0]);
-  m_yPosition.set(position[1]);
+void Stagehand::set_position(Vec2F const& position) {
+    xPosition_.set(position[0]);
+    yPosition_.set(position[1]);
 }
 
 Vec2F Stagehand::position() const {
-  return {m_xPosition.get(), m_yPosition.get()};
+    return {xPosition_.get(), yPosition_.get()};
 }
 
 RectF Stagehand::meta_bound_box() const {
-  return m_boundBox;
+    return boundBox_;
 }
 
-std::expected<std::pair<ByteArray, std::uint64_t>, StarException> Stagehand::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
-  return m_netGroup.write_net_state(fromVersion, rules);
+std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+Stagehand::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
+    return netGroup_.write_net_state(fromVersion, rules);
 }
 
-std::expected<void, StarException> Stagehand::read_net_state(ByteArray const& data, float interpolation_time, NetCompatibilityRules rules) {
-  return m_netGroup.read_net_state(data, interpolation_time, rules);
+std::expected<void, StarException> Stagehand::read_net_state(ByteArray const& data,
+                                                             float interpolationTime,
+                                                             NetCompatibilityRules rules) {
+    return netGroup_.read_net_state(data, interpolationTime, rules);
 }
 
 std::expected<String, StarException> Stagehand::name() const {
-  return typeName();
+    return type_name();
 }
 
 std::expected<void, StarException> Stagehand::update(float dt, std::uint64_t) {
-  if (!inWorld())
+    if (script_) {
+        auto result = run_script_([&] { return script_->update(script_->update_dt(dt)); });
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+
+    auto currentWorld = maybe_world();
+    if (!currentWorld || !currentWorld->get().is_client())
+        return {};
+    auto& logger = root().spatial_logger();
+    if (!logger.observed())
+        return {};
+
+    auto bounds = meta_bound_box().translated(position());
+    Vec4B const color = {0, 255, 255, 255};
+    logger.log_poly("world", PolyF(bounds), color);
+    logger.log_line("world", bounds.min(), bounds.max(), color);
+    logger.log_line("world", {bounds.x_min(), bounds.y_max()}, {bounds.x_max(), bounds.y_min()},
+                    color);
     return {};
-
-  if (isMaster() && m_scripted) {
-    auto result = recover_lua_script_error(m_scriptComponent.update(m_scriptComponent.update_dt(dt)));
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-  }
-
-  auto currentWorld = world();
-  if (!currentWorld)
-    return std::unexpected(std::move(currentWorld.error()));
-  if (currentWorld->get().isClient()) {
-    auto boundBox = meta_bound_box().translated(position());
-    this->root().spatialLogger().log_poly("world", PolyF(boundBox), {0, 255, 255, 255});
-    this->root().spatialLogger().log_line("world", boundBox.min(), boundBox.max(), {0, 255, 255, 255});
-    this->root().spatialLogger().log_line("world", {boundBox.x_min(), boundBox.y_max()},
-                                          {boundBox.x_max(), boundBox.y_min()}, {0, 255, 255, 255});
-  }
-  return {};
 }
 
 std::expected<bool, StarException> Stagehand::should_destroy() const {
-  return m_dead;
+    return dead_;
 }
 
-std::expected<std::optional<LuaValue>, StarException> Stagehand::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
-  return recover_lua_script_error(m_scriptComponent.invoke(func, args));
+std::expected<std::optional<LuaValue>, StarException>
+Stagehand::call_script(String const& function, LuaVariadic<LuaValue> const& args) {
+    if (!script_)
+        return {};
+    return run_script_([&] { return script_->invoke(function, args); });
 }
 
 std::expected<std::optional<LuaValue>, StarException> Stagehand::eval_script(String const& code) {
-  return recover_lua_script_error(m_scriptComponent.eval(code));
+    if (!script_)
+        return {};
+    return run_script_([&] { return script_->eval(code); });
 }
 
-std::expected<Json, StarException> Stagehand::configValue(String const& name, Json const& def) const {
-  return m_config.query(name, def);
+std::expected<Json, StarException> Stagehand::config_value(String const& name,
+                                                           Json const& def) const {
+    return config_.query(name, def);
 }
 
-Stagehand::Stagehand(Root& rootContext) : Entity(rootContext), m_scriptComponent(rootContext) {
-  setPersistent(true);
+Stagehand::Stagehand(ConstructionKey, Root& root) : Entity(root) {
+    set_persistent(true);
 
-
-  m_netGroup.set_needs_load_callback([&self = *this](bool) -> std::expected<void, StarException> {
-      self.set_unique_id(self.m_uniqueIdNetState.get());
-      return {};
+    netGroup_.set_needs_load_callback([&self = *this](bool) -> std::expected<void, StarException> {
+        self.set_unique_id(self.uniqueIdNetState_.get());
+        return {};
     });
-
-  m_netGroup.set_needs_store_callback([&self = *this]() -> std::expected<void, StarException> {
-      self.m_uniqueIdNetState.set(self.uniqueId());
-      return {};
+    netGroup_.set_needs_store_callback([&self = *this]() -> std::expected<void, StarException> {
+        self.uniqueIdNetState_.set(self.unique_id());
+        return {};
     });
 }
 
-std::expected<void, StarException> Stagehand::readConfig(Json config) {
-  m_config = std::move(config);
-  auto scripted = m_config.contains("scripts");
-  if (!scripted)
-    return std::unexpected(std::move(scripted.error()));
-  m_scripted = *scripted;
-  auto clientModeName = m_config.get_string("clientEntityMode", "ClientSlaveOnly");
-  if (!clientModeName)
-    return std::unexpected(std::move(clientModeName.error()));
-  if (!ClientEntityModeNames)
-    return std::unexpected(ClientEntityModeNames.error());
-  auto clientMode = ClientEntityModeNames->get_left(*clientModeName);
-  if (!clientMode)
-    return std::unexpected(std::move(clientMode.error()));
-  m_client_entity_mode = clientMode->get();
-  auto position = m_config.opt("position");
-  if (!position)
-    return std::unexpected(std::move(position.error()));
-  if (*position) {
-    auto pos = json_to_vec2f(**position);
-    if (!pos)
-      return std::unexpected(std::move(pos.error()));
-    m_xPosition.set((*pos)[0]);
-    m_yPosition.set((*pos)[1]);
-  }
-  auto areaJson = m_config.opt("broadcastArea");
-  if (!areaJson)
-    return std::unexpected(std::move(areaJson.error()));
-  auto broadcastArea = json_to_optional<RectF>(areaJson->value_or(Json()), json_to_rectf);
-  if (!broadcastArea)
-    return std::unexpected(std::move(broadcastArea.error()));
-  if (*broadcastArea && ((**broadcastArea).size()[0] < 0.0 || (**broadcastArea).size()[1] < 0.0))
-    broadcastArea->reset();
-  m_boundBox = broadcastArea->value_or(RectF(-5.0, -5.0, 5.0, 5.0));
-  if (m_scripted) {
-    auto scriptsJson = m_config.get_array("scripts", JsonArray());
+std::expected<void, StarException> Stagehand::read_config_() {
+    auto scriptsJson = config_.find("scripts");
     if (!scriptsJson)
-      return std::unexpected(std::move(scriptsJson.error()));
-    auto scripts = json_to_string_list(*scriptsJson);
-    if (!scripts)
-      return std::unexpected(std::move(scripts.error()));
-    if (auto result = m_scriptComponent.set_scripts(std::move(*scripts)); !result)
-      return result;
-    auto delta = m_config.get_int("scriptDelta", 5);
-    if (!delta)
-      return std::unexpected(std::move(delta.error()));
-    m_scriptComponent.set_update_delta(*delta);
-    auto storage = m_config.opt("scriptStorage");
-    if (!storage)
-      return std::unexpected(std::move(storage.error()));
-    if (*storage) {
-      auto object = (**storage).to_object();
-      if (!object)
-        return std::unexpected(std::move(object.error()));
-      if (auto result = m_scriptComponent.set_script_storage(std::move(*object)); !result)
-        return result;
+        return std::unexpected(std::move(scriptsJson.error()));
+    scripted_ = scriptsJson->has_value();
+    auto mode = config_.find("clientEntityMode");
+    if (!mode)
+        return std::unexpected(std::move(mode.error()));
+    if (*mode && !(**mode).get().is_null()) {
+        auto name = (**mode).get().string_ref();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        if (!CLIENT_ENTITY_MODE_NAMES)
+            return std::unexpected(CLIENT_ENTITY_MODE_NAMES.error());
+        auto clientMode = CLIENT_ENTITY_MODE_NAMES->get_left(name->get());
+        if (!clientMode)
+            return std::unexpected(std::move(clientMode.error()));
+        clientEntityMode_ = clientMode->get();
+    } else {
+        clientEntityMode_ = ClientEntityMode::ClientSlaveOnly;
     }
-  }
-  auto keepAlive = m_config.get_bool("keepAlive", false);
-  if (!keepAlive)
-    return std::unexpected(std::move(keepAlive.error()));
-  setKeepAlive(*keepAlive);
-  return {};
+
+    auto positionJson = config_.find("position");
+    if (!positionJson)
+        return std::unexpected(std::move(positionJson.error()));
+    if (*positionJson && !(**positionJson).get().is_null()) {
+        auto position = json_to_vec2f((**positionJson).get());
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        set_position(*position);
+    }
+
+    boundBox_ = RectF(-5.0f, -5.0f, 5.0f, 5.0f);
+    auto areaJson = config_.find("broadcastArea");
+    if (!areaJson)
+        return std::unexpected(std::move(areaJson.error()));
+    if (*areaJson && !(**areaJson).get().is_null()) {
+        auto broadcastArea = json_to_rectf((**areaJson).get());
+        if (!broadcastArea)
+            return std::unexpected(std::move(broadcastArea.error()));
+        auto size = broadcastArea->size();
+        if (!(size[0] < 0.0f || size[1] < 0.0f))
+            boundBox_ = *broadcastArea;
+    }
+
+    if (scripted_) {
+        if (!(**scriptsJson).get().is_null()) {
+            auto scripts = json_to_string_list((**scriptsJson).get());
+            if (!scripts)
+                return std::unexpected(std::move(scripts.error()));
+            scripts_ = std::move(*scripts);
+        }
+
+        auto scriptDelta = config_.get_int("scriptDelta", 5);
+        if (!scriptDelta)
+            return std::unexpected(std::move(scriptDelta.error()));
+        if (!std::in_range<unsigned>(*scriptDelta))
+            return std::unexpected(JsonException::format("scriptDelta must be between 0 and {}",
+                                                         std::numeric_limits<unsigned>::max()));
+        scriptDelta_ = static_cast<unsigned>(*scriptDelta);
+
+        auto scriptStorage = config_.opt_object("scriptStorage");
+        if (!scriptStorage)
+            return std::unexpected(std::move(scriptStorage.error()));
+        scriptStorage_ = std::move(*scriptStorage);
+    }
+    auto keepAlive = config_.get_bool("keepAlive", false);
+    if (!keepAlive)
+        return std::unexpected(std::move(keepAlive.error()));
+    set_keep_alive(*keepAlive);
+    return {};
 }
 
-std::expected<LuaCallbacks, StarException> Stagehand::makeStagehandCallbacks() {
-  LuaCallbacks callbacks;
-  if (auto result = callbacks.register_callback("id", [&self = *this]() { return self.entityId(); }); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = callbacks.register_callback("position", [&self = *this]() { return self.position(); }); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = callbacks.register_callback("setPosition", [&self = *this](Vec2F const& position) { self.setPosition(position); }); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = callbacks.register_callback("die", [&self = *this]() { self.m_dead = true; }); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = callbacks.register_callback("typeName", [&self = *this]() { return self.typeName(); }); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = callbacks.register_callback("setUniqueId", [&self = *this](std::optional<String> const& uniqueId) { self.set_unique_id(uniqueId); }); !result)
-    return std::unexpected(std::move(result.error()));
-  return callbacks;
+std::expected<LuaCallbacks, StarException> Stagehand::make_stagehand_callbacks_() {
+    LuaCallbacks callbacks;
+    if (auto result =
+            callbacks.register_callback("id", [&self = *this]() { return self.entity_id(); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            callbacks.register_callback("position", [&self = *this]() { return self.position(); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback("setPosition",
+                                                  [&self = *this](Vec2F const& position) {
+                                                      self.set_position(position);
+                                                  });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback("die", [&self = *this]() { self.dead_ = true; });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            callbacks.register_callback("typeName", [&self = *this]() { return self.type_name(); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback("setUniqueId",
+                                                  [&self = *this](std::optional<String> uniqueId) {
+                                                      self.set_unique_id(std::move(uniqueId));
+                                                  });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    return callbacks;
 }
 
 ClientEntityMode Stagehand::client_entity_mode() const {
-  return m_client_entity_mode;
+    return clientEntityMode_;
 }
 
-std::expected<String, StarException> Stagehand::typeName() const {
-  return m_config.get_string("type");
+std::expected<String, StarException> Stagehand::type_name() const {
+    return config_.get_string("type");
 }
 
-MessageResponseResult Stagehand::receive_message(ConnectionId sending_connection, String const& message, JsonArray const& args) {
-  auto currentWorld = world();
-  if (!currentWorld)
-    return std::unexpected(std::move(currentWorld.error()));
-  return recover_lua_script_error(m_scriptComponent.handle_message(message, sending_connection == currentWorld->get().connection(), args));
+MessageResponseResult Stagehand::receive_message(ConnectionId sendingConnection,
+                                                 String const& message, JsonArray const& args) {
+    if (!script_)
+        return {};
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    bool const local = sendingConnection == currentWorld->get().connection();
+    return run_script_([&] { return script_->handle_message(message, local, args); });
 }
 
-}
+}  // namespace Star

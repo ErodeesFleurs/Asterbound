@@ -36,7 +36,6 @@ import star.tile_damage;
 import star.interaction_types;
 import star.item_descriptor;
 import star.celestial_coordinate;
-import star.quest_descriptor;
 import star.interactive_entity;
 import star.collision_block;
 import star.tile_entity;
@@ -53,110 +52,112 @@ import star.liquids_database;
 
 namespace Star {
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, MaterialSpace const& materialSpace) {
-  return ds << materialSpace.space << materialSpace.material;
+std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, MaterialSpace const& materialSpace) {
+    return ds << materialSpace.space << materialSpace.material;
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, MaterialSpace& materialSpace) {
-  MaterialSpace decoded;
-  auto read = ds >> decoded.space >> decoded.material;
-  if (!read)
-    return std::unexpected(std::move(read.error()));
-  materialSpace = decoded;
-  return std::ref(ds);
+std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, MaterialSpace& materialSpace) {
+    MaterialSpace decoded;
+    auto read = ds >> decoded.space >> decoded.material;
+    if (!read)
+        return std::unexpected(std::move(read.error()));
+    materialSpace = decoded;
+    return std::ref(ds);
 }
 
 TileEntity::TileEntity() {
-  setPersistent(true);
+    set_persistent(true);
 }
 
 Vec2F TileEntity::position() const {
-  return Vec2F(tile_position());
+    return Vec2F(tile_position());
 }
 
 List<Vec2I> TileEntity::spaces() const {
-  return {};
+    return {};
 }
 
 List<Vec2I> TileEntity::roots() const {
-  return {};
+    return {};
 }
 
 List<MaterialSpace> TileEntity::material_spaces() const {
-  return {};
+    return {};
 }
 
-std::expected<bool, StarException> TileEntity::damage_tiles(List<Vec2I> const&, Vec2F const&, TileDamage const&) {
-  return false;
+std::expected<bool, StarException> TileEntity::damage_tiles(List<Vec2I> const&, Vec2F const&,
+                                                            TileDamage const&) {
+    return false;
 }
 
 std::expected<bool, StarException> TileEntity::can_be_damaged() const {
-  return true;
+    return true;
 }
 
 bool TileEntity::is_interactive() const {
-  return false;
+    return false;
 }
 
 List<Vec2I> TileEntity::interactive_spaces() const {
-  return spaces();
+    return spaces();
 }
 
 std::expected<InteractAction, StarException> TileEntity::interact(InteractRequest const& request) {
-  ((void)(request));
-  return InteractAction();
-}
-
-std::expected<List<QuestArcDescriptor>, StarException> TileEntity::offered_quests() const {
-  return List<QuestArcDescriptor>{};
+    ((void)(request));
+    return InteractAction();
 }
 
 std::expected<StringSet, StarException> TileEntity::turn_in_quests() const {
-  return StringSet();
+    return StringSet();
 }
 
 std::expected<Vec2F, StarException> TileEntity::quest_indicator_position() const {
-  return position();
+    return position();
 }
 
-std::expected<bool, StarException> TileEntity::anySpacesOccupied(List<Vec2I> const& spaces) const {
-  auto currentWorld = world();
-  if (!currentWorld)
-    return std::unexpected(std::move(currentWorld.error()));
-  Vec2I tp = tile_position();
-  for (auto pos : spaces) {
-    pos += tp;
-    if (is_connectable_material(currentWorld->get().material(pos, TileLayer::Foreground)))
-      return true;
-  }
+std::expected<bool, StarException>
+TileEntity::any_spaces_occupied(List<Vec2I> const& spaces) const {
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    Vec2I tp = tile_position();
+    for (auto pos : spaces) {
+        pos += tp;
+        if (is_connectable_material(currentWorld->get().material(pos, TileLayer::Foreground)))
+            return true;
+    }
 
-  return false;
+    return false;
 }
 
-std::expected<bool, StarException> TileEntity::allSpacesOccupied(List<Vec2I> const& spaces) const {
-  auto currentWorld = world();
-  if (!currentWorld)
-    return std::unexpected(std::move(currentWorld.error()));
-  Vec2I tp = tile_position();
-  for (auto pos : spaces) {
-    pos += tp;
-    if (!is_connectable_material(currentWorld->get().material(pos, TileLayer::Foreground)))
-      return false;
-  }
+std::expected<bool, StarException>
+TileEntity::all_spaces_occupied(List<Vec2I> const& spaces) const {
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    Vec2I tp = tile_position();
+    for (auto pos : spaces) {
+        pos += tp;
+        if (!is_connectable_material(currentWorld->get().material(pos, TileLayer::Foreground)))
+            return false;
+    }
 
-  return true;
+    return true;
 }
 
-std::expected<float, StarException> TileEntity::spacesLiquidFillLevel(List<Vec2I> const& relativeSpaces) const {
-  auto currentWorld = world();
-  if (!currentWorld)
-    return std::unexpected(std::move(currentWorld.error()));
-  float total = 0.0f;
-  for (auto pos : relativeSpaces) {
-    pos += tile_position();
-    total += currentWorld->get().liquidLevel(pos).level;
-  }
-  return total / relativeSpaces.size();
+std::expected<float, StarException>
+TileEntity::spaces_liquid_fill_level(List<Vec2I> const& relativeSpaces) const {
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    float total = 0.0f;
+    for (auto pos : relativeSpaces) {
+        pos += tile_position();
+        total += currentWorld->get().liquid_level(pos).level;
+    }
+    return total / relativeSpaces.size();
 }
 
-}
+}  // namespace Star

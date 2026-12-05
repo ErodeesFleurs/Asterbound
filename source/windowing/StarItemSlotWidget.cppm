@@ -54,82 +54,86 @@ namespace Star {
 class Item;
 
 class ItemSlotWidget : public Widget {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ItemSlotWidget, Widget>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ItemSlotWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ItemSlotWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ItemSlotWidget>();
+    }
 
-  ItemSlotWidget(ConstructionKey, GuiContext& context, std::shared_ptr<Item> const& item, String const& backing_image,
-      Animation&& new_item_indicator, Animation&& highlight_animation);
-  [[nodiscard]] static std::expected<std::shared_ptr<ItemSlotWidget>, StarException> create(GuiContext& context, std::shared_ptr<Item> const& item, String const& backing_image);
+    ItemSlotWidget(ConstructionKey, GuiContext& context, std::shared_ptr<Item> const& item,
+                   String const& backingImage, Animation&& newItemIndicator,
+                   Animation&& highlightAnimation);
+    [[nodiscard]] static std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
+    create(GuiContext& context, std::shared_ptr<Item> const& item, String const& backingImage);
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-  void setCallback(WidgetCallbackFunc callback);
-  void setRightClickCallback(WidgetCallbackFunc callback);
-  void setMiddleClickCallback(WidgetCallbackFunc callback);
-  void setItem(std::shared_ptr<Item> const& item);
-  std::shared_ptr<Item> item() const;
-  void setProgress(float progress);
-  void setBackingImageAffinity(bool full, bool empty);
-  void setCountPosition(TextPositioning textPositioning);
-  void setCountFontMode(FontMode fontMode);
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    void set_callback(WidgetCallbackFunc callback);
+    void set_right_click_callback(WidgetCallbackFunc callback);
+    void set_middle_click_callback(WidgetCallbackFunc callback);
+    void set_item(std::shared_ptr<Item> const& item);
+    std::shared_ptr<Item> item() const;
+    void set_progress(float progress);
+    void set_backing_image_affinity(bool full, bool empty);
+    void set_count_position(TextPositioning textPositioning);
+    void set_count_font_mode(FontMode fontMode);
 
-  void showDurability(bool show);
-  void showCount(bool show);
-  void showRarity(bool showRarity);
-  void showLinkIndicator(bool showLinkIndicator);
-  void showSecondaryIcon(bool show);
+    void show_durability(bool show);
+    void show_count(bool show);
+    void show_rarity(bool showRarity);
+    void show_link_indicator(bool showLinkIndicator);
+    void show_secondary_icon(bool show);
 
-  void indicate_new();
-  bool indicating_new() const noexcept;
+    void indicate_new();
+    bool indicating_new() const noexcept;
 
-  void set_highlight_enabled(bool highlight);
-
+    void set_highlight_enabled(bool highlight);
 protected:
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-  std::shared_ptr<Item> m_item;
+    std::shared_ptr<Item> item_;
 
-  String m_backing_image;
-  bool m_drawBackingImageWhenFull;
-  bool m_drawBackingImageWhenEmpty;
-  bool m_showDurability;
-  bool m_showCount;
-  bool m_showRarity;
-  bool m_showLinkIndicator;
-  bool m_showSecondaryIcon;
+    String backingImage_;
+    bool drawBackingImageWhenFull_;
+    bool drawBackingImageWhenEmpty_;
+    bool showDurability_;
+    bool showCount_;
+    bool showRarity_;
+    bool showLinkIndicator_;
+    bool showSecondaryIcon_;
 
-  TextPositioning m_countPosition;
-  FontMode m_countFontMode;
+    TextPositioning countPosition_;
+    FontMode countFontMode_;
 
-  Vec2I m_durabilityOffset;
-  RectI m_itemDraggableArea;
+    Vec2I durabilityOffset_;
+    RectI itemDraggableArea_;
 
-  TextStyle m_textStyle;
+    TextStyle textStyle_;
 
-  WidgetCallbackFunc m_callback;
-  WidgetCallbackFunc m_rightClickCallback;
-  WidgetCallbackFunc m_middleClickCallback;
-  float m_progress;
+    WidgetCallbackFunc callback_;
+    WidgetCallbackFunc rightClickCallback_;
+    WidgetCallbackFunc middleClickCallback_;
+    float progress_;
 
-  std::shared_ptr<ProgressWidget> m_durabilityBar;
+    std::shared_ptr<ProgressWidget> durabilityBar_;
 
-  bool m_new_item_indicator_active = false;
-  Animation m_new_item_indicator;
+    bool newItemIndicatorActive_ = false;
+    Animation newItemIndicator_;
 
-  bool m_highlight_enabled = false;
-  Animation m_highlight_animation;
+    bool highlightEnabled_ = false;
+    Animation highlightAnimation_;
 };
 
-}
+}  // namespace Star
 
 export module star.item_slot_widget;
 
 export namespace Star {
-  using ::Star::ItemSlotWidget;
-  using ::Star::Item;
-}
+using ::Star::ItemSlotWidget;
+using ::Star::Item;
+}  // namespace Star

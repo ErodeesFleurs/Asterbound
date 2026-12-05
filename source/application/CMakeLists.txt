@@ -6,18 +6,15 @@ target_sources (star_application_module_interfaces PUBLIC FILE_SET CXX_MODULES F
     StarMainApplication.cppm
     StarMainThreadDispatcher.cppm
     StarMainThreadServices.cppm
-    StarNativeUiContext.cppm
     StarStandaloneUpdate.cppm
     StarRenderer.cppm
     StarThreadedRenderer.cppm
     StarTextureAtlas.cppm
-    StarRenderer_opengl.cppm
+    StarRenderer_vulkan.cppm
+    StarVulkanOutputShader.cppm
     StarP2PNetworkingService_pc.cppm
     StarPlatformServices_pc.cppm
   )
-
-target_sources(star_application_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
-  StarRenderer_vulkan.cppm)
 
 add_library (star_application_modules STATIC
     StarApplication.cpp
@@ -27,10 +24,10 @@ add_library (star_application_modules STATIC
     StarStandaloneUpdate.cpp
     StarP2PNetworkingService_pc.cpp
     StarPlatformServices_pc.cpp
-    StarRenderer_opengl.cpp
+    StarRenderer_vulkan.cpp
   )
 
-target_sources(star_application_modules PRIVATE StarRenderer_vulkan.cpp)
+star_image_math(StarRenderer.cpp StarRenderer_vulkan.cpp StarTextureAtlas.cppm)
 
 if (STAR_ENABLE_STEAM_INTEGRATION)
   add_library (star_steam_dispatch_modules STATIC)
@@ -39,9 +36,13 @@ if (STAR_ENABLE_STEAM_INTEGRATION)
   target_include_directories (star_steam_dispatch_modules PRIVATE
       ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES})
   target_link_libraries (star_steam_dispatch_modules PUBLIC star_modules
-      PRIVATE star_build_config star_steam_dependencies)
+      PRIVATE star_build_config SteamApi::SteamApi)
   set_target_properties (star_steam_dispatch_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
   target_link_libraries (star_application_module_interfaces PUBLIC star_steam_dispatch_modules)
+  target_compile_definitions (star_application_module_interfaces PRIVATE STAR_ENABLE_STEAM_INTEGRATION)
+  target_compile_definitions (star_application_modules PRIVATE STAR_ENABLE_STEAM_INTEGRATION)
+  target_link_libraries (star_application_module_interfaces PRIVATE SteamApi::Headers)
+  target_link_libraries (star_application_modules PRIVATE SteamApi::SteamApi)
   target_sources (star_application_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
       StarDesktopService_pc_steam.cppm
       StarStatisticsService_pc_steam.cppm
@@ -54,8 +55,27 @@ if (STAR_ENABLE_STEAM_INTEGRATION)
     )
 endif ()
 
+foreach (target star_application_module_interfaces star_application_modules)
+  target_include_directories (${target} PRIVATE
+      ${STAR_EXTERN_INCLUDES}
+      ${STAR_CORE_INCLUDES}
+      ${STAR_PLATFORM_INCLUDES}
+      ${STAR_APPLICATION_INCLUDES}
+    )
+  target_link_libraries (${target} PRIVATE star_build_config star_application_dependencies)
+  set_target_properties (${target} PROPERTIES CXX_SCAN_FOR_MODULES ON)
+endforeach ()
+target_link_libraries (star_application_module_interfaces PUBLIC star_modules star_platform_modules)
+target_link_libraries (star_application_modules PUBLIC star_application_module_interfaces
+    PRIVATE GPUOpen::VulkanMemoryAllocator)
+if (WIN32)
+  target_link_libraries (star_application_modules PRIVATE advapi32)
+endif ()
+
 if (STAR_ENABLE_DISCORD_INTEGRATION)
-  set (star_application_DISCORD_SOURCES
+  # Keep the C++ wrapper separate from the C ABI library so the lobby tests
+  # can link the same wrapper against their fixture instead.
+  add_library (star_discord_sdk_wrapper STATIC
       discord/core.cpp
       discord/image_manager.cpp
       discord/lobby_manager.cpp
@@ -71,32 +91,10 @@ if (STAR_ENABLE_DISCORD_INTEGRATION)
       discord/activity_manager.cpp
       discord/application_manager.cpp
     )
-endif ()
-
-foreach (target star_application_module_interfaces star_application_modules)
-  target_include_directories (${target} PRIVATE
-      ${STAR_EXTERN_INCLUDES}
-      ${STAR_CORE_INCLUDES}
-      ${STAR_PLATFORM_INCLUDES}
-      ${STAR_APPLICATION_INCLUDES}
-    )
-  target_link_libraries (${target} PRIVATE star_build_config star_application_dependencies)
-  set_target_properties (${target} PROPERTIES CXX_SCAN_FOR_MODULES ON)
-endforeach ()
-target_link_libraries (star_application_module_interfaces PUBLIC star_modules star_platform_modules)
-target_link_libraries (star_application_modules PUBLIC star_application_module_interfaces)
-if (WIN32)
-  target_link_libraries (star_application_modules PRIVATE advapi32)
-endif ()
-
-if (STAR_ENABLE_DISCORD_INTEGRATION)
-  add_library (star_application OBJECT ${star_application_DISCORD_SOURCES})
-  target_include_directories (star_application PRIVATE
-      ${STAR_EXTERN_INCLUDES}
-      ${STAR_CORE_INCLUDES}
-      ${STAR_PLATFORM_INCLUDES}
-      ${STAR_APPLICATION_INCLUDES}
-    )
-  target_link_libraries (star_application PRIVATE star_modules star_build_config star_application_dependencies)
-  set_target_properties (star_application PROPERTIES CXX_SCAN_FOR_MODULES ON)
+  target_link_libraries (star_discord_sdk_wrapper PRIVATE star_build_config DiscordApi::Headers)
+  target_compile_definitions (star_application_module_interfaces PRIVATE STAR_ENABLE_DISCORD_INTEGRATION)
+  target_compile_definitions (star_application_modules PRIVATE STAR_ENABLE_DISCORD_INTEGRATION
+      "STAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL")
+  target_link_libraries (star_application_module_interfaces PRIVATE DiscordApi::Headers)
+  target_link_libraries (star_application_modules PRIVATE star_discord_sdk_wrapper DiscordApi::DiscordApi)
 endif ()

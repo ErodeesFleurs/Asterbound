@@ -55,48 +55,51 @@ class Player;
 
 class PortraitWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<PortraitWidget, Widget>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<PortraitWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<PortraitWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<PortraitWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<PortraitWidget>, StarException> create(GuiContext& context, std::shared_ptr<PortraitEntity> entity = {}, PortraitMode mode = PortraitMode::Full);
-  ~PortraitWidget() override = default;
+    [[nodiscard]] static std::expected<std::shared_ptr<PortraitWidget>, StarException>
+    create(GuiContext& context, std::shared_ptr<PortraitEntity> entity = {},
+           PortraitMode mode = PortraitMode::Full);
+    ~PortraitWidget() override = default;
 
-  [[nodiscard]] std::expected<void, StarException> setEntity(std::shared_ptr<PortraitEntity> entity);
-  [[nodiscard]] std::expected<void, StarException> setMode(PortraitMode mode);
-  [[nodiscard]] std::expected<void, StarException> setScale(float scale);
-  [[nodiscard]] std::expected<void, StarException> setIconMode();
-  void setRenderHumanoid(bool);
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-
+    [[nodiscard]] std::expected<void, StarException>
+    set_entity(std::shared_ptr<PortraitEntity> entity);
+    [[nodiscard]] std::expected<void, StarException> set_mode(PortraitMode mode);
+    [[nodiscard]] std::expected<void, StarException> set_scale(float scale);
+    [[nodiscard]] std::expected<void, StarException> set_icon_mode();
+    void set_render_humanoid(bool);
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 protected:
-  RectI getScissorRect() const override;
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
-
+    RectI get_scissor_rect() const override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-  PortraitWidget(GuiContext& context, std::shared_ptr<PortraitEntity> entity, PortraitMode mode);
-  [[nodiscard]] std::expected<void, StarException> init();
-  [[nodiscard]] std::expected<void, StarException> updateSize();
+    PortraitWidget(GuiContext& context, std::shared_ptr<PortraitEntity> entity, PortraitMode mode);
+    [[nodiscard]] std::expected<void, StarException> init_();
+    [[nodiscard]] std::expected<void, StarException> update_size_();
 
-  std::shared_ptr<PortraitEntity> m_entity;
-  PortraitMode m_portraitMode;
-  AssetPath m_noEntityImageFull;
-  AssetPath m_noEntityImagePart;
-  float m_scale;
+    std::shared_ptr<PortraitEntity> entity_;
+    PortraitMode portraitMode_;
+    AssetPath noEntityImageFull_;
+    AssetPath noEntityImagePart_;
+    float scale_;
 
-  bool m_renderHumanoid;
-  bool m_iconMode;
-  AssetPath m_iconImage;
-  Vec2I m_iconOffset;
+    bool renderHumanoid_;
+    bool iconMode_;
+    AssetPath iconImage_;
+    Vec2I iconOffset_;
 };
 
-}
+}  // namespace Star
 
 export module star.portrait_widget;
 
 export namespace Star {
-  using ::Star::PortraitWidget;
-  using ::Star::Player;
-  using ::Star::PortraitEntity;
-}
+using ::Star::PortraitWidget;
+using ::Star::Player;
+using ::Star::PortraitEntity;
+}  // namespace Star

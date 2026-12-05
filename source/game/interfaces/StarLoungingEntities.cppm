@@ -40,29 +40,43 @@ namespace Star {
 class World;
 
 enum class LoungeOrientation { None, Sit, Lay, Stand };
-extern std::expected<EnumMap<LoungeOrientation>, StarException> const LoungeOrientationNames;
+extern std::expected<EnumMap<LoungeOrientation>, StarException> const LOUNGE_ORIENTATION_NAMES;
 
-enum class LoungeControl { Left, Right, Down, Up, Jump, PrimaryFire, AltFire, Special1, Special2, Special3, Walk };
-extern std::expected<EnumMap<LoungeControl>, StarException> const LoungeControlNames;
+enum class LoungeControl {
+    Left,
+    Right,
+    Down,
+    Up,
+    Jump,
+    PrimaryFire,
+    AltFire,
+    Special1,
+    Special2,
+    Special3,
+    Walk
+};
+extern std::expected<EnumMap<LoungeControl>, StarException> const LOUNGE_CONTROL_NAMES;
 
 struct LoungeAnchor : EntityAnchor {
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<LoungeAnchor, EntityAnchor>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<LoungeAnchor>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<LoungeAnchor, EntityAnchor>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<LoungeAnchor>();
+    }
 
-  LoungeOrientation orientation;
-  EntityRenderLayer loungeRenderLayer;
-  bool controllable;
-  List<PersistentStatusEffect> status_effects;
-  StringSet effect_emitters;
-  std::optional<String> emote;
-  std::optional<String> dance;
-  std::optional<Directives> directives;
-  JsonObject armor_cosmetic_overrides;
-  std::optional<String> cursorOverride;
-  std::optional<bool> suppressTools;
-  bool cameraFocus;
+    LoungeOrientation orientation;
+    EntityRenderLayer loungeRenderLayer;
+    bool controllable;
+    List<PersistentStatusEffect> statusEffects;
+    StringSet effectEmitters;
+    std::optional<String> emote;
+    std::optional<String> dance;
+    std::optional<Directives> directives;
+    JsonObject armorCosmeticOverrides;
+    std::optional<String> cursorOverride;
+    std::optional<bool> suppressTools;
+    bool cameraFocus;
 };
 
 // Extends an AnchorableEntity to have more specific effects when anchoring,
@@ -70,25 +84,33 @@ struct LoungeAnchor : EntityAnchor {
 // may be called on both the master and slave.
 class LoungeableEntity : public AnchorableEntity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<LoungeableEntity, AnchorableEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<LoungeableEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<LoungeableEntity, AnchorableEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<LoungeableEntity>();
+    }
 
-  std::size_t anchorCount() const override = 0;
-  [[nodiscard]] std::expected<std::shared_ptr<EntityAnchor const>, StarException> anchor(std::size_t anchorPositionIndex) const override;
-  [[nodiscard]] virtual std::expected<std::shared_ptr<LoungeAnchor const>, StarException> loungeAnchor(std::size_t anchorPositionIndex) const = 0;
+    std::size_t anchor_count() const override = 0;
+    [[nodiscard]] std::expected<std::shared_ptr<EntityAnchor const>, StarException>
+    anchor(std::size_t anchorPositionIndex) const override;
+    [[nodiscard]] virtual std::expected<std::shared_ptr<LoungeAnchor const>, StarException>
+    lounge_anchor(std::size_t anchorPositionIndex) const = 0;
 
-  // Default does nothing.
-  [[nodiscard]] virtual std::expected<void, StarException> loungeControl(std::size_t anchorPositionIndex, LoungeControl loungeControl);
-  [[nodiscard]] virtual std::expected<void, StarException> loungeAim(std::size_t anchorPositionIndex, Vec2F const& aimPosition);
+    // Default does nothing.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    lounge_control(std::size_t anchorPositionIndex, LoungeControl loungeControl);
+    [[nodiscard]] virtual std::expected<void, StarException>
+    lounge_aim(std::size_t anchorPositionIndex, Vec2F const& aimPosition);
 
-  // Queries around this entity's meta_bound_box for any LoungingEntities
-  // reporting that they are lounging in this entity, and returns ones that are
-  // lounging in the given position.
-  [[nodiscard]] std::expected<Set<EntityId>, StarException> entitiesLoungingIn(std::size_t anchorPositionIndex) const;
-  // Returns pairs of entity ids, and the position they are lounging in.
-  [[nodiscard]] std::expected<Set<std::pair<EntityId, std::size_t>>, StarException> entitiesLounging() const;
+    // Queries around this entity's meta_bound_box for any LoungingEntities
+    // reporting that they are lounging in this entity, and returns ones that are
+    // lounging in the given position.
+    [[nodiscard]] std::expected<Set<EntityId>, StarException>
+    entities_lounging_in(std::size_t anchorPositionIndex) const;
+    // Returns pairs of entity ids, and the position they are lounging in.
+    [[nodiscard]] std::expected<Set<std::pair<EntityId, std::size_t>>, StarException>
+    entities_lounging() const;
 };
 
 // Any lounging entity should report the entity it is lounging in on both
@@ -96,28 +118,30 @@ public:
 // in the same spot.
 class LoungingEntity : public virtual Entity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<LoungingEntity, Entity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<LoungingEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<LoungingEntity, Entity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<LoungingEntity>();
+    }
 
-  virtual std::optional<EntityAnchorState> lounging_in() const = 0;
-  // Returns true if the entity is in a lounge achor, but other entities are
-  // also reporting being in that lounge anchor.
-  [[nodiscard]] std::expected<bool, StarException> inConflictingLoungeAnchor() const;
+    virtual std::optional<EntityAnchorState> lounging_in() const = 0;
+    // Returns true if the entity is in a lounge achor, but other entities are
+    // also reporting being in that lounge anchor.
+    [[nodiscard]] std::expected<bool, StarException> in_conflicting_lounge_anchor() const;
 };
 
-}
+}  // namespace Star
 
 export module star.lounging_entities;
 
 export namespace Star {
-  using ::Star::World;
-  using ::Star::LoungeAnchor;
-  using ::Star::LoungeableEntity;
-  using ::Star::LoungingEntity;
-  using ::Star::LoungeOrientation;
-  using ::Star::LoungeOrientationNames;
-  using ::Star::LoungeControl;
-  using ::Star::LoungeControlNames;
-}
+using ::Star::World;
+using ::Star::LoungeAnchor;
+using ::Star::LoungeableEntity;
+using ::Star::LoungingEntity;
+using ::Star::LoungeOrientation;
+using ::Star::LOUNGE_ORIENTATION_NAMES;
+using ::Star::LoungeControl;
+using ::Star::LOUNGE_CONTROL_NAMES;
+}  // namespace Star

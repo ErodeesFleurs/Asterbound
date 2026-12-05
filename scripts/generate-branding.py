@@ -23,7 +23,6 @@ def main():
         frames = [icon(source, n) for n in SIZES]
         for path in ('source/client/asterbound.ico', 'source/server/asterbound_server.ico'):
             frames[-1].save(ROOT / path, sizes=[f.size for f in frames], append_images=frames[:-1])
-        frames[0].save(ROOT / 'assets/asterbound/asterbound/modicon.png')
         bitmap = Image.new('RGB', (138, 140), '#161821')
         image = icon(source, 128)
         bitmap.paste(image, (5, 6), image)

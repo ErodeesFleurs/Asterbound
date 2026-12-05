@@ -24,9 +24,10 @@ Nix, development builds and older distributions without the helper keep the rele
 - Lua-managed interfaces, asset/image patches and status HUDs. **Options → Keybindings** edits both game actions and installed mods' `.binds` actions without migrating existing settings.
 - Lua entity snapshots with explicit authority/completeness metadata, suitable for persistence through existing mod storage.
 - Positional Opus voice chat, character swapping, multiple fonts and instrument volume control.
+- Lua-only multi-character sessions over one connection, with no additional UI, keybinds or commands. See the [client character API](doc/lua/openstarbound/client.md).
 - Inventory recovery, mod compatibility fixes and client-side tile prediction. Custom tile collision requires Asterbound or a compatible OpenStarbound server.
 - Independent simulation and rendering, configurable FPS limits and interpolated world presentation.
-- Built-in OpenGL and Vulkan renderers, selected at startup; see [renderer selection](doc/building.md#renderer-selection) for driver requirements and shader-Mod compatibility.
+- Vulkan rendering with legacy-color, linear SDR and HDR10 output. See [graphics requirements](doc/building.md#graphics-requirements) for drivers and shader-mod compatibility.
 
 Use `/help` in game or read the [command reference](assets/asterbound/help.config.patch).
 

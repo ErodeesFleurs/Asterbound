@@ -34,7 +34,6 @@ import star.listener;
 import std;
 import star.format;
 
-
 import star.item;
 import star.damage_types;
 import star.world_geometry;
@@ -107,149 +106,179 @@ export namespace Star {
 
 class UnlockItem : public Item, public SwingableItem, public PreviewableItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<UnlockItem, Item, SwingableItem, PreviewableItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<UnlockItem>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<UnlockItem, Item, SwingableItem, PreviewableItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<UnlockItem>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<UnlockItem>, StarException> create(Root& root, Json const& config, String const& directory, Json const& itemParameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<UnlockItem>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& itemParameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> preview(std::optional<std::reference_wrapper<TileDrawer>>, std::shared_ptr<Player> const& viewer = {}) const override;
-
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException>
+    preview(std::optional<std::reference_wrapper<TileDrawer>>,
+            std::shared_ptr<Player> const& viewer = {}) const override;
 protected:
-  [[nodiscard]]
-  std::expected<void, StarException> fire_triggered() override;
-
+    [[nodiscard]]
+    std::expected<void, StarException> fire_triggered() override;
 private:
-  explicit UnlockItem(Root& root) : Item(root) {}
-  std::optional<String> m_sectorUnlock;
-  std::optional<String> m_tierRecipesUnlock;
-  std::optional<unsigned> m_shipUpgrade;
-  String m_unlockMessage;
-  List<Drawable> m_drawables;
+    explicit UnlockItem(Root& root) : Item(root) {}
+    std::optional<String> sectorUnlock_;
+    std::optional<String> tierRecipesUnlock_;
+    std::optional<unsigned> shipUpgrade_;
+    String unlockMessage_;
+    List<Drawable> drawables_;
 };
 
-}
+}  // namespace Star
 
 namespace Star {
 
-std::expected<std::shared_ptr<UnlockItem>, StarException> UnlockItem::create(Root& root, Json const& config, String const& directory, Json const& itemParameters) {
-  auto item = std::shared_ptr<UnlockItem>(new UnlockItem(root));
-  auto initialized = item->initialize(config, directory, itemParameters);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto swingable = item->initializeSwingable(config);
-  if (!swingable)
-    return std::unexpected(std::move(swingable.error()));
-  auto recipes = item->instance_value("tierRecipesUnlock").and_then([](Json const& value) { return value.opt_string(); });
-  if (!recipes)
-    return std::unexpected(std::move(recipes.error()));
-  item->m_tierRecipesUnlock = std::move(*recipes);
-  auto upgrade = item->instance_value("shipUpgrade").and_then([](Json const& value) { return value.opt_uint(); });
-  if (!upgrade)
-    return std::unexpected(std::move(upgrade.error()));
-  item->m_shipUpgrade = *upgrade;
-  auto message = item->instance_value("unlockMessage").and_then([](Json const& value) { return value.opt_string(); });
-  if (!message)
-    return std::unexpected(std::move(message.error()));
-  item->m_unlockMessage = message->value_or(String{});
-  auto image = item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
-  if (!image)
-    return std::unexpected(std::move(image.error()));
-  auto metadata = root.image_metadata_database();
-  if (!metadata)
-    return std::unexpected(std::move(metadata.error()));
-  auto drawable =
-    Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image), 1.0f / tile_pixels, true, Vec2F());
-  if (!drawable)
-    return std::unexpected(std::move(drawable.error()));
-  item->m_drawables = {std::move(*drawable)};
-  return item;
+std::expected<std::shared_ptr<UnlockItem>, StarException>
+UnlockItem::create(Root& root, Json const& config, String const& directory,
+                   Json const& itemParameters) {
+    auto item = std::shared_ptr<UnlockItem>(new UnlockItem(root));
+    auto initialized = item->initialize(config, directory, itemParameters);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto swingable = item->initialize_swingable(config);
+    if (!swingable)
+        return std::unexpected(std::move(swingable.error()));
+    auto recipes = item->instance_value("tierRecipesUnlock").and_then([](Json const& value) {
+        return value.opt_string();
+    });
+    if (!recipes)
+        return std::unexpected(std::move(recipes.error()));
+    item->tierRecipesUnlock_ = std::move(*recipes);
+    auto upgrade = item->instance_value("shipUpgrade").and_then([](Json const& value) {
+        return value.opt_uint();
+    });
+    if (!upgrade)
+        return std::unexpected(std::move(upgrade.error()));
+    item->shipUpgrade_ = *upgrade;
+    auto message = item->instance_value("unlockMessage").and_then([](Json const& value) {
+        return value.opt_string();
+    });
+    if (!message)
+        return std::unexpected(std::move(message.error()));
+    item->unlockMessage_ = message->value_or(String{});
+    auto image =
+        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    if (!image)
+        return std::unexpected(std::move(image.error()));
+    auto metadata = root.image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    auto drawable = Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image),
+                                         1.0f / TILE_PIXELS, true, Vec2F());
+    if (!drawable)
+        return std::unexpected(std::move(drawable.error()));
+    item->drawables_ = {std::move(*drawable)};
+    return item;
 }
 
 std::expected<std::shared_ptr<Item>, StarException> UnlockItem::clone() const {
-  return std::make_shared<UnlockItem>(*this);
+    return std::make_shared<UnlockItem>(*this);
 }
 
 std::expected<List<Drawable>, StarException> UnlockItem::drawables() const {
-  return m_drawables;
+    return drawables_;
 }
 
-std::expected<List<Drawable>, StarException> UnlockItem::preview(std::optional<std::reference_wrapper<TileDrawer>>, std::shared_ptr<Player> const&) const {
-  return icon_drawables();
+std::expected<List<Drawable>, StarException>
+UnlockItem::preview(std::optional<std::reference_wrapper<TileDrawer>>,
+                    std::shared_ptr<Player> const&) const {
+    return icon_drawables();
 }
 
 std::expected<void, StarException> UnlockItem::fire_triggered() {
-  if (!initialized())
-    return std::unexpected(ItemException("Item not init'd properly, or user not recognized as Tool User."));
-  auto itemOwner = owner();
-  if (!itemOwner)
-    return std::unexpected(std::move(itemOwner.error()));
-  // Only players can use unlock items.
-  if (auto player = as_ref<Player>(itemOwner->get())) {
-    auto shouldConsume = instance_value("consume", true).and_then([](Json const& value) { return value.to_bool(); });
-    if (!shouldConsume)
-      return std::unexpected(std::move(shouldConsume.error()));
-    if (*shouldConsume && !consume(1))
-      return {};
-    if (auto client_context = player->get().client_context()) {
-      if (m_shipUpgrade) {
-        auto applied = player->get().apply_ship_upgrades(JsonObject{{"shipLevel", *m_shipUpgrade}});
-        if (!applied)
-          return std::unexpected(std::move(applied.error()));
-      }
+    if (!initialized())
+        return std::unexpected(
+            ItemException("Item not init'd properly, or user not recognized as Tool User."));
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    // Only players can use unlock items.
+    if (auto player = as_ref<Player>(itemOwner->get())) {
+        auto shouldConsume = instance_value("consume", true).and_then([](Json const& value) {
+            return value.to_bool();
+        });
+        if (!shouldConsume)
+            return std::unexpected(std::move(shouldConsume.error()));
+        if (*shouldConsume && !consume(1))
+            return {};
+        if (auto clientContext = player->get().client_context()) {
+            if (shipUpgrade_) {
+                auto applied =
+                    player->get().apply_ship_upgrades(JsonObject{{"shipLevel", *shipUpgrade_}});
+                if (!applied)
+                    return std::unexpected(std::move(applied.error()));
+            }
+        }
+        if (!unlockMessage_.empty()) {
+            JsonObject message;
+            message["message"] = unlockMessage_;
+            auto interacted =
+                itemOwner->get().interact(InteractAction(InteractActionType::ShowPopup,
+                                                         itemOwner->get().entity_id(), message));
+            if (!interacted)
+                return std::unexpected(std::move(interacted.error()));
+        }
+        if (tierRecipesUnlock_) {
+            auto assets = root().assets();
+            if (!assets)
+                return std::unexpected(std::move(assets.error()));
+            auto playerConfig = (*assets)->json("/player.config");
+            if (!playerConfig)
+                return std::unexpected(std::move(playerConfig.error()));
+            List<ItemDescriptor> blueprints;
+            auto playerBlueprints =
+                playerConfig->get("defaultBlueprints", JsonObject())
+                    .and_then([&](Json const& value) {
+                        return value.get_array(*tierRecipesUnlock_, JsonArray());
+                    });
+            if (!playerBlueprints)
+                return std::unexpected(std::move(playerBlueprints.error()));
+            for (auto const& value : *playerBlueprints) {
+                auto blueprint = ItemDescriptor::create(value);
+                if (!blueprint)
+                    return std::unexpected(std::move(blueprint.error()));
+                blueprints.push_back(std::move(*blueprint));
+            }
+            auto speciesConfig =
+                (*assets)->json(Star::format("/species/{}.species", player->get().species()));
+            if (!speciesConfig)
+                return std::unexpected(std::move(speciesConfig.error()));
+            auto speciesBlueprints =
+                speciesConfig->get("defaultBlueprints", JsonObject())
+                    .and_then([&](Json const& value) {
+                        return value.get_array(*tierRecipesUnlock_, JsonArray());
+                    });
+            if (!speciesBlueprints)
+                return std::unexpected(std::move(speciesBlueprints.error()));
+            for (auto const& value : *speciesBlueprints) {
+                auto blueprint = ItemDescriptor::create(value);
+                if (!blueprint)
+                    return std::unexpected(std::move(blueprint.error()));
+                blueprints.push_back(std::move(*blueprint));
+            }
+            for (auto const& blueprint : blueprints) {
+                auto added = player->get().add_blueprint(blueprint);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+            }
+        }
     }
-    if (!m_unlockMessage.empty()) {
-      JsonObject message;
-      message["message"] = m_unlockMessage;
-      auto interacted = itemOwner->get().interact(InteractAction(InteractActionType::ShowPopup, itemOwner->get().entityId(), message));
-      if (!interacted)
-        return std::unexpected(std::move(interacted.error()));
-    }
-    if (m_tierRecipesUnlock) {
-      auto assets = root().assets();
-      if (!assets)
-        return std::unexpected(std::move(assets.error()));
-      auto playerConfig = (*assets)->json("/player.config");
-      if (!playerConfig)
-        return std::unexpected(std::move(playerConfig.error()));
-      List<ItemDescriptor> blueprints;
-      auto playerBlueprints = playerConfig->get("defaultBlueprints", JsonObject()).and_then([&](Json const& value) { return value.get_array(*m_tierRecipesUnlock, JsonArray()); });
-      if (!playerBlueprints)
-        return std::unexpected(std::move(playerBlueprints.error()));
-      for (auto const& value : *playerBlueprints) {
-        auto blueprint = ItemDescriptor::create(value);
-        if (!blueprint)
-          return std::unexpected(std::move(blueprint.error()));
-        blueprints.push_back(std::move(*blueprint));
-      }
-      auto speciesConfig = (*assets)->json(Star::format("/species/{}.species", player->get().species()));
-      if (!speciesConfig)
-        return std::unexpected(std::move(speciesConfig.error()));
-      auto speciesBlueprints = speciesConfig->get("defaultBlueprints", JsonObject()).and_then([&](Json const& value) { return value.get_array(*m_tierRecipesUnlock, JsonArray()); });
-      if (!speciesBlueprints)
-        return std::unexpected(std::move(speciesBlueprints.error()));
-      for (auto const& value : *speciesBlueprints) {
-        auto blueprint = ItemDescriptor::create(value);
-        if (!blueprint)
-          return std::unexpected(std::move(blueprint.error()));
-        blueprints.push_back(std::move(*blueprint));
-      }
-      for (auto const& blueprint : blueprints) {
-        auto added = player->get().add_blueprint(blueprint);
-        if (!added)
-          return std::unexpected(std::move(added.error()));
-      }
-    }
-  }
-  return {};
+    return {};
 }
 
-}
+}  // namespace Star

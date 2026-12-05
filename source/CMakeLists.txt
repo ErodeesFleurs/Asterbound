@@ -1,11 +1,19 @@
 cmake_minimum_required(VERSION 3.28)
 option(STAR_BUILD_GUI "Build GUI utilities and Client" ON)
+option(BUILD_TESTING "Build test projects" OFF)
 # vcpkg resolves the manifest during project(), before dependency discovery.
-# Keep Vulkan out of headless dependency installations.
+# Keep the client's windowing and graphics dependencies out of headless builds.
 if(STAR_BUILD_GUI)
-  list(APPEND VCPKG_MANIFEST_FEATURES vulkan)
-  list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
+  option(STAR_BUILD_QT_TOOLS "Build GUI utilities that require Qt" OFF)
+  list(APPEND VCPKG_MANIFEST_FEATURES client)
+  if(STAR_BUILD_QT_TOOLS)
+    list(APPEND VCPKG_MANIFEST_FEATURES qt-tools)
+  endif()
 endif()
+if(BUILD_TESTING)
+  list(APPEND VCPKG_MANIFEST_FEATURES tests)
+endif()
+list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
 
 # Remember command-line configuration flags before project() gives cache entries
 # their normal types. These values take precedence over project defaults.
@@ -72,13 +80,9 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 # STAR_SOURCE_IDENTIFIER may be set to any string value
 if(NOT DEFINED STAR_SOURCE_IDENTIFIER)
-  include(GetGitRevisionDescription)
-  get_git_head_revision(STAR_GIT_REFSPEC STAR_GIT_HASHVAR)
-  if(STAR_GIT_HASHVAR AND NOT STAR_GIT_HASHVAR MATCHES "-NOTFOUND$")
-    set(STAR_SOURCE_IDENTIFIER "${STAR_GIT_HASHVAR}")
-  else()
-    set(STAR_SOURCE_IDENTIFIER "unknown")
-  endif()
+  include(StarSourceIdentifier)
+  cmake_path(GET PROJECT_SOURCE_DIR PARENT_PATH star_source_root)
+  star_source_identifier("${star_source_root}" STAR_SOURCE_IDENTIFIER)
 endif()
 
 # Architecture identifier, like i386, x86_64 or ppc
@@ -124,7 +128,7 @@ foreach(language C CXX)
   endif()
   execute_process(COMMAND "${CMAKE_${language}_COMPILER}" --version
     OUTPUT_VARIABLE compiler_version RESULT_VARIABLE compiler_version_result)
-  if(NOT compiler_version_result EQUAL 0 OR NOT compiler_version MATCHES "^clang version 23\\.1\\.5 [(]https://github[.]com/llvm/llvm-project 392dfff97d29b59d77e5cac6d4b6ef2585fe7117[)]")
+  if(NOT compiler_version_result EQUAL 0 OR NOT compiler_version MATCHES "^clang version 23\\.1\\.6 [(]https://github[.]com/llvm/llvm-project 5b10d2d74929eae78912771222c9855af97496f4[)]")
     message(FATAL_ERROR "The ${language} compiler does not match the pinned xclang LLVM revision; install the pinned toolchain or use nix develop.")
   endif()
 endforeach()
@@ -133,17 +137,20 @@ find_program(STAR_XCLANG_COMMAND NAMES xclang
   HINTS "$ENV{XCLANG_ROOT}/bin" "${compiler_directory}" NO_DEFAULT_PATH REQUIRED)
 execute_process(COMMAND "${STAR_XCLANG_COMMAND}" --version
   OUTPUT_VARIABLE xclang_version RESULT_VARIABLE xclang_version_result)
-if(NOT xclang_version_result EQUAL 0 OR NOT xclang_version MATCHES "^xclang 23\\.1\\.5\\.2[\r\n]")
-  message(FATAL_ERROR "Asterbound requires the pinned xclang release 23.1.5.2.")
+if(NOT xclang_version_result EQUAL 0 OR NOT xclang_version MATCHES "^xclang 23\\.1\\.6\\.2[\r\n]")
+  message(FATAL_ERROR "Asterbound requires the pinned xclang release 23.1.6.2.")
 endif()
 set(STAR_COMPILER "clang")
 
 # Enable OPTIONs based on the discovered system / environment...
 
 if(STAR_BUILD_GUI)
-  option(STAR_BUILD_QT_TOOLS "Build GUI utilities that require Qt" OFF)
   option(STAR_ENABLE_STEAM_INTEGRATION "Use Steam platform services" OFF)
   option(STAR_ENABLE_DISCORD_INTEGRATION "Use Discord platform services" OFF)
+else()
+  # Ignore SDK options inherited from a GUI preset in a headless build.
+  set(STAR_ENABLE_STEAM_INTEGRATION OFF)
+  set(STAR_ENABLE_DISCORD_INTEGRATION OFF)
 endif()
 
 set(STAR_DISCORD_APPLICATION_ID "" CACHE STRING "Your registered Discord application ID")
@@ -173,10 +180,6 @@ endif()
 add_library(star_build_config INTERFACE)
 target_compile_definitions(star_build_config INTERFACE "$<$<PLATFORM_ID:Windows>:NOMINMAX>")
 target_include_directories(star_build_config INTERFACE "${PROJECT_BINARY_DIR}")
-if(STAR_ENABLE_DISCORD_INTEGRATION)
-  target_compile_definitions(star_build_config INTERFACE
-    "STAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL")
-endif()
 add_library(star_core_dependencies INTERFACE)
 add_library(star_module_dependencies INTERFACE)
 add_library(star_extern_dependencies INTERFACE)
@@ -260,16 +263,6 @@ elseif(STAR_SYSTEM_FAMILY_UNIX)
   target_compile_definitions(star_build_config INTERFACE LUA_USE_POSIX)
 endif()
 
-if(STAR_ENABLE_STEAM_INTEGRATION)
-  target_compile_definitions(star_build_config INTERFACE STAR_ENABLE_STEAM_INTEGRATION)
-endif()
-
-if(STAR_ENABLE_DISCORD_INTEGRATION)
-  target_compile_definitions(star_build_config INTERFACE STAR_ENABLE_DISCORD_INTEGRATION)
-endif()
-
-
-
 # Compiler/configuration defaults belong only to in-tree compiled targets.
 include(StarBuildOptions)
 if(STAR_SYSTEM_LINUX)
@@ -308,52 +301,66 @@ target_link_libraries(star_extern_dependencies INTERFACE ${CMAKE_DL_LIBS})
 find_package(mimalloc CONFIG REQUIRED)
 target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
 
+# Only the headers are used: the engine and direct benchmark consumer inline
+# xxHash, including streaming state, without linking the package's library.
+find_package(xxHash 0.8.3 EXACT CONFIG REQUIRED)
+get_target_property(STAR_XXHASH_INCLUDE_DIRS xxHash::xxhash INTERFACE_INCLUDE_DIRECTORIES)
+
 find_package(zlib-ng CONFIG REQUIRED)
 # Keep project-wide definitions identical across module providers and importers.
 target_compile_definitions(star_build_config INTERFACE WITH_GZFILEOP)
-find_package(PNG REQUIRED)
-find_package(Freetype REQUIRED)
-find_package(cpr 1.14.2 CONFIG REQUIRED)
+# vcpkg exports CMake targets; the Nix Meson package exports spng.pc.
+find_package(SPNG 0.7.4 CONFIG QUIET)
+if(TARGET spng::spng_static)
+  # The static target supplies SPNG_STATIC for the Windows header and links ZLIB.
+  set(STAR_SPNG_TARGET spng::spng_static)
+elseif(TARGET spng::spng)
+  set(STAR_SPNG_TARGET spng::spng)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(STAR_SPNG REQUIRED IMPORTED_TARGET spng>=0.7.4)
+  set(STAR_SPNG_TARGET PkgConfig::STAR_SPNG)
+endif()
+find_package(Freetype MODULE REQUIRED)
+# vcpkg resolves its config package and exports this target under the upstream name.
+if(TARGET freetype AND NOT TARGET Freetype::Freetype)
+  add_library(Freetype::Freetype ALIAS freetype)
+endif()
 find_package(CURL 8.8 REQUIRED)
-find_package(OggVorbis REQUIRED)
+find_package(Vorbis CONFIG QUIET)
+if(TARGET Vorbis::vorbisfile)
+  target_link_libraries(star_vorbis_dependencies INTERFACE Vorbis::vorbisfile)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(STAR_VORBISFILE REQUIRED IMPORTED_TARGET vorbisfile)
+  target_link_libraries(star_vorbis_dependencies INTERFACE PkgConfig::STAR_VORBISFILE)
+endif()
 find_package(zstd CONFIG REQUIRED)
 find_package(imgui CONFIG REQUIRED)
 if(NOT STAR_SYSTEM_HAIKU)
   find_package(re2 CONFIG REQUIRED)
 endif()
 
-# libsodium owns Ed25519 arithmetic; its C ABI may remain a shared dependency.
 find_package(unofficial-sodium CONFIG QUIET)
 if(TARGET unofficial-sodium::sodium)
   set(STAR_SODIUM_TARGET unofficial-sodium::sodium)
 else()
-  find_path(STAR_SODIUM_INCLUDE_DIR NAMES sodium.h REQUIRED)
-  find_library(STAR_SODIUM_LIBRARY NAMES sodium libsodium REQUIRED)
-  add_library(star_sodium UNKNOWN IMPORTED GLOBAL)
-  set_target_properties(star_sodium PROPERTIES
-    IMPORTED_LOCATION "${STAR_SODIUM_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${STAR_SODIUM_INCLUDE_DIR}")
-  set(STAR_SODIUM_TARGET star_sodium)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(STAR_SODIUM REQUIRED IMPORTED_TARGET libsodium>=1.0.21)
+  set(STAR_SODIUM_TARGET PkgConfig::STAR_SODIUM)
 endif()
 # Object closures link the core group explicitly, while the implementation
 # companion needs the module group's include paths and native link dependency.
 target_link_libraries(star_core_dependencies INTERFACE ${STAR_SODIUM_TARGET})
 target_link_libraries(star_module_dependencies INTERFACE ${STAR_SODIUM_TARGET})
 
-target_include_directories(star_vorbis_dependencies SYSTEM INTERFACE
-  ${VORBIS_INCLUDE_DIR} ${OGG_INCLUDE_DIR})
-target_link_libraries(star_vorbis_dependencies INTERFACE
-  ${VORBISFILE_LIBRARY} ${VORBIS_LIBRARY} ${OGG_LIBRARY})
-
-target_include_directories(star_core_dependencies SYSTEM INTERFACE ${FREETYPE_INCLUDE_DIRS})
 target_link_libraries(star_core_dependencies INTERFACE
-  PNG::PNG
-  $<IF:$<TARGET_EXISTS:Freetype::Freetype>,Freetype::Freetype,freetype>
+  ${STAR_SPNG_TARGET}
   star_vorbis_dependencies
   $<IF:$<TARGET_EXISTS:zstd::libzstd_shared>,zstd::libzstd_shared,zstd::libzstd_static>
   $<IF:$<TARGET_EXISTS:re2::re2>,re2::re2,re2>)
 target_link_libraries(star_module_dependencies INTERFACE
-  zlib-ng::zlib cpr::cpr CURL::libcurl star_vorbis_dependencies)
+  zlib-ng::zlib CURL::libcurl star_vorbis_dependencies)
 # Lua's ImGui bindings are available in headless builds too.
 target_link_libraries(star_extern_dependencies INTERFACE imgui::imgui)
 
@@ -380,13 +387,17 @@ if(STAR_BUILD_GUI)
     set(STAR_WEBP_DECODER_TARGET PkgConfig::STAR_WEBP_DECODER)
   endif()
   set(STAR_SDL_TARGET $<IF:$<TARGET_EXISTS:SDL3::SDL3>,SDL3::SDL3,SDL3::SDL3-static>)
-  find_package(OpenGL REQUIRED)
-  find_package(GLEW REQUIRED)
-  if(NOT STAR_SYSTEM_HAIKU)
-    find_package(Opus CONFIG REQUIRED)
+  find_package(Opus CONFIG QUIET)
+  if(TARGET Opus::opus)
+    set(STAR_OPUS_TARGET Opus::opus)
+  else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(STAR_OPUS REQUIRED IMPORTED_TARGET opus)
+    set(STAR_OPUS_TARGET PkgConfig::STAR_OPUS)
   endif()
 
   find_package(Vulkan 1.3 REQUIRED)
+  find_package(VulkanMemoryAllocator 3.3 CONFIG REQUIRED)
   add_library(star_shaderc_dependencies INTERFACE)
   find_package(unofficial-shaderc CONFIG QUIET)
   if(TARGET unofficial::shaderc::shaderc)
@@ -404,20 +415,11 @@ if(STAR_BUILD_GUI)
       "${STAR_SHADERC_COMBINED_LIBRARY}" glslang::SPIRV SPIRV-Tools-opt)
   endif()
   target_link_libraries(star_application_dependencies INTERFACE
-    Vulkan::Vulkan star_shaderc_dependencies)
-
-  target_link_libraries(star_application_dependencies INTERFACE
-    ${STAR_SDL_TARGET}
-    OpenGL::GL
-    $<IF:$<TARGET_EXISTS:GLEW::glew_s>,GLEW::glew_s,GLEW::GLEW>
+    ${STAR_SDL_TARGET} Vulkan::Vulkan star_shaderc_dependencies
     $<IF:$<TARGET_EXISTS:imgui::imgui_backends>,imgui::imgui_backends,imgui::imgui>)
-  target_link_libraries(star_voice_dependencies INTERFACE
-    ${STAR_SDL_TARGET}
-    $<IF:$<TARGET_EXISTS:Opus::opus>,Opus::opus,opus>)
-  target_include_directories(star_client_dependencies SYSTEM INTERFACE ${FREETYPE_INCLUDE_DIRS})
+  target_link_libraries(star_voice_dependencies INTERFACE ${STAR_SDL_TARGET} ${STAR_OPUS_TARGET})
   target_link_libraries(star_client_dependencies INTERFACE
     imgui::imgui
-    $<IF:$<TARGET_EXISTS:Freetype::Freetype>,Freetype::Freetype,freetype>
     $<TARGET_NAME_IF_EXISTS:SDL3::SDL3main>)
 
   if(STAR_SYSTEM_MACOS)
@@ -426,15 +428,10 @@ if(STAR_BUILD_GUI)
 
   if(STAR_ENABLE_STEAM_INTEGRATION)
     find_package(SteamApi REQUIRED)
-    add_library(star_steam_dependencies INTERFACE)
-    target_include_directories(star_steam_dependencies SYSTEM INTERFACE ${STEAM_API_INCLUDE_DIR})
-    target_link_libraries(star_steam_dependencies INTERFACE ${STEAM_API_LIBRARY})
-    target_link_libraries(star_application_dependencies INTERFACE star_steam_dependencies)
   endif()
 
   if(STAR_ENABLE_DISCORD_INTEGRATION)
     find_package(DiscordApi REQUIRED)
-    target_link_libraries(star_application_dependencies INTERFACE ${DISCORD_API_LIBRARY})
   endif()
 endif()
 
@@ -455,11 +452,21 @@ endforeach(OUTPUTCONFIG CMAKE_CONFIGURATION_TYPES)
 configure_file("${PROJECT_SOURCE_DIR}/../doc/OPENSOURCE.md"
   "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/OPENSOURCE.md" COPYONLY)
 
+if(WIN32 OR APPLE)
+  # Build-tree executables share this directory, including Steam's @loader_path
+  # on macOS and Windows DLL lookup.
+  foreach(sdk SteamApi::SteamApi DiscordApi::DiscordApi)
+    if(TARGET ${sdk})
+      get_target_property(sdk_runtime ${sdk} IMPORTED_LOCATION)
+      configure_file("${sdk_runtime}" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/" COPYONLY)
+    endif()
+  endforeach()
+endif()
+
 if(STAR_SYSTEM_WINDOWS AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
   # vcpkg's Windows app-local helper requires a Windows PowerShell host.
   file(GLOB STAR_WINDOWS_RUNTIME_DLLS
-    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll"
-    "${PROJECT_SOURCE_DIR}/../lib/windows/*.dll")
+    "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll")
   file(MAKE_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
   foreach(runtime_dll IN LISTS STAR_WINDOWS_RUNTIME_DLLS)
     get_filename_component(runtime_dll_name "${runtime_dll}" NAME)
@@ -501,8 +508,6 @@ set(STAR_GAME_INCLUDES
   )
 add_subdirectory(game)
 
-# Googletest based tests
-option(BUILD_TESTING "Build test projects" OFF)
 option(STAR_BUILD_BENCHMARKS "Build standalone performance benchmarks" OFF)
 if(BUILD_TESTING OR STAR_BUILD_BENCHMARKS)
   add_library(star_dynamic_lib_fixture SHARED test/dynamic_lib_fixture.c)

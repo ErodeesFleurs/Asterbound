@@ -20,17 +20,18 @@ import star.dungeon_generator;
 
 namespace Star {
 class Root;
-namespace Tiled {
-  extern std::expected<EnumMap<TileLayer>, StarException> const LayerNames;
+namespace tiled {
+extern std::expected<EnumMap<TileLayer>, StarException> const LAYER_NAMES;
 
-  // Tiled stores property values as strings, including encoded JSON values.
-  class Properties {
-  public:
+// Tiled stores property values as strings, including encoded JSON values.
+class Properties {
+public:
     Properties();
-    Properties(Json const& json);
-    Json toJson() const;
-    [[nodiscard]] std::expected<Properties, StarException> inherit(Json const& properties) const;
-    [[nodiscard]] std::expected<Properties, StarException> inherit(Properties const& properties) const;
+    Properties(Json json);
+    Json const& json() const& { return properties_; }
+    Json const& json() const&& = delete;
+    [[nodiscard]] Properties inherit(Json const& defaults) const;
+    [[nodiscard]] Properties inherit(Properties const& defaults) const;
     [[nodiscard]] std::expected<bool, StarException> contains(String const& name) const;
     template <typename T>
     [[nodiscard]] std::expected<T, StarException> get(String const& name) const;
@@ -38,115 +39,134 @@ namespace Tiled {
     [[nodiscard]] std::expected<std::optional<T>, StarException> opt(String const& name) const;
     template <typename T>
     [[nodiscard]] std::expected<void, StarException> set(String const& name, T const& value);
-  private:
-    Json m_properties;
-  };
+private:
+    Json properties_;
+};
 
-  class Tile : public Dungeon::Tile {
-  public:
-    [[nodiscard]] static std::expected<std::shared_ptr<Tile>, StarException> create(Root& root, Properties const& properties, TileLayer layer, bool flipX = false);
+class Tile : public dungeon::Tile {
+public:
+    [[nodiscard]] static std::expected<std::shared_ptr<Tile>, StarException>
+    create(Root& root, Properties const& properties, TileLayer layer, bool flipX = false);
     Properties properties;
-  private:
+private:
     explicit Tile(Properties const& properties) : properties(properties) {}
-    [[nodiscard]] std::expected<void, StarException> init(Root& root, TileLayer layer, bool flipX);
-  };
+    [[nodiscard]] std::expected<void, StarException> init_(Root& root, TileLayer layer, bool flipX);
+};
 
-  class Tileset {
-  public:
-    [[nodiscard]] static std::expected<std::shared_ptr<Tileset>, StarException> create(Root& root, Json const& json);
-    [[nodiscard]] std::expected<std::shared_ptr<Tile const>, StarException> getTile(std::size_t id, TileLayer layer) const;
+class Tileset {
+public:
+    [[nodiscard]] static std::expected<std::shared_ptr<Tileset>, StarException>
+    create(Root& root, Json const& json);
+    [[nodiscard]] std::expected<std::shared_ptr<Tile const>, StarException>
+    get_tile(std::size_t id, TileLayer layer) const;
     std::size_t size() const;
-  private:
-    Tileset() = default;
+    // Borrow while the tileset is alive. Empty entries are intentional TMX holes.
     List<std::shared_ptr<Tile const>> const& tiles(TileLayer layer) const;
-    List<std::shared_ptr<Tile const>> m_tilesBack, m_tilesFront;
-  };
-}
+private:
+    Tileset() = default;
+    List<std::shared_ptr<Tile const>> tilesBack_, tilesFront_;
+};
+}  // namespace tiled
 
 class TilesetDatabase {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<TilesetDatabase>, StarException> create(Root& root);
-  [[nodiscard]] std::expected<std::shared_ptr<Tiled::Tileset const>, StarException> get(String const& path) const;
+    [[nodiscard]] static std::expected<std::shared_ptr<TilesetDatabase>, StarException>
+    create(Root& root);
+    [[nodiscard]] std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
+    get(String const& path) const;
 private:
-  explicit TilesetDatabase(Root& root) : m_root(root) {}
-  [[nodiscard]] std::expected<std::shared_ptr<Tiled::Tileset const>, StarException> readTileset(String const& path) const;
-  Root& m_root;
-  mutable std::mutex m_cacheMutex;
-  mutable HashLruCache<String, std::shared_ptr<Tiled::Tileset const>> m_tilesetCache;
+    explicit TilesetDatabase(Root& root) : root_(root) {}
+    [[nodiscard]] std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
+    read_tileset_(String const& path) const;
+    Root& root_;
+    mutable std::mutex cacheMutex_;
+    mutable HashLruCache<String, std::shared_ptr<tiled::Tileset const>> tilesetCache_;
 };
 
-namespace Tiled {
-  template <typename T>
-  struct PropertyConverter {
+namespace tiled {
+template <typename T>
+struct PropertyConverter {
     [[nodiscard]] static std::expected<T, StarException> to(String const& propertyValue) {
-      return lexical_cast<T>(propertyValue);
+        return lexical_cast<T>(propertyValue);
     }
     [[nodiscard]] static std::expected<String, StarException> from(T const& propertyValue) {
-      return Star::to_string(propertyValue);
+        return Star::to_string(propertyValue);
     }
-  };
-  template <>
-  struct PropertyConverter<Json> {
+};
+template <>
+struct PropertyConverter<Json> {
     [[nodiscard]] static std::expected<Json, StarException> to(String const& propertyValue);
     [[nodiscard]] static std::expected<String, StarException> from(Json const& propertyValue);
-  };
-  template <>
-  struct PropertyConverter<String> {
+};
+template <>
+struct PropertyConverter<String> {
     [[nodiscard]] static std::expected<String, StarException> to(String const& propertyValue);
     [[nodiscard]] static std::expected<String, StarException> from(String const& propertyValue);
-  };
-  template <typename T>
-  [[nodiscard]] std::expected<T, StarException> getProperty(Json const& properties, String const& propertyName) {
-    auto value = properties.get(propertyName);
-    if (!value) return std::unexpected(std::move(value.error()));
-    auto text = value->to_string();
-    if (!text) return std::unexpected(std::move(text.error()));
-    return PropertyConverter<T>::to(*text);
-  }
-  template <typename T>
-  [[nodiscard]] std::expected<std::optional<T>, StarException> optProperty(Json const& properties, String const& propertyName) {
-    auto value = properties.opt_string(propertyName);
-    if (!value) return std::unexpected(std::move(value.error()));
-    if (!*value) return std::optional<T>{};
-    auto converted = PropertyConverter<T>::to(**value);
-    if (!converted) return std::unexpected(std::move(converted.error()));
+};
+template <typename T>
+[[nodiscard]] std::expected<T, StarException> get_property(Json const& properties,
+                                                           String const& propertyName) {
+    auto text = json_detail::string_field(properties, propertyName);
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    return PropertyConverter<T>::to(text->get());
+}
+template <typename T, bool nullIsMissing = true>
+[[nodiscard]] std::expected<std::optional<T>, StarException>
+opt_property(Json const& properties, String const& propertyName) {
+    auto value = properties.find(propertyName);
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    if (!*value || (nullIsMissing && (*value)->get().is_null()))
+        return std::optional<T>{};
+    auto text = (*value)->get().string_ref();
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    auto converted = PropertyConverter<T>::to(text->get());
+    if (!converted)
+        return std::unexpected(std::move(converted.error()));
     return std::optional<T>(std::move(*converted));
-  }
-  template <typename T>
-  [[nodiscard]] std::expected<Json, StarException> setProperty(Json const& properties, String const& propertyName, T const& propertyValue) {
+}
+template <typename T>
+[[nodiscard]] std::expected<Json, StarException>
+set_property(Json const& properties, String const& propertyName, T const& propertyValue) {
     auto value = PropertyConverter<T>::from(propertyValue);
-    if (!value) return std::unexpected(std::move(value.error()));
+    if (!value)
+        return std::unexpected(std::move(value.error()));
     return properties.set(propertyName, std::move(*value));
-  }
-  template <typename T>
-  [[nodiscard]] std::expected<T, StarException> Properties::get(String const& name) const {
-    return getProperty<T>(m_properties, name);
-  }
-  template <typename T>
-  [[nodiscard]] std::expected<std::optional<T>, StarException> Properties::opt(String const& name) const {
-    return optProperty<T>(m_properties, name);
-  }
-  template <typename T>
-  [[nodiscard]] std::expected<void, StarException> Properties::set(String const& name, T const& propertyValue) {
-    auto updated = setProperty(m_properties, name, propertyValue);
-    if (!updated) return std::unexpected(std::move(updated.error()));
-    m_properties = std::move(*updated);
+}
+template <typename T>
+[[nodiscard]] std::expected<T, StarException> Properties::get(String const& name) const {
+    return get_property<T>(properties_, name);
+}
+template <typename T>
+[[nodiscard]] std::expected<std::optional<T>, StarException>
+Properties::opt(String const& name) const {
+    return opt_property<T>(properties_, name);
+}
+template <typename T>
+[[nodiscard]] std::expected<void, StarException> Properties::set(String const& name,
+                                                                 T const& propertyValue) {
+    auto updated = set_property(properties_, name, propertyValue);
+    if (!updated)
+        return std::unexpected(std::move(updated.error()));
+    properties_ = std::move(*updated);
     return {};
-  }
 }
-}
+}  // namespace tiled
+}  // namespace Star
 
 export module star.tileset_database;
 export namespace Star {
-  using ::Star::TilesetDatabase;
+using ::Star::TilesetDatabase;
 }
-export namespace Star::Tiled {
-  using ::Star::Tiled::LayerNames;
-  using ::Star::Tiled::Properties;
-  using ::Star::Tiled::Tile;
-  using ::Star::Tiled::Tileset;
-  using ::Star::Tiled::PropertyConverter;
-  using ::Star::Tiled::getProperty;
-  using ::Star::Tiled::optProperty;
-  using ::Star::Tiled::setProperty;
-}
+export namespace Star::tiled {
+using ::Star::tiled::LAYER_NAMES;
+using ::Star::tiled::Properties;
+using ::Star::tiled::Tile;
+using ::Star::tiled::Tileset;
+using ::Star::tiled::PropertyConverter;
+using ::Star::tiled::get_property;
+using ::Star::tiled::opt_property;
+using ::Star::tiled::set_property;
+}  // namespace Star::tiled

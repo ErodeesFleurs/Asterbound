@@ -4,6 +4,11 @@
 
 The stagehand table contains bindings specific to stagehands which are available in addition to their common tables.
 
+The master runs the stagehand's scripts. During `uninit`, the script can
+still read its entity ID and use world callbacks. Behavior handles belong
+to that script session; create new ones after re-entering the world or
+reloading scripts.
+
 ---
 
 #### `EntityId` stagehand.id()

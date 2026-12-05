@@ -27,138 +27,154 @@ import star.logging;
 
 namespace Star {
 
-SteamStatisticsService::SteamStatisticsService(std::shared_ptr<PcPlatformServicesState> state)
-: m_state(std::move(state)),
-  m_callbackUserStatsStored(m_state->steamDispatch, *this, &SteamStatisticsService::onUserStatsStored),
-  m_callbackAchievementStored(m_state->steamDispatch, *this, &SteamStatisticsService::onAchievementStored) {
-  m_appId = SteamAPI_ISteamUtils_GetAppID(SteamAPI_SteamUtils());
-}
+SteamStatisticsService::SteamStatisticsService(ConstructionKey,
+                                               std::shared_ptr<PcPlatformServicesState> state)
+    : state_(std::move(state)),
+      appId_(SteamAPI_ISteamUtils_GetAppID(SteamAPI_SteamUtils())),
+      callbackUserStatsStored_(state_->steamDispatch, *this,
+                               &SteamStatisticsService::on_user_stats_stored_),
+      callbackAchievementStored_(state_->steamDispatch, *this,
+                                 &SteamStatisticsService::on_achievement_stored_) {}
 
-std::expected<std::shared_ptr<SteamStatisticsService>, StarException> SteamStatisticsService::create(std::shared_ptr<PcPlatformServicesState> state) {
-  auto service = std::shared_ptr<SteamStatisticsService>(new SteamStatisticsService(std::move(state)));
-  auto refreshed = service->refresh();
-  if (!refreshed) {
-    auto logged = service->m_state->logger.error("Steam statistics unavailable: {}", refreshed.error().what());
-    if (!logged)
-      return std::unexpected(std::move(logged.error()));
-  }
-  return service;
+std::expected<std::shared_ptr<SteamStatisticsService>, StarException>
+SteamStatisticsService::create(std::shared_ptr<PcPlatformServicesState> state) {
+    auto service = std::make_shared<SteamStatisticsService>(ConstructionKey{}, std::move(state));
+    auto refreshed = service->refresh();
+    if (!refreshed) {
+        auto logged = service->state_->logger.error("Steam statistics unavailable: {}",
+                                                    refreshed.error().what());
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+    }
+    return service;
 }
 
 bool SteamStatisticsService::initialized() const {
-  return m_initialized;
+    return initialized_;
 }
 
 std::optional<StarException> SteamStatisticsService::error() const {
-  return m_error;
+    return error_;
 }
 
-std::expected<bool, StarException> SteamStatisticsService::setStat(String const& name, String const& type, Json const& value) {
-  if (type == "int") {
-    auto converted = value.to_int();
-    if (!converted)
-      return std::unexpected(std::move(converted.error()));
-    return SteamAPI_ISteamUserStats_SetStatInt32(SteamAPI_SteamUserStats(), name.utf8().c_str(), (std::int32_t)*converted);
-  }
-  if (type == "float") {
-    auto converted = value.to_float();
-    if (!converted)
-      return std::unexpected(std::move(converted.error()));
-    return SteamAPI_ISteamUserStats_SetStatFloat(SteamAPI_SteamUserStats(), name.utf8().c_str(), *converted);
-  }
-  return false;
-}
-
-Json SteamStatisticsService::getStat(String const& name, String const& type, Json def) const {
-  if (type == "int") {
-    std::int32_t intValue = 0;
-    if (SteamAPI_ISteamUserStats_GetStatInt32(SteamAPI_SteamUserStats(), name.utf8().c_str(), &intValue))
-      return Json(intValue);
-  }
-
-  if (type == "float") {
-    float floatValue = 0.0f;
-    if (SteamAPI_ISteamUserStats_GetStatFloat(SteamAPI_SteamUserStats(), name.utf8().c_str(), &floatValue))
-      return Json(floatValue);
-  }
-
-  return def;
-}
-
-bool SteamStatisticsService::reportEvent(String const&, Json const&) {
-  // Steam doesn't support events
-  return false;
-}
-
-std::expected<bool, StarException> SteamStatisticsService::unlockAchievement(String const& name) {
-  if (!SteamAPI_ISteamUserStats_SetAchievement(SteamAPI_SteamUserStats(), name.utf8().c_str())) {
-    auto logged = m_state->logger.error("Cannot set Steam achievement {}", name);
-    if (!logged)
-      return std::unexpected(std::move(logged.error()));
-    return false;
-  }
-  return true;
-}
-
-StringSet SteamStatisticsService::achievementsUnlocked() const {
-  StringSet achievements;
-  for (std::uint32_t i = 0; i < SteamAPI_ISteamUserStats_GetNumAchievements(SteamAPI_SteamUserStats()); ++i) {
-    String achievement(std::string_view(SteamAPI_ISteamUserStats_GetAchievementName(SteamAPI_SteamUserStats(), i)));
-
-    bool unlocked = false;
-    if (SteamAPI_ISteamUserStats_GetAchievement(SteamAPI_SteamUserStats(), achievement.utf8().c_str(), &unlocked) && unlocked) {
-      achievements.add(achievement);
+std::expected<bool, StarException>
+SteamStatisticsService::set_stat(String const& name, String const& type, Json const& value) {
+    if (type == "int") {
+        auto converted = value.to_int();
+        if (!converted)
+            return std::unexpected(std::move(converted.error()));
+        if (!std::in_range<std::int32_t>(*converted))
+            return false;
+        return SteamAPI_ISteamUserStats_SetStatInt32(SteamAPI_SteamUserStats(), name.utf8().c_str(),
+                                                     static_cast<std::int32_t>(*converted));
     }
-  }
-  return achievements;
+    if (type == "float") {
+        auto converted = value.to_float();
+        if (!converted)
+            return std::unexpected(std::move(converted.error()));
+        return SteamAPI_ISteamUserStats_SetStatFloat(SteamAPI_SteamUserStats(), name.utf8().c_str(),
+                                                     *converted);
+    }
+    return false;
+}
+
+Json SteamStatisticsService::get_stat(String const& name, String const& type, Json fallback) const {
+    if (type == "int") {
+        std::int32_t intValue = 0;
+        if (SteamAPI_ISteamUserStats_GetStatInt32(SteamAPI_SteamUserStats(), name.utf8().c_str(),
+                                                  &intValue))
+            return Json(intValue);
+    }
+
+    if (type == "float") {
+        float floatValue = 0.0f;
+        if (SteamAPI_ISteamUserStats_GetStatFloat(SteamAPI_SteamUserStats(), name.utf8().c_str(),
+                                                  &floatValue))
+            return Json(floatValue);
+    }
+
+    return fallback;
+}
+
+bool SteamStatisticsService::report_event(String const&, Json const&) {
+    // Steam doesn't support events
+    return false;
+}
+
+std::expected<bool, StarException> SteamStatisticsService::unlock_achievement(String const& name) {
+    if (!SteamAPI_ISteamUserStats_SetAchievement(SteamAPI_SteamUserStats(), name.utf8().c_str())) {
+        auto logged = state_->logger.error("Cannot set Steam achievement {}", name);
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+        return false;
+    }
+    return true;
+}
+
+StringSet SteamStatisticsService::achievements_unlocked() const {
+    StringSet achievements;
+    auto const count = SteamAPI_ISteamUserStats_GetNumAchievements(SteamAPI_SteamUserStats());
+    for (std::uint32_t i = 0; i < count; ++i) {
+        String achievement(std::string_view(
+            SteamAPI_ISteamUserStats_GetAchievementName(SteamAPI_SteamUserStats(), i)));
+
+        bool unlocked = false;
+        if (SteamAPI_ISteamUserStats_GetAchievement(SteamAPI_SteamUserStats(),
+                                                    achievement.utf8().c_str(), &unlocked) &&
+            unlocked) {
+            achievements.add(std::move(achievement));
+        }
+    }
+    return achievements;
 }
 
 std::expected<void, StarException> SteamStatisticsService::refresh() {
-  if (!SteamAPI_ISteamUser_BLoggedOn(SteamAPI_SteamUser())) {
-    m_error = ApplicationException("Not logged in");
-    return std::unexpected(*m_error);
-  }
-  // Steamworks 1.61+ preloads local stats and achievements before launch.
-  m_initialized = true;
-  m_error.reset();
-  return {};
+    if (!SteamAPI_ISteamUser_BLoggedOn(SteamAPI_SteamUser())) {
+        error_ = ApplicationException("Not logged in");
+        return std::unexpected(*error_);
+    }
+    // Steamworks 1.61+ preloads local stats and achievements before launch.
+    initialized_ = true;
+    error_.reset();
+    return {};
 }
 
 std::expected<void, StarException> SteamStatisticsService::flush() {
-  if (!SteamAPI_ISteamUserStats_StoreStats(SteamAPI_SteamUserStats())) {
-    m_error = ApplicationException("Steam StoreStats was rejected");
-    return std::unexpected(*m_error);
-  }
-  return {};
+    if (!SteamAPI_ISteamUserStats_StoreStats(SteamAPI_SteamUserStats()))
+        return std::unexpected(ApplicationException("Steam StoreStats was rejected"));
+    return {};
 }
 
 bool SteamStatisticsService::reset() {
-  return SteamAPI_ISteamUserStats_ResetAllStats(SteamAPI_SteamUserStats(), true);
+    return SteamAPI_ISteamUserStats_ResetAllStats(SteamAPI_SteamUserStats(), true);
 }
 
+std::expected<void, StarException>
+SteamStatisticsService::on_user_stats_stored_(UserStatsStored_t& callback) {
+    if (callback.m_nGameID != appId_)
+        return {};
 
-std::expected<void, StarException> SteamStatisticsService::onUserStatsStored(UserStatsStored_t& callback) {
-  if (callback.m_nGameID != m_appId)
+    if (callback.m_eResult == k_EResultOK) {
+        return state_->logger.debug("Steam StoreStats successful");
+    }
+
+    if (callback.m_eResult == k_EResultInvalidParam) {
+        // Steam reverted one or more stale stats or values that violated a constraint.
+        return state_->logger.info("Steam StoreStats: Some stats were rejected by Steam");
+    }
+
+    error_ = ApplicationException::format("Steam StoreStats failed with code {}",
+                                          static_cast<int>(callback.m_eResult));
     return {};
-
-  if (callback.m_eResult == k_EResultOK) {
-    return m_state->logger.debug("Steam StoreStats successful");
-  }
-
-  if (callback.m_eResult == k_EResultInvalidParam) {
-    // A stat we set broke a constraint and was reverted on the service.
-    return m_state->logger.info("Steam StoreStats: Some stats failed validation");
-  }
-
-  m_error = ApplicationException::format("Steam StoreStats failed with code {}", (int)callback.m_eResult);
-  return {};
 }
 
-std::expected<void, StarException> SteamStatisticsService::onAchievementStored(UserAchievementStored_t& callback) {
-  if (callback.m_nGameID != m_appId)
-    return {};
+std::expected<void, StarException>
+SteamStatisticsService::on_achievement_stored_(UserAchievementStored_t& callback) {
+    if (callback.m_nGameID != appId_)
+        return {};
 
-  return m_state->logger.debug("Steam achievement {} stored successfully", callback.m_rgchAchievementName);
+    return state_->logger.debug("Steam achievement {} stored successfully",
+                                callback.m_rgchAchievementName);
 }
 
-}
+}  // namespace Star

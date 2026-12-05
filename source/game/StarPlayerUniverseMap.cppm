@@ -1,159 +1,161 @@
 module;
 import std;
+import star.celestial_coordinate;
 import star.format;
-import star.string;
+import star.json;
+import star.list;
 import star.map;
 import star.set;
-import star.json;
-import star.strong_typedef;
-import star.data_stream;
-import star.vector;
-import star.game_types;
-import star.color;
-import star.bi_map;
-import star.random;
-import star.weighted_pool;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-
-
-import star.uuid;
-import star.celestial_coordinate;
-import star.warping;
-import star.sky_types;
-import star.animation;
-import star.particle;
-import star.weather_types;
-import star.force_regions;
-import star.world_parameters;
-import star.celestial_parameters;
-import star.sky_parameters;
+import star.string;
 import star.system_world;
+import star.uuid;
+import star.vector;
+import star.warping;
 
 namespace Star {
 
-template <typename T>
-[[nodiscard]] std::expected<Json, StarException> jsonFromBookmarkTarget(T const& target);
-
-template <typename T>
-[[nodiscard]] std::expected<T, StarException> jsonToBookmarkTarget(Json const& json);
-
-// Bookmark<T> requires T to implement jsonToBookmarkTarget<T> and jsonFromBookmarkTarget<T>
-// also operator== and operator!=
-template<typename T>
-struct Bookmark {
-  T target;
-  String targetName;
-  String bookmarkName;
-  String icon;
-
-  [[nodiscard]] static std::expected<Bookmark, StarException> fromJson(Json const& json);
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
-
-  bool operator==(Bookmark<T> const& rhs) const;
-  bool operator!=(Bookmark<T> const& rhs) const;
-  bool operator<(Bookmark<T> const& rhs) const;
-};
-
 using OrbitTarget = std::variant<CelestialCoordinate, Uuid>;
 using TeleportTarget = std::pair<WorldId, SpawnTarget>;
+
+template <typename T>
+concept universe_bookmark_target = std::same_as<T, OrbitTarget> || std::same_as<T, TeleportTarget>;
+
+// Bookmark identity and ordering deliberately ignore presentation metadata.
+template <universe_bookmark_target T>
+struct Bookmark {
+    T target;
+    String targetName;
+    String bookmarkName;
+    String icon;
+
+    [[nodiscard]] static std::expected<Bookmark, StarException> from_json(Json const& json);
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
+
+    bool operator==(Bookmark const& rhs) const {
+        return target == rhs.target;
+    }
+    bool operator<(Bookmark const& rhs) const {
+        return target < rhs.target;
+    }
+};
 
 using OrbitBookmark = Bookmark<OrbitTarget>;
 using TeleportBookmark = Bookmark<TeleportTarget>;
 
 class PlayerUniverseMap {
 public:
-  struct MappedObject {
-    String typeName;
-    std::optional<CelestialOrbit> orbit;
-    JsonObject parameters;
-  };
+    // Decodes every saved universe before publishing the reconstructed map.
+    [[nodiscard]] static std::expected<PlayerUniverseMap, StarException> create(Json const& json);
 
-  PlayerUniverseMap();
-  // Decodes every saved universe before publishing the reconstructed map.
-  [[nodiscard]] static std::expected<PlayerUniverseMap, StarException> create(Json const& json);
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
+    // Include the system location separately: not every orbit target encodes it.
+    [[nodiscard]] std::expected<List<std::pair<Vec3I, Json>>, StarException>
+    orbit_bookmarks_json() const;
+    [[nodiscard]] std::expected<List<Json>, StarException>
+    system_bookmarks_json(CelestialCoordinate const& system) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    has_world_bookmark(CelestialCoordinate const& world) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    add_orbit_bookmark(CelestialCoordinate const& system, OrbitBookmark bookmark);
+    [[nodiscard]] std::expected<bool, StarException>
+    remove_orbit_bookmark(CelestialCoordinate const& system, OrbitBookmark const& bookmark);
 
-  // pair of system location and bookmark, not all orbit bookmarks include the system
-  [[nodiscard]] std::expected<List<std::pair<Vec3I, OrbitBookmark>>, StarException> orbitBookmarks() const;
-  [[nodiscard]] std::expected<bool, StarException> addOrbitBookmark(CelestialCoordinate const& system, OrbitBookmark const& bookmark);
-  [[nodiscard]] std::expected<bool, StarException> removeOrbitBookmark(CelestialCoordinate const& system, OrbitBookmark const& bookmark);
+    [[nodiscard]] std::expected<List<TeleportBookmark>, StarException> teleport_bookmarks() const;
+    [[nodiscard]] std::expected<List<Json>, StarException> teleport_bookmarks_json() const;
+    [[nodiscard]] std::expected<bool, StarException>
+    has_teleport_bookmark(TeleportBookmark const& bookmark) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    add_teleport_bookmark(TeleportBookmark bookmark);
+    [[nodiscard]] std::expected<bool, StarException>
+    remove_teleport_bookmark(TeleportBookmark const& bookmark);
+    [[nodiscard]] std::expected<void, StarException>
+    invalidate_warp_action(WarpAction const& warpAction);
 
-  [[nodiscard]] std::expected<List<TeleportBookmark>, StarException> teleportBookmarks() const;
-  [[nodiscard]] std::expected<bool, StarException> addTeleportBookmark(TeleportBookmark bookmark);
-  [[nodiscard]] std::expected<bool, StarException> removeTeleportBookmark(TeleportBookmark const& bookmark);
-  [[nodiscard]] std::expected<void, StarException> invalidateWarpAction(WarpAction const& bookmark);
+    [[nodiscard]] std::expected<bool, StarException>
+    is_mapped(CelestialCoordinate const& coordinate) const;
+    [[nodiscard]] std::expected<Json, StarException>
+    mapped_objects_json(CelestialCoordinate const& system) const;
+    [[nodiscard]] std::expected<void, StarException>
+    add_mapped_coordinate(CelestialCoordinate const& coordinate);
+    // Parameter snapshots are immutable; a null snapshot means an empty object.
+    [[nodiscard]] std::expected<void, StarException>
+    add_mapped_object(CelestialCoordinate const& system, Uuid const& uuid, String const& typeName,
+                      std::optional<CelestialOrbit> const& orbit = {},
+                      std::shared_ptr<JsonObject const> const& parameters = {});
+    [[nodiscard]] std::expected<void, StarException>
+    remove_mapped_object(CelestialCoordinate const& system, Uuid const& uuid);
 
-  [[nodiscard]] std::expected<std::optional<OrbitBookmark>, StarException> worldBookmark(CelestialCoordinate const& world) const;
-  [[nodiscard]] std::expected<List<OrbitBookmark>, StarException> systemBookmarks(CelestialCoordinate const& system) const;
-  [[nodiscard]] std::expected<List<OrbitBookmark>, StarException> planetBookmarks(CelestialCoordinate const& planet) const;
+    // The predicate is synchronous and must not modify the map.
+    template <typename Predicate>
+    requires std::predicate<Predicate const&, Uuid const&>
+    [[nodiscard]] std::expected<void, StarException>
+    filter_mapped_objects(CelestialCoordinate const& system, Predicate const& allowed);
 
-  [[nodiscard]] std::expected<bool, StarException> isMapped(CelestialCoordinate const& coordinate);
-  [[nodiscard]] std::expected<HashMap<Uuid, MappedObject>, StarException> mappedObjects(CelestialCoordinate const& system);
-
-  [[nodiscard]] std::expected<void, StarException> addMappedCoordinate(CelestialCoordinate const& coordinate);
-  [[nodiscard]] std::expected<void, StarException> addMappedObject(CelestialCoordinate const& system, Uuid const& uuid, String const& typeName, std::optional<CelestialOrbit> const& orbit = {}, JsonObject parameters = {});
-  [[nodiscard]] std::expected<void, StarException> removeMappedObject(CelestialCoordinate const& system, Uuid const& uuid);
-  [[nodiscard]] std::expected<void, StarException> filterMappedObjects(CelestialCoordinate const& system, List<Uuid> const& allowed);
-
-  void setServerUuid(std::optional<Uuid> serverUuid);
-
+    void set_server_uuid(std::optional<Uuid> serverUuid);
 private:
-  struct SystemMap {
-    Set<CelestialCoordinate> mappedPlanets;
-    HashMap<Uuid, MappedObject> mappedObjects;
-    Set<OrbitBookmark> bookmarks;
+    struct MappedObject {
+        String typeName;
+        std::optional<CelestialOrbit> orbit;
+        std::shared_ptr<JsonObject const> parameters;
+    };
 
-    [[nodiscard]] static std::expected<SystemMap, StarException> fromJson(Json const& json);
-    [[nodiscard]] std::expected<Json, StarException> toJson() const;
-  };
-  struct UniverseMap {
-    HashMap<Vec3I, SystemMap> systems;
-    Set<TeleportBookmark> teleportBookmarks;
+    struct SystemMap {
+        Set<CelestialCoordinate> mappedPlanets;
+        HashMap<Uuid, MappedObject> mappedObjects;
+        Set<OrbitBookmark> bookmarks;
 
-    [[nodiscard]] static std::expected<UniverseMap, StarException> fromJson(Json const& json);
-    [[nodiscard]] std::expected<Json, StarException> toJson() const;
-  };
+        [[nodiscard]] static std::expected<SystemMap, StarException> from_json(Json const& json);
+        [[nodiscard]] std::expected<Json, StarException> to_json() const;
+        Json mapped_objects_json() const;
+    };
 
-  [[nodiscard]] std::expected<std::reference_wrapper<UniverseMap const>, StarException> universeMap() const;
-  [[nodiscard]] std::expected<std::reference_wrapper<UniverseMap>, StarException> universeMap();
+    struct UniverseMap {
+        HashMap<Vec3I, SystemMap> systems;
+        Set<TeleportBookmark> teleportBookmarks;
 
-  std::optional<Uuid> m_serverUuid;
-  HashMap<Uuid, UniverseMap> m_universeMaps;
+        [[nodiscard]] static std::expected<UniverseMap, StarException> from_json(Json const& json);
+        [[nodiscard]] std::expected<Json, StarException> to_json() const;
+    };
+
+    [[nodiscard]] std::expected<std::reference_wrapper<UniverseMap const>, StarException>
+    universe_map_() const;
+    [[nodiscard]] std::expected<std::reference_wrapper<UniverseMap>, StarException> universe_map_();
+
+    std::optional<Uuid> serverUuid_;
+    HashMap<Uuid, UniverseMap> universeMaps_;
 };
 
-template <typename T>
-bool Bookmark<T>::operator==(Bookmark<T> const& rhs) const {
-  return target == rhs.target;
+template <typename Predicate>
+requires std::predicate<Predicate const&, Uuid const&>
+std::expected<void, StarException>
+PlayerUniverseMap::filter_mapped_objects(CelestialCoordinate const& system,
+                                         Predicate const& allowed) {
+    auto map = universe_map_();
+    if (!map)
+        return std::unexpected(std::move(map.error()));
+    if (auto entry = map->get().systems.find_ref(system.location())) {
+        auto& objects = entry->get().mappedObjects;
+        for (auto object = objects.begin(); object != objects.end();) {
+            if (std::invoke(allowed, object->first))
+                ++object;
+            else
+                object = objects.erase(object);
+        }
+    }
+    return {};
 }
 
-template <typename T>
-bool Bookmark<T>::operator!=(Bookmark<T> const& rhs) const {
-  return target != rhs.target;
-}
-
-template <typename T>
-bool Bookmark<T>::operator<(Bookmark<T> const& rhs) const {
-  return target < rhs.target;
-}
-
-}
+}  // namespace Star
 
 export module star.player_universe_map;
 
 export namespace Star {
-  using ::Star::jsonFromBookmarkTarget;
-  using ::Star::jsonToBookmarkTarget;
-  using ::Star::Bookmark;
-  using ::Star::OrbitTarget;
-  using ::Star::TeleportTarget;
-  using ::Star::OrbitBookmark;
-  using ::Star::TeleportBookmark;
-  using ::Star::PlayerUniverseMap;
-}
+using ::Star::Bookmark;
+using ::Star::OrbitTarget;
+using ::Star::TeleportTarget;
+using ::Star::OrbitBookmark;
+using ::Star::TeleportBookmark;
+using ::Star::universe_bookmark_target;
+using ::Star::PlayerUniverseMap;
+}  // namespace Star

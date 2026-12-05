@@ -18,10 +18,10 @@ import star.byte_array;
 import star.data_stream_devices;
 
 import std;
-using ZSTD_CCtx = struct ZSTD_CCtx_s;
-using ZSTD_DCtx = struct ZSTD_DCtx_s;
-using ZSTD_DStream = ZSTD_DCtx;
-using ZSTD_CStream = ZSTD_CCtx;
+using ZstdCCtx = struct ZSTD_CCtx_s;
+using ZstdDCtx = struct ZSTD_DCtx_s;
+using ZstdDStream = ZstdDCtx;
+using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
 import star.set;
@@ -138,7 +138,9 @@ class ServerClientContext;
 class Root;
 
 struct UniverseServerExceptionTag {
-  static constexpr std::string_view name() { return "UniverseServerException"; }
+    static constexpr std::string_view name() {
+        return "UniverseServerException";
+    }
 };
 using UniverseServerException = StarError<UniverseServerExceptionTag, StarException>;
 
@@ -146,354 +148,471 @@ using UniverseServerException = StarError<UniverseServerExceptionTag, StarExcept
 // between all the different worlds and all the different client connections
 // and routes packets between them.
 class UniverseServer : public Universe, public Thread {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
-
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<UniverseServer, Universe, Thread>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<UniverseServer>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<UniverseServer, Universe, Thread>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<UniverseServer>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<UniverseServer>, StarException> create(Root& root, String const& storage_dir, bool is_local = false);
-  UniverseServer(ConstructionKey, Root& root, String const& storage_dir, bool is_local, LockFile&& directory_lock);
-  [[nodiscard]] std::expected<void, StarException> close();
-  ~UniverseServer() override;
+    [[nodiscard]] static std::expected<std::shared_ptr<UniverseServer>, StarException>
+    create(Root& root, String const& storageDir, bool isLocal = false);
+    UniverseServer(ConstructionKey, Root& root, String const& storageDir, bool isLocal,
+                   LockFile&& directoryLock);
+    [[nodiscard]] std::expected<void, StarException> close();
+    ~UniverseServer() override;
 
-  Root& root() const;
+    Root& root() const;
 
-  // If enabled, will listen on the configured server port for incoming
-  // connections.
-  void setListeningTcp(bool listenTcp);
+    // If enabled, will listen on the configured server port for incoming
+    // connections.
+    void set_listening_tcp(bool listenTcp);
 
-  // Connects an arbitrary UniverseConnection to this server
-  [[nodiscard]] std::expected<void, StarException> addClient(UniverseConnection remoteConnection);
-  // Constructs an in-process connection to a UniverseServer for a
-  // UniverseClient, and returns the other side of the connection.
-  [[nodiscard]] std::expected<UniverseConnection, StarException> addLocalClient();
+    // Connects an arbitrary UniverseConnection to this server
+    [[nodiscard]] std::expected<void, StarException>
+    add_client(UniverseConnection remoteConnection);
+    // Constructs an in-process connection to a UniverseServer for a
+    // UniverseClient, and returns the other side of the connection.
+    [[nodiscard]] std::expected<UniverseConnection, StarException> add_local_client();
 
-  // Signals the UniverseServer to stop and then joins the thread.
-  [[nodiscard]] std::expected<void, StarException> stop();
+    // Signals the UniverseServer to stop and then joins the thread.
+    [[nodiscard]] std::expected<void, StarException> stop();
 
-  [[nodiscard]] std::expected<void, StarException> setPause(bool pause);
-  [[nodiscard]] std::expected<void, StarException> setTimescale(float timescale);
-  void setTickRate(float tickRate);
+    [[nodiscard]] std::expected<void, StarException> set_pause(bool pause);
+    [[nodiscard]] std::expected<void, StarException> set_timescale(float timescale);
+    void set_tick_rate(float tickRate);
 
-  [[nodiscard]] std::expected<List<WorldId>, StarException> activeWorlds() const;
-  bool isWorldActive(WorldId const& worldId) const;
+    [[nodiscard]] std::expected<List<WorldId>, StarException> active_worlds() const;
+    bool is_world_active(WorldId const& worldId) const;
 
-  List<ConnectionId> clientIds() const;
-  [[nodiscard]] std::expected<List<std::pair<ConnectionId, std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>>>, StarException> clientIdsAndCreationTime() const;
-  std::size_t numberOfClients() const;
-  std::uint32_t maxClients() const;
-  bool isConnectedClient(ConnectionId clientId) const;
+    List<ConnectionId> client_ids() const;
+    [[nodiscard]] std::expected<
+        List<std::pair<ConnectionId, std::chrono::time_point<std::chrono::steady_clock,
+                                                             std::chrono::milliseconds>>>,
+        StarException>
+    client_ids_and_creation_time() const;
+    std::size_t number_of_clients() const;
+    std::uint32_t max_clients() const;
+    bool is_connected_client(ConnectionId clientId) const;
 
-  [[nodiscard]] std::expected<String, StarException> clientDescriptor(ConnectionId clientId) const;
-  [[nodiscard]] std::expected<unsigned, StarException> clientConnectionVersion(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<String, StarException>
+    client_descriptor(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<unsigned, StarException>
+    client_connection_version(ConnectionId clientId) const;
 
-  [[nodiscard]] std::expected<String, StarException> client_nick(ConnectionId client_id) const;
-  std::optional<ConnectionId> find_nick(String const& nick) const;
+    [[nodiscard]] std::expected<String, StarException> client_nick(ConnectionId clientId) const;
+    std::optional<ConnectionId> find_nick(String const& nick) const;
 
-  [[nodiscard]] std::expected<String, StarException> clientAccount(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<String, StarException> client_account(ConnectionId clientId) const;
 
-  std::optional<Uuid> uuidForClient(ConnectionId clientId) const;
-  std::optional<ConnectionId> clientForUuid(Uuid const& uuid) const;
+    std::optional<Uuid> uuid_for_client(ConnectionId clientId) const;
+    std::optional<ConnectionId> client_for_uuid(Uuid const& uuid) const;
 
-  [[nodiscard]] std::expected<void, StarException> admin_broadcast(String const& text);
-  [[nodiscard]] std::expected<void, StarException> admin_whisper(ConnectionId client_id, String const& text);
-  [[nodiscard]] std::expected<ServerCommandResult, StarException> admin_command(String const& command, String const& arguments);
+    [[nodiscard]] std::expected<void, StarException> admin_broadcast(String const& text);
+    [[nodiscard]] std::expected<void, StarException> admin_whisper(ConnectionId clientId,
+                                                                   String const& text);
+    [[nodiscard]] std::expected<ServerCommandResult, StarException>
+    admin_command(String const& command, String const& arguments);
 
-  [[nodiscard]] std::expected<bool, StarException> isAdmin(ConnectionId clientId) const;
-  [[nodiscard]] std::expected<bool, StarException> canBecomeAdmin(ConnectionId clientId) const;
-  [[nodiscard]] std::expected<void, StarException> setAdmin(ConnectionId clientId, bool admin);
+    [[nodiscard]] std::expected<bool, StarException> is_admin(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<bool, StarException> can_become_admin(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<void, StarException> set_admin(ConnectionId clientId, bool admin);
 
-  [[nodiscard]] std::expected<bool, StarException> serverDebug(ConnectionId clientId) const;
-  [[nodiscard]] std::expected<void, StarException> setServerDebug(ConnectionId clientId, bool serverDebug);
+    [[nodiscard]] std::expected<bool, StarException> server_debug(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<void, StarException> set_server_debug(ConnectionId clientId,
+                                                                      bool serverDebug);
 
-  [[nodiscard]] std::expected<bool, StarException> isLocal(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<bool, StarException> is_local(ConnectionId clientId) const;
 
-  [[nodiscard]] std::expected<bool, StarException> isPvp(ConnectionId clientId) const;
-  [[nodiscard]] std::expected<void, StarException> setPvp(ConnectionId clientId, bool pvp);
+    [[nodiscard]] std::expected<bool, StarException> is_pvp(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<void, StarException> set_pvp(ConnectionId clientId, bool pvp);
 
-  [[nodiscard]] std::expected<RpcPromise<Json>, StarException> sendWorldMessage(WorldId const& worldId, String const& message, JsonArray const& args = {});
+    [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
+    send_world_message(WorldId const& worldId, String const& message, JsonArray const& args = {});
 
-  [[nodiscard]] std::expected<void, StarException> clientWarpPlayer(ConnectionId clientId, WarpAction action, bool deploy = false);
-  [[nodiscard]] std::expected<void, StarException> clientFlyShip(ConnectionId clientId, Vec3I const& system, SystemLocation const& location, Json const& settings = {});
-  [[nodiscard]] std::expected<WorldId, StarException> clientWorld(ConnectionId clientId) const;
-  [[nodiscard]] std::expected<CelestialCoordinate, StarException> clientShipCoordinate(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<void, StarException>
+    client_warp_player(ConnectionId clientId, WarpAction action, bool deploy = false);
+    [[nodiscard]] std::expected<void, StarException> client_fly_ship(ConnectionId clientId,
+                                                                     Vec3I const& system,
+                                                                     SystemLocation const& location,
+                                                                     Json const& settings = {});
+    [[nodiscard]] std::expected<WorldId, StarException> client_world(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<CelestialCoordinate, StarException>
+    client_ship_coordinate(ConnectionId clientId) const;
 
-  std::shared_ptr<Clock> universeClock() const;
-  std::shared_ptr<UniverseSettings> universeSettings() const;
+    std::shared_ptr<Clock> universe_clock() const;
+    std::shared_ptr<UniverseSettings> universe_settings() const;
 
-  std::shared_ptr<CelestialDatabase> celestial_database() override;
+    std::shared_ptr<CelestialDatabase> celestial_database() override;
 
-  // If the client exists and is in a valid connection state, executes the
-  // given function on the client world and player object in a thread safe way.
-  // Returns true if function was called, false if client was not found or in
-  // an invalid connection state.
-  [[nodiscard]] std::expected<bool, StarException> executeForClient(ConnectionId clientId, std::function<std::expected<void, StarException>(WorldServer&, std::shared_ptr<Player>)> action);
-  [[nodiscard]] std::expected<void, StarException> disconnectClient(ConnectionId clientId, String const& reason);
-  [[nodiscard]] std::expected<void, StarException> banUser(ConnectionId clientId, String const& reason, std::pair<bool, bool> banType, std::optional<int> timeout);
-  [[nodiscard]] std::expected<bool, StarException> unbanIp(String const& addressString);
-  [[nodiscard]] std::expected<bool, StarException> unbanUuid(String const& uuidString);
+    // If the client exists and is in a valid connection state, executes the
+    // given function on the client world and player object in a thread safe way.
+    // Returns true if function was called, false if client was not found or in
+    // an invalid connection state.
+    [[nodiscard]] std::expected<bool, StarException> execute_for_client(
+        ConnectionId clientId,
+        std::function<std::expected<void, StarException>(WorldServer&, std::shared_ptr<Player>)>
+            action);
+    [[nodiscard]] std::expected<void, StarException> disconnect_client(ConnectionId clientId,
+                                                                       String const& reason);
+    [[nodiscard]] std::expected<void, StarException> ban_user(ConnectionId clientId,
+                                                              String const& reason,
+                                                              std::pair<bool, bool> banType,
+                                                              std::optional<int> timeout);
+    [[nodiscard]] std::expected<bool, StarException> unban_ip(String const& addressString);
+    [[nodiscard]] std::expected<bool, StarException> unban_uuid(String const& uuidString);
 
-  [[nodiscard]] std::expected<bool, StarException> updatePlanetType(CelestialCoordinate const& coordinate, String const& newType, String const& weatherBiome);
+    [[nodiscard]] std::expected<bool, StarException>
+    update_planet_type(CelestialCoordinate const& coordinate, String const& newType,
+                       String const& weatherBiome);
 
-  [[nodiscard]] std::expected<bool, StarException> setWeather(CelestialCoordinate const& coordinate, String const& weatherName, bool force = false);
+    [[nodiscard]] std::expected<bool, StarException>
+    set_weather(CelestialCoordinate const& coordinate, String const& weatherName,
+                bool force = false);
 
-  [[nodiscard]] std::expected<StringList, StarException> weatherList(CelestialCoordinate const& coordinate);
-  
-  [[nodiscard]] std::expected<void, StarException> createCustomWorld(CustomWorldId const& customWorld, std::shared_ptr<WorldTemplate> worldTemplate);
+    [[nodiscard]] std::expected<StringList, StarException>
+    weather_list(CelestialCoordinate const& coordinate);
 
-  [[nodiscard]] std::expected<bool, StarException> sendPacket(ConnectionId clientId, std::shared_ptr<Packet> packet);
-  
-  [[nodiscard]] std::expected<void, StarException> passMessage(Universe::Message&& message) override;
-  
-  [[nodiscard]] std::expected<RpcPromise<Json>, StarException> sendUniverseMessage(ConnectionId const& connectionId, String const& message, JsonArray const& args = {}) override;
-  
-  [[nodiscard]] MessageResponseResult receive_message(String const& message, bool const& local, JsonArray const& args) override;
+    [[nodiscard]] std::expected<void, StarException>
+    create_custom_world(CustomWorldId const& customWorld,
+                        std::shared_ptr<WorldTemplate> worldTemplate);
 
+    [[nodiscard]] std::expected<bool, StarException> send_packet(ConnectionId clientId,
+                                                                 std::shared_ptr<Packet> packet);
+
+    [[nodiscard]] std::expected<void, StarException>
+    pass_message(Universe::Message&& message) override;
+
+    [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
+    send_universe_message(ConnectionId const& connectionId, String const& message,
+                          JsonArray const& args = {}) override;
+
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool const& local,
+                                                        JsonArray const& args) override;
 protected:
-  [[nodiscard]] std::expected<void, StarException> run() override;
-
+    [[nodiscard]] std::expected<void, StarException> run() override;
 private:
-  [[nodiscard]] std::expected<void, StarException> initialize();
-  [[nodiscard]] std::expected<void, StarException> runLoop(std::stop_token stopToken);
-  [[nodiscard]] std::expected<void, StarException> shutdown();
-  bool m_closed = false;
-  bool m_initialized = false;
-  bool shutdownThreadsJoined() const;
+    friend struct UniverseServerPersistenceTestAccess;
+    friend struct UniverseServerTempWorldTestAccess;
 
-  struct TimeoutBan {
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> banExpiry;
-    String reason;
-    std::optional<HostAddress> ip;
-    std::optional<Uuid> uuid;
-  };
-  
-  struct WorldServerPromise {
-    std::variant<WorkerPoolPromise<std::shared_ptr<WorldServerThread>>, RpcPromise<WorldChunks>> currentPromise;
-    std::optional<std::function<WorkerPoolPromise<std::shared_ptr<WorldServerThread>>(WorldChunks)>> producer;
-    WorldServerPromise(std::function<WorkerPoolPromise<std::shared_ptr<WorldServerThread>>(WorldChunks)> producer, RpcPromise<WorldChunks> promise);
-    WorldServerPromise(WorkerPoolPromise<std::shared_ptr<WorldServerThread>> promise);
-    
-    [[nodiscard]] std::expected<bool, StarException> done() const;
-    [[nodiscard]] std::expected<bool, StarException> poll();
-    
-    [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> get();
-  };
+    [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> run_loop_(std::stop_token stopToken);
+    [[nodiscard]] std::expected<void, StarException> shutdown_();
+    bool closed_ = false;
+    bool initialized_ = false;
+    bool shutdown_threads_joined_() const;
 
-  enum class TcpState : std::uint8_t { No, Yes, Fuck };
+    struct TimeoutBan {
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> banExpiry;
+        String reason;
+        std::optional<HostAddress> ip;
+        std::optional<Uuid> uuid;
+    };
 
-  [[nodiscard]] std::expected<void, StarException> processUniverseFlags();
-  [[nodiscard]] std::expected<void, StarException> send_pending_chat();
-  [[nodiscard]] std::expected<void, StarException> updateTeams();
-  [[nodiscard]] std::expected<void, StarException> update_ships();
-  [[nodiscard]] std::expected<void, StarException> sendClockUpdates();
-  [[nodiscard]] std::expected<void, StarException> send_client_context_update(ServerClientContext& client);
-  [[nodiscard]] std::expected<void, StarException> send_client_context_updates();
-  [[nodiscard]] std::expected<void, StarException> kickErroredPlayers();
-  [[nodiscard]] std::expected<void, StarException> reapConnections();
-  [[nodiscard]] std::expected<void, StarException> processPlanetTypeChanges();
-  [[nodiscard]] std::expected<void, StarException> warpPlayers();
-  [[nodiscard]] std::expected<void, StarException> flyShips();
-  [[nodiscard]] std::expected<void, StarException> arriveShips();
-  [[nodiscard]] std::expected<void, StarException> respond_to_celestial_requests();
-  [[nodiscard]] std::expected<void, StarException> process_chat();
-  [[nodiscard]] std::expected<void, StarException> clearBrokenWorlds();
-  [[nodiscard]] std::expected<void, StarException> handleWorldMessages();
-  [[nodiscard]] std::expected<void, StarException> handleUniverseMessages();
-  [[nodiscard]] std::expected<void, StarException> shutdownInactiveWorlds();
-  [[nodiscard]] std::expected<void, StarException> doTriggeredStorage();
+    struct WorldServerPromise {
+        using Worker = WorkerPoolPromise<std::shared_ptr<WorldServerThread>>;
+        using Snapshot = std::shared_ptr<WorldChunks const>;
+        using Producer = std::function<Worker(Snapshot)>;
+        struct WaitingForChunks {
+            RpcPromise<Snapshot> response;
+            Producer producer;
+        };
 
-  [[nodiscard]] std::expected<void, StarException> saveSettings();
-  [[nodiscard]] std::expected<void, StarException> loadSettings();
+        std::variant<Worker, WaitingForChunks> currentPromise;
+        WorldServerPromise(Producer producer, RpcPromise<Snapshot> response);
+        WorldServerPromise(Worker promise);
 
-  [[nodiscard]] std::expected<void, StarException> startLuaScripts();
-  [[nodiscard]] std::expected<void, StarException> updateLua();
-  [[nodiscard]] std::expected<void, StarException> stopLua();
+        bool done() const;
+        [[nodiscard]] std::expected<bool, StarException> poll();
+        [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> get() const;
+    };
 
-  // Either returns the default configured starter world, or a new randomized
-  // starter world, or if a randomized world is not yet available, starts a job
-  // to find a randomized starter world and returns nothing until it is ready.
-  [[nodiscard]] std::expected<std::optional<CelestialCoordinate>, StarException> nextStarterWorld();
+    enum class TcpState : std::uint8_t { No, Yes, Fuck };
 
-  [[nodiscard]] std::expected<void, StarException> loadTempWorldIndex();
-  [[nodiscard]] std::expected<void, StarException> saveTempWorldIndex();
-  String tempWorldFile(InstanceWorldId const& worldId) const;
+    [[nodiscard]] std::expected<void, StarException> process_universe_flags_();
+    [[nodiscard]] std::expected<void, StarException> send_pending_chat_();
+    [[nodiscard]] std::expected<void, StarException> update_teams_();
+    [[nodiscard]] std::expected<void, StarException> update_ships_();
+    [[nodiscard]] std::expected<void, StarException> send_clock_updates_();
+    [[nodiscard]] std::expected<void, StarException>
+    send_client_context_update_(ServerClientContext& client);
+    [[nodiscard]] std::expected<void, StarException> send_client_context_updates_();
+    [[nodiscard]] std::expected<void, StarException> kick_errored_players_();
+    [[nodiscard]] std::expected<void, StarException> reap_connections_();
+    [[nodiscard]] std::expected<void, StarException> process_planet_type_changes_();
+    [[nodiscard]] std::expected<void, StarException> warp_players_();
+    [[nodiscard]] std::expected<void, StarException> fly_ships_();
+    [[nodiscard]] std::expected<void, StarException> arrive_ships_();
+    [[nodiscard]] std::expected<void, StarException> respond_to_celestial_requests_();
+    [[nodiscard]] std::expected<void, StarException> process_chat_();
+    [[nodiscard]] std::expected<void, StarException> clear_broken_worlds_();
+    [[nodiscard]] std::expected<void, StarException> handle_world_messages_();
+    [[nodiscard]] std::expected<void, StarException> handle_universe_messages_();
+    [[nodiscard]] std::expected<void, StarException> shutdown_inactive_worlds_();
+    // The main lock must be held to fence world registration during expiry.
+    [[nodiscard]] std::expected<void, StarException> expire_temp_worlds_();
+    [[nodiscard]] std::expected<void, StarException> do_triggered_storage_();
+    [[nodiscard]] std::expected<void, StarException>
+    sync_connected_client_storage_(std::shared_ptr<ServerClientContext> const& client);
 
-  [[nodiscard]] std::expected<std::optional<String>, StarException> isBannedUser(std::optional<HostAddress> hostAddress, Uuid playerUuid) const;
-  [[nodiscard]] std::expected<void, StarException> doTempBan(ConnectionId clientId, String const& reason, std::pair<bool, bool> banType, int timeout);
-  [[nodiscard]] std::expected<void, StarException> doPermBan(ConnectionId clientId, String const& reason, std::pair<bool, bool> banType);
-  [[nodiscard]] std::expected<void, StarException> removeTimedBan();
+    enum class ClientStoragePhase { Active, Disconnecting };
+    // Requires the clients lock.
+    bool client_storage_current_(std::shared_ptr<ServerClientContext> const& client,
+                                 ClientStoragePhase phase) const;
+    [[nodiscard]] std::expected<void, StarException>
+    refresh_client_world_chunks_(std::shared_ptr<ServerClientContext> const& client,
+                                 ClientStoragePhase phase);
+    [[nodiscard]] std::expected<void, StarException>
+    save_client_context_(std::shared_ptr<ServerClientContext> const& client,
+                         ClientStoragePhase phase);
 
-  [[nodiscard]] std::expected<void, StarException> add_celestial_requests(ConnectionId clientId, List<CelestialRequest> requests);
+    [[nodiscard]] std::expected<void, StarException> save_settings_();
+    [[nodiscard]] std::expected<void, StarException> load_settings_();
 
-  [[nodiscard]] std::expected<void, StarException> worldUpdated(WorldServerThread& worldServer);
-  [[nodiscard]] std::expected<void, StarException> systemWorldUpdated(SystemWorldServerThread& systemWorldServer);
-  [[nodiscard]] std::expected<void, StarException> packetsReceived(UniverseConnectionServer& connectionServer, ConnectionId clientId, List<std::shared_ptr<Packet>> packets);
+    [[nodiscard]] std::expected<void, StarException> start_lua_scripts_();
+    [[nodiscard]] std::expected<void, StarException> update_lua_();
+    [[nodiscard]] std::expected<void, StarException> stop_lua_();
 
-  [[nodiscard]] std::expected<void, StarException> acceptConnection(UniverseConnection connection, std::optional<HostAddress> remoteAddress);
+    // Either returns the default configured starter world, or a new randomized
+    // starter world, or if a randomized world is not yet available, starts a job
+    // to find a randomized starter world and returns nothing until it is ready.
+    [[nodiscard]] std::expected<std::optional<CelestialCoordinate>, StarException>
+    next_starter_world_();
 
-  // Main lock and clients read lock must be held when calling
-  [[nodiscard]] std::expected<WarpToWorld, StarException> resolveWarpAction(WarpAction warpAction, ConnectionId clientId, bool deploy) const;
-  [[nodiscard]] std::expected<bool, StarException> canWarpToShip(ConnectionId clientId, Uuid const& targetShipUuid) const;
+    [[nodiscard]] std::expected<void, StarException> load_temp_world_index_();
+    [[nodiscard]] std::expected<void, StarException> save_temp_world_index_();
+    String temp_world_file_(InstanceWorldId const& worldId) const;
 
-  [[nodiscard]] std::expected<void, StarException> doDisconnection(ConnectionId clientId, String const& reason);
+    [[nodiscard]] std::expected<std::optional<String>, StarException>
+    is_banned_user_(std::optional<HostAddress> hostAddress, Uuid playerUuid) const;
+    [[nodiscard]] std::expected<void, StarException> do_temp_ban_(ConnectionId clientId,
+                                                                  String const& reason,
+                                                                  std::pair<bool, bool> banType,
+                                                                  int timeout);
+    [[nodiscard]] std::expected<void, StarException>
+    do_perm_ban_(ConnectionId clientId, String const& reason, std::pair<bool, bool> banType);
+    [[nodiscard]] std::expected<void, StarException> remove_timed_ban_();
 
-  // Clients read lock must be held when calling
-  std::optional<ConnectionId> getClientForUuid(Uuid const& uuid) const;
+    [[nodiscard]] std::expected<void, StarException>
+    add_celestial_requests_(ConnectionId clientId, List<CelestialRequest> requests);
 
-  // Get the world only if it is already loaded, Main lock must be held when
-  // calling.
-  [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> getWorld(WorldId const& worldId);
+    [[nodiscard]] std::expected<void, StarException> world_updated_(WorldServerThread& worldServer);
+    [[nodiscard]] std::expected<void, StarException>
+    system_world_updated_(SystemWorldServerThread& systemWorldServer);
+    [[nodiscard]] std::expected<void, StarException>
+    packets_received_(UniverseConnectionServer& connectionServer, ConnectionId clientId,
+                      List<std::shared_ptr<Packet>> packets);
 
-  // If the world is not created, block and load it, otherwise just return the
-  // loaded world.  Main lock and Clients read lock must be held when calling.
-  [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> createWorld(WorldId const& worldId);
+    [[nodiscard]] std::expected<void, StarException>
+    accept_connection_(UniverseConnection connection, std::optional<HostAddress> remoteAddress);
 
-  // Trigger off-thread world creation, returns a value when the creation is
-  // finished, either successfully or with an error.  Main lock and Clients
-  // read lock must be held when calling.
-  [[nodiscard]] std::expected<std::optional<std::shared_ptr<WorldServerThread>>, StarException> triggerWorldCreation(WorldId const& worldId);
+    // Main lock and clients read lock must be held when calling
+    [[nodiscard]] std::expected<WarpToWorld, StarException>
+    resolve_warp_action_(WarpAction warpAction, ConnectionId clientId, bool deploy) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    can_warp_to_ship_(ConnectionId clientId, Uuid const& targetShipUuid) const;
 
-  [[nodiscard]] std::expected<void, StarException> retireFailedWorldCreation(
-      WorldId const& worldId, std::optional<WorldServerPromise>& promise, StarException const& error);
+    [[nodiscard]] std::expected<void, StarException>
+    do_disconnection_(ConnectionId clientId, String const& reason,
+                      std::shared_ptr<ServerClientContext> const& expectedClient = {});
 
-  // Main lock and clients read lock must be held when calling world promise
-  // generators
-  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> makeWorldPromise(WorldId const& worldId);
-  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> shipWorldPromise(ClientShipWorldId const& uuid);
-  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> celestial_world_promise(CelestialWorldId const& coordinate);
-  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> instanceWorldPromise(InstanceWorldId const& instanceWorld);
-  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> customWorldPromise(CustomWorldId const& customWorld, std::optional<std::shared_ptr<WorldTemplate>> worldTemplate = {});
-  [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException> clientCustomWorldPromise(ClientCustomWorldId const& clientCustomWorld, std::optional<std::shared_ptr<WorldTemplate>> worldTemplate = {});
-  
-  [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException> startWorldThread(std::shared_ptr<WorldServerThread> thread, WorldId const& worldId);
+    // Clients read lock must be held when calling
+    std::optional<ConnectionId> get_client_for_uuid_(Uuid const& uuid) const;
 
-  [[nodiscard]] std::expected<void, StarException> notifyWorldCreated(WorldId const& worldId);
+    // Get the world only if it is already loaded, Main lock must be held when
+    // calling.
+    [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException>
+    get_world_(WorldId const& worldId, bool includeDisconnected = false);
 
-  // If the system world is not created, initialize it, otherwise return the
-  // already initialized one
-  [[nodiscard]] std::expected<std::shared_ptr<SystemWorldServerThread>, StarException> createSystemWorld(Vec3I const& location);
+    // If the world is not created, block and load it, otherwise just return the
+    // loaded world.  Main lock and Clients read lock must be held when calling.
+    [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException>
+    create_world_(WorldId const& worldId);
 
-  [[nodiscard]] std::expected<bool, StarException> instanceWorldStoredOrActive(InstanceWorldId const& worldId) const;
+    // Trigger off-thread world creation, returns a value when the creation is
+    // finished, either successfully or with an error.  Main lock and Clients
+    // read lock must be held when calling.
+    [[nodiscard]] std::expected<std::optional<std::shared_ptr<WorldServerThread>>, StarException>
+    trigger_world_creation_(WorldId const& worldId);
 
-  // Signal that a world either failed to load, or died due to an exception,
-  // kicks clients if that world is a ship world.  Main lock and clients read
-  // lock must be held when calling.
-  [[nodiscard]] std::expected<void, StarException> worldDiedWithError(WorldId world);
+    [[nodiscard]] std::expected<void, StarException>
+    retire_failed_world_creation_(WorldId const& worldId,
+                                  std::optional<WorldServerPromise>& promise,
+                                  StarException const& error);
 
-  // Get SkyParameters if the coordinate is a valid world, and empty
-  // SkyParameters otherwise.
-  [[nodiscard]] std::expected<SkyParameters, StarException> celestial_sky_parameters(CelestialCoordinate const& coordinate) const;
+    // Main lock and clients read lock must be held when calling world promise
+    // generators
+    [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException>
+    make_world_promise_(WorldId const& worldId);
+    [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException>
+    ship_world_promise_(ClientShipWorldId const& uuid);
+    [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException>
+    celestial_world_promise_(CelestialWorldId const& coordinate);
+    [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException>
+    instance_world_promise_(InstanceWorldId const& instanceWorld);
+    [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException>
+    custom_world_promise_(CustomWorldId const& customWorld,
+                          std::optional<std::shared_ptr<WorldTemplate>> worldTemplate = {});
+    [[nodiscard]] std::expected<std::optional<WorldServerPromise>, StarException>
+    client_custom_world_promise_(ClientCustomWorldId const& id,
+                                 std::optional<std::shared_ptr<WorldTemplate>> worldTemplate = {});
 
-  Root& m_root;
+    [[nodiscard]] std::expected<std::shared_ptr<WorldServerThread>, StarException>
+    start_world_thread_(std::shared_ptr<WorldServerThread> thread, WorldId const& worldId);
 
-  mutable std::recursive_mutex m_mainLock;
-  
-  bool m_isLocal;
+    [[nodiscard]] std::expected<void, StarException> notify_world_created_(WorldId const& worldId);
 
-  String m_storageDirectory;
-  // Outlives all storage users, including during partial initialization.
-  LockFile m_storage_directory_lock;
-  ByteArray m_assetsDigest;
-  StringMap<StringList> m_speciesShips;
-  std::shared_ptr<CelestialMasterDatabase> m_celestial_database;
-  std::shared_ptr<Clock> m_universeClock;
-  std::shared_ptr<UniverseSettings> m_universeSettings;
-  WorkerPool m_workerPool;
+    // If the system world is not created, initialize it, otherwise return the
+    // already initialized one
+    [[nodiscard]] std::expected<std::shared_ptr<SystemWorldServerThread>, StarException>
+    create_system_world_(Vec3I const& location);
 
-  std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_storageTriggerDeadline;
-  std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_clearBrokenWorldsDeadline;
-  std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_lastClockUpdateSent;
-  // Acceptance can start before the native universe thread; shutdown is terminal.
-  std::stop_source m_stopSource;
-  std::atomic<TcpState> m_tcpState;
+    [[nodiscard]] std::expected<bool, StarException>
+    instance_world_stored_or_active_(InstanceWorldId const& worldId) const;
 
-  mutable ReadersWriterMutex m_clientsLock;
-  unsigned m_maxPlayers;
-  IdMap<ConnectionId, std::shared_ptr<ServerClientContext>> m_clients =
-      decltype(m_clients)::with_range<min_client_connection_id, max_client_connection_id>();
-  // Retain context/save/removal ownership after a disconnect error without
-  // re-running disconnect scripts or treating it as an active service client.
-  Set<ConnectionId> m_disconnectingClients;
+    // Signal that a world either failed to load, or died due to an exception,
+    // kicks clients if that world is a ship world.  Main lock and clients read
+    // lock must be held when calling.
+    [[nodiscard]] std::expected<void, StarException> world_died_with_error_(WorldId world);
 
-  std::shared_ptr<std::atomic<bool>> m_pause;
-  bool m_secureWarps;
-  Map<WorldId, std::optional<WorldServerPromise>> m_worlds;
-  // Stopped instances awaiting the existing warp/disconnect paths to deliver
-  // their clients' final packets.  They must not block same-ID recreation.
-  List<std::shared_ptr<WorldServerThread>> m_retiringWorlds;
-  Map<InstanceWorldId, std::pair<std::int64_t, std::int64_t>> m_tempWorldIndex;
-  Map<Vec3I, std::shared_ptr<SystemWorldServerThread>> m_systemWorlds;
-  std::shared_ptr<UniverseConnectionServer> m_connectionServer;
-  std::unique_ptr<TcpServer> m_tcpServer;
+    // Get SkyParameters if the coordinate is a valid world, and empty
+    // SkyParameters otherwise.
+    [[nodiscard]] std::expected<SkyParameters, StarException>
+    celestial_sky_parameters_(CelestialCoordinate const& coordinate) const;
 
-  std::recursive_mutex m_connectionAcceptThreadsMutex;
-  List<ThreadFunction<void>> m_connectionAcceptThreads;
-  LinkedList<std::pair<UniverseConnection, std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>>> m_deadConnections;
+    Root& root_;
 
-  ChatProcessor m_chat_processor;
-  std::shared_ptr<CommandProcessor> m_commandProcessor;
-  std::shared_ptr<TeamManager> m_teamManager;
+    mutable std::recursive_mutex mainLock_;
 
-  enum class WarpAttempt { Requested, Return, OwnShip };
-  struct PendingPlayerWarp {
-    WarpAction action;
-    bool deploy;
-    WarpAttempt attempt = WarpAttempt::Requested;
-  };
-  HashMap<ConnectionId, PendingPlayerWarp> m_pendingPlayerWarps;
-  HashMap<ConnectionId, HashMap<ClientSubWorldId, WorldId>> m_pendingSubWorlds;
-  HashMap<ConnectionId, std::pair<std::tuple<Vec3I, SystemLocation, Json>, std::optional<double>>> m_queuedFlights;
-  HashMap<ConnectionId, std::tuple<Vec3I, SystemLocation, Json>> m_pendingFlights;
-  HashMap<ConnectionId, CelestialCoordinate> m_pendingArrivals;
-  HashMap<ConnectionId, String> m_pendingDisconnections;
-  HashMap<ConnectionId, List<WorkerPoolPromise<CelestialResponse>>> m_pending_celestial_requests;
-  List<std::pair<WorldId, UniverseFlagAction>> m_pendingFlagActions;
-  struct PendingChat {
-    std::weak_ptr<ServerClientContext> origin;
-    String message;
-    ChatSendMode send_mode;
-    JsonObject data;
-  };
-  HashMap<ConnectionId, List<PendingChat>> m_pending_chat;
-  std::optional<WorkerPoolPromise<CelestialCoordinate>> m_nextRandomizedStarterWorld;
-  Map<WorldId, List<WorldServerThread::Message>> m_pendingWorldMessages;
+    bool isLocal_;
 
-  List<TimeoutBan> m_tempBans;
+    String storageDirectory_;
+    // Outlives all storage users, including during partial initialization.
+    LockFile storageDirectoryLock_;
+    ByteArray assetsDigest_;
+    StringMap<StringList> speciesShips_;
+    std::shared_ptr<CelestialMasterDatabase> celestialDatabase_;
+    std::shared_ptr<Clock> universeClock_;
+    std::shared_ptr<UniverseSettings> universeSettings_;
+    // Workers can update the index while the caller waits for them under mainLock_.
+    // The index and its lock outlive the workers.
+    mutable std::mutex tempWorldIndexMutex_;
+    Map<InstanceWorldId, std::pair<std::int64_t, std::int64_t>> tempWorldIndex_;
+    WorkerPool workerPool_;
 
-  std::shared_ptr<LuaRoot> m_luaRoot;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
+        storageTriggerDeadline_;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
+        clearBrokenWorldsDeadline_;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
+        lastClockUpdateSent_;
+    // Acceptance can start before the native universe thread; shutdown is terminal.
+    std::stop_source stopSource_;
+    std::atomic<TcpState> tcpState_;
 
-  using ScriptComponent = LuaMessageScript;
-  StringMap<std::shared_ptr<UniverseServer::ScriptComponent>> m_scriptContexts;
+    mutable ReadersWriterMutex clientsLock_;
+    unsigned maxPlayers_;
+    IdMap<ConnectionId, std::shared_ptr<ServerClientContext>> clients_ =
+        decltype(clients_)::with_range<MIN_CLIENT_CONNECTION_ID, MAX_CLIENT_CONNECTION_ID>();
+    // Retain context/save/removal ownership after a disconnect error without
+    // re-running disconnect scripts or treating it as an active service client.
+    Set<ConnectionId> disconnectingClients_;
+    // Only one teardown attempt may release the main lock on a session's behalf.
+    Set<ConnectionId> disconnectionAttempts_;
 
-  mutable std::recursive_mutex m_messageLock;
-  List<Universe::Message> m_universeMessages;
-  
-  HashMap<Uuid, std::pair<ConnectionId, std::variant<std::monostate, ConnectionId, RpcPromiseKeeper<Json>>>> m_universeMessageResponses;
-  HashMap<Uuid, std::pair<ConnectionId, RpcPromise<Json>>> m_universeMessagePromises;
+    std::shared_ptr<std::atomic<bool>> pause_;
+    bool secureWarps_;
+    Map<WorldId, std::optional<WorldServerPromise>> worlds_;
+    // Old session entries await native-world cleanup, not same-UUID routing.
+    Set<WorldId> disconnectedClientWorlds_;
+    // Stopped instances awaiting the existing warp/disconnect paths to deliver
+    // their clients' final packets.  They must not block same-ID recreation.
+    List<std::shared_ptr<WorldServerThread>> retiringWorlds_;
+    Map<Vec3I, std::shared_ptr<SystemWorldServerThread>> systemWorlds_;
+    std::shared_ptr<UniverseConnectionServer> connectionServer_;
+    std::unique_ptr<TcpServer> tcpServer_;
+
+    std::recursive_mutex connectionAcceptThreadsMutex_;
+    List<ThreadFunction<void>> connectionAcceptThreads_;
+    LinkedList<std::pair<UniverseConnection, std::chrono::time_point<std::chrono::steady_clock,
+                                                                     std::chrono::milliseconds>>>
+        deadConnections_;
+
+    ChatProcessor chatProcessor_;
+    std::shared_ptr<CommandProcessor> commandProcessor_;
+    std::shared_ptr<TeamManager> teamManager_;
+
+    enum class WarpAttempt { Requested, Return, OwnShip };
+    struct PendingPlayerWarp {
+        WarpAction action;
+        bool deploy;
+        WarpAttempt attempt = WarpAttempt::Requested;
+    };
+    HashMap<ConnectionId, PendingPlayerWarp> pendingPlayerWarps_;
+    struct ClientSubWorldChange {
+        std::shared_ptr<ServerClientContext> client;
+        HashMap<ClientSubWorldId, std::optional<WorldId>> requests;
+    };
+    // Network threads only stage changes. The universe thread owns detach,
+    // pending creation, and the retirement acknowledgment.
+    HashMap<ConnectionId, ClientSubWorldChange> subWorldChanges_;
+    HashMap<ConnectionId, HashMap<ClientSubWorldId, WorldId>> pendingSubWorlds_;
+    HashMap<ConnectionId, std::pair<std::tuple<Vec3I, SystemLocation, Json>, std::optional<double>>>
+        queuedFlights_;
+    HashMap<ConnectionId, std::tuple<Vec3I, SystemLocation, Json>> pendingFlights_;
+    HashMap<ConnectionId, CelestialCoordinate> pendingArrivals_;
+    HashMap<ConnectionId, String> pendingDisconnections_;
+    HashMap<ConnectionId, List<WorkerPoolPromise<CelestialResponse>>> pendingCelestialRequests_;
+    // Admitted actions form a prefix; never discard an unexamined suffix on lookup failure.
+    List<PlaceDungeonFlagAction> pendingFlagActions_;
+    std::size_t admittedFlagActions_ = 0;
+    struct PendingChat {
+        std::weak_ptr<ServerClientContext> origin;
+        String message;
+        ChatSendMode sendMode;
+        JsonObject data;
+    };
+    HashMap<ConnectionId, List<PendingChat>> pendingChat_;
+    std::optional<WorkerPoolPromise<CelestialCoordinate>> nextRandomizedStarterWorld_;
+    Map<WorldId, List<WorldServerThread::Message>> pendingWorldMessages_;
+
+    List<TimeoutBan> tempBans_;
+
+    std::shared_ptr<LuaRoot> luaRoot_;
+
+    using ScriptComponent = LuaMessageScript;
+    StringMap<std::shared_ptr<UniverseServer::ScriptComponent>> scriptContexts_;
+
+    mutable std::recursive_mutex messageLock_;
+    List<Universe::Message> universeMessages_;
+
+    HashMap<Uuid, std::pair<ConnectionId,
+                            std::variant<std::monostate, ConnectionId, RpcPromiseKeeper<Json>>>>
+        universeMessageResponses_;
+    HashMap<Uuid, std::pair<ConnectionId, RpcPromise<Json>>> universeMessagePromises_;
 };
 
-}
-
+}  // namespace Star
 
 export module star.universe_server;
 
 export namespace Star {
-  using ::Star::Clock;
-  using ::Star::File;
-  using ::Star::Player;
-  using ::Star::ChatProcessor;
-  using ::Star::CommandProcessor;
-  using ::Star::TeamManager;
-  using ::Star::UniverseServer;
-  using ::Star::WorldTemplate;
-  using ::Star::CelestialMasterDatabase;
-  using ::Star::WorldServer;
-  using ::Star::UniverseSettings;
-  using ::Star::ServerClientContext;
-  using ::Star::UniverseServerExceptionTag;
-  using ::Star::UniverseServerException;
-}
-
+using ::Star::Clock;
+using ::Star::File;
+using ::Star::Player;
+using ::Star::ChatProcessor;
+using ::Star::CommandProcessor;
+using ::Star::TeamManager;
+using ::Star::UniverseServer;
+using ::Star::WorldTemplate;
+using ::Star::CelestialMasterDatabase;
+using ::Star::WorldServer;
+using ::Star::UniverseSettings;
+using ::Star::ServerClientContext;
+using ::Star::UniverseServerExceptionTag;
+using ::Star::UniverseServerException;
+}  // namespace Star

@@ -38,10 +38,10 @@ import star.ordered_set;
 import star.byte_array;
 import star.data_stream_devices;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.net_compatibility;
 import star.worker_pool;
@@ -54,7 +54,6 @@ import star.btree_database;
 import star.image;
 import star.a_star;
 import star.periodic_function;
-
 
 import star.application;
 import star.statistics_service;
@@ -98,11 +97,9 @@ import star.collision_block;
 import star.tile_entity;
 import star.container_entity;
 
-
 import star.container_interactor;
 
 import star.game_timers;
-
 
 import star.inventory;
 import star.widget_parsing;
@@ -198,8 +195,6 @@ import star.uuid;
 import star.warping;
 import star.main_interface;
 
-
-
 import star.merchant_interface;
 import star.augment_item;
 import star.interaction_types;
@@ -217,1312 +212,1292 @@ import star.optional;
 
 namespace Star {
 
-InventoryPane::InventoryPane(GuiContext& guiContext, MainInterface& parent) : Pane(guiContext), m_parent(parent) {}
+InventoryPane::InventoryPane(GuiContext& guiContext, MainInterface& parent)
+    : Pane(guiContext),
+      parent_(parent) {}
 
-std::expected<std::shared_ptr<InventoryPane>, StarException> InventoryPane::create(GuiContext& guiContext, MainInterface& parent, std::shared_ptr<Player> player, std::shared_ptr<ContainerInteractor> containerInteractor) {
-  auto pane = std::shared_ptr<InventoryPane>(new InventoryPane(guiContext, parent));
-  auto base = pane->initializePane();
-  if (!base)
-    return std::unexpected(std::move(base.error()));
-  auto initialized = pane->initialize(std::move(player), std::move(containerInteractor));
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return pane;
+std::expected<std::shared_ptr<InventoryPane>, StarException>
+InventoryPane::create(GuiContext& guiContext, MainInterface& parent, std::shared_ptr<Player> player,
+                      std::shared_ptr<ContainerInteractor> containerInteractor) {
+    auto pane = std::shared_ptr<InventoryPane>(new InventoryPane(guiContext, parent));
+    auto base = pane->initialize_pane();
+    if (!base)
+        return std::unexpected(std::move(base.error()));
+    auto initialized = pane->initialize_(std::move(player), std::move(containerInteractor));
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return pane;
 }
 
-std::expected<void, StarException> InventoryPane::initialize(std::shared_ptr<Player> player, std::shared_ptr<ContainerInteractor> containerInteractor) {
-  m_player = std::move(player);
-  m_containerInteractor = std::move(containerInteractor);
+std::expected<void, StarException>
+InventoryPane::initialize_(std::shared_ptr<Player> player,
+                           std::shared_ptr<ContainerInteractor> containerInteractor) {
+    player_ = std::move(player);
+    containerInteractor_ = std::move(containerInteractor);
 
-  GuiReader invWindowReader(context());
-  auto assetsResult1 = context().root().assets();
-  if (!assetsResult1)
-    return std::unexpected(std::move(assetsResult1.error()));
-  auto jsonResult2 = std::move(*assetsResult1)->json("/interface/windowconfig/playerinventory.config");
-  if (!jsonResult2)
-    return std::unexpected(std::move(jsonResult2.error()));
-  auto config = std::move(*jsonResult2);
+    GuiReader invWindowReader(context());
+    auto assetsResult1 = context().root().assets();
+    if (!assetsResult1)
+        return std::unexpected(std::move(assetsResult1.error()));
+    auto jsonResult2 =
+        std::move(*assetsResult1)->json("/interface/windowconfig/playerinventory.config");
+    if (!jsonResult2)
+        return std::unexpected(std::move(jsonResult2.error()));
+    auto config = std::move(*jsonResult2);
 
-  auto leftClickCallback = [this](String const& bagType, Widget& widget)  -> std::expected<void, StarException> {
-    if (!m_parent)
-      return std::unexpected(StarException("Inventory pane is detached from its interface"));
-    auto& parent = m_parent->get();
-    auto grid = convert_ref<ItemGridWidget>(widget);
-    if (!grid)
-      return std::unexpected(std::move(grid.error()));
-    auto& itemGrid = grid->get();
-    auto index = itemGrid.selectedIndex();
-    if (index >= itemGrid.bagSize() || !std::in_range<std::uint8_t>(index))
-      return {};
-    InventorySlot inventorySlot = BagSlot{bagType, static_cast<std::uint8_t>(index)};
+    auto leftClickCallback = [this](String const& bagType,
+                                    Widget& widget) -> std::expected<void, StarException> {
+        if (!parent_)
+            return std::unexpected(StarException("Inventory pane is detached from its interface"));
+        auto& parent = parent_->get();
+        auto grid = convert_ref<ItemGridWidget>(widget);
+        if (!grid)
+            return std::unexpected(std::move(grid.error()));
+        auto& itemGrid = grid->get();
+        auto index = itemGrid.selected_index();
+        if (index >= itemGrid.bag_size() || !std::in_range<std::uint8_t>(index))
+            return {};
+        InventorySlot inventorySlot = BagSlot{bagType, static_cast<std::uint8_t>(index)};
 
-    auto inventory = m_player->inventory();
-    if (context().shiftHeld()) {
-      {
-        auto selectedItemResult4 = itemGrid.selectedItem();
-        if (!selectedItemResult4)
-          return std::unexpected(std::move(selectedItemResult4.error()));
-        if (auto sourceItem = std::move(*selectedItemResult4)) {
-          if (auto activeMerchantPane = parent.activeMerchantPane()) {
-            auto takeSlotResult5 = inventory->takeSlot(inventorySlot);
-            if (!takeSlotResult5)
-              return std::unexpected(std::move(takeSlotResult5.error()));
-            auto addItemsResult6 = activeMerchantPane->addItems(std::move(*takeSlotResult5));
-            if (!addItemsResult6)
-              return std::unexpected(std::move(addItemsResult6.error()));
-            auto remainder = std::move(*addItemsResult6);
-            if (remainder && !remainder->empty())
-              {
-                auto setItemResult7 = inventory->setItem(inventorySlot, remainder);
-                if (!setItemResult7)
-                  return std::unexpected(std::move(setItemResult7.error()));
-                
-              }
-          } else if (m_containerInteractor->containerOpen()) {
-            auto takeSlotResult8 = inventory->takeSlot(inventorySlot);
-            if (!takeSlotResult8)
-              return std::unexpected(std::move(takeSlotResult8.error()));
-            auto addToContainerResult9 = m_containerInteractor->addToContainer(sourceItem);
-            if (!addToContainerResult9)
-              return std::unexpected(std::move(addToContainerResult9.error()));
-            m_containerSource = inventorySlot;
-            m_expectingSwap = true;
-          } else {
-            for (std::shared_ptr<Pane>& pane : parent.paneManager().getAllPanes()) {
-              auto itemsAtResult10 = inventory->itemsAt(inventorySlot);
-              if (!itemsAtResult10)
-                return std::unexpected(std::move(itemsAtResult10.error()));
-              auto shiftItemFromInventoryResult11 = pane->shiftItemFromInventory(std::move(*itemsAtResult10));
-              if (!shiftItemFromInventoryResult11)
-                return std::unexpected(std::move(shiftItemFromInventoryResult11.error()));
-              auto remainder = std::move(*shiftItemFromInventoryResult11);
-              if (remainder.has_value()) {
-                auto setItemResult12 = inventory->setItem(inventorySlot, remainder.value_or(std::shared_ptr<Item>{}));
-                if (!setItemResult12)
-                  return std::unexpected(std::move(setItemResult12.error()));
-                break;
-              }
-            }
-          }
-        }
-      }
-    } else {
-      auto shiftSwapResult13 = inventory->shiftSwap(inventorySlot);
-      if (!shiftSwapResult13)
-        return std::unexpected(std::move(shiftSwapResult13.error()));
-    }
-  
-  return {};
-};
-
-  auto rightClickCallback = [this](InventorySlot slot)  -> std::expected<void, StarException> {
-    auto inventory = m_player->inventory();
-    {
-      auto itemsAtResult14 = inventory->itemsAt(slot);
-      if (!itemsAtResult14)
-        return std::unexpected(std::move(itemsAtResult14.error()));
-      if (std::shared_ptr<Item> slotItem = std::move(*itemsAtResult14)) {
-        auto swapItem = inventory->swapSlotItem();
-        if (!swapItem || swapItem->empty() || swapItem->could_stack(optional_ref(slotItem))) {
-          std::uint64_t count = swapItem ? swapItem->could_stack(optional_ref(slotItem)) : slotItem->max_stack();
-          if (context().shiftHeld())
-            count = std::max<std::uint64_t>(1, std::min<std::uint64_t>(count, slotItem->count() / 2));
-          else
-            count = 1;
-  
-          {
-            auto takeResult15 = slotItem->take(count);
-            if (!takeResult15)
-              return std::unexpected(std::move(takeResult15.error()));
-            if (auto taken = std::move(*takeResult15)) {
-              if (swapItem)
-                swapItem->stack_with(optional_ref(taken));
-              else
-                {
-                  auto setSwapSlotItemResult16 = inventory->setSwapSlotItem(taken);
-                  if (!setSwapSlotItemResult16)
-                    return std::unexpected(std::move(setSwapSlotItemResult16.error()));
-                  
+        auto inventory = player_->inventory();
+        if (context().shift_held()) {
+            {
+                auto selectedItemResult4 = itemGrid.selected_item();
+                if (!selectedItemResult4)
+                    return std::unexpected(std::move(selectedItemResult4.error()));
+                if (auto sourceItem = std::move(*selectedItemResult4)) {
+                    if (auto activeMerchantPane = parent.active_merchant_pane()) {
+                        auto withdrawnItem = inventory->take_slot(inventorySlot);
+                        if (!withdrawnItem)
+                            return std::unexpected(std::move(withdrawnItem.error()));
+                        auto merchantRemainder =
+                            activeMerchantPane->add_items(std::move(*withdrawnItem));
+                        if (!merchantRemainder)
+                            return std::unexpected(std::move(merchantRemainder.error()));
+                        auto remainder = std::move(*merchantRemainder);
+                        if (remainder && !remainder->empty()) {
+                            auto restoredRemainder = inventory->set_item(inventorySlot, remainder);
+                            if (!restoredRemainder)
+                                return std::unexpected(std::move(restoredRemainder.error()));
+                        }
+                    } else if (containerInteractor_->container_open()) {
+                        auto withdrawnItem = inventory->take_slot(inventorySlot);
+                        if (!withdrawnItem)
+                            return std::unexpected(std::move(withdrawnItem.error()));
+                        auto addToContainerResult9 =
+                            containerInteractor_->add_to_container(sourceItem);
+                        if (!addToContainerResult9)
+                            return std::unexpected(std::move(addToContainerResult9.error()));
+                        containerSource_ = inventorySlot;
+                        expectingSwap_ = true;
+                    } else {
+                        for (std::shared_ptr<Pane>& pane : parent.pane_manager().get_all_panes()) {
+                            auto itemsToTransfer = inventory->items_at(inventorySlot);
+                            if (!itemsToTransfer)
+                                return std::unexpected(std::move(itemsToTransfer.error()));
+                            auto shiftItemFromInventoryResult11 =
+                                pane->shift_item_from_inventory(std::move(*itemsToTransfer));
+                            if (!shiftItemFromInventoryResult11)
+                                return std::unexpected(
+                                    std::move(shiftItemFromInventoryResult11.error()));
+                            auto remainder = std::move(*shiftItemFromInventoryResult11);
+                            if (remainder.has_value()) {
+                                auto storedRemainder =
+                                    inventory->set_item(inventorySlot,
+                                                        remainder.value_or(
+                                                            std::shared_ptr<Item>{}));
+                                if (!storedRemainder)
+                                    return std::unexpected(std::move(storedRemainder.error()));
+                                break;
+                            }
+                        }
+                    }
                 }
             }
-          }
-        } else if (auto augment = as<AugmentItem>(swapItem)) {
-          {
-            auto applyToResult17 = augment->applyTo(slotItem);
-            if (!applyToResult17)
-              return std::unexpected(std::move(applyToResult17.error()));
-            if (auto augmented = std::move(*applyToResult17))
-              {
-                auto setItemResult18 = inventory->setItem(slot, augmented);
-                if (!setItemResult18)
-                  return std::unexpected(std::move(setItemResult18.error()));
-                
-              }
-          }
+        } else {
+            auto swapped = inventory->shift_swap(inventorySlot);
+            if (!swapped)
+                return std::unexpected(std::move(swapped.error()));
         }
-      }
-      else if (auto swapSlot = inventory->swapSlotItem()) {
-        if (std::holds_alternative<EquipmentSlot>(slot)) {
-          if (inventory->item_allowed_as_equipment(swapSlot, std::get<EquipmentSlot>(slot)))
-            {
-              auto takeResult19 = swapSlot->take(1);
-              if (!takeResult19)
-                return std::unexpected(std::move(takeResult19.error()));
-              auto setItemResult20 = inventory->setItem(slot, std::move(*takeResult19));
-              if (!setItemResult20)
-                return std::unexpected(std::move(setItemResult20.error()));
-              
-            }
-        } else if (std::holds_alternative<TrashSlot>(slot)) {
-          auto takeResult21 = swapSlot->take(1);
-          if (!takeResult21)
-            return std::unexpected(std::move(takeResult21.error()));
-          auto setItemResult22 = inventory->setItem(slot, std::move(*takeResult21));
-          if (!setItemResult22)
-            return std::unexpected(std::move(setItemResult22.error()));
-        } else if (std::holds_alternative<BagSlot>(slot)) {
-          {
-            auto itemAllowedInBagResult23 = inventory->itemAllowedInBag(swapSlot, std::get<BagSlot>(slot).bag_name);
-            if (!itemAllowedInBagResult23)
-              return std::unexpected(std::move(itemAllowedInBagResult23.error()));
-            if (std::move(*itemAllowedInBagResult23))
-              {
-                auto takeResult24 = swapSlot->take(1);
-                if (!takeResult24)
-                  return std::unexpected(std::move(takeResult24.error()));
-                auto setItemResult25 = inventory->setItem(slot, std::move(*takeResult24));
-                if (!setItemResult25)
-                  return std::unexpected(std::move(setItemResult25.error()));
-                
-              }
-          }
-        }
-      }
-    }
-  
-  return {};
-};
-
-  auto bagGridCallback = [rightClickCallback](String const& bagType,
-                                              Widget& widget) -> std::expected<void, StarException> {
-    auto grid = convert_ref<ItemGridWidget>(widget);
-    if (!grid)
-      return std::unexpected(std::move(grid.error()));
-    auto index = grid->get().selectedIndex();
-    if (index >= grid->get().bagSize() || !std::in_range<std::uint8_t>(index))
-      return {};
-    auto slot = BagSlot{bagType, static_cast<std::uint8_t>(index)};
-    auto rightClickCallbackResult27 = rightClickCallback(slot);
-    if (!rightClickCallbackResult27)
-      return std::unexpected(std::move(rightClickCallbackResult27.error()));
-
-    return {};
-  };
-
-  auto middle_click = [this](Widget& widget) -> std::expected<void, StarException> {
-    if (!m_player->inWorld()) 
-      return {};
-
-    auto grid = convert_ref<ItemGridWidget>(widget);
-    if (!grid)
-      return std::unexpected(std::move(grid.error()));
-    auto selected = grid->get().selectedItem();
-    if (!selected)
-      return std::unexpected(std::move(selected.error()));
-    if (auto item = as<ObjectItem>(std::move(*selected))) {
-      auto configured = item->instance_value("interactAction");
-      if (!configured)
-        return std::unexpected(std::move(configured.error()));
-      if (*configured) {
-        auto name = configured->to_string();
-        if (!name)
-          return std::unexpected(std::move(name.error()));
-        auto type = parse_interact_action_type(*name);
-        if (!type)
-          return std::unexpected(std::move(type.error()));
-        if (can_open_from_inventory(*type)) {
-          auto data = item->instance_value("interactData", Json());
-          if (!data)
-            return std::unexpected(std::move(data.error()));
-          if (data->is_type(Json::Type::Object)) {
-            auto updated = data->set("openWithInventory", false);
-            if (!updated)
-              return std::unexpected(std::move(updated.error()));
-            *data = std::move(*updated);
-          }
-          return m_player->interact(InteractAction{*type, null_entity_id, std::move(*data)});
-        }
-      }
-    }
-    return {};
-  };
-
-  auto getResult37 = config.get("bagConfig");
-  if (!getResult37)
-    return std::unexpected(std::move(getResult37.error()));
-  Json itemBagConfig = std::move(*getResult37);
-  auto toObjectResult38 = itemBagConfig.to_object();
-  if (!toObjectResult38)
-    return std::unexpected(std::move(toObjectResult38.error()));
-  auto bagOrder = std::move(*toObjectResult38).keys();
-  auto sortByComputedValueResult41 = sort_by_key(bagOrder, [&itemBagConfig](String const& name) -> std::expected<std::int64_t, StarException> {
-      auto getResult39 = itemBagConfig.get(name);
-      if (!getResult39)
-        return std::unexpected(std::move(getResult39.error()));
-      auto getIntResult40 = std::move(*getResult39).get_int("order", 0);
-      if (!getIntResult40)
-        return std::unexpected(std::move(getIntResult40.error()));
-      return std::move(*getIntResult40);
-    });
-  if (!sortByComputedValueResult41)
-    return std::unexpected(std::move(sortByComputedValueResult41.error()));
-  for (auto const& name : bagOrder) {
-    auto getResult42 = itemBagConfig.get(name);
-    if (!getResult42)
-      return std::unexpected(std::move(getResult42.error()));
-    auto getStringResult43 = std::move(*getResult42).get_string("itemGrid");
-    if (!getStringResult43)
-      return std::unexpected(std::move(getStringResult43.error()));
-    auto itemGrid = std::move(*getStringResult43);
-    invWindowReader.registerCallback(
-      itemGrid, [leftClickCallback, name](Widget& widget) mutable -> std::expected<void, StarException> {
-        return leftClickCallback(name, widget);
-      });
-    invWindowReader.registerCallback(
-      itemGrid + ".right", [bagGridCallback, name](Widget& widget) mutable -> std::expected<void, StarException> {
-        return bagGridCallback(name, widget);
-      });
-    invWindowReader.registerCallback(itemGrid + ".middle", middle_click);
-  }
-
-  invWindowReader.registerCallback("close", [this](Widget&)  -> std::expected<void, StarException> {
-      dismiss();
-    
-  return {};
-});
-
-  invWindowReader.registerCallback("sort", [this](Widget&)  -> std::expected<void, StarException> {
-      auto condenseBagStacksResult44 = m_player->inventory()->condenseBagStacks(m_selectedTab);
-      if (!condenseBagStacksResult44)
-        return std::unexpected(std::move(condenseBagStacksResult44.error()));
-      auto sortBagResult45 = m_player->inventory()->sortBag(m_selectedTab);
-      if (!sortBagResult45)
-        return std::unexpected(std::move(sortBagResult45.error()));
-      // Don't show sorted items as new items
-      auto updateItemStateResult46 = m_itemGrids[m_selectedTab]->updateItemState();
-      if (!updateItemStateResult46)
-        return std::unexpected(std::move(updateItemStateResult46.error()));
-      m_itemGrids[m_selectedTab]->clearChangedSlots();
-    
-  return {};
-});
-
-  invWindowReader.registerCallback("gridModeSelector", [this](Widget& widget) -> std::expected<void, StarException> {
-    auto button = convert_ref<ButtonWidget>(widget);
-    if (!button)
-      return std::unexpected(std::move(button.error()));
-    auto selected_value = button->get().data().to_string();
-    if (!selected_value)
-      return std::unexpected(std::move(selected_value.error()));
-    auto selected = std::move(*selected_value);
-    auto tab_lookup = m_tabButtonData.key_of(selected);
-    if (!tab_lookup)
-      return std::unexpected(std::move(tab_lookup.error()));
-    auto tab_selected = selectTab(std::move(*tab_lookup));
-    if (!tab_selected)
-      return std::unexpected(std::move(tab_selected.error()));
-
-    return {};
-  });
-
-  auto registerSlotCallbacks = [&](String name, InventorySlot slot) -> std::expected<void, StarException> {
-    invWindowReader.registerCallback(name, [this, slot](Widget& paneObj) -> std::expected<void, StarException> {
-      if (as_ref<ItemSlotWidget>(paneObj)) {
-        auto shiftSwapResult51 = m_player->inventory()->shiftSwap(slot);
-        if (!shiftSwapResult51)
-          return std::unexpected(std::move(shiftSwapResult51.error()));
-
-      } else
-        return std::unexpected(GuiException("Invalid object type, expected ItemSlotWidget"));
-
-      return {};
-    });
-    invWindowReader.registerCallback(
-      name + ".right", [slot, rightClickCallback](Widget& paneObj) -> std::expected<void, StarException> {
-        if (as_ref<ItemSlotWidget>(paneObj)) {
-          auto rightClickCallbackResult52 = rightClickCallback(slot);
-          if (!rightClickCallbackResult52)
-            return std::unexpected(std::move(rightClickCallbackResult52.error()));
-
-        } else
-          return std::unexpected(GuiException("Invalid object type, expected ItemSlotWidget"));
 
         return {};
-      });
+    };
 
-    return {};
-  };
+    auto rightClickCallback = [this](InventorySlot slot) -> std::expected<void, StarException> {
+        auto inventory = player_->inventory();
+        {
+            auto slotContents = inventory->items_at(slot);
+            if (!slotContents)
+                return std::unexpected(std::move(slotContents.error()));
+            if (std::shared_ptr<Item> slotItem = std::move(*slotContents)) {
+                auto swapItem = inventory->swap_slot_item();
+                if (!swapItem || swapItem->empty() ||
+                    swapItem->could_stack(optional_ref(slotItem))) {
+                    std::uint64_t count = swapItem ? swapItem->could_stack(optional_ref(slotItem))
+                                                   : slotItem->max_stack();
+                    if (context().shift_held())
+                        count =
+                            std::max<std::uint64_t>(1,
+                                                    std::min<std::uint64_t>(count,
+                                                                            slotItem->count() / 2));
+                    else
+                        count = 1;
 
-  {
-    for (auto const& p : equipment_slot_names) {
-      EquipmentSlot slot = p.first;
-      auto registerSlotCallbacksResult54 = registerSlotCallbacks(p.second, slot);
-      if (!registerSlotCallbacksResult54)
-        return std::unexpected(std::move(registerSlotCallbacksResult54.error()));
-      invWindowReader.registerCallback(String(p.second) + ".middle", [slot, this](Widget&)  -> std::expected<void, StarException> {
-        auto inventory = m_player->inventory();
-        inventory->setEquipmentVisibility(slot, !inventory->equipmentVisibility(slot));
-      
-    return {};
-  });
-    }
-  }
-  auto registerSlotCallbacksResult55 = registerSlotCallbacks("trash", TrashSlot());
-  if (!registerSlotCallbacksResult55)
-    return std::unexpected(std::move(registerSlotCallbacksResult55.error()));
-
-  auto getResult56 = config.get("paneLayout");
-  if (!getResult56)
-    return std::unexpected(std::move(getResult56.error()));
-  auto constructResult57 = invWindowReader.construct(std::move(*getResult56), *this);
-  if (!constructResult57)
-    return std::unexpected(std::move(constructResult57.error()));
-
-  auto fetchChildResult58 = fetchChild<ItemSlotWidget>("trash");
-  if (!fetchChildResult58)
-    return std::unexpected(std::move(fetchChildResult58.error()));
-  m_trashSlot = std::move(*fetchChildResult58);
-  auto burn_config = config.get("trashBurnTimeout");
-  if (!burn_config)
-    return std::unexpected(std::move(burn_config.error()));
-  auto burn_duration = std::move(*burn_config).to_float();
-  if (!burn_duration)
-    return std::unexpected(std::move(burn_duration.error()));
-  m_trash_burn = GameTimer(std::move(*burn_duration));
-
-  auto head_overlay = fetchChild<ImageWidget>("techHeadDisabled");
-  if (!head_overlay)
-    return std::unexpected(std::move(head_overlay.error()));
-  m_disabledTechOverlays.push_back(std::move(*head_overlay));
-  auto body_overlay = fetchChild<ImageWidget>("techBodyDisabled");
-  if (!body_overlay)
-    return std::unexpected(std::move(body_overlay.error()));
-  m_disabledTechOverlays.push_back(std::move(*body_overlay));
-  auto legs_overlay = fetchChild<ImageWidget>("techLegsDisabled");
-  if (!legs_overlay)
-    return std::unexpected(std::move(legs_overlay.error()));
-  m_disabledTechOverlays.push_back(std::move(*legs_overlay));
-
-  {
-    for (auto const& p : equipment_slot_names) {
-      {
-        auto fetchChildResult65 = fetchChild<ItemSlotWidget>(p.second);
-        if (!fetchChildResult65)
-          return std::unexpected(std::move(fetchChildResult65.error()));
-        if (auto itemSlot = std::move(*fetchChildResult65)) {
-          auto itemsAtResult66 = m_player->inventory()->itemsAt(p.first);
-          if (!itemsAtResult66)
-            return std::unexpected(std::move(itemsAtResult66.error()));
-          itemSlot->setItem(std::move(*itemsAtResult66));
-          {
-            auto findChildResult67 = itemSlot->findChild<ImageWidget>("hidden");
-            if (!findChildResult67)
-              return std::unexpected(std::move(findChildResult67.error()));
-            if (auto indicator = std::move(*findChildResult67))
-              {
-                auto setVisibilityResult68 = indicator->setVisibility(!m_player->inventory()->equipmentVisibility(p.first));
-                if (!setVisibilityResult68)
-                  return std::unexpected(std::move(setVisibilityResult68.error()));
-                
-              }
-          }
-          if (p.first >= EquipmentSlot::Cosmetic1)
-            {
-              auto hideResult69 = itemSlot->hide();
-              if (!hideResult69)
-                return std::unexpected(std::move(hideResult69.error()));
-              
-            }
-        }
-      }
-    }
-  }
-
-  for (auto const& name : bagOrder) {
-    auto getResult70 = itemBagConfig.get(name);
-    if (!getResult70)
-      return std::unexpected(std::move(getResult70.error()));
-    auto itemTab = std::move(*getResult70);
-    auto getStringResult71 = itemTab.get_string("itemGrid");
-    if (!getStringResult71)
-      return std::unexpected(std::move(getStringResult71.error()));
-    auto fetchChildResult72 = fetchChild<ItemGridWidget>(std::move(*getStringResult71));
-    if (!fetchChildResult72)
-      return std::unexpected(std::move(fetchChildResult72.error()));
-    m_itemGrids[name] = std::move(*fetchChildResult72);
-    auto setItemBagResult73 = m_itemGrids[name]->setItemBag(m_player->inventory()->bagContents(name));
-    if (!setItemBagResult73)
-      return std::unexpected(std::move(setItemBagResult73.error()));
-    auto hideResult74 = m_itemGrids[name]->hide();
-    if (!hideResult74)
-      return std::unexpected(std::move(hideResult74.error()));
-    auto getStringResult75 = itemTab.get_string("newItemMarker");
-    if (!getStringResult75)
-      return std::unexpected(std::move(getStringResult75.error()));
-    auto fetchChildResult76 = fetchChild<Widget>(std::move(*getStringResult75));
-    if (!fetchChildResult76)
-      return std::unexpected(std::move(fetchChildResult76.error()));
-    m_newItemMarkers[name] = std::move(*fetchChildResult76);
-    auto getStringResult77 = itemTab.get_string("tabButtonData");
-    if (!getStringResult77)
-      return std::unexpected(std::move(getStringResult77.error()));
-    m_tabButtonData[name] = std::move(*getStringResult77);
-  }
-  auto selectTabResult78 = selectTab(bagOrder[0]);
-  if (!selectTabResult78)
-    return std::unexpected(std::move(selectTabResult78.error()));
-
-  auto fetchChildResult79 = fetchChild<PortraitWidget>("portrait");
-  if (!fetchChildResult79)
-    return std::unexpected(std::move(fetchChildResult79.error()));
-  auto centralPortrait = std::move(*fetchChildResult79);
-  auto setEntityResult80 = centralPortrait->setEntity(m_player);
-  if (!setEntityResult80)
-    return std::unexpected(std::move(setEntityResult80.error()));
-
-  auto createResult81 = PortraitWidget::create(context(), m_player, PortraitMode::Bust);
-  if (!createResult81)
-    return std::unexpected(std::move(createResult81.error()));
-  auto portrait = std::move(*createResult81);
-  auto setIconModeResult82 = portrait->setIconMode();
-  if (!setIconModeResult82)
-    return std::unexpected(std::move(setIconModeResult82.error()));
-  auto nameResult83 = m_player->name();
-  if (!nameResult83)
-    return std::unexpected(std::move(nameResult83.error()));
-  auto getStringResult84 = config.get_string("subtitle");
-  if (!getStringResult84)
-    return std::unexpected(std::move(getStringResult84.error()));
-  auto setTitleResult85 = setTitle(portrait, std::move(*nameResult83), std::move(*getStringResult84));
-  if (!setTitleResult85)
-    return std::unexpected(std::move(setTitleResult85.error()));
-
-  {
-    auto getBoolResult86 = config.get_bool("alwaysDisplayCosmetics", false);
-    if (!getBoolResult86)
-      return std::unexpected(std::move(getBoolResult86.error()));
-    if ((m_displayingCosmetics = m_alwaysDisplayCosmetics = std::move(*getBoolResult86))) {
-      {
-        for (auto const& p : equipment_slot_names) {
-          if (p.first >= EquipmentSlot::Cosmetic1) {
-            {
-              auto fetchChildResult88 = fetchChild<ItemSlotWidget>(p.second);
-              if (!fetchChildResult88)
-                return std::unexpected(std::move(fetchChildResult88.error()));
-              if (auto itemSlot = std::move(*fetchChildResult88))
-                {
-                  auto setVisibilityResult89 = itemSlot->setVisibility(true);
-                  if (!setVisibilityResult89)
-                    return std::unexpected(std::move(setVisibilityResult89.error()));
-                  
+                    {
+                        auto takeResult15 = slotItem->take(count);
+                        if (!takeResult15)
+                            return std::unexpected(std::move(takeResult15.error()));
+                        if (auto taken = std::move(*takeResult15)) {
+                            if (swapItem)
+                                swapItem->stack_with(optional_ref(taken));
+                            else {
+                                auto assignedSwapItem = inventory->set_swap_slot_item(taken);
+                                if (!assignedSwapItem)
+                                    return std::unexpected(std::move(assignedSwapItem.error()));
+                            }
+                        }
+                    }
+                } else if (auto augment = as<AugmentItem>(swapItem)) {
+                    {
+                        auto applyToResult17 = augment->apply_to(slotItem);
+                        if (!applyToResult17)
+                            return std::unexpected(std::move(applyToResult17.error()));
+                        if (auto augmented = std::move(*applyToResult17)) {
+                            auto storedAugmentedItem = inventory->set_item(slot, augmented);
+                            if (!storedAugmentedItem)
+                                return std::unexpected(std::move(storedAugmentedItem.error()));
+                        }
+                    }
+                }
+            } else if (auto swapSlot = inventory->swap_slot_item()) {
+                if (std::holds_alternative<EquipmentSlot>(slot)) {
+                    if (inventory->item_allowed_as_equipment(swapSlot,
+                                                             std::get<EquipmentSlot>(slot))) {
+                        auto takeResult19 = swapSlot->take(1);
+                        if (!takeResult19)
+                            return std::unexpected(std::move(takeResult19.error()));
+                        auto equippedItem = inventory->set_item(slot, std::move(*takeResult19));
+                        if (!equippedItem)
+                            return std::unexpected(std::move(equippedItem.error()));
+                    }
+                } else if (std::holds_alternative<TrashSlot>(slot)) {
+                    auto takeResult21 = swapSlot->take(1);
+                    if (!takeResult21)
+                        return std::unexpected(std::move(takeResult21.error()));
+                    auto trashedItem = inventory->set_item(slot, std::move(*takeResult21));
+                    if (!trashedItem)
+                        return std::unexpected(std::move(trashedItem.error()));
+                } else if (std::holds_alternative<BagSlot>(slot)) {
+                    {
+                        auto bagAcceptsItem =
+                            inventory->item_allowed_in_bag(swapSlot,
+                                                           std::get<BagSlot>(slot).bagName);
+                        if (!bagAcceptsItem)
+                            return std::unexpected(std::move(bagAcceptsItem.error()));
+                        if (std::move(*bagAcceptsItem)) {
+                            auto takeResult24 = swapSlot->take(1);
+                            if (!takeResult24)
+                                return std::unexpected(std::move(takeResult24.error()));
+                            auto storedBagItem =
+                                inventory->set_item(slot, std::move(*takeResult24));
+                            if (!storedBagItem)
+                                return std::unexpected(std::move(storedBagItem.error()));
+                        }
+                    }
                 }
             }
-          }
         }
-      }
+
+        return {};
+    };
+
+    auto bagGridCallback =
+        [rightClickCallback](String const& bagType,
+                             Widget& widget) -> std::expected<void, StarException> {
+        auto grid = convert_ref<ItemGridWidget>(widget);
+        if (!grid)
+            return std::unexpected(std::move(grid.error()));
+        auto index = grid->get().selected_index();
+        if (index >= grid->get().bag_size() || !std::in_range<std::uint8_t>(index))
+            return {};
+        auto slot = BagSlot{bagType, static_cast<std::uint8_t>(index)};
+        auto rightClickCallbackResult27 = rightClickCallback(slot);
+        if (!rightClickCallbackResult27)
+            return std::unexpected(std::move(rightClickCallbackResult27.error()));
+
+        return {};
+    };
+
+    auto middleClick = [this](Widget& widget) -> std::expected<void, StarException> {
+        if (!player_->in_world())
+            return {};
+
+        auto grid = convert_ref<ItemGridWidget>(widget);
+        if (!grid)
+            return std::unexpected(std::move(grid.error()));
+        auto selected = grid->get().selected_item();
+        if (!selected)
+            return std::unexpected(std::move(selected.error()));
+        if (auto item = as<ObjectItem>(std::move(*selected))) {
+            auto configured = item->instance_value("interactAction");
+            if (!configured)
+                return std::unexpected(std::move(configured.error()));
+            if (*configured) {
+                auto name = configured->to_string();
+                if (!name)
+                    return std::unexpected(std::move(name.error()));
+                auto type = parse_interact_action_type(*name);
+                if (!type)
+                    return std::unexpected(std::move(type.error()));
+                if (can_open_from_inventory(*type)) {
+                    auto data = item->instance_value("interactData", Json());
+                    if (!data)
+                        return std::unexpected(std::move(data.error()));
+                    if (data->is_type(Json::Type::Object)) {
+                        auto updated = data->set("openWithInventory", false);
+                        if (!updated)
+                            return std::unexpected(std::move(updated.error()));
+                        *data = std::move(*updated);
+                    }
+                    return player_->interact(
+                        InteractAction{*type, NULL_ENTITY_ID, std::move(*data)});
+                }
+            }
+        }
+        return {};
+    };
+
+    auto getResult37 = config.get("bagConfig");
+    if (!getResult37)
+        return std::unexpected(std::move(getResult37.error()));
+    Json itemBagConfig = std::move(*getResult37);
+    auto toObjectResult38 = itemBagConfig.to_object();
+    if (!toObjectResult38)
+        return std::unexpected(std::move(toObjectResult38.error()));
+    auto bagOrder = std::move(*toObjectResult38).keys();
+    auto sortByComputedValueResult41 =
+        sort_by_key(bagOrder,
+                    [&itemBagConfig](
+                        String const& name) -> std::expected<std::int64_t, StarException> {
+                        auto getResult39 = itemBagConfig.get(name);
+                        if (!getResult39)
+                            return std::unexpected(std::move(getResult39.error()));
+                        auto getIntResult40 = std::move(*getResult39).get_int("order", 0);
+                        if (!getIntResult40)
+                            return std::unexpected(std::move(getIntResult40.error()));
+                        return std::move(*getIntResult40);
+                    });
+    if (!sortByComputedValueResult41)
+        return std::unexpected(std::move(sortByComputedValueResult41.error()));
+    for (auto const& name : bagOrder) {
+        auto getResult42 = itemBagConfig.get(name);
+        if (!getResult42)
+            return std::unexpected(std::move(getResult42.error()));
+        auto getStringResult43 = std::move(*getResult42).get_string("itemGrid");
+        if (!getStringResult43)
+            return std::unexpected(std::move(getStringResult43.error()));
+        auto itemGrid = std::move(*getStringResult43);
+        invWindowReader.register_callback(itemGrid,
+                                          [leftClickCallback, name](Widget& widget) mutable
+                                              -> std::expected<void, StarException> {
+                                              return leftClickCallback(name, widget);
+                                          });
+        invWindowReader.register_callback(itemGrid + ".right",
+                                          [bagGridCallback, name](Widget& widget) mutable
+                                              -> std::expected<void, StarException> {
+                                              return bagGridCallback(name, widget);
+                                          });
+        invWindowReader.register_callback(itemGrid + ".middle", middleClick);
     }
-  }
 
-  m_expectingSwap = false;
+    invWindowReader.register_callback("close",
+                                      [this](Widget&) -> std::expected<void, StarException> {
+                                          dismiss();
 
-  if (auto item = m_player->inventory()->swapSlotItem())
-    m_currentSwapSlotItem = item->descriptor();
-  auto getResult90 = config.get("sounds");
-  if (!getResult90)
-    return std::unexpected(std::move(getResult90.error()));
-  auto getResult91 = std::move(*getResult90).get("pickup");
-  if (!getResult91)
-    return std::unexpected(std::move(getResult91.error()));
-  auto jsonToStringListResult92 = json_to_string_list(std::move(*getResult91));
-  if (!jsonToStringListResult92)
-    return std::unexpected(std::move(jsonToStringListResult92.error()));
-  m_pickUpSounds = std::move(*jsonToStringListResult92);
-  auto getResult93 = config.get("sounds");
-  if (!getResult93)
-    return std::unexpected(std::move(getResult93.error()));
-  auto getResult94 = std::move(*getResult93).get("putdown");
-  if (!getResult94)
-    return std::unexpected(std::move(getResult94.error()));
-  auto jsonToStringListResult95 = json_to_string_list(std::move(*getResult94));
-  if (!jsonToStringListResult95)
-    return std::unexpected(std::move(jsonToStringListResult95.error()));
-  m_putDownSounds = std::move(*jsonToStringListResult95);
-  auto getResult96 = config.get("sounds");
-  if (!getResult96)
-    return std::unexpected(std::move(getResult96.error()));
-  auto getResult97 = std::move(*getResult96).get("someup");
-  if (!getResult97)
-    return std::unexpected(std::move(getResult97.error()));
-  auto jsonToStringListResult98 = json_to_string_list(std::move(*getResult97));
-  if (!jsonToStringListResult98)
-    return std::unexpected(std::move(jsonToStringListResult98.error()));
-  m_someUpSounds = std::move(*jsonToStringListResult98);
-  auto getResult99 = config.get("sounds");
-  if (!getResult99)
-    return std::unexpected(std::move(getResult99.error()));
-  auto getResult100 = std::move(*getResult99).get("somedown");
-  if (!getResult100)
-    return std::unexpected(std::move(getResult100.error()));
-  auto jsonToStringListResult101 = json_to_string_list(std::move(*getResult100));
-  if (!jsonToStringListResult101)
-    return std::unexpected(std::move(jsonToStringListResult101.error()));
-  m_someDownSounds = std::move(*jsonToStringListResult101);
+                                          return {};
+                                      });
 
-return {};
+    invWindowReader
+        .register_callback("sort", [this](Widget&) -> std::expected<void, StarException> {
+            auto condensedStacks = player_->inventory()->condense_bag_stacks(selectedTab_);
+            if (!condensedStacks)
+                return std::unexpected(std::move(condensedStacks.error()));
+            auto sortedBag = player_->inventory()->sort_bag(selectedTab_);
+            if (!sortedBag)
+                return std::unexpected(std::move(sortedBag.error()));
+            // Don't show sorted items as new items
+            auto updateItemStateResult46 = itemGrids_[selectedTab_]->update_item_state();
+            if (!updateItemStateResult46)
+                return std::unexpected(std::move(updateItemStateResult46.error()));
+            itemGrids_[selectedTab_]->clear_changed_slots();
+
+            return {};
+        });
+
+    invWindowReader.register_callback("gridModeSelector",
+                                      [this](Widget& widget) -> std::expected<void, StarException> {
+                                          auto button = convert_ref<ButtonWidget>(widget);
+                                          if (!button)
+                                              return std::unexpected(std::move(button.error()));
+                                          auto selectedValue = button->get().data().to_string();
+                                          if (!selectedValue)
+                                              return std::unexpected(
+                                                  std::move(selectedValue.error()));
+                                          auto selected = std::move(*selectedValue);
+                                          auto tabLookup = tabButtonData_.key_of(selected);
+                                          if (!tabLookup)
+                                              return std::unexpected(std::move(tabLookup.error()));
+                                          auto tabSelected = select_tab(std::move(*tabLookup));
+                                          if (!tabSelected)
+                                              return std::unexpected(
+                                                  std::move(tabSelected.error()));
+
+                                          return {};
+                                      });
+
+    auto registerSlotCallbacks = [&](String name,
+                                     InventorySlot slot) -> std::expected<void, StarException> {
+        invWindowReader
+            .register_callback(name,
+                               [this, slot](Widget& paneObj) -> std::expected<void, StarException> {
+                                   if (as_ref<ItemSlotWidget>(paneObj)) {
+                                       auto swapped = player_->inventory()->shift_swap(slot);
+                                       if (!swapped)
+                                           return std::unexpected(std::move(swapped.error()));
+
+                                   } else
+                                       return std::unexpected(GuiException(
+                                           "Invalid object type, expected ItemSlotWidget"));
+
+                                   return {};
+                               });
+        invWindowReader
+            .register_callback(name + ".right",
+                               [slot, rightClickCallback](
+                                   Widget& paneObj) -> std::expected<void, StarException> {
+                                   if (as_ref<ItemSlotWidget>(paneObj)) {
+                                       auto rightClickCallbackResult52 = rightClickCallback(slot);
+                                       if (!rightClickCallbackResult52)
+                                           return std::unexpected(
+                                               std::move(rightClickCallbackResult52.error()));
+
+                                   } else
+                                       return std::unexpected(GuiException(
+                                           "Invalid object type, expected ItemSlotWidget"));
+
+                                   return {};
+                               });
+
+        return {};
+    };
+
+    {
+        for (auto const& p : EQUIPMENT_SLOT_NAMES) {
+            EquipmentSlot slot = p.first;
+            auto registerSlotCallbacksResult54 = registerSlotCallbacks(p.second, slot);
+            if (!registerSlotCallbacksResult54)
+                return std::unexpected(std::move(registerSlotCallbacksResult54.error()));
+            invWindowReader
+                .register_callback(String(p.second) + ".middle",
+                                   [slot, this](Widget&) -> std::expected<void, StarException> {
+                                       auto inventory = player_->inventory();
+                                       inventory
+                                           ->set_equipment_visibility(slot,
+                                                                      !inventory
+                                                                           ->equipment_visibility(
+                                                                               slot));
+
+                                       return {};
+                                   });
+        }
+    }
+    auto registerSlotCallbacksResult55 = registerSlotCallbacks("trash", TrashSlot());
+    if (!registerSlotCallbacksResult55)
+        return std::unexpected(std::move(registerSlotCallbacksResult55.error()));
+
+    auto getResult56 = config.get("paneLayout");
+    if (!getResult56)
+        return std::unexpected(std::move(getResult56.error()));
+    auto constructResult57 = invWindowReader.construct(std::move(*getResult56), *this);
+    if (!constructResult57)
+        return std::unexpected(std::move(constructResult57.error()));
+
+    for (std::size_t i = 0; i < techIcons_.size(); ++i)
+        techIcons_[i].widgetName = String("tech") + TECH_TYPE_NAMES[i].second;
+
+    auto fetchChildResult58 = fetch_child<ItemSlotWidget>("trash");
+    if (!fetchChildResult58)
+        return std::unexpected(std::move(fetchChildResult58.error()));
+    trashSlot_ = std::move(*fetchChildResult58);
+    auto burnConfig = config.get("trashBurnTimeout");
+    if (!burnConfig)
+        return std::unexpected(std::move(burnConfig.error()));
+    auto burnDuration = std::move(*burnConfig).to_float();
+    if (!burnDuration)
+        return std::unexpected(std::move(burnDuration.error()));
+    trashBurn_ = GameTimer(std::move(*burnDuration));
+
+    auto headOverlay = fetch_child<ImageWidget>("techHeadDisabled");
+    if (!headOverlay)
+        return std::unexpected(std::move(headOverlay.error()));
+    disabledTechOverlays_.push_back(std::move(*headOverlay));
+    auto bodyOverlay = fetch_child<ImageWidget>("techBodyDisabled");
+    if (!bodyOverlay)
+        return std::unexpected(std::move(bodyOverlay.error()));
+    disabledTechOverlays_.push_back(std::move(*bodyOverlay));
+    auto legsOverlay = fetch_child<ImageWidget>("techLegsDisabled");
+    if (!legsOverlay)
+        return std::unexpected(std::move(legsOverlay.error()));
+    disabledTechOverlays_.push_back(std::move(*legsOverlay));
+
+    {
+        for (auto const& p : EQUIPMENT_SLOT_NAMES) {
+            {
+                auto fetchChildResult65 = fetch_child<ItemSlotWidget>(p.second);
+                if (!fetchChildResult65)
+                    return std::unexpected(std::move(fetchChildResult65.error()));
+                if (auto itemSlot = std::move(*fetchChildResult65)) {
+                    auto equippedItem = player_->inventory()->items_at(p.first);
+                    if (!equippedItem)
+                        return std::unexpected(std::move(equippedItem.error()));
+                    itemSlot->set_item(std::move(*equippedItem));
+                    {
+                        auto findChildResult67 = itemSlot->find_child<ImageWidget>("hidden");
+                        if (!findChildResult67)
+                            return std::unexpected(std::move(findChildResult67.error()));
+                        if (auto indicator = std::move(*findChildResult67)) {
+                            auto setVisibilityResult68 = indicator->set_visibility(
+                                !player_->inventory()->equipment_visibility(p.first));
+                            if (!setVisibilityResult68)
+                                return std::unexpected(std::move(setVisibilityResult68.error()));
+                        }
+                    }
+                    if (p.first >= EquipmentSlot::Cosmetic1) {
+                        auto hideResult69 = itemSlot->hide();
+                        if (!hideResult69)
+                            return std::unexpected(std::move(hideResult69.error()));
+                    }
+                }
+            }
+        }
+    }
+
+    for (auto const& name : bagOrder) {
+        auto getResult70 = itemBagConfig.get(name);
+        if (!getResult70)
+            return std::unexpected(std::move(getResult70.error()));
+        auto itemTab = std::move(*getResult70);
+        auto getStringResult71 = itemTab.get_string("itemGrid");
+        if (!getStringResult71)
+            return std::unexpected(std::move(getStringResult71.error()));
+        auto fetchChildResult72 = fetch_child<ItemGridWidget>(std::move(*getStringResult71));
+        if (!fetchChildResult72)
+            return std::unexpected(std::move(fetchChildResult72.error()));
+        itemGrids_[name] = std::move(*fetchChildResult72);
+        auto setItemBagResult73 =
+            itemGrids_[name]->set_item_bag(player_->inventory()->bag_contents(name));
+        if (!setItemBagResult73)
+            return std::unexpected(std::move(setItemBagResult73.error()));
+        auto hideResult74 = itemGrids_[name]->hide();
+        if (!hideResult74)
+            return std::unexpected(std::move(hideResult74.error()));
+        auto getStringResult75 = itemTab.get_string("newItemMarker");
+        if (!getStringResult75)
+            return std::unexpected(std::move(getStringResult75.error()));
+        auto fetchChildResult76 = fetch_child<Widget>(std::move(*getStringResult75));
+        if (!fetchChildResult76)
+            return std::unexpected(std::move(fetchChildResult76.error()));
+        newItemMarkers_[name] = std::move(*fetchChildResult76);
+        auto getStringResult77 = itemTab.get_string("tabButtonData");
+        if (!getStringResult77)
+            return std::unexpected(std::move(getStringResult77.error()));
+        tabButtonData_[name] = std::move(*getStringResult77);
+    }
+    auto selectTabResult78 = select_tab(bagOrder[0]);
+    if (!selectTabResult78)
+        return std::unexpected(std::move(selectTabResult78.error()));
+
+    auto fetchChildResult79 = fetch_child<PortraitWidget>("portrait");
+    if (!fetchChildResult79)
+        return std::unexpected(std::move(fetchChildResult79.error()));
+    auto centralPortrait = std::move(*fetchChildResult79);
+    auto setEntityResult80 = centralPortrait->set_entity(player_);
+    if (!setEntityResult80)
+        return std::unexpected(std::move(setEntityResult80.error()));
+
+    auto createResult81 = PortraitWidget::create(context(), player_, PortraitMode::Bust);
+    if (!createResult81)
+        return std::unexpected(std::move(createResult81.error()));
+    auto portrait = std::move(*createResult81);
+    auto setIconModeResult82 = portrait->set_icon_mode();
+    if (!setIconModeResult82)
+        return std::unexpected(std::move(setIconModeResult82.error()));
+    auto nameResult83 = player_->name();
+    if (!nameResult83)
+        return std::unexpected(std::move(nameResult83.error()));
+    auto getStringResult84 = config.get_string("subtitle");
+    if (!getStringResult84)
+        return std::unexpected(std::move(getStringResult84.error()));
+    auto setTitleResult85 =
+        set_title(portrait, std::move(*nameResult83), std::move(*getStringResult84));
+    if (!setTitleResult85)
+        return std::unexpected(std::move(setTitleResult85.error()));
+
+    {
+        auto getBoolResult86 = config.get_bool("alwaysDisplayCosmetics", false);
+        if (!getBoolResult86)
+            return std::unexpected(std::move(getBoolResult86.error()));
+        if ((displayingCosmetics_ = alwaysDisplayCosmetics_ = std::move(*getBoolResult86))) {
+            {
+                for (auto const& p : EQUIPMENT_SLOT_NAMES) {
+                    if (p.first >= EquipmentSlot::Cosmetic1) {
+                        {
+                            auto fetchChildResult88 = fetch_child<ItemSlotWidget>(p.second);
+                            if (!fetchChildResult88)
+                                return std::unexpected(std::move(fetchChildResult88.error()));
+                            if (auto itemSlot = std::move(*fetchChildResult88)) {
+                                auto setVisibilityResult89 = itemSlot->set_visibility(true);
+                                if (!setVisibilityResult89)
+                                    return std::unexpected(
+                                        std::move(setVisibilityResult89.error()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    expectingSwap_ = false;
+
+    if (auto item = player_->inventory()->swap_slot_item())
+        currentSwapSlotItem_ = item->descriptor();
+    auto getResult90 = config.get("sounds");
+    if (!getResult90)
+        return std::unexpected(std::move(getResult90.error()));
+    auto getResult91 = std::move(*getResult90).get("pickup");
+    if (!getResult91)
+        return std::unexpected(std::move(getResult91.error()));
+    auto jsonToStringListResult92 = json_to_string_list(std::move(*getResult91));
+    if (!jsonToStringListResult92)
+        return std::unexpected(std::move(jsonToStringListResult92.error()));
+    pickUpSounds_ = std::move(*jsonToStringListResult92);
+    auto getResult93 = config.get("sounds");
+    if (!getResult93)
+        return std::unexpected(std::move(getResult93.error()));
+    auto getResult94 = std::move(*getResult93).get("putdown");
+    if (!getResult94)
+        return std::unexpected(std::move(getResult94.error()));
+    auto jsonToStringListResult95 = json_to_string_list(std::move(*getResult94));
+    if (!jsonToStringListResult95)
+        return std::unexpected(std::move(jsonToStringListResult95.error()));
+    putDownSounds_ = std::move(*jsonToStringListResult95);
+    auto getResult96 = config.get("sounds");
+    if (!getResult96)
+        return std::unexpected(std::move(getResult96.error()));
+    auto getResult97 = std::move(*getResult96).get("someup");
+    if (!getResult97)
+        return std::unexpected(std::move(getResult97.error()));
+    auto jsonToStringListResult98 = json_to_string_list(std::move(*getResult97));
+    if (!jsonToStringListResult98)
+        return std::unexpected(std::move(jsonToStringListResult98.error()));
+    someUpSounds_ = std::move(*jsonToStringListResult98);
+    auto getResult99 = config.get("sounds");
+    if (!getResult99)
+        return std::unexpected(std::move(getResult99.error()));
+    auto getResult100 = std::move(*getResult99).get("somedown");
+    if (!getResult100)
+        return std::unexpected(std::move(getResult100.error()));
+    auto jsonToStringListResult101 = json_to_string_list(std::move(*getResult100));
+    if (!jsonToStringListResult101)
+        return std::unexpected(std::move(jsonToStringListResult101.error()));
+    someDownSounds_ = std::move(*jsonToStringListResult101);
+
+    return {};
 }
 
 std::expected<void, StarException> InventoryPane::displayed() {
-  auto displayedResult102 = Pane::displayed();
-  if (!displayedResult102)
-    return std::unexpected(std::move(displayedResult102.error()));
-  m_expectingSwap = false;
+    auto displayedResult102 = Pane::displayed();
+    if (!displayedResult102)
+        return std::unexpected(std::move(displayedResult102.error()));
+    expectingSwap_ = false;
 
-  for (auto grid : m_itemGrids)
-    {
-      auto updateItemStateResult103 = grid.second->updateItemState();
-      if (!updateItemStateResult103)
-        return std::unexpected(std::move(updateItemStateResult103.error()));
-      
+    for (auto grid : itemGrids_) {
+        auto updateItemStateResult103 = grid.second->update_item_state();
+        if (!updateItemStateResult103)
+            return std::unexpected(std::move(updateItemStateResult103.error()));
     }
-  m_itemGrids[m_selectedTab]->indicateChangedSlots();
-  return {};
+    itemGrids_[selectedTab_]->indicate_changed_slots();
+    return {};
 }
 
-std::expected<std::shared_ptr<Pane>, StarException> InventoryPane::createTooltip(Vec2I const& screenPosition) {
-  std::shared_ptr<Item> item;
-  if (auto child = getChildAt(screenPosition)) {
-    if (auto itemSlot = as<ItemSlotWidget>(child)) {
-      item = itemSlot->item();
-      if (!item) {
-        auto widgetData = itemSlot->data();
-        if (widgetData && widgetData.type() == Json::Type::Object) {
-          {
-            auto optStringResult104 = widgetData.opt_string("tooltipText");
-            if (!optStringResult104)
-              return std::unexpected(std::move(optStringResult104.error()));
-            if (auto text = std::move(*optStringResult104))
-              {
-                auto buildTooltipResult105 = SimpleTooltipBuilder::buildTooltip(context(), *text);
-                if (!buildTooltipResult105)
-                  return std::unexpected(std::move(buildTooltipResult105.error()));
-                return std::move(*buildTooltipResult105);
-              }
-          }
-        }
-      }
-    }
-    if (auto itemGrid = as<ItemGridWidget>(child))
-      {
-        auto itemAtResult106 = itemGrid->itemAt(screenPosition);
-        if (!itemAtResult106)
-          return std::unexpected(std::move(itemAtResult106.error()));
-        item = std::move(*itemAtResult106);
-      }
-  }
-  if (item)
-    {
-      auto buildItemTooltipResult107 = ItemTooltipBuilder::buildItemTooltip(context(), item, m_player);
-      if (!buildItemTooltipResult107)
-        return std::unexpected(std::move(buildItemTooltipResult107.error()));
-      return std::move(*buildItemTooltipResult107);
-    }
-
-  auto techDatabaseResult108 = context().root().techDatabase();
-  if (!techDatabaseResult108)
-    return std::unexpected(std::move(techDatabaseResult108.error()));
-  auto techDatabase = std::move(*techDatabaseResult108);
-  {
-    auto const& enumResult109 = TechTypeNames;
-    if (!enumResult109)
-      return std::unexpected(enumResult109.error());
-    for (auto const& p : (*enumResult109)) {
-      {
-        auto fetchChildResult110 = fetchChild<ImageWidget>(Star::format("tech{}", p.second));
-        if (!fetchChildResult110)
-          return std::unexpected(std::move(fetchChildResult110.error()));
-        if (auto techIcon = std::move(*fetchChildResult110)) {
-          if (techIcon->screenBoundRect().contains(screenPosition)) {
-            if (auto techModule = m_player->techs()->equipped_techs().maybe(p.first))
-              if (techDatabase->contains(*techModule))
-                {
-                  auto techResult111 = techDatabase->tech(*techModule);
-                  if (!techResult111)
-                    return std::unexpected(std::move(techResult111.error()));
-                  auto buildTooltipResult112 = SimpleTooltipBuilder::buildTooltip(context(), std::move(*techResult111).description);
-                  if (!buildTooltipResult112)
-                    return std::unexpected(std::move(buildTooltipResult112.error()));
-                  return std::move(*buildTooltipResult112);
+std::expected<std::shared_ptr<Pane>, StarException>
+InventoryPane::create_tooltip(Vec2I const& screenPosition) {
+    std::shared_ptr<Item> item;
+    if (auto child = get_child_at(screenPosition)) {
+        if (auto itemSlot = as<ItemSlotWidget>(child)) {
+            item = itemSlot->item();
+            if (!item) {
+                auto widgetData = itemSlot->data();
+                if (widgetData && widgetData.type() == Json::Type::Object) {
+                    {
+                        auto optStringResult104 = widgetData.opt_string("tooltipText");
+                        if (!optStringResult104)
+                            return std::unexpected(std::move(optStringResult104.error()));
+                        if (auto text = std::move(*optStringResult104)) {
+                            auto buildTooltipResult105 =
+                                simple_tooltip_builder::build_tooltip(context(), *text);
+                            if (!buildTooltipResult105)
+                                return std::unexpected(std::move(buildTooltipResult105.error()));
+                            return std::move(*buildTooltipResult105);
+                        }
+                    }
                 }
-          }
+            }
         }
-      }
+        if (auto itemGrid = as<ItemGridWidget>(child)) {
+            auto itemAtResult106 = itemGrid->item_at(screenPosition);
+            if (!itemAtResult106)
+                return std::unexpected(std::move(itemAtResult106.error()));
+            item = std::move(*itemAtResult106);
+        }
     }
-  }
+    if (item) {
+        auto buildItemTooltipResult107 =
+            item_tooltip_builder::build_item_tooltip(context(), item, player_);
+        if (!buildItemTooltipResult107)
+            return std::unexpected(std::move(buildItemTooltipResult107.error()));
+        return std::move(*buildItemTooltipResult107);
+    }
 
-  return {};
+    for (std::size_t i = 0; i < techIcons_.size(); ++i) {
+        auto widget = tech_icon_widget_(techIcons_[i]);
+        if (!widget || !widget->screen_bound_rect().contains(screenPosition))
+            continue;
+
+        auto catalog = context().root().tech_database();
+        if (!catalog)
+            return std::unexpected(std::move(catalog.error()));
+        if (auto tech = equipped_tech_config_(**catalog, TECH_TYPE_NAMES[i].first))
+            return simple_tooltip_builder::build_tooltip(context(), *tech->get().description);
+    }
+
+    return {};
 }
 
-std::expected<bool, StarException> InventoryPane::sendEvent(InputEvent const& event) {
-  if (m_alwaysDisplayCosmetics)
-    {
-      auto sendEventResult113 = Pane::sendEvent(event);
-      if (!sendEventResult113)
-        return std::unexpected(std::move(sendEventResult113.error()));
-      return std::move(*sendEventResult113);
+std::expected<bool, StarException> InventoryPane::send_event(InputEvent const& event) {
+    if (alwaysDisplayCosmetics_) {
+        auto sendEventResult113 = Pane::send_event(event);
+        if (!sendEventResult113)
+            return std::unexpected(std::move(sendEventResult113.error()));
+        return std::move(*sendEventResult113);
     }
 
-  if (auto mousePosition = Widget::context().mousePosition(event)) {
-    bool displayingCosmetics = false;
-    {
-      for (auto const& p : equipment_slot_names) {
-        if (p.first >= EquipmentSlot::HeadCosmetic) {
-          {
-            auto fetchChildResult115 = fetchChild<ItemSlotWidget>(p.second);
-            if (!fetchChildResult115)
-              return std::unexpected(std::move(fetchChildResult115.error()));
-            if (auto itemSlot = std::move(*fetchChildResult115)) {
-              if ((displayingCosmetics = itemSlot->inMember(*mousePosition)))
-                break;
+    if (auto mousePosition = Widget::context().mouse_position(event)) {
+        bool displayingCosmetics = false;
+        {
+            for (auto const& p : EQUIPMENT_SLOT_NAMES) {
+                if (p.first >= EquipmentSlot::HeadCosmetic) {
+                    {
+                        auto fetchChildResult115 = fetch_child<ItemSlotWidget>(p.second);
+                        if (!fetchChildResult115)
+                            return std::unexpected(std::move(fetchChildResult115.error()));
+                        if (auto itemSlot = std::move(*fetchChildResult115)) {
+                            if ((displayingCosmetics = itemSlot->in_member(*mousePosition)))
+                                break;
+                        }
+                    }
+                }
             }
-          }
         }
-      }
-    }
 
-    if (m_displayingCosmetics != displayingCosmetics) {
-      {
-        for (auto const& p : equipment_slot_names) {
-          if (p.first >= EquipmentSlot::Cosmetic1) {
+        if (displayingCosmetics_ != displayingCosmetics) {
             {
-              auto fetchChildResult117 = fetchChild<ItemSlotWidget>(p.second);
-              if (!fetchChildResult117)
-                return std::unexpected(std::move(fetchChildResult117.error()));
-              if (auto itemSlot = std::move(*fetchChildResult117))
-                {
-                  auto setVisibilityResult118 = itemSlot->setVisibility(displayingCosmetics);
-                  if (!setVisibilityResult118)
-                    return std::unexpected(std::move(setVisibilityResult118.error()));
-                  
+                for (auto const& p : EQUIPMENT_SLOT_NAMES) {
+                    if (p.first >= EquipmentSlot::Cosmetic1) {
+                        {
+                            auto fetchChildResult117 = fetch_child<ItemSlotWidget>(p.second);
+                            if (!fetchChildResult117)
+                                return std::unexpected(std::move(fetchChildResult117.error()));
+                            if (auto itemSlot = std::move(*fetchChildResult117)) {
+                                auto setVisibilityResult118 =
+                                    itemSlot->set_visibility(displayingCosmetics);
+                                if (!setVisibilityResult118)
+                                    return std::unexpected(
+                                        std::move(setVisibilityResult118.error()));
+                            }
+                        }
+                    }
                 }
             }
-          }
+            displayingCosmetics_ = displayingCosmetics;
         }
-      }
-      m_displayingCosmetics = displayingCosmetics;
     }
-  }
 
-  auto sendEventResult119 = Pane::sendEvent(event);
-  if (!sendEventResult119)
-    return std::unexpected(std::move(sendEventResult119.error()));
-  return std::move(*sendEventResult119);
+    auto sendEventResult119 = Pane::send_event(event);
+    if (!sendEventResult119)
+        return std::unexpected(std::move(sendEventResult119.error()));
+    return std::move(*sendEventResult119);
 }
 
-std::expected<bool, StarException> InventoryPane::giveContainerResult(ContainerResult result) {
-  if (!m_expectingSwap)
+std::expected<bool, StarException> InventoryPane::give_container_result(ContainerResult result) {
+    if (!expectingSwap_)
+        return false;
+
+    for (auto& item : result) {
+        auto inv = player_->inventory();
+        auto triggerPickupEventsResult120 = player_->trigger_pickup_events(item);
+        if (!triggerPickupEventsResult120)
+            return std::unexpected(std::move(triggerPickupEventsResult120.error()));
+
+        auto unstackedRemainder = inv->stack_with(containerSource_, item);
+        if (!unstackedRemainder)
+            return std::unexpected(std::move(unstackedRemainder.error()));
+        auto remainder = std::move(*unstackedRemainder);
+        if (remainder && !remainder->empty()) {
+            auto giveItemResult122 = player_->give_item(remainder);
+            if (!giveItemResult122)
+                return std::unexpected(std::move(giveItemResult122.error()));
+        }
+    }
+
+    expectingSwap_ = false;
+    return true;
+}
+
+std::expected<void, StarException> InventoryPane::update_items() {
+    for (auto& p : itemGrids_) {
+        auto updateItemStateResult123 = p.second->update_item_state();
+        if (!updateItemStateResult123)
+            return std::unexpected(std::move(updateItemStateResult123.error()));
+    }
+
+    return {};
+}
+
+bool InventoryPane::contains_new_items() const {
+    for (auto& p : itemGrids_) {
+        if (p.second->slots_changed())
+            return true;
+    }
     return false;
-
-  for (auto& item : result) {
-    auto inv = m_player->inventory();
-    auto triggerPickupEventsResult120 = m_player->trigger_pickup_events(item);
-    if (!triggerPickupEventsResult120)
-      return std::unexpected(std::move(triggerPickupEventsResult120.error()));
-
-    auto stackWithResult121 = inv->stackWith(m_containerSource, item);
-    if (!stackWithResult121)
-      return std::unexpected(std::move(stackWithResult121.error()));
-    auto remainder = std::move(*stackWithResult121);
-    if (remainder && !remainder->empty())
-      {
-        auto giveItemResult122 = m_player->give_item(remainder);
-        if (!giveItemResult122)
-          return std::unexpected(std::move(giveItemResult122.error()));
-        
-      }
-  }
-
-  m_expectingSwap = false;
-  return true;
 }
 
-std::expected<void, StarException> InventoryPane::updateItems() {
-  for (auto& p : m_itemGrids)
-    {
-      auto updateItemStateResult123 = p.second->updateItemState();
-      if (!updateItemStateResult123)
-        return std::unexpected(std::move(updateItemStateResult123.error()));
-      
+std::expected<void, StarException> InventoryPane::clear_changed_slots() {
+    for (auto& p : itemGrids_) {
+        auto updateItemStateResult124 = p.second->update_item_state();
+        if (!updateItemStateResult124)
+            return std::unexpected(std::move(updateItemStateResult124.error()));
+        p.second->clear_changed_slots();
+    }
+    return {};
+}
+
+std::shared_ptr<ImageWidget> InventoryPane::tech_icon_widget_(TechIconBinding& binding) {
+    // These are direct children. Check the current owner without path parsing
+    // or recasting an unchanged binding, even if an old widget is still alive.
+    auto child = memberHash.find_ref(binding.widgetName);
+    if (!child) {
+        binding.widget.reset();
+        binding.displayedPath.reset();
+        return {};
     }
 
-return {};
+    auto const& owner = child->get();
+    if (binding.widget.owner_before(owner) || owner.owner_before(binding.widget)) {
+        auto widget = as<ImageWidget>(std::shared_ptr<Widget>(owner));
+        binding.widget = widget;
+        binding.displayedPath.reset();
+        return widget;
+    }
+    return binding.widget.lock();
 }
 
-bool InventoryPane::containsNewItems() const {
-  for (auto& p : m_itemGrids) {
-    if (p.second->slotsChanged())
-      return true;
-  }
-  return false;
+std::optional<std::reference_wrapper<TechConfig const>>
+InventoryPane::equipped_tech_config_(TechDatabase const& catalog, TechType type) const {
+    if (auto name = player_->techs().equipped_tech(type))
+        return catalog.find_tech(name->get());
+    return {};
 }
 
-std::expected<void, StarException> InventoryPane::clearChangedSlots() {
-  for (auto& p : m_itemGrids) {
-    auto updateItemStateResult124 = p.second->updateItemState();
-    if (!updateItemStateResult124)
-      return std::unexpected(std::move(updateItemStateResult124.error()));
-    p.second->clearChangedSlots();
-  }
-  return {};
+std::expected<void, StarException> InventoryPane::update_tech_icons_() {
+    auto catalog = context().root().tech_database();
+    if (!catalog)
+        return std::unexpected(std::move(catalog.error()));
+
+    // A new catalog may refer to new image bytes at exactly the same path.
+    if (techIconCatalog_.owner_before(*catalog) || catalog->owner_before(techIconCatalog_)) {
+        techIconCatalog_ = *catalog;
+        for (auto& binding : techIcons_)
+            binding.displayedPath.reset();
+    }
+
+    String const emptyPath;
+    for (std::size_t i = 0; i < techIcons_.size(); ++i) {
+        auto& binding = techIcons_[i];
+        auto widget = tech_icon_widget_(binding);
+        if (!widget)
+            continue;
+
+        auto tech = equipped_tech_config_(**catalog, TECH_TYPE_NAMES[i].first);
+        auto const& path = tech ? tech->get().icon : emptyPath;
+        if (binding.displayedPath && *binding.displayedPath == path)
+            continue;
+        if (!binding.displayedPath && path.empty()) {
+            if (auto image = widget->image(); image && image->empty()) {
+                binding.displayedPath.emplace();
+                continue;
+            }
+        }
+
+        auto desiredPath = path;
+        // A failed transform can mutate the widget, so even the previous path
+        // cannot be regarded as displayed until the next successful update.
+        binding.displayedPath.reset();
+        if (auto set = widget->set_image(desiredPath); !set)
+            return std::unexpected(std::move(set.error()));
+        binding.displayedPath = std::move(desiredPath);
+    }
+
+    return {};
+}
+
+std::expected<void, StarException> InventoryPane::update_pet_panel_() {
+    auto pet = player_->companions()->first_companion("pets");
+    auto portrait = require_child<ImageWidget>("companionSlot");
+    if (!portrait)
+        return std::unexpected(std::move(portrait.error()));
+
+    auto previousWidget = petPortraitWidget_.lock();
+    if (pet && (previousWidget != *portrait || petPortraitCompanion_.lock() != pet)) {
+        // An unsuccessful transform can leave new drawables in the widget. Keep
+        // it hidden and remember the companion only after a successful upload.
+        if (auto hidden = (*portrait)->hide(); !hidden)
+            return std::unexpected(std::move(hidden.error()));
+        petPortraitWidget_ = *portrait;
+        petPortraitCompanion_.reset();
+        if (auto uploaded = (*portrait)->set_drawables(pet->portrait()); !uploaded)
+            return std::unexpected(std::move(uploaded.error()));
+        petPortraitCompanion_ = pet;
+    }
+    if (auto visible = (*portrait)->set_visibility(bool(pet)); !visible)
+        return std::unexpected(std::move(visible.error()));
+
+    if (!pet) {
+        petPortraitCompanion_.reset();
+        if (previousWidget == *portrait) {
+            if (auto cleared = (*portrait)->set_drawables({}); !cleared)
+                return std::unexpected(std::move(cleared.error()));
+        }
+        petPortraitWidget_.reset();
+    }
+
+    auto nameLabel = require_child<LabelWidget>("companionName");
+    if (!nameLabel)
+        return std::unexpected(std::move(nameLabel.error()));
+    auto nameText = [&]() -> std::expected<String, StarException> {
+        if (pet) {
+            auto name = pet->name();
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            if (*name)
+                return (**name).to_upper();
+        }
+        auto assets = context().root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto config = (*assets)->json("/interface/windowconfig/playerinventory.config");
+        if (!config)
+            return std::unexpected(std::move(config.error()));
+        return config->get_string("defaultPetNameLabel");
+    }();
+    if (!nameText)
+        return std::unexpected(std::move(nameText.error()));
+    if (auto labeled = (*nameLabel)->set_text(std::move(*nameText)); !labeled)
+        return std::unexpected(std::move(labeled.error()));
+
+    auto updateStat = [&](String const& labelName,
+                          String const& statName) -> std::expected<void, StarException> {
+        auto label = require_child<LabelWidget>(labelName);
+        if (!label)
+            return std::unexpected(std::move(label.error()));
+        if (pet) {
+            auto stat = pet->stat(statName);
+            if (!stat)
+                return std::unexpected(std::move(stat.error()));
+            if (*stat)
+                return (*label)->set_text(Star::format("{:.1f}", **stat));
+        }
+        return (*label)->set_text({});
+    };
+    if (auto attack = updateStat("companionAttackStat", "attack"); !attack)
+        return std::unexpected(std::move(attack.error()));
+    if (auto defense = updateStat("companionDefenseStat", "defense"); !defense)
+        return std::unexpected(std::move(defense.error()));
+
+    auto healthWidget = fetch_child("companionHealthBar");
+    if (!healthWidget)
+        return std::unexpected(std::move(healthWidget.error()));
+    if (!*healthWidget)
+        return {};
+    auto healthBar = convert<ProgressWidget>(*healthWidget);
+    if (!healthBar)
+        return std::unexpected(std::move(healthBar.error()));
+
+    float current = 0;
+    float maximum = 1;
+    if (pet) {
+        auto health = pet->resource("health");
+        if (!health)
+            return std::unexpected(std::move(health.error()));
+        auto healthMax = pet->resource_max("health");
+        if (!healthMax)
+            return std::unexpected(std::move(healthMax.error()));
+        if (*health && *healthMax) {
+            current = **health;
+            maximum = **healthMax;
+        }
+    }
+    (*healthBar)->set_current_progress_level(current);
+    (*healthBar)->set_max_progress_level(maximum);
+    return {};
 }
 
 std::expected<void, StarException> InventoryPane::update(float dt) {
-  auto inventory = m_player->inventory();
-  auto& context = Widget::context();
+    auto inventory = player_->inventory();
+    auto& context = Widget::context();
 
-  HashSet<std::shared_ptr<Item>> customBarItems;
-  for (std::size_t i = 0; i < inventory->custom_bar_indexes(); ++i) {
-    {
-      auto customBarPrimarySlotResult125 = inventory->custom_bar_primary_slot(i);
-      if (!customBarPrimarySlotResult125)
-        return std::unexpected(std::move(customBarPrimarySlotResult125.error()));
-      if (auto primarySlot = std::move(*customBarPrimarySlotResult125)) {
+    HashSet<std::shared_ptr<Item>> customBarItems;
+    for (std::size_t i = 0; i < inventory->custom_bar_indexes(); ++i) {
         {
-          auto itemsAtResult126 = inventory->itemsAt(*primarySlot);
-          if (!itemsAtResult126)
-            return std::unexpected(std::move(itemsAtResult126.error()));
-          if (auto primaryItem = std::move(*itemsAtResult126))
-            customBarItems.add(primaryItem);
+            auto customBarPrimarySlotResult125 = inventory->custom_bar_primary_slot(i);
+            if (!customBarPrimarySlotResult125)
+                return std::unexpected(std::move(customBarPrimarySlotResult125.error()));
+            if (auto primarySlot = std::move(*customBarPrimarySlotResult125)) {
+                {
+                    auto primaryContents = inventory->items_at(*primarySlot);
+                    if (!primaryContents)
+                        return std::unexpected(std::move(primaryContents.error()));
+                    if (auto primaryItem = std::move(*primaryContents))
+                        customBarItems.add(primaryItem);
+                }
+            }
         }
-      }
-    }
-    {
-      auto customBarSecondarySlotResult127 = inventory->custom_bar_secondary_slot(i);
-      if (!customBarSecondarySlotResult127)
-        return std::unexpected(std::move(customBarSecondarySlotResult127.error()));
-      if (auto secondarySlot = std::move(*customBarSecondarySlotResult127)) {
         {
-          auto itemsAtResult128 = inventory->itemsAt(*secondarySlot);
-          if (!itemsAtResult128)
-            return std::unexpected(std::move(itemsAtResult128.error()));
-          if (auto secondaryItem = std::move(*itemsAtResult128))
-            customBarItems.add(secondaryItem);
-        }
-      }
-    }
-  }
-
-  auto itemsAtResult129 = inventory->itemsAt(TrashSlot());
-  if (!itemsAtResult129)
-    return std::unexpected(std::move(itemsAtResult129.error()));
-  m_trashSlot->setItem(std::move(*itemsAtResult129));
-  m_trashSlot->showLinkIndicator(customBarItems.contains(m_trashSlot->item()));
-  if (auto trashItem = m_trashSlot->item()) {
-    if (m_trash_burn.tick(dt) && trashItem->count() > 0) {
-      m_player->statistics()->recordEvent("trashItem", JsonObject{
-          {"itemName", trashItem->name()},
-          {"count", trashItem->count()},
-          {"category", trashItem->category()}
-        });
-      auto takeResult130 = trashItem->take(trashItem->count());
-      if (!takeResult130)
-        return std::unexpected(std::move(takeResult130.error()));
-    }
-  } else {
-    m_trash_burn.reset();
-  }
-  m_trashSlot->setProgress(m_trash_burn.remaining_fraction());
-
-  {
-    for (auto const& p : equipment_slot_names) {
-      {
-        auto fetchChildResult132 = fetchChild<ItemSlotWidget>(p.second);
-        if (!fetchChildResult132)
-          return std::unexpected(std::move(fetchChildResult132.error()));
-        if (auto itemSlot = std::move(*fetchChildResult132)) {
-          auto itemsAtResult133 = inventory->itemsAt(p.first);
-          if (!itemsAtResult133)
-            return std::unexpected(std::move(itemsAtResult133.error()));
-          itemSlot->setItem(std::move(*itemsAtResult133));
-          itemSlot->showLinkIndicator(customBarItems.contains(itemSlot->item()));
-          {
-            auto findChildResult134 = itemSlot->findChild<ImageWidget>("hidden");
-            if (!findChildResult134)
-              return std::unexpected(std::move(findChildResult134.error()));
-            if (auto indicator = std::move(*findChildResult134))
-              {
-                auto setVisibilityResult135 = indicator->setVisibility(!inventory->equipmentVisibility(p.first));
-                if (!setVisibilityResult135)
-                  return std::unexpected(std::move(setVisibilityResult135.error()));
-                
-              }
-          }
-        }
-      }
-    }
-  }
-
-  auto techDatabaseResult136 = context.root().techDatabase();
-  if (!techDatabaseResult136)
-    return std::unexpected(std::move(techDatabaseResult136.error()));
-  auto techDatabase = std::move(*techDatabaseResult136);
-  {
-    auto const& enumResult137 = TechTypeNames;
-    if (!enumResult137)
-      return std::unexpected(enumResult137.error());
-    for (auto const& p : (*enumResult137)) {
-      {
-        auto fetchChildResult138 = fetchChild<ImageWidget>(Star::format("tech{}", p.second));
-        if (!fetchChildResult138)
-          return std::unexpected(std::move(fetchChildResult138.error()));
-        if (auto techIcon = std::move(*fetchChildResult138)) {
-          if (auto techModule = m_player->techs()->equipped_techs().maybe(p.first)) {
-            if (techDatabase->contains(*techModule)) {
-              auto techResult139 = techDatabase->tech(*techModule);
-              if (!techResult139)
-                return std::unexpected(std::move(techResult139.error()));
-              auto setImageResult140 = techIcon->setImage(std::move(*techResult139).icon);
-              if (!setImageResult140)
-                return std::unexpected(std::move(setImageResult140.error()));
-              continue;
+            auto customBarSecondarySlotResult127 = inventory->custom_bar_secondary_slot(i);
+            if (!customBarSecondarySlotResult127)
+                return std::unexpected(std::move(customBarSecondarySlotResult127.error()));
+            if (auto secondarySlot = std::move(*customBarSecondarySlotResult127)) {
+                {
+                    auto secondaryContents = inventory->items_at(*secondarySlot);
+                    if (!secondaryContents)
+                        return std::unexpected(std::move(secondaryContents.error()));
+                    if (auto secondaryItem = std::move(*secondaryContents))
+                        customBarItems.add(secondaryItem);
+                }
             }
-          }
-          auto setImageResult141 = techIcon->setImage("");
-          if (!setImageResult141)
-            return std::unexpected(std::move(setImageResult141.error()));
         }
-      }
     }
-  }
 
-  if (std::shared_ptr<Item> swapSlot = inventory->swapSlotItem()) {
+    auto trashContents = inventory->items_at(TrashSlot());
+    if (!trashContents)
+        return std::unexpected(std::move(trashContents.error()));
+    trashSlot_->set_item(std::move(*trashContents));
+    trashSlot_->show_link_indicator(customBarItems.contains(trashSlot_->item()));
+    if (auto trashItem = trashSlot_->item()) {
+        if (trashBurn_.tick(dt) && trashItem->count() > 0) {
+            player_->statistics()->record_event("trashItem",
+                                                JsonObject{{"itemName", trashItem->name()},
+                                                           {"count", trashItem->count()},
+                                                           {"category", trashItem->category()}});
+            auto takeResult130 = trashItem->take(trashItem->count());
+            if (!takeResult130)
+                return std::unexpected(std::move(takeResult130.error()));
+        }
+    } else {
+        trashBurn_.reset();
+    }
+    trashSlot_->set_progress(trashBurn_.remaining_fraction());
+
     {
-      auto itemAllowedInBagResult142 = inventory->itemAllowedInBag(swapSlot, m_selectedTab);
-      if (!itemAllowedInBagResult142)
-        return std::unexpected(std::move(itemAllowedInBagResult142.error()));
-      if (!std::move(*itemAllowedInBagResult142)) {
-        for (auto& pair : m_itemGrids) {
-          {
-            bool condition144 = static_cast<bool>(pair.first != m_selectedTab);
-            if (condition144) {
-              auto itemAllowedInBagResult143 = inventory->itemAllowedInBag(swapSlot, pair.first);
-              if (!itemAllowedInBagResult143)
-                return std::unexpected(std::move(itemAllowedInBagResult143.error()));
-              condition144 = static_cast<bool>(std::move(*itemAllowedInBagResult143));
+        for (auto const& p : EQUIPMENT_SLOT_NAMES) {
+            {
+                auto fetchChildResult132 = fetch_child<ItemSlotWidget>(p.second);
+                if (!fetchChildResult132)
+                    return std::unexpected(std::move(fetchChildResult132.error()));
+                if (auto itemSlot = std::move(*fetchChildResult132)) {
+                    auto slotContents = inventory->items_at(p.first);
+                    if (!slotContents)
+                        return std::unexpected(std::move(slotContents.error()));
+                    itemSlot->set_item(std::move(*slotContents));
+                    itemSlot->show_link_indicator(customBarItems.contains(itemSlot->item()));
+                    {
+                        auto findChildResult134 = itemSlot->find_child<ImageWidget>("hidden");
+                        if (!findChildResult134)
+                            return std::unexpected(std::move(findChildResult134.error()));
+                        if (auto indicator = std::move(*findChildResult134)) {
+                            auto setVisibilityResult135 = indicator->set_visibility(
+                                !inventory->equipment_visibility(p.first));
+                            if (!setVisibilityResult135)
+                                return std::unexpected(std::move(setVisibilityResult135.error()));
+                        }
+                    }
+                }
             }
-            if (condition144) {
-              auto selectTabResult145 = selectTab(pair.first);
-              if (!selectTabResult145)
-                return std::unexpected(std::move(selectTabResult145.error()));
-              break;
-            }
-          }
         }
-      }
     }
-  }
 
-  for (auto p : m_itemGrids) {
-    auto updateItemStateResult146 = p.second->updateItemState();
-    if (!updateItemStateResult146)
-      return std::unexpected(std::move(updateItemStateResult146.error()));
-    for (std::size_t i = 0; i < p.second->itemSlots(); ++i) {
-      if (auto itemWidget = p.second->itemWidgetAt(i))
-        itemWidget->showLinkIndicator(customBarItems.contains(itemWidget->item()));
-      else
+    if (auto icons = update_tech_icons_(); !icons)
+        return std::unexpected(std::move(icons.error()));
+
+    if (std::shared_ptr<Item> swapSlot = inventory->swap_slot_item()) {
         {
-          auto warnResult147 = context.root().logger().warn("Could not find item widget {} in item grid {}!", i, p.first);
-          if (!warnResult147)
-            return std::unexpected(std::move(warnResult147.error()));
-          
+            auto selectedBagAcceptsItem = inventory->item_allowed_in_bag(swapSlot, selectedTab_);
+            if (!selectedBagAcceptsItem)
+                return std::unexpected(std::move(selectedBagAcceptsItem.error()));
+            if (!std::move(*selectedBagAcceptsItem)) {
+                for (auto& pair : itemGrids_) {
+                    {
+                        bool condition144 = static_cast<bool>(pair.first != selectedTab_);
+                        if (condition144) {
+                            auto candidateBagAcceptsItem =
+                                inventory->item_allowed_in_bag(swapSlot, pair.first);
+                            if (!candidateBagAcceptsItem)
+                                return std::unexpected(std::move(candidateBagAcceptsItem.error()));
+                            condition144 = static_cast<bool>(std::move(*candidateBagAcceptsItem));
+                        }
+                        if (condition144) {
+                            auto selectTabResult145 = select_tab(pair.first);
+                            if (!selectTabResult145)
+                                return std::unexpected(std::move(selectTabResult145.error()));
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
-  }
 
-  m_itemGrids[m_selectedTab]->clearChangedSlots();
-
-  for (auto& pair : m_newItemMarkers) {
-    if (m_itemGrids[pair.first]->slotsChanged())
-      {
-        auto showResult148 = pair.second->show();
-        if (!showResult148)
-          return std::unexpected(std::move(showResult148.error()));
-        
-      }
-    else
-      {
-        auto hideResult149 = pair.second->hide();
-        if (!hideResult149)
-          return std::unexpected(std::move(hideResult149.error()));
-        
-      }
-  }
-
-  for (auto& techOverlay : m_disabledTechOverlays)
-    {
-      auto setVisibilityResult150 = techOverlay->setVisibility(m_player->tech_overridden());
-      if (!setVisibilityResult150)
-        return std::unexpected(std::move(setVisibilityResult150.error()));
-      
+    for (auto p : itemGrids_) {
+        auto updateItemStateResult146 = p.second->update_item_state();
+        if (!updateItemStateResult146)
+            return std::unexpected(std::move(updateItemStateResult146.error()));
+        for (std::size_t i = 0; i < p.second->item_slots(); ++i) {
+            if (auto itemWidget = p.second->item_widget_at(i))
+                itemWidget->show_link_indicator(customBarItems.contains(itemWidget->item()));
+            else {
+                auto warnResult147 =
+                    context.root().logger().warn("Could not find item widget {} in item grid {}!",
+                                                 i, p.first);
+                if (!warnResult147)
+                    return std::unexpected(std::move(warnResult147.error()));
+            }
+        }
     }
 
-  auto fetchChildResult151 = fetchChild<LabelWidget>("healthtext");
-  if (!fetchChildResult151)
-    return std::unexpected(std::move(fetchChildResult151.error()));
-  auto healthLabel = std::move(*fetchChildResult151);
-  auto maxHealthResult152 = m_player->max_health();
-  if (!maxHealthResult152)
-    return std::unexpected(std::move(maxHealthResult152.error()));
-  auto setTextResult153 = healthLabel->setText(Star::format("{:.1f}", std::move(*maxHealthResult152)));
-  if (!setTextResult153)
-    return std::unexpected(std::move(setTextResult153.error()));
-  auto fetchChildResult154 = fetchChild<LabelWidget>("energytext");
-  if (!fetchChildResult154)
-    return std::unexpected(std::move(fetchChildResult154.error()));
-  auto energyLabel = std::move(*fetchChildResult154);
-  auto maxEnergyResult155 = m_player->max_energy();
-  if (!maxEnergyResult155)
-    return std::unexpected(std::move(maxEnergyResult155.error()));
-  auto setTextResult156 = energyLabel->setText(Star::format("{:.1f}", std::move(*maxEnergyResult155)));
-  if (!setTextResult156)
-    return std::unexpected(std::move(setTextResult156.error()));
-  auto fetchChildResult157 = fetchChild<LabelWidget>("weapontext");
-  if (!fetchChildResult157)
-    return std::unexpected(std::move(fetchChildResult157.error()));
-  auto weaponLabel = std::move(*fetchChildResult157);
-  auto powerMultiplierResult158 = m_player->power_multiplier();
-  if (!powerMultiplierResult158)
-    return std::unexpected(std::move(powerMultiplierResult158.error()));
-  auto setTextResult159 = weaponLabel->setText(Star::format("{:.1f}%", std::move(*powerMultiplierResult158) * 100));
-  if (!setTextResult159)
-    return std::unexpected(std::move(setTextResult159.error()));
-  auto fetchChildResult160 = fetchChild<LabelWidget>("defensetext");
-  if (!fetchChildResult160)
-    return std::unexpected(std::move(fetchChildResult160.error()));
-  auto defenseLabel = std::move(*fetchChildResult160);
-  if (m_player->protection() == 0)
-    {
-      auto setTextResult161 = defenseLabel->setText("--");
-      if (!setTextResult161)
-        return std::unexpected(std::move(setTextResult161.error()));
-      
-    }
-  else
-    {
-      auto setTextResult162 = defenseLabel->setText(Star::format("{:.1f}", m_player->protection()));
-      if (!setTextResult162)
-        return std::unexpected(std::move(setTextResult162.error()));
-      
-    }
+    itemGrids_[selectedTab_]->clear_changed_slots();
 
-  auto fetchChildResult163 = fetchChild<LabelWidget>("lblMoney");
-  if (!fetchChildResult163)
-    return std::unexpected(std::move(fetchChildResult163.error()));
-  auto moneyLabel = std::move(*fetchChildResult163);
-  auto setTextResult164 = moneyLabel->setText(Star::to_string(m_player->currency("money")));
-  if (!setTextResult164)
-    return std::unexpected(std::move(setTextResult164.error()));
+    for (auto& pair : newItemMarkers_) {
+        if (itemGrids_[pair.first]->slots_changed()) {
+            auto showResult148 = pair.second->show();
+            if (!showResult148)
+                return std::unexpected(std::move(showResult148.error()));
 
-  if (m_player->currency("essence") > 0) {
-    auto fetchChildResult165 = fetchChild<ImageWidget>("imgEssenceIcon");
-    if (!fetchChildResult165)
-      return std::unexpected(std::move(fetchChildResult165.error()));
-    auto showResult166 = std::move(*fetchChildResult165)->show();
-    if (!showResult166)
-      return std::unexpected(std::move(showResult166.error()));
-    auto fetchChildResult167 = fetchChild<LabelWidget>("lblEssence");
-    if (!fetchChildResult167)
-      return std::unexpected(std::move(fetchChildResult167.error()));
-    auto essenceLabel = std::move(*fetchChildResult167);
-    auto showResult168 = essenceLabel->show();
-    if (!showResult168)
-      return std::unexpected(std::move(showResult168.error()));
-    auto setTextResult169 = essenceLabel->setText(Star::to_string(m_player->currency("essence")));
-    if (!setTextResult169)
-      return std::unexpected(std::move(setTextResult169.error()));
-  } else {
-    auto fetchChildResult170 = fetchChild<ImageWidget>("imgEssenceIcon");
-    if (!fetchChildResult170)
-      return std::unexpected(std::move(fetchChildResult170.error()));
-    auto hideResult171 = std::move(*fetchChildResult170)->hide();
-    if (!hideResult171)
-      return std::unexpected(std::move(hideResult171.error()));
-    auto fetchChildResult172 = fetchChild<LabelWidget>("lblEssence");
-    if (!fetchChildResult172)
-      return std::unexpected(std::move(fetchChildResult172.error()));
-    auto hideResult173 = std::move(*fetchChildResult172)->hide();
-    if (!hideResult173)
-      return std::unexpected(std::move(hideResult173.error()));
-  }
-
-  auto assetsResult174 = context.root().assets();
-  if (!assetsResult174)
-    return std::unexpected(std::move(assetsResult174.error()));
-  auto jsonResult175 = std::move(*assetsResult174)->json("/interface/windowconfig/playerinventory.config");
-  if (!jsonResult175)
-    return std::unexpected(std::move(jsonResult175.error()));
-  auto config = std::move(*jsonResult175);
-
-  auto pets = m_player->companions()->getCompanions("pets");
-  if (pets.size() > 0) {
-    auto firstResult176 = pets.first();
-    if (!firstResult176)
-      return std::unexpected(std::move(firstResult176.error()));
-    auto pet = firstResult176->get();
-    auto fetchChildResult177 = fetchChild<ImageWidget>("companionSlot");
-    if (!fetchChildResult177)
-      return std::unexpected(std::move(fetchChildResult177.error()));
-    auto companionImage = std::move(*fetchChildResult177);
-    auto setVisibilityResult178 = companionImage->setVisibility(true);
-    if (!setVisibilityResult178)
-      return std::unexpected(std::move(setVisibilityResult178.error()));
-
-    auto setDrawablesResult179 = companionImage->setDrawables(pet->portrait());
-    if (!setDrawablesResult179)
-      return std::unexpected(std::move(setDrawablesResult179.error()));
-    auto fetchChildResult180 = fetchChild<LabelWidget>("companionName");
-    if (!fetchChildResult180)
-      return std::unexpected(std::move(fetchChildResult180.error()));
-    auto nameLabel = std::move(*fetchChildResult180);
-    {
-      auto nameResult181 = pet->name();
-      if (!nameResult181)
-        return std::unexpected(std::move(nameResult181.error()));
-      if (auto name = std::move(*nameResult181)) {
-        auto nameResult182 = pet->name();
-        if (!nameResult182)
-          return std::unexpected(std::move(nameResult182.error()));
-        auto toUpperResult183 = std::move(*nameResult182)->to_upper();
-        if (!toUpperResult183)
-          return std::unexpected(std::move(toUpperResult183.error()));
-        auto setTextResult184 = nameLabel->setText(std::move(*toUpperResult183));
-        if (!setTextResult184)
-          return std::unexpected(std::move(setTextResult184.error()));
-      } else {
-        auto getStringResult185 = config.get_string("defaultPetNameLabel");
-        if (!getStringResult185)
-          return std::unexpected(std::move(getStringResult185.error()));
-        auto setTextResult186 = nameLabel->setText(std::move(*getStringResult185));
-        if (!setTextResult186)
-          return std::unexpected(std::move(setTextResult186.error()));
-      }
-    }
-
-    auto fetchChildResult187 = fetchChild<LabelWidget>("companionAttackStat");
-    if (!fetchChildResult187)
-      return std::unexpected(std::move(fetchChildResult187.error()));
-    auto attackLabel = std::move(*fetchChildResult187);
-    {
-      auto statResult188 = pet->stat("attack");
-      if (!statResult188)
-        return std::unexpected(std::move(statResult188.error()));
-      if (auto attack = std::move(*statResult188)) {
-        auto setTextResult189 = attackLabel->setText(Star::format("{:.1f}", *attack));
-        if (!setTextResult189)
-          return std::unexpected(std::move(setTextResult189.error()));
-      } else {
-        auto setTextResult190 = attackLabel->setText("");
-        if (!setTextResult190)
-          return std::unexpected(std::move(setTextResult190.error()));
-      }
-    }
-
-    auto fetchChildResult191 = fetchChild<LabelWidget>("companionDefenseStat");
-    if (!fetchChildResult191)
-      return std::unexpected(std::move(fetchChildResult191.error()));
-    auto defenseLabel = std::move(*fetchChildResult191);
-    {
-      auto statResult192 = pet->stat("defense");
-      if (!statResult192)
-        return std::unexpected(std::move(statResult192.error()));
-      if (auto defense = std::move(*statResult192)) {
-        auto setTextResult193 = defenseLabel->setText(Star::format("{:.1f}", *defense));
-        if (!setTextResult193)
-          return std::unexpected(std::move(setTextResult193.error()));
-      } else {
-        auto setTextResult194 = defenseLabel->setText("");
-        if (!setTextResult194)
-          return std::unexpected(std::move(setTextResult194.error()));
-      }
-    }
-
-    {
-      auto containsChildResult195 = containsChild("companionHealthBar");
-      if (!containsChildResult195)
-        return std::unexpected(std::move(containsChildResult195.error()));
-      if (std::move(*containsChildResult195)) {
-        auto fetchChildResult196 = fetchChild<ProgressWidget>("companionHealthBar");
-        if (!fetchChildResult196)
-          return std::unexpected(std::move(fetchChildResult196.error()));
-        auto healthBar = std::move(*fetchChildResult196);
-        auto resourceResult197 = pet->resource("health");
-        if (!resourceResult197)
-          return std::unexpected(std::move(resourceResult197.error()));
-        std::optional<float> health = std::move(*resourceResult197);
-        auto resourceMaxResult198 = pet->resourceMax("health");
-        if (!resourceMaxResult198)
-          return std::unexpected(std::move(resourceMaxResult198.error()));
-        std::optional<float> healthMax = std::move(*resourceMaxResult198);
-        if (health && healthMax) {
-          healthBar->setCurrentProgressLevel(*health);
-          healthBar->setMaxProgressLevel(*healthMax);
         } else {
-          healthBar->setCurrentProgressLevel(0);
-          healthBar->setMaxProgressLevel(1);
-        }
-      }
-    }
-  } else {
-    auto fetchChildResult199 = fetchChild<ImageWidget>("companionSlot");
-    if (!fetchChildResult199)
-      return std::unexpected(std::move(fetchChildResult199.error()));
-    auto setVisibilityResult200 = std::move(*fetchChildResult199)->setVisibility(false);
-    if (!setVisibilityResult200)
-      return std::unexpected(std::move(setVisibilityResult200.error()));
-
-    auto fetchChildResult201 = fetchChild<LabelWidget>("companionName");
-    if (!fetchChildResult201)
-      return std::unexpected(std::move(fetchChildResult201.error()));
-    auto getStringResult202 = config.get_string("defaultPetNameLabel");
-    if (!getStringResult202)
-      return std::unexpected(std::move(getStringResult202.error()));
-    auto setTextResult203 = std::move(*fetchChildResult201)->setText(std::move(*getStringResult202));
-    if (!setTextResult203)
-      return std::unexpected(std::move(setTextResult203.error()));
-
-    auto fetchChildResult204 = fetchChild<LabelWidget>("companionAttackStat");
-    if (!fetchChildResult204)
-      return std::unexpected(std::move(fetchChildResult204.error()));
-    auto setTextResult205 = std::move(*fetchChildResult204)->setText("");
-    if (!setTextResult205)
-      return std::unexpected(std::move(setTextResult205.error()));
-    auto fetchChildResult206 = fetchChild<LabelWidget>("companionDefenseStat");
-    if (!fetchChildResult206)
-      return std::unexpected(std::move(fetchChildResult206.error()));
-    auto setTextResult207 = std::move(*fetchChildResult206)->setText("");
-    if (!setTextResult207)
-      return std::unexpected(std::move(setTextResult207.error()));
-
-    {
-      auto containsChildResult208 = containsChild("companionHealthBar");
-      if (!containsChildResult208)
-        return std::unexpected(std::move(containsChildResult208.error()));
-      if (std::move(*containsChildResult208)) {
-        auto fetchChildResult209 = fetchChild<ProgressWidget>("companionHealthBar");
-        if (!fetchChildResult209)
-          return std::unexpected(std::move(fetchChildResult209.error()));
-        auto healthBar = std::move(*fetchChildResult209);
-        healthBar->setCurrentProgressLevel(0);
-        healthBar->setMaxProgressLevel(1);
-      }
-    }
-  }
-
-  if (auto item = inventory->swapSlotItem()) {
-    float pitch = 1.f - (static_cast<float>(item->count()) / static_cast<float>(item->max_stack())) * .2f;
-    if (!m_currentSwapSlotItem || !item->matches(*m_currentSwapSlotItem, true))
-      {
-        auto randFromResult210 = RandomSource(context.root().random().next_u64()).sample_ref(m_pickUpSounds);
-        if (!randFromResult210)
-          return std::unexpected(std::move(randFromResult210.error()));
-        auto playAudioResult211 = context.playAudio(randFromResult210->get(), 0, 1.f, pitch);
-        if (!playAudioResult211)
-          return std::unexpected(std::move(playAudioResult211.error()));
-        
-      }
-    else if (item->count() > m_currentSwapSlotItem->count())
-      {
-        auto randFromResult212 = RandomSource(context.root().random().next_u64()).sample_ref(m_someUpSounds);
-        if (!randFromResult212)
-          return std::unexpected(std::move(randFromResult212.error()));
-        auto playAudioResult213 = context.playAudio(randFromResult212->get(), 0, 1.f, pitch);
-        if (!playAudioResult213)
-          return std::unexpected(std::move(playAudioResult213.error()));
-        
-      }
-    else if (item->count() < m_currentSwapSlotItem->count())
-      {
-        auto randFromResult214 = RandomSource(context.root().random().next_u64()).sample_ref(m_someDownSounds);
-        if (!randFromResult214)
-          return std::unexpected(std::move(randFromResult214.error()));
-        auto playAudioResult215 = context.playAudio(randFromResult214->get(), 0, 1.f, pitch);
-        if (!playAudioResult215)
-          return std::unexpected(std::move(playAudioResult215.error()));
-        
-      }
-
-    m_currentSwapSlotItem = item->descriptor();
-  } else {
-    if (m_currentSwapSlotItem)
-      {
-        auto randFromResult216 = RandomSource(context.root().random().next_u64()).sample_ref(m_putDownSounds);
-        if (!randFromResult216)
-          return std::unexpected(std::move(randFromResult216.error()));
-        auto playAudioResult217 = context.playAudio(randFromResult216->get());
-        if (!playAudioResult217)
-          return std::unexpected(std::move(playAudioResult217.error()));
-        
-      }
-    m_currentSwapSlotItem = {};
-  }
-
-  auto nameResult218 = m_player->name();
-  if (!nameResult218)
-    return std::unexpected(std::move(nameResult218.error()));
-  m_title = std::move(*nameResult218);
-
-  auto updateResult219 = Pane::update(dt);
-  if (!updateResult219)
-    return std::unexpected(std::move(updateResult219.error()));
-
-return {};
-}
-
-std::expected<void, StarException> InventoryPane::selectTab(String const& selected) {
-  for (auto grid : m_itemGrids)
-    {
-      auto hideResult220 = grid.second->hide();
-      if (!hideResult220)
-        return std::unexpected(std::move(hideResult220.error()));
-      
-    }
-  m_selectedTab = selected;
-  auto showResult221 = m_itemGrids[m_selectedTab]->show();
-  if (!showResult221)
-    return std::unexpected(std::move(showResult221.error()));
-  m_itemGrids[m_selectedTab]->indicateChangedSlots();
-
-  auto fetchChildResult222 = fetchChild<ButtonGroupWidget>("gridModeSelector");
-  if (!fetchChildResult222)
-    return std::unexpected(std::move(fetchChildResult222.error()));
-  auto tabs = std::move(*fetchChildResult222);
-  for (auto button : tabs->buttons())
-    {
-      auto toStringResult223 = button.get().data().to_string();
-      if (!toStringResult223)
-        return std::unexpected(std::move(toStringResult223.error()));
-      auto equalsIgnoreCaseResult224 = std::move(*toStringResult223).equals_ignore_case(m_tabButtonData[selected]);
-      if (!equalsIgnoreCaseResult224)
-        return std::unexpected(std::move(equalsIgnoreCaseResult224.error()));
-      if (std::move(*equalsIgnoreCaseResult224))
-        {
-          auto selectResult225 = tabs->select(tabs->id(button));
-          if (!selectResult225)
-            return std::unexpected(std::move(selectResult225.error()));
-          
+            auto hideResult149 = pair.second->hide();
+            if (!hideResult149)
+                return std::unexpected(std::move(hideResult149.error()));
         }
     }
 
-return {};
+    for (auto& techOverlay : disabledTechOverlays_) {
+        auto setVisibilityResult150 = techOverlay->set_visibility(player_->tech_overridden());
+        if (!setVisibilityResult150)
+            return std::unexpected(std::move(setVisibilityResult150.error()));
+    }
+
+    auto fetchChildResult151 = fetch_child<LabelWidget>("healthtext");
+    if (!fetchChildResult151)
+        return std::unexpected(std::move(fetchChildResult151.error()));
+    auto healthLabel = std::move(*fetchChildResult151);
+    auto maxHealthResult152 = player_->max_health();
+    if (!maxHealthResult152)
+        return std::unexpected(std::move(maxHealthResult152.error()));
+    auto setTextResult153 =
+        healthLabel->set_text(Star::format("{:.1f}", std::move(*maxHealthResult152)));
+    if (!setTextResult153)
+        return std::unexpected(std::move(setTextResult153.error()));
+    auto fetchChildResult154 = fetch_child<LabelWidget>("energytext");
+    if (!fetchChildResult154)
+        return std::unexpected(std::move(fetchChildResult154.error()));
+    auto energyLabel = std::move(*fetchChildResult154);
+    auto maxEnergyResult155 = player_->max_energy();
+    if (!maxEnergyResult155)
+        return std::unexpected(std::move(maxEnergyResult155.error()));
+    auto setTextResult156 =
+        energyLabel->set_text(Star::format("{:.1f}", std::move(*maxEnergyResult155)));
+    if (!setTextResult156)
+        return std::unexpected(std::move(setTextResult156.error()));
+    auto fetchChildResult157 = fetch_child<LabelWidget>("weapontext");
+    if (!fetchChildResult157)
+        return std::unexpected(std::move(fetchChildResult157.error()));
+    auto weaponLabel = std::move(*fetchChildResult157);
+    auto powerMultiplierResult158 = player_->power_multiplier();
+    if (!powerMultiplierResult158)
+        return std::unexpected(std::move(powerMultiplierResult158.error()));
+    auto setTextResult159 =
+        weaponLabel->set_text(Star::format("{:.1f}%", std::move(*powerMultiplierResult158) * 100));
+    if (!setTextResult159)
+        return std::unexpected(std::move(setTextResult159.error()));
+    auto fetchChildResult160 = fetch_child<LabelWidget>("defensetext");
+    if (!fetchChildResult160)
+        return std::unexpected(std::move(fetchChildResult160.error()));
+    auto defenseLabel = std::move(*fetchChildResult160);
+    if (player_->protection() == 0) {
+        auto setTextResult161 = defenseLabel->set_text("--");
+        if (!setTextResult161)
+            return std::unexpected(std::move(setTextResult161.error()));
+
+    } else {
+        auto setTextResult162 =
+            defenseLabel->set_text(Star::format("{:.1f}", player_->protection()));
+        if (!setTextResult162)
+            return std::unexpected(std::move(setTextResult162.error()));
+    }
+
+    auto fetchChildResult163 = fetch_child<LabelWidget>("lblMoney");
+    if (!fetchChildResult163)
+        return std::unexpected(std::move(fetchChildResult163.error()));
+    auto moneyLabel = std::move(*fetchChildResult163);
+    auto setTextResult164 = moneyLabel->set_text(Star::to_string(player_->currency("money")));
+    if (!setTextResult164)
+        return std::unexpected(std::move(setTextResult164.error()));
+
+    if (player_->currency("essence") > 0) {
+        auto fetchChildResult165 = fetch_child<ImageWidget>("imgEssenceIcon");
+        if (!fetchChildResult165)
+            return std::unexpected(std::move(fetchChildResult165.error()));
+        auto showResult166 = std::move(*fetchChildResult165)->show();
+        if (!showResult166)
+            return std::unexpected(std::move(showResult166.error()));
+        auto fetchChildResult167 = fetch_child<LabelWidget>("lblEssence");
+        if (!fetchChildResult167)
+            return std::unexpected(std::move(fetchChildResult167.error()));
+        auto essenceLabel = std::move(*fetchChildResult167);
+        auto showResult168 = essenceLabel->show();
+        if (!showResult168)
+            return std::unexpected(std::move(showResult168.error()));
+        auto setTextResult169 =
+            essenceLabel->set_text(Star::to_string(player_->currency("essence")));
+        if (!setTextResult169)
+            return std::unexpected(std::move(setTextResult169.error()));
+    } else {
+        auto fetchChildResult170 = fetch_child<ImageWidget>("imgEssenceIcon");
+        if (!fetchChildResult170)
+            return std::unexpected(std::move(fetchChildResult170.error()));
+        auto hideResult171 = std::move(*fetchChildResult170)->hide();
+        if (!hideResult171)
+            return std::unexpected(std::move(hideResult171.error()));
+        auto fetchChildResult172 = fetch_child<LabelWidget>("lblEssence");
+        if (!fetchChildResult172)
+            return std::unexpected(std::move(fetchChildResult172.error()));
+        auto hideResult173 = std::move(*fetchChildResult172)->hide();
+        if (!hideResult173)
+            return std::unexpected(std::move(hideResult173.error()));
+    }
+
+    if (auto petPanel = update_pet_panel_(); !petPanel)
+        return std::unexpected(std::move(petPanel.error()));
+
+    if (auto item = inventory->swap_slot_item()) {
+        float pitch =
+            1.f - (static_cast<float>(item->count()) / static_cast<float>(item->max_stack())) * .2f;
+        if (!currentSwapSlotItem_ || !item->matches(*currentSwapSlotItem_, true)) {
+            auto randFromResult210 =
+                RandomSource(context.root().random().next_u64()).sample_ref(pickUpSounds_);
+            if (!randFromResult210)
+                return std::unexpected(std::move(randFromResult210.error()));
+            auto playAudioResult211 = context.play_audio(randFromResult210->get(), 0, 1.f, pitch);
+            if (!playAudioResult211)
+                return std::unexpected(std::move(playAudioResult211.error()));
+
+        } else if (item->count() > currentSwapSlotItem_->count()) {
+            auto randFromResult212 =
+                RandomSource(context.root().random().next_u64()).sample_ref(someUpSounds_);
+            if (!randFromResult212)
+                return std::unexpected(std::move(randFromResult212.error()));
+            auto playAudioResult213 = context.play_audio(randFromResult212->get(), 0, 1.f, pitch);
+            if (!playAudioResult213)
+                return std::unexpected(std::move(playAudioResult213.error()));
+
+        } else if (item->count() < currentSwapSlotItem_->count()) {
+            auto randFromResult214 =
+                RandomSource(context.root().random().next_u64()).sample_ref(someDownSounds_);
+            if (!randFromResult214)
+                return std::unexpected(std::move(randFromResult214.error()));
+            auto playAudioResult215 = context.play_audio(randFromResult214->get(), 0, 1.f, pitch);
+            if (!playAudioResult215)
+                return std::unexpected(std::move(playAudioResult215.error()));
+        }
+
+        currentSwapSlotItem_ = item->descriptor();
+    } else {
+        if (currentSwapSlotItem_) {
+            auto randFromResult216 =
+                RandomSource(context.root().random().next_u64()).sample_ref(putDownSounds_);
+            if (!randFromResult216)
+                return std::unexpected(std::move(randFromResult216.error()));
+            auto playAudioResult217 = context.play_audio(randFromResult216->get());
+            if (!playAudioResult217)
+                return std::unexpected(std::move(playAudioResult217.error()));
+        }
+        currentSwapSlotItem_ = {};
+    }
+
+    auto nameResult218 = player_->name();
+    if (!nameResult218)
+        return std::unexpected(std::move(nameResult218.error()));
+    paneTitle = std::move(*nameResult218);
+
+    auto updateResult219 = Pane::update(dt);
+    if (!updateResult219)
+        return std::unexpected(std::move(updateResult219.error()));
+
+    return {};
 }
 
+std::expected<void, StarException> InventoryPane::select_tab(String const& selected) {
+    for (auto grid : itemGrids_) {
+        auto hideResult220 = grid.second->hide();
+        if (!hideResult220)
+            return std::unexpected(std::move(hideResult220.error()));
+    }
+    selectedTab_ = selected;
+    auto showResult221 = itemGrids_[selectedTab_]->show();
+    if (!showResult221)
+        return std::unexpected(std::move(showResult221.error()));
+    itemGrids_[selectedTab_]->indicate_changed_slots();
+
+    auto fetchChildResult222 = fetch_child<ButtonGroupWidget>("gridModeSelector");
+    if (!fetchChildResult222)
+        return std::unexpected(std::move(fetchChildResult222.error()));
+    auto tabs = std::move(*fetchChildResult222);
+    for (auto button : tabs->buttons()) {
+        auto toStringResult223 = button.get().data().to_string();
+        if (!toStringResult223)
+            return std::unexpected(std::move(toStringResult223.error()));
+        auto equalsIgnoreCaseResult224 =
+            std::move(*toStringResult223).equals_ignore_case(tabButtonData_[selected]);
+        if (!equalsIgnoreCaseResult224)
+            return std::unexpected(std::move(equalsIgnoreCaseResult224.error()));
+        if (std::move(*equalsIgnoreCaseResult224)) {
+            auto selectResult225 = tabs->select(tabs->id(button));
+            if (!selectResult225)
+                return std::unexpected(std::move(selectResult225.error()));
+        }
+    }
+
+    return {};
 }
+
+}  // namespace Star

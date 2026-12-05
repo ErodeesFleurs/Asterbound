@@ -26,6 +26,12 @@ These fields are not a promise of retail Starbound support. Consult each page's 
 | Shared item fields | [Shared item parameters](openstarbound/items.md) | Rarity border and tooltip label |
 | Objects | [object](openstarbound/object.md) | Retaining object parameters in dropped items |
 
+## Weather projectiles
+
+In Asterbound `.weather` assets, an entry in `projectiles` can omit `parameters`
+to use the projectile's defaults, just like `"parameters": {}`. Supply an object
+for instance overrides; an explicit `null` is not an empty override object.
+
 ## Related Lua APIs
 
 - [Asset-loading and patch scripts](../lua/openstarbound/assets.md)

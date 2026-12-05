@@ -41,605 +41,726 @@ import star.team_manager;
 
 import star.algorithm;
 namespace Star {
-  
-// update this in the rare case that backwards compat code has to be set up in TeamClient
-extern VersionNumber const TeamManagerVersion = 0;
 
-TeamManager::TeamManager(Root& root, unsigned maxTeamSize, double invitationTimeout, bool secureTeams)
-  : m_root(root), m_maxTeamSize(maxTeamSize), m_polledInvitationTimeout(invitationTimeout), m_secureTeams(secureTeams), m_pvpTeamCounter(1) {}
+// update this in the rare case that backwards compat code has to be set up in TeamClient
+extern VersionNumber const TEAM_MANAGER_VERSION = 0;
+
+namespace {
+
+template <typename Allows, typename Warn>
+std::expected<bool, StarException>
+authorize_team_caller(Json const& arguments, std::optional<Uuid> const& trustedCaller,
+                      bool secureTeams, Allows&& allows, Warn&& warn) {
+    auto authorize = [&](Uuid const& caller, auto const& hex) -> std::expected<bool, StarException> {
+        if (!secureTeams || allows(caller))
+            return true;
+        auto logged = warn(caller, hex);
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+        return false;
+    };
+
+    if (trustedCaller)
+        return authorize(*trustedCaller, [&] { return trustedCaller->hex(); });
+
+    // The raw handlers historically accept the optional claim, and validate it even
+    // with security disabled. Network handlers never read it from the request.
+    auto field = arguments.find("_callerUuid");
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    if (!*field || (*field)->get().is_null())
+        return true;
+    auto hex = (*field)->get().string_ref();
+    if (!hex)
+        return std::unexpected(std::move(hex.error()));
+    auto caller = Uuid::from_hex(hex->get().utf8());
+    if (!caller)
+        return std::unexpected(std::move(caller.error()));
+    return authorize(*caller, [&]() -> String const& { return hex->get(); });
+}
+
+}  // namespace
 
 std::expected<std::shared_ptr<TeamManager>, StarException> TeamManager::create(Root& root) {
-  auto config = root.configuration();
-  if (!config) return std::unexpected(std::move(config.error()));
-  auto sizeJson = (*config)->get("maxTeamSize");
-  if (!sizeJson) return std::unexpected(std::move(sizeJson.error()));
-  auto size = sizeJson->to_uint();
-  if (!size) return std::unexpected(std::move(size.error()));
-  auto timeout_json = (*config)->get_path("teamInvitationTimeout", Json(600.0));
-  if (!timeout_json) return std::unexpected(std::move(timeout_json.error()));
-  auto timeout = timeout_json->to_double();
-  if (!timeout) return std::unexpected(std::move(timeout.error()));
-  auto secure_json = (*config)->get_path("security.secureTeams");
-  if (!secure_json) return std::unexpected(std::move(secure_json.error()));
-  auto secure = secure_json->opt_bool();
-  if (!secure) return std::unexpected(std::move(secure.error()));
-  return std::shared_ptr<TeamManager>(new TeamManager(root, *size, *timeout, secure->value_or(true)));
+    auto config = root.configuration();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto sizeJson = (*config)->get("maxTeamSize");
+    if (!sizeJson)
+        return std::unexpected(std::move(sizeJson.error()));
+    auto size = sizeJson->to_uint();
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    auto timeoutJson = (*config)->get_path("teamInvitationTimeout", Json(600.0));
+    if (!timeoutJson)
+        return std::unexpected(std::move(timeoutJson.error()));
+    auto timeout = timeoutJson->to_double();
+    if (!timeout)
+        return std::unexpected(std::move(timeout.error()));
+    auto secureJson = (*config)->get_path("security.secureTeams");
+    if (!secureJson)
+        return std::unexpected(std::move(secureJson.error()));
+    auto secure = secureJson->opt_bool();
+    if (!secure)
+        return std::unexpected(std::move(secure.error()));
+    return std::shared_ptr<TeamManager>(
+        new TeamManager(root, *size, *timeout, secure->value_or(true)));
 }
 
-JsonRpcHandlers TeamManager::rpcHandlers() {
-  return JsonRpcHandlers{
-    {"team.fetchTeamStatus",
-     [this](Json const& request) -> std::expected<Json, StarException> { return fetchTeamStatus(request); }},
-    {"team.updateStatus",
-     [this](Json const& request) -> std::expected<Json, StarException> { return updateStatus(request); }},
-    {"team.invite", [this](Json const& request) -> std::expected<Json, StarException> { return invite(request); }},
-    {"team.pollInvitation",
-     [this](Json const& request) -> std::expected<Json, StarException> { return pollInvitation(request); }},
-    {"team.acceptInvitation",
-     [this](Json const& request) -> std::expected<Json, StarException> { return acceptInvitation(request); }},
-    {"team.makeLeader",
-     [this](Json const& request) -> std::expected<Json, StarException> { return makeLeader(request); }},
-    {"team.removeFromTeam",
-     [&self = *this](Json request) -> std::expected<Json, StarException> { return self.removeFromTeam(request); }}};
+JsonRpcHandlers TeamManager::rpc_handlers() {
+    return rpc_handlers_(std::nullopt);
 }
 
-JsonRpcHandlers TeamManager::authenticatedRpcHandlers(Uuid const& callerUuid) {
-  auto wrap = [&](String const& name, JsonRpcRemoteFunction fn) -> std::pair<String, JsonRpcRemoteFunction> {
-    return {name, [callerUuid, fn = std::move(fn)](Json const& args) -> std::expected<Json, StarException> {
-        auto authenticated = args.set("_callerUuid", callerUuid.hex());
-        if (!authenticated) return std::unexpected(std::move(authenticated.error()));
-        return fn(*authenticated);
-        }};
-  };
-
-  return JsonRpcHandlers{
-    wrap("team.fetchTeamStatus",
-         [this](Json const& request) -> std::expected<Json, StarException> { return fetchTeamStatus(request); }),
-    wrap("team.updateStatus",
-         [this](Json const& request) -> std::expected<Json, StarException> { return updateStatus(request); }),
-    wrap("team.invite", [this](Json const& request) -> std::expected<Json, StarException> { return invite(request); }),
-    wrap("team.pollInvitation",
-         [this](Json const& request) -> std::expected<Json, StarException> { return pollInvitation(request); }),
-    wrap("team.acceptInvitation",
-         [this](Json const& request) -> std::expected<Json, StarException> { return acceptInvitation(request); }),
-    wrap("team.makeLeader",
-         [this](Json const& request) -> std::expected<Json, StarException> { return makeLeader(request); }),
-    wrap("team.removeFromTeam", [&self = *this](Json const& request) -> std::expected<Json, StarException> {
-      return self.removeFromTeam(request);
-    })};
+JsonRpcHandlers TeamManager::authenticated_rpc_handlers(Uuid const& callerUuid) {
+    return rpc_handlers_(callerUuid);
 }
 
-void TeamManager::setConnectedPlayers(StringMap<List<Uuid>> connectedPlayers) {
-  m_connectedPlayers = std::move(connectedPlayers);
+void TeamManager::set_connected_players(StringMap<List<Uuid>> connectedPlayers) {
+    connectedPlayers_ = std::move(connectedPlayers);
 }
 
-void TeamManager::playerDisconnected(Uuid const& playerUuid) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
+void TeamManager::player_disconnected(Uuid const& playerUuid) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
 
-  purgeInvitationsFor(playerUuid);
-  purgeInvitationsFrom(playerUuid);
-
-  for (auto teamUuid : m_teams.keys()) {
-    auto& team = m_teams.find_ref(teamUuid)->get();
-    if (team.members.contains(playerUuid))
-      removeFromTeam(playerUuid, teamUuid);
-  }
+    purge_invitations_for_(playerUuid);
+    if (auto teamUuid = get_team(playerUuid))
+        remove_from_team_(playerUuid, *teamUuid);
+    else
+        purge_invitations_from_(playerUuid);
 }
 
-TeamNumber TeamManager::getPvpTeam(Uuid const& playerUuid) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  for (auto const& teamPair : m_teams) {
-    if (teamPair.second.members.contains(playerUuid))
-      return teamPair.second.pvpTeamNumber;
-  }
-  return 0;
-}
-
-HashMap<Uuid, TeamNumber> TeamManager::getPvpTeams() {
-  HashMap<Uuid, TeamNumber> result;
-  for (auto const& teamPair : m_teams) {
-    for (auto const& memberPair : teamPair.second.members)
-      result[memberPair.first] = teamPair.second.pvpTeamNumber;
-  }
-  return result;
-}
-
-std::optional<Uuid> TeamManager::getTeam(Uuid const& playerUuid) const {
-  for (auto const& teamPair : m_teams) {
-    if (teamPair.second.members.contains(playerUuid))
-      return teamPair.first;
-  }
-  return {};
-}
-
-void TeamManager::purgeInvitationsFor(Uuid const& playerUuid) {
-  m_invitations.remove(playerUuid);
-  m_polledInvitations.remove(playerUuid);
-}
-
-void TeamManager::purgeInvitationsFrom(Uuid const& playerUuid) {
-  Star::erase_if(m_invitations, [playerUuid](auto const& invitation) {
-    return invitation.second.inviterUuid == playerUuid;
-  });
-  Star::erase_if(m_polledInvitations, [playerUuid](auto const& polled) {
-    return polled.second.inviterUuid == playerUuid;
-  });
-}
-
-void TeamManager::expirePolledInvitations() {
-  auto now = std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now());
-  Star::erase_if(m_polledInvitations, [&](auto const& entry) {
-    return (now - entry.second.polledAt) >= m_polledInvitationTimeout;
-  });
-}
-
-bool TeamManager::playerWithUuidExists(Uuid const& playerUuid) const {
-  for (auto const& p : m_connectedPlayers) {
-    if (p.second.contains(playerUuid))
-      return true;
-  }
-  return false;
-}
-
-Uuid TeamManager::createTeam(Uuid const& leaderUuid) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-
-  Uuid teamUuid(m_root.random());
-  auto& team = m_teams.try_emplace(teamUuid, m_root.random()).first->second; // create
-
-  int limiter = 256;
-  while (true) {
-    team.pvpTeamNumber = m_pvpTeamCounter++;
-    if (m_pvpTeamCounter == 0)
-      m_pvpTeamCounter = 1;
-    bool done = true;
-    for (auto const& [k, t] : m_teams) {
-      if (t.pvpTeamNumber == team.pvpTeamNumber) {
-        if (k != teamUuid)
-          done = false;
-      }
+TeamNumber TeamManager::get_pvp_team(Uuid const& playerUuid) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    for (auto const& teamPair : teams_) {
+        if (teamPair.second.members.contains(playerUuid))
+            return teamPair.second.pvpTeamNumber;
     }
-    if (done)
-      break;
-    if (limiter-- == 0) {
-      team.pvpTeamNumber = 0;
-      break;
-    }
-  }
-
-  addToTeam(leaderUuid, teamUuid);
-  team.leaderUuid = leaderUuid;
-
-  return teamUuid;
+    return 0;
 }
 
-bool TeamManager::addToTeam(Uuid const& playerUuid, Uuid const& teamUuid) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-
-  if (!m_teams.contains(teamUuid))
-    return false;
-
-  auto& team = m_teams.find_ref(teamUuid)->get();
-
-  if (team.members.contains(playerUuid))
-    return false;
-
-  if (team.members.size() >= m_maxTeamSize)
-    return false;
-
-  purgeInvitationsFor(playerUuid);
-
-  for (auto otherTeam : m_teams) {
-    List<Uuid> alreadyMemberOf;
-    if (otherTeam.second.members.contains(playerUuid))
-      alreadyMemberOf.push_back(otherTeam.first);
-    for (auto leaveTeamUuid : alreadyMemberOf)
-      removeFromTeam(playerUuid, leaveTeamUuid);
-  }
-
-  team.members.insert(playerUuid, TeamMember());
-
-  return true;
+HashMap<Uuid, TeamManager::TeamMembership> TeamManager::get_team_memberships() const {
+    HashMap<Uuid, TeamMembership> result;
+    for (auto const& [teamUuid, team] : teams_) {
+        for (auto const& [playerUuid, member] : team.members)
+            result.try_emplace(playerUuid, TeamMembership{teamUuid, team.pvpTeamNumber});
+    }
+    return result;
 }
 
-bool TeamManager::removeFromTeam(Uuid const& playerUuid, Uuid const& teamUuid) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-
-  if (!m_teams.contains(teamUuid))
-    return false;
-
-  auto& team = m_teams.find_ref(teamUuid)->get();
-
-  if (!team.members.contains(playerUuid))
-    return false;
-
-  purgeInvitationsFrom(playerUuid);
-
-  team.members.remove(playerUuid);
-  if (team.members.size() <= 1)
-    m_teams.remove(teamUuid);
-  else if (team.leaderUuid == playerUuid) {
-    auto leader = team.members.begin();
-    std::advance(leader, m_root.random().uniform_uint(team.members.size() - 1));
-    team.leaderUuid = leader->first;
-  }
-
-  return true;
-}
-
-std::expected<Json, StarException> TeamManager::fetchTeamStatus(Json const& arguments) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  auto playerUuidText = arguments.get_string("playerUuid");
-  if (!playerUuidText) return std::unexpected(std::move(playerUuidText.error()));
-  auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
-  if (!playerUuidResult) return std::unexpected(std::move(playerUuidResult.error()));
-  auto playerUuid = *playerUuidResult;
-
-  auto callerHexResult = arguments.opt_string("_callerUuid");
-  if (!callerHexResult) return std::unexpected(std::move(callerHexResult.error()));
-  if (auto callerHex = *callerHexResult) {
-    auto callerResult = Uuid::from_hex((*callerHex).utf8());
-    if (!callerResult) return std::unexpected(std::move(callerResult.error()));
-    auto callerUuid = *callerResult;
-    if (m_secureTeams && callerUuid != playerUuid) {
-      auto logged = m_root.logger().warn("TeamManager: Rejected fetchTeamStatus from {} for {}", *callerHex, playerUuid.hex());
-      if (!logged) return std::unexpected(std::move(logged.error()));
-      return {};
-    }
-  }
-
-  JsonObject result;
-  result["version"] = TeamManagerVersion;
-  if (auto teamUuid = getTeam(playerUuid)) {
-    auto& team = m_teams.find_ref(*teamUuid)->get();
-    auto& playerMem = team.members.find_ref(playerUuid)->get();
-
-    result["teamUuid"] = teamUuid->hex();
-    result["leader"] = team.leaderUuid.hex();
-    JsonArray members;
-    for (auto const& m : team.members) {
-      JsonObject member;
-      auto const& mem = m.second;
-      member["name"] = mem.name;
-      member["uuid"] = m.first.hex();
-      member["leader"] = m.first == team.leaderUuid;
-      member["entity"] = mem.entity;
-      member["health"] = mem.healthPercentage;
-      member["energy"] = mem.energyPercentage;
-      member["x"] = mem.position[0];
-      member["y"] = mem.position[1];
-      if ((std::holds_alternative<CustomWorldId>(mem.world) || std::holds_alternative<ClientCustomWorldId>(mem.world)) && playerMem.version < 1) {
-        // caller is too old to handle custom worlds, pretend they're testarena instead to prevent invalid worldid disconnects
-        member["world"] = "InstanceWorld:testarena";
-      } else {
-          auto world = Star::print_world_id(mem.world);
-        if (!world) return std::unexpected(std::move(world.error()));
-        member["world"] = *world;
-      }
-      if (!WarpModeNames) return std::unexpected(WarpModeNames.error());
-      auto warp = WarpModeNames->get_right(mem.warpMode);
-      if (!warp) return std::unexpected(std::move(warp.error()));
-      member["warpMode"] = warp->get();
-      auto portrait = json_from_list(mem.portrait, std::mem_fn(&Drawable::to_json));
-      if (!portrait) return std::unexpected(std::move(portrait.error()));
-      member["portrait"] = *portrait;
-      members.push_back(member);
-    }
-    result["members"] = members;
-  }
-  return Json(result);
-}
-
-std::expected<Json, StarException> TeamManager::updateStatus(Json const& arguments) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  auto playerUuidText = arguments.get_string("playerUuid");
-  if (!playerUuidText) return std::unexpected(std::move(playerUuidText.error()));
-  auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
-  if (!playerUuidResult) return std::unexpected(std::move(playerUuidResult.error()));
-  auto playerUuid = *playerUuidResult;
-
-  auto callerHexResult = arguments.opt_string("_callerUuid");
-  if (!callerHexResult) return std::unexpected(std::move(callerHexResult.error()));
-  if (auto callerHex = *callerHexResult) {
-    auto callerResult = Uuid::from_hex((*callerHex).utf8());
-    if (!callerResult) return std::unexpected(std::move(callerResult.error()));
-    auto callerUuid = *callerResult;
-    if (m_secureTeams && callerUuid != playerUuid) {
-      auto logged = m_root.logger().warn("TeamManager: Rejected updateStatus from {} spoofing {}", *callerHex, playerUuid.hex());
-      if (!logged) return std::unexpected(std::move(logged.error()));
-      return Json("unauthorized");
-    }
-  }
-
-  if (auto teamUuid = getTeam(playerUuid)) {
-    auto& team = m_teams.find_ref(*teamUuid)->get();
-    auto& entry = team.members.find_ref(playerUuid)->get();
-    auto hasName = arguments.contains("name");
-    if (!hasName) return std::unexpected(std::move(hasName.error()));
-    if (*hasName) {
-      auto value = arguments.get_string("name");
-      if (!value) return std::unexpected(std::move(value.error()));
-      entry.name = std::move(*value);
-    }
-    auto hasEntity = arguments.contains("entity");
-    if (!hasEntity) return std::unexpected(std::move(hasEntity.error()));
-    if (*hasEntity) {
-      auto value = arguments.get_int("entity");
-      if (!value) return std::unexpected(std::move(value.error()));
-      entry.entity = *value;
-    }
-    auto health = arguments.get_float("health");
-    if (!health) return std::unexpected(std::move(health.error()));
-    entry.healthPercentage = *health;
-    auto energy = arguments.get_float("energy");
-    if (!energy) return std::unexpected(std::move(energy.error()));
-    entry.energyPercentage = *energy;
-    auto x = arguments.get_float("x");
-    if (!x) return std::unexpected(std::move(x.error()));
-    entry.position[0] = *x;
-    auto y = arguments.get_float("y");
-    if (!y) return std::unexpected(std::move(y.error()));
-    entry.position[1] = *y;
-    auto warpText = arguments.get_string("warpMode");
-    if (!warpText) return std::unexpected(std::move(warpText.error()));
-    if (!WarpModeNames) return std::unexpected(WarpModeNames.error());
-    auto warp = WarpModeNames->get_left(*warpText);
-    if (!warp) return std::unexpected(std::move(warp.error()));
-    entry.warpMode = warp->get();
-    auto hasWorld = arguments.contains("world");
-    if (!hasWorld) return std::unexpected(std::move(hasWorld.error()));
-    if (*hasWorld) {
-      auto worldText = arguments.get_string("world");
-      if (!worldText) return std::unexpected(std::move(worldText.error()));
-      auto world = parseWorldId(*worldText);
-      if (!world) return std::unexpected(std::move(world.error()));
-      entry.world = *world;
-    }
-    auto hasPortrait = arguments.contains("portrait");
-    if (!hasPortrait) return std::unexpected(std::move(hasPortrait.error()));
-    if (*hasPortrait) {
-      auto portraitJson = arguments.get("portrait");
-      if (!portraitJson) return std::unexpected(std::move(portraitJson.error()));
-      auto metadata = m_root.image_metadata_database();
-      if (!metadata) return std::unexpected(std::move(metadata.error()));
-      auto portrait = json_to_list<Drawable>(*portraitJson, [&](Json const& value) { return Drawable::create(**metadata, value); });
-      if (!portrait) return std::unexpected(std::move(portrait.error()));
-      entry.portrait = std::move(*portrait);
-    }
-    auto hasVersion = arguments.contains("version");
-    if (!hasVersion) return std::unexpected(std::move(hasVersion.error()));
-    if (*hasVersion) {
-      auto value = arguments.get_int("version");
-      if (!value) return std::unexpected(std::move(value.error()));
-      entry.version = *value;
+std::optional<Uuid> TeamManager::get_team(Uuid const& playerUuid) const {
+    for (auto const& teamPair : teams_) {
+        if (teamPair.second.members.contains(playerUuid))
+            return teamPair.first;
     }
     return {};
-  } else {
-    return Json("notAMemberOfTeam");
-  }
 }
 
-std::expected<Json, StarException> TeamManager::invite(Json const& arguments) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  auto inviteeText = arguments.get_string("inviteeName");
-  if (!inviteeText) return std::unexpected(std::move(inviteeText.error()));
-  auto inviteeName = Text::strip_escape_codes(*inviteeText);
+TeamManager::TeamManager(Root& root, unsigned maxTeamSize, double invitationTimeout,
+                         bool secureTeams)
+    : root_(root),
+      maxTeamSize_(maxTeamSize),
+      polledInvitationTimeout_(invitationTimeout),
+      secureTeams_(secureTeams),
+      pvpTeamCounter_(1) {}
 
-  if (inviteeName.empty())
-    return Json("inviteeNotFound");
-
-  auto inviterUuidText = arguments.get_string("inviterUuid");
-  if (!inviterUuidText) return std::unexpected(std::move(inviterUuidText.error()));
-  auto inviterUuidResult = Uuid::from_hex((*inviterUuidText).utf8());
-  if (!inviterUuidResult) return std::unexpected(std::move(inviterUuidResult.error()));
-  auto inviterUuid = *inviterUuidResult;
-
-  auto callerHexResult = arguments.opt_string("_callerUuid");
-  if (!callerHexResult) return std::unexpected(std::move(callerHexResult.error()));
-  if (auto callerHex = *callerHexResult) {
-    auto callerResult = Uuid::from_hex((*callerHex).utf8());
-    if (!callerResult) return std::unexpected(std::move(callerResult.error()));
-    auto callerUuid = *callerResult;
-    if (m_secureTeams && callerUuid != inviterUuid) {
-      auto logged = m_root.logger().warn("TeamManager: Rejected invite from {} spoofing inviter {}", *callerHex, inviterUuid.hex());
-      if (!logged) return std::unexpected(std::move(logged.error()));
-      return Json("unauthorized");
-    }
-  }
-
-  JsonArray invited;
-  for (auto&& entry : m_connectedPlayers) {
-    auto matches = Text::strip_escape_codes(entry.first).starts_with(inviteeName, String::CaseInsensitive);
-    if (!matches) return std::unexpected(std::move(matches.error()));
-    if (!*matches) continue;
-
-    for (auto& inviteeUuid : entry.second) {
-      Invitation invitation(m_root.random());
-      invitation.inviterUuid = inviterUuid;
-      auto inviterName = arguments.get_string("inviterName");
-      if (!inviterName) return std::unexpected(std::move(inviterName.error()));
-      invitation.inviterName = *inviterName;
-      m_invitations.try_emplace(inviteeUuid, m_root.random()).first->second = invitation;
-      m_polledInvitations.remove(inviteeUuid);
-      invited.push_back(JsonArray{entry.first, inviteeUuid.hex()});
-    }
-  }
-
-  if (!invited.empty())
-    return Json(invited);
-  else
-    return Json("inviteeNotFound");
+void TeamManager::purge_invitations_for_(Uuid const& playerUuid) {
+    invitations_.remove(playerUuid);
+    polledInvitations_.remove(playerUuid);
 }
 
-std::expected<Json, StarException> TeamManager::pollInvitation(Json const& arguments) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  auto playerUuidText = arguments.get_string("playerUuid");
-  if (!playerUuidText) return std::unexpected(std::move(playerUuidText.error()));
-  auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
-  if (!playerUuidResult) return std::unexpected(std::move(playerUuidResult.error()));
-  auto playerUuid = *playerUuidResult;
+void TeamManager::purge_invitations_from_(Uuid const& playerUuid) {
+    Star::erase_if(invitations_, [playerUuid](auto const& invitation) {
+        return invitation.second.inviterUuid == playerUuid;
+    });
+    Star::erase_if(polledInvitations_, [playerUuid](auto const& polled) {
+        return polled.second.inviterUuid == playerUuid;
+    });
+}
 
-  auto callerHexResult = arguments.opt_string("_callerUuid");
-  if (!callerHexResult) return std::unexpected(std::move(callerHexResult.error()));
-  if (auto callerHex = *callerHexResult) {
-    auto callerResult = Uuid::from_hex((*callerHex).utf8());
-    if (!callerResult) return std::unexpected(std::move(callerResult.error()));
-    auto callerUuid = *callerResult;
-    if (m_secureTeams && callerUuid != playerUuid) {
-      auto logged = m_root.logger().warn("TeamManager: Rejected pollInvitation from {} for {}", *callerHex, playerUuid.hex());
-      if (!logged) return std::unexpected(std::move(logged.error()));
-      return {};
+void TeamManager::expire_polled_invitations_() {
+    auto oldest = polledInvitations_.begin();
+    if (oldest == polledInvitations_.end())
+        return;
+
+    InvitationTime now = std::chrono::steady_clock::now();
+    // All grants share a timeout and were appended in time order.
+    while (oldest != polledInvitations_.end() &&
+           (now - oldest->second.polledAt) >= polledInvitationTimeout_)
+        oldest = polledInvitations_.erase(oldest);
+}
+
+bool TeamManager::player_with_uuid_exists_(Uuid const& playerUuid) const {
+    for (auto const& p : connectedPlayers_) {
+        if (p.second.contains(playerUuid))
+            return true;
     }
-  }
+    return false;
+}
 
-  expirePolledInvitations();
+Uuid TeamManager::create_team_(Uuid const& leaderUuid) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
 
-  if (m_invitations.contains(playerUuid)) {
-    auto invitation = m_invitations.extract_value(playerUuid);
-    if (!invitation) return std::unexpected(std::move(invitation.error()));
-    auto invite = std::move(*invitation);
-    m_polledInvitations.try_emplace(playerUuid, m_root.random()).first->second = PolledInvitation{invite.inviterUuid, std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now())};
+    Uuid teamUuid(root_.random());
+    auto [position, inserted] = teams_.try_emplace(teamUuid, leaderUuid);
+    auto& team = position->second;
+
+    int limiter = 256;
+    while (true) {
+        team.pvpTeamNumber = pvpTeamCounter_++;
+        if (pvpTeamCounter_ == 0)
+            pvpTeamCounter_ = 1;
+        bool done = true;
+        for (auto const& [k, t] : teams_) {
+            if (t.pvpTeamNumber == team.pvpTeamNumber) {
+                if (k != teamUuid)
+                    done = false;
+            }
+        }
+        if (done)
+            break;
+        if (limiter-- == 0) {
+            team.pvpTeamNumber = 0;
+            break;
+        }
+    }
+
+    add_to_team_(leaderUuid, teamUuid);
+    if (!inserted)
+        team.leaderUuid = leaderUuid;
+
+    return teamUuid;
+}
+
+bool TeamManager::add_to_team_(Uuid const& playerUuid, Uuid const& teamUuid) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+
+    auto destination = teams_.find(teamUuid);
+    if (destination == teams_.end())
+        return false;
+
+    auto& team = destination->second;
+    if (team.members.size() >= maxTeamSize_ || team.members.contains(playerUuid))
+        return false;
+
+    purge_invitations_for_(playerUuid);
+
+    if (auto previous = get_team(playerUuid))
+        remove_from_team_(playerUuid, *previous);
+
+    team.members.try_emplace(playerUuid);
+
+    return true;
+}
+
+bool TeamManager::remove_from_team_(Uuid const& playerUuid, Uuid const& teamUuid) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+
+    auto found = teams_.find(teamUuid);
+    if (found == teams_.end())
+        return false;
+
+    auto& team = found->second;
+    if (!team.members.remove(playerUuid))
+        return false;
+
+    purge_invitations_from_(playerUuid);
+
+    if (team.members.size() <= 1)
+        teams_.remove(teamUuid);
+    else if (team.leaderUuid == playerUuid) {
+        auto leader = team.members.begin();
+        std::advance(leader, root_.random().uniform_uint(team.members.size() - 1));
+        team.leaderUuid = leader->first;
+    }
+
+    return true;
+}
+
+JsonRpcHandlers TeamManager::rpc_handlers_(std::optional<Uuid> const& trustedCaller) {
+    using Handler = std::expected<Json, StarException> (TeamManager::*)(
+        Json const&, std::optional<Uuid> const&);
+    auto bind = [this, &trustedCaller]<Handler method>() -> JsonRpcRemoteFunction {
+        if (!trustedCaller)
+            return [this](Json const& request) { return (this->*method)(request, std::nullopt); };
+        return [this, trustedCaller](Json const& request) -> std::expected<Json, StarException> {
+            // Preserve the previous wrapper's validation error for a non-object request.
+            if (request.type() != Json::Type::Object)
+                return std::unexpected(request.object_ref().error());
+            return (this->*method)(request, trustedCaller);
+        };
+    };
+
+    return {{"team.fetchTeamStatus", bind.template operator()<&TeamManager::fetch_team_status_>()},
+            {"team.updateStatus", bind.template operator()<&TeamManager::update_status_>()},
+            {"team.invite", bind.template operator()<&TeamManager::invite_>()},
+            {"team.pollInvitation", bind.template operator()<&TeamManager::poll_invitation_>()},
+            {"team.acceptInvitation", bind.template operator()<&TeamManager::accept_invitation_>()},
+            {"team.makeLeader", bind.template operator()<&TeamManager::make_leader_>()},
+            {"team.removeFromTeam", bind.template operator()<&TeamManager::remove_from_team_>()}};
+}
+
+std::expected<Json, StarException>
+TeamManager::fetch_team_status_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    auto playerUuidText = arguments.get_string("playerUuid");
+    if (!playerUuidText)
+        return std::unexpected(std::move(playerUuidText.error()));
+    auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
+    if (!playerUuidResult)
+        return std::unexpected(std::move(playerUuidResult.error()));
+    auto playerUuid = *playerUuidResult;
+
+    auto authorized = authorize_team_caller(
+        arguments, trustedCaller, secureTeams_,
+        [&](Uuid const& caller) { return caller == playerUuid; },
+        [&](Uuid const&, auto const& hex) {
+            return root_.logger().warn("TeamManager: Rejected fetchTeamStatus from {} for {}",
+                                       hex(), playerUuid.hex());
+        });
+    if (!authorized)
+        return std::unexpected(std::move(authorized.error()));
+    if (!*authorized)
+        return {};
+
     JsonObject result;
-    result["inviterUuid"] = invite.inviterUuid.hex();
-    result["inviterName"] = invite.inviterName;
-    return Json(result);
-  }
-  return {};
-}
+    result["version"] = TEAM_MANAGER_VERSION;
+    if (auto teamUuid = get_team(playerUuid)) {
+        auto const& team = teams_.find_ref(*teamUuid)->get();
+        auto supportsCustomWorlds = team.members.find_ref(playerUuid)->get().version >= 1;
 
-std::expected<Json, StarException> TeamManager::acceptInvitation(Json const& arguments) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  auto inviterUuidText = arguments.get_string("inviterUuid");
-  if (!inviterUuidText) return std::unexpected(std::move(inviterUuidText.error()));
-  auto inviterUuidResult = Uuid::from_hex((*inviterUuidText).utf8());
-  if (!inviterUuidResult) return std::unexpected(std::move(inviterUuidResult.error()));
-  auto inviterUuid = *inviterUuidResult;
-  auto inviteeUuidText = arguments.get_string("inviteeUuid");
-  if (!inviteeUuidText) return std::unexpected(std::move(inviteeUuidText.error()));
-  auto inviteeUuidResult = Uuid::from_hex((*inviteeUuidText).utf8());
-  if (!inviteeUuidResult) return std::unexpected(std::move(inviteeUuidResult.error()));
-  auto inviteeUuid = *inviteeUuidResult;
-
-  auto callerHexResult = arguments.opt_string("_callerUuid");
-  if (!callerHexResult) return std::unexpected(std::move(callerHexResult.error()));
-  if (auto callerHex = *callerHexResult) {
-    auto callerResult = Uuid::from_hex((*callerHex).utf8());
-    if (!callerResult) return std::unexpected(std::move(callerResult.error()));
-    auto callerUuid = *callerResult;
-    if (m_secureTeams && callerUuid != inviteeUuid) {
-      auto logged = m_root.logger().warn("TeamManager: Rejected acceptInvitation from {} spoofing invitee {}", *callerHex, inviteeUuid.hex());
-      if (!logged) return std::unexpected(std::move(logged.error()));
-      return Json("unauthorized");
+        result["teamUuid"] = teamUuid->hex();
+        result["leader"] = team.leaderUuid.hex();
+        JsonArray members;
+        members.reserve(team.members.size());
+        for (auto const& [uuid, mem] : team.members) {
+            JsonObject member;
+            member["name"] = mem.name;
+            member["uuid"] = uuid.hex();
+            member["leader"] = uuid == team.leaderUuid;
+            member["entity"] = mem.entity;
+            member["health"] = mem.healthPercentage;
+            member["energy"] = mem.energyPercentage;
+            member["x"] = mem.position[0];
+            member["y"] = mem.position[1];
+            if (!supportsCustomWorlds && (std::holds_alternative<CustomWorldId>(mem.world) ||
+                                         std::holds_alternative<ClientCustomWorldId>(mem.world))) {
+                // Older clients cannot parse custom world IDs.
+                static Json const legacyCustomWorld{"InstanceWorld:testarena"};
+                member["world"] = legacyCustomWorld;
+            } else {
+                auto world = Star::print_world_id(mem.world);
+                if (!world)
+                    return std::unexpected(std::move(world.error()));
+                member["world"] = std::move(*world);
+            }
+            if (!WARP_MODE_NAMES)
+                return std::unexpected(WARP_MODE_NAMES.error());
+            auto warp = WARP_MODE_NAMES->get_right(mem.warpMode);
+            if (!warp)
+                return std::unexpected(std::move(warp.error()));
+            member["warpMode"] = warp->get();
+            if (mem.portrait.is_null()) {
+                static Json const emptyPortrait{JsonArray{}};
+                member["portrait"] = emptyPortrait;
+            } else {
+                member["portrait"] = mem.portrait;
+            }
+            members.emplace_back(std::move(member));
+        }
+        result["members"] = std::move(members);
     }
-  }
-
-  if (!playerWithUuidExists(inviterUuid) || !playerWithUuidExists(inviteeUuid))
-    return Json("acceptInvitationFailed");
-
-  expirePolledInvitations();
-
-  auto polledIt = m_polledInvitations.find(inviteeUuid);
-  if (polledIt == m_polledInvitations.end() || polledIt->second.inviterUuid != inviterUuid) {
-    auto logged = m_root.logger().warn("TeamManager: Rejected acceptInvitation - no valid polled invitation from {} to {}", inviterUuid.hex(), inviteeUuid.hex());
-    if (!logged) return std::unexpected(std::move(logged.error()));
-    return Json("noInvitationPending");
-  }
-
-  m_polledInvitations.remove(inviteeUuid);
-
-  purgeInvitationsFrom(inviteeUuid);
-
-  Uuid teamUuid(m_root.random());
-  if (auto existingTeamUuid = getTeam(inviterUuid))
-    teamUuid = *existingTeamUuid;
-  else
-    teamUuid = createTeam(inviterUuid);
-
-  auto success = addToTeam(inviteeUuid, teamUuid);
-  return success ? Json() : "acceptInvitationFailed";
+    return Json(std::move(result));
 }
 
-std::expected<Json, StarException> TeamManager::removeFromTeam(Json const& arguments) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  auto playerUuidText = arguments.get_string("playerUuid");
-  if (!playerUuidText) return std::unexpected(std::move(playerUuidText.error()));
-  auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
-  if (!playerUuidResult) return std::unexpected(std::move(playerUuidResult.error()));
-  auto playerUuid = *playerUuidResult;
-  auto teamUuidText = arguments.get_string("teamUuid");
-  if (!teamUuidText) return std::unexpected(std::move(teamUuidText.error()));
-  auto teamUuidResult = Uuid::from_hex((*teamUuidText).utf8());
-  if (!teamUuidResult) return std::unexpected(std::move(teamUuidResult.error()));
-  auto teamUuid = *teamUuidResult;
+std::expected<Json, StarException>
+TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    auto playerUuidText = arguments.get_string("playerUuid");
+    if (!playerUuidText)
+        return std::unexpected(std::move(playerUuidText.error()));
+    auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
+    if (!playerUuidResult)
+        return std::unexpected(std::move(playerUuidResult.error()));
+    auto playerUuid = *playerUuidResult;
 
-  auto callerHexResult = arguments.opt_string("_callerUuid");
-  if (!callerHexResult) return std::unexpected(std::move(callerHexResult.error()));
-  if (auto callerHex = *callerHexResult) {
-    auto callerResult = Uuid::from_hex((*callerHex).utf8());
-    if (!callerResult) return std::unexpected(std::move(callerResult.error()));
-    auto callerUuid = *callerResult;
-    if (m_secureTeams && callerUuid != playerUuid) {
-      if (!m_teams.contains(teamUuid) || m_teams.find_ref(teamUuid)->get().leaderUuid != callerUuid) {
-        auto logged = m_root.logger().warn("TeamManager: Rejected removeFromTeam by non-leader {} targeting {}", callerUuid.hex(), playerUuid.hex());
-        if (!logged) return std::unexpected(std::move(logged.error()));
+    auto authorized = authorize_team_caller(
+        arguments, trustedCaller, secureTeams_,
+        [&](Uuid const& caller) { return caller == playerUuid; },
+        [&](Uuid const&, auto const& hex) {
+            return root_.logger().warn("TeamManager: Rejected updateStatus from {} spoofing {}",
+                                       hex(), playerUuid.hex());
+        });
+    if (!authorized)
+        return std::unexpected(std::move(authorized.error()));
+    if (!*authorized)
         return Json("unauthorized");
-      }
+
+    if (auto teamUuid = get_team(playerUuid)) {
+        std::optional<String> name;
+        auto nameJson = arguments.find("name");
+        if (!nameJson)
+            return std::unexpected(std::move(nameJson.error()));
+        if (*nameJson) {
+            auto value = (*nameJson)->get().to_string();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            name.emplace(std::move(*value));
+        }
+        std::optional<int> entity;
+        auto entityJson = arguments.find("entity");
+        if (!entityJson)
+            return std::unexpected(std::move(entityJson.error()));
+        if (*entityJson) {
+            auto value = (*entityJson)->get().to_int();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            entity = static_cast<int>(*value);
+        }
+        auto health = arguments.get_float("health");
+        if (!health)
+            return std::unexpected(std::move(health.error()));
+        auto energy = arguments.get_float("energy");
+        if (!energy)
+            return std::unexpected(std::move(energy.error()));
+        auto x = arguments.get_float("x");
+        if (!x)
+            return std::unexpected(std::move(x.error()));
+        auto y = arguments.get_float("y");
+        if (!y)
+            return std::unexpected(std::move(y.error()));
+        auto warpText = arguments.get_string("warpMode");
+        if (!warpText)
+            return std::unexpected(std::move(warpText.error()));
+        if (!WARP_MODE_NAMES)
+            return std::unexpected(WARP_MODE_NAMES.error());
+        auto warp = WARP_MODE_NAMES->get_left(*warpText);
+        if (!warp)
+            return std::unexpected(std::move(warp.error()));
+        std::optional<WorldId> world;
+        auto worldJson = arguments.find("world");
+        if (!worldJson)
+            return std::unexpected(std::move(worldJson.error()));
+        if (*worldJson) {
+            auto worldText = (*worldJson)->get().string_ref();
+            if (!worldText)
+                return std::unexpected(std::move(worldText.error()));
+            auto parsed = parse_world_id(worldText->get());
+            if (!parsed)
+                return std::unexpected(std::move(parsed.error()));
+            world.emplace(std::move(*parsed));
+        }
+        Json portrait;
+        auto portraitJson = arguments.find("portrait");
+        if (!portraitJson)
+            return std::unexpected(std::move(portraitJson.error()));
+        if (*portraitJson) {
+            auto metadata = root_.image_metadata_database();
+            if (!metadata)
+                return std::unexpected(std::move(metadata.error()));
+            auto drawables = (*portraitJson)->get().array_ref();
+            if (!drawables)
+                return std::unexpected(std::move(drawables.error()));
+            auto const& values = drawables->get();
+            if (!values.empty()) {
+                JsonArray canonical;
+                canonical.reserve(values.size());
+                for (auto const& value : values) {
+                    auto drawable = Drawable::create(**metadata, value);
+                    if (!drawable)
+                        return std::unexpected(std::move(drawable.error()));
+                    auto encoded = drawable->to_json();
+                    if (!encoded)
+                        return std::unexpected(std::move(encoded.error()));
+                    canonical.push_back(std::move(*encoded));
+                }
+                portrait = std::move(canonical);
+            }
+        }
+        std::optional<int> version;
+        auto versionJson = arguments.find("version");
+        if (!versionJson)
+            return std::unexpected(std::move(versionJson.error()));
+        if (*versionJson) {
+            auto value = (*versionJson)->get().to_int();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            version = static_cast<int>(*value);
+        }
+
+        auto& entry = teams_.find_ref(*teamUuid)->get().members.find_ref(playerUuid)->get();
+        if (name)
+            entry.name = std::move(*name);
+        if (entity)
+            entry.entity = *entity;
+        entry.healthPercentage = *health;
+        entry.energyPercentage = *energy;
+        entry.position[0] = *x;
+        entry.position[1] = *y;
+        entry.warpMode = warp->get();
+        if (world)
+            entry.world = std::move(*world);
+        if (*portraitJson)
+            entry.portrait = std::move(portrait);
+        if (version)
+            entry.version = *version;
+        return {};
+    } else {
+        return Json("notAMemberOfTeam");
     }
-  }
-
-  auto success = removeFromTeam(playerUuid, teamUuid);
-  return success ? Json() : "removeFromTeamFailed";
 }
 
-std::expected<Json, StarException> TeamManager::makeLeader(Json const& arguments) {
-  std::unique_lock lock(m_mutex, std::defer_lock);
-  lock_with_diagnostics(lock);
-  auto playerUuidText = arguments.get_string("playerUuid");
-  if (!playerUuidText) return std::unexpected(std::move(playerUuidText.error()));
-  auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
-  if (!playerUuidResult) return std::unexpected(std::move(playerUuidResult.error()));
-  auto playerUuid = *playerUuidResult;
-  auto teamUuidText = arguments.get_string("teamUuid");
-  if (!teamUuidText) return std::unexpected(std::move(teamUuidText.error()));
-  auto teamUuidResult = Uuid::from_hex((*teamUuidText).utf8());
-  if (!teamUuidResult) return std::unexpected(std::move(teamUuidResult.error()));
-  auto teamUuid = *teamUuidResult;
+std::expected<Json, StarException>
+TeamManager::invite_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    auto inviteeText = arguments.get_string("inviteeName");
+    if (!inviteeText)
+        return std::unexpected(std::move(inviteeText.error()));
+    auto inviteeName = text::strip_escape_codes(*inviteeText);
 
-  if (!m_teams.contains(teamUuid))
-    return Json("noSuchTeam");
+    if (inviteeName.empty())
+        return Json("inviteeNotFound");
 
-  auto& team = m_teams.find_ref(teamUuid)->get();
+    auto inviterUuidText = arguments.get_string("inviterUuid");
+    if (!inviterUuidText)
+        return std::unexpected(std::move(inviterUuidText.error()));
+    auto inviterUuidResult = Uuid::from_hex((*inviterUuidText).utf8());
+    if (!inviterUuidResult)
+        return std::unexpected(std::move(inviterUuidResult.error()));
+    auto inviterUuid = *inviterUuidResult;
 
-  auto callerHexResult = arguments.opt_string("_callerUuid");
-  if (!callerHexResult) return std::unexpected(std::move(callerHexResult.error()));
-  if (auto callerHex = *callerHexResult) {
-    auto callerResult = Uuid::from_hex((*callerHex).utf8());
-    if (!callerResult) return std::unexpected(std::move(callerResult.error()));
-    auto callerUuid = *callerResult;
-    if (m_secureTeams && callerUuid != team.leaderUuid) {
-      auto logged = m_root.logger().warn("TeamManager: Rejected makeLeader by non-leader {} in team {}", *callerHex, teamUuid.hex());
-      if (!logged) return std::unexpected(std::move(logged.error()));
-      return Json("unauthorized");
+    auto authorized = authorize_team_caller(
+        arguments, trustedCaller, secureTeams_,
+        [&](Uuid const& caller) { return caller == inviterUuid; },
+        [&](Uuid const&, auto const& hex) {
+            return root_.logger().warn("TeamManager: Rejected invite from {} spoofing inviter {}",
+                                       hex(), inviterUuid.hex());
+        });
+    if (!authorized)
+        return std::unexpected(std::move(authorized.error()));
+    if (!*authorized)
+        return Json("unauthorized");
+
+    JsonArray invited;
+    std::optional<std::reference_wrapper<String const>> inviterName;
+    for (auto&& entry : connectedPlayers_) {
+        auto matches =
+            text::strip_escape_codes(entry.first).starts_with(inviteeName, String::CaseInsensitive);
+        if (!matches)
+            return std::unexpected(std::move(matches.error()));
+        if (!*matches)
+            continue;
+
+        for (auto const& inviteeUuid : entry.second) {
+            if (!inviterName) {
+                auto name = json_detail::string_field(arguments, "inviterName");
+                if (!name)
+                    return std::unexpected(std::move(name.error()));
+                inviterName = *name;
+            }
+
+            auto [position, inserted] =
+                invitations_.try_emplace(inviteeUuid, inviterUuid, inviterName->get());
+            if (!inserted) {
+                position->second.inviterUuid = inviterUuid;
+                position->second.inviterName = inviterName->get();
+            }
+            polledInvitations_.remove(inviteeUuid);
+            invited.emplace_back(JsonArray{entry.first, inviteeUuid.hex()});
+        }
     }
-  }
 
-  if (!team.members.contains(playerUuid))
-    return Json("notAMemberOfTeam");
-
-  team.leaderUuid = playerUuid;
-
-  return {};
+    if (!invited.empty())
+        return Json(std::move(invited));
+    return Json("inviteeNotFound");
 }
 
+std::expected<Json, StarException>
+TeamManager::poll_invitation_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    auto playerUuidText = arguments.get_string("playerUuid");
+    if (!playerUuidText)
+        return std::unexpected(std::move(playerUuidText.error()));
+    auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
+    if (!playerUuidResult)
+        return std::unexpected(std::move(playerUuidResult.error()));
+    auto playerUuid = *playerUuidResult;
+
+    auto authorized = authorize_team_caller(
+        arguments, trustedCaller, secureTeams_,
+        [&](Uuid const& caller) { return caller == playerUuid; },
+        [&](Uuid const&, auto const& hex) {
+            return root_.logger().warn("TeamManager: Rejected pollInvitation from {} for {}",
+                                       hex(), playerUuid.hex());
+        });
+    if (!authorized)
+        return std::unexpected(std::move(authorized.error()));
+    if (!*authorized)
+        return {};
+
+    expire_polled_invitations_();
+
+    if (auto invite = invitations_.try_extract_value(playerUuid)) {
+        // Inserting the pending invitation revoked any grant for this player.
+        InvitationTime polledAt = std::chrono::steady_clock::now();
+        polledInvitations_.try_emplace(playerUuid, invite->inviterUuid, polledAt);
+        JsonObject result;
+        result["inviterUuid"] = invite->inviterUuid.hex();
+        result["inviterName"] = std::move(invite->inviterName);
+        return Json(std::move(result));
+    }
+    return {};
 }
+
+std::expected<Json, StarException>
+TeamManager::accept_invitation_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    auto inviterUuidText = arguments.get_string("inviterUuid");
+    if (!inviterUuidText)
+        return std::unexpected(std::move(inviterUuidText.error()));
+    auto inviterUuidResult = Uuid::from_hex((*inviterUuidText).utf8());
+    if (!inviterUuidResult)
+        return std::unexpected(std::move(inviterUuidResult.error()));
+    auto inviterUuid = *inviterUuidResult;
+    auto inviteeUuidText = arguments.get_string("inviteeUuid");
+    if (!inviteeUuidText)
+        return std::unexpected(std::move(inviteeUuidText.error()));
+    auto inviteeUuidResult = Uuid::from_hex((*inviteeUuidText).utf8());
+    if (!inviteeUuidResult)
+        return std::unexpected(std::move(inviteeUuidResult.error()));
+    auto inviteeUuid = *inviteeUuidResult;
+
+    auto authorized = authorize_team_caller(
+        arguments, trustedCaller, secureTeams_,
+        [&](Uuid const& caller) { return caller == inviteeUuid; },
+        [&](Uuid const&, auto const& hex) {
+            return root_.logger().warn(
+                "TeamManager: Rejected acceptInvitation from {} spoofing invitee {}",
+                hex(), inviteeUuid.hex());
+        });
+    if (!authorized)
+        return std::unexpected(std::move(authorized.error()));
+    if (!*authorized)
+        return Json("unauthorized");
+
+    if (!player_with_uuid_exists_(inviterUuid) || !player_with_uuid_exists_(inviteeUuid))
+        return Json("acceptInvitationFailed");
+
+    expire_polled_invitations_();
+
+    auto polledIt = polledInvitations_.find(inviteeUuid);
+    if (polledIt == polledInvitations_.end() || polledIt->second.inviterUuid != inviterUuid) {
+        auto logged = root_.logger().warn("TeamManager: Rejected acceptInvitation - no valid "
+                                          "polled invitation from {} to {}",
+                                          inviterUuid.hex(), inviteeUuid.hex());
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+        return Json("noInvitationPending");
+    }
+
+    polledInvitations_.erase(polledIt);
+
+    purge_invitations_from_(inviteeUuid);
+
+    auto existingTeam = get_team(inviterUuid);
+    auto teamUuid = existingTeam ? *existingTeam : create_team_(inviterUuid);
+
+    auto success = add_to_team_(inviteeUuid, teamUuid);
+    return success ? Json() : "acceptInvitationFailed";
+}
+
+std::expected<Json, StarException>
+TeamManager::remove_from_team_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    auto playerUuidText = arguments.get_string("playerUuid");
+    if (!playerUuidText)
+        return std::unexpected(std::move(playerUuidText.error()));
+    auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
+    if (!playerUuidResult)
+        return std::unexpected(std::move(playerUuidResult.error()));
+    auto playerUuid = *playerUuidResult;
+    auto teamUuidText = arguments.get_string("teamUuid");
+    if (!teamUuidText)
+        return std::unexpected(std::move(teamUuidText.error()));
+    auto teamUuidResult = Uuid::from_hex((*teamUuidText).utf8());
+    if (!teamUuidResult)
+        return std::unexpected(std::move(teamUuidResult.error()));
+    auto teamUuid = *teamUuidResult;
+
+    auto authorized = authorize_team_caller(
+        arguments, trustedCaller, secureTeams_,
+        [&](Uuid const& caller) {
+            if (caller == playerUuid)
+                return true;
+            auto team = teams_.find(teamUuid);
+            return team != teams_.end() && caller == team->second.leaderUuid;
+        },
+        [&](Uuid const& caller, auto const&) {
+            return root_.logger().warn(
+                "TeamManager: Rejected removeFromTeam by non-leader {} targeting {}",
+                caller.hex(), playerUuid.hex());
+        });
+    if (!authorized)
+        return std::unexpected(std::move(authorized.error()));
+    if (!*authorized)
+        return Json("unauthorized");
+
+    auto success = remove_from_team_(playerUuid, teamUuid);
+    return success ? Json() : "removeFromTeamFailed";
+}
+
+std::expected<Json, StarException>
+TeamManager::make_leader_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
+    auto playerUuidText = arguments.get_string("playerUuid");
+    if (!playerUuidText)
+        return std::unexpected(std::move(playerUuidText.error()));
+    auto playerUuidResult = Uuid::from_hex((*playerUuidText).utf8());
+    if (!playerUuidResult)
+        return std::unexpected(std::move(playerUuidResult.error()));
+    auto playerUuid = *playerUuidResult;
+    auto teamUuidText = arguments.get_string("teamUuid");
+    if (!teamUuidText)
+        return std::unexpected(std::move(teamUuidText.error()));
+    auto teamUuidResult = Uuid::from_hex((*teamUuidText).utf8());
+    if (!teamUuidResult)
+        return std::unexpected(std::move(teamUuidResult.error()));
+    auto teamUuid = *teamUuidResult;
+
+    if (!teams_.contains(teamUuid))
+        return Json("noSuchTeam");
+
+    auto& team = teams_.find_ref(teamUuid)->get();
+
+    auto authorized = authorize_team_caller(
+        arguments, trustedCaller, secureTeams_,
+        [&](Uuid const& caller) { return caller == team.leaderUuid; },
+        [&](Uuid const&, auto const& hex) {
+            return root_.logger().warn("TeamManager: Rejected makeLeader by non-leader {} in team {}",
+                                       hex(), teamUuid.hex());
+        });
+    if (!authorized)
+        return std::unexpected(std::move(authorized.error()));
+    if (!*authorized)
+        return Json("unauthorized");
+
+    if (!team.members.contains(playerUuid))
+        return Json("notAMemberOfTeam");
+
+    team.leaderUuid = playerUuid;
+
+    return {};
+}
+
+}  // namespace Star

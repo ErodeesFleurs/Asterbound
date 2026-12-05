@@ -10,104 +10,105 @@ export namespace Star {
 // owner must keep draining until every producer has joined, including shutdown.
 class MainThreadDispatcher {
 public:
-  MainThreadDispatcher() : m_mainThread(std::this_thread::get_id()) {}
-  MainThreadDispatcher(MainThreadDispatcher const&) = delete;
-  MainThreadDispatcher& operator=(MainThreadDispatcher const&) = delete;
+    MainThreadDispatcher() : mainThread_(std::this_thread::get_id()) {}
+    MainThreadDispatcher(MainThreadDispatcher const&) = delete;
+    MainThreadDispatcher& operator=(MainThreadDispatcher const&) = delete;
 
-  bool isMainThread() const { return std::this_thread::get_id() == m_mainThread; }
-
-  template <typename Function>
-  auto invoke(Function&& function) -> std::invoke_result_t<Function&> {
-    using Result = std::invoke_result_t<Function&>;
-    if (isMainThread())
-      return std::invoke(function);
-    using Value = std::conditional_t<std::is_reference_v<Result>,
-        std::reference_wrapper<std::remove_reference_t<Result>>, Result>;
-    using Stored = std::conditional_t<std::is_void_v<Result>, std::monostate, Value>;
-    struct Call : Task {
-      Function& function;
-      std::optional<Stored> result;
-      explicit Call(Function& f) : function(f) {}
-      void execute() override {
-        if constexpr (std::is_void_v<Result>) {
-          std::invoke(function);
-          result.emplace();
-        } else if constexpr (std::is_reference_v<Result>) {
-          auto&& value = std::invoke(function);
-          result.emplace(value);
-        } else {
-          result.emplace(std::invoke(function));
-        }
-      }
-    } call(function);
-    std::unique_lock lock(m_mutex);
-    if (m_last)
-      m_last->get().next = std::ref<Task>(call);
-    else
-      m_first = std::ref<Task>(call);
-    m_last = std::ref<Task>(call);
-    ++m_generation;
-    m_changed.notify_all();
-    m_changed.wait(lock, [&] { return call.completed; });
-    if constexpr (std::is_reference_v<Result>)
-      return static_cast<Result>(call.result->get());
-    else if constexpr (!std::is_void_v<Result>)
-      return std::move(*call.result);
-  }
-
-  // Never called during backend consumption: a queued call may flush ordered
-  // renderer commands, and must not interleave them with an immutable frame.
-  void drain() {
-    assert(isMainThread());
-    std::unique_lock lock(m_mutex);
-    while (m_first) {
-      auto& task = m_first->get();
-      m_first = task.next;
-      if (!m_first)
-        m_last.reset();
-      lock.unlock();
-      task.execute();
-      lock.lock();
-      task.completed = true;
-      ++m_generation;
-      m_changed.notify_all();
+    bool is_main_thread() const {
+        return std::this_thread::get_id() == mainThread_;
     }
-  }
 
-  // Take the token BEFORE inspecting external work. Notifications occurring
-  // between that inspection and wait are retained in the generation predicate.
-  std::uint64_t generation() const {
-    std::lock_guard lock(m_mutex);
-    return m_generation;
-  }
+    template <typename Function>
+    auto invoke(Function&& function) -> std::invoke_result_t<Function&> {
+        using Result = std::invoke_result_t<Function&>;
+        if (is_main_thread())
+            return std::invoke(function);
+        using Value =
+            std::conditional_t<std::is_reference_v<Result>,
+                               std::reference_wrapper<std::remove_reference_t<Result>>, Result>;
+        using Stored = std::conditional_t<std::is_void_v<Result>, std::monostate, Value>;
+        struct Call : Task {
+            Function& function;
+            std::optional<Stored> result;
+            explicit Call(Function& f) : function(f) {}
+            void execute() override {
+                if constexpr (std::is_void_v<Result>) {
+                    std::invoke(function);
+                    result.emplace();
+                } else if constexpr (std::is_reference_v<Result>) {
+                    auto&& value = std::invoke(function);
+                    result.emplace(value);
+                } else {
+                    result.emplace(std::invoke(function));
+                }
+            }
+        } call(function);
+        std::unique_lock lock(mutex_);
+        if (last_)
+            last_->get().next = std::ref<Task>(call);
+        else
+            first_ = std::ref<Task>(call);
+        last_ = std::ref<Task>(call);
+        ++generation_;
+        changed_.notify_all();
+        changed_.wait(lock, [&] { return call.completed; });
+        if constexpr (std::is_reference_v<Result>)
+            return static_cast<Result>(call.result->get());
+        else if constexpr (!std::is_void_v<Result>)
+            return std::move(*call.result);
+    }
 
-  void wake() {
-    std::lock_guard lock(m_mutex);
-    ++m_generation;
-    m_changed.notify_all();
-  }
+    // Never called during backend consumption: a queued call may flush ordered
+    // renderer commands, and must not interleave them with an immutable frame.
+    void drain() {
+        assert(is_main_thread());
+        std::unique_lock lock(mutex_);
+        while (first_) {
+            auto& task = first_->get();
+            first_ = task.next;
+            if (!first_)
+                last_.reset();
+            lock.unlock();
+            task.execute();
+            lock.lock();
+            task.completed = true;
+            ++generation_;
+            changed_.notify_all();
+        }
+    }
 
-  template <typename Rep, typename Period>
-  void wait(std::uint64_t observed, std::chrono::duration<Rep, Period> duration) {
-    std::unique_lock lock(m_mutex);
-    m_changed.wait_for(lock, duration, [&] { return m_generation != observed; });
-  }
+    // Take the token BEFORE inspecting external work. Notifications occurring
+    // between that inspection and wait are retained in the generation predicate.
+    std::uint64_t generation() const {
+        std::lock_guard lock(mutex_);
+        return generation_;
+    }
 
+    void wake() {
+        std::lock_guard lock(mutex_);
+        ++generation_;
+        changed_.notify_all();
+    }
+
+    template <typename Rep, typename Period>
+    void wait(std::uint64_t observed, std::chrono::duration<Rep, Period> duration) {
+        std::unique_lock lock(mutex_);
+        changed_.wait_for(lock, duration, [&] { return generation_ != observed; });
+    }
 private:
-  struct Task {
-    std::optional<std::reference_wrapper<Task>> next;
-    virtual void execute() = 0;
-    bool completed = false;
-
-  protected:
-    ~Task() = default;
-  };
-  std::thread::id const m_mainThread;
-  mutable std::mutex m_mutex;
-  std::condition_variable m_changed;
-  std::optional<std::reference_wrapper<Task>> m_first;
-  std::optional<std::reference_wrapper<Task>> m_last;
-  std::uint64_t m_generation = 0;
+    struct Task {
+        std::optional<std::reference_wrapper<Task>> next;
+        virtual void execute() = 0;
+        bool completed = false;
+    protected:
+        ~Task() = default;
+    };
+    std::thread::id const mainThread_;
+    mutable std::mutex mutex_;
+    std::condition_variable changed_;
+    std::optional<std::reference_wrapper<Task>> first_;
+    std::optional<std::reference_wrapper<Task>> last_;
+    std::uint64_t generation_ = 0;
 };
 
-}
+}  // namespace Star

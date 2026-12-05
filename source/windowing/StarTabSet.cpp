@@ -63,116 +63,126 @@ import star.flow_layout;
 import star.widget_parsing;
 import star.gui_reader;
 
-
 import star.image_metadata_database;
 
 namespace Star {
 
 TabSetWidget::TabSetWidget(GuiContext& context, TabSetConfig const& config)
-  : Widget(context), m_tabSetConfig(config) {}
+    : Widget(context),
+      tabSetConfig_(config) {}
 
-std::expected<std::shared_ptr<TabSetWidget>, StarException> TabSetWidget::create(GuiContext& context, TabSetConfig const& config) {
-  auto tabs = std::shared_ptr<TabSetWidget>(new TabSetWidget(context, config));
-  auto metadata = context.root().image_metadata_database();
-  if (!metadata)
-    return std::unexpected(std::move(metadata.error()));
-  for (auto image : {std::cref(config.tabButtonBaseImage), std::cref(config.tabButtonHoverImage), std::cref(config.tabButtonPressedImage),
-           std::cref(config.tabButtonBaseImageSelected), std::cref(config.tabButtonHoverImageSelected), std::cref(config.tabButtonPressedImageSelected)}) {
-    auto size = (*metadata)->image_size(image.get());
-    if (!size)
-      return std::unexpected(std::move(size.error()));
-    tabs->m_tabHeight = std::max<int>(tabs->m_tabHeight, size->y());
-  }
-  tabs->m_tabBar = std::make_shared<FlowLayout>(context);
-  tabs->m_tabBar->setSpacing(config.tabButtonSpacing);
-  auto bar = tabs->Widget::addChild("tabBar", tabs->m_tabBar);
-  if (!bar)
-    return std::unexpected(std::move(bar.error()));
-  tabs->m_stack = std::make_shared<StackWidget>(context);
-  auto stack = tabs->addChild("tabs", tabs->m_stack);
-  if (!stack)
-    return std::unexpected(std::move(stack.error()));
-  tabs->markAsContainer();
-  return tabs;
-}
-
-void TabSetWidget::setSize(Vec2I const& size) {
-  auto tabHeight = m_tabHeight;
-  Widget::setSize(Vec2I(size.x(), std::max<int>(size.y(), tabHeight)));
-  m_tabBar->setSize({size.x(), tabHeight});
-  m_tabBar->setPosition({0, size.y() - tabHeight});
-  m_stack->setSize({size.x(), size.y() - tabHeight});
-}
-
-std::expected<void, StarException> TabSetWidget::addTab(String const& widgetName, std::shared_ptr<Widget> widget, String const& title) {
-  auto created = ButtonWidget::create(context());
-  if (!created)
-    return std::unexpected(std::move(created.error()));
-  auto button = *created;
-  auto images = button->setImages(m_tabSetConfig.tabButtonBaseImage,
-      m_tabSetConfig.tabButtonHoverImage, m_tabSetConfig.tabButtonPressedImage);
-  if (!images)
-    return std::unexpected(std::move(images.error()));
-  auto checked = button->setCheckedImages(m_tabSetConfig.tabButtonBaseImageSelected,
-      m_tabSetConfig.tabButtonHoverImageSelected, m_tabSetConfig.tabButtonPressedImageSelected);
-  if (!checked)
-    return std::unexpected(std::move(checked.error()));
-  button->setCheckable(true);
-  button->setText(title);
-  button->setTextOffset(m_tabSetConfig.tabButtonTextOffset);
-  button->setPressedOffset(m_tabSetConfig.tabButtonPressedOffset);
-  auto page = m_tabBar->numChildren();
-  button->setCallback([owner = std::weak_ptr<TabSetWidget>(as<TabSetWidget>(shared_from_this())), page](Widget&) -> std::expected<void, StarException> {
-    auto tabs = owner.lock();
-    if (!tabs) return std::unexpected(GuiException("Tab set callback target no longer exists"));
-    return tabs->tabSelect(page);
-  });
-  auto addedButton = m_tabBar->addChild(Star::to_string(page), button);
-  if (!addedButton)
-    return std::unexpected(std::move(addedButton.error()));
-  auto addedPage = m_stack->addChild(widgetName, widget);
-  if (!addedPage)
-    return std::unexpected(std::move(addedPage.error()));
-  if (!m_lastSelected)
-    return tabSelect(0);
-  return {};
-}
-
-std::size_t TabSetWidget::tabCount() const {
-  return m_tabBar->numChildren();
-}
-
-std::expected<void, StarException> TabSetWidget::tabSelect(std::size_t page) {
-  if (page >= tabCount())
-    return std::unexpected(GuiException("Tab index out of range"));
-  if (m_lastSelected != page) {
-    auto shown = m_stack->showPage(page);
-    if (!shown)
-      return std::unexpected(std::move(shown.error()));
-    m_lastSelected = page;
-    for (std::size_t i = 0; i < m_tabBar->numChildren(); ++i) {
-      auto button = m_tabBar->getChildNum<ButtonWidget>(i);
-      if (!button)
-        return std::unexpected(std::move(button.error()));
-      (*button)->setChecked(i == page);
+std::expected<std::shared_ptr<TabSetWidget>, StarException>
+TabSetWidget::create(GuiContext& context, TabSetConfig const& config) {
+    auto tabs = std::shared_ptr<TabSetWidget>(new TabSetWidget(context, config));
+    auto metadata = context.root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    for (auto image :
+         {std::cref(config.tabButtonBaseImage), std::cref(config.tabButtonHoverImage),
+          std::cref(config.tabButtonPressedImage), std::cref(config.tabButtonBaseImageSelected),
+          std::cref(config.tabButtonHoverImageSelected),
+          std::cref(config.tabButtonPressedImageSelected)}) {
+        auto size = (*metadata)->image_size(image.get());
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        tabs->tabHeight_ = std::max<int>(tabs->tabHeight_, size->y());
     }
-    if (m_callback)
-      return m_callback(*this);
-  } else {
-    auto button = m_tabBar->getChildNum<ButtonWidget>(page);
-    if (!button)
-      return std::unexpected(std::move(button.error()));
-    (*button)->setChecked(true);
-  }
-  return {};
+    tabs->tabBar_ = std::make_shared<FlowLayout>(context);
+    tabs->tabBar_->set_spacing(config.tabButtonSpacing);
+    auto bar = tabs->Widget::add_child("tabBar", tabs->tabBar_);
+    if (!bar)
+        return std::unexpected(std::move(bar.error()));
+    tabs->stack_ = std::make_shared<StackWidget>(context);
+    auto stack = tabs->add_child("tabs", tabs->stack_);
+    if (!stack)
+        return std::unexpected(std::move(stack.error()));
+    tabs->mark_as_container();
+    return tabs;
 }
 
-std::size_t TabSetWidget::selectedTab() const {
-  return m_lastSelected.value_or(npos);
+void TabSetWidget::set_size(Vec2I const& size) {
+    auto tabHeight = tabHeight_;
+    Widget::set_size(Vec2I(size.x(), std::max<int>(size.y(), tabHeight)));
+    tabBar_->set_size({size.x(), tabHeight});
+    tabBar_->set_position({0, size.y() - tabHeight});
+    stack_->set_size({size.x(), size.y() - tabHeight});
 }
 
-void TabSetWidget::setCallback(WidgetCallbackFunc callback) {
-  m_callback = std::move(callback);
+std::expected<void, StarException> TabSetWidget::add_tab(String const& widgetName,
+                                                         std::shared_ptr<Widget> widget,
+                                                         String const& title) {
+    auto created = ButtonWidget::create(context());
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    auto button = *created;
+    auto images =
+        button->set_images(tabSetConfig_.tabButtonBaseImage, tabSetConfig_.tabButtonHoverImage,
+                           tabSetConfig_.tabButtonPressedImage);
+    if (!images)
+        return std::unexpected(std::move(images.error()));
+    auto checked = button->set_checked_images(tabSetConfig_.tabButtonBaseImageSelected,
+                                              tabSetConfig_.tabButtonHoverImageSelected,
+                                              tabSetConfig_.tabButtonPressedImageSelected);
+    if (!checked)
+        return std::unexpected(std::move(checked.error()));
+    button->set_checkable(true);
+    button->set_text(title);
+    button->set_text_offset(tabSetConfig_.tabButtonTextOffset);
+    button->set_pressed_offset(tabSetConfig_.tabButtonPressedOffset);
+    auto page = tabBar_->num_children();
+    button->set_callback([owner = std::weak_ptr<TabSetWidget>(as<TabSetWidget>(shared_from_this())),
+                          page](Widget&) -> std::expected<void, StarException> {
+        auto tabs = owner.lock();
+        if (!tabs)
+            return std::unexpected(GuiException("Tab set callback target no longer exists"));
+        return tabs->tab_select(page);
+    });
+    auto addedButton = tabBar_->add_child(Star::to_string(page), button);
+    if (!addedButton)
+        return std::unexpected(std::move(addedButton.error()));
+    auto addedPage = stack_->add_child(widgetName, widget);
+    if (!addedPage)
+        return std::unexpected(std::move(addedPage.error()));
+    if (!lastSelected_)
+        return tab_select(0);
+    return {};
 }
 
+std::size_t TabSetWidget::tab_count() const {
+    return tabBar_->num_children();
 }
+
+std::expected<void, StarException> TabSetWidget::tab_select(std::size_t page) {
+    if (page >= tab_count())
+        return std::unexpected(GuiException("Tab index out of range"));
+    if (lastSelected_ != page) {
+        auto shown = stack_->show_page(page);
+        if (!shown)
+            return std::unexpected(std::move(shown.error()));
+        lastSelected_ = page;
+        for (std::size_t i = 0; i < tabBar_->num_children(); ++i) {
+            auto button = tabBar_->get_child_num<ButtonWidget>(i);
+            if (!button)
+                return std::unexpected(std::move(button.error()));
+            (*button)->set_checked(i == page);
+        }
+        if (callback_)
+            return callback_(*this);
+    } else {
+        auto button = tabBar_->get_child_num<ButtonWidget>(page);
+        if (!button)
+            return std::unexpected(std::move(button.error()));
+        (*button)->set_checked(true);
+    }
+    return {};
+}
+
+std::size_t TabSetWidget::selected_tab() const {
+    return lastSelected_.value_or(npos);
+}
+
+void TabSetWidget::set_callback(WidgetCallbackFunc callback) {
+    callback_ = std::move(callback);
+}
+
+}  // namespace Star

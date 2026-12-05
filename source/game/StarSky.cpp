@@ -24,7 +24,6 @@ import star.ref_ptr;
 import star.logging;
 import star.listener;
 import std;
-import star.optional;
 import star.string;
 import star.time;
 import star.random_point;
@@ -63,808 +62,1009 @@ import star.byte_array;
 import star.array;
 import star.math_common;
 import star.algorithm;
+import star.net_element;
+
 namespace Star {
 
-Sky::Sky(Root& root) : m_root(root) {
-  m_netInit = false;
-
-  m_netGroup.set_needs_load_callback([this](bool) { return readNetStates(); });
-  m_netGroup.set_needs_store_callback([this]() { return writeNetStates(); });
-}
+Sky::Sky(InitializeTag, Root& root) : root_(root) {}
 
 std::expected<std::shared_ptr<Sky>, StarException> Sky::create(Root& root) {
-  auto sky = std::shared_ptr<Sky>(new Sky(root));
-  auto settings = sky->skyParametersUpdated();
-  if (!settings) return std::unexpected(std::move(settings.error()));
-  auto element0 = sky->m_netGroup.add_net_element(sky->m_skyParametersNetState);
-  if (!element0) return std::unexpected(std::move(element0.error()));
-  auto element1 = sky->m_netGroup.add_net_element(sky->m_skyTypeNetState);
-  if (!element1) return std::unexpected(std::move(element1.error()));
-  auto element2 = sky->m_netGroup.add_net_element(sky->m_timeNetState);
-  if (!element2) return std::unexpected(std::move(element2.error()));
-  auto element3 = sky->m_netGroup.add_net_element(sky->m_flyingTypeNetState);
-  if (!element3) return std::unexpected(std::move(element3.error()));
-  auto element4 = sky->m_netGroup.add_net_element(sky->m_enterHyperspaceNetState);
-  if (!element4) return std::unexpected(std::move(element4.error()));
-  auto element5 = sky->m_netGroup.add_net_element(sky->m_startInWarpNetState);
-  if (!element5) return std::unexpected(std::move(element5.error()));
-  auto element6 = sky->m_netGroup.add_net_element(sky->m_worldMoveNetState);
-  if (!element6) return std::unexpected(std::move(element6.error()));
-  auto element7 = sky->m_netGroup.add_net_element(sky->m_starMoveNetState);
-  if (!element7) return std::unexpected(std::move(element7.error()));
-  auto element8 = sky->m_netGroup.add_net_element(sky->m_warpPhaseNetState);
-  if (!element8) return std::unexpected(std::move(element8.error()));
-  auto element9 = sky->m_netGroup.add_net_element(sky->m_flyingTimerNetState);
-  if (!element9) return std::unexpected(std::move(element9.error()));
-  return sky;
+    return create_with_parameters_(root, SkyParameters{}, SkyType::Orbital);
 }
 
-std::expected<std::shared_ptr<Sky>, StarException> Sky::create(Root& root, SkyParameters const& skyParameters, bool inOrbit) {
-  auto sky = create(root);
-  if (!sky) return std::unexpected(std::move(sky.error()));
-  (*sky)->m_skyParameters = skyParameters;
-  auto settings = (*sky)->skyParametersUpdated();
-  if (!settings) return std::unexpected(std::move(settings.error()));
-  (*sky)->m_skyType = inOrbit ? SkyType::Orbital : skyParameters.skyType;
-  return sky;
+std::expected<std::shared_ptr<Sky>, StarException>
+Sky::create(Root& root, SkyParameters const& parameters, bool inOrbit) {
+    return create_with_parameters_(root, parameters,
+                                   inOrbit ? SkyType::Orbital : parameters.skyType);
 }
 
-std::expected<void, StarException> Sky::startFlying(bool enterHyperspace, bool startInWarp, Json settings) {
-  resetPresentation();
-  if (startInWarp)
-    m_flyingType = FlyingType::Warp;
-  else
-    m_flyingType = FlyingType::Disembarking;
+std::expected<std::shared_ptr<Sky>, StarException>
+Sky::create_with_parameters_(Root& root, SkyParameters parameters, SkyType type) {
+    auto sky = std::make_shared<Sky>(InitializeTag{}, root);
+    auto prepared = sky->prepare_sky_(std::move(parameters));
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
 
-  m_flyingTimer = 0;
-  m_enterHyperspace = enterHyperspace;
-  m_startInWarp = startInWarp;
-  if (settings.is_type(Json::Type::Object)) {
-    m_skyParameters.settings = settings;
-    auto updated = skyParametersUpdated();
-    if (!updated) return std::unexpected(std::move(updated.error()));
-  }
-  return {};
-}
-
-std::expected<void, StarException> Sky::stopFlyingAt(std::optional<SkyParameters> dest) {
-  m_destWorld = std::move(dest);
-  return {};
-}
-
-std::expected<void, StarException> Sky::jumpTo(SkyParameters skyParameters) {
-  m_skyParameters = std::move(skyParameters);
-  return skyParametersUpdated();
-}
-
-std::expected<std::pair<ByteArray, std::uint64_t>, StarException> Sky::writeUpdate(std::uint64_t fromVersion, NetCompatibilityRules rules) {
-  return m_netGroup.write_net_state(fromVersion, rules);
-}
-
-std::expected<void, StarException> Sky::readUpdate(ByteArray const& data, NetCompatibilityRules rules) {
-  return m_netGroup.read_net_state(data, 0.0f, rules);
-}
-
-std::expected<void, StarException> Sky::stateUpdate() {
-  if (m_lastFlyingType != m_flyingType || m_lastWarpPhase != m_warpPhase)
-    resetPresentation();
-  if (m_lastFlyingType != m_flyingType) {
-    m_flyingTimer = 0.0f;
-
-    if (m_flyingType == FlyingType::Warp) {
-      m_warpPhase = WarpPhase::SpeedingUp;
-      if (m_startInWarp) {
-        if (m_enterHyperspace)
-          m_warpPhase = WarpPhase::Maintain;
-        else
-          m_flyingTimer = speedupTime();
-
-        m_lastWarpPhase = m_warpPhase;
-      }
-
-      float maxVelocity = m_numericSettings.flyMaxVelocity;
-      m_worldMoveOffset = Vec2F::with_angle(m_pathRotation, maxVelocity / 2.0 * speedupTime());
-      m_starMoveOffset =
-        Vec2F::with_angle(0, (maxVelocity * m_numericSettings.starVelocityFactor) / 2.0 * speedupTime());
-    } else if (m_flyingType == FlyingType::Arriving) {
-      m_sentSFX = false;
-
-      m_worldOffset = {};
-      m_starOffset = {};
+    // This order is the legacy wire field order, not declaration order.
+    std::array<std::reference_wrapper<NetElement>, 10> fields{sky->skyParametersNetState_,
+                                                              sky->skyTypeNetState_,
+                                                              sky->timeNetState_,
+                                                              sky->flyingTypeNetState_,
+                                                              sky->enterHyperspaceNetState_,
+                                                              sky->startInWarpNetState_,
+                                                              sky->worldMoveNetState_,
+                                                              sky->starMoveNetState_,
+                                                              sky->warpPhaseNetState_,
+                                                              sky->flyingTimerNetState_};
+    for (NetElement& field : fields) {
+        if (auto result = sky->netGroup_.add_net_element(field); !result)
+            return std::unexpected(std::move(result.error()));
     }
-  }
+    sky->activate_sky_(std::move(*prepared));
+    sky->skyType_ = type;
+    return sky;
+}
 
-  if (m_lastWarpPhase != m_warpPhase) {
-    m_flyingTimer = 0.0f;
-
-    if (m_warpPhase == WarpPhase::SpeedingUp)
-      m_sentSFX = false;
-    else if (m_warpPhase == WarpPhase::Maintain) {
-      auto entered = enterHyperspace();
-      if (!entered) return std::unexpected(std::move(entered.error()));
-    } else if (m_warpPhase == WarpPhase::SlowingDown) {
-      auto exited = exitHyperspace();
-      if (!exited) return std::unexpected(std::move(exited.error()));
+std::expected<void, StarException> Sky::start_flying(bool enterHyperspace, bool startInWarp,
+                                                     Json settings) {
+    auto flyingType = startInWarp ? FlyingType::Warp : FlyingType::Disembarking;
+    auto phase = flyingType == lastFlyingType_ ? warpPhase_ : WarpPhase::SpeedingUp;
+    if (settings.is_type(Json::Type::Object)) {
+        auto parameters = definition_->parameters;
+        parameters.settings = std::move(settings);
+        auto prepared = prepare_sky_(std::move(parameters));
+        if (!prepared)
+            return std::unexpected(std::move(prepared.error()));
+        if (auto path = prepare_flight_path_(*prepared->definition, prepared->numericSettings,
+                                             prepared->paths, flyingType, phase);
+            !path)
+            return std::unexpected(std::move(path.error()));
+        activate_sky_(std::move(*prepared));
+    } else {
+        if (auto path = prepare_flight_path_(*definition_, numericSettings_, flightPaths_,
+                                             flyingType, phase);
+            !path)
+            return std::unexpected(std::move(path.error()));
+        reset_presentation();
     }
-  }
+    flyingType_ = flyingType;
+    flyingTimer_ = 0;
+    enterHyperspace_ = enterHyperspace;
+    startInWarp_ = startInWarp;
+    return {};
+}
 
-  m_lastFlyingType = m_flyingType;
-  m_lastWarpPhase = m_warpPhase;
-  return {};
+std::expected<void, StarException> Sky::stop_flying_at(std::optional<SkyParameters> destination) {
+    if (!destination) {
+        destWorld_.reset();
+        return {};
+    }
+    auto prepared = prepare_sky_(std::move(*destination));
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
+    if (auto path =
+            prepare_flight_path_(*prepared->definition, prepared->numericSettings, prepared->paths,
+                                 FlyingType::Arriving, WarpPhase::SlowingDown);
+        !path)
+        return std::unexpected(std::move(path.error()));
+    destWorld_ = std::move(*prepared);
+    return {};
+}
+
+std::expected<void, StarException> Sky::jump_to(SkyParameters parameters) {
+    auto prepared = prepare_sky_(std::move(parameters));
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
+    if (auto path = prepare_flight_path_(*prepared->definition, prepared->numericSettings,
+                                         prepared->paths, flyingType_, warpPhase_);
+        !path)
+        return std::unexpected(std::move(path.error()));
+    activate_sky_(std::move(*prepared));
+    return {};
+}
+
+std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+Sky::write_update(std::uint64_t fromVersion, NetCompatibilityRules rules) {
+    if (auto stored = write_net_states_(); !stored)
+        return std::unexpected(std::move(stored.error()));
+    return netGroup_.write_net_state(fromVersion, rules);
+}
+
+std::expected<void, StarException> Sky::read_update(ByteArray const& data,
+                                                    NetCompatibilityRules rules) {
+    if (data.empty())
+        return {};
+
+    auto previous = wire_state_();
+    auto decoded = netGroup_.read_net_state(data, 0.0f, rules);
+    bool const parametersUpdated = skyParametersNetState_.pull_updated();
+    if (decoded)
+        decoded = read_net_states_(parametersUpdated);
+    if (!decoded) {
+        // The group mutates fields as it goes, even if a later field or Sky preparation
+        // fails. A later sparse delta must start from the last accepted scalar fields.
+        set_wire_state_(previous);
+        // Parameters only participate when received in this packet; discard the
+        // update flag above and regenerate the accepted payload if we ever publish.
+        skyParametersUpdated_ |= parametersUpdated;
+    }
+    return decoded;
+}
+
+void Sky::state_update() {
+    apply_flight_transitions_(true);
+}
+
+void Sky::apply_flight_transitions_(bool local) {
+    bool const changedType = lastFlyingType_ != flyingType_;
+    if (changedType || lastWarpPhase_ != warpPhase_)
+        reset_presentation();
+    if (changedType) {
+        flyingTimer_ = 0;
+        if (flyingType_ == FlyingType::Warp) {
+            if (local) {
+                warpPhase_ = WarpPhase::SpeedingUp;
+                if (startInWarp_) {
+                    if (enterHyperspace_)
+                        warpPhase_ = WarpPhase::Maintain;
+                    else
+                        flyingTimer_ = speedup_time_();
+                    lastWarpPhase_ = warpPhase_;
+                }
+            }
+
+            float maxVelocity = numericSettings_.flyMaxVelocity;
+            worldMoveOffset_ =
+                Vec2F::with_angle(pathRotation_, maxVelocity / 2.0 * speedup_time_());
+            starMoveOffset_ =
+                Vec2F::with_angle(0, (maxVelocity * numericSettings_.starVelocityFactor) / 2.0 *
+                                         speedup_time_());
+        } else if (flyingType_ == FlyingType::Arriving) {
+            sentSfx_ = false;
+            worldOffset_ = {};
+            starOffset_ = {};
+        }
+    }
+
+    if (flyingType_ == FlyingType::Warp &&
+        (lastWarpPhase_ != warpPhase_ ||
+         (!local && changedType && warpPhase_ == WarpPhase::SlowingDown))) {
+        flyingTimer_ = 0;
+        if (warpPhase_ == WarpPhase::SpeedingUp)
+            sentSfx_ = false;
+        else if (warpPhase_ == WarpPhase::Maintain)
+            enter_hyperspace_();
+        else if (warpPhase_ == WarpPhase::SlowingDown)
+            exit_hyperspace_();
+    }
+    lastFlyingType_ = flyingType_;
+    lastWarpPhase_ = warpPhase_;
 }
 
 std::expected<void, StarException> Sky::update(double dt) {
-  if (m_referenceClock) {
-    m_time = m_referenceClock->time();
-    if (!m_clockTrackingTime) {
-      m_clockTrackingTime = m_time;
+    auto const time = referenceClock_ ? referenceClock_->time() : time_ + dt;
+    // The first tick uses its caller's duration; later ones follow clock corrections.
+    if (referenceClock_ && clockTrackingTime_)
+        dt = time - *clockTrackingTime_;
+    auto const flashTimer = std::max(0.0, flashTimer_ - dt);
+    if (classify_finite(time, dt, flashTimer) != std::array{true, true, true})
+        return std::unexpected(SkyException("Sky clock or update duration is out of range"));
+    auto nextType = flyingType_;
+    auto nextPhase = warpPhase_;
+    bool arriveAtDestination = false;
+    double flyingTimer = flyingTimer_;
+    auto starOffset = starOffset_;
+    auto worldOffset = worldOffset_;
+    PathPose pose{pathOffset_, pathRotation_};
+    if (flying()) {
+        flyingTimer += dt;
+        if (!is_finite(flyingTimer) || std::abs(flyingTimer) > std::numeric_limits<float>::max())
+            return std::unexpected(SkyException("Sky flight timer is out of range"));
+
+        if (flyingType_ == FlyingType::Disembarking) {
+            if (auto sample = flightPaths_.disembark->sample(flyingTimer))
+                pose = *sample;
+            else
+                nextType = FlyingType::Warp;
+        } else if (flyingType_ == FlyingType::Arriving) {
+            if (auto sample = flightPaths_.arrival->sample(flyingTimer))
+                pose = *sample;
+            else
+                nextType = FlyingType::None;
+
+            starOffset -= starOffset * numericSettings_.correctionPower;
+            worldOffset -= worldOffset * numericSettings_.correctionPower;
+        } else {
+            float const direction = warpPhase_ == WarpPhase::SlowingDown ? -1.0f : 1.0f;
+            float fraction = 1.0f;
+            if (warpPhase_ == WarpPhase::SpeedingUp)
+                fraction = flyingTimer / speedup_time_();
+            else if (warpPhase_ == WarpPhase::SlowingDown)
+                fraction = 1 - flyingTimer / slowdown_time_();
+
+            if (std::abs(fraction) < 1.0f) {
+                float const percentage = fraction * fraction;
+                starOffset =
+                    (direction * starMoveOffset_ * percentage).rotate(-get_star_rotation_());
+                worldOffset =
+                    (direction * worldMoveOffset_ * percentage).rotate(-get_world_rotation_());
+            } else {
+                double const distance =
+                    numericSettings_.flyMaxVelocity * dt * numericSettings_.starVelocityFactor;
+                if (!is_finite(distance) || std::abs(distance) > std::numeric_limits<float>::max())
+                    return std::unexpected(SkyException("Sky flight movement is out of range"));
+                starOffset += Vec2F::with_angle(-get_star_rotation_(), distance);
+                worldOffset = worldMoveOffset_;
+            }
+
+            if (warpPhase_ == WarpPhase::SpeedingUp && flyingTimer >= speedup_time_()) {
+                if (enterHyperspace_)
+                    nextPhase = WarpPhase::Maintain;
+                else
+                    arriveAtDestination = destWorld_.has_value();
+            } else if (warpPhase_ == WarpPhase::Maintain &&
+                       flyingTimer >= numericSettings_.flyingTimer) {
+                arriveAtDestination = destWorld_.has_value();
+            } else if (warpPhase_ == WarpPhase::SlowingDown && flyingTimer >= slowdown_time_()) {
+                nextType = FlyingType::Arriving;
+            }
+        }
+        if (classify_finite(starOffset[0] + pose.offset[0], starOffset[1] + pose.offset[1],
+                            worldOffset[0] + pose.offset[0], worldOffset[1] + pose.offset[1],
+                            pose.rotation) != std::array{true, true, true, true, true})
+            return std::unexpected(SkyException("Sky flight pose is out of range"));
     } else {
-      // If our reference clock is set, and we have a valid tracking time, then
-      // the dt should be driven by the reference clock.
-      dt = m_time - *m_clockTrackingTime;
-      m_clockTrackingTime = m_time;
+        starOffset = {};
+        worldOffset = {};
+        pose = {};
     }
-  } else {
-    m_time += dt;
-  }
 
-  m_flashTimer = std::max(0.0, m_flashTimer - dt);
-
-  if (flying()) {
-    m_flyingTimer += dt;
-
-    if (m_flyingType == FlyingType::Disembarking) {
-      auto path = m_settings.get_array(m_skyParameters.skyType == SkyType::Space ? String("spaceDisembarkPath") : String("disembarkPath"));
-      if (!path) return std::unexpected(std::move(path.error()));
-      auto origin = m_settings.get(m_skyParameters.skyType == SkyType::Space ? String("spaceDisembarkOrigin") : String("disembarkOrigin"));
-      if (!origin) return std::unexpected(std::move(origin.error()));
-      auto finished = controlledMovement(*path, *origin, m_flyingTimer);
-      if (!finished) return std::unexpected(std::move(finished.error()));
-      if (*finished) {
-        m_flyingType = FlyingType::Warp;
-      }
-    } else if (m_flyingType == FlyingType::Arriving) {
-      auto path = m_settings.get_array(m_skyParameters.skyType == SkyType::Space ? String("spaceArrivalPath") : String("arrivalPath"));
-      if (!path) return std::unexpected(std::move(path.error()));
-      auto origin = m_settings.get(m_skyParameters.skyType == SkyType::Space ? String("spaceArrivalOrigin") : String("arrivalOrigin"));
-      if (!origin) return std::unexpected(std::move(origin.error()));
-      auto finished = controlledMovement(*path, *origin, m_flyingTimer);
-      if (!finished) return std::unexpected(std::move(finished.error()));
-      if (*finished) {
-        m_flyingType = FlyingType::None;
-      }
-
-      m_starOffset -= m_starOffset * m_numericSettings.correctionPower;
-      m_worldOffset -= m_worldOffset * m_numericSettings.correctionPower;
-    } else if (m_flyingType == FlyingType::Warp) {
-      float percentage = 0.0;
-      float dir = static_cast<int>(m_warpPhase) < 0 ? -1.0 : 1.0;
-      if (m_warpPhase == WarpPhase::SpeedingUp)
-        percentage = std::powf(m_flyingTimer / speedupTime(), 2.0);
-      else if (m_warpPhase == WarpPhase::Maintain)
-        percentage = 1.0;
-      else if (m_warpPhase == WarpPhase::SlowingDown)
-        percentage = std::powf(1 - m_flyingTimer / slowdownTime(), 2.0);
-
-      if (percentage < 1.0) {
-        m_starOffset = (dir * m_starMoveOffset * percentage).rotate(-getStarRotation());
-        m_worldOffset = (dir * m_worldMoveOffset * percentage).rotate(-getWorldRotation());
-      } else {
-        m_starOffset += Vec2F::with_angle(-getStarRotation(),
-                                          m_numericSettings.flyMaxVelocity * dt * m_numericSettings.starVelocityFactor);
-        m_worldOffset = m_worldMoveOffset;
-      }
-
-      if (m_warpPhase == WarpPhase::SpeedingUp && m_flyingTimer >= speedupTime()
-          && !m_enterHyperspace
-          && m_destWorld) {
-        auto destination = take_optional(m_destWorld);
-        if (!destination) return std::unexpected(std::move(destination.error()));
-        auto jumped = jumpTo(std::move(*destination));
-        if (!jumped) return std::unexpected(std::move(jumped.error()));
-        m_warpPhase = WarpPhase::SlowingDown;
-      } else if (m_warpPhase == WarpPhase::SpeedingUp && m_flyingTimer >= speedupTime() && m_enterHyperspace) {
-        m_warpPhase = WarpPhase::Maintain;
-      } else if (m_warpPhase == WarpPhase::Maintain && m_flyingTimer >= m_numericSettings.flyingTimer
-          && m_destWorld) {
-        auto destination = take_optional(m_destWorld);
-        if (!destination) return std::unexpected(std::move(destination.error()));
-        auto jumped = jumpTo(std::move(*destination));
-        if (!jumped) return std::unexpected(std::move(jumped.error()));
-        m_warpPhase = WarpPhase::SlowingDown;
-      } else if (m_warpPhase == WarpPhase::SlowingDown && m_flyingTimer >= slowdownTime()) {
-        m_flyingType = FlyingType::Arriving;
-      }
+    double starRotation = 0;
+    if (nextType == FlyingType::None) {
+        double const dayLength = this->day_length();
+        // Keep ordinary tick arithmetic unchanged. Reduce exceptionally large jumps
+        // before multiplying so even extreme finite clock corrections cannot overflow.
+        double const rotationDt =
+            std::abs(dt) <= std::numeric_limits<float>::max() ? dt : std::fmod(dt, dayLength);
+        starRotation =
+            normalize_angle(starRotation_ + rotationDt / dayLength * 2 * std::numbers::pi);
     }
-  } else {
-    m_starOffset = {};
-    m_worldOffset = {};
-    m_pathOffset = {};
-    m_worldRotation = m_pathRotation = 0;
-  }
 
-  auto state = stateUpdate();
-  if (!state) return std::unexpected(std::move(state.error()));
-
-  if (!flying())
-    m_starRotation = normalize_angle(m_starRotation + dt / dayLength() * 2 * std::numbers::pi);
-  else
-    m_starRotation = 0;
-  return {};
+    time_ = time;
+    if (referenceClock_)
+        clockTrackingTime_ = time;
+    flashTimer_ = flashTimer;
+    flyingTimer_ = flyingTimer;
+    starOffset_ = starOffset;
+    worldOffset_ = worldOffset;
+    pathOffset_ = pose.offset;
+    pathRotation_ = pose.rotation;
+    if (!flying())
+        worldRotation_ = 0;
+    flyingType_ = nextType;
+    warpPhase_ = nextPhase;
+    if (arriveAtDestination) {
+        activate_sky_(std::move(*destWorld_));
+        destWorld_.reset();
+        warpPhase_ = WarpPhase::SlowingDown;
+    }
+    apply_flight_transitions_(true);
+    starRotation_ = starRotation;
+    return {};
 }
 
-void Sky::setType(SkyType skyType) {
-  if (m_skyType != skyType)
-    resetPresentation();
-  m_skyType = skyType;
+void Sky::set_type(SkyType skyType) {
+    if (skyType_ != skyType)
+        reset_presentation();
+    skyType_ = skyType;
 }
 
 SkyType Sky::type() const {
-  return m_skyType;
+    return skyType_;
 }
 
-bool Sky::inSpace() const {
-  return m_skyType == SkyType::Orbital || m_skyType == SkyType::Warp || m_skyType == SkyType::Space;
+bool Sky::in_space() const {
+    return skyType_ == SkyType::Orbital || skyType_ == SkyType::Warp || skyType_ == SkyType::Space;
 }
 
 std::uint64_t Sky::seed() const {
-  return m_skyParameters.seed;
+    return definition_->parameters.seed;
 }
 
-float Sky::dayLength() const {
-  return m_skyParameters.dayLength.value_or(DefaultDayLength);
+float Sky::day_length() const {
+    return definition_->parameters.dayLength.value_or(DEFAULT_DAY_LENGTH);
 }
 
 std::uint32_t Sky::day() const {
-  if (!m_skyParameters.dayLength)
-    return 0;
-  return std::floor(epochTime() / dayLength());
+    if (!definition_->parameters.dayLength)
+        return 0;
+    return static_cast<std::uint32_t>(
+        std::clamp(std::floor(epoch_time() / day_length()), 0.0,
+                   double(std::numeric_limits<std::uint32_t>::max())));
 }
 
-float Sky::timeOfDay() const {
-  if (!m_skyParameters.dayLength)
-    return 0;
-  return std::fmod(epochTime(), static_cast<double>(dayLength()));
+float Sky::time_of_day() const {
+    if (!definition_->parameters.dayLength)
+        return 0;
+    return std::fmod(epoch_time(), static_cast<double>(day_length()));
 }
 
-double Sky::epochTime() const {
-  return m_time;
+double Sky::epoch_time() const {
+    return time_;
 }
 
-void Sky::setEpochTime(double epochTime) {
-  resetPresentation();
-  m_time = epochTime;
+void Sky::set_epoch_time(double epochTime) {
+    if (!is_finite(epochTime))
+        return;
+    reset_presentation();
+    time_ = epochTime;
 }
 
 float Sky::altitude() const {
-  return m_altitude;
+    return altitude_;
 }
 
-void Sky::setAltitude(float altitude) {
-  m_altitude = altitude;
+void Sky::set_altitude(float altitude) {
+    if (is_finite(altitude))
+        altitude_ = altitude;
 }
 
-void Sky::setReferenceClock(std::shared_ptr<Clock const> const& referenceClock) {
-  resetPresentation();
-  m_referenceClock = referenceClock;
-  m_time = m_referenceClock->time();
-  m_clockTrackingTime = {};
+void Sky::set_reference_clock(std::shared_ptr<Clock const> const& referenceClock) {
+    reset_presentation();
+    referenceClock_ = referenceClock;
+    if (referenceClock_)
+        time_ = referenceClock_->time();
+    clockTrackingTime_.reset();
 }
 
-std::shared_ptr<Clock const> Sky::referenceClock() const {
-  return m_referenceClock;
+std::shared_ptr<Clock const> Sky::reference_clock() const {
+    return referenceClock_;
 }
 
-std::expected<String, StarException> Sky::ambientNoise() const {
-  if (flying()) {
-    if (m_flyingType == FlyingType::Warp && m_warpPhase == WarpPhase::Maintain) {
-      return m_settings.query_string("hyperspaceAudio");
+std::expected<String, StarException> Sky::ambient_noise() const {
+    if (flying()) {
+        if (flyingType_ == FlyingType::Warp && warpPhase_ == WarpPhase::Maintain) {
+            return definition_->settings.query_string("hyperspaceAudio");
+        } else {
+            return definition_->settings.query_string("engineAudio");
+        }
+    }
+
+    return "";
+}
+
+std::expected<List<std::shared_ptr<AudioInstance>>, StarException> Sky::pull_sounds() {
+    List<std::shared_ptr<AudioInstance>> res;
+    if (sentSfx_)
+        return res;
+
+    std::string_view cue;
+    if (flyingType_ == FlyingType::Warp) {
+        std::optional<float> trigger;
+        if (warpPhase_ == WarpPhase::SpeedingUp) {
+            cue = "enterHyperspaceAudio";
+            if (enterHyperspace_ && numericSettings_.enterHyperspaceAudioLeadIn)
+                trigger = speedup_time_() - *numericSettings_.enterHyperspaceAudioLeadIn;
+        } else if (warpPhase_ == WarpPhase::Maintain) {
+            cue = "exitHyperspaceAudio";
+            if (numericSettings_.exitHyperspaceAudioLeadIn)
+                trigger =
+                    numericSettings_.flyingTimer - *numericSettings_.exitHyperspaceAudioLeadIn;
+        } else {
+            return res;
+        }
+        if (!trigger || !is_finite(*trigger) || *trigger < 0) {
+            sentSfx_ = true;
+            return res;
+        }
+        if (flyingTimer_ < *trigger)
+            return res;
+    } else if (flyingType_ == FlyingType::Arriving) {
+        cue = "arrivalAudio";
     } else {
-      return m_settings.query_string("engineAudio");
+        return res;
     }
-  }
 
-  return "";
-}
-
-std::expected<List<std::shared_ptr<AudioInstance>>, StarException> Sky::pullSounds() {
-  List<std::shared_ptr<AudioInstance>> res;
-  if (m_sentSFX)
+    sentSfx_ = true;
+    auto assets = root_.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto instance = definition_->settings.get_string(String(cue))
+                        .and_then([&](String const& path) { return (*assets)->audio(path); })
+                        .and_then([](std::shared_ptr<Audio const> const& audio) {
+                            return AudioInstance::create(*audio);
+                        });
+    if (instance)
+        res.push_back(std::move(*instance));
+    else if (auto logged =
+                 root_.logger().warn("Skipping sky cue '{}': {}", cue, instance.error().what());
+             !logged)
+        return std::unexpected(std::move(logged.error()));
     return res;
+}
 
-  std::string_view cue;
-  if (m_flyingType == FlyingType::Warp) {
-    std::optional<float> trigger;
-    if (m_warpPhase == WarpPhase::SpeedingUp) {
-      cue = "enterHyperspaceAudio";
-      if (m_enterHyperspace && m_numericSettings.enterHyperspaceAudioLeadIn)
-        trigger = speedupTime() - *m_numericSettings.enterHyperspaceAudioLeadIn;
-    } else if (m_warpPhase == WarpPhase::Maintain) {
-      cue = "exitHyperspaceAudio";
-      if (m_numericSettings.exitHyperspaceAudioLeadIn)
-        trigger = m_numericSettings.flyingTimer - *m_numericSettings.exitHyperspaceAudioLeadIn;
-    } else {
-      return res;
+float Sky::space_level() const {
+    auto const& parameters = definition_->parameters;
+    if (type() == SkyType::Atmospheric && parameters.spaceLevel && parameters.surfaceLevel) {
+        auto const space = *parameters.spaceLevel;
+        auto const surface = *parameters.surfaceLevel;
+        if (altitude_ <= surface)
+            return 0.0f;
+        if (altitude_ >= space)
+            return 1.0f;
+        return (altitude_ - surface) / (space - surface);
     }
-    if (!trigger || *trigger < 0) {
-      m_sentSFX = true;
-      return res;
+    return 1.0f;
+}
+
+namespace {
+
+bool in_orbit_or_warp(SkyType type) {
+    return type == SkyType::Orbital || type == SkyType::Warp;
+}
+
+float sample_orbit_angle(float timeOfDay, float dayLength) {
+    return 2 * std::numbers::pi * timeOfDay / dayLength;
+}
+
+float sample_day_level(float cycle) {
+    // Blend evenly between 0.0 at midnight and 1.0 at midday and back.
+    if (cycle < 1.0)
+        return cycle / 2 + 0.5f;
+    if (cycle > 3.0)
+        return (cycle - 3) / 2;
+    return 1.0 - (cycle - 1.0) / 2;
+}
+
+float sample_day_cycle(float transitionDuration, float dayLength, float timeOfDay) {
+    float const transitionTime = transitionDuration / 2;
+    // Time of day starts at mid-dawn; shift to the beginning of morning.
+    float const shiftedTime = positive_mod(timeOfDay + transitionTime / 2, dayLength);
+
+    // Beginning/end of morning, beginning/end of evening, then next morning.
+    Array<float, 5> const transitionPositions = {0.0f, transitionTime, dayLength / 2,
+                                                 dayLength / 2 + transitionTime, dayLength};
+    constexpr Array<float, 5> TRANSITION_VALUES = {-1.0f, 1.0f, 1.0f, 3.0f, 3.0f};
+    return positive_mod(parametric_interpolate2(transitionPositions, TRANSITION_VALUES, shiftedTime,
+                                                SinWeightOperator<float>(), BoundMode::Clamp),
+                        4.0f);
+}
+
+struct SkyColorBlend {
+    std::size_t first;
+    std::size_t second;
+    Array<float, 2> weights;
+
+    Color mix(Color const& low, Color const& high) const {
+        return Color::rgba_f(low.to_rgba_f() * weights[0] + high.to_rgba_f() * weights[1]);
     }
-    if (m_flyingTimer < *trigger)
-      return res;
-  } else if (m_flyingType == FlyingType::Arriving) {
-    cue = "arrivalAudio";
-  } else {
+};
+
+SkyColorBlend sample_color_blend(float cycle) {
+    auto const bound = get_bound2(cycle, std::size_t{4}, BoundMode::Wrap);
+    return {bound.i0, bound.i1, SinWeightOperator<float>()(bound.offset)};
+}
+
+Color sample_environment_light(SkyColoring const& coloring, SkyColorBlend const& blend) {
+    std::array const colors = {std::cref(coloring.morningLightColor),
+                               std::cref(coloring.dayLightColor),
+                               std::cref(coloring.eveningLightColor),
+                               std::cref(coloring.nightLightColor)};
+    return blend.mix(colors[blend.first].get(), colors[blend.second].get());
+}
+
+std::pair<Color, Color> sample_sky_rect_colors(SkyColoring const& coloring,
+                                               SkyColorBlend const& blend, float alpha) {
+    std::array const colors = {std::cref(coloring.morningColors), std::cref(coloring.dayColors),
+                               std::cref(coloring.eveningColors), std::cref(coloring.nightColors)};
+    auto const& low = colors[blend.first].get();
+    auto const& high = colors[blend.second].get();
+    auto top = blend.mix(low.first, high.first);
+    auto bottom = blend.mix(low.second, high.second);
+    top.set_alpha(top.alpha() * alpha);
+    bottom.set_alpha(bottom.alpha() * alpha);
+    return {top, bottom};
+}
+
+}  // namespace
+
+bool Sky::is_day_time() const {
+    return day_level() >= 0.5;
+}
+
+float Sky::day_level() const {
+    return sample_day_level(day_cycle());
+}
+
+float Sky::day_cycle() const {
+    // Always middle of the night in orbit or warp space.
+    if (in_orbit_or_warp(type()))
+        return 3.0f;
+    return sample_day_cycle(numericSettings_.dayTransitionTime, day_length(), time_of_day());
+}
+
+float Sky::sky_alpha() const {
+    if (skyType_ != SkyType::Atmospheric)
+        return 0.0f;
+    float const skyLevel = 1.0f - space_level();
+    return std::clamp(std::pow(skyLevel, numericSettings_.skyLevelExponent), 0.0f, 1.0f);
+}
+
+Color Sky::environment_light() const {
+    if (in_orbit_or_warp(skyType_))
+        return Color::PALETTE_BLACK;
+    auto const& coloring = definition_->parameters.skyColoring;
+    if (auto value = coloring.maybe_left_ref())
+        return sample_environment_light(value->get(), sample_color_blend(day_cycle()));
+    return coloring.right_ref();
+}
+
+Color Sky::main_sky_color() const {
+    if (auto coloring = definition_->parameters.skyColoring.maybe_left_ref())
+        return coloring->get().mainColor;
+
+    return Color::PALETTE_BLACK;
+}
+
+Color Sky::sky_flash_color() const {
+    Color res = Color::PALETTE_WHITE;
+    float duration = numericSettings_.flashTimer;
+    res.set_alpha_f(duration == 0.0f ? 0.0 : std::clamp(flashTimer_ / duration, 0.0, 1.0));
     return res;
-  }
-
-  m_sentSFX = true;
-  auto assets = m_root.assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto instance = m_settings.get_string(String(cue))
-      .and_then([&](String const& path) { return (*assets)->audio(path); })
-      .and_then([](auto const& audio) { return AudioInstance::create(*audio); });
-  if (instance)
-    res.push_back(std::move(*instance));
-  else if (auto logged = m_root.logger().warn("Skipping sky cue '{}': {}", cue, instance.error().what()); !logged)
-    return std::unexpected(std::move(logged.error()));
-  return res;
-}
-
-float Sky::spaceLevel() const {
-  if (type() == SkyType::Atmospheric && m_skyParameters.spaceLevel && m_skyParameters.surfaceLevel) {
-    float altitudeRange = *m_skyParameters.spaceLevel - *m_skyParameters.surfaceLevel;
-    float relativeAltitude = m_altitude - *m_skyParameters.surfaceLevel;
-    return std::clamp(relativeAltitude / altitudeRange, 0.0f, 1.0f);
-  }
-  return 1.0f;
-}
-
-float Sky::orbitAngle() const {
-  // TODO: What should we do here?  Used to divide by zero.  Now is saved by
-  // DefaultDayLength, but it's a hack
-  return 2 * std::numbers::pi * timeOfDay() / dayLength();
-}
-
-bool Sky::isDayTime() const {
-  return dayLevel() >= 0.5;
-}
-
-float Sky::dayLevel() const {
-  // Turn the dayCycle value into a value that blends evenly between 0.0 at
-  // mid-night and 1.0 at mid-day and then back again.
-
-  float dayCycle = Sky::dayCycle();
-  if (dayCycle < 1.0)
-    return dayCycle / 2 + 0.5f;
-  else if (dayCycle > 3.0)
-    return (dayCycle - 3) / 2;
-  else
-    return 1.0 - (dayCycle - 1.0) / 2;
-}
-
-float Sky::dayCycle() const {
-  // Always middle of the night in orbit or warp space.
-  if (type() == SkyType::Orbital || type() == SkyType::Warp)
-    return 3.0f;
-
-  // This will misbehave badly if dayTransitionTime is greater than dayLength /
-  // 2
-
-  float transitionTime = m_numericSettings.dayTransitionTime / 2;
-  float dayLength = Sky::dayLength();
-  float timeOfDay = Sky::timeOfDay();
-
-  // timeOfDay() is defined such that 0.0 is mid-dawn.  For convenience, shift
-  // the time of day forwards such that 0.0 is the beginning of the morning.
-  float shiftedTime = positive_mod(timeOfDay + transitionTime / 2, dayLength);
-
-  // There are 5 times here, beginning of the morning, end of the morning,
-  // beginning of the evening, end of the evening, and then the beginning of
-  // the morning again (wrapping around).
-  Array<float, 5> transitionPositions = {
-      0.0f, transitionTime, dayLength / 2, dayLength / 2 + transitionTime, dayLength};
-  // The values here are mid-night, mid-day, mid-day, mid-night, mid-night.
-  Array<float, 5> transitionValues = {-1.0f, 1.0f, 1.0f, 3.0f, 3.0f};
-
-  return positive_mod(parametric_interpolate2(transitionPositions, transitionValues, shiftedTime,
-                                              SinWeightOperator<float>(), BoundMode::Clamp),
-                      4.0f);
-}
-
-float Sky::skyAlpha() const {
-  if (m_skyType != SkyType::Atmospheric) {
-    return 0.0f;
-  } else {
-    float skyLevel = 1.0f - spaceLevel();
-    return std::clamp(std::pow(skyLevel, m_numericSettings.skyLevelExponent), 0.0f, 1.0f);
-  }
-}
-
-Color Sky::environmentLight() const {
-  if (m_skyType == SkyType::Orbital || m_skyType == SkyType::Warp)
-    return Color::palette_black;
-
-  if (auto value = m_skyParameters.skyColoring.maybe_left_ref()) {
-    auto const& sky_coloring = value->get();
-
-    Array<Vec4F, 4> colors;
-    colors[0] = sky_coloring.morningLightColor.to_rgba_f();
-    colors[1] = sky_coloring.dayLightColor.to_rgba_f();
-    colors[2] = sky_coloring.eveningLightColor.to_rgba_f();
-    colors[3] = sky_coloring.nightLightColor.to_rgba_f();
-
-    return Color::rgba_f(list_interpolate2(colors, dayCycle(), SinWeightOperator<float>(), BoundMode::Wrap));
-  } else {
-    return m_skyParameters.skyColoring.right_ref();
-  }
-}
-
-Color Sky::mainSkyColor() const {
-  if (auto coloring = m_skyParameters.skyColoring.maybe_left_ref())
-    return coloring->get().mainColor;
-
-  return Color::palette_black;
-}
-
-std::pair<Color, Color> Sky::skyRectColors() const {
-  if (auto value = m_skyParameters.skyColoring.maybe_left_ref()) {
-    auto const& sky_coloring = value->get();
-
-    Array<Vec4F, 4> topColorList;
-    topColorList[0] = sky_coloring.morningColors.first.to_rgba_f();
-    topColorList[1] = sky_coloring.dayColors.first.to_rgba_f();
-    topColorList[2] = sky_coloring.eveningColors.first.to_rgba_f();
-    topColorList[3] = sky_coloring.nightColors.first.to_rgba_f();
-
-    Array<Vec4F, 4> bottomColorList;
-    bottomColorList[0] = sky_coloring.morningColors.second.to_rgba_f();
-    bottomColorList[1] = sky_coloring.dayColors.second.to_rgba_f();
-    bottomColorList[2] = sky_coloring.eveningColors.second.to_rgba_f();
-    bottomColorList[3] = sky_coloring.nightColors.second.to_rgba_f();
-
-    float cycle = dayCycle();
-    auto topColor = Color::rgba_f(list_interpolate2(topColorList, cycle, SinWeightOperator<float>(), BoundMode::Wrap));
-    auto bottomColor =
-      Color::rgba_f(list_interpolate2(bottomColorList, cycle, SinWeightOperator<float>(), BoundMode::Wrap));
-
-    float skyAlpha = Sky::skyAlpha();
-    topColor.set_alpha(topColor.alpha() * skyAlpha);
-    bottomColor.set_alpha(bottomColor.alpha() * skyAlpha);
-
-    return {topColor, bottomColor};
-  }
-
-  return {Color::palette_clear, Color::palette_clear};
-}
-
-Color Sky::skyFlashColor() const {
-  Color res = Color::palette_white;
-  float duration = m_numericSettings.flashTimer;
-  res.set_alpha_f(duration == 0.0f ? 0.0f : m_flashTimer / duration);
-  return res;
 }
 
 bool Sky::flying() const {
-  if (m_flyingType == FlyingType::None)
-    return false;
-  return true;
+    return flyingType_ != FlyingType::None;
 }
 
-FlyingType Sky::flyingType() const {
-  return m_flyingType;
+FlyingType Sky::flying_type() const {
+    return flyingType_;
 }
 
-float Sky::warpProgress() const {
-  if (m_flyingType == FlyingType::Warp) {
-    auto warpTime = speedupTime() + m_numericSettings.flyingTimer + slowdownTime();
-    auto timer = m_flyingTimer;
-    if (m_warpPhase < WarpPhase::SpeedingUp)
-      timer += speedupTime();
-    if (m_warpPhase < WarpPhase::Maintain)
-      timer += m_numericSettings.flyingTimer;
-    return timer / warpTime;
-  }
-  return 0.0;
+float Sky::warp_progress() const {
+    if (flyingType_ == FlyingType::Warp) {
+        auto warpTime = speedup_time_() + numericSettings_.flyingTimer + slowdown_time_();
+        auto timer = flyingTimer_;
+        if (warpPhase_ < WarpPhase::SpeedingUp)
+            timer += speedup_time_();
+        if (warpPhase_ < WarpPhase::Maintain)
+            timer += numericSettings_.flyingTimer;
+        constexpr double MAX_PROGRESS = std::numeric_limits<float>::max();
+        return std::clamp(timer / warpTime, -MAX_PROGRESS, MAX_PROGRESS);
+    }
+    return 0.0;
 }
 
-WarpPhase Sky::warpPhase() const {
-  return m_warpPhase;
+WarpPhase Sky::warp_phase() const {
+    return warpPhase_;
 }
 
-bool Sky::inHyperspace() const {
-  return m_flyingType == FlyingType::Warp && m_enterHyperspace;
+bool Sky::in_hyperspace() const {
+    return flyingType_ == FlyingType::Warp && enterHyperspace_;
 }
 
-std::expected<SkyRenderData, StarException> Sky::renderData(float interpolation) const {
-  SkyRenderData renderData;
-  renderData.settings = m_settings;
-  renderData.skyParameters = m_skyParameters;
-  renderData.type = m_skyType;
-  renderData.dayLevel = dayLevel();
-  renderData.skyAlpha = skyAlpha();
+SkyRenderData Sky::render_data(float interpolation) const {
+    SkyRenderData sample;
+    sample.definition = definition_;
+    sample.type = skyType_;
+    sample.skyAlpha = sky_alpha();
+    sample.dayLength = day_length();
+    sample.timeOfDay = time_of_day();
+    sample.epochTime = epoch_time();
+    sample.starOffset = get_star_offset_();
+    sample.starRotation = get_star_rotation_();
+    sample.worldOffset = get_world_offset_();
+    sample.worldRotation = get_world_rotation_();
 
-  renderData.dayLength = dayLength();
-  renderData.timeOfDay = timeOfDay();
-  renderData.epochTime = epochTime();
+    // Lighting belongs to the logic tick even when the visible motion is sampled
+    // between ticks below.
+    bool const unlit = in_orbit_or_warp(sample.type);
+    float const cycle = unlit ? 3.0f
+                              : sample_day_cycle(numericSettings_.dayTransitionTime,
+                                                 sample.dayLength, sample.timeOfDay);
+    sample.dayLevel = sample_day_level(cycle);
+    auto const& parameters = sample.definition->parameters;
+    if (auto value = parameters.skyColoring.maybe_left_ref()) {
+        auto const& coloring = value->get();
+        auto const blend = sample_color_blend(cycle);
+        sample.environmentLight =
+            unlit ? Color::PALETTE_BLACK : sample_environment_light(coloring, blend);
+        sample.mainSkyColor = coloring.mainColor;
+        std::tie(sample.topRectColor, sample.bottomRectColor) =
+            sample_sky_rect_colors(coloring, blend, sample.skyAlpha);
+    } else {
+        sample.environmentLight = unlit ? Color::PALETTE_BLACK : parameters.skyColoring.right_ref();
+        sample.mainSkyColor = Color::PALETTE_BLACK;
+        sample.topRectColor = Color::PALETTE_CLEAR;
+        sample.bottomRectColor = Color::PALETTE_CLEAR;
+    }
+    sample.flashColor = sky_flash_color();
 
-  renderData.starOffset = getStarOffset();
-  renderData.starRotation = getStarRotation();
-  renderData.worldOffset = getWorldOffset();
-  renderData.worldRotation = getWorldRotation();
-  renderData.orbitAngle = orbitAngle();
-
-  if (m_previousMotion && interpolation < 1.0f) {
-    float alpha = std::clamp(interpolation, 0.0f, 1.0f);
-    auto const& previous = *m_previousMotion;
-    renderData.epochTime = std::lerp(previous.time, renderData.epochTime, static_cast<double>(alpha));
-    renderData.timeOfDay = m_skyParameters.dayLength
-        ? std::fmod(renderData.epochTime, static_cast<double>(renderData.dayLength)) : 0.0f;
-    renderData.orbitAngle = 2 * std::numbers::pi * renderData.timeOfDay / renderData.dayLength;
-    renderData.starOffset = lerp(alpha, previous.starOffset, renderData.starOffset);
-    renderData.starRotation = angle_lerp(alpha, previous.starRotation, renderData.starRotation);
-    renderData.worldOffset = lerp(alpha, previous.worldOffset, renderData.worldOffset);
-    renderData.worldRotation = angle_lerp(alpha, previous.worldRotation, renderData.worldRotation);
-  }
-
-  renderData.starFrames = m_starFrames;
-  renderData.starList = m_starList;
-  renderData.hyperStarList = m_hyperStarList;
-
-  renderData.environmentLight = environmentLight();
-  renderData.mainSkyColor = mainSkyColor();
-  std::tie(renderData.topRectColor, renderData.bottomRectColor) = skyRectColors();
-  renderData.flashColor = skyFlashColor();
-
-  return renderData;
+    if (previousMotion_ && interpolation < 1.0f) {
+        float const alpha = std::clamp(interpolation, 0.0f, 1.0f);
+        auto const& previous = *previousMotion_;
+        sample.epochTime = std::lerp(previous.time, sample.epochTime, static_cast<double>(alpha));
+        sample.timeOfDay = parameters.dayLength
+                               ? std::fmod(sample.epochTime, static_cast<double>(sample.dayLength))
+                               : 0.0f;
+        sample.starOffset = lerp(alpha, previous.starOffset, sample.starOffset);
+        sample.starRotation = angle_lerp(alpha, previous.starRotation, sample.starRotation);
+        sample.worldOffset = lerp(alpha, previous.worldOffset, sample.worldOffset);
+        sample.worldRotation = angle_lerp(alpha, previous.worldRotation, sample.worldRotation);
+    }
+    sample.orbitAngle = sample_orbit_angle(sample.timeOfDay, sample.dayLength);
+    return sample;
 }
 
-void Sky::resetPresentation() {
-  m_previousMotion.reset();
+void Sky::reset_presentation() {
+    previousMotion_.reset();
 }
 
-void Sky::beginUpdate() {
-  m_previousMotion = PresentationMotion{m_time, getStarOffset(), getStarRotation(), getWorldOffset(), getWorldRotation()};
+void Sky::begin_update() {
+    previousMotion_ = PresentationMotion{time_, get_star_offset_(), get_star_rotation_(),
+                                         get_world_offset_(), get_world_rotation_()};
 }
 
-std::expected<void, StarException> Sky::writeNetStates() {
-  if (m_skyParametersUpdated) {
-    auto json = m_skyParameters.toJson();
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto bytes = DataStreamBuffer::serialize<Json>(*json);
-    if (!bytes) return std::unexpected(std::move(bytes.error()));
-    m_skyParametersNetState.set(std::move(*bytes));
-    m_skyParametersUpdated = false;
-  }
-
-  m_skyTypeNetState.set(static_cast<int>(m_skyType));
-  m_timeNetState.set(m_time);
-  m_enterHyperspaceNetState.set(m_enterHyperspace);
-  m_startInWarpNetState.set(m_startInWarp);
-
-  m_flyingTypeNetState.set(static_cast<unsigned>(m_flyingType));
-  m_warpPhaseNetState.set(static_cast<int>(m_warpPhase));
-
-  m_flyingTimerNetState.set(m_flyingTimer);
-  m_worldMoveNetState.set(m_worldMoveOffset);
-  m_starMoveNetState.set(m_starMoveOffset);
-  return {};
+Sky::WireState Sky::wire_state_() const {
+    return {skyTypeNetState_.get(),         timeNetState_.get(),        flyingTypeNetState_.get(),
+            enterHyperspaceNetState_.get(), startInWarpNetState_.get(), worldMoveNetState_.get(),
+            starMoveNetState_.get(),        warpPhaseNetState_.get(),   flyingTimerNetState_.get()};
 }
 
-std::expected<void, StarException> Sky::readNetStates() {
-  resetPresentation();
-  if (m_skyParametersNetState.pull_updated()) {
-    auto json = DataStreamBuffer::deserialize<Json>(m_skyParametersNetState.get().span());
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto parameters = SkyParameters::create(*json);
-    if (!parameters) return std::unexpected(std::move(parameters.error()));
-    m_skyParameters = std::move(*parameters);
-    auto updated = skyParametersUpdated();
-    if (!updated) return std::unexpected(std::move(updated.error()));
-  }
-
-  m_skyType = static_cast<SkyType>(m_skyTypeNetState.get());
-  m_time = m_timeNetState.get();
-  m_enterHyperspace = m_enterHyperspaceNetState.get();
-  m_startInWarp = m_startInWarpNetState.get();
-
-  m_flyingType = static_cast<FlyingType>(m_flyingTypeNetState.get());
-  m_warpPhase = static_cast<WarpPhase>(m_warpPhaseNetState.get());
-  auto state = stateUpdate();
-  if (!state) return std::unexpected(std::move(state.error()));
-
-  if (!m_netInit) {
-    m_netInit = true;
-
-    m_flyingTimer = m_flyingTimerNetState.get();
-    m_worldMoveOffset = m_worldMoveNetState.get();
-    m_starMoveOffset = m_starMoveNetState.get();
-  }
-  return {};
+void Sky::set_wire_state_(WireState const& state) {
+    skyTypeNetState_.set(state.type);
+    timeNetState_.set(state.time);
+    flyingTypeNetState_.set(state.flyingType);
+    enterHyperspaceNetState_.set(state.enterHyperspace);
+    startInWarpNetState_.set(state.startInWarp);
+    worldMoveNetState_.set(state.worldMoveOffset);
+    starMoveNetState_.set(state.starMoveOffset);
+    warpPhaseNetState_.set(state.warpPhase);
+    flyingTimerNetState_.set(state.flyingTimer);
 }
 
-std::expected<void, StarException> Sky::enterHyperspace() {
-  m_flashTimer = m_numericSettings.flashTimer;
-  setType(SkyType::Warp);
-
-  m_sentSFX = false;
-  return {};
-}
-
-std::expected<void, StarException> Sky::exitHyperspace() {
-  m_flashTimer = m_numericSettings.flashTimer;
-  setType(SkyType::Orbital);
-
-  m_sentSFX = false;
-  auto origin = m_settings.get_object(m_skyParameters.skyType == SkyType::Space ? String("spaceArrivalOrigin") : String("arrivalOrigin"));
-  if (!origin) return std::unexpected(std::move(origin.error()));
-  Json originMap = *origin;
-  auto offset = originMap.get("offset");
-  if (!offset) return std::unexpected(std::move(offset.error()));
-  auto position = json_to_vec2f(*offset);
-  if (!position) return std::unexpected(std::move(position.error()));
-  m_pathOffset = *position;
-  auto rotation = originMap.get_float("rotation");
-  if (!rotation) return std::unexpected(std::move(rotation.error()));
-  m_pathRotation = *rotation * Constants::degrees_to_radians;
-
-  float maxVelocity = m_numericSettings.flyMaxVelocity;
-  float exitDistance = maxVelocity / 2.0 * slowdownTime();
-  m_worldMoveOffset = Vec2F::with_angle(0, exitDistance);
-  m_worldOffset = m_worldMoveOffset;
-
-  exitDistance = (maxVelocity * m_numericSettings.starVelocityFactor) / 2.0 * slowdownTime();
-  m_starMoveOffset = Vec2F::with_angle(0, exitDistance);
-  m_starOffset = m_starMoveOffset;
-
-  m_worldRotation = m_starRotation = 0;
-  m_flyingTimer = 0;
-  return {};
-}
-
-std::expected<bool, StarException> Sky::controlledMovement(JsonArray const& path, Json const& origin, float timeOffset) {
-  float previousTime = 0;
-  auto originOffset = origin.get("offset");
-  if (!originOffset) return std::unexpected(std::move(originOffset.error()));
-  auto previousPosition = json_to_vec2f(*originOffset);
-  if (!previousPosition) return std::unexpected(std::move(previousPosition.error()));
-  Vec2F previousOffset = *previousPosition;
-  auto originRotation = origin.get_float("rotation");
-  if (!originRotation) return std::unexpected(std::move(originRotation.error()));
-  float previousRotation = *originRotation * Constants::degrees_to_radians;
-
-  float stepTime = 0;
-  Vec2F stepOffset;
-  float stepRotation;
-  for (auto const& entry : path) {
-    auto offset = entry.get("offset");
-    if (!offset) return std::unexpected(std::move(offset.error()));
-    auto position = json_to_vec2f(*offset);
-    if (!position) return std::unexpected(std::move(position.error()));
-    stepOffset = *position;
-    auto rotation = entry.get_float("rotation");
-    if (!rotation) return std::unexpected(std::move(rotation.error()));
-    stepRotation = *rotation * Constants::degrees_to_radians;
-    auto time = entry.get_float("time");
-    if (!time) return std::unexpected(std::move(time.error()));
-    stepTime += *time;
-
-    if (timeOffset <= stepTime) {
-      float percentage = (timeOffset - previousTime) / (stepTime - previousTime);
-      m_pathOffset = lerp(percentage, previousOffset, stepOffset);
-      m_pathRotation = lerp(percentage, previousRotation, stepRotation);
-      return false;
+std::expected<void, StarException> Sky::write_net_states_() {
+    if (skyParametersUpdated_) {
+        auto json = definition_->parameters.to_json();
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto bytes = DataStreamBuffer::serialize<Json>(*json);
+        if (!bytes)
+            return std::unexpected(std::move(bytes.error()));
+        if (skyParametersNetState_.get() != *bytes) {
+            skyParametersNetState_.push(std::move(*bytes));
+            (void)skyParametersNetState_.pull_updated();
+        }
+        skyParametersUpdated_ = false;
     }
 
-    previousTime = stepTime;
-    previousOffset = stepOffset;
-    previousRotation = stepRotation;
-  }
-  // if loop wasn't broken
-  // then we're done with this phase of controlled movement
-  // signal that we're ready to head out of this system
-
-  return true;
-}
-
-Vec2F Sky::getStarOffset() const {
-  return (m_starOffset + m_pathOffset);
-}
-
-float Sky::getStarRotation() const {
-  return m_starRotation + m_pathRotation;
-}
-
-Vec2F Sky::getWorldOffset() const {
-  return m_worldOffset + m_pathOffset;
-}
-
-float Sky::getWorldRotation() const {
-  return m_worldRotation + m_pathRotation;
-}
-
-float Sky::speedupTime() const {
-  if (m_enterHyperspace)
-    return m_numericSettings.hyperspaceSpeedupTime;
-  else
-    return m_numericSettings.speedupTime;
-}
-
-float Sky::slowdownTime() const {
-  if (m_enterHyperspace)
-    return m_numericSettings.hyperspaceSlowdownTime;
-  else
-    return m_numericSettings.slowdownTime;
-}
-
-std::expected<void, StarException> Sky::skyParametersUpdated() {
-  auto assets = m_root.assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json("/sky.config");
-  if (!config) return std::unexpected(std::move(config.error()));
-  auto settings = json_merge(*config, m_skyParameters.settings);
-  NumericSettings numeric;
-  auto flyMaxVelocity = settings.query_float("flyMaxVelocity");
-  if (!flyMaxVelocity) return std::unexpected(std::move(flyMaxVelocity.error()));
-  numeric.flyMaxVelocity = *flyMaxVelocity;
-  auto starVelocityFactor = settings.query_float("starVelocityFactor");
-  if (!starVelocityFactor) return std::unexpected(std::move(starVelocityFactor.error()));
-  numeric.starVelocityFactor = *starVelocityFactor;
-  auto correctionPower = settings.query_float("correctionPower");
-  if (!correctionPower) return std::unexpected(std::move(correctionPower.error()));
-  numeric.correctionPower = *correctionPower;
-  auto flyingTimer = settings.query_float("flyingTimer");
-  if (!flyingTimer) return std::unexpected(std::move(flyingTimer.error()));
-  numeric.flyingTimer = *flyingTimer;
-  auto audio_lead_in = [&](String const& key) -> std::optional<float> {
-    auto lead = settings.query_float(key);
-    if (lead)
-      return *lead;
-    (void)m_root.logger().warn("Skipping sky cue with invalid '{}': {}", key, lead.error().what());
+    set_wire_state_({std::to_underlying(skyType_), time_, std::to_underlying(flyingType_),
+                     enterHyperspace_, startInWarp_, worldMoveOffset_, starMoveOffset_,
+                     std::to_underlying(warpPhase_), static_cast<float>(flyingTimer_)});
     return {};
-  };
-  numeric.enterHyperspaceAudioLeadIn = audio_lead_in("enterHyperspaceAudioLeadIn");
-  numeric.exitHyperspaceAudioLeadIn = audio_lead_in("exitHyperspaceAudioLeadIn");
-  auto dayTransitionTime = settings.query_float("dayTransitionTime");
-  if (!dayTransitionTime) return std::unexpected(std::move(dayTransitionTime.error()));
-  numeric.dayTransitionTime = *dayTransitionTime;
-  auto skyLevelExponent = settings.query_float("skyLevelExponent");
-  if (!skyLevelExponent) return std::unexpected(std::move(skyLevelExponent.error()));
-  numeric.skyLevelExponent = *skyLevelExponent;
-  auto flashTimer = settings.query_float("flashTimer");
-  if (!flashTimer) return std::unexpected(std::move(flashTimer.error()));
-  numeric.flashTimer = *flashTimer;
-  auto hyperspaceSpeedupTime = settings.query_float("hyperspaceSpeedupTime");
-  if (!hyperspaceSpeedupTime) return std::unexpected(std::move(hyperspaceSpeedupTime.error()));
-  numeric.hyperspaceSpeedupTime = *hyperspaceSpeedupTime;
-  auto speedupTime = settings.query_float("speedupTime");
-  if (!speedupTime) return std::unexpected(std::move(speedupTime.error()));
-  numeric.speedupTime = *speedupTime;
-  auto hyperspaceSlowdownTime = settings.query_float("hyperspaceSlowdownTime");
-  if (!hyperspaceSlowdownTime) return std::unexpected(std::move(hyperspaceSlowdownTime.error()));
-  numeric.hyperspaceSlowdownTime = *hyperspaceSlowdownTime;
-  auto slowdownTime = settings.query_float("slowdownTime");
-  if (!slowdownTime) return std::unexpected(std::move(slowdownTime.error()));
-  numeric.slowdownTime = *slowdownTime;
-  auto frames = settings.query_int("stars.frames");
-  if (!frames) return std::unexpected(std::move(frames.error()));
-  auto stars = settings.query("stars.list");
-  if (!stars) return std::unexpected(std::move(stars.error()));
-  auto starList = json_to_string_list(*stars);
-  if (!starList) return std::unexpected(std::move(starList.error()));
-  auto hyperStars = settings.query("stars.hyperlist");
-  if (!hyperStars) return std::unexpected(std::move(hyperStars.error()));
-  auto hyperStarList = json_to_string_list(*hyperStars);
-  if (!hyperStarList) return std::unexpected(std::move(hyperStarList.error()));
-  m_settings = std::move(settings);
-  m_numericSettings = numeric;
-  m_starFrames = *frames;
-  m_starList = std::move(*starList);
-  m_hyperStarList = std::move(*hyperStarList);
-  m_skyParametersUpdated = true;
-  resetPresentation();
-  return {};
 }
 
+std::expected<void, StarException> Sky::read_net_states_(bool parametersUpdated) {
+    auto const state = wire_state_();
+    if (state.type < std::to_underlying(SkyType::Barren) ||
+        state.type > std::to_underlying(SkyType::Space) ||
+        state.flyingType > std::to_underlying(FlyingType::Arriving) ||
+        state.warpPhase < std::to_underlying(WarpPhase::SlowingDown) ||
+        state.warpPhase > std::to_underlying(WarpPhase::SpeedingUp))
+        return std::unexpected(SkyException("Invalid sky network type or flight phase"));
+    if (classify_finite(state.time, state.flyingTimer, state.worldMoveOffset[0],
+                        state.worldMoveOffset[1], state.starMoveOffset[0],
+                        state.starMoveOffset[1]) != std::array{true, true, true, true, true, true})
+        return std::unexpected(SkyException("Non-finite sky network clock or flight movement"));
+
+    auto const flyingType = static_cast<FlyingType>(state.flyingType);
+    auto const warpPhase = static_cast<WarpPhase>(state.warpPhase);
+    if (parametersUpdated) {
+        DataStreamReader reader(skyParametersNetState_.get().span());
+        auto json = reader.read<Json>();
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto atEnd = reader.at_end();
+        if (!atEnd)
+            return std::unexpected(std::move(atEnd.error()));
+        if (!*atEnd)
+            return std::unexpected(SkyException("Trailing data in sky network parameters"));
+        auto parameters = SkyParameters::create(*json);
+        if (!parameters)
+            return std::unexpected(std::move(parameters.error()));
+        auto prepared = prepare_sky_(std::move(*parameters));
+        if (!prepared)
+            return std::unexpected(std::move(prepared.error()));
+        if (auto path = prepare_flight_path_(*prepared->definition, prepared->numericSettings,
+                                             prepared->paths, flyingType, warpPhase);
+            !path)
+            return std::unexpected(std::move(path.error()));
+        activate_sky_(std::move(*prepared));
+        // The received payload already describes the committed parameters.
+        skyParametersUpdated_ = false;
+    } else {
+        if (auto path = prepare_flight_path_(*definition_, numericSettings_, flightPaths_,
+                                             flyingType, warpPhase);
+            !path)
+            return std::unexpected(std::move(path.error()));
+        reset_presentation();
+    }
+
+    time_ = state.time;
+    enterHyperspace_ = state.enterHyperspace;
+    startInWarp_ = state.startInWarp;
+    flyingType_ = flyingType;
+    warpPhase_ = warpPhase;
+    apply_flight_transitions_(false);
+    skyType_ = static_cast<SkyType>(state.type);
+    if (!netInit_) {
+        netInit_ = true;
+        flyingTimer_ = state.flyingTimer;
+        worldMoveOffset_ = state.worldMoveOffset;
+        starMoveOffset_ = state.starMoveOffset;
+    }
+    return {};
 }
+
+void Sky::enter_hyperspace_() {
+    flashTimer_ = numericSettings_.flashTimer;
+    set_type(SkyType::Warp);
+    sentSfx_ = false;
+}
+
+void Sky::exit_hyperspace_() {
+    auto const& origin = flightPaths_.arrival->origin;
+    pathOffset_ = origin.offset;
+    pathRotation_ = origin.rotation;
+    flashTimer_ = numericSettings_.flashTimer;
+    set_type(SkyType::Orbital);
+    sentSfx_ = false;
+
+    float const maxVelocity = numericSettings_.flyMaxVelocity;
+    float const starVelocity = maxVelocity * numericSettings_.starVelocityFactor;
+    worldOffset_ = worldMoveOffset_ = Vec2F::with_angle(0, maxVelocity / 2.0 * slowdown_time_());
+    starOffset_ = starMoveOffset_ = Vec2F::with_angle(0, starVelocity / 2.0 * slowdown_time_());
+    worldRotation_ = starRotation_ = 0;
+}
+
+std::expected<void, StarException>
+Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings const& numeric,
+                          FlightPaths& paths, FlyingType flyingType, WarpPhase warpPhase) {
+    bool const disembark = flyingType == FlyingType::Disembarking;
+    bool const arrival = flyingType == FlyingType::Arriving ||
+                         (flyingType == FlyingType::Warp && warpPhase == WarpPhase::SlowingDown);
+    if (!disembark && !arrival)
+        return {};
+    auto& cached = disembark ? paths.disembark : paths.arrival;
+    if (cached)
+        return {};
+
+    auto const& settings = definition.settings;
+    auto const space = definition.parameters.skyType == SkyType::Space;
+    auto const originKey =
+        disembark ? (space ? String("spaceDisembarkOrigin") : String("disembarkOrigin"))
+                  : (space ? String("spaceArrivalOrigin") : String("arrivalOrigin"));
+    auto const pathKey = disembark
+                             ? (space ? String("spaceDisembarkPath") : String("disembarkPath"))
+                             : (space ? String("spaceArrivalPath") : String("arrivalPath"));
+    auto parsePose = [](Json const& value) -> std::expected<PathPose, StarException> {
+        auto offset = value.get("offset").and_then(json_to_vec2f);
+        if (!offset)
+            return std::unexpected(std::move(offset.error()));
+        auto rotation = value.get_float("rotation");
+        if (!rotation)
+            return std::unexpected(std::move(rotation.error()));
+        if (classify_finite((*offset)[0], (*offset)[1], *rotation) != std::array{true, true, true})
+            return std::unexpected(SkyException("Non-finite sky flight pose"));
+        return PathPose{*offset, static_cast<float>(*rotation * constants::DEGREES_TO_RADIANS)};
+    };
+
+    auto origin = settings.get(originKey).and_then(parsePose);
+    if (!origin)
+        return std::unexpected(std::move(origin.error()));
+    if (arrival) {
+        float const worldVelocity = numeric.flyMaxVelocity;
+        float const starVelocity = worldVelocity * numeric.starVelocityFactor;
+        for (auto duration : {numeric.slowdownTime, numeric.hyperspaceSlowdownTime}) {
+            float const worldPosition =
+                origin->offset[0] + static_cast<float>(worldVelocity / 2.0 * duration);
+            float const starPosition =
+                origin->offset[0] + static_cast<float>(starVelocity / 2.0 * duration);
+            if (classify_finite(worldPosition, starPosition) != std::array{true, true})
+                return std::unexpected(
+                    SkyException("Sky arrival origin and movement exceed the position range"));
+        }
+    }
+    auto path = settings.get(pathKey).and_then(&Json::array_ptr);
+    if (!path)
+        return std::unexpected(std::move(path.error()));
+    FlightPath compiled{*origin, {}};
+    compiled.keyframes.reserve((*path)->size());
+    float endTime = 0;
+    for (auto const& entry : **path) {
+        auto pose = parsePose(entry);
+        if (!pose)
+            return std::unexpected(std::move(pose.error()));
+        auto duration = entry.get_float("time");
+        if (!duration)
+            return std::unexpected(std::move(duration.error()));
+        float const nextTime = endTime + *duration;
+        if (!is_finite(nextTime) || !(nextTime > endTime))
+            return std::unexpected(
+                SkyException::format("Invalid duration in sky flight path '{}'", pathKey));
+        compiled.keyframes.push_back({nextTime, *pose});
+        endTime = nextTime;
+    }
+    cached = std::move(compiled);
+    return {};
+}
+
+std::optional<Sky::PathPose> Sky::FlightPath::sample(float time) const {
+    // Lower bound retains the old <= segment endpoint convention, including the
+    // last frame. It also handles a backwards reference clock without a cursor.
+    auto const keyframe = std::ranges::lower_bound(keyframes, time, {}, &PathKeyframe::endTime);
+    if (keyframe == keyframes.end())
+        return {};
+    if (time == keyframe->endTime)
+        return keyframe->pose;
+    auto const fromOrigin = keyframe == keyframes.begin();
+    auto const& previous = fromOrigin ? origin : std::prev(keyframe)->pose;
+    float const previousTime = fromOrigin ? 0.0f : std::prev(keyframe)->endTime;
+    float const fraction = (time - previousTime) / (keyframe->endTime - previousTime);
+    return PathPose{lerp(fraction, previous.offset, keyframe->pose.offset),
+                    lerp(fraction, previous.rotation, keyframe->pose.rotation)};
+}
+
+Vec2F Sky::get_star_offset_() const {
+    return (starOffset_ + pathOffset_);
+}
+
+float Sky::get_star_rotation_() const {
+    return starRotation_ + pathRotation_;
+}
+
+Vec2F Sky::get_world_offset_() const {
+    return worldOffset_ + pathOffset_;
+}
+
+float Sky::get_world_rotation_() const {
+    return worldRotation_ + pathRotation_;
+}
+
+float Sky::speedup_time_() const {
+    if (enterHyperspace_)
+        return numericSettings_.hyperspaceSpeedupTime;
+    else
+        return numericSettings_.speedupTime;
+}
+
+float Sky::slowdown_time_() const {
+    if (enterHyperspace_)
+        return numericSettings_.hyperspaceSlowdownTime;
+    else
+        return numericSettings_.slowdownTime;
+}
+
+std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters parameters) const {
+    auto finiteOptional = [](std::optional<float> const& value) {
+        return !value || is_finite(*value);
+    };
+    if (std::to_underlying(parameters.skyType) > std::to_underlying(SkyType::Space))
+        return std::unexpected(SkyException("Invalid SkyParameters type"));
+    if (parameters.dayLength && (!is_finite(*parameters.dayLength) || !(*parameters.dayLength > 0)))
+        return std::unexpected(SkyException("Sky day length must be finite and positive"));
+    if (!finiteOptional(parameters.spaceLevel) || !finiteOptional(parameters.surfaceLevel))
+        return std::unexpected(SkyException("Sky atmosphere levels must be finite"));
+    if (parameters.spaceLevel && parameters.surfaceLevel) {
+        float const range = *parameters.spaceLevel - *parameters.surfaceLevel;
+        if (!is_finite(range) || !(range > 0))
+            return std::unexpected(
+                SkyException("Sky atmosphere space level must be above its surface level"));
+    }
+
+    auto assets = root_.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/sky.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto settings =
+        parameters.settings.is_null() || (parameters.settings.is_type(Json::Type::Object) &&
+                                          parameters.settings.size().value_or(1) == 0)
+            ? std::move(*config)
+            : json_merge(*config, parameters.settings);
+
+    NumericSettings numeric{};
+    struct NumericField {
+        std::string_view name;
+        std::reference_wrapper<float> location;
+    };
+    std::array fields{NumericField{"flyMaxVelocity", numeric.flyMaxVelocity},
+                      NumericField{"starVelocityFactor", numeric.starVelocityFactor},
+                      NumericField{"correctionPower", numeric.correctionPower},
+                      NumericField{"flyingTimer", numeric.flyingTimer},
+                      NumericField{"dayTransitionTime", numeric.dayTransitionTime},
+                      NumericField{"skyLevelExponent", numeric.skyLevelExponent},
+                      NumericField{"flashTimer", numeric.flashTimer},
+                      NumericField{"hyperspaceSpeedupTime", numeric.hyperspaceSpeedupTime},
+                      NumericField{"speedupTime", numeric.speedupTime},
+                      NumericField{"hyperspaceSlowdownTime", numeric.hyperspaceSlowdownTime},
+                      NumericField{"slowdownTime", numeric.slowdownTime}};
+    for (auto const& field : fields) {
+        auto value = settings.get_float(String(field.name));
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (!is_finite(*value))
+            return std::unexpected(
+                SkyException::format("Sky setting '{}' must be finite", field.name));
+        field.location.get() = *value;
+    }
+    if (numeric.flyingTimer < 0 || numeric.flashTimer < 0 || numeric.dayTransitionTime < 0 ||
+        numeric.skyLevelExponent < 0)
+        return std::unexpected(
+            SkyException("Sky timers and atmosphere exponent must not be negative"));
+
+    constexpr double MAX_FLOAT = std::numeric_limits<float>::max();
+    auto const starVelocity = numeric.flyMaxVelocity * numeric.starVelocityFactor;
+    if (!is_finite(starVelocity))
+        return std::unexpected(SkyException("Sky star velocity is out of range"));
+    for (auto duration : {numeric.speedupTime, numeric.slowdownTime, numeric.hyperspaceSpeedupTime,
+                          numeric.hyperspaceSlowdownTime}) {
+        if (!(duration > 0))
+            return std::unexpected(
+                SkyException("Sky warp acceleration and deceleration times must be positive"));
+        if (std::abs(numeric.flyMaxVelocity / 2.0 * duration) > MAX_FLOAT ||
+            std::abs(starVelocity / 2.0 * duration) > MAX_FLOAT)
+            return std::unexpected(SkyException("Sky warp movement is out of range"));
+    }
+    if (double(numeric.speedupTime) + numeric.flyingTimer + numeric.slowdownTime > MAX_FLOAT ||
+        double(numeric.hyperspaceSpeedupTime) + numeric.flyingTimer +
+                numeric.hyperspaceSlowdownTime >
+            MAX_FLOAT)
+        return std::unexpected(SkyException("Total sky warp duration is out of range"));
+
+    auto frames = settings.query("stars.frames");
+    if (!frames)
+        return std::unexpected(std::move(frames.error()));
+    auto frameCount = frames->exact_int();
+    if (!frameCount || !std::in_range<std::size_t>(*frameCount))
+        return std::unexpected(
+            SkyException("Sky star frame count must be a nonnegative integer in range"));
+    auto const starFrames = static_cast<std::size_t>(*frameCount);
+    auto starList = settings.query("stars.list").and_then(json_to_string_list);
+    if (!starList)
+        return std::unexpected(std::move(starList.error()));
+    auto hyperStarList = settings.query("stars.hyperlist").and_then(json_to_string_list);
+    if (!hyperStarList)
+        return std::unexpected(std::move(hyperStarList.error()));
+    if (starFrames && std::max(starList->size(), hyperStarList->size()) >
+                          std::numeric_limits<std::size_t>::max() / starFrames)
+        return std::unexpected(SkyException("Sky star texture count is out of range"));
+
+    auto audioLeadIn = [&](String const& key) -> std::optional<float> {
+        auto lead = settings.get_float(key);
+        if (lead && is_finite(*lead))
+            return *lead;
+        (void)root_.logger().warn("Skipping sky cue with invalid '{}': {}", key,
+                                  lead ? "non-finite lead-in" : lead.error().what());
+        return {};
+    };
+    numeric.enterHyperspaceAudioLeadIn = audioLeadIn("enterHyperspaceAudioLeadIn");
+    numeric.exitHyperspaceAudioLeadIn = audioLeadIn("exitHyperspaceAudioLeadIn");
+
+    auto definition =
+        std::make_shared<SkyRenderDefinition const>(std::move(settings), std::move(parameters),
+                                                    starFrames, std::move(*starList),
+                                                    std::move(*hyperStarList));
+    return PreparedSky{std::move(definition), numeric, {}};
+}
+
+void Sky::activate_sky_(PreparedSky&& prepared) {
+    definition_ = std::move(prepared.definition);
+    numericSettings_ = prepared.numericSettings;
+    flightPaths_ = std::move(prepared.paths);
+    skyParametersUpdated_ = true;
+    reset_presentation();
+}
+
+}  // namespace Star

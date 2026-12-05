@@ -85,6 +85,7 @@ These pages document additional or changed APIs available in Asterbound. When a 
 | Table or topic | Reference |
 | --- | --- |
 | Player | [player](openstarbound/player.md) |
+| Local characters | [client](openstarbound/client.md) |
 | NPC | [npc](openstarbound/npc.md) |
 | Active item | [activeItem](openstarbound/activeitem.md) |
 | Status effect | [effect](openstarbound/effect.md) |

@@ -45,10 +45,10 @@ import star.btree_database;
 import star.ordered_set;
 import star.byte_array;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.a_star;
 import star.periodic_function;
@@ -94,9 +94,6 @@ import star.warping;
 import star.sky_parameters;
 import star.system_world;
 import star.player_universe_map;
-
-
-
 
 import star.teleport_dialog;
 import star.collision_block;
@@ -186,7 +183,6 @@ import star.image_widget;
 import star.label_widget;
 import star.list_widget;
 
-
 import star.celestial_database;
 
 import star.client_context;
@@ -198,244 +194,355 @@ import star.algorithm;
 namespace Star {
 
 namespace {
-[[nodiscard]] std::expected<void, StarException> setupTeleportEntry(Widget& entry, String const& name, String const& planet, std::optional<String> const& icon) {
-  auto nameWidget = entry.fetchChild<LabelWidget>("name");
-  if (!nameWidget) return std::unexpected(std::move(nameWidget.error()));
-  auto nameText = (*nameWidget)->setText(name);
-  if (!nameText) return std::unexpected(std::move(nameText.error()));
-  auto planetWidget = entry.fetchChild<LabelWidget>("planetName");
-  if (!planetWidget) return std::unexpected(std::move(planetWidget.error()));
-  auto planetText = (*planetWidget)->setText(planet);
-  if (!planetText) return std::unexpected(std::move(planetText.error()));
-  if (icon) {
-    auto iconWidget = entry.fetchChild<ImageWidget>("icon");
-    if (!iconWidget) return std::unexpected(std::move(iconWidget.error()));
-    auto image = (*iconWidget)->setImage(*icon);
-    if (!image) return std::unexpected(std::move(image.error()));
-  }
-  auto editButton = entry.fetchChild<ButtonWidget>("editButton");
-  if (!editButton) return std::unexpected(std::move(editButton.error()));
-  return (*editButton)->hide();
-}
-
-[[nodiscard]] std::expected<void, StarException> setupBookmarkEntry(Widget& entry, TeleportBookmark const& bookmark) {
-  auto nameWidget = entry.fetchChild<LabelWidget>("name");
-  if (!nameWidget) return std::unexpected(std::move(nameWidget.error()));
-  auto name = (*nameWidget)->setText(bookmark.bookmarkName);
-  if (!name) return std::unexpected(std::move(name.error()));
-  auto planetNameWidget = entry.fetchChild<LabelWidget>("planetName");
-  if (!planetNameWidget) return std::unexpected(std::move(planetNameWidget.error()));
-  auto planetName = (*planetNameWidget)->setText(bookmark.targetName);
-  if (!planetName) return std::unexpected(std::move(planetName.error()));
-  auto iconWidget = entry.fetchChild<ImageWidget>("icon");
-  if (!iconWidget) return std::unexpected(std::move(iconWidget.error()));
-  auto icon = (*iconWidget)->setImage(Star::format("/interface/bookmarks/icons/{}.png", bookmark.icon));
-  if (!icon) return std::unexpected(std::move(icon.error()));
-  auto editButton = entry.fetchChild<ButtonWidget>("editButton");
-  if (!editButton) return std::unexpected(std::move(editButton.error()));
-  auto data = bookmark.toJson();
-  if (!data) return std::unexpected(std::move(data.error()));
-  (*editButton)->setData(std::move(*data));
-  return {};
-}
-}
-
-std::expected<TeleportDialog::Request, StarException> TeleportDialog::Request::parse(Json const& config) {
-  if (!config.is_type(Json::Type::Object))
-    return std::unexpected(JsonException("Teleport dialog request must be an object"));
-  auto canBookmark = config.get_bool("canBookmark", false);
-  if (!canBookmark) return std::unexpected(std::move(canBookmark.error()));
-  auto canTeleport = config.get_bool("canTeleport", true);
-  if (!canTeleport) return std::unexpected(std::move(canTeleport.error()));
-  auto bookmarkName = config.get_string("bookmarkName", "");
-  if (!bookmarkName) return std::unexpected(std::move(bookmarkName.error()));
-  auto includeParty = config.get_bool("includePartyMembers", false);
-  if (!includeParty) return std::unexpected(std::move(includeParty.error()));
-  auto includeBookmarks = config.get_bool("includePlayerBookmarks", false);
-  if (!includeBookmarks) return std::unexpected(std::move(includeBookmarks.error()));
-  Request result{*canBookmark, *canTeleport, std::move(*bookmarkName), *includeParty, *includeBookmarks, {}};
-  auto list = config.get("destinations", Json{});
-  if (!list) return std::unexpected(std::move(list.error()));
-  if (list->is_null()) return result;
-  auto destinations = list->array_ptr();
-  if (!destinations) return std::unexpected(std::move(destinations.error()));
-  result.destinations.reserve((*destinations)->size());
-  for (auto const& dest : **destinations) {
-    auto prerequisite = dest.opt_string("prerequisiteQuest");
-    if (!prerequisite) return std::unexpected(std::move(prerequisite.error()));
-    auto warpText = dest.get_string("warpAction");
-    if (!warpText) return std::unexpected(std::move(warpText.error()));
-    auto warp = parseWarpAction(*warpText);
-    if (!warp) return std::unexpected(std::move(warp.error()));
-    auto deploy = dest.get_bool("deploy", false);
-    if (!deploy) return std::unexpected(std::move(deploy.error()));
-    auto mission = dest.get_bool("mission", false);
-    if (!mission) return std::unexpected(std::move(mission.error()));
-    auto name = dest.get_string("name");
-    if (!name) return std::unexpected(std::move(name.error()));
-    auto planet = dest.get_string("planetName", "");
-    if (!planet) return std::unexpected(std::move(planet.error()));
-    auto icon = dest.opt_string("icon");
-    if (!icon) return std::unexpected(std::move(icon.error()));
-    if (*icon) **icon = Star::format("/interface/bookmarks/icons/{}.png", **icon);
-    result.destinations.push_back({std::move(*warp), std::move(*prerequisite), std::move(*name),
-        std::move(*planet), std::move(*icon), *deploy, *mission});
-  }
-  return result;
-}
-
-TeleportDialog::TeleportDialog(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, EntityId sourceEntityId, TeleportBookmark currentLocation)
-  : Pane(guiContext), m_sourceEntityId(sourceEntityId), m_client(std::move(client)), m_sendPaneEvent(std::move(sendPaneEvent)), m_currentLocation(std::move(currentLocation)) {}
-
-std::expected<std::shared_ptr<TeleportDialog>, StarException> TeleportDialog::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, SendPaneEvent sendPaneEvent, Request request, EntityId sourceEntityId, TeleportBookmark currentLocation) {
-  auto pane = std::shared_ptr<TeleportDialog>(new TeleportDialog(guiContext, std::move(client), std::move(sendPaneEvent), sourceEntityId, std::move(currentLocation)));
-  auto base = pane->initializePane();
-  if (!base) return std::unexpected(std::move(base.error()));
-  auto initialized = pane->initialize(std::move(request));
-  if (!initialized) return std::unexpected(std::move(initialized.error()));
-  return pane;
-}
-
-std::expected<void, StarException> TeleportDialog::initialize(Request request) {
-  auto assets = context().root().assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  GuiReader reader(context());
-  reader.registerCallback("dismiss", [this](Widget&) -> std::expected<void, StarException> { dismiss(); return {}; });
-  reader.registerCallback("teleport", [this](Widget&) { return teleport(); });
-  reader.registerCallback("selectDestination", [this](Widget&) { return selectDestination(); });
-  auto layout = (*assets)->json("/interface/windowconfig/teleportdialog.config:paneLayout");
-  if (!layout) return std::unexpected(std::move(layout.error()));
-  auto constructed = reader.construct(*layout, *this);
-  if (!constructed) return std::unexpected(std::move(constructed.error()));
-  auto destList = fetchChild<ListWidget>("bookmarkList.bookmarkItemList");
-  if (!destList) return std::unexpected(std::move(destList.error()));
-  (*destList)->registerMemberCallback("editBookmark", [this](Widget& button) { return editBookmark(button); });
-  for (auto& dest : request.destinations) {
-    if (dest.prerequisite && !m_client->mainPlayer()->quest_manager()->hasCompleted(*dest.prerequisite)) continue;
-    if (auto alias = std::get_if<WarpAlias>(&dest.warp); alias && *alias == WarpAlias::OrbitedWorld) {
-      auto canBeamDown = m_client->canBeamDown(dest.deploy);
-      if (!canBeamDown) return std::unexpected(std::move(canBeamDown.error()));
-      if (!*canBeamDown) continue;
+[[nodiscard]] std::expected<void, StarException>
+setup_teleport_entry(Widget& entry, String const& name, String const& planet,
+                     std::optional<String> const& icon) {
+    auto nameWidget = entry.fetch_child<LabelWidget>("name");
+    if (!nameWidget)
+        return std::unexpected(std::move(nameWidget.error()));
+    auto nameText = (*nameWidget)->set_text(name);
+    if (!nameText)
+        return std::unexpected(std::move(nameText.error()));
+    auto planetWidget = entry.fetch_child<LabelWidget>("planetName");
+    if (!planetWidget)
+        return std::unexpected(std::move(planetWidget.error()));
+    auto planetText = (*planetWidget)->set_text(planet);
+    if (!planetText)
+        return std::unexpected(std::move(planetText.error()));
+    if (icon) {
+        auto iconWidget = entry.fetch_child<ImageWidget>("icon");
+        if (!iconWidget)
+            return std::unexpected(std::move(iconWidget.error()));
+        auto image = (*iconWidget)->set_image(*icon);
+        if (!image)
+            return std::unexpected(std::move(image.error()));
     }
-    auto entry = (*destList)->addItem();
-    if (!entry) return std::unexpected(std::move(entry.error()));
-    auto setup = setupTeleportEntry(**entry, dest.name, dest.planet, dest.icon);
-    if (!setup) return std::unexpected(std::move(setup.error()));
-    if (dest.mission) {
-      // If the warp action is for an instance world, use the current team UUID.
-      if (std::holds_alternative<WarpToWorld>(dest.warp)) {
-        auto const& warpToWorld = std::get<WarpToWorld>(dest.warp);
-        if (std::holds_alternative<InstanceWorldId>(warpToWorld.world)) {
-          auto const& worldId = std::get<InstanceWorldId>(warpToWorld.world);
-          dest.warp = WarpToWorld(InstanceWorldId(worldId.instance, m_client->teamUuid(), worldId.level), warpToWorld.target);
+    auto editButton = entry.fetch_child<ButtonWidget>("editButton");
+    if (!editButton)
+        return std::unexpected(std::move(editButton.error()));
+    return (*editButton)->hide();
+}
+
+[[nodiscard]] std::expected<void, StarException>
+setup_bookmark_entry(Widget& entry, TeleportBookmark const& bookmark) {
+    auto nameWidget = entry.fetch_child<LabelWidget>("name");
+    if (!nameWidget)
+        return std::unexpected(std::move(nameWidget.error()));
+    auto name = (*nameWidget)->set_text(bookmark.bookmarkName);
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    auto planetNameWidget = entry.fetch_child<LabelWidget>("planetName");
+    if (!planetNameWidget)
+        return std::unexpected(std::move(planetNameWidget.error()));
+    auto planetName = (*planetNameWidget)->set_text(bookmark.targetName);
+    if (!planetName)
+        return std::unexpected(std::move(planetName.error()));
+    auto iconWidget = entry.fetch_child<ImageWidget>("icon");
+    if (!iconWidget)
+        return std::unexpected(std::move(iconWidget.error()));
+    auto icon =
+        (*iconWidget)->set_image(Star::format("/interface/bookmarks/icons/{}.png", bookmark.icon));
+    if (!icon)
+        return std::unexpected(std::move(icon.error()));
+    auto editButton = entry.fetch_child<ButtonWidget>("editButton");
+    if (!editButton)
+        return std::unexpected(std::move(editButton.error()));
+    auto data = bookmark.to_json();
+    if (!data)
+        return std::unexpected(std::move(data.error()));
+    (*editButton)->set_data(std::move(*data));
+    return {};
+}
+}  // namespace
+
+std::expected<TeleportDialog::Request, StarException>
+TeleportDialog::Request::parse(Json const& config) {
+    if (!config.is_type(Json::Type::Object))
+        return std::unexpected(JsonException("Teleport dialog request must be an object"));
+    auto canBookmark = config.get_bool("canBookmark", false);
+    if (!canBookmark)
+        return std::unexpected(std::move(canBookmark.error()));
+    auto canTeleport = config.get_bool("canTeleport", true);
+    if (!canTeleport)
+        return std::unexpected(std::move(canTeleport.error()));
+    auto bookmarkName = config.get_string("bookmarkName", "");
+    if (!bookmarkName)
+        return std::unexpected(std::move(bookmarkName.error()));
+    auto includeParty = config.get_bool("includePartyMembers", false);
+    if (!includeParty)
+        return std::unexpected(std::move(includeParty.error()));
+    auto includeBookmarks = config.get_bool("includePlayerBookmarks", false);
+    if (!includeBookmarks)
+        return std::unexpected(std::move(includeBookmarks.error()));
+    Request result{*canBookmark,  *canTeleport,      std::move(*bookmarkName),
+                   *includeParty, *includeBookmarks, {}};
+    auto list = config.get("destinations", Json{});
+    if (!list)
+        return std::unexpected(std::move(list.error()));
+    if (list->is_null())
+        return result;
+    auto destinations = list->array_ptr();
+    if (!destinations)
+        return std::unexpected(std::move(destinations.error()));
+    result.destinations.reserve((*destinations)->size());
+    for (auto const& dest : **destinations) {
+        auto prerequisite = dest.opt_string("prerequisiteQuest");
+        if (!prerequisite)
+            return std::unexpected(std::move(prerequisite.error()));
+        auto warpText = dest.get_string("warpAction");
+        if (!warpText)
+            return std::unexpected(std::move(warpText.error()));
+        auto warp = parse_warp_action(*warpText);
+        if (!warp)
+            return std::unexpected(std::move(warp.error()));
+        auto deploy = dest.get_bool("deploy", false);
+        if (!deploy)
+            return std::unexpected(std::move(deploy.error()));
+        auto mission = dest.get_bool("mission", false);
+        if (!mission)
+            return std::unexpected(std::move(mission.error()));
+        auto name = dest.get_string("name");
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        auto planet = dest.get_string("planetName", "");
+        if (!planet)
+            return std::unexpected(std::move(planet.error()));
+        auto icon = dest.opt_string("icon");
+        if (!icon)
+            return std::unexpected(std::move(icon.error()));
+        if (*icon)
+            **icon = Star::format("/interface/bookmarks/icons/{}.png", **icon);
+        result.destinations.push_back({std::move(*warp), std::move(*prerequisite), std::move(*name),
+                                       std::move(*planet), std::move(*icon), *deploy, *mission});
+    }
+    return result;
+}
+
+TeleportDialog::TeleportDialog(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
+                               SendPaneEvent sendPaneEvent, EntityId sourceEntityId,
+                               TeleportBookmark currentLocation)
+    : Pane(guiContext),
+      sourceEntityId_(sourceEntityId),
+      client_(std::move(client)),
+      sendPaneEvent_(std::move(sendPaneEvent)),
+      currentLocation_(std::move(currentLocation)) {}
+
+std::expected<std::shared_ptr<TeleportDialog>, StarException>
+TeleportDialog::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
+                       SendPaneEvent sendPaneEvent, Request request, EntityId sourceEntityId,
+                       TeleportBookmark currentLocation) {
+    auto pane = std::shared_ptr<TeleportDialog>(
+        new TeleportDialog(guiContext, std::move(client), std::move(sendPaneEvent), sourceEntityId,
+                           std::move(currentLocation)));
+    auto base = pane->initialize_pane();
+    if (!base)
+        return std::unexpected(std::move(base.error()));
+    auto initialized = pane->initialize_(std::move(request));
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return pane;
+}
+
+std::expected<void, StarException> TeleportDialog::initialize_(Request request) {
+    auto assets = context().root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    GuiReader reader(context());
+    reader.register_callback("dismiss", [this](Widget&) -> std::expected<void, StarException> {
+        dismiss();
+        return {};
+    });
+    reader.register_callback("teleport", [this](Widget&) { return teleport(); });
+    reader.register_callback("selectDestination", [this](Widget&) { return select_destination(); });
+    auto layout = (*assets)->json("/interface/windowconfig/teleportdialog.config:paneLayout");
+    if (!layout)
+        return std::unexpected(std::move(layout.error()));
+    auto constructed = reader.construct(*layout, *this);
+    if (!constructed)
+        return std::unexpected(std::move(constructed.error()));
+    auto destList = fetch_child<ListWidget>("bookmarkList.bookmarkItemList");
+    if (!destList)
+        return std::unexpected(std::move(destList.error()));
+    (*destList)->register_member_callback("editBookmark",
+                                          [this](Widget& button) { return edit_bookmark(button); });
+    for (auto& dest : request.destinations) {
+        if (dest.prerequisite &&
+            !client_->main_player()->quest_manager()->has_completed(*dest.prerequisite))
+            continue;
+        if (auto alias = std::get_if<WarpAlias>(&dest.warp);
+            alias && *alias == WarpAlias::OrbitedWorld) {
+            auto canBeamDown = client_->can_beam_down(dest.deploy);
+            if (!canBeamDown)
+                return std::unexpected(std::move(canBeamDown.error()));
+            if (!*canBeamDown)
+                continue;
         }
-      }
+        auto entry = (*destList)->add_item();
+        if (!entry)
+            return std::unexpected(std::move(entry.error()));
+        auto setup = setup_teleport_entry(**entry, dest.name, dest.planet, dest.icon);
+        if (!setup)
+            return std::unexpected(std::move(setup.error()));
+        if (dest.mission) {
+            // If the warp action is for an instance world, use the current team UUID.
+            if (std::holds_alternative<WarpToWorld>(dest.warp)) {
+                auto const& warpToWorld = std::get<WarpToWorld>(dest.warp);
+                if (std::holds_alternative<InstanceWorldId>(warpToWorld.world)) {
+                    auto const& worldId = std::get<InstanceWorldId>(warpToWorld.world);
+                    dest.warp = WarpToWorld(InstanceWorldId(worldId.instance, client_->team_uuid(),
+                                                            worldId.level),
+                                            warpToWorld.target);
+                }
+            }
+        }
+        destinations_.push_back({std::move(dest.warp), dest.deploy});
     }
-    m_destinations.push_back({std::move(dest.warp), dest.deploy});
-  }
-  auto beamLabelConfig = (*assets)->json("/interface/windowconfig/teleportdialog.config:beamPartyMemberLabel");
-  if (!beamLabelConfig) return std::unexpected(std::move(beamLabelConfig.error()));
-  auto beamPartyMember = beamLabelConfig->to_string();
-  if (!beamPartyMember) return std::unexpected(std::move(beamPartyMember.error()));
-  auto deployLabelConfig = (*assets)->json("/interface/windowconfig/teleportdialog.config:deployPartyMemberLabel");
-  if (!deployLabelConfig) return std::unexpected(std::move(deployLabelConfig.error()));
-  auto deployPartyMember = deployLabelConfig->to_string();
-  if (!deployPartyMember) return std::unexpected(std::move(deployPartyMember.error()));
-  auto beamIconConfig = (*assets)->json("/interface/windowconfig/teleportdialog.config:beamPartyMemberIcon");
-  if (!beamIconConfig) return std::unexpected(std::move(beamIconConfig.error()));
-  auto beamPartyMemberIcon = beamIconConfig->to_string();
-  if (!beamPartyMemberIcon) return std::unexpected(std::move(beamPartyMemberIcon.error()));
-  auto deployIconConfig = (*assets)->json("/interface/windowconfig/teleportdialog.config:deployPartyMemberIcon");
-  if (!deployIconConfig) return std::unexpected(std::move(deployIconConfig.error()));
-  auto deployPartyMemberIcon = deployIconConfig->to_string();
-  if (!deployPartyMemberIcon) return std::unexpected(std::move(deployPartyMemberIcon.error()));
-  if (request.includeParty) {
-    for (auto const& member : m_client->teamClient()->members()) {
-      if (member.uuid == m_client->client_context()->player_uuid() || member.warpMode == WarpMode::None) continue;
-      auto entry = (*destList)->addItem();
-      if (!entry) return std::unexpected(std::move(entry.error()));
-      bool deploy = member.warpMode == WarpMode::DeployOnly;
-      auto setup = setupTeleportEntry(**entry, member.name, deploy ? *deployPartyMember : *beamPartyMember, deploy ? *deployPartyMemberIcon : *beamPartyMemberIcon);
-      if (!setup) return std::unexpected(std::move(setup.error()));
-      m_destinations.push_back({WarpToPlayer(member.uuid), deploy});
+    auto beamLabelConfig =
+        (*assets)->json("/interface/windowconfig/teleportdialog.config:beamPartyMemberLabel");
+    if (!beamLabelConfig)
+        return std::unexpected(std::move(beamLabelConfig.error()));
+    auto beamPartyMember = beamLabelConfig->to_string();
+    if (!beamPartyMember)
+        return std::unexpected(std::move(beamPartyMember.error()));
+    auto deployLabelConfig =
+        (*assets)->json("/interface/windowconfig/teleportdialog.config:deployPartyMemberLabel");
+    if (!deployLabelConfig)
+        return std::unexpected(std::move(deployLabelConfig.error()));
+    auto deployPartyMember = deployLabelConfig->to_string();
+    if (!deployPartyMember)
+        return std::unexpected(std::move(deployPartyMember.error()));
+    auto beamIconConfig =
+        (*assets)->json("/interface/windowconfig/teleportdialog.config:beamPartyMemberIcon");
+    if (!beamIconConfig)
+        return std::unexpected(std::move(beamIconConfig.error()));
+    auto beamPartyMemberIcon = beamIconConfig->to_string();
+    if (!beamPartyMemberIcon)
+        return std::unexpected(std::move(beamPartyMemberIcon.error()));
+    auto deployIconConfig =
+        (*assets)->json("/interface/windowconfig/teleportdialog.config:deployPartyMemberIcon");
+    if (!deployIconConfig)
+        return std::unexpected(std::move(deployIconConfig.error()));
+    auto deployPartyMemberIcon = deployIconConfig->to_string();
+    if (!deployPartyMemberIcon)
+        return std::unexpected(std::move(deployPartyMemberIcon.error()));
+    if (request.includeParty) {
+        for (auto const& member : client_->team_client()->members()) {
+            if (member.uuid == client_->client_context()->player_uuid() ||
+                member.warpMode == WarpMode::None)
+                continue;
+            auto entry = (*destList)->add_item();
+            if (!entry)
+                return std::unexpected(std::move(entry.error()));
+            bool deploy = member.warpMode == WarpMode::DeployOnly;
+            auto setup =
+                setup_teleport_entry(**entry, member.name,
+                                     deploy ? *deployPartyMember : *beamPartyMember,
+                                     deploy ? *deployPartyMemberIcon : *beamPartyMemberIcon);
+            if (!setup)
+                return std::unexpected(std::move(setup.error()));
+            destinations_.push_back({WarpToPlayer(member.uuid), deploy});
+        }
     }
-  }
-  if (request.includeBookmarks) {
-    auto bookmarks = m_client->mainPlayer()->universe_map()->teleportBookmarks();
-    if (!bookmarks) return std::unexpected(std::move(bookmarks.error()));
-    auto sorted = sort_by_key(*bookmarks, [](TeleportBookmark const& bookmark) { return bookmark.bookmarkName.to_lower(); });
-    if (!sorted) return std::unexpected(std::move(sorted.error()));
-    for (auto const& bookmark : *bookmarks) {
-      auto entry = (*destList)->addItem();
-      if (!entry) return std::unexpected(std::move(entry.error()));
-      auto setup = setupBookmarkEntry(**entry, bookmark);
-      if (!setup) return std::unexpected(std::move(setup.error()));
-      if (bookmark == m_currentLocation) {
-        auto disabled = (*destList)->setEnabled((*destList)->itemPosition(*entry), false);
-        if (!disabled) return std::unexpected(std::move(disabled.error()));
-        auto editButton = (*entry)->fetchChild<ButtonWidget>("editButton");
-        if (!editButton) return std::unexpected(std::move(editButton.error()));
-        (*editButton)->setEnabled(false);
-      }
-      m_destinations.push_back({WarpToWorld(bookmark.target.first, bookmark.target.second), false});
+    if (request.includeBookmarks) {
+        auto bookmarks = client_->main_player()->universe_map()->teleport_bookmarks();
+        if (!bookmarks)
+            return std::unexpected(std::move(bookmarks.error()));
+        auto sorted = sort_by_key(*bookmarks, [](TeleportBookmark const& bookmark) {
+            return bookmark.bookmarkName.to_lower();
+        });
+        if (!sorted)
+            return std::unexpected(std::move(sorted.error()));
+        for (auto const& bookmark : *bookmarks) {
+            auto entry = (*destList)->add_item();
+            if (!entry)
+                return std::unexpected(std::move(entry.error()));
+            auto setup = setup_bookmark_entry(**entry, bookmark);
+            if (!setup)
+                return std::unexpected(std::move(setup.error()));
+            if (bookmark == currentLocation_) {
+                auto disabled = (*destList)->set_enabled((*destList)->item_position(*entry), false);
+                if (!disabled)
+                    return std::unexpected(std::move(disabled.error()));
+                auto editButton = (*entry)->fetch_child<ButtonWidget>("editButton");
+                if (!editButton)
+                    return std::unexpected(std::move(editButton.error()));
+                (*editButton)->set_enabled(false);
+            }
+            destinations_.push_back(
+                {WarpToWorld(bookmark.target.first, bookmark.target.second), false});
+        }
     }
-  }
-  return selectDestination();
+    return select_destination();
 }
 
 std::expected<void, StarException> TeleportDialog::tick(float) {
-  auto reachable = m_client->worldClient()->playerCanReachEntity(m_sourceEntityId);
-  if (!reachable) return std::unexpected(std::move(reachable.error()));
-  if (!*reachable) dismiss();
-  return {};
+    auto reachable = client_->world_client()->player_can_reach_entity(sourceEntityId_);
+    if (!reachable)
+        return std::unexpected(std::move(reachable.error()));
+    if (!*reachable)
+        dismiss();
+    return {};
 }
 
-std::expected<void, StarException> TeleportDialog::selectDestination() {
-  auto destList = fetchChild<ListWidget>("bookmarkList.bookmarkItemList");
-  if (!destList) return std::unexpected(std::move(destList.error()));
-  auto button = fetchChild<ButtonWidget>("btnTeleport");
-  if (!button) return std::unexpected(std::move(button.error()));
-  (*button)->setEnabled((*destList)->selectedItem() != npos);
-  return {};
+std::expected<void, StarException> TeleportDialog::select_destination() {
+    auto destList = fetch_child<ListWidget>("bookmarkList.bookmarkItemList");
+    if (!destList)
+        return std::unexpected(std::move(destList.error()));
+    auto button = fetch_child<ButtonWidget>("btnTeleport");
+    if (!button)
+        return std::unexpected(std::move(button.error()));
+    (*button)->set_enabled((*destList)->selected_item() != npos);
+    return {};
 }
 
 std::expected<void, StarException> TeleportDialog::teleport() {
-  auto destList = fetchChild<ListWidget>("bookmarkList.bookmarkItemList");
-  if (!destList) return std::unexpected(std::move(destList.error()));
-  if ((*destList)->selectedItem() != npos) {
-    auto destination = m_destinations.at((*destList)->selectedItem());
-    if (!destination) return std::unexpected(std::move(destination.error()));
-    auto& selected = destination->get();
-    auto text = Star::print_warp_action(selected.first);
-    if (!text) return std::unexpected(std::move(text.error()));
-    auto message = m_client->worldClient()->send_entity_message(m_sourceEntityId, "onTeleport", {*text});
-    if (!message) return std::unexpected(std::move(message.error()));
-    bool deploy = selected.second;
-    bool beam = std::holds_alternative<WarpAlias>(selected.first) && std::get<WarpAlias>(selected.first) == WarpAlias::OrbitedWorld;
-    auto action = std::exchange(selected, {}).first;
-    auto warped = deploy ? m_client->warpPlayer(action, true, "deploy", true) : m_client->warpPlayer(action, true, beam ? String("beam") : String("default"));
-    if (!warped) return std::unexpected(std::move(warped.error()));
-    dismiss();
-  }
-  return {};
+    auto destList = fetch_child<ListWidget>("bookmarkList.bookmarkItemList");
+    if (!destList)
+        return std::unexpected(std::move(destList.error()));
+    if ((*destList)->selected_item() != npos) {
+        auto destination = destinations_.at((*destList)->selected_item());
+        if (!destination)
+            return std::unexpected(std::move(destination.error()));
+        auto& selected = destination->get();
+        auto text = Star::print_warp_action(selected.first);
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        auto message =
+            client_->world_client()->send_entity_message(sourceEntityId_, "onTeleport", {*text});
+        if (!message)
+            return std::unexpected(std::move(message.error()));
+        bool deploy = selected.second;
+        bool beam = std::holds_alternative<WarpAlias>(selected.first) &&
+                    std::get<WarpAlias>(selected.first) == WarpAlias::OrbitedWorld;
+        auto action = std::exchange(selected, {}).first;
+        auto warped =
+            deploy ? client_->warp_player(action, true, "deploy", true)
+                   : client_->warp_player(action, true, beam ? String("beam") : String("default"));
+        if (!warped)
+            return std::unexpected(std::move(warped.error()));
+        dismiss();
+    }
+    return {};
 }
 
-std::expected<void, StarException> TeleportDialog::editBookmark(Widget& button) {
-  if (!m_sendPaneEvent) return std::unexpected(StarException("Teleport dialog is detached from its interface"));
-  // The clicked row owns its canonical target identity. Re-reading and sorting
-  // the live bookmark set can map an old row to a different bookmark.
-  JsonObject payload{{"bookmark", button.data()}, {"sourceEntityId", m_sourceEntityId}};
-  if (auto source = m_client->worldClient()->entity(m_sourceEntityId)) {
-    if (auto uniqueId = source->uniqueId())
-      payload["sourceUniqueId"] = *uniqueId;
-  } else {
+std::expected<void, StarException> TeleportDialog::edit_bookmark(Widget& button) {
+    if (!sendPaneEvent_)
+        return std::unexpected(StarException("Teleport dialog is detached from its interface"));
+    // The clicked row owns its canonical target identity. Re-reading and sorting
+    // the live bookmark set can map an old row to a different bookmark.
+    JsonObject payload{{"bookmark", button.data()}, {"sourceEntityId", sourceEntityId_}};
+    if (auto source = client_->world_client()->entity(sourceEntityId_)) {
+        if (auto uniqueId = source->unique_id())
+            payload["sourceUniqueId"] = *uniqueId;
+    } else {
+        dismiss();
+        return {};
+    }
+    auto sent = sendPaneEvent_("bookmarkEditor", "edit", std::move(payload));
+    if (!sent)
+        return std::unexpected(std::move(sent.error()));
     dismiss();
     return {};
-  }
-  auto sent = m_sendPaneEvent("bookmarkEditor", "edit", std::move(payload));
-  if (!sent) return std::unexpected(std::move(sent.error()));
-  dismiss();
-  return {};
 }
 
-}
+}  // namespace Star

@@ -175,32 +175,33 @@ import star.entity_map;
 
 import star.static_random;
 import star.algorithm;
-namespace Star {
-namespace {
+namespace Star { namespace {
 
 bool is_preserved_tile_collision_override(CollisionKind collision) {
-  return collision == CollisionKind::None
-      || collision == CollisionKind::Platform
-      || collision == CollisionKind::Block;
+    return collision == CollisionKind::None || collision == CollisionKind::Platform ||
+           collision == CollisionKind::Block;
 }
 
-[[nodiscard]] std::expected<CollisionKind, StarException> biome_foreground_collision(
-    MaterialDatabase const& materials, MaterialId old_foreground, MaterialId new_foreground, CollisionKind current_collision) {
-  auto old_collision = materials.material_collision_kind(old_foreground);
-  if (!old_collision) return std::unexpected(std::move(old_collision.error()));
-  if (old_foreground == new_foreground)
-    return is_preserved_tile_collision_override(current_collision) ? current_collision : *old_collision;
-  auto new_collision = materials.material_collision_kind(new_foreground);
-  if (!new_collision) return std::unexpected(std::move(new_collision.error()));
+[[nodiscard]] std::expected<CollisionKind, StarException>
+biome_foreground_collision(MaterialDatabase const& materials, MaterialId oldForeground,
+                           MaterialId newForeground, CollisionKind currentCollision) {
+    auto oldCollision = materials.material_collision_kind(oldForeground);
+    if (!oldCollision)
+        return std::unexpected(std::move(oldCollision.error()));
+    if (oldForeground == newForeground)
+        return is_preserved_tile_collision_override(currentCollision) ? currentCollision
+                                                                      : *oldCollision;
+    auto newCollision = materials.material_collision_kind(newForeground);
+    if (!newCollision)
+        return std::unexpected(std::move(newCollision.error()));
 
-  if (current_collision != *old_collision && is_preserved_tile_collision_override(current_collision))
-    return current_collision;
+    if (currentCollision != *oldCollision && is_preserved_tile_collision_override(currentCollision))
+        return currentCollision;
 
-  return *new_collision;
+    return *newCollision;
 }
 
-}
-}
+}}  // namespace Star
 
 import star.projectile_database;
 import star.liquids_database;
@@ -212,2302 +213,2561 @@ import star.item_database;
 import star.object_database;
 import star.treasure;
 
-
 namespace Star {
 
-static int const PlantAdjustmentLimit = 2;
+static constexpr int PLANT_ADJUSTMENT_LIMIT = 2;
 
-static std::expected<std::shared_ptr<Object>, StarException> create_biome_object(
-    WorldServer& world, ObjectPool const& pool, Vec2I const& position, std::uint64_t seed) {
-  auto objects = world.root().object_database();
-  if (!objects) return std::unexpected(std::move(objects.error()));
-  auto direction = seed % 2 ? Direction::Left : Direction::Right;
-  // An empty pool historically passed a default name and parameters to placement.
-  if (pool.empty()) return (*objects)->create_for_placement(world, String{}, position, direction, Json{});
-  auto const& [name, parameters] = pool.items()[pool.select_index(seed)].second;
-  return (*objects)->create_for_placement(world, name, position, direction, parameters);
+static bool within_plant_adjustment(Vec2I const& offset) {
+    return -PLANT_ADJUSTMENT_LIMIT < offset[0] && offset[0] < PLANT_ADJUSTMENT_LIMIT &&
+           -PLANT_ADJUSTMENT_LIMIT < offset[1] && offset[1] < PLANT_ADJUSTMENT_LIMIT;
 }
 
+static std::expected<std::shared_ptr<Object>, StarException>
+create_biome_object(WorldServer& world, ObjectPool const& pool, Vec2I const& position,
+                    std::uint64_t seed) {
+    auto objects = world.root().object_database();
+    if (!objects)
+        return std::unexpected(std::move(objects.error()));
+    auto direction = seed % 2 ? Direction::Left : Direction::Right;
+    // An empty pool historically passed a default name and parameters to placement.
+    if (pool.empty())
+        return (*objects)->create_for_placement(world, String{}, position, direction, Json{});
+    auto const& [name, parameters] = pool.items()[pool.select_index(seed)].second;
+    return (*objects)->create_for_placement(world, name, position, direction, parameters);
+}
+
+template <typename PlacePlant>
+static std::expected<void, StarException>
+place_biome_item(WorldServer& world, BiomeItemPlacement const& placement, std::uint64_t seed,
+                 PlacePlant&& placePlant) {
+    auto const& item = placement.item;
+    auto const& position = placement.position;
+    auto placeVariant = [&](auto const& variant) -> std::expected<void, StarException> {
+        auto plants = world.root().plant_database();
+        if (!plants)
+            return std::unexpected(std::move(plants.error()));
+        auto plant = (*plants)->create_plant(variant, seed);
+        if (!plant)
+            return std::unexpected(std::move(plant.error()));
+        auto placed = placePlant(*plant, position);
+        if (!placed)
+            return std::unexpected(std::move(placed.error()));
+        return {};
+    };
+
+    if (auto grass = std::get_if<GrassVariant>(&item))
+        return placeVariant(*grass);
+    if (auto bush = std::get_if<BushVariant>(&item))
+        return placeVariant(*bush);
+    if (auto tree = std::get_if<TreePair>(&item))
+        return placeVariant(seed % 2 == 0 ? tree->first : tree->second);
+    if (auto pool = std::get_if<ObjectPool>(&item)) {
+        auto object = create_biome_object(world, *pool, position, seed);
+        if (!object)
+            return std::unexpected(std::move(object.error()));
+        if (*object)
+            return world.add_entity(*object);
+    } else if (auto treasure = std::get_if<TreasureBoxSet>(&item)) {
+        auto treasures = world.root().treasure_database();
+        if (!treasures)
+            return std::unexpected(std::move(treasures.error()));
+        auto direction = seed % 2 ? Direction::Left : Direction::Right;
+        auto chest =
+            (*treasures)->create_treasure_chest(world, treasure->name, position, direction, seed);
+        if (!chest)
+            return std::unexpected(std::move(chest.error()));
+        if (*chest)
+            return world.add_entity(*chest);
+    }
+    return {};
+}
 
 std::expected<std::shared_ptr<LiquidWorld>, StarException> LiquidWorld::create(WorldServer& world) {
-  struct MakeShared final : LiquidWorld {
-    explicit MakeShared(WorldServer& world) : LiquidWorld(world) {}
-  };
-  auto liquids = world.root().liquids_database();
-  if (!liquids) return std::unexpected(std::move(liquids.error()));
-  auto materials = world.root().material_database();
-  if (!materials) return std::unexpected(std::move(materials.error()));
-  auto result = std::make_shared<MakeShared>(world);
-  result->m_liquids_database = std::move(*liquids);
-  result->m_material_database = std::move(*materials);
-  return result;
+    struct MakeShared final : LiquidWorld {
+        explicit MakeShared(WorldServer& world) : LiquidWorld(world) {}
+    };
+    auto liquids = world.root().liquids_database();
+    if (!liquids)
+        return std::unexpected(std::move(liquids.error()));
+    auto materials = world.root().material_database();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+    auto result = std::make_shared<MakeShared>(world);
+    result->liquidsDatabase_ = std::move(*liquids);
+    result->materialDatabase_ = std::move(*materials);
+    return result;
 }
 
 Vec2I LiquidWorld::unique_location(Vec2I const& location) const {
-  return m_world_server.geometry().xwrap(location);
+    return worldServer_.geometry().xwrap(location);
 }
 
 std::expected<float, StarException> LiquidWorld::drain_level(Vec2I const& location) const {
-  auto world_template = m_world_server.worldTemplate();
-  if (!(location[1] > world_template->undergroundLevel()))
-    return 0.0f;
-  auto tile = m_world_server.getServerTile(location);
-  if (!tile) return std::unexpected(std::move(tile.error()));
-  auto blocked = m_material_database->blocks_liquid_flow(tile->get().background);
-  if (!blocked) return std::unexpected(std::move(blocked.error()));
-  if (*blocked) return 0.0f;
+    auto worldTemplate = worldServer_.world_template();
+    if (!(location[1] > worldTemplate->underground_level()))
+        return 0.0f;
+    auto tile = worldServer_.get_server_tile(location);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    auto blocked = materialDatabase_->blocks_liquid_flow(tile->get().background);
+    if (!blocked)
+        return std::unexpected(std::move(blocked.error()));
+    if (*blocked)
+        return 0.0f;
 
-  auto below = m_world_server.getServerTile(location + Vec2I(0, -1));
-  if (!below) return std::unexpected(std::move(below.error()));
-  auto const& below_tile = below->get();
-  auto background_blocks = m_material_database->blocks_liquid_flow(below_tile.background);
-  if (!background_blocks) return std::unexpected(std::move(background_blocks.error()));
-  if (*background_blocks) return m_liquids_database->background_drain();
-  auto foreground_blocks = m_material_database->blocks_liquid_flow(below_tile.foreground);
-  if (!foreground_blocks) return std::unexpected(std::move(foreground_blocks.error()));
-  return *foreground_blocks || below_tile.liquid.source ? m_liquids_database->background_drain() : 0.0f;
+    auto below = worldServer_.get_server_tile(location + Vec2I(0, -1));
+    if (!below)
+        return std::unexpected(std::move(below.error()));
+    auto const& belowTile = below->get();
+    auto backgroundBlocks = materialDatabase_->blocks_liquid_flow(belowTile.background);
+    if (!backgroundBlocks)
+        return std::unexpected(std::move(backgroundBlocks.error()));
+    if (*backgroundBlocks)
+        return liquidsDatabase_->background_drain();
+    auto foregroundBlocks = materialDatabase_->blocks_liquid_flow(belowTile.foreground);
+    if (!foregroundBlocks)
+        return std::unexpected(std::move(foregroundBlocks.error()));
+    return *foregroundBlocks || belowTile.liquid.source ? liquidsDatabase_->background_drain()
+                                                        : 0.0f;
 }
 
-std::expected<CellularLiquidCell<LiquidId>, StarException> LiquidWorld::cell(Vec2I const& location) const {
-  auto result = m_world_server.getServerTile(location);
-  if (!result) return std::unexpected(std::move(result.error()));
-  auto const& tile = result->get();
-  auto blocked = m_material_database->blocks_liquid_flow(tile.foreground);
-  if (!blocked) return std::unexpected(std::move(blocked.error()));
-  if (*blocked) return CellularLiquidCollisionCell{};
-  if (tile.liquid.source)
-    return CellularLiquidSourceCell<LiquidId>{.liquid = tile.liquid.liquid, .pressure = tile.liquid.pressure};
-  if (tile.liquid.liquid != empty_liquid_id)
-    return CellularLiquidFlowCell<LiquidId>{.liquid = tile.liquid.liquid,
-                                           .level = tile.liquid.level,
-                                           .pressure = tile.liquid.pressure};
-  return CellularLiquidFlowCell<LiquidId>{};
+std::expected<CellularLiquidCell<LiquidId>, StarException>
+LiquidWorld::cell(Vec2I const& location) const {
+    auto result = worldServer_.get_server_tile(location);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    auto const& tile = result->get();
+    auto blocked = materialDatabase_->blocks_liquid_flow(tile.foreground);
+    if (!blocked)
+        return std::unexpected(std::move(blocked.error()));
+    if (*blocked)
+        return CellularLiquidCollisionCell{};
+    if (tile.liquid.source)
+        return CellularLiquidSourceCell<LiquidId>{.liquid = tile.liquid.liquid,
+                                                  .pressure = tile.liquid.pressure};
+    if (tile.liquid.liquid != EMPTY_LIQUID_ID)
+        return CellularLiquidFlowCell<LiquidId>{.liquid = tile.liquid.liquid,
+                                                .level = tile.liquid.level,
+                                                .pressure = tile.liquid.pressure};
+    return CellularLiquidFlowCell<LiquidId>{};
 }
 
-std::expected<void, StarException> LiquidWorld::set_flow(Vec2I const& location, CellularLiquidFlowCell<LiquidId> const& flow) {
-  if (!flow.liquid)
-    return m_world_server.setLiquid(location, empty_liquid_id, 0.0f, 0.0f);
-  auto written = m_world_server.setLiquid(location, *flow.liquid, flow.level, flow.pressure);
-  if (!written) return std::unexpected(std::move(written.error()));
-  auto result = m_world_server.getServerTile(location);
-  if (!result) return std::unexpected(std::move(result.error()));
-  auto const& tile = result->get();
-  if (auto interaction = m_material_database->liquid_material_interaction(*flow.liquid, tile.background);
-      interaction && !interaction->top_only && tile.liquid.level >= interaction->consume_liquid) {
-    auto modified = m_world_server.modifyServerTile(location);
-    if (!modified) return std::unexpected(std::move(modified.error()));
-    if (*modified) {
-      auto& target = (*modified)->get();
-      target.liquid.drain(interaction->consume_liquid);
-      target.background = interaction->transform_to;
-      auto activated = m_world_server.activateLiquidLocation(location);
-      if (!activated) return std::unexpected(std::move(activated.error()));
+std::expected<void, StarException>
+LiquidWorld::set_flow(Vec2I const& location, CellularLiquidFlowCell<LiquidId> const& flow) {
+    if (!flow.liquid)
+        return worldServer_.set_liquid(location, EMPTY_LIQUID_ID, 0.0f, 0.0f);
+    auto written = worldServer_.set_liquid(location, *flow.liquid, flow.level, flow.pressure);
+    if (!written)
+        return std::unexpected(std::move(written.error()));
+    auto result = worldServer_.get_server_tile(location);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    auto const& tile = result->get();
+    if (auto interaction =
+            materialDatabase_->liquid_material_interaction(*flow.liquid, tile.background);
+        interaction && !interaction->topOnly && tile.liquid.level >= interaction->consumeLiquid) {
+        auto modified = worldServer_.modify_server_tile(location);
+        if (!modified)
+            return std::unexpected(std::move(modified.error()));
+        if (*modified) {
+            auto& target = (*modified)->get();
+            target.liquid.drain(interaction->consumeLiquid);
+            target.background = interaction->transformTo;
+            auto activated = worldServer_.activate_liquid_location(location);
+            if (!activated)
+                return std::unexpected(std::move(activated.error()));
+        }
     }
-  }
-  if (auto interaction = m_material_database->liquid_mod_interaction(*flow.liquid, tile.backgroundMod);
-      interaction && !interaction->top_only && tile.liquid.level >= interaction->consume_liquid) {
-    auto modified = m_world_server.modifyServerTile(location);
-    if (!modified) return std::unexpected(std::move(modified.error()));
-    if (*modified) {
-      auto& target = (*modified)->get();
-      target.liquid.drain(interaction->consume_liquid);
-      target.backgroundMod = interaction->transform_to;
-      return m_world_server.activateLiquidLocation(location);
+    if (auto interaction =
+            materialDatabase_->liquid_mod_interaction(*flow.liquid, tile.backgroundMod);
+        interaction && !interaction->topOnly && tile.liquid.level >= interaction->consumeLiquid) {
+        auto modified = worldServer_.modify_server_tile(location);
+        if (!modified)
+            return std::unexpected(std::move(modified.error()));
+        if (*modified) {
+            auto& target = (*modified)->get();
+            target.liquid.drain(interaction->consumeLiquid);
+            target.backgroundMod = interaction->transformTo;
+            return worldServer_.activate_liquid_location(location);
+        }
     }
-  }
-  return {};
+    return {};
 }
 
-std::expected<void, StarException> LiquidWorld::liquid_interaction(Vec2I const& a, LiquidId a_liquid, Vec2I const& b, LiquidId b_liquid) {
-  auto handle_interaction = [this](Vec2I const& target, LiquidId current, LiquidId other) -> std::expected<void, StarException> {
-    auto interaction = m_liquids_database->interact(current, other);
-    if (!interaction)
-      return {};
-    if (auto material = interaction->maybe_left_ref()) {
-      auto placed = m_world_server.modifyTile(target, PlaceMaterial{.layer = TileLayer::Foreground,
-                                                                   .material = material->get(),
-                                                                   .materialHueShift = 0}, false);
-      if (!placed)
-        return std::unexpected(std::move(placed.error()));
-      return {};
-    }
-    auto level = m_world_server.liquidLevel(target).level;
-    return m_world_server.setLiquid(target, interaction->right_ref(), level, level);
-  };
-  if (auto result = handle_interaction(a, a_liquid, b_liquid); !result)
-    return std::unexpected(std::move(result.error()));
-  return handle_interaction(b, b_liquid, a_liquid);
+std::expected<void, StarException> LiquidWorld::liquid_interaction(Vec2I const& a, LiquidId aLiquid,
+                                                                   Vec2I const& b,
+                                                                   LiquidId bLiquid) {
+    auto handleInteraction = [this](Vec2I const& target, LiquidId current,
+                                    LiquidId other) -> std::expected<void, StarException> {
+        auto interaction = liquidsDatabase_->interact(current, other);
+        if (!interaction)
+            return {};
+        if (auto material = interaction->maybe_left_ref()) {
+            auto placed = worldServer_.modify_tile(target,
+                                                   PlaceMaterial{.layer = TileLayer::Foreground,
+                                                                 .material = material->get(),
+                                                                 .materialHueShift = 0},
+                                                   false);
+            if (!placed)
+                return std::unexpected(std::move(placed.error()));
+            return {};
+        }
+        auto level = worldServer_.liquid_level(target).level;
+        return worldServer_.set_liquid(target, interaction->right_ref(), level, level);
+    };
+    if (auto result = handleInteraction(a, aLiquid, bLiquid); !result)
+        return std::unexpected(std::move(result.error()));
+    return handleInteraction(b, bLiquid, aLiquid);
 }
 
-std::expected<void, StarException> LiquidWorld::liquid_collision(Vec2I const& liquid_pos, LiquidId liquid_id, Vec2I const& block_pos) {
-  auto result = m_world_server.getServerTile(block_pos);
-  if (!result) return std::unexpected(std::move(result.error()));
-  auto const& block = result->get();
-  if (auto interaction = m_material_database->liquid_material_interaction(liquid_id, block.foreground);
-      interaction && (!interaction->top_only || liquid_pos[1] > block_pos[1])
-      && m_world_server.liquidLevel(liquid_pos).level >= interaction->consume_liquid) {
-    auto liquid_tile = m_world_server.modifyServerTile(liquid_pos);
-    if (!liquid_tile) return std::unexpected(std::move(liquid_tile.error()));
-    auto block_tile = m_world_server.modifyServerTile(block_pos);
-    if (!block_tile) return std::unexpected(std::move(block_tile.error()));
-    if (*liquid_tile && *block_tile) {
-      (*liquid_tile)->get().liquid.drain(interaction->consume_liquid);
-      auto& target = (*block_tile)->get();
-      target.foreground = interaction->transform_to;
-      auto multicolor = m_material_database->is_multi_color(interaction->transform_to);
-      if (!multicolor) return std::unexpected(std::move(multicolor.error()));
-      if (!*multicolor) target.foregroundColorVariant = default_material_color_variant;
-      auto activated = m_world_server.activateLiquidLocation(liquid_pos);
-      if (!activated) return std::unexpected(std::move(activated.error()));
+std::expected<void, StarException>
+LiquidWorld::liquid_collision(Vec2I const& liquidPos, LiquidId liquidId, Vec2I const& blockPos) {
+    auto result = worldServer_.get_server_tile(blockPos);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    auto const& block = result->get();
+    if (auto interaction =
+            materialDatabase_->liquid_material_interaction(liquidId, block.foreground);
+        interaction && (!interaction->topOnly || liquidPos[1] > blockPos[1]) &&
+        worldServer_.liquid_level(liquidPos).level >= interaction->consumeLiquid) {
+        auto liquidTile = worldServer_.modify_server_tile(liquidPos);
+        if (!liquidTile)
+            return std::unexpected(std::move(liquidTile.error()));
+        auto blockTile = worldServer_.modify_server_tile(blockPos);
+        if (!blockTile)
+            return std::unexpected(std::move(blockTile.error()));
+        if (*liquidTile && *blockTile) {
+            (*liquidTile)->get().liquid.drain(interaction->consumeLiquid);
+            auto& target = (*blockTile)->get();
+            target.foreground = interaction->transformTo;
+            auto multicolor = materialDatabase_->is_multi_color(interaction->transformTo);
+            if (!multicolor)
+                return std::unexpected(std::move(multicolor.error()));
+            if (!*multicolor)
+                target.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+            auto activated = worldServer_.activate_liquid_location(liquidPos);
+            if (!activated)
+                return std::unexpected(std::move(activated.error()));
+        }
     }
-  }
-  if (auto interaction = m_material_database->liquid_mod_interaction(liquid_id, block.foregroundMod);
-      interaction && (!interaction->top_only || liquid_pos[1] > block_pos[1])
-      && m_world_server.liquidLevel(liquid_pos).level >= interaction->consume_liquid) {
-    auto liquid_tile = m_world_server.modifyServerTile(liquid_pos);
-    if (!liquid_tile) return std::unexpected(std::move(liquid_tile.error()));
-    auto block_tile = m_world_server.modifyServerTile(block_pos);
-    if (!block_tile) return std::unexpected(std::move(block_tile.error()));
-    if (*liquid_tile && *block_tile) {
-      (*liquid_tile)->get().liquid.drain(interaction->consume_liquid);
-      (*block_tile)->get().foregroundMod = interaction->transform_to;
-      return m_world_server.activateLiquidLocation(liquid_pos);
+    if (auto interaction = materialDatabase_->liquid_mod_interaction(liquidId, block.foregroundMod);
+        interaction && (!interaction->topOnly || liquidPos[1] > blockPos[1]) &&
+        worldServer_.liquid_level(liquidPos).level >= interaction->consumeLiquid) {
+        auto liquidTile = worldServer_.modify_server_tile(liquidPos);
+        if (!liquidTile)
+            return std::unexpected(std::move(liquidTile.error()));
+        auto blockTile = worldServer_.modify_server_tile(blockPos);
+        if (!blockTile)
+            return std::unexpected(std::move(blockTile.error()));
+        if (*liquidTile && *blockTile) {
+            (*liquidTile)->get().liquid.drain(interaction->consumeLiquid);
+            (*blockTile)->get().foregroundMod = interaction->transformTo;
+            return worldServer_.activate_liquid_location(liquidPos);
+        }
     }
-  }
-  return {};
+    return {};
 }
 
-std::expected<std::shared_ptr<FallingBlocksWorld>, StarException> FallingBlocksWorld::create(WorldServer& world) {
-  struct MakeShared final : FallingBlocksWorld {
-    explicit MakeShared(WorldServer& world) : FallingBlocksWorld(world) {}
-  };
-  auto materials = world.root().material_database();
-  if (!materials) return std::unexpected(std::move(materials.error()));
-  auto result = std::make_shared<MakeShared>(world);
-  result->m_material_database = std::move(*materials);
-  return result;
+std::expected<std::shared_ptr<FallingBlocksWorld>, StarException>
+FallingBlocksWorld::create(WorldServer& world) {
+    struct MakeShared final : FallingBlocksWorld {
+        explicit MakeShared(WorldServer& world) : FallingBlocksWorld(world) {}
+    };
+    auto materials = world.root().material_database();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+    auto result = std::make_shared<MakeShared>(world);
+    result->materialDatabase_ = std::move(*materials);
+    return result;
 }
 
-std::expected<FallingBehavior, StarException> FallingBlocksWorld::source_behavior(Vec2I const& pos) {
-  auto geometry = m_world_server.geometry();
-  auto location = geometry.xwrap(pos);
-  auto y = location[1];
-  if (y < 0 || std::cmp_greater(y, geometry.height()))
+std::expected<FallingBehavior, StarException>
+FallingBlocksWorld::source_behavior(Vec2I const& pos) {
+    auto geometry = worldServer_.geometry();
+    auto location = geometry.xwrap(pos);
+    auto y = location[1];
+    if (y < 0 || std::cmp_greater(y, geometry.height()))
+        return FallingBehavior::Stationary;
+    if (std::cmp_less(y, geometry.height())) {
+        auto tile = worldServer_.get_server_tile(location, true);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!tile->get().rootSource && tile->get().foreground != EMPTY_MATERIAL_ID) {
+            auto behavior = materialDatabase_->falling_behavior(tile->get().foreground);
+            if (!behavior || *behavior != FallingBehavior::Stationary)
+                return behavior;
+        }
+    }
+
+    // The old below probe also requested its sector. Keep that request when
+    // skipping a stationary source would otherwise leave a different sector asleep.
+    if (y > 0 && (y % WORLD_SECTOR_SIZE == 0 || std::cmp_equal(y, geometry.height()))) {
+        auto signaled = worldServer_.signal_region(RectI::with_size({location[0], y - 1}, {1, 1}));
+        if (!signaled)
+            return std::unexpected(std::move(signaled.error()));
+    }
     return FallingBehavior::Stationary;
-  if (std::cmp_less(y, geometry.height())) {
-    auto tile = m_world_server.getServerTile(location, true);
-    if (!tile) return std::unexpected(std::move(tile.error()));
-    if (!tile->get().rootSource && tile->get().foreground != empty_material_id) {
-      auto behavior = m_material_database->falling_behavior(tile->get().foreground);
-      if (!behavior || *behavior != FallingBehavior::Stationary)
-        return behavior;
-    }
-  }
-
-  // The old below probe also requested its sector. Keep that request when
-  // skipping a stationary source would otherwise leave a different sector asleep.
-  if (y > 0 && (y % world_sector_size == 0 || std::cmp_equal(y, geometry.height()))) {
-    auto signaled = m_world_server.signalRegion(RectI::with_size({location[0], y - 1}, {1, 1}));
-    if (!signaled) return std::unexpected(std::move(signaled.error()));
-  }
-  return FallingBehavior::Stationary;
 }
 
 std::expected<bool, StarException> FallingBlocksWorld::target_open(Vec2I const& pos) {
-  auto geometry = m_world_server.geometry();
-  if (pos[1] < 0 || std::cmp_greater_equal(pos[1], geometry.height())) return false;
-  auto location = geometry.xwrap(pos);
-  auto tile = m_world_server.getServerTile(location, true);
-  if (!tile) return std::unexpected(std::move(tile.error()));
-  if (tile->get().rootSource || tile->get().foreground != empty_material_id) return false;
-  auto occupied = m_world_server.tileIsOccupied(location, TileLayer::Foreground);
-  if (!occupied) return std::unexpected(std::move(occupied.error()));
-  return !*occupied;
+    auto geometry = worldServer_.geometry();
+    if (pos[1] < 0 || std::cmp_greater_equal(pos[1], geometry.height()))
+        return false;
+    auto location = geometry.xwrap(pos);
+    auto tile = worldServer_.get_server_tile(location, true);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    if (tile->get().rootSource || tile->get().foreground != EMPTY_MATERIAL_ID)
+        return false;
+    auto occupied = worldServer_.tile_is_occupied(location, TileLayer::Foreground);
+    if (!occupied)
+        return std::unexpected(std::move(occupied.error()));
+    return !*occupied;
 }
 
-std::expected<BlockMoveResult, BlockMoveError> FallingBlocksWorld::move_block(Vec2I const& from, Vec2I const& to) {
-  auto geometry = m_world_server.geometry();
-  auto source_pos = geometry.xwrap(from);
-  auto target_pos = geometry.xwrap(to);
-  auto writable_tile = [&](Vec2I const& pos) -> std::expected<std::optional<std::reference_wrapper<ServerTile>>, StarException> {
-    if (pos[1] < 0 || std::cmp_greater_equal(pos[1], geometry.height())) return {};
-    return m_world_server.modifyServerTile(pos, true);
-  };
-  auto source_tile = writable_tile(source_pos);
-  if (!source_tile) return std::unexpected(BlockMoveError{std::move(source_tile.error())});
-  auto target_tile = writable_tile(target_pos);
-  if (!target_tile) return std::unexpected(BlockMoveError{std::move(target_tile.error())});
-  if (!*source_tile || !*target_tile) return BlockMoveResult::Unchanged;
-  auto& source = (*source_tile)->get();
-  auto& target = (*target_tile)->get();
-  if (source.foreground == empty_material_id || target.foreground != empty_material_id)
-    return BlockMoveResult::Unchanged;
+std::expected<BlockMoveResult, BlockMoveError> FallingBlocksWorld::move_block(Vec2I const& from,
+                                                                              Vec2I const& to) {
+    auto geometry = worldServer_.geometry();
+    auto sourcePos = geometry.xwrap(from);
+    auto targetPos = geometry.xwrap(to);
+    auto writableTile = [&](Vec2I const& pos)
+        -> std::expected<std::optional<std::reference_wrapper<ServerTile>>, StarException> {
+        if (pos[1] < 0 || std::cmp_greater_equal(pos[1], geometry.height()))
+            return {};
+        return worldServer_.modify_server_tile(pos, true);
+    };
+    auto sourceTile = writableTile(sourcePos);
+    if (!sourceTile)
+        return std::unexpected(BlockMoveError{std::move(sourceTile.error())});
+    auto targetTile = writableTile(targetPos);
+    if (!targetTile)
+        return std::unexpected(BlockMoveError{std::move(targetTile.error())});
+    if (!*sourceTile || !*targetTile)
+        return BlockMoveResult::Unchanged;
+    auto& source = (*sourceTile)->get();
+    auto& target = (*targetTile)->get();
+    if (source.foreground == EMPTY_MATERIAL_ID || target.foreground != EMPTY_MATERIAL_ID)
+        return BlockMoveResult::Unchanged;
 
-  if (m_world_server.isTileProtected(target_pos)) {
-    auto material = source.foreground;
-    auto mod = source.foregroundMod;
-    auto drops = m_world_server.destroyBlock(TileLayer::Foreground, source_pos, true, true);
-    // destroyBlock can fail either before mutation or while notifying neighbors.
-    // A mod-only break is committed work even though the material still stands.
-    auto result = source.foreground != material || source.foregroundMod != mod
-        ? BlockMoveResult::Changed : BlockMoveResult::Unchanged;
-    if (!drops) return std::unexpected(BlockMoveError{std::move(drops.error()), result});
-    for (auto const& drop : *drops) {
-      auto entity = ItemDrop::create_randomized_drop(m_world_server.root(), drop, Vec2F(target_pos));
-      if (!entity) return std::unexpected(BlockMoveError{std::move(entity.error()), result});
-      auto added = m_world_server.addEntity(*entity);
-      if (!added) return std::unexpected(BlockMoveError{std::move(added.error()), result});
+    if (worldServer_.is_tile_protected(targetPos)) {
+        auto material = source.foreground;
+        auto mod = source.foregroundMod;
+        auto drops = worldServer_.destroy_block(TileLayer::Foreground, sourcePos, true, true);
+        // destroyBlock can fail either before mutation or while notifying neighbors.
+        // A mod-only break is committed work even though the material still stands.
+        auto result = source.foreground != material || source.foregroundMod != mod
+                          ? BlockMoveResult::Changed
+                          : BlockMoveResult::Unchanged;
+        if (!drops)
+            return std::unexpected(BlockMoveError{std::move(drops.error()), result});
+        for (auto const& drop : *drops) {
+            auto entity =
+                ItemDrop::create_randomized_drop(worldServer_.root(), drop, Vec2F(targetPos));
+            if (!entity)
+                return std::unexpected(BlockMoveError{std::move(entity.error()), result});
+            auto added = worldServer_.add_entity(*entity);
+            if (!added)
+                return std::unexpected(BlockMoveError{std::move(added.error()), result});
+        }
+        return result;
     }
-    return result;
-  }
 
-  auto collision = m_material_database->material_collision_kind(source.foreground);
-  if (!collision) return std::unexpected(BlockMoveError{std::move(collision.error())});
-  target.foreground = source.foreground;
-  target.foregroundMod = no_mod_id;
-  target.foregroundHueShift = source.foregroundHueShift;
-  target.foregroundColorVariant = source.foregroundColorVariant;
-  target.update_collision(*collision);
-  source.foreground = empty_material_id;
-  source.foregroundMod = no_mod_id;
-  source.update_collision(CollisionKind::None);
-  m_world_server.request_global_break_check();
-  return BlockMoveResult::Changed;
+    auto collision = materialDatabase_->material_collision_kind(source.foreground);
+    if (!collision)
+        return std::unexpected(BlockMoveError{std::move(collision.error())});
+    target.foreground = source.foreground;
+    target.foregroundMod = NO_MOD_ID;
+    target.foregroundHueShift = source.foregroundHueShift;
+    target.foregroundColorVariant = source.foregroundColorVariant;
+    target.update_collision(*collision);
+    source.foreground = EMPTY_MATERIAL_ID;
+    source.foregroundMod = NO_MOD_ID;
+    source.update_collision(CollisionKind::None);
+    worldServer_.request_global_break_check();
+    return BlockMoveResult::Changed;
 }
 
 DungeonGeneratorWorld::DungeonGeneratorWorld(WorldServer& worldServer, bool markForActivation)
-  : m_worldServer(worldServer), m_markForActivation(markForActivation) {}
+    : worldServer_(worldServer),
+      markForActivation_(markForActivation) {}
 
-WorldGeometry DungeonGeneratorWorld::getWorldGeometry() const {
-  return m_worldServer.geometry();
+WorldGeometry DungeonGeneratorWorld::get_world_geometry() const {
+    return worldServer_.geometry();
 }
 
-std::expected<void, StarException> DungeonGeneratorWorld::markRegion(RectI const& region) {
-  auto& generationRoot = m_worldServer.root();
-  if (!m_markForActivation)
-    return {};
-  {
-    auto logged = generationRoot.logger().debug("Marking {} as dungeon region", region);
-    if (!logged) return std::unexpected(std::move(logged.error()));
-  }
-  {
-    auto operationResult1 = m_worldServer.signalRegion(region);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  {
-    auto operationResult1 = m_worldServer.activateLiquidRegion(region);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::markTerrain(PolyF const& region) {
-  auto& generationRoot = m_worldServer.root();
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  if (!m_markForActivation)
-    return {};
-  {
-    auto logged = generationRoot.logger().debug("Marking poly as dungeon terrain region: {}", region);
-    if (!logged) return std::unexpected(std::move(logged.error()));
-  }
-  worldTemplate->addCustomTerrainRegion(region);
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::markSpace(PolyF const& region) {
-  auto& generationRoot = m_worldServer.root();
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  if (!m_markForActivation)
-    return {};
-  {
-    auto logged = generationRoot.logger().debug("Marking poly as dungeon space region: {}", region);
-    if (!logged) return std::unexpected(std::move(logged.error()));
-  }
-  worldTemplate->addCustomSpaceRegion(region);
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::setForegroundMaterial(Vec2I const& position, MaterialId material, MaterialHue hueshift, MaterialColorVariant colorVariant) {
-  auto& generationRoot = m_worldServer.root();
-  auto tileCheckedResult1 = m_worldServer.modifyServerTile(position);
-  if (!tileCheckedResult1) return std::unexpected(std::move(tileCheckedResult1.error()));
-  if (auto tile = std::move((*tileCheckedResult1))) {
+std::expected<void, StarException> DungeonGeneratorWorld::mark_region(RectI const& region) {
+    auto& generationRoot = worldServer_.root();
+    if (!markForActivation_)
+        return {};
     {
-      auto operationResult1 = m_worldServer.modifyLiquid(position, empty_liquid_id, 0);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
+        auto logged = generationRoot.logger().debug("Marking {} as dungeon region", region);
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
     }
-    tile->get().foreground = material;
-    tile->get().foregroundHueShift = hueshift;
-    tile->get().foregroundColorVariant = colorVariant;
-    tile->get().foregroundMod = no_mod_id;
-    tile->get().foregroundModHueShift = MaterialHue();
-    auto material_database_result = generationRoot.material_database();
-    if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-    auto tile_collision_result = (*material_database_result)->material_collision_kind(tile->get().foreground);
-    if (!tile_collision_result) return std::unexpected(std::move(tile_collision_result.error()));
-    tile->get().update_collision(*tile_collision_result);
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::setBackgroundMaterial(Vec2I const& position, MaterialId material, MaterialHue hueshift, MaterialColorVariant colorVariant) {
-  auto tileCheckedResult1 = m_worldServer.modifyServerTile(position);
-  if (!tileCheckedResult1) return std::unexpected(std::move(tileCheckedResult1.error()));
-  if (auto tile = std::move((*tileCheckedResult1))) {
     {
-      auto operationResult1 = m_worldServer.modifyLiquid(position, empty_liquid_id, 0);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
+        auto operationResult = worldServer_.signal_region(region);
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
     }
-    tile->get().background = material;
-    tile->get().backgroundHueShift = hueshift;
-    tile->get().backgroundColorVariant = colorVariant;
-    tile->get().backgroundMod = no_mod_id;
-    tile->get().backgroundModHueShift = MaterialHue();
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::placeObject(Vec2I const& pos, String const& objectName, Star::Direction direction, Json const& parameters) {
-  auto& generationRoot = m_worldServer.root();
-  {
-    auto operationResult1 = m_worldServer.signalRegion(RectI::with_size(pos, {1, 1}));
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  auto autoobjectDatabaseResult1 = generationRoot.object_database();
-  if (!autoobjectDatabaseResult1) return std::unexpected(std::move(autoobjectDatabaseResult1.error()));
-  auto objectDatabase = std::move((*autoobjectDatabaseResult1));
-  auto objectCheckedResult1 = objectDatabase->create_for_placement(m_worldServer, objectName, pos, direction, parameters);
-  if (!objectCheckedResult1) return std::unexpected(std::move(objectCheckedResult1.error()));
-  if (auto object = std::move((*objectCheckedResult1)))
     {
-      auto operationResult1 = m_worldServer.addEntity(object);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-  else
-    {
-      auto logged = generationRoot.logger().warn("Failed to place dungeon object: {} direction: {} position: {}",
-                                                 objectName, static_cast<int>(direction), pos);
-      if (!logged) return std::unexpected(std::move(logged.error()));
+        auto operationResult = worldServer_.activate_liquid_region(region);
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
     }
 
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::placeVehicle(Vec2F const& pos, String const& vehicleName, Json const& parameters) {
-  auto& generationRoot = m_worldServer.root();
-  {
-    auto operationResult1 = m_worldServer.signalRegion(RectI::with_size(Vec2I(pos), {1, 1}));
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  auto autovehicleDatabaseResult1 = generationRoot.vehicleDatabase();
-  if (!autovehicleDatabaseResult1) return std::unexpected(std::move(autovehicleDatabaseResult1.error()));
-  auto vehicleDatabase = std::move((*autovehicleDatabaseResult1));
-  auto vehicleParameters = parameters.opt().value_or(JsonObject{}).set("persistent", true);
-  if (!vehicleParameters) return std::unexpected(std::move(vehicleParameters.error()));
-  auto created = vehicleDatabase->create(vehicleName, *vehicleParameters);
-  if (!created) return std::unexpected(std::move(created.error()));
-  auto vehicle = std::move(*created);
-  vehicle->setPosition(pos);
-  {
-    auto operationResult1 = m_worldServer.addEntity(vehicle);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::placeSurfaceBiomeItems(Vec2I const& pos) {
-  auto potential = m_worldServer.worldTemplate()->potential_biome_items_at(pos[0], pos[1]);
-  if (!potential) return std::unexpected(std::move(potential.error()));
-  return place_biome_items(pos, potential->surface_biome_items);
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::placeBiomeTree(Vec2I const& pos) {
-  auto const& world_template = m_worldServer.worldTemplate();
-  auto biome = world_template->blockBiome(pos[0], pos[1]);
-  if (!biome) return std::unexpected(std::move(biome.error()));
-  if (*biome) {
-    auto signalled = m_worldServer.signalRegion(RectI::with_size(pos, {1, 1}));
-    if (!signalled) return std::unexpected(std::move(signalled.error()));
-    auto seed = world_template->seedFor(pos[0], pos[1]);
-    if (auto tree = (*biome)->surface_placeables.first_tree()) {
-      auto plants = m_worldServer.root().plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(tree->get(), seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      return placePlant(*plant, pos);
-    }
-  }
-  return {};
-}
-
-// yay, copy paste coding, kyren WILL kill me
-std::expected<void, StarException> DungeonGeneratorWorld::placePlant(std::shared_ptr<Plant> const& plant, Vec2I const& position) {
-  auto& generationRoot = m_worldServer.root();
-  if (!plant)
     return {};
-
-  auto spaces = plant->spaces();
-  auto roots = plant->roots();
-  auto primary_root = plant->primary_root();
-  auto autobackgroundResult1 = m_worldServer.getServerTile(position);
-  if (!autobackgroundResult1) return std::unexpected(std::move(autobackgroundResult1.error()));
-  auto background = std::move(autobackgroundResult1->get().background);
-  bool adjustBackground = background == empty_material_id || background == null_material_id;
-
-  auto withinAdjustment = [=](Vec2I const& pos) {
-    return PlantAdjustmentLimit - std::abs(pos[0]) > 0 && PlantAdjustmentLimit - std::abs(pos[1]) > 0;
-  };
-
-  // Bail out if we don't have at least one free space, and root in the primary
-  // root position, or if we're in a dungeon region.
-  auto autoprimaryTileResult1 = m_worldServer.getServerTile(position);
-  if (!autoprimaryTileResult1) return std::unexpected(std::move(autoprimaryTileResult1.error()));
-  auto primaryTile = std::move(autoprimaryTileResult1->get());
-  auto autorootTileResult1 = m_worldServer.getServerTile(position + primary_root);
-  if (!autorootTileResult1) return std::unexpected(std::move(autorootTileResult1.error()));
-  auto rootTile = std::move(autorootTileResult1->get());
-  if (is_connectable_material(primaryTile.foreground) || !is_connectable_material(rootTile.foreground))
-    return {};
-
-  // First bail out if we can't fit anything we're not adjusting
-  for (auto space : spaces) {
-    Vec2I pspace = space + position;
-
-    if (auto condition83 = [&]() -> std::expected<bool, StarException> {
-      return [&]() -> std::expected<bool, StarException> {
-        auto left = [&]() -> std::expected<bool, StarException> {           auto condition = std::move(withinAdjustment(space));
-          return static_cast<bool>(condition); }();
-        if (!left) return std::unexpected(std::move(left.error()));
-        if (!*left) return false;
-                auto conditionResult1 = m_worldServer.atTile<Plant>(pspace);
-        if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-        auto condition = std::move(!(*conditionResult1).empty());
-        return static_cast<bool>(condition);
-      }();
-    }(); !condition83)
-      return std::unexpected(std::move(condition83.error()));
-    else if (*condition83)
-      return {};
-
-    // Bail out if we hit a different plant's root tile, or if we're not in the
-    // adjustment space and we hit a non-empty tile.
-    auto autotileResult1 = m_worldServer.getServerTile(pspace);
-    if (!autotileResult1) return std::unexpected(std::move(autotileResult1.error()));
-    auto tile = std::move(autotileResult1->get());
-    if (tile.rootSource || (!withinAdjustment(space) && !(tile.foreground == empty_material_id || tile.foreground == null_material_id)))
-      return {};
-  }
-
-  // Check all the roots outside of the adjustment limit
-  for (auto root : roots) {
-    root += position;
-    if (auto condition82 = [&]() -> std::expected<bool, StarException> {
-      return [&]() -> std::expected<bool, StarException> {
-        auto left = [&]() -> std::expected<bool, StarException> {           auto condition = std::move(!withinAdjustment(root));
-          return static_cast<bool>(condition); }();
-        if (!left) return std::unexpected(std::move(left.error()));
-        if (!*left) return false;
-                auto conditionResult1 = m_worldServer.getServerTile(root);
-        if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-        auto condition = std::move(!is_connectable_material(conditionResult1->get().foreground));
-        return static_cast<bool>(condition);
-      }();
-    }(); !condition82)
-      return std::unexpected(std::move(condition82.error()));
-    else if (*condition82)
-      return {};
-  }
-
-  // Clear all the necessary blocks within the adjustment limit
-  for (auto space : spaces) {
-    if (!withinAdjustment(space))
-      continue;
-
-    space += position;
-    auto tileCheckedResult1 = m_worldServer.modifyServerTile(space);
-    if (!tileCheckedResult1) return std::unexpected(std::move(tileCheckedResult1.error()));
-    if (auto tile = std::move((*tileCheckedResult1))) {
-      if (is_connectable_material(tile->get().foreground))
-        tile->get() = primaryTile;
-      if (adjustBackground)
-        tile->get().background = empty_material_id;
-      tile->get().collision = CollisionKind::None;
-      auto material_database_result = generationRoot.material_database();
-      if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-      auto tile_collision_result = (*material_database_result)->material_collision_kind(tile->get().foreground);
-      if (!tile_collision_result) return std::unexpected(std::move(tile_collision_result.error()));
-      tile->get().update_collision(*tile_collision_result);
-    } else {
-      return {};
-    }
-  }
-
-  // Make all the root blocks a real material based on the primary root.
-  for (auto root : roots) {
-    root += position;
-    auto tileCheckedResult1 = m_worldServer.modifyServerTile(root);
-    if (!tileCheckedResult1) return std::unexpected(std::move(tileCheckedResult1.error()));
-    if (auto tile = std::move((*tileCheckedResult1))) {
-      if (!is_real_material(tile->get().foreground)) {
-        tile->get() = rootTile;
-        auto material_database_result = generationRoot.material_database();
-        if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-        auto tile_collision_result = (*material_database_result)->material_collision_kind(tile->get().foreground);
-        if (!tile_collision_result) return std::unexpected(std::move(tile_collision_result.error()));
-        tile->get().update_collision(*tile_collision_result);
-      }
-    } else {
-      return {};
-    }
-  }
-  {
-    auto operationResult1 = plant->set_tile_position(position);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  {
-    auto operationResult1 = m_worldServer.addEntity(plant);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  return {};
 }
 
-std::expected<void, StarException> DungeonGeneratorWorld::place_biome_items(Vec2I const& pos, List<BiomeItemPlacement>& potential_items) {
-  auto& generation_root = m_worldServer.root();
-  auto const& world_template = m_worldServer.worldTemplate();
-  {
-    auto operation_result1 = m_worldServer.signalRegion(RectI::with_size(pos, {1, 1}));
-    if (!operation_result1) return std::unexpected(std::move(operation_result1.error()));
-  }
-  std::sort(potential_items.begin(), potential_items.end(), std::less<BiomeItemPlacement>());
-  for (auto const& placement : potential_items) {
-    auto seed = world_template->seedFor(placement.position[0], placement.position[1]);
-    if (std::holds_alternative<GrassVariant>(placement.item)) {
-      auto plants = generation_root.plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(std::get<GrassVariant>(placement.item), seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      if (auto placed = placePlant(*plant, placement.position); !placed)
-        return std::unexpected(std::move(placed.error()));
-    } else if (std::holds_alternative<BushVariant>(placement.item)) {
-      auto plants = generation_root.plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(std::get<BushVariant>(placement.item), seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      if (auto placed = placePlant(*plant, placement.position); !placed)
-        return std::unexpected(std::move(placed.error()));
-    } else if (std::holds_alternative<TreePair>(placement.item)) {
-      auto const& tree_pair = std::get<TreePair>(placement.item);
-      auto const& tree_variant = seed % 2 == 0 ? tree_pair.first : tree_pair.second;
-      auto plants = generation_root.plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(tree_variant, seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      if (auto placed = placePlant(*plant, placement.position); !placed)
-        return std::unexpected(std::move(placed.error()));
-    } else if (std::holds_alternative<ObjectPool>(placement.item)) {
-      auto object = create_biome_object(m_worldServer, std::get<ObjectPool>(placement.item), placement.position, seed);
-      if (!object) return std::unexpected(std::move(object.error()));
-      if (*object) {
-        auto added = m_worldServer.addEntity(*object);
-        if (!added) return std::unexpected(std::move(added.error()));
-      }
-    } else if (std::holds_alternative<TreasureBoxSet>(placement.item)) {
-      auto const& treasure_set = std::get<TreasureBoxSet>(placement.item).name;
-      auto direction = seed % 2 ? Direction::Left : Direction::Right;
-      auto treasures = generation_root.treasureDatabase();
-      if (!treasures) return std::unexpected(std::move(treasures.error()));
-      auto chest = (*treasures)->createTreasureChest(m_worldServer, treasure_set, placement.position, direction, seed);
-      if (!chest) return std::unexpected(std::move(chest.error()));
-      if (auto treasure_container = std::move((*chest)))
+std::expected<void, StarException> DungeonGeneratorWorld::mark_terrain(PolyF const& region) {
+    auto& generationRoot = worldServer_.root();
+    auto const& worldTemplate = worldServer_.world_template();
+    if (!markForActivation_)
+        return {};
+    {
+        auto logged =
+            generationRoot.logger().debug("Marking poly as dungeon terrain region: {}", region);
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+    }
+    worldTemplate->add_custom_terrain_region(region);
+
+    return {};
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::mark_space(PolyF const& region) {
+    auto& generationRoot = worldServer_.root();
+    auto const& worldTemplate = worldServer_.world_template();
+    if (!markForActivation_)
+        return {};
+    {
+        auto logged =
+            generationRoot.logger().debug("Marking poly as dungeon space region: {}", region);
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+    }
+    worldTemplate->add_custom_space_region(region);
+
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::set_foreground_material(Vec2I const& position, MaterialId material,
+                                               MaterialHue hueShift,
+                                               MaterialColorVariant colorVariant) {
+    auto& generationRoot = worldServer_.root();
+    auto tileResult = worldServer_.modify_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    if (auto tile = std::move((*tileResult))) {
         {
-          auto operation_result1 = m_worldServer.addEntity(treasure_container);
-          if (!operation_result1) return std::unexpected(std::move(operation_result1.error()));
+            auto operationResult = worldServer_.modify_liquid(position, EMPTY_LIQUID_ID, 0);
+            if (!operationResult)
+                return std::unexpected(std::move(operationResult.error()));
         }
+        tile->get().foreground = material;
+        tile->get().foregroundHueShift = hueShift;
+        tile->get().foregroundColorVariant = colorVariant;
+        tile->get().foregroundMod = NO_MOD_ID;
+        tile->get().foregroundModHueShift = MaterialHue();
+        auto materialDatabaseResult = generationRoot.material_database();
+        if (!materialDatabaseResult)
+            return std::unexpected(std::move(materialDatabaseResult.error()));
+        auto tileCollisionResult =
+            (*materialDatabaseResult)->material_collision_kind(tile->get().foreground);
+        if (!tileCollisionResult)
+            return std::unexpected(std::move(tileCollisionResult.error()));
+        tile->get().update_collision(*tileCollisionResult);
     }
-  }
 
-  return {};
+    return {};
 }
 
-std::expected<void, StarException> DungeonGeneratorWorld::addDrop(Vec2F const& position, ItemDescriptor const& item) {
-  auto& generation_root = m_worldServer.root();
-  {
-    auto drop_result = ItemDrop::create_randomized_drop(generation_root, item, position);
-    if (!drop_result) return std::unexpected(std::move(drop_result.error()));
-    auto operationResult2 = m_worldServer.addEntity((*drop_result));
-    if (!operationResult2) return std::unexpected(std::move(operationResult2.error()));
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::spawnNpc(Vec2F const& position, Json const& parameters) {
-  auto& generationRoot = m_worldServer.root();
-  auto autokindResult1 = parameters.get_string("kind");
-  if (!autokindResult1) return std::unexpected(std::move(autokindResult1.error()));
-  auto kind = std::move((*autokindResult1));
-  if (auto condition85 = [&]() -> std::expected<bool, StarException> {
-        auto conditionResult1 = kind.equals("npc", String::CaseInsensitive);
-    if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-    auto condition = std::move((*conditionResult1));
-    return static_cast<bool>(condition);
-  }(); !condition85)
-    return std::unexpected(std::move(condition85.error()));
-  else if (*condition85) {
-    auto autonpcDatabaseResult1 = generationRoot.npc_database();
-    if (!autonpcDatabaseResult1) return std::unexpected(std::move(autonpcDatabaseResult1.error()));
-    auto npcDatabase = std::move((*autonpcDatabaseResult1));
-    auto stduint64_tseedResult1 = parameters.get_uint("seed", generationRoot.random().next_u64());
-    if (!stduint64_tseedResult1) return std::unexpected(std::move(stduint64_tseedResult1.error()));
-    std::uint64_t seed = std::move((*stduint64_tseedResult1));
-    auto StringspeciesResult1 = parameters.get_string("species");
-    if (!StringspeciesResult1) return std::unexpected(std::move(StringspeciesResult1.error()));
-    String species = std::move((*StringspeciesResult1));
-    auto StringtypeNameResult1 = parameters.get_string("typeName", "default");
-    if (!StringtypeNameResult1) return std::unexpected(std::move(StringtypeNameResult1.error()));
-    String typeName = std::move((*StringtypeNameResult1));
-    auto JsonObjectuniqueParametersResult1 = parameters.get_object("parameters", {});
-    if (!JsonObjectuniqueParametersResult1) return std::unexpected(std::move(JsonObjectuniqueParametersResult1.error()));
-    JsonObject uniqueParameters = std::move((*JsonObjectuniqueParametersResult1));
-    if (!uniqueParameters.contains("persistent"))
-      uniqueParameters["persistent"] = true;
-    auto autonpcResult1 = m_worldServer.threatLevel();
-    if (!autonpcResult1) return std::unexpected(std::move(autonpcResult1.error()));
-    auto autonpcResult2 = npcDatabase->generate_npc_variant(species, typeName, (*autonpcResult1), seed, uniqueParameters);
-    if (!autonpcResult2) return std::unexpected(std::move(autonpcResult2.error()));
-    auto autonpcResult3 = npcDatabase->create_npc(std::move(*autonpcResult2));
-    if (!autonpcResult3) return std::unexpected(std::move(autonpcResult3.error()));
-    auto npc = std::move((*autonpcResult3));
-    {
-      auto operationResult1 = npc->feet_offset();
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      npc->set_position(position - (*operationResult1));
-    }
-    {
-      auto operationResult1 = m_worldServer.addEntity(npc);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-  } else if (auto condition84 = [&]() -> std::expected<bool, StarException> {
-        auto conditionResult1 = kind.equals("monster", String::CaseInsensitive);
-    if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-    auto condition = std::move((*conditionResult1));
-    return static_cast<bool>(condition);
-  }(); !condition84)
-    return std::unexpected(std::move(condition84.error()));
-  else if (*condition84) {
-    auto database = generationRoot.monster_database();
-    if (!database) return std::unexpected(std::move(database.error()));
-    auto seed = parameters.get_uint("seed", generationRoot.random().next_u64());
-    if (!seed) return std::unexpected(std::move(seed.error()));
-    auto type_name = parameters.get_string("typeName");
-    if (!type_name) return std::unexpected(std::move(type_name.error()));
-    auto unique_parameters = parameters.get_object("parameters", {});
-    if (!unique_parameters) return std::unexpected(std::move(unique_parameters.error()));
-    if (!unique_parameters->contains("persistent"))
-      (*unique_parameters)["persistent"] = true;
-    auto variant = (*database)->monster_variant(*type_name, *seed, std::move(*unique_parameters));
-    if (!variant) return std::unexpected(std::move(variant.error()));
-    auto created = (*database)->create_monster(std::move(*variant));
-    if (!created) return std::unexpected(std::move(created.error()));
-    auto monster = std::move(*created);
-    monster->setPosition(position);
-    {
-      auto operationResult1 = m_worldServer.addEntity(monster);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-  } else
-    return std::unexpected(StarException(Star::format("Unknown spawnable kind '{}'", kind)));
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::spawnStagehand(Vec2F const& position, Json const& definition) {
-  auto& generationRoot = m_worldServer.root();
-  auto autostagehandResult1 = generationRoot.stagehandDatabase();
-  if (!autostagehandResult1) return std::unexpected(std::move(autostagehandResult1.error()));
-  auto autostagehandResult2 = definition.get_string("type");
-  if (!autostagehandResult2) return std::unexpected(std::move(autostagehandResult2.error()));
-  auto autostagehandResult3 = definition.get("parameters", Json());
-  if (!autostagehandResult3) return std::unexpected(std::move(autostagehandResult3.error()));
-  auto autostagehandResult4 = (*autostagehandResult1)->createStagehand((*autostagehandResult2), (*autostagehandResult3));
-  if (!autostagehandResult4) return std::unexpected(std::move(autostagehandResult4.error()));
-  auto stagehand = std::move((*autostagehandResult4));
-  stagehand->setPosition(position);
-  {
-    auto operationResult1 = m_worldServer.addEntity(stagehand);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::setLiquid(Vec2I const& pos, LiquidStore const& liquid) {
-  auto ServerTiletileResult1 = m_worldServer.modifyServerTile(pos);
-  if (!ServerTiletileResult1) return std::unexpected(std::move(ServerTiletileResult1.error()));
-  auto tile = std::move((*ServerTiletileResult1));
-  if constexpr (Star::debug_enabled) {
-    Star::star_assert_failed((tile));
-  }
-  if (tile)
-    tile->get().liquid = liquid;
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::setPlayerStart(Vec2F const& startPosition) {  m_worldServer.setPlayerStart(startPosition);
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::connectWireGroup(List<Vec2I> const& wireGroup) {
-  auto& generationRoot = m_worldServer.root();
-  List<WireConnection> outbounds;
-  List<WireConnection> inbounds;
-
-  for (auto entry : wireGroup) {
-    bool found = false;
-    Vec2F posf = center_of_tile(entry);
-    RectF bounds = {posf - Vec2F(16, 16), posf + Vec2F(16, 16)};
-    auto rangeValuesResult1 = m_worldServer.query<WireEntity>(bounds);
-    if (!rangeValuesResult1) return std::unexpected(std::move(rangeValuesResult1.error()));
-    auto rangeValues = std::move((*rangeValuesResult1));
-    for (auto entity : rangeValues) {
-      for (std::size_t i = 0; i < entity->node_count(WireDirection::Input); ++i) {
-        if (auto inputNodeMatches = [&]() -> std::expected<bool, StarException> {
-              auto nodeOffset = entity->node_position({.direction = WireDirection::Input, .node_index = i});
-              if (!nodeOffset)
-                return std::unexpected(std::move(nodeOffset.error()));
-              auto condition = std::move(entity->tile_position() + (*nodeOffset) == entry);
-              return static_cast<bool>(condition);
-            }();
-            !inputNodeMatches)
-          return std::unexpected(std::move(inputNodeMatches.error()));
-        else if (*inputNodeMatches) {
-          inbounds.push_back(WireConnection{.entity_location = entity->tile_position(), .node_index = i});
-          found = true;
+std::expected<void, StarException>
+DungeonGeneratorWorld::set_background_material(Vec2I const& position, MaterialId material,
+                                               MaterialHue hueShift,
+                                               MaterialColorVariant colorVariant) {
+    auto tileResult = worldServer_.modify_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    if (auto tile = std::move((*tileResult))) {
+        {
+            auto operationResult = worldServer_.modify_liquid(position, EMPTY_LIQUID_ID, 0);
+            if (!operationResult)
+                return std::unexpected(std::move(operationResult.error()));
         }
-      }
-      for (std::size_t i = 0; i < entity->node_count(WireDirection::Output); ++i) {
-        if (auto outputNodeMatches = [&]() -> std::expected<bool, StarException> {
-              auto nodeOffset = entity->node_position({.direction = WireDirection::Output, .node_index = i});
-              if (!nodeOffset)
-                return std::unexpected(std::move(nodeOffset.error()));
-              auto condition = std::move(entity->tile_position() + (*nodeOffset) == entry);
-              return static_cast<bool>(condition);
-            }();
-            !outputNodeMatches)
-          return std::unexpected(std::move(outputNodeMatches.error()));
-        else if (*outputNodeMatches) {
-          outbounds.push_back(WireConnection{.entity_location = entity->tile_position(), .node_index = i});
-          found = true;
-        }
-      }
+        tile->get().background = material;
+        tile->get().backgroundHueShift = hueShift;
+        tile->get().backgroundColorVariant = colorVariant;
+        tile->get().backgroundMod = NO_MOD_ID;
+        tile->get().backgroundModHueShift = MaterialHue();
     }
-    if (!found)
-      {
-        auto logged = generationRoot.logger().warn("Dungeon wire endpoint not found. {}", entry);
-        if (!logged) return std::unexpected(std::move(logged.error()));
-      }
-  }
 
-  if (!outbounds.size() || !inbounds.size()) {
+    return {};
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I const& pos,
+                                                                       String const& objectName,
+                                                                       Star::Direction direction,
+                                                                       Json const& parameters) {
+    auto& generationRoot = worldServer_.root();
     {
-      auto logged = generationRoot.logger().warn("Dungeon wires did not make a circuit.");
-      if (!logged) return std::unexpected(std::move(logged.error()));
+        auto operationResult = worldServer_.signal_region(RectI::with_size(pos, {1, 1}));
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
+    }
+    auto objectDatabaseResult = generationRoot.object_database();
+    if (!objectDatabaseResult)
+        return std::unexpected(std::move(objectDatabaseResult.error()));
+    auto objectDatabase = std::move((*objectDatabaseResult));
+    auto objectResult =
+        objectDatabase->create_for_placement(worldServer_, objectName, pos, direction, parameters);
+    if (!objectResult)
+        return std::unexpected(std::move(objectResult.error()));
+    if (auto object = std::move((*objectResult))) {
+        auto operationResult = worldServer_.add_entity(object);
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
+    } else {
+        auto logged = generationRoot.logger()
+                          .warn("Failed to place dungeon object: {} direction: {} position: {}",
+                                objectName, static_cast<int>(direction), pos);
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+    }
+
+    return {};
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::place_vehicle(Vec2F const& pos,
+                                                                        String const& vehicleName,
+                                                                        Json const& parameters) {
+    auto& generationRoot = worldServer_.root();
+    {
+        auto operationResult = worldServer_.signal_region(RectI::with_size(Vec2I(pos), {1, 1}));
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
+    }
+    auto vehicleDatabaseResult = generationRoot.vehicle_database();
+    if (!vehicleDatabaseResult)
+        return std::unexpected(std::move(vehicleDatabaseResult.error()));
+    auto vehicleDatabase = std::move((*vehicleDatabaseResult));
+    auto vehicleParameters = parameters.opt().value_or(JsonObject{}).set("persistent", true);
+    if (!vehicleParameters)
+        return std::unexpected(std::move(vehicleParameters.error()));
+    auto created = vehicleDatabase->create(vehicleName, std::move(*vehicleParameters));
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    auto vehicle = std::move(*created);
+    vehicle->set_position(pos);
+    {
+        auto operationResult = worldServer_.add_entity(vehicle);
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
+    }
+
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::place_surface_biome_items(Vec2I const& pos) {
+    WorldTemplate::PotentialBiomeItems items;
+    auto sampled = worldServer_.world_template()->potential_biome_items_at(pos[0], pos[1], items);
+    if (!sampled)
+        return std::unexpected(std::move(sampled.error()));
+    return place_biome_items_(pos, items.surfaceBiomeItems);
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::place_biome_tree(Vec2I const& pos) {
+    auto const& worldTemplate = worldServer_.world_template();
+    auto biome = worldTemplate->block_biome(pos[0], pos[1]);
+    if (!biome)
+        return std::unexpected(std::move(biome.error()));
+    if (*biome) {
+        auto signalled = worldServer_.signal_region(RectI::with_size(pos, {1, 1}));
+        if (!signalled)
+            return std::unexpected(std::move(signalled.error()));
+        auto seed = worldTemplate->seed_for(pos[0], pos[1]);
+        if (auto tree = (*biome)->surfacePlaceables.first_tree()) {
+            auto plants = worldServer_.root().plant_database();
+            if (!plants)
+                return std::unexpected(std::move(plants.error()));
+            auto plant = (*plants)->create_plant(tree->get(), seed);
+            if (!plant)
+                return std::unexpected(std::move(plant.error()));
+            return place_plant_(*plant, pos);
+        }
     }
     return {};
-  }
-
-  for (auto outbound : outbounds) {
-    auto autooutResult1 = m_worldServer.atTile<WireEntity>(outbound.entity_location);
-    if (!autooutResult1) return std::unexpected(std::move(autooutResult1.error()));
-    auto autooutResult2 = (*autooutResult1).first();
-    if (!autooutResult2) return std::unexpected(std::move(autooutResult2.error()));
-    auto out = std::move(autooutResult2->get());
-    for (auto inbound : inbounds) {
-      auto autoinResult1 = m_worldServer.atTile<WireEntity>(inbound.entity_location);
-      if (!autoinResult1) return std::unexpected(std::move(autoinResult1.error()));
-      auto autoinResult2 = (*autoinResult1).first();
-      if (!autoinResult2) return std::unexpected(std::move(autoinResult2.error()));
-      auto in = std::move(autoinResult2->get());
-      {
-        auto inputConnectionAdded =
-          in->add_node_connection({.direction = WireDirection::Input, .node_index = inbound.node_index}, outbound);
-        if (!inputConnectionAdded)
-          return std::unexpected(std::move(inputConnectionAdded.error()));
-      }
-      {
-        auto outputConnectionAdded =
-          out->add_node_connection({.direction = WireDirection::Output, .node_index = outbound.node_index}, inbound);
-        if (!outputConnectionAdded)
-          return std::unexpected(std::move(outputConnectionAdded.error()));
-      }
-    }
-  }
-
-  return {};
 }
 
-std::expected<void, StarException> DungeonGeneratorWorld::setForegroundMod(Vec2I const& position, ModId mod, MaterialHue hueshift) {
-  auto ServerTiletileResult1 = m_worldServer.modifyServerTile(position);
-  if (!ServerTiletileResult1) return std::unexpected(std::move(ServerTiletileResult1.error()));
-  auto tile = std::move((*ServerTiletileResult1));
-  if (tile) {
-    tile->get().foregroundMod = mod;
-    tile->get().foregroundModHueShift = hueshift;
-  }
+std::expected<void, StarException>
+DungeonGeneratorWorld::place_plant_(std::shared_ptr<Plant> const& plant, Vec2I const& position) {
+    if (!plant)
+        return {};
 
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::setBackgroundMod(Vec2I const& position, ModId mod, MaterialHue hueshift) {
-  auto ServerTiletileResult1 = m_worldServer.modifyServerTile(position);
-  if (!ServerTiletileResult1) return std::unexpected(std::move(ServerTiletileResult1.error()));
-  auto tile = std::move((*ServerTiletileResult1));
-  if (tile) {
-    tile->get().backgroundMod = mod;
-    tile->get().foregroundModHueShift = hueshift;
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::setTileProtection(DungeonId dungeonId, bool isProtected) {  {
-    auto operationResult1 = m_worldServer.setTileProtection(dungeonId, isProtected);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-
-  return {};
-}
-
-std::expected<bool, StarException> DungeonGeneratorWorld::checkSolid(Vec2I const& position, TileLayer layer) {
-  auto autoconsttileResult1 = m_worldServer.getServerTile(position);
-  if (!autoconsttileResult1) return std::unexpected(std::move(autoconsttileResult1.error()));
-  auto const& tile = std::move(autoconsttileResult1->get());
-  return tile.material(layer) != empty_material_id && tile.material(layer) != null_material_id;
-}
-
-std::expected<bool, StarException> DungeonGeneratorWorld::checkOpen(Vec2I const& position, TileLayer layer) {
-  auto autoconsttileResult1 = m_worldServer.getServerTile(position);
-  if (!autoconsttileResult1) return std::unexpected(std::move(autoconsttileResult1.error()));
-  auto const& tile = std::move(autoconsttileResult1->get());
-  return tile.material(layer) == empty_material_id || tile.material(layer) == null_material_id;
-}
-
-std::expected<bool, StarException> DungeonGeneratorWorld::checkOceanLiquid(Vec2I const& position) {
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  auto autoconstblockResult1 = worldTemplate->blockInfo(position[0], position[1]);
-  if (!autoconstblockResult1) return std::unexpected(std::move(autoconstblockResult1.error()));
-  auto const& block = std::move((*autoconstblockResult1));
-  return block.oceanLiquid != empty_liquid_id && position[1] < block.oceanLiquidLevel;
-}
-
-std::expected<DungeonId, StarException> DungeonGeneratorWorld::getDungeonIdAt(Vec2I const& position) {
-  auto returnedResult1 = m_worldServer.getServerTile(position);
-  if (!returnedResult1) return std::unexpected(std::move(returnedResult1.error()));
-  auto returnedValue = std::move(returnedResult1->get().dungeonId);
-
-  return returnedValue;
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::setDungeonIdAt(Vec2I const& position, DungeonId dungeonId) {
-  auto tileCheckedResult1 = m_worldServer.modifyServerTile(position);
-  if (!tileCheckedResult1) return std::unexpected(std::move(tileCheckedResult1.error()));
-  if (auto tile = std::move((*tileCheckedResult1)))
-    tile->get().dungeonId = dungeonId;
-
-  return {};
-}
-
-std::expected<void, StarException> DungeonGeneratorWorld::clearTileEntities(RectI const& bounds, Set<Vec2I> const& positions, bool clearAnchoredObjects) {
-  auto autoentitiesResult1 = m_worldServer.entityQuery(RectF(bounds).padded(1), entityTypeFilter<TileEntity>());
-  if (!autoentitiesResult1) return std::unexpected(std::move(autoentitiesResult1.error()));
-  auto entities = std::move((*autoentitiesResult1));
-  auto geometry = m_worldServer.geometry();
-  entities.filter([positions, geometry, clearAnchoredObjects](std::shared_ptr<Entity> const& entity) {
-    auto tileEntity = as<TileEntity>(entity);
-    for (auto pos : tileEntity->spaces()) {
-      if (positions.contains(geometry.xwrap(pos + tileEntity->tile_position())))
-        return true;
-    }
-    if (clearAnchoredObjects) {
-      for (auto pos : tileEntity->roots()) {
-        if (positions.contains(geometry.xwrap(pos + tileEntity->tile_position())))
-          return true;
-      }
-      if (auto object = as<Object>(entity)) {
-        for (auto pos : object->anchor_positions()) {
-          if (positions.contains(geometry.xwrap(pos)))
-            return true;
+    auto spaces = plant->spaces();
+    auto roots = plant->roots();
+    auto primaryRoot = plant->primary_root();
+    // Keep snapshots: the adjustment passes may overwrite either source tile.
+    auto primaryTileResult = worldServer_.get_server_tile(position);
+    if (!primaryTileResult)
+        return std::unexpected(std::move(primaryTileResult.error()));
+    auto const primaryTile = primaryTileResult->get();
+    auto rootTileResult = worldServer_.get_server_tile(position + primaryRoot);
+    if (!rootTileResult)
+        return std::unexpected(std::move(rootTileResult.error()));
+    auto const rootTile = rootTileResult->get();
+    if (is_connectable_material(primaryTile.foreground) ||
+        !is_connectable_material(rootTile.foreground))
+        return {};
+    bool adjustBackground =
+        primaryTile.background == EMPTY_MATERIAL_ID || primaryTile.background == NULL_MATERIAL_ID;
+    // First bail out if we can't fit anything we're not adjusting
+    for (auto const& space : spaces) {
+        auto spacePosition = position + space;
+        bool canAdjust = within_plant_adjustment(space);
+        if (canAdjust) {
+            auto occupying = worldServer_.at_tile<Plant>(spacePosition);
+            if (!occupying)
+                return std::unexpected(std::move(occupying.error()));
+            if (!occupying->empty())
+                return {};
         }
-      }
+
+        // Bail out if we hit a different plant's root tile, or if we're not in the
+        // adjustment space and we hit a non-empty tile.
+        auto tile =
+            space == Vec2I{} ? primaryTileResult : worldServer_.get_server_tile(spacePosition);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        auto const& spaceTile = tile->get();
+        if (spaceTile.rootSource || (!canAdjust && spaceTile.foreground != EMPTY_MATERIAL_ID &&
+                                     spaceTile.foreground != NULL_MATERIAL_ID))
+            return {};
     }
 
-    return false;
-  });
+    // Check all the roots outside of the adjustment limit
+    for (auto const& root : roots) {
+        if (within_plant_adjustment(root))
+            continue;
+        auto tile = worldServer_.get_server_tile(position + root);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!is_connectable_material(tile->get().foreground))
+            return {};
+    }
 
-  for (auto const& entity : entities) {
-    auto entityRemoved = m_worldServer.removeEntity(entity->entityId(), false);
-    if (!entityRemoved)
-      return std::unexpected(std::move(entityRemoved.error()));
-  }
+    // Clear all the necessary blocks within the adjustment limit
+    std::shared_ptr<MaterialDatabase const> materials;
+    for (auto const& space : spaces) {
+        if (!within_plant_adjustment(space))
+            continue;
 
-  return {};
+        auto tile = worldServer_.modify_server_tile(position + space);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!*tile)
+            return {};
+        auto& spaceTile = (*tile)->get();
+        if (is_connectable_material(spaceTile.foreground))
+            spaceTile = primaryTile;
+        if (adjustBackground)
+            spaceTile.background = EMPTY_MATERIAL_ID;
+        spaceTile.collision = CollisionKind::None;
+        if (!materials) {
+            auto database = worldServer_.root().material_database();
+            if (!database)
+                return std::unexpected(std::move(database.error()));
+            materials = std::move(*database);
+        }
+        auto collision = materials->material_collision_kind(spaceTile.foreground);
+        if (!collision)
+            return std::unexpected(std::move(collision.error()));
+        spaceTile.update_collision(*collision);
+    }
+
+    // Make all the root blocks a real material based on the primary root.
+    std::optional<CollisionKind> rootCollision;
+    for (auto const& root : roots) {
+        auto tile = worldServer_.modify_server_tile(position + root);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!*tile)
+            return {};
+        auto& supportTile = (*tile)->get();
+        if (is_real_material(supportTile.foreground))
+            continue;
+        supportTile = rootTile;
+        if (!rootCollision) {
+            auto collision = materials->material_collision_kind(rootTile.foreground);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            rootCollision = *collision;
+        }
+        supportTile.update_collision(*rootCollision);
+    }
+    if (auto positioned = plant->set_tile_position(position); !positioned)
+        return std::unexpected(std::move(positioned.error()));
+    return worldServer_.add_entity(plant);
 }
 
-SpawnerWorld::SpawnerWorld(WorldServer& server)
-  : m_worldServer(server) {}
+std::expected<void, StarException>
+DungeonGeneratorWorld::place_biome_items_(Vec2I const& pos,
+                                          List<BiomeItemPlacement>& potentialItems) {
+    if (auto signalled = worldServer_.signal_region(RectI::with_size(pos, {1, 1})); !signalled)
+        return std::unexpected(std::move(signalled.error()));
+    auto const worldTemplate = worldServer_.world_template();
+    std::sort(potentialItems.begin(), potentialItems.end(), std::less<BiomeItemPlacement>());
+    for (auto const& placement : potentialItems) {
+        auto seed = worldTemplate->seed_for(placement.position[0], placement.position[1]);
+        auto placed = place_biome_item(worldServer_, placement, seed,
+                                       [this](auto const& plant, Vec2I const& position) {
+                                           return place_plant_(plant, position);
+                                       });
+        if (!placed)
+            return std::unexpected(std::move(placed.error()));
+    }
+
+    return {};
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::add_drop(Vec2F const& position,
+                                                                   ItemDescriptor const& item) {
+    auto& generationRoot = worldServer_.root();
+    {
+        auto dropResult = ItemDrop::create_randomized_drop(generationRoot, item, position);
+        if (!dropResult)
+            return std::unexpected(std::move(dropResult.error()));
+        auto operationResult = worldServer_.add_entity((*dropResult));
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
+    }
+
+    return {};
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const& position,
+                                                                    Json const& parameters) {
+    auto& generationRoot = worldServer_.root();
+    auto kindResult = parameters.get_string("kind");
+    if (!kindResult)
+        return std::unexpected(std::move(kindResult.error()));
+    auto kind = std::move((*kindResult));
+    if (auto isNpc = [&]() -> std::expected<bool, StarException> {
+            auto kindMatch = kind.equals("npc", String::CaseInsensitive);
+            if (!kindMatch)
+                return std::unexpected(std::move(kindMatch.error()));
+            auto condition = std::move((*kindMatch));
+            return static_cast<bool>(condition);
+        }();
+        !isNpc)
+        return std::unexpected(std::move(isNpc.error()));
+    else if (*isNpc) {
+        auto npcDatabaseResult = generationRoot.npc_database();
+        if (!npcDatabaseResult)
+            return std::unexpected(std::move(npcDatabaseResult.error()));
+        auto npcDatabase = std::move((*npcDatabaseResult));
+        auto seedResult = parameters.get_uint("seed", generationRoot.random().next_u64());
+        if (!seedResult)
+            return std::unexpected(std::move(seedResult.error()));
+        std::uint64_t seed = std::move((*seedResult));
+        auto speciesResult = parameters.get_string("species");
+        if (!speciesResult)
+            return std::unexpected(std::move(speciesResult.error()));
+        String species = std::move((*speciesResult));
+        auto typeNameResult = parameters.get_string("typeName", "default");
+        if (!typeNameResult)
+            return std::unexpected(std::move(typeNameResult.error()));
+        String typeName = std::move((*typeNameResult));
+        auto uniqueParametersResult = parameters.get_object("parameters", {});
+        if (!uniqueParametersResult)
+            return std::unexpected(std::move(uniqueParametersResult.error()));
+        JsonObject uniqueParameters = std::move((*uniqueParametersResult));
+        if (!uniqueParameters.contains("persistent"))
+            uniqueParameters["persistent"] = true;
+        auto threatResult = worldServer_.threat_level();
+        if (!threatResult)
+            return std::unexpected(std::move(threatResult.error()));
+        auto variantResult = npcDatabase->generate_npc_variant(species, typeName, (*threatResult),
+                                                               seed, uniqueParameters);
+        if (!variantResult)
+            return std::unexpected(std::move(variantResult.error()));
+        auto npcResult = npcDatabase->create_npc(std::move(*variantResult));
+        if (!npcResult)
+            return std::unexpected(std::move(npcResult.error()));
+        auto npc = std::move((*npcResult));
+        {
+            auto operationResult = npc->feet_offset();
+            if (!operationResult)
+                return std::unexpected(std::move(operationResult.error()));
+            npc->set_position(position - (*operationResult));
+        }
+        {
+            auto operationResult = worldServer_.add_entity(npc);
+            if (!operationResult)
+                return std::unexpected(std::move(operationResult.error()));
+        }
+    } else if (auto isMonster = [&]() -> std::expected<bool, StarException> {
+                   auto kindMatch = kind.equals("monster", String::CaseInsensitive);
+                   if (!kindMatch)
+                       return std::unexpected(std::move(kindMatch.error()));
+                   auto condition = std::move((*kindMatch));
+                   return static_cast<bool>(condition);
+               }();
+               !isMonster)
+        return std::unexpected(std::move(isMonster.error()));
+    else if (*isMonster) {
+        auto database = generationRoot.monster_database();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        auto seed = parameters.get_uint("seed", generationRoot.random().next_u64());
+        if (!seed)
+            return std::unexpected(std::move(seed.error()));
+        auto typeName = parameters.get_string("typeName");
+        if (!typeName)
+            return std::unexpected(std::move(typeName.error()));
+        auto uniqueParameters = parameters.get_object("parameters", {});
+        if (!uniqueParameters)
+            return std::unexpected(std::move(uniqueParameters.error()));
+        if (!uniqueParameters->contains("persistent"))
+            (*uniqueParameters)["persistent"] = true;
+        auto variant = (*database)->monster_variant(*typeName, *seed, std::move(*uniqueParameters));
+        if (!variant)
+            return std::unexpected(std::move(variant.error()));
+        auto created = (*database)->create_monster(std::move(*variant));
+        if (!created)
+            return std::unexpected(std::move(created.error()));
+        auto monster = std::move(*created);
+        monster->set_position(position);
+        {
+            auto operationResult = worldServer_.add_entity(monster);
+            if (!operationResult)
+                return std::unexpected(std::move(operationResult.error()));
+        }
+    } else
+        return std::unexpected(StarException(Star::format("Unknown spawnable kind '{}'", kind)));
+
+    return {};
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::spawn_stagehand(Vec2F const& position,
+                                                                          Json const& definition) {
+    auto database = worldServer_.root().stagehand_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto type = definition.get_string("type");
+    if (!type)
+        return std::unexpected(std::move(type.error()));
+    auto parameters = definition.get("parameters", Json());
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+    auto stagehand = (*database)->create_stagehand(*type, *parameters);
+    if (!stagehand)
+        return std::unexpected(std::move(stagehand.error()));
+    (*stagehand)->set_position(position);
+    return worldServer_.add_entity(std::move(*stagehand));
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::set_liquid(Vec2I const& pos,
+                                                                     LiquidStore const& liquid) {
+    auto tileResult = worldServer_.modify_server_tile(pos);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    auto tile = std::move((*tileResult));
+    if constexpr (Star::DEBUG_ENABLED) {
+        Star::star_assert_failed((tile));
+    }
+    if (tile)
+        tile->get().liquid = liquid;
+
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::set_player_start(Vec2F const& startPosition) {
+    worldServer_.set_player_start(startPosition);
+
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::connect_wire_group(List<Vec2I> const& wireGroup) {
+    auto& generationRoot = worldServer_.root();
+    List<WireConnection> outbounds;
+    List<WireConnection> inbounds;
+
+    for (auto entry : wireGroup) {
+        bool found = false;
+        Vec2F positionCenter = center_of_tile(entry);
+        RectF bounds = {positionCenter - Vec2F(16, 16), positionCenter + Vec2F(16, 16)};
+        auto rangeValuesResult = worldServer_.query<WireEntity>(bounds);
+        if (!rangeValuesResult)
+            return std::unexpected(std::move(rangeValuesResult.error()));
+        auto rangeValues = std::move((*rangeValuesResult));
+        for (auto entity : rangeValues) {
+            for (std::size_t i = 0; i < entity->node_count(WireDirection::Input); ++i) {
+                if (auto inputNodeMatches = [&]() -> std::expected<bool, StarException> {
+                        auto nodeOffset = entity->node_position(
+                            {.direction = WireDirection::Input, .nodeIndex = i});
+                        if (!nodeOffset)
+                            return std::unexpected(std::move(nodeOffset.error()));
+                        auto condition =
+                            std::move(entity->tile_position() + (*nodeOffset) == entry);
+                        return static_cast<bool>(condition);
+                    }();
+                    !inputNodeMatches)
+                    return std::unexpected(std::move(inputNodeMatches.error()));
+                else if (*inputNodeMatches) {
+                    inbounds.push_back(
+                        WireConnection{.entityLocation = entity->tile_position(), .nodeIndex = i});
+                    found = true;
+                }
+            }
+            for (std::size_t i = 0; i < entity->node_count(WireDirection::Output); ++i) {
+                if (auto outputNodeMatches = [&]() -> std::expected<bool, StarException> {
+                        auto nodeOffset = entity->node_position(
+                            {.direction = WireDirection::Output, .nodeIndex = i});
+                        if (!nodeOffset)
+                            return std::unexpected(std::move(nodeOffset.error()));
+                        auto condition =
+                            std::move(entity->tile_position() + (*nodeOffset) == entry);
+                        return static_cast<bool>(condition);
+                    }();
+                    !outputNodeMatches)
+                    return std::unexpected(std::move(outputNodeMatches.error()));
+                else if (*outputNodeMatches) {
+                    outbounds.push_back(
+                        WireConnection{.entityLocation = entity->tile_position(), .nodeIndex = i});
+                    found = true;
+                }
+            }
+        }
+        if (!found) {
+            auto logged =
+                generationRoot.logger().warn("Dungeon wire endpoint not found. {}", entry);
+            if (!logged)
+                return std::unexpected(std::move(logged.error()));
+        }
+    }
+
+    if (!outbounds.size() || !inbounds.size()) {
+        {
+            auto logged = generationRoot.logger().warn("Dungeon wires did not make a circuit.");
+            if (!logged)
+                return std::unexpected(std::move(logged.error()));
+        }
+        return {};
+    }
+
+    for (auto outbound : outbounds) {
+        auto outputEntities = worldServer_.at_tile<WireEntity>(outbound.entityLocation);
+        if (!outputEntities)
+            return std::unexpected(std::move(outputEntities.error()));
+        auto outputEntity = (*outputEntities).first();
+        if (!outputEntity)
+            return std::unexpected(std::move(outputEntity.error()));
+        auto out = std::move(outputEntity->get());
+        for (auto inbound : inbounds) {
+            auto inputEntities = worldServer_.at_tile<WireEntity>(inbound.entityLocation);
+            if (!inputEntities)
+                return std::unexpected(std::move(inputEntities.error()));
+            auto inputEntity = (*inputEntities).first();
+            if (!inputEntity)
+                return std::unexpected(std::move(inputEntity.error()));
+            auto in = std::move(inputEntity->get());
+            {
+                auto inputConnectionAdded =
+                    in->add_node_connection({.direction = WireDirection::Input,
+                                             .nodeIndex = inbound.nodeIndex},
+                                            outbound);
+                if (!inputConnectionAdded)
+                    return std::unexpected(std::move(inputConnectionAdded.error()));
+            }
+            {
+                auto outputConnectionAdded =
+                    out->add_node_connection({.direction = WireDirection::Output,
+                                              .nodeIndex = outbound.nodeIndex},
+                                             inbound);
+                if (!outputConnectionAdded)
+                    return std::unexpected(std::move(outputConnectionAdded.error()));
+            }
+        }
+    }
+
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::set_foreground_mod(Vec2I const& position, ModId mod, MaterialHue hueShift) {
+    auto tileResult = worldServer_.modify_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    auto tile = std::move((*tileResult));
+    if (tile) {
+        tile->get().foregroundMod = mod;
+        tile->get().foregroundModHueShift = hueShift;
+    }
+
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::set_background_mod(Vec2I const& position, ModId mod, MaterialHue hueShift) {
+    auto tileResult = worldServer_.modify_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    auto tile = std::move((*tileResult));
+    if (tile) {
+        tile->get().backgroundMod = mod;
+        tile->get().foregroundModHueShift = hueShift;
+    }
+
+    return {};
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::set_tile_protection(DungeonId dungeonId,
+                                                                              bool isProtected) {
+    {
+        auto operationResult = worldServer_.set_tile_protection(dungeonId, isProtected);
+        if (!operationResult)
+            return std::unexpected(std::move(operationResult.error()));
+    }
+
+    return {};
+}
+
+std::expected<bool, StarException> DungeonGeneratorWorld::check_solid(Vec2I const& position,
+                                                                      TileLayer layer) {
+    auto tileResult = worldServer_.get_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    auto const& tile = std::move(tileResult->get());
+    return tile.material(layer) != EMPTY_MATERIAL_ID && tile.material(layer) != NULL_MATERIAL_ID;
+}
+
+std::expected<bool, StarException> DungeonGeneratorWorld::check_open(Vec2I const& position,
+                                                                     TileLayer layer) {
+    auto tileResult = worldServer_.get_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    auto const& tile = std::move(tileResult->get());
+    return tile.material(layer) == EMPTY_MATERIAL_ID || tile.material(layer) == NULL_MATERIAL_ID;
+}
+
+std::expected<bool, StarException>
+DungeonGeneratorWorld::check_ocean_liquid(Vec2I const& position) {
+    auto const& worldTemplate = worldServer_.world_template();
+    auto blockResult = worldTemplate->block_info(position[0], position[1]);
+    if (!blockResult)
+        return std::unexpected(std::move(blockResult.error()));
+    auto const& block = std::move((*blockResult));
+    return block.oceanLiquid != EMPTY_LIQUID_ID && position[1] < block.oceanLiquidLevel;
+}
+
+std::expected<DungeonId, StarException>
+DungeonGeneratorWorld::get_dungeon_id_at(Vec2I const& position) {
+    auto tileResult = worldServer_.get_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    auto dungeonId = std::move(tileResult->get().dungeonId);
+
+    return dungeonId;
+}
+
+std::expected<void, StarException> DungeonGeneratorWorld::set_dungeon_id_at(Vec2I const& position,
+                                                                            DungeonId dungeonId) {
+    auto tileResult = worldServer_.modify_server_tile(position);
+    if (!tileResult)
+        return std::unexpected(std::move(tileResult.error()));
+    if (auto tile = std::move((*tileResult)))
+        tile->get().dungeonId = dungeonId;
+
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::clear_tile_entities(RectI const& bounds, Set<Vec2I> const& positions,
+                                           bool clearAnchoredObjects) {
+    auto entitiesResult =
+        worldServer_.entity_query(RectF(bounds).padded(1), entity_type_filter<TileEntity>());
+    if (!entitiesResult)
+        return std::unexpected(std::move(entitiesResult.error()));
+    auto entities = std::move((*entitiesResult));
+    auto geometry = worldServer_.geometry();
+    entities.filter(
+        [&positions, geometry, clearAnchoredObjects](std::shared_ptr<Entity> const& entity) {
+            auto tileEntity = as<TileEntity>(entity);
+            for (auto pos : tileEntity->spaces()) {
+                if (positions.contains(geometry.xwrap(pos + tileEntity->tile_position())))
+                    return true;
+            }
+            if (clearAnchoredObjects) {
+                for (auto pos : tileEntity->roots()) {
+                    if (positions.contains(geometry.xwrap(pos + tileEntity->tile_position())))
+                        return true;
+                }
+                if (auto object = as<Object>(entity)) {
+                    for (auto pos : object->anchor_positions()) {
+                        if (positions.contains(geometry.xwrap(pos)))
+                            return true;
+                    }
+                }
+            }
+
+            return false;
+        });
+
+    for (auto const& entity : entities) {
+        auto entityRemoved = worldServer_.remove_entity(entity->entity_id(), false);
+        if (!entityRemoved)
+            return std::unexpected(std::move(entityRemoved.error()));
+    }
+
+    return {};
+}
+
+SpawnerWorld::SpawnerWorld(WorldServer& worldServer) : worldServer_(worldServer) {}
 
 WorldGeometry SpawnerWorld::geometry() const {
-  return m_worldServer.geometry();
+    return worldServer_.geometry();
 }
 
-List<RectF> SpawnerWorld::clientWindows() const {
-  List<RectF> windows;
-  for (auto clientId : m_worldServer.clientIds())
-    windows.push_back(m_worldServer.clientWindow(clientId));
-  return windows;
+List<RectF> SpawnerWorld::client_windows() const {
+    return worldServer_.client_windows();
 }
 
-std::expected<bool, StarException> SpawnerWorld::signalRegion(RectF const& region) const {
-  {
-  auto conditionResult1 = m_worldServer.signalRegion(RectI::integral(region));
-  if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-  auto condition = std::move((*conditionResult1));
-  return static_cast<bool>(condition);
-
-  }
+std::expected<bool, StarException> SpawnerWorld::signal_region(RectF const& region) const {
+    return worldServer_.signal_region(RectI::integral(region));
 }
 
 std::expected<CollisionKind, StarException> SpawnerWorld::collision(Vec2I const& position) const {
-  auto returnedResult1 = m_worldServer.getServerTile(position + Vec2I(0, 1));
-  if (!returnedResult1) return std::unexpected(std::move(returnedResult1.error()));
-  auto returnedValue = std::move(returnedResult1->get().collision);
-
-  return returnedValue;
+    auto tile = worldServer_.get_server_tile(position + Vec2I(0, 1));
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    return tile->get().collision;
 }
 
-std::expected<bool, StarException> SpawnerWorld::isFreeSpace(RectF const& area) const {
-  auto collision = m_worldServer.poly_collision(PolyF(area));
-  if (!collision)
-    return std::unexpected(std::move(collision.error()));
-  return !*collision;
+std::expected<bool, StarException> SpawnerWorld::is_free_space(RectF const& area) const {
+    auto collides = worldServer_.poly_collision(PolyF(area));
+    if (!collides)
+        return std::unexpected(std::move(collides.error()));
+    return !*collides;
 }
 
-std::expected<bool, StarException> SpawnerWorld::isBackgroundEmpty(Vec2I const& pos) const {
-  {
-  auto conditionResult1 = m_worldServer.getServerTile(pos);
-  if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-  auto condition = std::move(conditionResult1->get().background == empty_material_id);
-  return static_cast<bool>(condition);
-
-  }
+std::expected<bool, StarException> SpawnerWorld::is_background_empty(Vec2I const& position) const {
+    auto tile = worldServer_.get_server_tile(position);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    return tile->get().background == EMPTY_MATERIAL_ID;
 }
 
-LiquidLevel SpawnerWorld::liquidLevel(Vec2I const& position) const {
-  return m_worldServer.liquidLevel(position);
+LiquidLevel SpawnerWorld::liquid_level(Vec2I const& position) const {
+    return worldServer_.liquid_level(position);
 }
 
-std::expected<bool, StarException> SpawnerWorld::spawningProhibited(RectF const& area) const {
-  RectI region = RectI::integral(area);
+std::expected<bool, StarException> SpawnerWorld::spawning_prohibited(RectF const& area) const {
+    auto region = RectI::integral(area);
 
-  // Don't spawn the entity if its region overlaps with a dungeon
-  for (int x = region.x_min(); x < region.x_max(); ++x) {
-    for (int y = region.y_min(); y < region.y_max(); ++y) {
-      auto autoconsttileResult1 = m_worldServer.getServerTile({x, y});
-      if (!autoconsttileResult1) return std::unexpected(std::move(autoconsttileResult1.error()));
-      auto const& tile = std::move(autoconsttileResult1->get());
-      if (tile.getCollision() == CollisionKind::Null || tile.dungeonId != no_dungeon_id)
-        return true;
+    // Don't spawn the entity if its region overlaps with a dungeon.
+    for (int x = region.x_min(); x < region.x_max(); ++x) {
+        for (int y = region.y_min(); y < region.y_max(); ++y) {
+            auto tileResult = worldServer_.get_server_tile({x, y});
+            if (!tileResult)
+                return std::unexpected(std::move(tileResult.error()));
+            auto const& tile = tileResult->get();
+            if (tile.get_collision() == CollisionKind::Null || tile.dungeonId != NO_DUNGEON_ID)
+                return true;
+        }
     }
-  }
-
-  return false;
+    return false;
 }
 
-std::uint64_t SpawnerWorld::spawnSeed() const {
-  return m_worldServer.worldTemplate()->worldSeed();
+std::uint64_t SpawnerWorld::spawn_seed() const {
+    return worldServer_.world_template()->world_seed();
 }
 
-std::expected<SpawnProfile, StarException> SpawnerWorld::spawnProfile(Vec2F const& position) const {
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  Vec2I ipos = Vec2I::floor(position);
-  // Block biome, *not* environment biome, includes things like detached
-  // biomes.
-  auto biomeCheckedResult1 = worldTemplate->blockBiome(ipos[0], ipos[1]);
-  if (!biomeCheckedResult1) return std::unexpected(std::move(biomeCheckedResult1.error()));
-  if (auto biome = std::move((*biomeCheckedResult1))) {
-    // Dungeons, including construction_dungeon_id (player constructed areas)
-    // should be immune from spawning.
-    auto autotileResult1 = m_worldServer.getServerTile(ipos);
-    if (!autotileResult1) return std::unexpected(std::move(autotileResult1.error()));
-    auto tile = std::move(autotileResult1->get());
-    if (tile.dungeonId == no_dungeon_id)
-      return biome->spawn_profile;
-  }
-  return {};
+std::expected<std::shared_ptr<SpawnProfile const>, StarException>
+SpawnerWorld::spawn_profile(Vec2F const& position) const {
+    auto tilePosition = Vec2I::floor(position);
+    // Block biomes, unlike environment biomes, include detached biomes.
+    auto biome = worldServer_.world_template()->block_biome(tilePosition[0], tilePosition[1]);
+    if (!biome)
+        return std::unexpected(std::move(biome.error()));
+    if (!*biome)
+        return {};
+
+    // Dungeons, including player-built areas, are immune from spawning.
+    auto tile = worldServer_.get_server_tile(tilePosition);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    if (tile->get().dungeonId != NO_DUNGEON_ID)
+        return {};
+
+    // The alias retains this biome even after its world layout is replaced.
+    auto const& profile = (*biome)->spawnProfile;
+    return std::shared_ptr<SpawnProfile const>(std::move(*biome), std::addressof(profile));
 }
 
-float SpawnerWorld::dayLevel() const {
-  return m_worldServer.sky()->dayLevel();
+float SpawnerWorld::day_level() const {
+    return worldServer_.sky()->day_level();
 }
 
-std::expected<float, StarException> SpawnerWorld::threatLevel() const {
-  auto returnedResult1 = m_worldServer.threatLevel();
-  if (!returnedResult1) return std::unexpected(std::move(returnedResult1.error()));
-  auto returnedValue = std::move((*returnedResult1));
-
-  return returnedValue;
+std::expected<float, StarException> SpawnerWorld::threat_level() const {
+    return worldServer_.threat_level();
 }
 
-std::expected<EntityId, StarException> SpawnerWorld::spawnEntity(std::shared_ptr<Entity> entity) const {
-  {
-    auto operationResult1 = m_worldServer.addEntity(entity);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  return entity->entityId();
+std::expected<EntityId, StarException>
+SpawnerWorld::spawn_entity(std::shared_ptr<Entity> entity) const {
+    auto added = worldServer_.add_entity(entity);
+    if (!added)
+        return std::unexpected(std::move(added.error()));
+    return entity->entity_id();
 }
 
-std::expected<void, StarException> SpawnerWorld::despawnEntity(EntityId entityId) {
-  {
-    auto operationResult1 = m_worldServer.removeEntity(entityId, false);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-
-  return {};
+std::expected<void, StarException> SpawnerWorld::despawn_entity(EntityId entityId) {
+    return worldServer_.remove_entity(entityId, false);
 }
 
-std::shared_ptr<Entity> SpawnerWorld::getEntity(EntityId entityId) const {
-  return m_worldServer.entity(entityId);
+std::shared_ptr<Entity> SpawnerWorld::get_entity(EntityId entityId) const {
+    return worldServer_.entity(entityId);
 }
 
 WorldGenerator::WorldGenerator(WorldServer& server)
-  : m_worldServer(server), m_micro_dungeon_factory(server.root()) {}
+    : worldServer_(server),
+      microDungeonFactory_(server.root()) {}
 
-std::expected<void, StarException> WorldGenerator::generateSectorLevel(WorldStorage& worldStorage, Sector const& sector, SectorGenerationLevel generationLevel) {
-  if (generationLevel == SectorGenerationLevel::BaseTiles) {
-    {
-      auto operationResult1 = prepareTiles(worldStorage, sector);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-  } else if (generationLevel == SectorGenerationLevel::MicroDungeons) {
-    if (!worldStorage.floatingDungeonWorld())
-      return generate_micro_dungeons(worldStorage, sector);
-  } else if (generationLevel == SectorGenerationLevel::CaveLiquid) {
-    if (!worldStorage.floatingDungeonWorld())
-      {
-        auto operationResult1 = generateCaveLiquid(worldStorage, sector);
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-  } else if (generationLevel == SectorGenerationLevel::Finalize) {
-    if (!worldStorage.floatingDungeonWorld())
-      {
-        auto operationResult1 = prepareSector(worldStorage, sector);
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-    else
-      {
-        auto operationResult1 = prepareSectorBiomeBlocks(worldStorage, sector);
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-    {
-      auto operationResult1 = m_worldServer.activateLiquidRegion(worldStorage.tileArray()->sector_region(sector));
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::sectorLoadLevelChanged(WorldStorage& worldStorage, Sector const& sector, SectorLoadLevel loadLevel) {
-  if (loadLevel == SectorLoadLevel::Loaded) {
-    if (worldStorage.sectorGenerationLevel(sector) == SectorGenerationLevel::Complete)
-      {
-        auto operationResult1 = m_worldServer.activateLiquidRegion(worldStorage.tileArray()->sector_region(sector));
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::terraformSector(WorldStorage& world_storage, Sector const& sector) {
-  return reapply_biome(world_storage, sector);
-}
-
-std::expected<void, StarException> WorldGenerator::initEntity(WorldStorage&, EntityId entityId, std::shared_ptr<Entity> const& entity) {
-  auto initialized = entity->init(m_worldServer, entityId, EntityMode::Master);
-  if (!initialized) return std::unexpected(std::move(initialized.error()));
-  if (auto tileEntity = as<TileEntity>(entity))
-    {
-      auto operationResult1 = m_worldServer.updateTileEntityTiles(tileEntity, false, false);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
+std::expected<void, StarException>
+WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& sector,
+                                      SectorGenerationLevel generationLevel) {
+    if (generationLevel == SectorGenerationLevel::BaseTiles) {
+        {
+            auto operationResult1 = prepare_tiles_(worldStorage, sector);
+            if (!operationResult1)
+                return std::unexpected(std::move(operationResult1.error()));
+        }
+    } else if (generationLevel == SectorGenerationLevel::MicroDungeons) {
+        if (!worldStorage.floating_dungeon_world())
+            return generate_micro_dungeons_(worldStorage, sector);
+    } else if (generationLevel == SectorGenerationLevel::CaveLiquid) {
+        if (!worldStorage.floating_dungeon_world()) {
+            auto operationResult1 = generate_cave_liquid_(worldStorage, sector);
+            if (!operationResult1)
+                return std::unexpected(std::move(operationResult1.error()));
+        }
+    } else if (generationLevel == SectorGenerationLevel::Finalize) {
+        if (!worldStorage.floating_dungeon_world()) {
+            auto operationResult1 = prepare_sector_(worldStorage, sector);
+            if (!operationResult1)
+                return std::unexpected(std::move(operationResult1.error()));
+        } else {
+            auto operationResult1 = prepare_sector_biome_blocks_(worldStorage, sector);
+            if (!operationResult1)
+                return std::unexpected(std::move(operationResult1.error()));
+        }
+        {
+            auto operationResult1 = worldServer_.activate_liquid_region(
+                worldStorage.tile_array()->sector_region(sector));
+            if (!operationResult1)
+                return std::unexpected(std::move(operationResult1.error()));
+        }
     }
 
-  return {};
+    return {};
 }
 
-std::expected<void, StarException> WorldGenerator::destructEntity(WorldStorage&, std::shared_ptr<Entity> const& entity) {
-  if (entity->isSlave())
-    return std::unexpected(StarException("Cannot destruct slave entity in WorldStorage, something has gone wrong!"));
-  if (auto tileEntity = as<TileEntity>(entity))
-    {
-      auto operationResult1 = m_worldServer.updateTileEntityTiles(tileEntity, true, false);
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
+std::expected<void, StarException>
+WorldGenerator::sector_load_level_changed(WorldStorage& worldStorage, Sector const& sector,
+                                          SectorLoadLevel loadLevel) {
+    if (loadLevel == SectorLoadLevel::Loaded) {
+        if (worldStorage.sector_generation_level(sector) == SectorGenerationLevel::Complete) {
+            auto operationResult1 = worldServer_.activate_liquid_region(
+                worldStorage.tile_array()->sector_region(sector));
+            if (!operationResult1)
+                return std::unexpected(std::move(operationResult1.error()));
+        }
     }
-  auto uninitialized = entity->uninit();
-  if (!uninitialized) return std::unexpected(std::move(uninitialized.error()));
 
-  return {};
+    return {};
 }
 
-std::expected<bool, StarException> WorldGenerator::entityKeepAlive(WorldStorage&, std::shared_ptr<Entity> const& entity) const {
-  return entity->isSlave() || (entity->isMaster() && entity->keepAlive());
+std::expected<void, StarException> WorldGenerator::terraform_sector(WorldStorage& worldStorage,
+                                                                    Sector const& sector) {
+    return reapply_biome_(worldStorage, sector);
 }
 
-std::expected<bool, StarException> WorldGenerator::entityPersistent(WorldStorage&, std::shared_ptr<Entity> const& entity) const {
-  return entity->isMaster() && entity->persistent();
+std::expected<void, StarException>
+WorldGenerator::init_entity(WorldStorage&, EntityId entityId,
+                            std::shared_ptr<Entity> const& entity) {
+    auto initialized = entity->init(worldServer_, entityId, EntityMode::Master);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    if (auto tileEntity = as<TileEntity>(entity)) {
+        auto operationResult1 = worldServer_.update_tile_entity_tiles(tileEntity, false, false);
+        if (!operationResult1)
+            return std::unexpected(std::move(operationResult1.error()));
+    }
+
+    return {};
 }
 
-std::expected<RpcPromise<Vec2I>, StarException> WorldGenerator::enqueue_placement(List<BiomeItemDistribution> distributions, std::optional<DungeonId> id) {
-  if (std::ranges::none_of(distributions, &BiomeItemDistribution::can_place_micro_dungeon))
-    return std::unexpected(StarException("Queued placement cannot produce a microdungeon"));
+std::expected<void, StarException>
+WorldGenerator::destruct_entity(WorldStorage&, std::shared_ptr<Entity> const& entity) {
+    if (entity->is_slave())
+        return std::unexpected(StarException(
+            "Cannot destruct slave entity in WorldStorage, something has gone wrong!"));
+    if (auto tileEntity = as<TileEntity>(entity)) {
+        auto operationResult1 = worldServer_.update_tile_entity_tiles(tileEntity, true, false);
+        if (!operationResult1)
+            return std::unexpected(std::move(operationResult1.error()));
+    }
+    auto uninitialized = entity->uninit();
+    if (!uninitialized)
+        return std::unexpected(std::move(uninitialized.error()));
 
-  auto promise = RpcPromise<Vec2I>::make_pair();
-  m_queued_placements.push_back(std::make_shared<QueuedPlacement>(
-      std::move(distributions), id, std::move(promise.second)));
-  return std::move(promise.first);
+    return {};
+}
+
+std::expected<bool, StarException>
+WorldGenerator::entity_keep_alive(WorldStorage&, std::shared_ptr<Entity> const& entity) const {
+    return entity->is_slave() || (entity->is_master() && entity->keep_alive());
+}
+
+std::expected<bool, StarException>
+WorldGenerator::entity_persistent(WorldStorage&, std::shared_ptr<Entity> const& entity) const {
+    return entity->is_master() && entity->persistent();
+}
+
+std::expected<RpcPromise<Vec2I>, StarException>
+WorldGenerator::enqueue_placement(List<BiomeItemDistribution> distributions,
+                                  std::optional<DungeonId> id) {
+    if (std::ranges::none_of(distributions, &BiomeItemDistribution::can_place_micro_dungeon))
+        return std::unexpected(StarException("Queued placement cannot produce a microdungeon"));
+
+    auto promise = RpcPromise<Vec2I>::make_pair();
+    queuedPlacements_.push_back(
+        std::make_shared<QueuedPlacement>(std::move(distributions), id, std::move(promise.second)));
+    return std::move(promise.first);
+}
+
+static std::expected<void, StarException>
+resolve_biome_blocks(MaterialDatabase const& materials,
+                     std::shared_ptr<Biome const> const& blockBiome, ServerTile& tile) {
+    struct Layer {
+        MaterialId material;
+        MaterialHue hue;
+    };
+    auto resolveLayer = [&](MaterialId material, MaterialHue hue) -> Layer {
+        if (!is_biome_material(material))
+            return {material, hue};
+        if (!blockBiome)
+            return {EMPTY_MATERIAL_ID, 0};
+        auto const& subBlocks = blockBiome->subBlocks;
+        auto resolved = material == BIOME_MATERIAL_ID || subBlocks.empty()
+                            ? blockBiome->mainBlock
+                            : subBlocks[static_cast<std::size_t>(material - BIOME1_MATERIAL_ID) %
+                                        subBlocks.size()];
+        return {resolved, blockBiome->hue_for_material(resolved)};
+    };
+
+    auto foreground = resolveLayer(tile.foreground, tile.foregroundHueShift);
+    auto background = resolveLayer(tile.background, tile.backgroundHueShift);
+    auto collision =
+        biome_foreground_collision(materials, tile.foreground, foreground.material, tile.collision);
+    if (!collision)
+        return std::unexpected(std::move(collision.error()));
+    // A failed lookup must leave the original placeholders intact for replay.
+    tile.foreground = foreground.material;
+    tile.foregroundHueShift = foreground.hue;
+    tile.background = background.material;
+    tile.backgroundHueShift = background.hue;
+    if (!blockBiome) {
+        if (is_biome_mod(tile.foregroundMod)) {
+            tile.foregroundMod = NO_MOD_ID;
+            tile.foregroundModHueShift = 0;
+        }
+        if (is_biome_mod(tile.backgroundMod)) {
+            tile.backgroundMod = NO_MOD_ID;
+            tile.backgroundModHueShift = 0;
+        }
+    }
+    tile.update_collision(*collision);
+
+    return {};
 }
 
 std::expected<void, StarException> WorldGenerator::replace_biome_blocks(ServerTile& tile) {
-  auto& root = m_worldServer.root();
-  auto const world_template = m_worldServer.worldTemplate();
-  auto material_database = root.material_database();
-  if (!material_database) return std::unexpected(std::move(material_database.error()));
-
-  auto biome_result = world_template->biome(tile.blockBiomeIndex);
-  if (!biome_result) return std::unexpected(std::move(biome_result.error()));
-  auto const& block_biome = *biome_result;
-  struct Layer {
-    MaterialId material;
-    MaterialHue hue;
-  };
-  auto resolve_layer = [&](MaterialId material, MaterialHue hue) -> Layer {
-    if (!is_biome_material(material)) return {material, hue};
-    if (!block_biome) return {empty_material_id, 0};
-    auto const& sub_blocks = block_biome->sub_blocks;
-    auto resolved = material == biome_material_id || sub_blocks.empty() ? block_biome->main_block
-        : sub_blocks[static_cast<std::size_t>(material - biome1_material_id) % sub_blocks.size()];
-    return {resolved, block_biome->hue_for_material(resolved)};
-  };
-
-  auto foreground = resolve_layer(tile.foreground, tile.foregroundHueShift);
-  auto background = resolve_layer(tile.background, tile.backgroundHueShift);
-  auto collision = biome_foreground_collision(**material_database, tile.foreground, foreground.material, tile.collision);
-  if (!collision) return std::unexpected(std::move(collision.error()));
-  // A failed lookup must leave the original placeholders intact for replay.
-  tile.foreground = foreground.material;
-  tile.foregroundHueShift = foreground.hue;
-  tile.background = background.material;
-  tile.backgroundHueShift = background.hue;
-  if (!block_biome) {
-    if (is_biome_mod(tile.foregroundMod)) {
-      tile.foregroundMod = no_mod_id;
-      tile.foregroundModHueShift = 0;
-    }
-    if (is_biome_mod(tile.backgroundMod)) {
-      tile.backgroundMod = no_mod_id;
-      tile.backgroundModHueShift = 0;
-    }
-  }
-  tile.update_collision(*collision);
-
-  return {};
+    auto materials = worldServer_.root().material_database();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+    auto biome = worldServer_.world_template()->biome(tile.blockBiomeIndex);
+    if (!biome)
+        return std::unexpected(std::move(biome.error()));
+    return resolve_biome_blocks(**materials, *biome, tile);
 }
 
-std::expected<void, StarException> WorldGenerator::prepareTiles(WorldStorage& worldStorage, ServerTileSectorArray::Sector const& sector) {
-  auto& generationRoot = m_worldServer.root();
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  auto material_database_result = generationRoot.material_database();
-  if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-  auto material_database = std::move((*material_database_result));
-  auto planet = worldTemplate;
-  // Generate sector.
-  auto tileArray = worldStorage.tileArray();
-  RectI sectorRegion = tileArray->sector_region(sector);
-  for (int x = sectorRegion.x_min(); x < sectorRegion.x_max(); ++x) {
-    for (int y = sectorRegion.y_min(); y < sectorRegion.y_max(); ++y) {
-      Vec2I pos(x, y);
-      auto tile = tileArray->modify_tile(pos);
-      if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((tile));
-      }
-      if (!tile)
-        continue;
-      auto autoblockInfoResult1 = planet->blockInfo(pos[0], pos[1]);
-      if (!autoblockInfoResult1) return std::unexpected(std::move(autoblockInfoResult1.error()));
-      auto blockInfo = std::move((*autoblockInfoResult1));
-
-      tile->get().blockBiomeIndex = blockInfo.blockBiomeIndex;
-      tile->get().environmentBiomeIndex = blockInfo.environmentBiomeIndex;
-      tile->get().biomeTransition = blockInfo.biomeTransition;
-
-      if (tile->get().foreground == null_material_id) {
-        tile->get().foreground = blockInfo.foreground;
-        tile->get().foregroundColorVariant = default_material_color_variant;
-        auto tileforegroundHueShiftResult1 = planet->biome_material_hue_shift(tile->get().blockBiomeIndex, tile->get().foreground);
-        if (!tileforegroundHueShiftResult1) return std::unexpected(std::move(tileforegroundHueShiftResult1.error()));
-        tile->get().foregroundHueShift = std::move((*tileforegroundHueShiftResult1));
-
-        auto supports_mod = material_database->supports_mod(tile->get().foreground, blockInfo.foregroundMod);
-        if (!supports_mod) return std::unexpected(std::move(supports_mod.error()));
-        if (*supports_mod) {
-          tile->get().foregroundMod = blockInfo.foregroundMod;
-          auto tileforegroundModHueShiftResult1 = planet->biomeModHueShift(tile->get().blockBiomeIndex, tile->get().foregroundMod);
-          if (!tileforegroundModHueShiftResult1) return std::unexpected(std::move(tileforegroundModHueShiftResult1.error()));
-          tile->get().foregroundModHueShift = std::move((*tileforegroundModHueShiftResult1));
-        }
-      }
-
-      if (tile->get().background == null_material_id) {
-        tile->get().background = blockInfo.background;
-        tile->get().backgroundColorVariant = default_material_color_variant;
-        auto tilebackgroundHueShiftResult1 = planet->biome_material_hue_shift(tile->get().blockBiomeIndex, tile->get().background);
-        if (!tilebackgroundHueShiftResult1) return std::unexpected(std::move(tilebackgroundHueShiftResult1.error()));
-        tile->get().backgroundHueShift = std::move((*tilebackgroundHueShiftResult1));
-
-        auto supports_mod = material_database->supports_mod(tile->get().background, blockInfo.backgroundMod);
-        if (!supports_mod) return std::unexpected(std::move(supports_mod.error()));
-        if (*supports_mod) {
-          tile->get().backgroundMod = blockInfo.backgroundMod;
-          auto tilebackgroundModHueShiftResult1 = planet->biomeModHueShift(tile->get().blockBiomeIndex, tile->get().backgroundMod);
-          if (!tilebackgroundModHueShiftResult1) return std::unexpected(std::move(tilebackgroundModHueShiftResult1.error()));
-          tile->get().backgroundModHueShift = std::move((*tilebackgroundModHueShiftResult1));
-        }
-      }
-
-      if (tile->get().foreground != empty_material_id) {
-        tile->get().liquid = LiquidStore();
-      } else if (blockInfo.oceanLiquid != empty_liquid_id && pos[1] < blockInfo.oceanLiquidLevel) {
-        float pressure = blockInfo.oceanLiquidLevel - pos[1];
-        if (tile->get().background == empty_material_id)
-          tile->get().liquid = LiquidStore::endless(blockInfo.oceanLiquid, pressure);
-        else if (blockInfo.encloseLiquids)
-          tile->get().liquid = LiquidStore::filled(blockInfo.oceanLiquid, 1.0f, pressure);
-      }
-    }
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::generate_micro_dungeons(WorldStorage& world_storage, Sector const& sector) {
-  for (auto cursor = m_active_micro_dungeon_sector; cursor; cursor = cursor->get().previous) {
-    if (cursor->get().sector == sector)
-      return std::unexpected(StarException("Microdungeon generation for this sector is already in progress"));
-  }
-  ActiveMicroDungeonSector const active{sector, m_active_micro_dungeon_sector};
-  m_active_micro_dungeon_sector = std::cref(active);
-  auto leave_sector = make_scope_exit([this, &active] { m_active_micro_dungeon_sector = active.previous; });
-
-  auto world_template = m_worldServer.worldTemplate();
-  RectI sector_tiles = world_storage.tileArray()->sector_region(active.sector);
-  RectI bounds = sector_tiles.padded(world_sector_size - 1);
-  if (auto retry = m_micro_dungeon_retries.find(active.sector); retry != m_micro_dungeon_retries.end()) {
-    // Nested generation of other sectors cannot invalidate a map node.
-    auto ran = run_micro_dungeon_trials(*world_template, bounds, retry->second);
-    if (!ran) return std::unexpected(std::move(ran.error()));
-    m_micro_dungeon_retries.erase(retry);
-  } else {
-    MicroDungeonProgress progress;
-    auto collected = collect_micro_dungeon_trials(*world_template, sector_tiles, progress);
-    if (!collected) return std::unexpected(std::move(collected.error()));
-    auto ran = run_micro_dungeon_trials(*world_template, bounds, progress);
-    if (!ran) {
-      // Flush writes to the world before biome replacement. Preserve the exact
-      // sorted inputs and cursors once any of those writes have succeeded.
-      if (progress.painted)
-        m_micro_dungeon_retries.try_emplace(active.sector, std::move(progress));
-      return std::unexpected(std::move(ran.error()));
-    }
-  }
-
-  auto fulfilled = std::ranges::remove_if(m_queued_placements, [](std::shared_ptr<QueuedPlacement> const& placement) {
-    return placement->state == QueuedPlacementState::Fulfilled;
-  });
-  m_queued_placements.erase(fulfilled.begin(), fulfilled.end());
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::collect_micro_dungeon_trials(WorldTemplate const& world_template,
-    RectI const& sector_tiles, MicroDungeonProgress& progress) const {
-  progress.queue = m_queued_placements;
-
-  WorldTemplate::PotentialMicroDungeonItems scratch;
-  for (int x = sector_tiles.x_min(); x < sector_tiles.x_max(); ++x) {
-    for (int y = sector_tiles.y_min(); y < sector_tiles.y_max(); ++y) {
-      auto potential = world_template.potential_micro_dungeon_items_at(x, y, scratch);
-      if (!potential) return std::unexpected(std::move(potential.error()));
-      auto validity = world_template.biome_item_validity_at(x, y);
-      if (!validity) return std::unexpected(std::move(validity.error()));
-      auto append_valid = [&](std::size_t queue_order) {
-        scratch.append_valid(*validity, [&](WorldTemplate::MicroDungeonItem&& item) {
-          progress.trials.push_back({std::move(item), queue_order});
-        });
-      };
-      append_valid(0);
-
-      for (std::size_t index = 0; index < progress.queue.size(); ++index) {
-        auto sampled = world_template.add_potential_micro_dungeon_items(x, y, scratch, progress.queue[index]->distributions);
-        if (!sampled) return std::unexpected(std::move(sampled.error()));
-        append_valid(index + 1);
-      }
-    }
-  }
-
-  // Non-dungeon candidates must participate in this non-stable sort: their
-  // equal keys can affect the order of otherwise indistinguishable anchors.
-  std::sort(progress.trials.begin(), progress.trials.end(), [](MicroDungeonTrial const& a, MicroDungeonTrial const& b) {
-    if (a.item.priority < b.item.priority) return true;
-    if (b.item.priority < a.item.priority) return false;
-    return a.queue_order < b.queue_order;
-  });
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::run_micro_dungeon_trials(WorldTemplate const& world_template,
-    RectI const& bounds, MicroDungeonProgress& progress) {
-  std::optional<DungeonGeneratorWorld> facade;
-  for (; progress.next_trial < progress.trials.size(); ++progress.next_trial) {
-    auto const& [item, queue_order] = progress.trials[progress.next_trial];
-    if (!item.dungeon_names)
-      continue;
-
-    std::optional<std::reference_wrapper<QueuedPlacement>> queued;
-    if (queue_order != 0)
-      queued = std::ref(*progress.queue[queue_order - 1]);
-
-    if (!progress.modified_tiles) {
-      if (queued && queued->get().state != QueuedPlacementState::Pending)
-        continue;
-      auto seed = world_template.seedFor(item.position[0], item.position[1]);
-      auto selected = static_random_from(*item.dungeon_names, seed);
-      if (!selected) return std::unexpected(std::move(selected.error()));
-      auto threat = m_worldServer.threatLevel();
-      if (!threat) return std::unexpected(std::move(threat.error()));
-      if (!facade)
-        facade.emplace(m_worldServer, false);
-
-      // Reserve the request through draw callbacks and any suspended
-      // postprocessing; another sector must not draw it at a different site.
-      if (queued)
-        queued->get().state = QueuedPlacementState::Placing;
-      auto drawn = m_micro_dungeon_factory.generate(bounds, selected->get(), item.position, seed, *threat, *facade);
-      if (!drawn || !*drawn) {
-        if (queued)
-          queued->get().state = QueuedPlacementState::Pending;
-        if (!drawn) return std::unexpected(std::move(drawn.error()));
-        continue;
-      }
-      progress.modified_tiles.emplace(std::move((*drawn)->modified_tiles));
-      progress.painted = true;
-    }
-
-    auto const& modified_tiles = *progress.modified_tiles;
-    auto tile_position = modified_tiles.begin();
-    std::ranges::advance(tile_position, progress.next_tile);
-    for (; tile_position != modified_tiles.end(); ++tile_position, ++progress.next_tile) {
-      auto tile = m_worldServer.modifyServerTile(*tile_position);
-      if (!tile) return std::unexpected(std::move(tile.error()));
-      if (*tile) {
-        auto& tile_value = (*tile)->get();
-        auto replaced = replace_biome_blocks(tile_value);
-        if (!replaced) return std::unexpected(std::move(replaced.error()));
-        if (queued && queued->get().dungeon_id)
-          tile_value.dungeonId = *queued->get().dungeon_id;
-      }
-    }
-
-    if (queued) {
-      auto fulfilled = queued->get().promise.fulfill(item.position);
-      if (!fulfilled) return std::unexpected(std::move(fulfilled.error()));
-      queued->get().state = QueuedPlacementState::Fulfilled;
-    }
-    progress.modified_tiles.reset();
-    progress.next_tile = 0;
-  }
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::generateCaveLiquid(WorldStorage& worldStorage, ServerTileSectorArray::Sector const& sector) {
-  auto& generationRoot = m_worldServer.root();
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  auto SetVec2IopenNodesResult1 = caveLiquidSeeds(worldStorage, sector);
-  if (!SetVec2IopenNodesResult1) return std::unexpected(std::move(SetVec2IopenNodesResult1.error()));
-  Set<Vec2I> openNodes = std::move((*SetVec2IopenNodesResult1));
-
-  if (!openNodes.size())
-    return {};
-
-  auto tileArray = worldStorage.tileArray();
-
-  Vec2I dimensions(tileArray->size());
-
-  auto wrapCoords = [=](Vec2I const& coord) -> Vec2I { return Vec2I{positive_mod<int>(coord[0], dimensions[0]), coord[1]}; };
-
-  RectI sectorTiles = tileArray->sector_region(sector);
-  RectI bounds = sectorTiles.padded(Vec2I(world_sector_size - 1, world_sector_size - 1));
-
-  bounds.min()[1] = clamp<int>(bounds.min()[1], 0, dimensions[1] - 1);
-  bounds.max()[1] = clamp<int>(bounds.max()[1], 0, dimensions[1] - 1);
-  auto material_database_result = generationRoot.material_database();
-  if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-  auto material_database = std::move((*material_database_result));
-
-  auto samplePoint = sectorTiles.center();
-  auto autoblockInfoResult1 = worldTemplate->blockInfo(samplePoint[0], samplePoint[1]);
-  if (!autoblockInfoResult1) return std::unexpected(std::move(autoblockInfoResult1.error()));
-  auto blockInfo = std::move((*autoblockInfoResult1));
-  LiquidId fillLiquid = blockInfo.caveLiquid;
-  bool fillMicrodungeons = blockInfo.fillMicrodungeons;
-  bool encloseLiquids = blockInfo.encloseLiquids;
-
-  Set<Vec2I> badNodes;
-
-  for (int i = bounds.x_min(); i <= bounds.x_max(); i++) {
-    badNodes.add({i, bounds.y_min()});
-    badNodes.add({i, bounds.y_max()});
-  }
-  for (int i = bounds.y_min(); i <= bounds.y_max(); i++) {
-    badNodes.add({bounds.x_min(), i});
-    badNodes.add({bounds.x_max(), i});
-  }
-
-  Set<Vec2I> candidateNodes;
-
-  auto propose = [&](Vec2I const& position) -> std::expected<void, StarException> {
-    if (!bounds.contains(position))
-      return {};
-    if (candidateNodes.contains(position))
-      return {};
-    if (badNodes.contains(position))
-      return {};
-    auto tile = tileArray->tile(wrapCoords(position));
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((tile.foreground != null_material_id));
-    }
-    if (tile.foreground != empty_material_id) {
-      // Not sure why this doesn't poison solid materials, but it does (occasionally) encounter that case
-      auto collision = material_database->material_collision_kind(tile.foreground);
-      if (!collision) return std::unexpected(std::move(collision.error()));
-      if (!BlockCollisionSet.contains(*collision))
-        badNodes.add(position);
-      return {};
-    }
-    if ((tile.dungeonId != no_dungeon_id && (!fillMicrodungeons || tile.dungeonId != biome_micro_dungeon_id))
-        || (!encloseLiquids && tile.background == empty_material_id)
-        || (tile.liquid.liquid != fillLiquid && tile.liquid.liquid != empty_liquid_id)) {
-      badNodes.add(position);
-      return {};
-    }
-    candidateNodes.add(position);
-    openNodes.add(position);
-    return {};
-  };
-
-  while (openNodes.size()) {
-    auto node = *openNodes.begin();
-    openNodes.remove(node);
-    {
-      auto operationResult1 = propose(node + Vec2I(-1, 0));
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-    {
-      auto operationResult1 = propose(node + Vec2I(1, 0));
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-    {
-      auto operationResult1 = propose(node + Vec2I(0, -1));
-      if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-    }
-  }
-
-  Set<Vec2I> visitedNodes;
-
-  auto poison = [&](Vec2I position) {
-    if (!bounds.contains(position))
-      return;
-    if (visitedNodes.contains(position))
-      return;
-    visitedNodes.add(position);
-    auto tile = tileArray->tile(wrapCoords(position));
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((tile.foreground != null_material_id));
-    }
-    if (tile.foreground != empty_material_id)
-      return;
-    badNodes.add(position);
-  };
-
-  while (badNodes.size()) {
-    auto node = *badNodes.begin();
-    badNodes.remove(node);
-    candidateNodes.remove(node);
-    poison(node + Vec2I(-1, 0));
-    poison(node + Vec2I(1, 0));
-    poison(node + Vec2I(0, 1)); // upwards, not downwards
-  }
-
-  Set<Vec2I> solidSurroundings(candidateNodes);
-
-  auto solids = [&](Vec2I position) {
-    auto tile = tileArray->tile(wrapCoords(position));
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((tile.foreground != null_material_id));
-    }
-    if (tile.foreground != empty_material_id)
-      solidSurroundings.add(position);
-  };
-
-  for (auto position : candidateNodes) {
-    solids(position + Vec2I(1, 0));
-    solids(position + Vec2I(-1, 0));
-    solids(position + Vec2I(0, 1));
-    solids(position + Vec2I(0, -1));
-  }
-  auto sample_biome = worldTemplate->biome(tileArray->tile(samplePoint).blockBiomeIndex);
-  if (!sample_biome) return std::unexpected(std::move(sample_biome.error()));
-  MaterialId biome_block = (*sample_biome)->main_block;
-  Map<Vec2I, float> drops = determineLiquidLevel(candidateNodes, solidSurroundings);
-  for (auto iter = drops.begin(); iter != drops.end(); ++iter) {
-    auto tile = tileArray->modify_tile(wrapCoords(iter->first));
-    if constexpr (Star::debug_enabled) {
-      Star::star_assert_failed((tile));
-    }
-    if (!tile)
-      continue;
-    if (iter->second)
-      tile->get().liquid = LiquidStore::filled(fillLiquid, 1.0f, iter->second);
-    if (encloseLiquids && tile->get().background == empty_material_id)
-      tile->get().background = biome_block;
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::prepareSector(WorldStorage& worldStorage, ServerTileSectorArray::Sector const& sector) {
-  auto& generation_root = m_worldServer.root();
-  auto const& world_template = m_worldServer.worldTemplate();
-  auto material_database_result = generation_root.material_database();
-  if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-  auto planet = world_template;
-  auto tileArray = worldStorage.tileArray();
-  RectI sectorTiles = tileArray->sector_region(sector);
-  WorldImpl::invalidate_collision_cache(*tileArray, sectorTiles);
-
-  for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
-    for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
-      Vec2I position(x, y);
-      auto tile = tileArray->modify_tile(position);
-      if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((tile));
-      }
-      if (!tile)
-        continue;
-      if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((tile->get().foreground != null_material_id));
-      }
-
-      if (tile->get().liquid.source) {
-        auto autoblockInfoResult1 = planet->blockInfo(position[0], position[1]);
-        if (!autoblockInfoResult1) return std::unexpected(std::move(autoblockInfoResult1.error()));
-        auto blockInfo = std::move((*autoblockInfoResult1));
-        // make sure that ocean liquid never exists on tiles without empty
-        // background (except in real dungeons)
-        if (!is_real_dungeon(tile->get().dungeonId) && tile->get().background != empty_material_id)
-          tile->get().liquid.source = false;
-        // pressurize liquid under the ocean
-        if (blockInfo.oceanLiquid != empty_liquid_id && position[1] < blockInfo.oceanLiquidLevel) {
-          float pressure = blockInfo.oceanLiquidLevel - position[1];
-          tile->get().liquid.pressure = pressure;
-        }
-      }
-
-      if (!is_real_material(tile->get().foreground))
-        tile->get().foregroundColorVariant = default_material_color_variant;
-      if (!is_real_material(tile->get().background))
-        tile->get().backgroundColorVariant = default_material_color_variant;
-      {
-        auto operationResult1 = replace_biome_blocks(tile->get());
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-      {
-        auto operationResult1 = placeBiomeGrass(worldStorage, tile->get(), position);
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-      {
-        auto collision = biome_foreground_collision(**material_database_result, tile->get().foreground, tile->get().foreground, tile->get().collision);
-        if (!collision) return std::unexpected(std::move(collision.error()));
-        tile->get().update_collision(*collision);
-      }
-    }
-  }
-
-  List<BiomeItemPlacement> placement_queue;
-  for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
-    for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
-      auto tile = tileArray->tile(Vec2I(x, y));
-      if (tile.dungeonId == no_dungeon_id) {
-        auto potential = world_template->potential_biome_items_at(x, y);
-        if (!potential) return std::unexpected(std::move(potential.error()));
-        auto placements = world_template->valid_biome_items(x, y, std::move(*potential));
-        if (!placements) return std::unexpected(std::move(placements.error()));
-        for (auto& placement : *placements)
-          placement_queue.push_back(std::move(placement));
-      }
-    }
-  }
-
-  std::sort(placement_queue.begin(), placement_queue.end(), std::less<BiomeItemPlacement>());
-  for (auto const& placement : placement_queue) {
-    auto seed = world_template->seedFor(placement.position[0], placement.position[1]);
-    if (std::holds_alternative<GrassVariant>(placement.item)) {
-      auto plants = generation_root.plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(std::get<GrassVariant>(placement.item), seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      if (auto placed = placePlant(worldStorage, *plant, placement.position); !placed)
-        return std::unexpected(std::move(placed.error()));
-    } else if (std::holds_alternative<BushVariant>(placement.item)) {
-      auto plants = generation_root.plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(std::get<BushVariant>(placement.item), seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      if (auto placed = placePlant(worldStorage, *plant, placement.position); !placed)
-        return std::unexpected(std::move(placed.error()));
-    } else if (std::holds_alternative<TreePair>(placement.item)) {
-      auto const& tree_pair = std::get<TreePair>(placement.item);
-      auto const& tree_variant = seed % 2 == 0 ? tree_pair.first : tree_pair.second;
-      auto plants = generation_root.plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(tree_variant, seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      if (auto placed = placePlant(worldStorage, *plant, placement.position); !placed)
-        return std::unexpected(std::move(placed.error()));
-    } else if (std::holds_alternative<ObjectPool>(placement.item)) {
-      auto object = create_biome_object(m_worldServer, std::get<ObjectPool>(placement.item), placement.position, seed);
-      if (!object) return std::unexpected(std::move(object.error()));
-      if (*object) {
-        auto added = m_worldServer.addEntity(*object);
-        if (!added) return std::unexpected(std::move(added.error()));
-      }
-    } else if (std::holds_alternative<TreasureBoxSet>(placement.item)) {
-      auto const& treasure_set = std::get<TreasureBoxSet>(placement.item).name;
-      auto direction = seed % 2 ? Direction::Left : Direction::Right;
-      auto treasures = generation_root.treasureDatabase();
-      if (!treasures) return std::unexpected(std::move(treasures.error()));
-      auto chest = (*treasures)->createTreasureChest(
-              m_worldServer, treasure_set, placement.position, direction, seed);
-      if (!chest) return std::unexpected(std::move(chest.error()));
-      if (auto treasure_container = std::move((*chest)))
-        {
-          auto operation_result1 = m_worldServer.addEntity(treasure_container);
-          if (!operation_result1) return std::unexpected(std::move(operation_result1.error()));
-        }
-    }
-  }
-
-
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::prepareSectorBiomeBlocks(WorldStorage& worldStorage, ServerTileSectorArray::Sector const& sector) {
-  auto& generationRoot = m_worldServer.root();
-  auto tileArray = worldStorage.tileArray();
-  auto material_database_result = generationRoot.material_database();
-  if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-  RectI sectorTiles = tileArray->sector_region(sector);
-  WorldImpl::invalidate_collision_cache(*tileArray, sectorTiles);
-
-  for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
-    for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
-      Vec2I position(x, y);
-      auto tile = tileArray->modify_tile(position);
-      {
-        auto operationResult1 = replace_biome_blocks(tile->get());
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-      {
-        auto operationResult1 = placeBiomeGrass(worldStorage, tile->get(), position);
-        if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-      }
-      {
-        auto collision = biome_foreground_collision(**material_database_result, tile->get().foreground, tile->get().foreground, tile->get().collision);
-        if (!collision) return std::unexpected(std::move(collision.error()));
-        tile->get().update_collision(*collision);
-      }
-    }
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::placeBiomeGrass(WorldStorage& worldStorage, ServerTile& tile, Vec2I const& position) {
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  auto biome_result = worldTemplate->biome(tile.blockBiomeIndex);
-  if (!biome_result) return std::unexpected(std::move(biome_result.error()));
-  if (auto block_biome = std::move((*biome_result))) {
-    // determine layer for grass mod calculation
-    TileLayer mod_layer = tile.foreground != empty_material_id ? TileLayer::Foreground : TileLayer::Background;
-
-    // don't place mods in dungeons unless explicitly specified, also don't
-    // touch non-grass mods
-    if (tile.mod(mod_layer) == biome_mod_id || tile.mod(mod_layer) == underground_biome_mod_id
-        || (tile.dungeonId == no_dungeon_id && tile.mod(mod_layer) == no_mod_id)) {
-      // check whether we're floor or ceiling
-      auto tile_above = worldStorage.tileArray()->tile(position + Vec2I(0, 1));
-      auto tile_below = worldStorage.tileArray()->tile(position + Vec2I(0, -1));
-      bool is_floor = (tile.foreground != empty_material_id && tile_above.foreground == empty_material_id) || (tile.background != empty_material_id && tile_above.background == empty_material_id);
-      bool is_ceiling = !is_floor && ((tile.foreground != empty_material_id && tile_below.foreground == empty_material_id) || (tile.background != empty_material_id && tile_below.background == empty_material_id));
-
-      // get the appropriate placeables for above/below ground
-      BiomePlaceables const& placeables =
-          ((is_floor && tile_above.background != empty_material_id) || (is_ceiling && tile_below.background != empty_material_id))
-          ? block_biome->underground_placeables : block_biome->surface_placeables;
-
-      // determine the proper grass mod or lack thereof
-      ModId grass_mod_id = no_mod_id;
-      if (is_floor) {
-        auto grass_chance = static_random_float(worldTemplate->worldSeed(), position[0], position[1]);
-        if (is_real_mod(placeables.grass_mod) && grass_chance <= placeables.grass_mod_density)
-          grass_mod_id = placeables.grass_mod;
-      } else if (is_ceiling) {
-        auto grass_chance = static_random_float(worldTemplate->worldSeed(), position[0], position[1]);
-        if (is_real_mod(placeables.ceiling_grass_mod) && grass_chance <= placeables.ceiling_grass_mod_density)
-          grass_mod_id = placeables.ceiling_grass_mod;
-      }
-
-      // set the selected grass mod
-      if (mod_layer == TileLayer::Foreground) {
-        tile.foregroundMod = grass_mod_id;
-        tile.backgroundMod = no_mod_id;
-      } else {
-        tile.foregroundMod = no_mod_id;
-        tile.backgroundMod = grass_mod_id;
-      }
-    }
-
-    // update hue shifts appropriately
-    auto tileforegroundModHueShiftResult1 = worldTemplate->biomeModHueShift(tile.blockBiomeIndex, tile.foregroundMod);
-    if (!tileforegroundModHueShiftResult1) return std::unexpected(std::move(tileforegroundModHueShiftResult1.error()));
-    tile.foregroundModHueShift = std::move((*tileforegroundModHueShiftResult1));
-    auto tilebackgroundModHueShiftResult1 = worldTemplate->biomeModHueShift(tile.blockBiomeIndex, tile.backgroundMod);
-    if (!tilebackgroundModHueShiftResult1) return std::unexpected(std::move(tilebackgroundModHueShiftResult1.error()));
-    tile.backgroundModHueShift = std::move((*tilebackgroundModHueShiftResult1));
-  }
-
-  return {};
-}
-
-std::expected<void, StarException> WorldGenerator::reapply_biome(WorldStorage& world_storage, ServerTileSectorArray::Sector const& sector) {
-  auto& generation_root = m_worldServer.root();
-  auto const& world_template = m_worldServer.worldTemplate();
-  auto const& world_layout = world_template->worldLayout();
-  auto materials_result = generation_root.material_database();
-  if (!materials_result) return std::unexpected(std::move(materials_result.error()));
-  auto const& material_database = **materials_result;
-  auto planet = world_template;
-  auto tile_array = world_storage.tileArray();
-  RectI sector_tiles = tile_array->sector_region(sector);
-
-  // generation_root.logger().info("Reapplying biome in sector {}...", sector_tiles);
-  auto entities_result = m_worldServer.entityQuery(RectF(sector_tiles.padded(1)));
-  if (!entities_result) return std::unexpected(std::move(entities_result.error()));
-  auto entities = std::move((*entities_result));
-  List<std::shared_ptr<TileEntity>> biome_tile_entities;
-  for (auto const& entity : entities) {
-    if (auto plant = as<Plant>(entity)) {
-      biome_tile_entities.push_back(as<TileEntity>(entity));
-    } else if (auto object = as<Object>(entity)) {
-      if (object->biome_placed())
-        biome_tile_entities.push_back(as<TileEntity>(entity));
-    }
-  }
-
-  List<Vec2I> biome_item_tiles;
-
-  for (int x = sector_tiles.x_min(); x < sector_tiles.x_max(); ++x) {
-    for (int y = sector_tiles.y_min(); y < sector_tiles.y_max(); ++y) {
-      Vec2I position(x, y);
-      auto tile_result = m_worldServer.modifyServerTile(position);
-      if (!tile_result) return std::unexpected(std::move(tile_result.error()));
-      auto tile = std::move((*tile_result));
-      if constexpr (Star::debug_enabled) {
-        Star::star_assert_failed((tile));
-      }
-      if (!tile)
-        continue;
-      auto block_result = planet->blockBiomeInfo(position[0], position[1]);
-      if (!block_result) return std::unexpected(std::move(block_result.error()));
-      auto block_info = std::move((*block_result));
-      if (block_info.blockBiomeIndex != tile->get().blockBiomeIndex) {
-        auto new_result = planet->biome(block_info.blockBiomeIndex);
-        if (!new_result) return std::unexpected(std::move(new_result.error()));
-        auto new_biome = std::move((*new_result));
-        auto old_result = planet->biome(tile->get().blockBiomeIndex);
-        if (!old_result) return std::unexpected(std::move(old_result.error()));
-        auto old_biome = std::move((*old_result));
-        MaterialId old_foreground = tile->get().foreground;
-
-        for (auto iter = biome_tile_entities.begin(); iter != biome_tile_entities.end();) {
-          if ((*iter)->tile_position() == position) {
-            auto removed = m_worldServer.removeEntity((*iter)->entityId(), false);
-            if (!removed) return std::unexpected(std::move(removed.error()));
-            iter = biome_tile_entities.erase(iter);
-          } else {
-            ++iter;
-          }
-        }
-
-        // update biome index
-        tile->get().blockBiomeIndex = block_info.blockBiomeIndex;
-        tile->get().environmentBiomeIndex = block_info.environmentBiomeIndex;
-        tile->get().biomeTransition = true;
-
-        // replace biome blocks
-        if (tile->get().foreground == old_biome->main_block || old_biome->sub_blocks.contains(tile->get().foreground)) {
-          tile->get().foreground = block_info.foreground;
-          tile->get().foregroundColorVariant = default_material_color_variant;
-          if (tile->get().foreground == new_biome->main_block)
-            tile->get().foregroundHueShift = new_biome->material_hue_shift;
-        }
-
-        if (tile->get().background == old_biome->main_block || old_biome->sub_blocks.contains(tile->get().background)) {
-          tile->get().background = block_info.background;
-          tile->get().backgroundColorVariant = default_material_color_variant;
-          if (tile->get().background == new_biome->main_block)
-            tile->get().backgroundHueShift = new_biome->material_hue_shift;
-        }
-
-        if (tile->get().foreground != empty_material_id || tile->get().background != empty_material_id) {
-          // remove old biome mods
-          if (tile->get().foregroundMod == old_biome->surface_placeables.grass_mod || tile->get().foregroundMod == old_biome->surface_placeables.ceiling_grass_mod ||
-              tile->get().foregroundMod == old_biome->underground_placeables.grass_mod || tile->get().foregroundMod == old_biome->underground_placeables.ceiling_grass_mod) {
-
-            tile->get().foregroundMod = no_mod_id;
-            tile->get().foregroundModHueShift = 0;
-          }
-
-          if (tile->get().backgroundMod == old_biome->surface_placeables.grass_mod || tile->get().backgroundMod == old_biome->surface_placeables.ceiling_grass_mod ||
-              tile->get().backgroundMod == old_biome->underground_placeables.grass_mod || tile->get().backgroundMod == old_biome->underground_placeables.ceiling_grass_mod) {
-
-            tile->get().backgroundMod = no_mod_id;
-            tile->get().backgroundModHueShift = 0;
-          }
-
-          // apply new biome mods
-          TileLayer mod_layer = tile->get().foreground != empty_material_id ? TileLayer::Foreground : TileLayer::Background;
-
-          if (tile->get().mod(mod_layer) == no_mod_id) {
-            // check whether we're floor or ceiling
-            auto tile_above = world_storage.tileArray()->tile(position + Vec2I(0, 1));
-            auto tile_below = world_storage.tileArray()->tile(position + Vec2I(0, -1));
-            bool is_floor = tile->get().foreground != empty_material_id && tile_above.foreground == empty_material_id;
-            bool is_ceiling = !is_floor && tile->get().foreground != empty_material_id && tile_below.foreground == empty_material_id;
-            bool is_mod_floor, is_mod_ceiling;
-            if (mod_layer == TileLayer::Foreground) {
-              is_mod_floor = is_floor;
-              is_mod_ceiling = is_ceiling;
-            } else {
-              is_mod_floor = tile->get().background != empty_material_id && tile_above.background == empty_material_id;
-              is_mod_ceiling = !is_mod_floor && tile->get().background != empty_material_id && tile_below.background == empty_material_id;
+static std::expected<void, StarException>
+finalize_biome_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
+                    ServerTileSectorArray const& tiles, Vec2I const& position, ServerTile& tile);
+
+std::expected<void, StarException>
+WorldGenerator::prepare_tiles_(WorldStorage& worldStorage,
+                               ServerTileSectorArray::Sector const& sector) {
+    auto& generationRoot = worldServer_.root();
+    auto const& worldTemplate = worldServer_.world_template();
+    auto materialDatabaseResult = generationRoot.material_database();
+    if (!materialDatabaseResult)
+        return std::unexpected(std::move(materialDatabaseResult.error()));
+    auto materialDatabase = std::move((*materialDatabaseResult));
+    auto planet = worldTemplate;
+    // Generate sector.
+    auto tileArray = worldStorage.tile_array();
+    RectI sectorRegion = tileArray->sector_region(sector);
+    for (int x = sectorRegion.x_min(); x < sectorRegion.x_max(); ++x) {
+        for (int y = sectorRegion.y_min(); y < sectorRegion.y_max(); ++y) {
+            Vec2I pos(x, y);
+            auto tile = tileArray->modify_tile(pos);
+            if constexpr (Star::DEBUG_ENABLED) {
+                Star::star_assert_failed((tile));
             }
+            if (!tile)
+                continue;
+            auto autoblockInfoResult1 = planet->block_info(pos[0], pos[1]);
+            if (!autoblockInfoResult1)
+                return std::unexpected(std::move(autoblockInfoResult1.error()));
+            auto blockInfo = std::move((*autoblockInfoResult1));
+
+            tile->get().blockBiomeIndex = blockInfo.blockBiomeIndex;
+            tile->get().environmentBiomeIndex = blockInfo.environmentBiomeIndex;
+            tile->get().biomeTransition = blockInfo.biomeTransition;
+
+            if (tile->get().foreground == NULL_MATERIAL_ID) {
+                tile->get().foreground = blockInfo.foreground;
+                tile->get().foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+                auto tileforegroundHueShiftResult1 =
+                    planet->biome_material_hue_shift(tile->get().blockBiomeIndex,
+                                                     tile->get().foreground);
+                if (!tileforegroundHueShiftResult1)
+                    return std::unexpected(std::move(tileforegroundHueShiftResult1.error()));
+                tile->get().foregroundHueShift = std::move((*tileforegroundHueShiftResult1));
+
+                auto supportsMod =
+                    materialDatabase->supports_mod(tile->get().foreground, blockInfo.foregroundMod);
+                if (!supportsMod)
+                    return std::unexpected(std::move(supportsMod.error()));
+                if (*supportsMod) {
+                    tile->get().foregroundMod = blockInfo.foregroundMod;
+                    auto tileforegroundModHueShiftResult1 =
+                        planet->biome_mod_hue_shift(tile->get().blockBiomeIndex,
+                                                    tile->get().foregroundMod);
+                    if (!tileforegroundModHueShiftResult1)
+                        return std::unexpected(std::move(tileforegroundModHueShiftResult1.error()));
+                    tile->get().foregroundModHueShift =
+                        std::move((*tileforegroundModHueShiftResult1));
+                }
+            }
+
+            if (tile->get().background == NULL_MATERIAL_ID) {
+                tile->get().background = blockInfo.background;
+                tile->get().backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+                auto tilebackgroundHueShiftResult1 =
+                    planet->biome_material_hue_shift(tile->get().blockBiomeIndex,
+                                                     tile->get().background);
+                if (!tilebackgroundHueShiftResult1)
+                    return std::unexpected(std::move(tilebackgroundHueShiftResult1.error()));
+                tile->get().backgroundHueShift = std::move((*tilebackgroundHueShiftResult1));
+
+                auto supportsMod =
+                    materialDatabase->supports_mod(tile->get().background, blockInfo.backgroundMod);
+                if (!supportsMod)
+                    return std::unexpected(std::move(supportsMod.error()));
+                if (*supportsMod) {
+                    tile->get().backgroundMod = blockInfo.backgroundMod;
+                    auto tilebackgroundModHueShiftResult1 =
+                        planet->biome_mod_hue_shift(tile->get().blockBiomeIndex,
+                                                    tile->get().backgroundMod);
+                    if (!tilebackgroundModHueShiftResult1)
+                        return std::unexpected(std::move(tilebackgroundModHueShiftResult1.error()));
+                    tile->get().backgroundModHueShift =
+                        std::move((*tilebackgroundModHueShiftResult1));
+                }
+            }
+
+            if (tile->get().foreground != EMPTY_MATERIAL_ID) {
+                tile->get().liquid = LiquidStore();
+            } else if (blockInfo.oceanLiquid != EMPTY_LIQUID_ID &&
+                       pos[1] < blockInfo.oceanLiquidLevel) {
+                float pressure = blockInfo.oceanLiquidLevel - pos[1];
+                if (tile->get().background == EMPTY_MATERIAL_ID)
+                    tile->get().liquid = LiquidStore::endless(blockInfo.oceanLiquid, pressure);
+                else if (blockInfo.encloseLiquids)
+                    tile->get().liquid = LiquidStore::filled(blockInfo.oceanLiquid, 1.0f, pressure);
+            }
+        }
+    }
+
+    return {};
+}
+
+std::expected<void, StarException>
+WorldGenerator::generate_micro_dungeons_(WorldStorage& worldStorage, Sector const& sector) {
+    for (auto cursor = activeMicroDungeonSector_; cursor; cursor = cursor->get().previous) {
+        if (cursor->get().sector == sector)
+            return std::unexpected(
+                StarException("Microdungeon generation for this sector is already in progress"));
+    }
+    ActiveMicroDungeonSector const active{sector, activeMicroDungeonSector_};
+    activeMicroDungeonSector_ = std::cref(active);
+    auto leaveSector =
+        make_scope_exit([this, &active] { activeMicroDungeonSector_ = active.previous; });
+
+    auto worldTemplate = worldServer_.world_template();
+    RectI sectorTiles = worldStorage.tile_array()->sector_region(active.sector);
+    RectI bounds = sectorTiles.padded(WORLD_SECTOR_SIZE - 1);
+    if (auto retry = microDungeonRetries_.find(active.sector);
+        retry != microDungeonRetries_.end()) {
+        // Nested generation of other sectors cannot invalidate a map node.
+        auto ran = run_micro_dungeon_trials_(*worldTemplate, bounds, retry->second);
+        if (!ran)
+            return std::unexpected(std::move(ran.error()));
+        microDungeonRetries_.erase(retry);
+    } else {
+        MicroDungeonProgress progress;
+        auto collected = collect_micro_dungeon_trials_(*worldTemplate, sectorTiles, progress);
+        if (!collected)
+            return std::unexpected(std::move(collected.error()));
+        auto ran = run_micro_dungeon_trials_(*worldTemplate, bounds, progress);
+        if (!ran) {
+            // Flush writes to the world before biome replacement. Preserve the exact
+            // sorted inputs and cursors once any of those writes have succeeded.
+            if (progress.painted)
+                microDungeonRetries_.try_emplace(active.sector, std::move(progress));
+            return std::unexpected(std::move(ran.error()));
+        }
+    }
+
+    auto fulfilled =
+        std::ranges::remove_if(queuedPlacements_,
+                               [](std::shared_ptr<QueuedPlacement> const& placement) {
+                                   return placement->state == QueuedPlacementState::Fulfilled;
+                               });
+    queuedPlacements_.erase(fulfilled.begin(), fulfilled.end());
+    return {};
+}
+
+std::expected<void, StarException>
+WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate,
+                                              RectI const& sectorTiles,
+                                              MicroDungeonProgress& progress) const {
+    progress.queue = queuedPlacements_;
+
+    WorldTemplate::PotentialMicroDungeonItems scratch;
+    for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
+        for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
+            auto potential = worldTemplate.potential_micro_dungeon_items_at(x, y, scratch);
+            if (!potential)
+                return std::unexpected(std::move(potential.error()));
+            auto validity = worldTemplate.biome_item_validity_at(x, y);
+            if (!validity)
+                return std::unexpected(std::move(validity.error()));
+            auto appendValid = [&](std::size_t queueOrder) {
+                scratch.append_valid(*validity, [&](WorldTemplate::MicroDungeonItem&& item) {
+                    progress.trials.push_back({std::move(item), queueOrder});
+                });
+            };
+            appendValid(0);
+
+            for (std::size_t index = 0; index < progress.queue.size(); ++index) {
+                auto sampled =
+                    worldTemplate
+                        .add_potential_micro_dungeon_items(x, y, scratch,
+                                                           progress.queue[index]->distributions);
+                if (!sampled)
+                    return std::unexpected(std::move(sampled.error()));
+                appendValid(index + 1);
+            }
+        }
+    }
+
+    // Non-dungeon candidates must participate in this non-stable sort: their
+    // equal keys can affect the order of otherwise indistinguishable anchors.
+    std::sort(progress.trials.begin(), progress.trials.end(),
+              [](MicroDungeonTrial const& a, MicroDungeonTrial const& b) {
+                  if (a.item.priority < b.item.priority)
+                      return true;
+                  if (b.item.priority < a.item.priority)
+                      return false;
+                  return a.queueOrder < b.queueOrder;
+              });
+    return {};
+}
+
+std::expected<void, StarException>
+WorldGenerator::run_micro_dungeon_trials_(WorldTemplate const& worldTemplate, RectI const& bounds,
+                                          MicroDungeonProgress& progress) {
+    DungeonGeneratorWorld facade(worldServer_, false);
+    for (; progress.nextTrial < progress.trials.size(); ++progress.nextTrial) {
+        auto const& [item, queueOrder] = progress.trials[progress.nextTrial];
+        if (!item.dungeonNames)
+            continue;
+
+        std::optional<std::reference_wrapper<QueuedPlacement>> queued;
+        if (queueOrder != 0)
+            queued = std::ref(*progress.queue[queueOrder - 1]);
+
+        if (!progress.modifiedTiles) {
+            if (queued && queued->get().state != QueuedPlacementState::Pending)
+                continue;
+            auto seed = worldTemplate.seed_for(item.position[0], item.position[1]);
+            auto selected = static_random_from(*item.dungeonNames, seed);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            auto threat = worldServer_.threat_level();
+            if (!threat)
+                return std::unexpected(std::move(threat.error()));
+
+            // Reserve the request through draw callbacks and any suspended
+            // postprocessing; another sector must not draw it at a different site.
+            if (queued)
+                queued->get().state = QueuedPlacementState::Placing;
+            auto drawn = microDungeonFactory_.generate(bounds, selected->get(), item.position, seed,
+                                                       *threat, facade);
+            if (!drawn || !*drawn) {
+                if (queued)
+                    queued->get().state = QueuedPlacementState::Pending;
+                if (!drawn)
+                    return std::unexpected(std::move(drawn.error()));
+                continue;
+            }
+            progress.modifiedTiles.emplace(std::move((*drawn)->modifiedTiles));
+            progress.painted = true;
+        }
+
+        auto const& modifiedTiles = *progress.modifiedTiles;
+        auto tilePosition = modifiedTiles.begin();
+        std::ranges::advance(tilePosition, progress.nextTile);
+        for (; tilePosition != modifiedTiles.end(); ++tilePosition, ++progress.nextTile) {
+            auto tile = worldServer_.modify_server_tile(*tilePosition);
+            if (!tile)
+                return std::unexpected(std::move(tile.error()));
+            if (*tile) {
+                auto& tileValue = (*tile)->get();
+                auto replaced = replace_biome_blocks(tileValue);
+                if (!replaced)
+                    return std::unexpected(std::move(replaced.error()));
+                if (queued && queued->get().dungeonId)
+                    tileValue.dungeonId = *queued->get().dungeonId;
+            }
+        }
+
+        if (queued) {
+            auto fulfilled = queued->get().promise.fulfill(item.position);
+            if (!fulfilled)
+                return std::unexpected(std::move(fulfilled.error()));
+            queued->get().state = QueuedPlacementState::Fulfilled;
+        }
+        progress.modifiedTiles.reset();
+        progress.nextTile = 0;
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+WorldGenerator::generate_cave_liquid_(WorldStorage& worldStorage,
+                                      ServerTileSectorArray::Sector const& sector) {
+    auto const& tileArray = worldStorage.tile_array();
+    auto const worldTemplate = worldServer_.world_template();
+    auto const sectorTiles = tileArray->sector_region(sector);
+    auto const samplePoint = sectorTiles.center();
+    auto blockInfo = worldTemplate->block_info(samplePoint.x(), samplePoint.y());
+    if (!blockInfo)
+        return std::unexpected(std::move(blockInfo.error()));
+    auto seeds = cave_liquid_seeds_(sectorTiles, blockInfo->caveLiquidSeedDensity);
+    if (!seeds)
+        return std::unexpected(std::move(seeds.error()));
+    auto& openNodes = *seeds;
+    if (openNodes.empty())
+        return {};
+
+    Vec2I const dimensions{tileArray->size()};
+    auto bounds = sectorTiles.padded(WORLD_SECTOR_SIZE - 1);
+    bounds.min()[1] = clamp(bounds.min()[1], 0, dimensions.y() - 1);
+    bounds.max()[1] = clamp(bounds.max()[1], 0, dimensions.y() - 1);
+
+    auto materialDatabaseResult = worldServer_.root().material_database();
+    if (!materialDatabaseResult)
+        return std::unexpected(std::move(materialDatabaseResult.error()));
+    auto const& materialDatabase = *materialDatabaseResult;
+    auto const fillLiquid = blockInfo->caveLiquid;
+    bool const fillMicrodungeons = blockInfo->fillMicrodungeons;
+    bool const encloseLiquids = blockInfo->encloseLiquids;
+
+    Set<Vec2I> badNodes;
+
+    for (int i = bounds.x_min(); i <= bounds.x_max(); i++) {
+        badNodes.add({i, bounds.y_min()});
+        badNodes.add({i, bounds.y_max()});
+    }
+    for (int i = bounds.y_min(); i <= bounds.y_max(); i++) {
+        badNodes.add({bounds.x_min(), i});
+        badNodes.add({bounds.x_max(), i});
+    }
+
+    Set<Vec2I> candidateNodes;
+
+    auto propose = [&](Vec2I const& position) -> std::expected<void, StarException> {
+        if (!bounds.contains(position))
+            return {};
+        if (candidateNodes.contains(position))
+            return {};
+        if (badNodes.contains(position))
+            return {};
+        auto const& tile = tileArray->tile(position);
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((tile.foreground != NULL_MATERIAL_ID));
+        }
+        if (tile.foreground != EMPTY_MATERIAL_ID) {
+            // Non-blocking foreground lets an attempted fill leak.
+            auto collision = materialDatabase->material_collision_kind(tile.foreground);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            if (!BLOCK_COLLISION_SET.contains(*collision))
+                badNodes.add(position);
+            return {};
+        }
+        if ((tile.dungeonId != NO_DUNGEON_ID &&
+             (!fillMicrodungeons || tile.dungeonId != BIOME_MICRO_DUNGEON_ID)) ||
+            (!encloseLiquids && tile.background == EMPTY_MATERIAL_ID) ||
+            (tile.liquid.liquid != fillLiquid && tile.liquid.liquid != EMPTY_LIQUID_ID)) {
+            badNodes.add(position);
+            return {};
+        }
+        candidateNodes.add(position);
+        openNodes.add(position);
+        return {};
+    };
+
+    while (!openNodes.empty()) {
+        auto const next = openNodes.begin();
+        auto const node = *next;
+        openNodes.erase(next);
+        for (auto const offset : {Vec2I{-1, 0}, Vec2I{1, 0}, Vec2I{0, -1}}) {
+            if (auto result = propose(node + offset); !result)
+                return std::unexpected(std::move(result.error()));
+        }
+    }
+
+    Set<Vec2I> visitedNodes;
+
+    auto poison = [&](Vec2I const& position) {
+        if (!bounds.contains(position) || !visitedNodes.add(position))
+            return;
+        auto const& tile = tileArray->tile(position);
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((tile.foreground != NULL_MATERIAL_ID));
+        }
+        if (tile.foreground != EMPTY_MATERIAL_ID)
+            return;
+        badNodes.add(position);
+    };
+
+    while (!badNodes.empty()) {
+        auto const next = badNodes.begin();
+        auto const node = *next;
+        badNodes.erase(next);
+        candidateNodes.remove(node);
+        poison(node + Vec2I(-1, 0));
+        poison(node + Vec2I(1, 0));
+        poison(node + Vec2I(0, 1));  // upwards, not downwards
+    }
+
+    // An empty left/right/lower neighbor of a surviving candidate also survived:
+    // it was proposed, and any leak that removed it would have reached this cell.
+    // Only the roof can be open. Record that before clustering consumes candidates.
+    Set<Vec2I> exposedNodes;
+    for (auto const& position : candidateNodes) {
+        auto const above = position + Vec2I{0, 1};
+        auto const& tile = tileArray->tile(above);
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((tile.foreground != NULL_MATERIAL_ID));
+        }
+        if (tile.foreground == EMPTY_MATERIAL_ID && !candidateNodes.contains(above))
+            exposedNodes.add(position);
+    }
+    auto sampleBiome = worldTemplate->biome(tileArray->tile(samplePoint).blockBiomeIndex);
+    if (!sampleBiome)
+        return std::unexpected(std::move(sampleBiome.error()));
+    if (!*sampleBiome)
+        return std::unexpected(
+            StarException("Cave liquid generation requires a biome at the sector center"));
+    auto const biomeBlock = (*sampleBiome)->mainBlock;
+    auto const drops = determine_liquid_level_(std::move(candidateNodes), exposedNodes);
+    // Search keys can alias the same physical tile. Keep writes in key order.
+    for (auto const& [position, pressure] : drops) {
+        auto tile = tileArray->modify_tile(position);
+        if constexpr (Star::DEBUG_ENABLED) {
+            Star::star_assert_failed((tile));
+        }
+        if (!tile)
+            continue;
+        tile->get().liquid = LiquidStore::filled(fillLiquid, 1.0f, pressure);
+        if (encloseLiquids && tile->get().background == EMPTY_MATERIAL_ID)
+            tile->get().background = biomeBlock;
+    }
+
+    return {};
+}
+
+std::expected<void, StarException>
+WorldGenerator::prepare_sector_(WorldStorage& worldStorage,
+                                ServerTileSectorArray::Sector const& sector) {
+    auto& generationRoot = worldServer_.root();
+    auto const& worldTemplate = worldServer_.world_template();
+    auto materialDatabaseResult = generationRoot.material_database();
+    if (!materialDatabaseResult)
+        return std::unexpected(std::move(materialDatabaseResult.error()));
+    auto tileArray = worldStorage.tile_array();
+    RectI sectorTiles = tileArray->sector_region(sector);
+    world_impl::invalidate_collision_cache(*tileArray, sectorTiles);
+
+    for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
+        for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
+            Vec2I position(x, y);
+            auto tile = tileArray->modify_tile(position);
+            if constexpr (Star::DEBUG_ENABLED) {
+                Star::star_assert_failed((tile));
+            }
+            if (!tile)
+                continue;
+            if constexpr (Star::DEBUG_ENABLED) {
+                Star::star_assert_failed((tile->get().foreground != NULL_MATERIAL_ID));
+            }
+
+            if (tile->get().liquid.source) {
+                auto autoblockInfoResult1 = worldTemplate->block_info(position[0], position[1]);
+                if (!autoblockInfoResult1)
+                    return std::unexpected(std::move(autoblockInfoResult1.error()));
+                auto blockInfo = std::move((*autoblockInfoResult1));
+                // make sure that ocean liquid never exists on tiles without empty
+                // background (except in real dungeons)
+                if (!is_real_dungeon(tile->get().dungeonId) &&
+                    tile->get().background != EMPTY_MATERIAL_ID)
+                    tile->get().liquid.source = false;
+                // pressurize liquid under the ocean
+                if (blockInfo.oceanLiquid != EMPTY_LIQUID_ID &&
+                    position[1] < blockInfo.oceanLiquidLevel) {
+                    float pressure = blockInfo.oceanLiquidLevel - position[1];
+                    tile->get().liquid.pressure = pressure;
+                }
+            }
+
+            if (!is_real_material(tile->get().foreground))
+                tile->get().foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+            if (!is_real_material(tile->get().background))
+                tile->get().backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+            auto finalized = finalize_biome_tile(*worldTemplate, **materialDatabaseResult,
+                                                 *tileArray, position, tile->get());
+            if (!finalized)
+                return std::unexpected(std::move(finalized.error()));
+        }
+    }
+
+    List<BiomeItemPlacement> placementQueue;
+    WorldTemplate::PotentialBiomeItems scratch;
+    for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
+        for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
+            if (tileArray->tile({x, y}).dungeonId != NO_DUNGEON_ID)
+                continue;
+            auto sampled = worldTemplate->potential_biome_items_at(x, y, scratch);
+            if (!sampled)
+                return std::unexpected(std::move(sampled.error()));
+            auto validity = worldTemplate->biome_item_validity_at(x, y);
+            if (!validity)
+                return std::unexpected(std::move(validity.error()));
+            scratch.append_valid(*validity, [&](BiomeItemPlacement&& placement) {
+                placementQueue.push_back(std::move(placement));
+            });
+        }
+    }
+
+    std::sort(placementQueue.begin(), placementQueue.end(), std::less<BiomeItemPlacement>());
+    for (auto const& placement : placementQueue) {
+        auto seed = worldTemplate->seed_for(placement.position[0], placement.position[1]);
+        auto placed =
+            place_biome_item(worldServer_, placement, seed,
+                             [this, &worldStorage](auto const& plant, Vec2I const& position) {
+                                 return place_plant_(worldStorage, plant, position);
+                             });
+        if (!placed)
+            return std::unexpected(std::move(placed.error()));
+    }
+
+    return {};
+}
+
+std::expected<void, StarException>
+WorldGenerator::prepare_sector_biome_blocks_(WorldStorage& worldStorage,
+                                             ServerTileSectorArray::Sector const& sector) {
+    auto& generationRoot = worldServer_.root();
+    auto tileArray = worldStorage.tile_array();
+    auto worldTemplate = worldServer_.world_template();
+    auto materialDatabaseResult = generationRoot.material_database();
+    if (!materialDatabaseResult)
+        return std::unexpected(std::move(materialDatabaseResult.error()));
+    RectI sectorTiles = tileArray->sector_region(sector);
+    world_impl::invalidate_collision_cache(*tileArray, sectorTiles);
+
+    for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
+        for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
+            Vec2I position(x, y);
+            auto tile = tileArray->modify_tile(position);
+            auto finalized = finalize_biome_tile(*worldTemplate, **materialDatabaseResult,
+                                                 *tileArray, position, tile->get());
+            if (!finalized)
+                return std::unexpected(std::move(finalized.error()));
+        }
+    }
+
+    return {};
+}
+
+static std::expected<void, StarException>
+finalize_biome_tile(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
+                    ServerTileSectorArray const& tiles, Vec2I const& position, ServerTile& tile) {
+    auto biomeResult = worldTemplate.biome(tile.blockBiomeIndex);
+    if (!biomeResult)
+        return std::unexpected(std::move(biomeResult.error()));
+    auto resolved = resolve_biome_blocks(materials, *biomeResult, tile);
+    if (!resolved)
+        return std::unexpected(std::move(resolved.error()));
+    if (auto const& blockBiome = *biomeResult) {
+        // determine layer for grass mod calculation
+        TileLayer modLayer =
+            tile.foreground != EMPTY_MATERIAL_ID ? TileLayer::Foreground : TileLayer::Background;
+
+        // don't place mods in dungeons unless explicitly specified, also don't
+        // touch non-grass mods
+        if (tile.mod(modLayer) == BIOME_MOD_ID || tile.mod(modLayer) == UNDERGROUND_BIOME_MOD_ID ||
+            (tile.dungeonId == NO_DUNGEON_ID && tile.mod(modLayer) == NO_MOD_ID)) {
+            // check whether we're floor or ceiling
+            auto const& tileAbove = tiles.tile(position + Vec2I(0, 1));
+            auto const& tileBelow = tiles.tile(position + Vec2I(0, -1));
+            bool isFloor =
+                (tile.foreground != EMPTY_MATERIAL_ID &&
+                 tileAbove.foreground == EMPTY_MATERIAL_ID) ||
+                (tile.background != EMPTY_MATERIAL_ID && tileAbove.background == EMPTY_MATERIAL_ID);
+            bool isCeiling = !isFloor && ((tile.foreground != EMPTY_MATERIAL_ID &&
+                                           tileBelow.foreground == EMPTY_MATERIAL_ID) ||
+                                          (tile.background != EMPTY_MATERIAL_ID &&
+                                           tileBelow.background == EMPTY_MATERIAL_ID));
 
             // get the appropriate placeables for above/below ground
             BiomePlaceables const& placeables =
-                ((is_floor && tile_above.background != empty_material_id) || (is_ceiling && tile_below.background != empty_material_id))
-                ? new_biome->underground_placeables : new_biome->surface_placeables;
+                ((isFloor && tileAbove.background != EMPTY_MATERIAL_ID) ||
+                 (isCeiling && tileBelow.background != EMPTY_MATERIAL_ID))
+                    ? blockBiome->undergroundPlaceables
+                    : blockBiome->surfacePlaceables;
 
             // determine the proper grass mod or lack thereof
-            ModId grass_mod_id = no_mod_id;
-            if (is_mod_floor) {
-              auto grass_chance = static_random_float(world_template->worldSeed(), position[0], position[1]);
-              if (is_real_mod(placeables.grass_mod) && grass_chance <= placeables.grass_mod_density)
-                grass_mod_id = placeables.grass_mod;
-            } else if (is_mod_ceiling) {
-              auto grass_chance = static_random_float(world_template->worldSeed(), position[0], position[1]);
-              if (is_real_mod(placeables.ceiling_grass_mod) && grass_chance <= placeables.ceiling_grass_mod_density)
-                grass_mod_id = placeables.ceiling_grass_mod;
+            ModId grassModId = NO_MOD_ID;
+            if (isFloor) {
+                auto grassChance =
+                    static_random_float(worldTemplate.world_seed(), position[0], position[1]);
+                if (is_real_mod(placeables.grassMod) && grassChance <= placeables.grassModDensity)
+                    grassModId = placeables.grassMod;
+            } else if (isCeiling) {
+                auto grassChance =
+                    static_random_float(worldTemplate.world_seed(), position[0], position[1]);
+                if (is_real_mod(placeables.ceilingGrassMod) &&
+                    grassChance <= placeables.ceilingGrassModDensity)
+                    grassModId = placeables.ceilingGrassMod;
             }
 
             // set the selected grass mod
-            if (auto condition94 = [&]() -> std::expected<bool, StarException> {
-              return [&]() -> std::expected<bool, StarException> {
-                auto left = [&]() -> std::expected<bool, StarException> {                   auto condition = std::move(mod_layer == TileLayer::Foreground);
-                  return static_cast<bool>(condition); }();
-                if (!left) return std::unexpected(std::move(left.error()));
-                if (!*left) return false;
-                                auto condition_result1 = material_database.supports_mod(tile->get().foreground, grass_mod_id);
-                if (!condition_result1) return std::unexpected(std::move(condition_result1.error()));
-                auto condition = std::move((*condition_result1));
-                return static_cast<bool>(condition);
-              }();
-            }(); !condition94)
-              return std::unexpected(std::move(condition94.error()));
-            else if (*condition94) {
-              tile->get().foregroundMod = grass_mod_id;
-              tile->get().backgroundMod = no_mod_id;
-            } else if (auto condition93 = [&]() -> std::expected<bool, StarException> {
-              return [&]() -> std::expected<bool, StarException> {
-                auto left = [&]() -> std::expected<bool, StarException> {                   auto condition = std::move(mod_layer == TileLayer::Background);
-                  return static_cast<bool>(condition); }();
-                if (!left) return std::unexpected(std::move(left.error()));
-                if (!*left) return false;
-                                auto condition_result1 = material_database.supports_mod(tile->get().background, grass_mod_id);
-                if (!condition_result1) return std::unexpected(std::move(condition_result1.error()));
-                auto condition = std::move((*condition_result1));
-                return static_cast<bool>(condition);
-              }();
-            }(); !condition93)
-              return std::unexpected(std::move(condition93.error()));
-            else if (*condition93) {
-              tile->get().foregroundMod = no_mod_id;
-              tile->get().backgroundMod = grass_mod_id;
+            if (modLayer == TileLayer::Foreground) {
+                tile.foregroundMod = grassModId;
+                tile.backgroundMod = NO_MOD_ID;
+            } else {
+                tile.foregroundMod = NO_MOD_ID;
+                tile.backgroundMod = grassModId;
             }
-          }
-        } else {
-          tile->get().foregroundMod = no_mod_id;
-          tile->get().backgroundMod = no_mod_id;
         }
-        {
-          auto collision = biome_foreground_collision(material_database, old_foreground, tile->get().foreground, tile->get().collision);
-          if (!collision) return std::unexpected(std::move(collision.error()));
-          tile->get().update_collision(*collision);
-        }
-      }
 
-      if (tile->get().biomeTransition && !block_info.biomeTransition) {
-        tile->get().biomeTransition = false;
-        if (!isSolidColliding(tile->get().collision))
-          biome_item_tiles.push_back(position);
-      }
+        tile.foregroundModHueShift = blockBiome->hue_for_mod(tile.foregroundMod);
+        tile.backgroundModHueShift = blockBiome->hue_for_mod(tile.backgroundMod);
     }
-  }
 
-  auto simple_place_plant = [&](std::shared_ptr<Plant> const& plant, Vec2I const& position) -> std::expected<bool, StarException> {
-    if (!plant) return false;
-    auto spaces = plant->spaces();
-    auto roots = plant->roots();
-    auto primary_root = plant->primary_root();
-    auto biome = world_layout->getBiome(world_storage.tileArray()->tile(position).blockBiomeIndex);
-    if (!biome) return std::unexpected(std::move(biome.error()));
-    auto block_biome = biome->get();
+    return {};
+}
 
-    auto position_valid = [&](Vec2I const& pos) -> std::expected<bool, StarException> {
-      auto const& primary_tile = world_storage.tileArray()->tile(pos);
-      auto const& primary_root_tile = world_storage.tileArray()->tile(pos + primary_root);
-      if (is_connectable_material(primary_tile.foreground) || !is_connectable_material(primary_root_tile.foreground))
+std::expected<void, StarException>
+WorldGenerator::reapply_biome_(WorldStorage& worldStorage,
+                               ServerTileSectorArray::Sector const& sector) {
+    auto& generationRoot = worldServer_.root();
+    auto const& worldTemplate = worldServer_.world_template();
+    auto const& worldLayout = worldTemplate->world_layout();
+    auto materialsResult = generationRoot.material_database();
+    if (!materialsResult)
+        return std::unexpected(std::move(materialsResult.error()));
+    auto const& materialDatabase = **materialsResult;
+    auto planet = worldTemplate;
+    auto tileArray = worldStorage.tile_array();
+    RectI sectorTiles = tileArray->sector_region(sector);
+
+    // generation_root.logger().info("Reapplying biome in sector {}...", sector_tiles);
+    auto entitiesResult = worldServer_.entity_query(RectF(sectorTiles.padded(1)));
+    if (!entitiesResult)
+        return std::unexpected(std::move(entitiesResult.error()));
+    auto entities = std::move((*entitiesResult));
+    List<std::shared_ptr<TileEntity>> biomeTileEntities;
+    for (auto const& entity : entities) {
+        if (auto plant = as<Plant>(entity)) {
+            biomeTileEntities.push_back(as<TileEntity>(entity));
+        } else if (auto object = as<Object>(entity)) {
+            if (object->biome_placed())
+                biomeTileEntities.push_back(as<TileEntity>(entity));
+        }
+    }
+
+    List<Vec2I> biomeItemTiles;
+
+    for (int x = sectorTiles.x_min(); x < sectorTiles.x_max(); ++x) {
+        for (int y = sectorTiles.y_min(); y < sectorTiles.y_max(); ++y) {
+            Vec2I position(x, y);
+            auto tileResult = worldServer_.modify_server_tile(position);
+            if (!tileResult)
+                return std::unexpected(std::move(tileResult.error()));
+            auto tile = std::move((*tileResult));
+            if constexpr (Star::DEBUG_ENABLED) {
+                Star::star_assert_failed((tile));
+            }
+            if (!tile)
+                continue;
+            auto blockResult = planet->block_biome_info(position[0], position[1]);
+            if (!blockResult)
+                return std::unexpected(std::move(blockResult.error()));
+            auto blockInfo = std::move((*blockResult));
+            if (blockInfo.blockBiomeIndex != tile->get().blockBiomeIndex) {
+                auto newResult = planet->biome(blockInfo.blockBiomeIndex);
+                if (!newResult)
+                    return std::unexpected(std::move(newResult.error()));
+                auto newBiome = std::move((*newResult));
+                auto oldResult = planet->biome(tile->get().blockBiomeIndex);
+                if (!oldResult)
+                    return std::unexpected(std::move(oldResult.error()));
+                auto oldBiome = std::move((*oldResult));
+                MaterialId oldForeground = tile->get().foreground;
+
+                for (auto iter = biomeTileEntities.begin(); iter != biomeTileEntities.end();) {
+                    if ((*iter)->tile_position() == position) {
+                        auto removed = worldServer_.remove_entity((*iter)->entity_id(), false);
+                        if (!removed)
+                            return std::unexpected(std::move(removed.error()));
+                        iter = biomeTileEntities.erase(iter);
+                    } else {
+                        ++iter;
+                    }
+                }
+
+                // update biome index
+                tile->get().blockBiomeIndex = blockInfo.blockBiomeIndex;
+                tile->get().environmentBiomeIndex = blockInfo.environmentBiomeIndex;
+                tile->get().biomeTransition = true;
+
+                // replace biome blocks
+                if (tile->get().foreground == oldBiome->mainBlock ||
+                    oldBiome->subBlocks.contains(tile->get().foreground)) {
+                    tile->get().foreground = blockInfo.foreground;
+                    tile->get().foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+                    if (tile->get().foreground == newBiome->mainBlock)
+                        tile->get().foregroundHueShift = newBiome->materialHueShift;
+                }
+
+                if (tile->get().background == oldBiome->mainBlock ||
+                    oldBiome->subBlocks.contains(tile->get().background)) {
+                    tile->get().background = blockInfo.background;
+                    tile->get().backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+                    if (tile->get().background == newBiome->mainBlock)
+                        tile->get().backgroundHueShift = newBiome->materialHueShift;
+                }
+
+                if (tile->get().foreground != EMPTY_MATERIAL_ID ||
+                    tile->get().background != EMPTY_MATERIAL_ID) {
+                    // remove old biome mods
+                    if (tile->get().foregroundMod == oldBiome->surfacePlaceables.grassMod ||
+                        tile->get().foregroundMod == oldBiome->surfacePlaceables.ceilingGrassMod ||
+                        tile->get().foregroundMod == oldBiome->undergroundPlaceables.grassMod ||
+                        tile->get().foregroundMod ==
+                            oldBiome->undergroundPlaceables.ceilingGrassMod) {
+
+                        tile->get().foregroundMod = NO_MOD_ID;
+                        tile->get().foregroundModHueShift = 0;
+                    }
+
+                    if (tile->get().backgroundMod == oldBiome->surfacePlaceables.grassMod ||
+                        tile->get().backgroundMod == oldBiome->surfacePlaceables.ceilingGrassMod ||
+                        tile->get().backgroundMod == oldBiome->undergroundPlaceables.grassMod ||
+                        tile->get().backgroundMod ==
+                            oldBiome->undergroundPlaceables.ceilingGrassMod) {
+
+                        tile->get().backgroundMod = NO_MOD_ID;
+                        tile->get().backgroundModHueShift = 0;
+                    }
+
+                    // apply new biome mods
+                    TileLayer modLayer = tile->get().foreground != EMPTY_MATERIAL_ID
+                                             ? TileLayer::Foreground
+                                             : TileLayer::Background;
+
+                    if (tile->get().mod(modLayer) == NO_MOD_ID) {
+                        // check whether we're floor or ceiling
+                        auto tileAbove = worldStorage.tile_array()->tile(position + Vec2I(0, 1));
+                        auto tileBelow = worldStorage.tile_array()->tile(position + Vec2I(0, -1));
+                        bool isFloor = tile->get().foreground != EMPTY_MATERIAL_ID &&
+                                       tileAbove.foreground == EMPTY_MATERIAL_ID;
+                        bool isCeiling = !isFloor && tile->get().foreground != EMPTY_MATERIAL_ID &&
+                                         tileBelow.foreground == EMPTY_MATERIAL_ID;
+                        bool isModFloor, isModCeiling;
+                        if (modLayer == TileLayer::Foreground) {
+                            isModFloor = isFloor;
+                            isModCeiling = isCeiling;
+                        } else {
+                            isModFloor = tile->get().background != EMPTY_MATERIAL_ID &&
+                                         tileAbove.background == EMPTY_MATERIAL_ID;
+                            isModCeiling = !isModFloor &&
+                                           tile->get().background != EMPTY_MATERIAL_ID &&
+                                           tileBelow.background == EMPTY_MATERIAL_ID;
+                        }
+
+                        // get the appropriate placeables for above/below ground
+                        BiomePlaceables const& placeables =
+                            ((isFloor && tileAbove.background != EMPTY_MATERIAL_ID) ||
+                             (isCeiling && tileBelow.background != EMPTY_MATERIAL_ID))
+                                ? newBiome->undergroundPlaceables
+                                : newBiome->surfacePlaceables;
+
+                        // determine the proper grass mod or lack thereof
+                        ModId grassModId = NO_MOD_ID;
+                        if (isModFloor) {
+                            auto grassChance = static_random_float(worldTemplate->world_seed(),
+                                                                   position[0], position[1]);
+                            if (is_real_mod(placeables.grassMod) &&
+                                grassChance <= placeables.grassModDensity)
+                                grassModId = placeables.grassMod;
+                        } else if (isModCeiling) {
+                            auto grassChance = static_random_float(worldTemplate->world_seed(),
+                                                                   position[0], position[1]);
+                            if (is_real_mod(placeables.ceilingGrassMod) &&
+                                grassChance <= placeables.ceilingGrassModDensity)
+                                grassModId = placeables.ceilingGrassMod;
+                        }
+
+                        // set the selected grass mod
+                        if (auto condition94 = [&]() -> std::expected<bool, StarException> {
+                                return [&]() -> std::expected<bool, StarException> {
+                                    auto left = [&]() -> std::expected<bool, StarException> {
+                                        auto condition =
+                                            std::move(modLayer == TileLayer::Foreground);
+                                        return static_cast<bool>(condition);
+                                    }();
+                                    if (!left)
+                                        return std::unexpected(std::move(left.error()));
+                                    if (!*left)
+                                        return false;
+                                    auto supportsGrass =
+                                        materialDatabase.supports_mod(tile->get().foreground,
+                                                                      grassModId);
+                                    if (!supportsGrass)
+                                        return std::unexpected(std::move(supportsGrass.error()));
+                                    auto condition = std::move((*supportsGrass));
+                                    return static_cast<bool>(condition);
+                                }();
+                            }();
+                            !condition94)
+                            return std::unexpected(std::move(condition94.error()));
+                        else if (*condition94) {
+                            tile->get().foregroundMod = grassModId;
+                            tile->get().backgroundMod = NO_MOD_ID;
+                        } else if (auto condition93 = [&]() -> std::expected<bool, StarException> {
+                                       return [&]() -> std::expected<bool, StarException> {
+                                           auto left = [&]() -> std::expected<bool, StarException> {
+                                               auto condition =
+                                                   std::move(modLayer == TileLayer::Background);
+                                               return static_cast<bool>(condition);
+                                           }();
+                                           if (!left)
+                                               return std::unexpected(std::move(left.error()));
+                                           if (!*left)
+                                               return false;
+                                           auto supportsGrass =
+                                               materialDatabase.supports_mod(tile->get().background,
+                                                                             grassModId);
+                                           if (!supportsGrass)
+                                               return std::unexpected(
+                                                   std::move(supportsGrass.error()));
+                                           auto condition = std::move((*supportsGrass));
+                                           return static_cast<bool>(condition);
+                                       }();
+                                   }();
+                                   !condition93)
+                            return std::unexpected(std::move(condition93.error()));
+                        else if (*condition93) {
+                            tile->get().foregroundMod = NO_MOD_ID;
+                            tile->get().backgroundMod = grassModId;
+                        }
+                    }
+                } else {
+                    tile->get().foregroundMod = NO_MOD_ID;
+                    tile->get().backgroundMod = NO_MOD_ID;
+                }
+                {
+                    auto collision =
+                        biome_foreground_collision(materialDatabase, oldForeground,
+                                                   tile->get().foreground, tile->get().collision);
+                    if (!collision)
+                        return std::unexpected(std::move(collision.error()));
+                    tile->get().update_collision(*collision);
+                }
+            }
+
+            if (tile->get().biomeTransition && !blockInfo.biomeTransition) {
+                tile->get().biomeTransition = false;
+                if (!is_solid_colliding(tile->get().collision))
+                    biomeItemTiles.push_back(position);
+            }
+        }
+    }
+
+    auto simplePlacePlant = [&](std::shared_ptr<Plant> const& plant,
+                                Vec2I const& position) -> std::expected<bool, StarException> {
+        if (!plant)
+            return false;
+        auto spaces = plant->spaces();
+        auto roots = plant->roots();
+        auto primaryRoot = plant->primary_root();
+        auto biome =
+            worldLayout->get_biome(worldStorage.tile_array()->tile(position).blockBiomeIndex);
+        if (!biome)
+            return std::unexpected(std::move(biome.error()));
+        auto blockBiome = biome->get();
+
+        auto positionValid = [&](Vec2I const& pos) -> std::expected<bool, StarException> {
+            auto const& primaryTile = worldStorage.tile_array()->tile(pos);
+            auto const& primaryRootTile = worldStorage.tile_array()->tile(pos + primaryRoot);
+            if (is_connectable_material(primaryTile.foreground) ||
+                !is_connectable_material(primaryRootTile.foreground))
+                return false;
+
+            for (auto const& root : roots) {
+                auto const& rootTile = worldStorage.tile_array()->tile(root + pos);
+                if (!is_connectable_material(rootTile.foreground) ||
+                    rootTile.blockBiomeIndex != primaryTile.blockBiomeIndex ||
+                    (rootTile.foreground != blockBiome->mainBlock &&
+                     !blockBiome->subBlocks.contains(rootTile.foreground)))
+                    return false;
+            }
+            for (auto const& space : spaces) {
+                auto tilePos = space + pos;
+                auto occupying = worldServer_.at_tile<TileEntity>(tilePos);
+                if (!occupying)
+                    return std::unexpected(std::move(occupying.error()));
+                if (!occupying->empty() ||
+                    worldStorage.tile_array()->tile(tilePos).foreground != EMPTY_MATERIAL_ID)
+                    return false;
+            }
+            return true;
+        };
+
+        static std::array<Vec2I, 9> const offsets = {
+            {{0, 0}, {-1, 0}, {1, 0}, {-2, 0}, {2, 0}, {-1, 1}, {-1, -1}, {1, 1}, {1, -1}}};
+        for (auto const& offset : offsets) {
+            auto pos = position + offset;
+            auto valid = positionValid(pos);
+            if (!valid)
+                return std::unexpected(std::move(valid.error()));
+            if (!*valid)
+                continue;
+            auto positioned = plant->set_tile_position(pos);
+            if (!positioned)
+                return std::unexpected(std::move(positioned.error()));
+            auto added = worldServer_.add_entity(plant);
+            if (!added)
+                return std::unexpected(std::move(added.error()));
+            return true;
+        }
+        return false;
+    };
+
+    auto placeBiomeItem = [&](BiomeItem const& item,
+                              Vec2I const& position) -> std::expected<void, StarException> {
+        auto seed = worldTemplate->seed_for(position[0], position[1]);
+        auto placePlant = [&](auto const& variant) -> std::expected<void, StarException>
+        requires requires(PlantDatabase const& database) { database.create_plant(variant, seed); }
+        {
+            auto plants = generationRoot.plant_database();
+            if (!plants)
+                return std::unexpected(std::move(plants.error()));
+            auto plant = (*plants)->create_plant(variant, seed);
+            if (!plant)
+                return std::unexpected(std::move(plant.error()));
+            auto placed = simplePlacePlant(*plant, position);
+            if (!placed)
+                return std::unexpected(std::move(placed.error()));
+            return {};
+        };
+
+        if (std::holds_alternative<GrassVariant>(item))
+            return placePlant(std::get<GrassVariant>(item));
+        if (std::holds_alternative<BushVariant>(item))
+            return placePlant(std::get<BushVariant>(item));
+        if (std::holds_alternative<TreePair>(item)) {
+            auto const& pair = std::get<TreePair>(item);
+            return placePlant(seed % 2 == 0 ? pair.first : pair.second);
+        }
+        if (std::holds_alternative<ObjectPool>(item)) {
+            auto object =
+                create_biome_object(worldServer_, std::get<ObjectPool>(item), position, seed);
+            if (!object)
+                return std::unexpected(std::move(object.error()));
+            if (*object && (*object)->biome_placed()) {
+                auto added = worldServer_.add_entity(*object);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+            }
+        }
+        return {};
+    };
+
+    for (auto const& position : biomeItemTiles) {
+        auto tile = worldServer_.modify_server_tile(position);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!*tile)
+            continue;
+        auto biome = worldLayout->get_biome((*tile)->get().blockBiomeIndex);
+        if (!biome)
+            return std::unexpected(std::move(biome.error()));
+        // Keep the distribution owner alive across entity placement callbacks.
+        auto blockBiome = biome->get();
+        auto above = worldServer_.get_server_tile(position + Vec2I{0, 1});
+        if (!above)
+            return std::unexpected(std::move(above.error()));
+        bool solidAbove = is_solid_colliding(above->get().collision);
+        auto below = worldServer_.get_server_tile(position + Vec2I{0, -1});
+        if (!below)
+            return std::unexpected(std::move(below.error()));
+        bool solidBelow = is_solid_colliding(below->get().collision);
+
+        auto placeMode = [&](BiomePlaceables const& placeables,
+                             BiomePlacementMode mode) -> std::expected<void, StarException> {
+            for (auto const& distribution : placeables.itemDistributions) {
+                if (distribution.mode() != mode)
+                    continue;
+                auto item = distribution.item_at(position[0], position[1]);
+                if (!item)
+                    return std::unexpected(std::move(item.error()));
+                if (*item) {
+                    auto placed = placeBiomeItem((*item)->get(), position);
+                    if (!placed)
+                        return std::unexpected(std::move(placed.error()));
+                }
+            }
+            return {};
+        };
+
+        if ((*tile)->get().background != EMPTY_MATERIAL_ID) {
+            auto background =
+                placeMode(blockBiome->undergroundPlaceables, BiomePlacementMode::Background);
+            if (!background)
+                return std::unexpected(std::move(background.error()));
+            if (solidAbove) {
+                auto ceiling =
+                    placeMode(blockBiome->undergroundPlaceables, BiomePlacementMode::Ceiling);
+                if (!ceiling)
+                    return std::unexpected(std::move(ceiling.error()));
+            }
+            if (solidBelow) {
+                auto floor =
+                    placeMode(blockBiome->undergroundPlaceables, BiomePlacementMode::Floor);
+                if (!floor)
+                    return std::unexpected(std::move(floor.error()));
+            }
+        } else if (solidBelow) {
+            auto floor = placeMode(blockBiome->surfacePlaceables, BiomePlacementMode::Floor);
+            if (!floor)
+                return std::unexpected(std::move(floor.error()));
+        }
+    }
+
+    return {};
+}
+
+std::expected<Set<Vec2I>, StarException>
+WorldGenerator::cave_liquid_seeds_(RectI const& sectorTiles, float const& seedDensity) {
+    // Signed zero disables seeds. Do not let a flushed subnormal count as zero.
+    auto const bits = std::bit_cast<std::uint32_t>(seedDensity);
+    if ((bits & 0x7fff'ffffu) == 0)
+        return {};
+    if (!is_finite(seedDensity) || (bits >> 31) || seedDensity > 100.0f)
+        return std::unexpected(
+            StarException("Cave liquid seed density must be finite and in [0, 100]"));
+
+    // Keep the original float division and truncation for representable spacings.
+    float const spacing = 100.0f / seedDensity;
+    if (!is_finite(spacing) || static_cast<double>(spacing) > std::numeric_limits<int>::max())
+        return std::unexpected(StarException("Cave liquid seed spacing exceeds int range"));
+
+    auto const frequency = static_cast<int>(spacing);
+    auto first_seed = [frequency](std::int64_t lower) {
+        return ((lower + frequency - 1) / frequency) * frequency;
+    };
+    auto const firstX = first_seed(sectorTiles.x_min());
+    Set<Vec2I> nodes;
+    for (auto y = first_seed(sectorTiles.y_min()); y < sectorTiles.y_max(); y += frequency) {
+        for (auto x = firstX; x < sectorTiles.x_max(); x += frequency)
+            nodes.add({static_cast<int>(x), static_cast<int>(y)});
+    }
+    return nodes;
+}
+
+Map<Vec2I, float> WorldGenerator::determine_liquid_level_(Set<Vec2I> openSet,
+                                                          Set<Vec2I> const& exposed) {
+    Map<Vec2I, float> results;
+
+    auto const& geometry = worldServer_.geometry();
+
+    while (!openSet.empty()) {
+        Set<Vec2I> cluster;
+        Set<Vec2I> openCluster;
+        openCluster.add(*openSet.begin());
+        while (!openCluster.empty()) {
+            auto const next = openCluster.begin();
+            auto const node = *next;
+            openCluster.erase(next);
+            if (openSet.remove(node)) {
+                cluster.add(node);
+                openCluster.add(geometry.xwrap(Vec2I(node.x(), node.y() + 1)));
+                openCluster.add(geometry.xwrap(Vec2I(node.x(), node.y() - 1)));
+                openCluster.add(geometry.xwrap(Vec2I(node.x() + 1, node.y())));
+                openCluster.add(geometry.xwrap(Vec2I(node.x() - 1, node.y())));
+            }
+        }
+        level_cluster_(cluster, exposed, results);
+    }
+    return results;
+}
+
+void WorldGenerator::level_cluster_(Set<Vec2I> const& cluster, Set<Vec2I> const& exposed,
+                                    Map<Vec2I, float>& results) {
+    int maxY = std::numeric_limits<int>::min();
+    int minY = std::numeric_limits<int>::max();
+    for (auto const& droplet : cluster) {
+        maxY = std::max(maxY, droplet.y());
+        if (exposed.contains(droplet))
+            minY = std::min(minY, droplet.y());
+    }
+    int const liquidLevel = std::min(maxY, minY);
+    for (auto const& droplet : cluster) {
+        if (droplet.y() <= liquidLevel)
+            results[droplet] = 1.0f + (liquidLevel - droplet.y());
+    }
+}
+
+std::expected<bool, StarException> WorldGenerator::place_plant_(WorldStorage& worldStorage,
+                                                                std::shared_ptr<Plant> const& plant,
+                                                                Vec2I const& position) {
+    if (!plant)
         return false;
 
-      for (auto const& root : roots) {
-        auto const& root_tile = world_storage.tileArray()->tile(root + pos);
-        if (!is_connectable_material(root_tile.foreground) || root_tile.blockBiomeIndex != primary_tile.blockBiomeIndex ||
-            (root_tile.foreground != block_biome->main_block && !block_biome->sub_blocks.contains(root_tile.foreground)))
-          return false;
-      }
-      for (auto const& space : spaces) {
-        auto tile_pos = space + pos;
-        auto occupying = m_worldServer.atTile<TileEntity>(tile_pos);
-        if (!occupying) return std::unexpected(std::move(occupying.error()));
-        if (!occupying->empty() || world_storage.tileArray()->tile(tile_pos).foreground != empty_material_id)
-          return false;
-      }
-      return true;
-    };
+    auto spaces = plant->spaces();
+    auto roots = plant->roots();
+    auto& tiles = *worldStorage.tile_array();
 
-    static std::array<Vec2I, 9> const offsets = {{
-      {0, 0}, {-1, 0}, {1, 0}, {-2, 0}, {2, 0}, {-1, 1}, {-1, -1}, {1, 1}, {1, -1}
-    }};
-    for (auto const& offset : offsets) {
-      auto pos = position + offset;
-      auto valid = position_valid(pos);
-      if (!valid) return std::unexpected(std::move(valid.error()));
-      if (!*valid) continue;
-      auto positioned = plant->set_tile_position(pos);
-      if (!positioned) return std::unexpected(std::move(positioned.error()));
-      auto added = m_worldServer.addEntity(plant);
-      if (!added) return std::unexpected(std::move(added.error()));
-      return true;
-    }
-    return false;
-  };
+    // Keep snapshots: the adjustment passes may overwrite either source tile.
+    auto const primaryTile = tiles.tile(position);
+    auto const rootTile = tiles.tile(position + plant->primary_root());
+    if (primaryTile.dungeonId != NO_DUNGEON_ID || rootTile.dungeonId != NO_DUNGEON_ID)
+        return false;
+    if (is_connectable_material(primaryTile.foreground) ||
+        !is_connectable_material(rootTile.foreground))
+        return false;
+    bool adjustBackground =
+        primaryTile.background == EMPTY_MATERIAL_ID || primaryTile.background == NULL_MATERIAL_ID;
 
-  auto place_biome_item = [&](BiomeItem const& item, Vec2I const& position) -> std::expected<void, StarException> {
-    auto seed = world_template->seedFor(position[0], position[1]);
-    auto place_plant = [&](auto const& variant) -> std::expected<void, StarException>
-        requires requires(PlantDatabase const& database) { database.create_plant(variant, seed); } {
-      auto plants = generation_root.plant_database();
-      if (!plants) return std::unexpected(std::move(plants.error()));
-      auto plant = (*plants)->create_plant(variant, seed);
-      if (!plant) return std::unexpected(std::move(plant.error()));
-      auto placed = simple_place_plant(*plant, position);
-      if (!placed) return std::unexpected(std::move(placed.error()));
-      return {};
-    };
-
-    if (std::holds_alternative<GrassVariant>(item)) return place_plant(std::get<GrassVariant>(item));
-    if (std::holds_alternative<BushVariant>(item)) return place_plant(std::get<BushVariant>(item));
-    if (std::holds_alternative<TreePair>(item)) {
-      auto const& pair = std::get<TreePair>(item);
-      return place_plant(seed % 2 == 0 ? pair.first : pair.second);
-    }
-    if (std::holds_alternative<ObjectPool>(item)) {
-      auto object = create_biome_object(m_worldServer, std::get<ObjectPool>(item), position, seed);
-      if (!object) return std::unexpected(std::move(object.error()));
-      if (*object && (*object)->biome_placed()) {
-        auto added = m_worldServer.addEntity(*object);
-        if (!added) return std::unexpected(std::move(added.error()));
-      }
-    }
-    return {};
-  };
-
-  for (auto const& position : biome_item_tiles) {
-    auto tile = m_worldServer.modifyServerTile(position);
-    if (!tile) return std::unexpected(std::move(tile.error()));
-    if (!*tile) continue;
-    auto biome = world_layout->getBiome((*tile)->get().blockBiomeIndex);
-    if (!biome) return std::unexpected(std::move(biome.error()));
-    // Keep the distribution owner alive across entity placement callbacks.
-    auto block_biome = biome->get();
-    auto above = m_worldServer.getServerTile(position + Vec2I{0, 1});
-    if (!above) return std::unexpected(std::move(above.error()));
-    bool solid_above = isSolidColliding(above->get().collision);
-    auto below = m_worldServer.getServerTile(position + Vec2I{0, -1});
-    if (!below) return std::unexpected(std::move(below.error()));
-    bool solid_below = isSolidColliding(below->get().collision);
-
-    auto place_mode = [&](BiomePlaceables const& placeables, BiomePlacementMode mode) -> std::expected<void, StarException> {
-      for (auto const& distribution : placeables.item_distributions) {
-        if (distribution.mode() != mode) continue;
-        auto item = distribution.item_at(position[0], position[1]);
-        if (!item) return std::unexpected(std::move(item.error()));
-        if (*item) {
-          auto placed = place_biome_item((*item)->get(), position);
-          if (!placed) return std::unexpected(std::move(placed.error()));
+    // First bail out if we can't fit anything we're not adjusting
+    for (auto const& space : spaces) {
+        auto spacePosition = position + space;
+        bool canAdjust = within_plant_adjustment(space);
+        if (canAdjust) {
+            auto occupying = worldServer_.at_tile<Plant>(spacePosition);
+            if (!occupying)
+                return std::unexpected(std::move(occupying.error()));
+            if (!occupying->empty())
+                return false;
         }
-      }
-      return {};
-    };
 
-    if ((*tile)->get().background != empty_material_id) {
-      auto background = place_mode(block_biome->underground_placeables, BiomePlacementMode::Background);
-      if (!background) return std::unexpected(std::move(background.error()));
-      if (solid_above) {
-        auto ceiling = place_mode(block_biome->underground_placeables, BiomePlacementMode::Ceiling);
-        if (!ceiling) return std::unexpected(std::move(ceiling.error()));
-      }
-      if (solid_below) {
-        auto floor = place_mode(block_biome->underground_placeables, BiomePlacementMode::Floor);
-        if (!floor) return std::unexpected(std::move(floor.error()));
-      }
-    } else if (solid_below) {
-      auto floor = place_mode(block_biome->surface_placeables, BiomePlacementMode::Floor);
-      if (!floor) return std::unexpected(std::move(floor.error()));
+        // Bail out if we hit a different plant's root tile, or if we're not in the
+        // adjustment space and we hit a non-empty tile.
+        auto const& tile = space == Vec2I{} ? primaryTile : tiles.tile(spacePosition);
+        if (tile.rootSource || (!canAdjust && tile.foreground != EMPTY_MATERIAL_ID))
+            return false;
     }
-  }
 
-  return {};
+    // Check all the roots outside of the adjustment limit
+    for (auto const& root : roots) {
+        if (!within_plant_adjustment(root) &&
+            !is_connectable_material(tiles.tile(position + root).foreground))
+            return false;
+    }
+
+    // Clear all the necessary blocks within the adjustment limit
+    for (auto const& space : spaces) {
+        if (!within_plant_adjustment(space))
+            continue;
+        auto spacePosition = position + space;
+        auto tile = tiles.modify_tile(spacePosition);
+        if (!tile)
+            return false;
+        auto& spaceTile = tile->get();
+        auto before = spaceTile.get_collision();
+        if (is_connectable_material(spaceTile.foreground))
+            spaceTile = primaryTile;
+        if (adjustBackground)
+            spaceTile.background = EMPTY_MATERIAL_ID;
+        spaceTile.update_collision(CollisionKind::None);
+        if (spaceTile.get_collision() != before)
+            world_impl::invalidate_collision_cache(tiles, RectI::with_size(spacePosition, {1, 1}));
+    }
+
+    // Make all the root blocks a real material based on the primary root.
+    std::optional<CollisionKind> rootCollision;
+    for (auto const& root : roots) {
+        auto rootPosition = position + root;
+        auto tile = tiles.modify_tile(rootPosition);
+        if (!tile)
+            return false;
+        auto& supportTile = tile->get();
+        if (is_real_material(supportTile.foreground))
+            continue;
+        if (!rootCollision) {
+            auto materials = worldServer_.root().material_database();
+            if (!materials)
+                return std::unexpected(std::move(materials.error()));
+            auto collision = (*materials)->material_collision_kind(rootTile.foreground);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            rootCollision = *collision;
+        }
+        auto before = supportTile.get_collision();
+        supportTile = rootTile;
+        supportTile.update_collision(*rootCollision);
+        if (supportTile.get_collision() != before)
+            world_impl::invalidate_collision_cache(tiles, RectI::with_size(rootPosition, {1, 1}));
+    }
+    if (auto positioned = plant->set_tile_position(position); !positioned)
+        return std::unexpected(std::move(positioned.error()));
+    if (auto added = worldServer_.add_entity(plant); !added)
+        return std::unexpected(std::move(added.error()));
+    return true;
 }
 
-std::expected<Set<Vec2I>, StarException> WorldGenerator::caveLiquidSeeds(WorldStorage& worldStorage, ServerTileSectorArray::Sector const& sector) {
-  auto const& worldTemplate = m_worldServer.worldTemplate();
-  RectI sectorTiles = worldStorage.tileArray()->sector_region(sector);
-  auto samplePoint = sectorTiles.center();
-  auto autoblockInfoResult1 = worldTemplate->blockInfo(samplePoint[0], samplePoint[1]);
-  if (!autoblockInfoResult1) return std::unexpected(std::move(autoblockInfoResult1.error()));
-  auto blockInfo = std::move((*autoblockInfoResult1));
-  float seedDensity = blockInfo.caveLiquidSeedDensity;
-  Set<Vec2I> nodes;
-  if (seedDensity > 0) {
-    int frequency = static_cast<int>(100 / seedDensity);
-    for (int y = frequency * std::floor(sectorTiles.min()[1] / frequency); y < sectorTiles.max()[1]; y += frequency) {
-      for (int x = frequency * std::floor(sectorTiles.min()[0] / frequency); x < sectorTiles.max()[0]; x += frequency) {
-        if (sectorTiles.contains(Vec2I(x, y)))
-          nodes.add(Vec2I(x, y));
-      }
-    }
-  }
-  return nodes;
-}
-
-Map<Vec2I, float> WorldGenerator::determineLiquidLevel(Set<Vec2I> const& spots, Set<Vec2I> const& filled) {
-  Set<Vec2I> openSet(spots);
-  Map<Vec2I, float> results;
-
-  auto geometry = m_worldServer.geometry();
-
-  while (openSet.size() > 0) {
-    Set<Vec2I> cluster;
-    Set<Vec2I> openCluster;
-    openCluster.add(*(openSet.begin()));
-    while (openCluster.size() > 0) {
-      Vec2I node = *(openCluster.begin());
-      openCluster.remove(node);
-      if (openSet.contains(node)) {
-        openSet.remove(node);
-        cluster.add(node);
-        openCluster.add(geometry.xwrap(Vec2I(node.x(), node.y() + 1)));
-        openCluster.add(geometry.xwrap(Vec2I(node.x(), node.y() - 1)));
-        openCluster.add(geometry.xwrap(Vec2I(node.x() + 1, node.y())));
-        openCluster.add(geometry.xwrap(Vec2I(node.x() - 1, node.y())));
-      }
-    }
-    levelCluster(cluster, filled, results);
-  }
-  return results;
-}
-
-void WorldGenerator::levelCluster(Set<Vec2I>& cluster, Set<Vec2I> const& filled, Map<Vec2I, float>& results) {
-  int maxY = std::numeric_limits<int>::min();
-  int minY = std::numeric_limits<int>::max();
-  for (auto iter = cluster.begin(); iter != cluster.end(); iter++) {
-    auto droplet = (*iter);
-    if (filled.contains(droplet + Vec2I(1, 0)) && filled.contains(droplet + Vec2I(-1, 0))
-        && filled.contains(droplet + Vec2I(0, -1))) {
-      if (droplet.y() > maxY)
-        maxY = droplet.y();
-      if (!filled.contains(droplet + Vec2I(0, 1))) {
-        if (droplet.y() <= minY)
-          minY = droplet.y();
-      }
-    } else {
-      if (droplet.y() <= minY)
-        minY = droplet.y() - 1;
-    }
-  }
-  int liquidLevel = std::min(maxY, minY);
-  for (auto iter = cluster.begin(); iter != cluster.end(); iter++) {
-    int pressure = (liquidLevel - (*iter).y());
-    if (pressure >= 0)
-      results[*iter] = 1.0f + pressure;
-  }
-}
-
-std::expected<bool, StarException> WorldGenerator::placePlant(WorldStorage& worldStorage, std::shared_ptr<Plant> const& plant, Vec2I const& position) {
-  auto& generationRoot = m_worldServer.root();
-  if (!plant)
-    return false;
-
-  auto spaces = plant->spaces();
-  auto roots = plant->roots();
-  auto primary_root = plant->primary_root();
-  auto autobackgroundResult1 = m_worldServer.getServerTile(position);
-  if (!autobackgroundResult1) return std::unexpected(std::move(autobackgroundResult1.error()));
-  auto background = std::move(autobackgroundResult1->get().background);
-  bool adjustBackground = background == empty_material_id || background == null_material_id;
-
-  auto withinAdjustment = [=](Vec2I const& pos) {
-    return PlantAdjustmentLimit - std::abs(pos[0]) > 0 && PlantAdjustmentLimit - std::abs(pos[1]) > 0;
-  };
-
-  // Bail out if we don't have at least one free space, and root in the primary
-  // root position, or if we're in a dungeon region.
-  auto primaryTile = worldStorage.tileArray()->tile(position);
-  auto rootTile = worldStorage.tileArray()->tile(position + primary_root);
-  if (primaryTile.dungeonId != no_dungeon_id || rootTile.dungeonId != no_dungeon_id)
-    return false;
-  if (is_connectable_material(primaryTile.foreground) || !is_connectable_material(rootTile.foreground))
-    return false;
-
-  // First bail out if we can't fit anything we're not adjusting
-  for (auto space : spaces) {
-    Vec2I pspace = space + position;
-
-    if (auto condition95 = [&]() -> std::expected<bool, StarException> {
-      return [&]() -> std::expected<bool, StarException> {
-        auto left = [&]() -> std::expected<bool, StarException> {           auto condition = std::move(withinAdjustment(space));
-          return static_cast<bool>(condition); }();
-        if (!left) return std::unexpected(std::move(left.error()));
-        if (!*left) return false;
-                auto conditionResult1 = m_worldServer.atTile<Plant>(pspace);
-        if (!conditionResult1) return std::unexpected(std::move(conditionResult1.error()));
-        auto condition = std::move(!(*conditionResult1).empty());
-        return static_cast<bool>(condition);
-      }();
-    }(); !condition95)
-      return std::unexpected(std::move(condition95.error()));
-    else if (*condition95)
-      return false;
-
-    // Bail out if we hit a different plant's root tile, or if we're not in the
-    // adjustment space and we hit a non-empty tile.
-    auto tile = worldStorage.tileArray()->tile(pspace);
-    if (tile.rootSource || (!withinAdjustment(space) && tile.foreground != empty_material_id))
-      return false;
-  }
-
-  // Check all the roots outside of the adjustment limit
-  for (auto root : roots) {
-    root += position;
-    if (!withinAdjustment(root) && !is_connectable_material(worldStorage.tileArray()->tile(root).foreground))
-      return false;
-  }
-
-  // Clear all the necessary blocks within the adjustment limit
-  for (auto space : spaces) {
-    if (!withinAdjustment(space))
-      continue;
-
-    space += position;
-    if (auto tile = worldStorage.tileArray()->modify_tile(space)) {
-      auto before = tile->get().getCollision();
-      if (is_connectable_material(tile->get().foreground))
-        tile->get() = primaryTile;
-      if (adjustBackground)
-        tile->get().background = empty_material_id;
-      tile->get().update_collision(CollisionKind::None);
-      if (tile->get().getCollision() != before)
-        WorldImpl::invalidate_collision_cache(*worldStorage.tileArray(), RectI::with_size(space, {1, 1}));
-    } else {
-      return false;
-    }
-  }
-
-  // Make all the root blocks a real material based on the primary root.
-  for (auto root : roots) {
-    root += position;
-    if (auto tile = worldStorage.tileArray()->modify_tile(root)) {
-      if (!is_real_material(tile->get().foreground)) {
-        auto material_database_result = generationRoot.material_database();
-        if (!material_database_result) return std::unexpected(std::move(material_database_result.error()));
-        auto tile_collision_result = (*material_database_result)->material_collision_kind(rootTile.foreground);
-        if (!tile_collision_result) return std::unexpected(std::move(tile_collision_result.error()));
-        auto before = tile->get().getCollision();
-        tile->get() = rootTile;
-        tile->get().update_collision(*tile_collision_result);
-        if (tile->get().getCollision() != before)
-          WorldImpl::invalidate_collision_cache(*worldStorage.tileArray(), RectI::with_size(root, {1, 1}));
-      }
-    } else {
-      return false;
-    }
-  }
-  {
-    auto operationResult1 = plant->set_tile_position(position);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  {
-    auto operationResult1 = m_worldServer.addEntity(plant);
-    if (!operationResult1) return std::unexpected(std::move(operationResult1.error()));
-  }
-  return true;
-}
-
-}
+}  // namespace Star

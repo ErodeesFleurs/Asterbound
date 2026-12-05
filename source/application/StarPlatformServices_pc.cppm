@@ -23,83 +23,83 @@ import star.logging;
 import star.steam_dispatch;
 #endif
 
-
 namespace Star {
 
 class PcPlatformServices;
 
 struct PcPlatformServicesState {
-  [[nodiscard]] static std::expected<std::shared_ptr<PcPlatformServicesState>, StarException> create(Logger& logger);
-  ~PcPlatformServicesState();
-  Logger& logger;
-  bool steamIsFlatpak = false;
+    [[nodiscard]] static std::expected<std::shared_ptr<PcPlatformServicesState>, StarException>
+    create(Logger& logger);
+    ~PcPlatformServicesState();
+    Logger& logger;
+    bool steamIsFlatpak = false;
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
-  [[nodiscard]] std::expected<void, StarException> onGameOverlayActivated(GameOverlayActivated_t& callback);
-  SteamDispatch steamDispatch;
-  SteamCallback<PcPlatformServicesState, GameOverlayActivated_t> callbackGameOverlayActivated;
+    [[nodiscard]] std::expected<void, StarException>
+    on_game_overlay_activated(GameOverlayActivated_t& callback);
+    SteamDispatch steamDispatch;
+    SteamCallback<PcPlatformServicesState, GameOverlayActivated_t> callbackGameOverlayActivated;
 
-  bool steamAvailable = false;
+    bool steamAvailable = false;
 #endif
-  std::optional<StarException> steamError;
+    std::optional<StarException> steamError;
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-  bool discordAvailable = false;
-  std::optional<StarException> discordError;
+    bool discordAvailable = false;
+    std::optional<StarException> discordError;
 
-  // Must lock discordMutex before accessing any of the managers when not inside
-  // a discord callback.
-  std::mutex discordMutex;
+    // Must lock discordMutex before accessing any of the managers when not inside
+    // a discord callback.
+    std::mutex discordMutex;
 
-  std::unique_ptr<discord::Core> discordCore;
-  
-  std::optional<discord::User> discordCurrentUser;
-  ThreadFunction<void> discordEventThread;
-  std::stop_source discordEventStopSource{std::nostopstate};
+    std::unique_ptr<discord::Core> discordCore;
+
+    std::optional<discord::User> discordCurrentUser;
+    ThreadFunction<void> discordEventThread;
+    std::stop_source discordEventStopSource{std::nostopstate};
 #endif
 
-  bool overlayActive = false;
+    bool overlayActive = false;
 private:
-  explicit PcPlatformServicesState(Logger& logger);
-  std::expected<void, StarException> initialize();
+    explicit PcPlatformServicesState(Logger& logger);
+    std::expected<void, StarException> initialize_();
 };
-
 
 class PcPlatformServices {
 public:
-  // Any command line arguments that start with '+platform' will be stripped
-  // out and passed here
-  [[nodiscard]] static std::expected<std::unique_ptr<PcPlatformServices>, StarException> create(Logger& logger, String const& path, StringList platformArguments);
+    // Any command line arguments that start with '+platform' will be stripped
+    // out and passed here
+    [[nodiscard]] static std::expected<std::unique_ptr<PcPlatformServices>, StarException>
+    create(Logger& logger, String const& path, StringList platformArguments);
 
-  std::shared_ptr<StatisticsService> statisticsService() const;
-  std::shared_ptr<P2PNetworkingService> p2pNetworkingService() const;
-  std::shared_ptr<UserGeneratedContentService> userGeneratedContentService() const;
-  std::shared_ptr<DesktopService> desktopService() const;
-  bool steamIsFlatpak() const;
+    std::shared_ptr<StatisticsService> statistics_service() const;
+    std::shared_ptr<P2PNetworkingService> p2p_networking_service() const;
+    std::shared_ptr<UserGeneratedContentService> user_generated_content_service() const;
+    std::shared_ptr<DesktopService> desktop_service() const;
+    bool steam_is_flatpak() const;
 
-  // Will return true if there is an in-game overlay active.  This is important
-  // because the cursor must be visible when such an overlay is active,
-  // regardless of the ApplicationController setting.
-  bool overlayActive() const;
+    // Will return true if there is an in-game overlay active.  This is important
+    // because the cursor must be visible when such an overlay is active,
+    // regardless of the ApplicationController setting.
+    bool overlay_active() const;
 
-  [[nodiscard]] std::expected<void, StarException> update();
-
+    [[nodiscard]] std::expected<void, StarException> update();
 private:
-  PcPlatformServices() = default;
+    PcPlatformServices() = default;
 
-  std::shared_ptr<PcPlatformServicesState> m_state;
+    std::shared_ptr<PcPlatformServicesState> state_;
 
-  std::shared_ptr<StatisticsService> m_statisticsService;
-  std::shared_ptr<P2PNetworkingService> m_p2pNetworkingService;
-  std::shared_ptr<UserGeneratedContentService> m_userGeneratedContentService;
-  std::shared_ptr<DesktopService> m_desktopService;
+    std::shared_ptr<StatisticsService> statisticsService_;
+    std::shared_ptr<P2PNetworkingService> p2pNetworkingService_;
+    std::shared_ptr<UserGeneratedContentService> userGeneratedContentService_;
+    std::shared_ptr<DesktopService> desktopService_;
 };
 
-}
+}  // namespace Star
 
 export module star.platform_services_pc;
 
 export namespace Star {
-  using ::Star::PcPlatformServices;
-  using ::Star::PcPlatformServicesState;
-}
+using ::Star::PcPlatformServices;
+using ::Star::PcPlatformServicesState;
+}  // namespace Star

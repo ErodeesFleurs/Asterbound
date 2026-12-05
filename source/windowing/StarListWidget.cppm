@@ -53,69 +53,77 @@ namespace Star {
 
 class ListWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<ListWidget, Widget>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ListWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ListWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ListWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ListWidget>, StarException> create(GuiContext& context, Json const& schema);
-  [[nodiscard]] static std::expected<std::shared_ptr<ListWidget>, StarException> create(GuiContext& context);
+    [[nodiscard]] static std::expected<std::shared_ptr<ListWidget>, StarException>
+    create(GuiContext& context, Json const& schema);
+    [[nodiscard]] static std::expected<std::shared_ptr<ListWidget>, StarException>
+    create(GuiContext& context);
 
-  RectI relativeBoundRect() const override;
+    RectI relative_bound_rect() const override;
 
-  // Callback is called when the selection changes
-  void setCallback(WidgetCallbackFunc callback);
+    // Callback is called when the selection changes
+    void set_callback(WidgetCallbackFunc callback);
 
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-  [[nodiscard]] std::expected<void, StarException> setSchema(Json const& schema);
-  [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> constructWidget();
-  [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> addItem();
-  [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> addItem(std::size_t at);
-  [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> addItem(std::shared_ptr<Widget> existingItem);
-  [[nodiscard]] std::expected<void, StarException> removeItem(std::size_t at);
-  [[nodiscard]] std::expected<void, StarException> removeItem(std::shared_ptr<Widget> item);
-  [[nodiscard]] std::expected<void, StarException> clear();
-  std::size_t selectedItem() const;
-  std::size_t itemPosition(std::shared_ptr<Widget> item) const;
-  std::shared_ptr<Widget> itemAt(std::size_t n) const;
-  std::shared_ptr<Widget> selectedWidget() const;
-  List<std::shared_ptr<Widget>> const& list() const;
-  std::size_t listSize() const;
-  [[nodiscard]] std::expected<void, StarException> setEnabled(std::size_t pos, bool enabled);
-  [[nodiscard]] std::expected<void, StarException> setHovered(std::size_t pos, bool hovered);
-  [[nodiscard]] std::expected<void, StarException> setSelected(std::size_t pos);
-  [[nodiscard]] std::expected<void, StarException> clearSelected();
-  [[nodiscard]] std::expected<void, StarException> setSelectedWidget(std::shared_ptr<Widget> selected);
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> set_schema(Json const& schema);
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> construct_widget();
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> add_item();
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> add_item(std::size_t at);
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
+    add_item(std::shared_ptr<Widget> existingItem);
+    [[nodiscard]] std::expected<void, StarException> remove_item(std::size_t at);
+    [[nodiscard]] std::expected<void, StarException> remove_item(std::shared_ptr<Widget> item);
+    [[nodiscard]] std::expected<void, StarException> clear();
+    std::size_t selected_item() const;
+    std::size_t item_position(std::shared_ptr<Widget> item) const;
+    std::shared_ptr<Widget> item_at(std::size_t n) const;
+    std::shared_ptr<Widget> selected_widget() const;
+    List<std::shared_ptr<Widget>> const& list() const;
+    std::size_t list_size() const;
+    [[nodiscard]] std::expected<void, StarException> set_enabled(std::size_t pos, bool enabled);
+    [[nodiscard]] std::expected<void, StarException> set_hovered(std::size_t pos, bool hovered);
+    [[nodiscard]] std::expected<void, StarException> set_selected(std::size_t pos);
+    [[nodiscard]] std::expected<void, StarException> clear_selected();
+    [[nodiscard]] std::expected<void, StarException>
+    set_selected_widget(std::shared_ptr<Widget> selected);
 
-  void registerMemberCallback(String const& name, WidgetCallbackFunc const& callback);
+    void register_member_callback(String const& name, WidgetCallbackFunc const& callback);
 
-  void setFillDown(bool fillDown);
-  [[nodiscard]] std::expected<void, StarException> setColumns(std::uint64_t columns);
-
+    void set_fill_down(bool fillDown);
+    [[nodiscard]] std::expected<void, StarException> set_columns(std::uint64_t columns);
 private:
-  explicit ListWidget(GuiContext& context);
-  [[nodiscard]] std::expected<void, StarException> setBackground(std::size_t pos, String const& image);
-  void updateSizeAndPosition();
+    explicit ListWidget(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> set_background_(std::size_t pos,
+                                                                     String const& image);
+    void update_size_and_position_();
 
-  Json m_schema;
-  GuiReader m_reader;
+    Json schema_;
+    GuiReader reader_;
 
-  Set<std::size_t> m_disabledItems;
-  std::size_t m_selectedItem;
-  WidgetCallbackFunc m_callback;
+    Set<std::size_t> disabledItems_;
+    std::size_t selectedItem_;
+    WidgetCallbackFunc callback_;
 
-  String m_selectedBG;
-  String m_unselectedBG;
-  String m_hoverBG;
-  String m_disabledBG;
-  Vec2I m_spacing;
+    String selectedBg_;
+    String unselectedBg_;
+    String hoverBg_;
+    String disabledBg_;
+    Vec2I spacing_;
 
-  bool m_fillDown;
-  std::uint64_t m_columns;
+    bool fillDown_;
+    std::uint64_t columns_;
 };
 
-}
+}  // namespace Star
 
 export module star.list_widget;
 
 export namespace Star {
-  using ::Star::ListWidget;
+using ::Star::ListWidget;
 }

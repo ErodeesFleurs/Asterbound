@@ -370,3 +370,5 @@ restart. Names must be nonempty; `"order"` is reserved. Values must be
 JSON-compatible. This service does not expose arbitrary paths, files, or root
 configuration. For example, chat uses `"chatHistory"` to retain its existing
 input-history storage; new consumers should choose unique mod-prefixed names.
+
+Client UI contexts with this service also receive the [local-character API](client.md).

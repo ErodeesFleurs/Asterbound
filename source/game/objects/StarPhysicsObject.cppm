@@ -29,7 +29,6 @@ import star.directives;
 import star.asset_path;
 import star.ordered_map;
 
-
 import star.lua_root;
 import star.lua_components;
 import star.lua_animation_component;
@@ -66,7 +65,6 @@ import star.collision_block;
 import star.force_regions;
 import star.physics_entity;
 
-
 import star.net_element_basic_fields;
 import star.net_element_float_fields;
 
@@ -74,56 +72,65 @@ namespace Star {
 class Root;
 
 class PhysicsObject : public Object, public virtual PhysicsEntity {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
-
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  PhysicsObject(ConstructionKey, Root& root);
+    PhysicsObject(ConstructionKey, Root& root);
 
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<PhysicsObject, Object, PhysicsEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<PhysicsObject>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<PhysicsObject, Object, PhysicsEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<PhysicsObject>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<PhysicsObject>, StarException> create(Root& rootContext, std::shared_ptr<ObjectConfig const> config, Json const& parameters = Json());
+    [[nodiscard]] static std::expected<std::shared_ptr<PhysicsObject>, StarException>
+    create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
+           Json const& parameters = Json());
 
-  [[nodiscard]] std::expected<void, StarException> enable_interpolation(float extrapolation_hint = 0.0f) override;
-  [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
+    [[nodiscard]] std::expected<void, StarException>
+    enable_interpolation(float extrapolationHint = 0.0f) override;
+    [[nodiscard]] std::expected<void, StarException> disable_interpolation() override;
 
-  [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId, EntityMode mode) override;
-  [[nodiscard]] std::expected<void, StarException> uninit() override;
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
+                                                          EntityMode mode) override;
+    [[nodiscard]] std::expected<void, StarException> uninit() override;
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt, std::uint64_t currentStep) override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt,
+                                                            std::uint64_t currentStep) override;
 
-  RectF meta_bound_box() const override;
+    RectF meta_bound_box() const override;
 
-  [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException> force_regions() const override;
+    [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException>
+    force_regions() const override;
 
-  std::size_t movingCollisionCount() const override;
-  [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException> movingCollision(std::size_t positionIndex) const override;
-
+    std::size_t moving_collision_count() const override;
+    [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException>
+    moving_collision(std::size_t positionIndex) const override;
 private:
-  struct PhysicsForceConfig {
-    PhysicsForceRegion force_region;
-    NetElementBool enabled;
-  };
+    struct PhysicsForceConfig {
+        PhysicsForceRegion forceRegion;
+        NetElementBool enabled;
+    };
 
-  struct PhysicsCollisionConfig {
-    PhysicsMovingCollision movingCollision;
-    NetElementFloat xPosition;
-    NetElementFloat yPosition;
-    NetElementBool enabled;
-  };
+    struct PhysicsCollisionConfig {
+        PhysicsMovingCollision movingCollision;
+        NetElementFloat xPosition;
+        NetElementFloat yPosition;
+        NetElementBool enabled;
+    };
 
-  OrderedHashMap<String, PhysicsForceConfig> m_physics_forces;
-  OrderedHashMap<String, PhysicsCollisionConfig> m_physicsCollisions;
+    OrderedHashMap<String, PhysicsForceConfig> physicsForces_;
+    OrderedHashMap<String, PhysicsCollisionConfig> physicsCollisions_;
 
-  RectF m_meta_bound_box;
+    RectF metaBoundBox_;
 };
 
-}
+}  // namespace Star
 
 export module star.physics_object;
 
 export namespace Star {
-  using ::Star::PhysicsObject;
+using ::Star::PhysicsObject;
 }

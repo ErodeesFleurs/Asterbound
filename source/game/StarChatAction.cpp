@@ -4,11 +4,11 @@ import star.chat_action;
 namespace Star {
 
 SayChatAction::operator bool() const {
-  return !text.empty();
+    return !text.empty();
 }
 
 PortraitChatAction::operator bool() const {
-  return !text.empty();
+    return !text.empty();
 }
 
-}
+}  // namespace Star

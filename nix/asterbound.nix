@@ -12,20 +12,21 @@
   zlib-ng,
   curl,
   dependencies,
-  libpng,
+  libspng,
+  zlib,
   libjpeg_turbo,
   libwebp,
   freetype,
   libogg,
   libvorbis,
   zstd,
+  xxhash,
   libopus,
   libsodium,
   sdl3,
-  glew,
-  libGL,
   vulkan-headers,
   vulkan-loader,
+  vulkan-memory-allocator,
   # This repository's source tree; the CMake layout expects the repository root
   # (source/CMakeLists.txt is configured through `cmakeDir`).
   src,
@@ -54,7 +55,6 @@
 let
   inherit (dependencies)
     mimalloc
-    libcpr
     re2
     cpptrace
     qt6
@@ -72,7 +72,6 @@ let
       )
     );
   sdkExtension = stdenv.hostPlatform.extensions.sharedLibrary;
-  opusCmake = callPackage ./opus-cmake-config.nix { };
   luaMetadata = builtins.fromJSON (builtins.readFile ../cmake/dependencies/lua.json);
   luaRevision = builtins.elemAt (
     builtins.match "https://github.com/lua/lua/archive/([0-9a-f]{40})\\.tar\\.gz" luaMetadata.url
@@ -108,8 +107,22 @@ let
   # SDL 3.4.14's ALSA backend omits two matching frees on audio shutdown.
   # Keep the normal ALSA driver; patch its ownership rather than hiding leaks
   # by selecting the dummy audio driver.
-  patchedSdl3 = sdl3.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./patches/sdl3-alsa-cleanup.patch ];
+  # Nixpkgs' SDL recipe requires its GL option to select Wayland. The SDL
+  # source patch lets Wayland build without an EGL implementation.
+  patchedSdl3 = (sdl3.override {
+    openglSupport = true;
+    libGL = null;
+    drmSupport = false;
+  }).overrideAttrs (old: {
+    buildInputs = lib.remove null old.buildInputs;
+    patches = (old.patches or [ ]) ++ [
+      ./patches/sdl3-alsa-cleanup.patch
+      ../ports/sdl3/wayland-without-egl.patch
+    ];
+    cmakeFlags = lib.remove (lib.cmakeBool "SDL_OPENGL" true) old.cmakeFlags ++ [
+      (lib.cmakeBool "SDL_OPENGL" false)
+      (lib.cmakeBool "SDL_OPENGLES" false)
+    ];
     preConfigure = (import ./filter-cmake-variables.nix) [
       "CMAKE_CXX_COMPILER"
       "CMAKE_EXPORT_NO_PACKAGE_REGISTRY"
@@ -178,6 +191,7 @@ let
     "core_tests"
     "game_tests"
   ]
+  ++ lib.optional (withTests && stdenv.hostPlatform.isLinux) "core_io_fault_tests"
   ++ lib.optional (withTests && guiSupport) "frontend_tests"
   ++ lib.optionals withBenchmarks [
     "core_benchmarks"
@@ -229,9 +243,8 @@ let
       [
         stdenv.cc.libc
         zlib-ng
-        libcpr
         curl
-        libpng
+        libspng
         freetype
         libogg
         libvorbis
@@ -244,8 +257,6 @@ let
         libjpeg_turbo
         libwebp
         patchedSdl3
-        glew
-        libGL
         libopus
       ]
       ++ lib.optional guiSupport vulkan-loader
@@ -286,13 +297,14 @@ stdenv.mkDerivation {
   buildInputs = [
     mimalloc
     zlib-ng
-    libcpr
     curl
-    libpng
+    libspng
+    zlib # spng.pc requires zlib privately; the Nix package does not propagate it.
     freetype
     libogg
     libvorbis
     zstd
+    xxhash
     libsodium
     imgui
     re2
@@ -302,14 +314,12 @@ stdenv.mkDerivation {
     libjpeg_turbo
     libwebp
     patchedSdl3
-    glew
-    libGL
     libopus
-    opusCmake
   ]
   ++ lib.optionals guiSupport [
     vulkan-headers
     vulkan-loader
+    vulkan-memory-allocator
     (lib.getDev dependencies.shaderc)
     (lib.getOutput "static" dependencies.shaderc)
     dependencies.glslang
@@ -317,6 +327,7 @@ stdenv.mkDerivation {
   ]
   ++ lib.optional (steamSupport || discordSupport) sdks
   ++ lib.optional qtSupport qt6.qtbase
+  ++ lib.optional withTests dependencies.asterboundGtest
   ++ lib.optional withBenchmarks dependencies.gbenchmark;
 
   # Append rather than replace the caller's compiler/linker flags. These are
@@ -400,7 +411,7 @@ stdenv.mkDerivation {
   doCheck = withTests;
   checkPhase = ''
     runHook preCheck
-    ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --output-on-failure -L NoAssets
+    ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --no-tests=error --output-on-failure -L NoAssets
     runHook postCheck
   '';
 

@@ -33,7 +33,6 @@ import star.animation;
 import star.particle;
 import star.interaction_types;
 
-
 import star.tile_damage;
 
 import star.item_descriptor;
@@ -77,43 +76,45 @@ namespace Star {
 
 class SwingableItem : public FireableItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<SwingableItem, FireableItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<SwingableItem>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<SwingableItem, FireableItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<SwingableItem>();
+    }
 
-  SwingableItem();
-  ~SwingableItem() override = default;
+    SwingableItem();
+    ~SwingableItem() override = default;
 
-  // These can be different
-  // Default implementation is the same though
-  [[nodiscard]]
-  virtual std::expected<float, StarException> getAngleDir(float aimAngle, Direction facingDirection);
-  [[nodiscard]]
-  virtual std::expected<float, StarException> getAngle(float aimAngle);
-  [[nodiscard]]
-  virtual std::expected<float, StarException> getItemAngle(float aimAngle);
-  virtual String getArmFrame();
+    // These can be different
+    // Default implementation is the same though
+    [[nodiscard]]
+    virtual std::expected<float, StarException> get_angle_dir(float aimAngle,
+                                                              Direction facingDirection);
+    [[nodiscard]]
+    virtual std::expected<float, StarException> get_angle(float aimAngle);
+    [[nodiscard]]
+    virtual std::expected<float, StarException> get_item_angle(float aimAngle);
+    virtual String get_arm_frame();
 
-  [[nodiscard]]
-  virtual std::expected<List<Drawable>, StarException> drawables() const = 0;
+    [[nodiscard]]
+    virtual std::expected<List<Drawable>, StarException> drawables() const = 0;
 
-  [[nodiscard]]
-  std::expected<void, StarException> initializeSwingable(Json const& params);
-  [[nodiscard]]
-  std::expected<void, StarException> setParams(Json const& params);
-
+    [[nodiscard]]
+    std::expected<void, StarException> initialize_swingable(Json const& params);
+    [[nodiscard]]
+    std::expected<void, StarException> set_params(Json const& params);
 protected:
-  float m_swingStart;
-  float m_swingFinish;
-  float m_swingAimFactor;
-  std::optional<float> m_coolingDownAngle;
+    float swingStart;
+    float swingFinish;
+    float swingAimFactor;
+    std::optional<float> coolingDownAngle;
 };
 
-}
+}  // namespace Star
 
 export module star.swingable_item;
 
 export namespace Star {
-  using ::Star::SwingableItem;
+using ::Star::SwingableItem;
 }

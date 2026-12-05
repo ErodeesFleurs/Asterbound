@@ -51,11 +51,10 @@ import star.gui_reader;
 import star.list_widget;
 import star.ambient;
 
-
 namespace Star {
 class UniverseClient;
 class Renderer;
-}
+}  // namespace Star
 
 namespace Star {
 
@@ -75,156 +74,164 @@ class ButtonWidget;
 class Sky;
 
 enum class TitleState {
-  Main,
-  Options,
-  Mods,
-  SinglePlayerSelectCharacter,
-  SinglePlayerCreateCharacter,
-  MultiPlayerSelectCharacter,
-  MultiPlayerCreateCharacter,
-  MultiPlayerConnect,
-  StartSinglePlayer,
-  StartMultiPlayer,
-  Quit
+    Main,
+    Options,
+    Mods,
+    SinglePlayerSelectCharacter,
+    SinglePlayerCreateCharacter,
+    MultiPlayerSelectCharacter,
+    MultiPlayerCreateCharacter,
+    MultiPlayerConnect,
+    StartSinglePlayer,
+    StartMultiPlayer,
+    Quit
 };
 
 class TitleScreen {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<TitleScreen>, StarException> create(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client);
-  ~TitleScreen();
-  [[nodiscard]] std::expected<void, StarException> close();
+    [[nodiscard]] static std::expected<std::shared_ptr<TitleScreen>, StarException>
+    create(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage,
+           std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client);
+    ~TitleScreen();
+    [[nodiscard]] std::expected<void, StarException> close();
 
-  [[nodiscard]] std::expected<void, StarException> renderInit(std::shared_ptr<Renderer> renderer);
+    [[nodiscard]] std::expected<void, StarException>
+    render_init(std::shared_ptr<Renderer> renderer);
 
-  [[nodiscard]] std::expected<void, StarException> render(float interpolation);
+    [[nodiscard]] std::expected<void, StarException> render(float interpolation);
 
-  [[nodiscard]] std::expected<bool, StarException> handleInputEvent(InputEvent const& event);
-  [[nodiscard]] std::expected<void, StarException> update(float dt);
+    [[nodiscard]] std::expected<bool, StarException> handle_input_event(InputEvent const& event);
+    [[nodiscard]] std::expected<void, StarException> update(float dt);
 
-  [[nodiscard]] std::expected<bool, StarException> textInputActive() const;
+    [[nodiscard]] std::expected<bool, StarException> text_input_active() const;
 
-  using TitlePaneManager = RegisteredPaneManager<String>;
-  TitlePaneManager& paneManager();
+    using TitlePaneManager = RegisteredPaneManager<String>;
+    TitlePaneManager& pane_manager();
 
-  TitleState currentState() const;
-  // TitleState is StartSinglePlayer, StartMultiPlayer, or Quit
-  bool finishedState() const;
-  [[nodiscard]] std::expected<void, StarException> resetState();
-  // Switches to multi player select character screen immediately, skipping the
-  // connection screen if 'skipConnection' is true.  If the player backs out of
-  // the multiplayer menu, the skip connection is forgotten.
-  [[nodiscard]] std::expected<void, StarException> goToMultiPlayerSelectCharacter(bool skipConnection);
-  [[nodiscard]] std::expected<void, StarException> showConnectionError(String const& field, String const& message);
+    TitleState current_state() const;
+    // TitleState is StartSinglePlayer, StartMultiPlayer, or Quit
+    bool finished_state() const;
+    [[nodiscard]] std::expected<void, StarException> reset_state();
+    // Switches to multi player select character screen immediately, skipping the
+    // connection screen if 'skipConnection' is true.  If the player backs out of
+    // the multiplayer menu, the skip connection is forgotten.
+    [[nodiscard]] std::expected<void, StarException>
+    go_to_multi_player_select_character(bool skipConnection);
+    [[nodiscard]] std::expected<void, StarException> show_connection_error(String const& field,
+                                                                           String const& message);
 
-  void stop_music();
+    void stop_music();
 
-  std::shared_ptr<Player> currentlySelectedPlayer() const;
+    std::shared_ptr<Player> currently_selected_player() const;
 
-  String multiPlayerAddress() const;
-  [[nodiscard]] std::expected<void, StarException> setMultiPlayerAddress(String address);
+    String multi_player_address() const;
+    [[nodiscard]] std::expected<void, StarException> set_multi_player_address(String address);
 
-  String multiPlayerPort() const;
-  [[nodiscard]] std::expected<void, StarException> setMultiPlayerPort(String port);
+    String multi_player_port() const;
+    [[nodiscard]] std::expected<void, StarException> set_multi_player_port(String port);
 
-  String multiPlayerAccount() const;
-  [[nodiscard]] std::expected<void, StarException> setMultiPlayerAccount(String account);
+    String multi_player_account() const;
+    [[nodiscard]] std::expected<void, StarException> set_multi_player_account(String account);
 
-  String multiPlayerPassword() const;
-  [[nodiscard]] std::expected<void, StarException> setMultiPlayerPassword(String password);
+    String multi_player_password() const;
+    [[nodiscard]] std::expected<void, StarException> set_multi_player_password(String password);
 
-  bool multiPlayerForceLegacy() const;
-  [[nodiscard]] std::expected<void, StarException> setMultiPlayerForceLegacy(bool const& forceLegacy);
-
+    bool multi_player_force_legacy() const;
+    [[nodiscard]] std::expected<void, StarException>
+    set_multi_player_force_legacy(bool const& forceLegacy);
 private:
-  TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer);
-  [[nodiscard]] std::expected<void, StarException> initialize(std::shared_ptr<UniverseClient> client);
-  [[nodiscard]] std::expected<void, StarException> initMainMenu();
-  [[nodiscard]] std::expected<void, StarException> positionUpdateButton(Vec2I const& viewport);
-  void refreshUpdateButton(bool openFailed = false);
-  void discardUpdateButton(StarException const& error);
-  [[nodiscard]] std::expected<void, StarException> initCharSelectionMenu();
-  [[nodiscard]] std::expected<void, StarException> initCharCreationMenu();
-  [[nodiscard]] std::expected<void, StarException> initMultiPlayerMenu();
-  [[nodiscard]] std::expected<void, StarException> initOptionsMenu(std::shared_ptr<UniverseClient> client);
-  [[nodiscard]] std::expected<void, StarException> initModsMenu();
+    TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage,
+                std::shared_ptr<Mixer> mixer);
+    [[nodiscard]] std::expected<void, StarException>
+    initialize_(std::shared_ptr<UniverseClient> client);
+    [[nodiscard]] std::expected<void, StarException> init_main_menu_();
+    [[nodiscard]] std::expected<void, StarException> position_update_button_(Vec2I const& viewport);
+    void refresh_update_button_(bool openFailed = false);
+    void discard_update_button_(StarException const& error);
+    [[nodiscard]] std::expected<void, StarException> init_char_selection_menu_();
+    [[nodiscard]] std::expected<void, StarException> init_char_creation_menu_();
+    [[nodiscard]] std::expected<void, StarException> init_multi_player_menu_();
+    [[nodiscard]] std::expected<void, StarException>
+    init_options_menu_(std::shared_ptr<UniverseClient> client);
+    [[nodiscard]] std::expected<void, StarException> init_mods_menu_();
 
-  [[nodiscard]] std::expected<void, StarException> renderCursor();
+    [[nodiscard]] std::expected<void, StarException> render_cursor_();
 
-  [[nodiscard]] std::expected<void, StarException> switchState(TitleState titleState);
-  [[nodiscard]] std::expected<void, StarException> back();
+    [[nodiscard]] std::expected<void, StarException> switch_state_(TitleState titleState);
+    [[nodiscard]] std::expected<void, StarException> back_();
 
-  [[nodiscard]] std::expected<void, StarException> populateServerList(ListWidget& list);
+    [[nodiscard]] std::expected<void, StarException> populate_server_list_(ListWidget& list);
 
-  float interfaceScale() const;
+    float interface_scale_() const;
 
-  using ScriptComponent = LuaUpdateScript;
-  std::shared_ptr<ScriptComponent> m_scriptComponent;
+    using ScriptComponent = LuaUpdateScript;
+    std::shared_ptr<ScriptComponent> scriptComponent_;
 
-  GuiContext& m_guiContext;
+    GuiContext& guiContext_;
 
-  std::shared_ptr<Renderer> m_renderer;
-  std::shared_ptr<EnvironmentPainter> m_environmentPainter;
+    std::shared_ptr<Renderer> renderer_;
+    std::shared_ptr<EnvironmentPainter> environmentPainter_;
 
-  std::shared_ptr<Pane> m_multiPlayerMenu;
-  std::shared_ptr<Pane> m_serverSelectPane;
-  Json m_serverList;
+    std::shared_ptr<Pane> multiPlayerMenu_;
+    std::shared_ptr<Pane> serverSelectPane_;
+    Json serverList_;
 
-  std::shared_ptr<TitlePaneManager> m_paneManager;
-  std::weak_ptr<OptionsMenu> m_optionsMenu;
+    std::shared_ptr<TitlePaneManager> paneManager_;
+    std::weak_ptr<OptionsMenu> optionsMenu_;
 
-  Vec2I m_cursorScreenPos;
-  std::shared_ptr<InterfaceCursor> m_cursor;
-  TitleState m_titleState;
+    Vec2I cursorScreenPos_;
+    std::shared_ptr<InterfaceCursor> cursor_;
+    TitleState titleState_;
 
-  std::shared_ptr<Pane> m_mainMenu;
-  std::shared_ptr<Pane> m_backgroundMenu;
-  List<std::pair<std::shared_ptr<ButtonWidget>, Vec2I>> m_rightAnchoredButtons;
-  ReleaseCheck m_releaseCheck;
-  StandaloneUpdateState m_updateState = StandaloneUpdateState::Unsupported;
-  std::shared_ptr<ButtonWidget> m_modsButton;
-  std::shared_ptr<ButtonWidget> m_updateButton;
+    std::shared_ptr<Pane> mainMenu_;
+    std::shared_ptr<Pane> backgroundMenu_;
+    List<std::pair<std::shared_ptr<ButtonWidget>, Vec2I>> rightAnchoredButtons_;
+    ReleaseCheck releaseCheck_;
+    StandaloneUpdateState updateState_ = StandaloneUpdateState::Unsupported;
+    std::shared_ptr<ButtonWidget> modsButton_;
+    std::shared_ptr<ButtonWidget> updateButton_;
 
-  std::shared_ptr<Player> m_mainAppPlayer;
-  std::shared_ptr<PlayerStorage> m_playerStorage;
+    std::shared_ptr<Player> mainAppPlayer_;
+    std::shared_ptr<PlayerStorage> playerStorage_;
 
-  bool m_skipMultiPlayerConnection;
-  String m_connectionAddress;
-  String m_connectionPort;
-  String m_account;
-  String m_password;
-  bool m_forceLegacy;
+    bool skipMultiPlayerConnection_;
+    String connectionAddress_;
+    String connectionPort_;
+    String account_;
+    String password_;
+    bool forceLegacy_;
 
-  std::shared_ptr<CelestialMasterDatabase> m_celestial_database;
+    std::shared_ptr<CelestialMasterDatabase> celestialDatabase_;
 
-  std::shared_ptr<Mixer> m_mixer;
+    std::shared_ptr<Mixer> mixer_;
 
-  std::shared_ptr<Sky> m_skyBackdrop;
-  Vec4B m_skyBackdropDarken{0, 0, 0, 64};
+    std::shared_ptr<Sky> skyBackdrop_;
+    Vec4B skyBackdropDarken_{0, 0, 0, 64};
 
-  StringList m_dayMusic, m_nightMusic;
-  std::shared_ptr<AudioInstance> m_current_music_track;
-  AmbientManager m_music_track_manager;
+    StringList dayMusic_, nightMusic_;
+    std::shared_ptr<AudioInstance> currentMusicTrack_;
+    AmbientManager musicTrackManager_;
 };
 
-}
+}  // namespace Star
 
 export module star.title_screen;
 
 export namespace Star {
-  using ::Star::Player;
-  using ::Star::PlayerStorage;
-  using ::Star::CharCreationPane;
-  using ::Star::CharSelectionPane;
-  using ::Star::OptionsMenu;
-  using ::Star::ModsMenu;
-  using ::Star::GuiContext;
-  using ::Star::Pane;
-  using ::Star::PaneManager;
-  using ::Star::Mixer;
-  using ::Star::EnvironmentPainter;
-  using ::Star::CelestialMasterDatabase;
-  using ::Star::ButtonWidget;
-  using ::Star::Sky;
-  using ::Star::TitleScreen;
-  using ::Star::TitleState;
-}
+using ::Star::Player;
+using ::Star::PlayerStorage;
+using ::Star::CharCreationPane;
+using ::Star::CharSelectionPane;
+using ::Star::OptionsMenu;
+using ::Star::ModsMenu;
+using ::Star::GuiContext;
+using ::Star::Pane;
+using ::Star::PaneManager;
+using ::Star::Mixer;
+using ::Star::EnvironmentPainter;
+using ::Star::CelestialMasterDatabase;
+using ::Star::ButtonWidget;
+using ::Star::Sky;
+using ::Star::TitleScreen;
+using ::Star::TitleState;
+}  // namespace Star

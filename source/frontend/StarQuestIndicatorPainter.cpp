@@ -45,10 +45,10 @@ import star.audio;
 import star.map;
 import star.byte_array;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 
 import star.lua_root;
@@ -115,7 +115,6 @@ import star.world_client;
 
 import star.world_camera;
 
-
 import star.quest_indicator_painter;
 import star.asset_source;
 import star.assets;
@@ -155,80 +154,90 @@ import star.quest_manager;
 
 namespace Star {
 
-QuestIndicatorPainter::QuestIndicatorPainter(GuiContext& context, std::shared_ptr<UniverseClient> const& client)
-  : m_gui_context(context), m_client(client) {}
+QuestIndicatorPainter::QuestIndicatorPainter(GuiContext& context,
+                                             std::shared_ptr<UniverseClient> const& client)
+    : guiContext_(context),
+      client_(client) {}
 
-[[nodiscard]] static std::expected<Animation, StarException> load_indicator_animation(Root& root, String const& indicator_path) {
-  auto assets = root.assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json(indicator_path);
-  if (!config)
-    return std::unexpected(std::move(config.error()));
-  return Animation::create(root, std::move(*config), indicator_path);
+[[nodiscard]] static std::expected<Animation, StarException>
+load_indicator_animation(Root& root, String const& indicatorPath) {
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json(indicatorPath);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    return Animation::create(root, std::move(*config), indicatorPath);
 }
 
-std::expected<void, StarException> QuestIndicatorPainter::update(float dt, std::shared_ptr<WorldClient> const& world, WorldCamera const& camera) {
-  auto entities = world->query<Entity>(camera.worldScreenRect());
-  if (!entities)
-    return std::unexpected(std::move(entities.error()));
-  for (auto& indicator : m_indicators | std::views::values)
-    indicator.seen = false;
-  for (auto const& entity : *entities) {
-    auto found = m_client->questManager()->getQuestIndicator(entity);
-    if (!found)
-      return std::unexpected(std::move(found.error()));
-    if (!*found)
-      continue;
-    auto& indicator = **found;
-    auto entity_id = entity->entityId();
-    auto current = m_indicators.find_ref(entity_id);
-    if (current) {
-      auto& entry = current->get();
-      entry.seen = true;
-      entry.world_position = indicator.worldPosition;
-      if (entry.indicator_name == indicator.indicatorImage) {
-        entry.animation.update(dt);
-        continue;
-      }
+std::expected<void, StarException>
+QuestIndicatorPainter::update(float dt, std::shared_ptr<WorldClient> const& world,
+                              WorldCamera const& camera) {
+    auto entities = world->query<Entity>(camera.world_screen_rect());
+    if (!entities)
+        return std::unexpected(std::move(entities.error()));
+    for (auto& indicator : indicators_ | std::views::values)
+        indicator.seen = false;
+    for (auto const& entity : *entities) {
+        auto found = client_->quest_manager()->get_quest_indicator(entity);
+        if (!found)
+            return std::unexpected(std::move(found.error()));
+        if (!*found)
+            continue;
+        auto& indicator = **found;
+        auto entityId = entity->entity_id();
+        auto current = indicators_.find_ref(entityId);
+        if (current) {
+            auto& entry = current->get();
+            entry.seen = true;
+            entry.worldPosition = indicator.worldPosition;
+            if (entry.indicatorName == indicator.indicatorImage) {
+                entry.animation.update(dt);
+                continue;
+            }
+        }
+        auto animation =
+            load_indicator_animation(guiContext_.get().root(), indicator.indicatorImage);
+        if (!animation)
+            return std::unexpected(std::move(animation.error()));
+        if (current) {
+            current->get().indicatorName = std::move(indicator.indicatorImage);
+            current->get().animation = std::move(*animation);
+        } else {
+            indicators_.try_emplace(entityId, indicator.worldPosition,
+                                    std::move(indicator.indicatorImage), std::move(*animation));
+        }
     }
-    auto animation = load_indicator_animation(m_gui_context.get().root(), indicator.indicatorImage);
-    if (!animation)
-      return std::unexpected(std::move(animation.error()));
-    if (current) {
-      current->get().indicator_name = std::move(indicator.indicatorImage);
-      current->get().animation = std::move(*animation);
-    } else {
-      m_indicators.try_emplace(entity_id, indicator.worldPosition, std::move(indicator.indicatorImage), std::move(*animation));
+
+    for (auto indicator = indicators_.begin(); indicator != indicators_.end();) {
+        if (!indicator->second.seen)
+            indicator = indicators_.erase(indicator);
+        else
+            ++indicator;
     }
-  }
-
-  for (auto indicator = m_indicators.begin(); indicator != m_indicators.end();) {
-    if (!indicator->second.seen)
-      indicator = m_indicators.erase(indicator);
-    else
-      ++indicator;
-  }
-  return {};
+    return {};
 }
 
-std::expected<void, StarException> QuestIndicatorPainter::render(WorldClient const& world, WorldCamera const& camera, PresentationContext presentation) {
-  auto& context = m_gui_context.get();
+std::expected<void, StarException> QuestIndicatorPainter::render(WorldClient const& world,
+                                                                 WorldCamera const& camera,
+                                                                 PresentationContext presentation) {
+    auto& context = guiContext_.get();
 
-  for (auto const& [entity_id, indicator] : m_indicators) {
-    auto entity = world.entity(entity_id);
-    if (!entity)
-      continue;
-    auto drawable = indicator.animation.drawable(camera.pixelRatio());
-    if (!drawable)
-      return std::unexpected(std::move(drawable.error()));
-    drawable->fullbright = true;
-    auto position = indicator.world_position + world.sample_entity(*entity, presentation).offset;
-    auto drawn = context.drawDrawable(*drawable, camera.worldToScreen(position), 1, Vec4B(255, 255, 255, 255));
-    if (!drawn)
-      return std::unexpected(std::move(drawn.error()));
-  }
-  return {};
+    for (auto const& [entityId, indicator] : indicators_) {
+        auto entity = world.entity(entityId);
+        if (!entity)
+            continue;
+        auto drawable = indicator.animation.drawable(camera.pixel_ratio());
+        if (!drawable)
+            return std::unexpected(std::move(drawable.error()));
+        drawable->fullbright = true;
+        auto position = indicator.worldPosition + world.sample_entity(*entity, presentation).offset;
+        auto drawn = context.draw_drawable(*drawable, camera.world_to_screen(position), 1,
+                                           Vec4B(255, 255, 255, 255));
+        if (!drawn)
+            return std::unexpected(std::move(drawn.error()));
+    }
+    return {};
 }
 
-}
+}  // namespace Star

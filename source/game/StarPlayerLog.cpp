@@ -9,152 +9,145 @@ import star.player_log;
 
 namespace Star {
 
-PlayerLog::PlayerLog() {
-  m_deathCount = 0;
-  m_playTime = 0;
-  m_introComplete = false;
-  m_scannedObjects = StringSet();
-  m_radio_messages = StringSet();
-  m_cinematics = StringSet();
-}
-
 std::expected<PlayerLog, StarException> PlayerLog::create(Json const& json) {
-  PlayerLog log;
-  auto deaths = json.get_int("deathCount");
-  if (!deaths)
-    return std::unexpected(std::move(deaths.error()));
-  log.m_deathCount = *deaths;
-  auto playTime = json.get_double("playTime");
-  if (!playTime)
-    return std::unexpected(std::move(playTime.error()));
-  log.m_playTime = *playTime;
-  auto introComplete = json.get_bool("introComplete");
-  if (!introComplete)
-    return std::unexpected(std::move(introComplete.error()));
-  log.m_introComplete = *introComplete;
-  for (auto const& field : {
-      std::pair{std::string_view{"scannedObjects"}, std::ref(log.m_scannedObjects)},
-      std::pair{std::string_view{"radioMessages"}, std::ref(log.m_radio_messages)},
-      std::pair{std::string_view{"cinematics"}, std::ref(log.m_cinematics)}}) {
-    auto value = json.get(field.first);
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    auto strings = json_to_string_set(*value);
-    if (!strings)
-      return std::unexpected(std::move(strings.error()));
-    field.second.get() = std::move(*strings);
-  }
-  auto collections = json.get("collections").and_then([](Json const& value) { return value.iterate_object(); });
-  if (!collections)
-    return std::unexpected(std::move(collections.error()));
-  for (auto const& entry : *collections) {
-    auto strings = json_to_string_set(entry.second);
-    if (!strings)
-      return std::unexpected(std::move(strings.error()));
-    log.m_collections.try_emplace(entry.first, std::move(*strings));
-  }
-  return log;
+    PlayerLog log;
+    auto count = json.get("deathCount");
+    if (!count)
+        return std::unexpected(std::move(count.error()));
+    auto deaths = count->exact_int();
+    if (!deaths || *deaths < 0)
+        return std::unexpected(
+            JsonException("deathCount must be a nonnegative signed 64-bit integer"));
+    log.deathCount_ = *deaths;
+    auto playTime = json.get_double("playTime");
+    if (!playTime)
+        return std::unexpected(std::move(playTime.error()));
+    log.playTime_ = *playTime;
+    auto introComplete = json.get_bool("introComplete");
+    if (!introComplete)
+        return std::unexpected(std::move(introComplete.error()));
+    log.introComplete_ = *introComplete;
+    for (auto const& field :
+         {std::pair{std::string_view{"scannedObjects"}, std::ref(log.scannedObjects_)},
+          std::pair{std::string_view{"radioMessages"}, std::ref(log.radioMessages_)},
+          std::pair{std::string_view{"cinematics"}, std::ref(log.cinematics_)}}) {
+        auto value = json.get(field.first);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        auto strings = json_to_string_set(*value);
+        if (!strings)
+            return std::unexpected(std::move(strings.error()));
+        field.second.get() = std::move(*strings);
+    }
+    auto collections =
+        json.get("collections").and_then([](Json const& value) { return value.iterate_object(); });
+    if (!collections)
+        return std::unexpected(std::move(collections.error()));
+    for (auto const& entry : *collections) {
+        auto strings = json_to_string_set(entry.second);
+        if (!strings)
+            return std::unexpected(std::move(strings.error()));
+        log.collections_.try_emplace(entry.first, std::move(*strings));
+    }
+    return log;
 }
 
-Json PlayerLog::toJson() const {
-  JsonObject collections;
-  for (auto const& [name, entries] : m_collections)
-    collections.emplace(name, json_from_string_set(entries));
+Json PlayerLog::to_json() const {
+    JsonObject collections;
+    for (auto const& [name, entries] : collections_)
+        collections.emplace(name, json_from_string_set(entries));
 
-  return JsonObject{{"deathCount", m_deathCount},
-      {"playTime", m_playTime},
-      {"introComplete", m_introComplete},
-      {"scannedObjects", json_from_string_set(m_scannedObjects)},
-      {"radioMessages", json_from_string_set(m_radio_messages)},
-      {"cinematics", json_from_string_set(m_cinematics)},
-      {"collections", std::move(collections)}};
+    return JsonObject{{"deathCount", deathCount_},
+                      {"playTime", playTime_},
+                      {"introComplete", introComplete_},
+                      {"scannedObjects", json_from_string_set(scannedObjects_)},
+                      {"radioMessages", json_from_string_set(radioMessages_)},
+                      {"cinematics", json_from_string_set(cinematics_)},
+                      {"collections", std::move(collections)}};
 }
 
-int PlayerLog::deathCount() const {
-  return m_deathCount;
+std::int64_t PlayerLog::death_count() const {
+    return deathCount_;
 }
 
-void PlayerLog::addDeathCount(int deaths) {
-  m_deathCount += deaths;
+void PlayerLog::record_death() {
+    if (deathCount_ < std::numeric_limits<std::int64_t>::max())
+        ++deathCount_;
 }
 
-double PlayerLog::playTime() const {
-  return m_playTime;
+double PlayerLog::play_time() const {
+    return playTime_;
 }
 
-void PlayerLog::addPlayTime(double elapsedTime) {
-  m_playTime += elapsedTime;
+void PlayerLog::add_play_time(double elapsedTime) {
+    playTime_ += elapsedTime;
 }
 
-bool PlayerLog::introComplete() const {
-  return m_introComplete;
+bool PlayerLog::intro_complete() const {
+    return introComplete_;
 }
 
-void PlayerLog::setIntroComplete(bool complete) {
-  m_introComplete = complete;
+void PlayerLog::set_intro_complete(bool complete) {
+    introComplete_ = complete;
 }
 
-StringSet PlayerLog::scannedObjects() const {
-  return m_scannedObjects;
+bool PlayerLog::has_scanned_object(String const& name) const {
+    return scannedObjects_.contains(name);
 }
 
-bool PlayerLog::addScannedObject(String const& objectName) {
-  return m_scannedObjects.add(objectName);
+StringList PlayerLog::scanned_object_names() const {
+    return StringList::from(scannedObjects_);
 }
 
-void PlayerLog::removeScannedObject(String const& objectName) {
-  m_scannedObjects.remove(objectName);
+bool PlayerLog::add_scanned_object(String const& name) {
+    return scannedObjects_.add(name);
 }
 
-void PlayerLog::clearScannedObjects() {
-  m_scannedObjects.clear();
+void PlayerLog::remove_scanned_object(String const& name) {
+    scannedObjects_.remove(name);
 }
 
-bool PlayerLog::has_radio_message(String const& message_name) const {
-  return m_radio_messages.contains(message_name);
+void PlayerLog::clear_scanned_objects() {
+    scannedObjects_.clear();
 }
 
-bool PlayerLog::add_radio_message(String const& message_name) {
-  return m_radio_messages.add(message_name);
+bool PlayerLog::has_radio_message(String const& messageName) const {
+    return radioMessages_.contains(messageName);
+}
+
+void PlayerLog::add_radio_message(String const& messageName) {
+    radioMessages_.add(messageName);
 }
 
 void PlayerLog::clear_radio_messages() {
-  m_radio_messages.clear();
+    radioMessages_.clear();
 }
 
-StringSet PlayerLog::cinematics() const {
-  return m_cinematics;
+bool PlayerLog::has_cinematic(String const& name) const {
+    return cinematics_.contains(name);
 }
 
-bool PlayerLog::addCinematic(String const& cinematic) {
-  return m_cinematics.add(cinematic);
+void PlayerLog::add_cinematic(String const& name) {
+    cinematics_.add(name);
 }
 
-void PlayerLog::clearCinematics() {
-  m_cinematics.clear();
+void PlayerLog::clear_cinematics() {
+    cinematics_.clear();
 }
 
-StringList PlayerLog::collections() const {
-  return m_collections.keys();
-}
-
-StringSet PlayerLog::collectables(String const& collection) const {
-  if (auto collectables = m_collections.find_ref(collection))
-    return collectables->get();
-  return {};
+StringList PlayerLog::collectables(String const& collection) const {
+    if (auto entries = collections_.find_ref(collection))
+        return StringList::from(entries->get());
+    return {};
 }
 
 bool PlayerLog::has_collectable(String const& collection, String const& id) const {
-  auto entries = m_collections.find_ref(collection);
-  return entries && entries->get().contains(id);
+    auto entries = collections_.find_ref(collection);
+    return entries && entries->get().contains(id);
 }
 
 bool PlayerLog::add_collectable(String const& collection, String const& collectable) {
-  return m_collections[collection].add(collectable);
+    return collections_[collection].add(collectable);
 }
 
-void PlayerLog::clear_collectables(String const& collection) {
-  m_collections.remove(collection);
-}
-
-}
+}  // namespace Star

@@ -2,7 +2,6 @@ module;
 import star.format;
 import std;
 import star.string;
-import star.list;
 import star.set;
 import star.json;
 
@@ -15,56 +14,55 @@ import star.net_element_group;
 namespace Star {
 
 class RenderCallback;
-class EffectSource;
 class Root;
 
 class EffectEmitter : public NetElementGroup {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<EffectEmitter>, StarException> create(Root& root);
-  ~EffectEmitter() override;
+    EffectEmitter(ConstructionKey, Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<EffectEmitter>, StarException>
+    create(Root& root);
+    ~EffectEmitter() override;
 
-  void add_effect_sources(String const& position, StringSet const& effect_sources);
-  void set_source_position(String name, Vec2F const& position);
-  void set_direction(Direction direction);
-  void set_base_velocity(Vec2F const& velocity);
+    void add_effect_sources(String const& position, StringSet const& effectSources);
+    void set_source_position(String name, Vec2F const& position);
+    void set_direction(Direction direction);
+    void set_base_velocity(Vec2F const& velocity);
 
-  [[nodiscard]] std::expected<void, StarException> tick(float dt, EntityMode mode);
-  void reset();
+    [[nodiscard]] std::expected<void, StarException> tick(float dt, EntityMode mode);
+    void reset();
 
-  [[nodiscard]] std::expected<void, StarException> collect_render_events(RenderCallback& render_callback);
+    [[nodiscard]] std::expected<void, StarException>
+    collect_render_events(RenderCallback& renderCallback);
 
-  [[nodiscard]] std::expected<Json, StarException> to_json() const;
-  [[nodiscard]] std::expected<void, StarException> from_json(Json const& disk_store);
-
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
+    [[nodiscard]] std::expected<void, StarException> from_json(Json const& diskStore);
 private:
-  explicit EffectEmitter(Root& root);
-  using SourceKey = std::pair<String, String>;
-  struct RunningSource {
-    SourceKey key;
-    std::shared_ptr<EffectSource> source;
-  };
-  struct PendingEvents;
-  [[nodiscard]] std::expected<void, StarException> reconcile_sources();
-  Root& m_root;
-  Set<SourceKey> m_new_sources;
-  List<RunningSource> m_sources;
-  NetElementData<Set<SourceKey>> m_active_sources;
-  std::unique_ptr<PendingEvents> m_pending_events;
-  bool m_reconcile = true;
+    using RequestedSource = std::pair<String, String>;
+    struct RunningSource;
+    struct PendingEvents;
+    [[nodiscard]] std::expected<void, StarException> reconcile_sources_();
+    Root& root_;
+    Set<RequestedSource> newSources_;
+    std::vector<RunningSource> sources_;
+    NetElementData<Set<RequestedSource>> activeSources_;
+    std::unique_ptr<PendingEvents> pendingEvents_;
+    bool reconcile_ = true;
 
-  StringMap<Vec2F> m_positions;
-  Direction m_direction = Direction::Right;
-  Vec2F m_base_velocity;
+    StringMap<Vec2F> positions_;
+    Direction direction_ = Direction::Right;
+    Vec2F baseVelocity_;
 
-  bool m_collects_events = false;
+    bool collectsEvents_ = false;
 };
 
-}
+}  // namespace Star
 
 export module star.effect_emitter;
 
 export namespace Star {
 using ::Star::RenderCallback;
 using ::Star::EffectEmitter;
-using ::Star::EffectSource;
-}
+}  // namespace Star

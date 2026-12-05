@@ -27,7 +27,6 @@ import star.audio;
 import star.map;
 import star.ordered_map;
 
-
 import star.application;
 import star.statistics_service;
 import star.p2p_networking_service;
@@ -57,119 +56,142 @@ import star.game_timers;
 import star.pane_manager;
 import star.registered_pane_manager;
 
-
 import star.main_interface_types;
-
 
 import star.image_metadata_database;
 
 namespace Star {
 
-std::expected<std::unique_ptr<MainInterfaceConfig>, StarException> MainInterfaceConfig::loadFromAssets(GuiContext& context) {
-  auto& root = context.root();
-  auto assets = root.assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
+std::expected<std::unique_ptr<MainInterfaceConfig>, StarException>
+MainInterfaceConfig::load_from_assets(GuiContext& context) {
+    auto& root = context.root();
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
 
+    auto config = std::make_unique<MainInterfaceConfig>();
 
-  auto config = std::make_unique<MainInterfaceConfig>();
-
-  {
-    auto json = (*assets)->json("/interface.config:textStyle");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = TextStyle::create(*json);
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->textStyle = std::move(*value);
-  }
-
-  {
-    auto json = (*assets)->json("/interface.config:itemCountRightAnchor");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json_to_vec2i(*json);
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->itemCountRightAnchor = std::move(*value);
-  }
-  {
-    auto json = (*assets)->json("/interface.config:inventoryItemMouseOffset");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json_to_vec2i(*json);
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->inventoryItemMouseOffset = std::move(*value);
-  }
-
-
-
-  {
-    auto json = (*assets)->json("/interface.config:renderVirtualCursor");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json->to_bool();
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->renderVirtualCursor = std::move(*value);
-  }
-  {
-    auto json = (*assets)->json("/interface.config:cursorItemSlot");
-    if (!json) return std::unexpected(std::move(json.error()));
-    config->cursorItemSlot = std::move(*json);
-  }
-
-  {
-    auto json = (*assets)->json("/interface.config:debugOffset");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json_to_vec2i(*json);
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->debugOffset = std::move(*value);
-  }
-  {
-    auto json = (*assets)->json("/interface.config:debugTextStyle");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = TextStyle::create(*json);
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->debugTextStyle = std::move(*value);
-  }
-  {
-    auto json = (*assets)->json("/interface.config:debugSpatialClearTime");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json->to_float();
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->debug_spatial_clear_time = std::move(*value);
-  }
-  {
-    auto json = (*assets)->json("/interface.config:debugMapClearTime");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json->to_float();
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->debug_map_clear_time = std::move(*value);
-  }
-  {
-    auto json = (*assets)->json("/interface.config:debugBackgroundColor");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json_to_color(*json);
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->debugBackgroundColor = std::move(*value);
-  }
-  {
-    auto json = (*assets)->json("/interface.config:debugBackgroundPad");
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto value = json->to_uint();
-    if (!value) return std::unexpected(std::move(value.error()));
-    config->debugBackgroundPad = std::move(*value);
-  }
-
-  auto macros = (*assets)->scan_extension("macros");
-  if (!macros) return std::unexpected(std::move(macros.error()));
-  for (auto const& path : macros->get()) {
-    auto json = (*assets)->json(path.string());
-    if (!json) return std::unexpected(std::move(json.error()));
-    auto entries = json->iterate_object();
-    if (!entries) return std::unexpected(std::move(entries.error()));
-    for (auto const& pair : *entries) {
-      auto commands = json_to_string_list(pair.second);
-      if (!commands) return std::unexpected(std::move(commands.error()));
-      auto added = config->macroCommands.add(pair.first, std::move(*commands));
-      if (!added) return std::unexpected(std::move(added.error()));
+    {
+        auto json = (*assets)->json("/interface.config:textStyle");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = TextStyle::create(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->textStyle = std::move(*value);
     }
-  }
 
-  return config;
+    {
+        auto json = (*assets)->json("/interface.config:itemCountRightAnchor");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json_to_vec2i(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->itemCountRightAnchor = std::move(*value);
+    }
+    {
+        auto json = (*assets)->json("/interface.config:inventoryItemMouseOffset");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json_to_vec2i(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->inventoryItemMouseOffset = std::move(*value);
+    }
+
+    {
+        auto json = (*assets)->json("/interface.config:renderVirtualCursor");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json->to_bool();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->renderVirtualCursor = std::move(*value);
+    }
+    {
+        auto json = (*assets)->json("/interface.config:cursorItemSlot");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        config->cursorItemSlot = std::move(*json);
+    }
+
+    {
+        auto json = (*assets)->json("/interface.config:debugOffset");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json_to_vec2i(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->debugOffset = std::move(*value);
+    }
+    {
+        auto json = (*assets)->json("/interface.config:debugTextStyle");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = TextStyle::create(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->debugTextStyle = std::move(*value);
+    }
+    {
+        auto json = (*assets)->json("/interface.config:debugSpatialClearTime");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json->to_float();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->debugSpatialClearTime = std::move(*value);
+    }
+    {
+        auto json = (*assets)->json("/interface.config:debugMapClearTime");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json->to_float();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->debugMapClearTime = std::move(*value);
+    }
+    {
+        auto json = (*assets)->json("/interface.config:debugBackgroundColor");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json_to_color(*json);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->debugBackgroundColor = std::move(*value);
+    }
+    {
+        auto json = (*assets)->json("/interface.config:debugBackgroundPad");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto value = json->to_uint();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        config->debugBackgroundPad = std::move(*value);
+    }
+
+    auto macros = (*assets)->scan_extension("macros");
+    if (!macros)
+        return std::unexpected(std::move(macros.error()));
+    for (auto const& path : macros->get()) {
+        auto json = (*assets)->json(path.string());
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto entries = json->iterate_object();
+        if (!entries)
+            return std::unexpected(std::move(entries.error()));
+        for (auto const& pair : *entries) {
+            auto commands = json_to_string_list(pair.second);
+            if (!commands)
+                return std::unexpected(std::move(commands.error()));
+            auto added = config->macroCommands.add(pair.first, std::move(*commands));
+            if (!added)
+                return std::unexpected(std::move(added.error()));
+        }
+    }
+
+    return config;
 }
 
-}
+}  // namespace Star

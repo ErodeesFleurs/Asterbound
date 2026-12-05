@@ -56,114 +56,132 @@ import star.label_widget;
 import star.format;
 namespace Star {
 
-LabelWidget::LabelWidget(GuiContext& context, HorizontalAnchor hAnchor, VerticalAnchor vAnchor, std::optional<unsigned> wrapWidth)
-  : Widget(context), m_hAnchor(hAnchor), m_vAnchor(vAnchor), m_wrapWidth(wrapWidth) {}
+LabelWidget::LabelWidget(GuiContext& context, HorizontalAnchor hAnchor, VerticalAnchor vAnchor,
+                         std::optional<unsigned> wrapWidth)
+    : Widget(context),
+      hAnchor_(hAnchor),
+      vAnchor_(vAnchor),
+      wrapWidth_(wrapWidth) {}
 
-std::expected<std::shared_ptr<LabelWidget>, StarException> LabelWidget::create(GuiContext& context, String text,
-    Color const& color, HorizontalAnchor const& hAnchor, VerticalAnchor const& vAnchor,
-    std::optional<unsigned> wrapWidth, std::optional<float> lineSpacing) {
-  auto widget = std::shared_ptr<LabelWidget>(new LabelWidget(context, hAnchor, vAnchor, wrapWidth));
-  auto assets = context.root().assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto json = (*assets)->json("/interface.config:labelTextStyle");
-  if (!json) return std::unexpected(std::move(json.error()));
-  auto style = TextStyle::create(*json);
-  if (!style) return std::unexpected(std::move(style.error()));
-  widget->m_style = std::move(*style);
-  widget->m_style.color = color.to_rgba();
-  if (lineSpacing) widget->m_style.line_spacing = *lineSpacing;
-  auto result = widget->setText(std::move(text));
-  if (!result) return std::unexpected(std::move(result.error()));
-  return widget;
+std::expected<std::shared_ptr<LabelWidget>, StarException>
+LabelWidget::create(GuiContext& context, String text, Color const& color,
+                    HorizontalAnchor const& hAnchor, VerticalAnchor const& vAnchor,
+                    std::optional<unsigned> wrapWidth, std::optional<float> lineSpacing) {
+    auto widget =
+        std::shared_ptr<LabelWidget>(new LabelWidget(context, hAnchor, vAnchor, wrapWidth));
+    auto assets = context.root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto json = (*assets)->json("/interface.config:labelTextStyle");
+    if (!json)
+        return std::unexpected(std::move(json.error()));
+    auto style = TextStyle::create(*json);
+    if (!style)
+        return std::unexpected(std::move(style.error()));
+    widget->style_ = std::move(*style);
+    widget->style_.color = color.to_rgba();
+    if (lineSpacing)
+        widget->style_.lineSpacing = *lineSpacing;
+    auto result = widget->set_text(std::move(text));
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return widget;
 }
 
 String const& LabelWidget::text() const {
-  return m_text;
+    return text_;
 }
 
-std::optional<unsigned> LabelWidget::getTextCharLimit() const {
-  return m_textCharLimit;
+std::optional<unsigned> LabelWidget::get_text_char_limit() const {
+    return textCharLimit_;
 }
 
-std::expected<void, StarException> LabelWidget::setText(String newText) {
-  m_text = std::move(newText);
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_text(String newText) {
+    text_ = std::move(newText);
+    return update_text_region_();
 }
 
-std::expected<void, StarException> LabelWidget::setFontSize(int fontSize) {
-  m_style.font_size = fontSize;
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_font_size(int fontSize) {
+    style_.fontSize = fontSize;
+    return update_text_region_();
 }
 
-void LabelWidget::setFontMode(FontMode fontMode) {
-  m_style.shadow = fontModeToColor(fontMode).to_rgba();
+void LabelWidget::set_font_mode(FontMode fontMode) {
+    style_.shadow = font_mode_to_color(fontMode).to_rgba();
 }
 
-void LabelWidget::setColor(Color newColor) {
-  m_style.color = newColor.to_rgba();
+void LabelWidget::set_color(Color newColor) {
+    style_.color = newColor.to_rgba();
 }
 
-std::expected<void, StarException> LabelWidget::setFont(String const& font) {
-  m_style.font = font;
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_font(String const& font) {
+    style_.font = font;
+    return update_text_region_();
 }
 
-std::expected<void, StarException> LabelWidget::setAnchor(HorizontalAnchor hAnchor, VerticalAnchor vAnchor) {
-  m_hAnchor = hAnchor;
-  m_vAnchor = vAnchor;
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_anchor(HorizontalAnchor hAnchor,
+                                                           VerticalAnchor vAnchor) {
+    hAnchor_ = hAnchor;
+    vAnchor_ = vAnchor;
+    return update_text_region_();
 }
 
-std::expected<void, StarException> LabelWidget::setWrapWidth(std::optional<unsigned> wrapWidth) {
-  m_wrapWidth = wrapWidth;
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_wrap_width(std::optional<unsigned> wrapWidth) {
+    wrapWidth_ = wrapWidth;
+    return update_text_region_();
 }
 
-std::expected<void, StarException> LabelWidget::setLineSpacing(std::optional<float> lineSpacing) {
-  m_style.line_spacing = lineSpacing.value_or(default_line_spacing);
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_line_spacing(std::optional<float> lineSpacing) {
+    style_.lineSpacing = lineSpacing.value_or(DEFAULT_LINE_SPACING);
+    return update_text_region_();
 }
 
-std::expected<void, StarException> LabelWidget::setDirectives(String const& directives) {
-  m_style.directives = directives;
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_directives(String const& directives) {
+    style_.directives = directives;
+    return update_text_region_();
 }
 
-std::expected<void, StarException> LabelWidget::setTextCharLimit(std::optional<unsigned> charLimit) {
-  m_textCharLimit = charLimit;
-  return updateTextRegion();
+std::expected<void, StarException>
+LabelWidget::set_text_char_limit(std::optional<unsigned> charLimit) {
+    textCharLimit_ = charLimit;
+    return update_text_region_();
 }
 
-std::expected<void, StarException> LabelWidget::setTextStyle(TextStyle const& textStyle) {
-  m_style = textStyle;
-  return updateTextRegion();
+std::expected<void, StarException> LabelWidget::set_text_style(TextStyle const& textStyle) {
+    style_ = textStyle;
+    return update_text_region_();
 }
 
-
-RectI LabelWidget::relativeBoundRect() const {
-  return RectI(m_textRegion).translated(relativePosition());
+RectI LabelWidget::relative_bound_rect() const {
+    return RectI(textRegion_).translated(relative_position());
 }
 
-RectI LabelWidget::getScissorRect() const {
-  return noScissor();
+RectI LabelWidget::get_scissor_rect() const {
+    return no_scissor();
 }
 
-std::expected<void, StarException> LabelWidget::renderImpl() {
-  auto style = context().setTextStyle(m_style);
-  if (!style) return std::unexpected(std::move(style.error()));
-  auto result = context().renderInterfaceText(m_text, {Vec2F(screenPosition()), m_hAnchor, m_vAnchor, m_wrapWidth, m_textCharLimit});
-  if (!result) return std::unexpected(std::move(result.error()));
-  return {};
+std::expected<void, StarException> LabelWidget::render_impl() {
+    auto style = context().set_text_style(style_);
+    if (!style)
+        return std::unexpected(std::move(style.error()));
+    auto result = context().render_interface_text(text_, {Vec2F(screen_position()), hAnchor_,
+                                                          vAnchor_, wrapWidth_, textCharLimit_});
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return {};
 }
 
-std::expected<void, StarException> LabelWidget::updateTextRegion() {
-  auto style = context().setTextStyle(m_style);
-  if (!style) return std::unexpected(std::move(style.error()));
-  auto region = context().determineInterfaceTextSize(m_text, {Vec2F(), m_hAnchor, m_vAnchor, m_wrapWidth, m_textCharLimit});
-  if (!region) return std::unexpected(std::move(region.error()));
-  m_textRegion = RectI(*region);
-  setSize(m_textRegion.size());
-  return {};
+std::expected<void, StarException> LabelWidget::update_text_region_() {
+    auto style = context().set_text_style(style_);
+    if (!style)
+        return std::unexpected(std::move(style.error()));
+    auto region = context().determine_interface_text_size(text_, {Vec2F(), hAnchor_, vAnchor_,
+                                                                  wrapWidth_, textCharLimit_});
+    if (!region)
+        return std::unexpected(std::move(region.error()));
+    textRegion_ = RectI(*region);
+    set_size(textRegion_.size());
+    return {};
 }
 
-}
+}  // namespace Star

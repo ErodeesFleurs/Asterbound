@@ -5,12 +5,12 @@
 #define FIXTURE_EXPORT __attribute__((visibility("default")))
 #endif
 FIXTURE_EXPORT int asterbound_fixture_transform(int value) {
-  return value * 3 + 1;
+    return value * 3 + 1;
 }
 
 FIXTURE_EXPORT int asterbound_fixture_exchange(int value) {
-  static int state;
-  int previous = state;
-  state = value;
-  return previous;
+    static int state;
+    int previous = state;
+    state = value;
+    return previous;
 }

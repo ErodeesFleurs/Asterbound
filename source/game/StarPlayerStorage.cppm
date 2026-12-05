@@ -1,72 +1,14 @@
 module;
 import star.format;
-import star.xx_hash;
 import star.json;
 import star.ordered_map;
-import star.data_stream;
 import star.bi_map;
-import star.id_map;
 import star.set;
-import star.btree;
-import star.lru_cache;
-import star.data_stream_devices;
-import star.thread;
-import star.btree_database;
-import star.casting;
-import star.ordered_set;
+import star.map;
 import star.list;
-import star.game_types;
 import star.string;
-import star.rpc_promise;
-import star.random;
-import star.perlin;
-import star.weighted_pool;
-import star.strong_typedef;
 import std;
-import star.worker_pool;
-
-import star.sector_array_2d;
-import star.color;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-
-
 import star.uuid;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.collision_block;
-import star.liquid_types;
-import star.tile_damage;
-import star.tile_sector_array;
-import star.animation;
-import star.particle;
-import star.weather_types;
-import star.celestial_coordinate;
-import star.sky_types;
-import star.force_regions;
-import star.world_parameters;
-import star.celestial_parameters;
-import star.world_layout;
-import star.collision_generator;
-import star.world_tiles;
-import star.interaction_types;
-import star.item_descriptor;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.tile_entity;
-import star.inspectable_entity;
-import star.plant;
-import star.plant_database;
-import star.biome_placement;
-import star.lua_root;
-import star.versioning_database;
 import star.world_storage;
 
 namespace Star {
@@ -76,59 +18,90 @@ class Root;
 class Player;
 
 class PlayerStorage {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
+
+    struct SavedPlayer {
+        Json data;
+        std::optional<String> searchableName;
+        std::size_t searchableLength = 0;
+    };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<PlayerStorage>, StarException> create(Root& root, String const& storageDir);
-  ~PlayerStorage();
+    class StoredPlayerSnapshot {
+        friend class PlayerStorage;
+    public:
+        bool operator==(StoredPlayerSnapshot const&) const = default;
+    private:
+        StoredPlayerSnapshot(Uuid uuid, std::shared_ptr<SavedPlayer const> entry);
+        Uuid uuid_;
+        std::shared_ptr<SavedPlayer const> entry_;
+    };
 
-  std::size_t playerCount() const;
-  // Returns nothing if index is out of bounds.
-  std::optional<Uuid> playerUuidAt(std::size_t index);
-  // Returns nothing if name doesn't match a player.
-  [[nodiscard]] std::expected<std::optional<Uuid>, StarException> playerUuidByName(String const& name, std::optional<Uuid> except = {});
-  // Returns nothing if name doesn't match a player.
-  [[nodiscard]] std::expected<List<Uuid>, StarException> playerUuidListByName(String const& name, std::optional<Uuid> except = {});
+    [[nodiscard]] static std::expected<std::shared_ptr<PlayerStorage>, StarException>
+    create(Root& root, String const& storageDir);
+    PlayerStorage(ConstructionKey, Root& root);
+    ~PlayerStorage();
 
-  // Also returns the diskStore Json if needed.
-  [[nodiscard]] std::expected<Json, StarException> savePlayer(std::shared_ptr<Player> const& player);
+    std::size_t player_count() const;
+    // Returns nothing if index is out of bounds.
+    std::optional<Uuid> player_uuid_at(std::size_t index) const;
+    // Capture the ordered UUIDs and their immutable save data under one lock.
+    [[nodiscard]] std::vector<std::pair<Uuid, Json>> ordered_player_data() const;
+    // Returns nothing if name doesn't match a player.
+    [[nodiscard]] std::expected<std::optional<Uuid>, StarException>
+    player_uuid_by_name(String const& name, std::optional<Uuid> except = {}) const;
+    [[nodiscard]] std::expected<List<Uuid>, StarException>
+    player_uuid_list_by_name(String const& name, std::optional<Uuid> except = {}) const;
 
-  std::optional<Json> maybeGetPlayerData(Uuid const& uuid);
-  [[nodiscard]] std::expected<Json, StarException> getPlayerData(Uuid const& uuid);
-  [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException> loadPlayer(Uuid const& uuid);
-  [[nodiscard]] std::expected<void, StarException> deletePlayer(Uuid const& uuid);
+    // Temporary players are not serialized or indexed; their result is null.
+    [[nodiscard]] std::expected<Json, StarException> save_player(Player& player);
 
-  [[nodiscard]] std::expected<WorldChunks, StarException> loadShipData(Uuid const& uuid);
-  [[nodiscard]] std::expected<void, StarException> applyShipUpdates(Uuid const& uuid, WorldChunks const& updates);
+    std::optional<Json> maybe_get_player_data(Uuid const& uuid) const;
+    [[nodiscard]] std::expected<Json, StarException> get_player_data(Uuid const& uuid) const;
+    std::optional<StoredPlayerSnapshot> player_snapshot(Uuid const& uuid) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
+    load_player(StoredPlayerSnapshot const& snapshot);
+    [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
+    load_player(Uuid const& uuid);
+    [[nodiscard]] std::expected<void, StarException> delete_player(Uuid const& uuid);
 
-  // Move the given player to the top of the player ordering.
-  [[nodiscard]] std::expected<void, StarException> moveToFront(Uuid const& uuid);
+    [[nodiscard]] std::expected<WorldChunks, StarException> load_ship_data(Uuid const& uuid);
+    [[nodiscard]] std::expected<void, StarException> apply_ship_updates(Uuid const& uuid,
+                                                                        WorldChunks const& updates);
 
-  // Copy all the player relevant files for this uuid into .bak1 .bak2 etc
-  // files for however many backups are configured
-  [[nodiscard]] std::expected<void, StarException> backupCycle(Uuid const& uuid);
+    // Move the given player to the top of the player ordering.
+    [[nodiscard]] std::expected<void, StarException> move_to_front(Uuid const& uuid);
 
-  // Get / Set PlayerStorage global metadata
-  [[nodiscard]] std::expected<void, StarException> setMetadata(String key, Json value);
-  [[nodiscard]] std::expected<Json, StarException> getMetadata(String const& key);
+    // Copy all the player relevant files for this uuid into .bak1 .bak2 etc
+    // files for however many backups are configured
+    [[nodiscard]] std::expected<void, StarException> backup_cycle(Uuid const& uuid);
 
+    // Get / Set PlayerStorage global metadata
+    [[nodiscard]] std::expected<void, StarException> set_metadata(String key, Json value);
+    [[nodiscard]] Json get_metadata(String const& key) const;
 private:
-  explicit PlayerStorage(Root& root);
-  [[nodiscard]] std::expected<void, StarException> initialize(String const& storageDir);
-  Root& m_root;
-  [[nodiscard]] std::expected<std::reference_wrapper<String const>, StarException> uuidFileName(Uuid const& uuid);
-  [[nodiscard]] std::expected<void, StarException> writeMetadata();
+    static SavedPlayer make_saved_player_(Json data, std::shared_ptr<String const> const& name);
+    [[nodiscard]] std::expected<void, StarException> initialize_(String const& storageDir);
+    Root& root_;
+    [[nodiscard]] std::expected<void, StarException> write_metadata_locked_();
 
-  mutable std::recursive_mutex m_mutex;
-  bool m_initialized = false;
-  String m_storageDirectory;
-  String m_backupDirectory;
-  OrderedHashMap<Uuid, Json> m_savedPlayersCache;
-  BiMap<Uuid, String> m_playerFileNames;
-  JsonObject m_metadata;
-  // Only acknowledge metadata after a successful load or durable replacement.
-  std::optional<Json> m_writtenMetadata;
+    mutable std::recursive_mutex mutex_;
+    bool initialized_ = false;
+    String storageDirectory_;
+    String backupDirectory_;
+    OrderedHashMap<Uuid, std::shared_ptr<SavedPlayer const>> savedPlayers_;
+    BiMap<Uuid, String> playerFileNames_;
+    HashSet<String> reservedPlayerFileNames_;
+    HashMap<Uuid, StringList> duplicatePlayerFiles_;
+    JsonObject metadata_;
+    // Only acknowledge metadata after a successful load or durable replacement.
+    std::optional<Json> writtenMetadata_;
+    bool orderDirty_ = true;
+    bool metadataDirty_ = true;
 };
 
-}
+}  // namespace Star
 
 export module star.player_storage;
 

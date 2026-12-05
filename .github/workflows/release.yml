@@ -1,0 +1,56 @@
+name: Publish release
+run-name: Publish Asterbound ${{ inputs.version }} from Build ${{ inputs.build_run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Product version already built on main (four numbers, no v prefix)'
+        required: true
+        type: string
+      build_run_id:
+        description: 'Successful all-platform Build run ID for this main commit'
+        required: true
+        type: string
+      signatures:
+        description: 'Offline signatures: JSON object mapping five update ZIP filenames to hex signatures (never paste a key)'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: asterbound-stable-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check release version and Build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cmake -P cmake/AsterboundVersion.cmake
+          python3 scripts/ci/check-release-build.py "$VERSION" "$BUILD_RUN_ID"
+      - name: Verify distributions and offline signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASTERBOUND_UPDATE_PUBLIC_KEY: ${{ vars.ASTERBOUND_UPDATE_PUBLIC_KEY }}
+          RELEASE_SIGNATURES: ${{ inputs.signatures }}
+        run: python3 scripts/ci/stage-release.py "$BUILD_RUN_ID" "$VERSION" "$RUNNER_TEMP/release-assets"
+      - name: Upload verified files and publish as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/publish-release.py "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/release-assets"

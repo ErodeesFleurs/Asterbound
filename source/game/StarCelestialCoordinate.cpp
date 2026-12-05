@@ -33,235 +33,254 @@ import star.data_stream_extra;
 
 namespace Star {
 
-CelestialCoordinate::CelestialCoordinate() : m_planetary_orbit_number(0), m_satellite_orbit_number(0) {}
+CelestialCoordinate::CelestialCoordinate() : planetaryOrbitNumber_(0), satelliteOrbitNumber_(0) {}
 
-CelestialCoordinate::CelestialCoordinate(Vec3I location, int planetary_orbit_number, int satellite_orbit_number)
-  : m_location(std::move(location)),
-    m_planetary_orbit_number(planetary_orbit_number),
-    m_satellite_orbit_number(satellite_orbit_number) {}
+CelestialCoordinate::CelestialCoordinate(Vec3I location, int planetaryOrbitNumber,
+                                         int satelliteOrbitNumber)
+    : location_(std::move(location)),
+      planetaryOrbitNumber_(planetaryOrbitNumber),
+      satelliteOrbitNumber_(satelliteOrbitNumber) {}
 
 namespace {
 
 bool valid_orbits(int planet, int satellite) {
-  return planet >= 0 && satellite >= 0 && (planet != 0 || satellite == 0);
+    return planet >= 0 && satellite >= 0 && (planet != 0 || satellite == 0);
 }
 
 std::expected<CelestialCoordinate, StarException> parse_coordinate(String const& text) {
-  auto null_name = text.equals_ignore_case("null");
-  if (!null_name)
-    return std::unexpected(std::move(null_name.error()));
-  if (text.empty() || *null_name)
-    return CelestialCoordinate();
+    auto nullName = text.equals_ignore_case("null");
+    if (!nullName)
+        return std::unexpected(std::move(nullName.error()));
+    if (text.empty() || *nullName)
+        return CelestialCoordinate();
 
-  // split_any historically accepts runs of any of these three separators.
-  constexpr std::string_view separators = " _:";
-  std::string_view remaining(text.utf8());
-  std::array<int, 5> components{};
-  std::size_t count = 0;
-  for (;;) {
-    auto start = remaining.find_first_not_of(separators);
-    if (start == std::string_view::npos)
-      break;
-    remaining.remove_prefix(start);
-    auto token = remaining.substr(0, remaining.find_first_of(separators));
-    if (count == components.size())
-      return std::unexpected(CelestialException("Too many celestial coordinate components"));
-    auto parsed = std::from_chars(token.data(), token.data() + token.size(), components[count++]);
-    if (parsed.ec != std::errc() || parsed.ptr != token.data() + token.size())
-      return std::unexpected(CelestialException(Star::format("Invalid integer coordinate component '{}'", token)));
-    remaining.remove_prefix(token.size());
-  }
-  if (count < 3 || !valid_orbits(components[3], components[4]))
-    return std::unexpected(CelestialException("Invalid celestial coordinate hierarchy"));
-  return CelestialCoordinate({components[0], components[1], components[2]}, components[3], components[4]);
+    // split_any historically accepts runs of any of these three separators.
+    constexpr std::string_view SEPARATORS = " _:";
+    std::string_view remaining(text.utf8());
+    std::array<int, 5> components{};
+    std::size_t count = 0;
+    for (;;) {
+        auto start = remaining.find_first_not_of(SEPARATORS);
+        if (start == std::string_view::npos)
+            break;
+        remaining.remove_prefix(start);
+        auto token = remaining.substr(0, remaining.find_first_of(SEPARATORS));
+        if (count == components.size())
+            return std::unexpected(CelestialException("Too many celestial coordinate components"));
+        auto parsed =
+            std::from_chars(token.data(), token.data() + token.size(), components[count++]);
+        if (parsed.ec != std::errc() || parsed.ptr != token.data() + token.size())
+            return std::unexpected(CelestialException(
+                Star::format("Invalid integer coordinate component '{}'", token)));
+        remaining.remove_prefix(token.size());
+    }
+    if (count < 3 || !valid_orbits(components[3], components[4]))
+        return std::unexpected(CelestialException("Invalid celestial coordinate hierarchy"));
+    return CelestialCoordinate({components[0], components[1], components[2]}, components[3],
+                               components[4]);
 }
 
-}
+}  // namespace
 
 std::expected<CelestialCoordinate, StarException> CelestialCoordinate::create(Json const& value) {
-  if (value.is_null())
-    return CelestialCoordinate();
-  if (value.is_type(Json::Type::String)) {
-    auto text = value.string_ptr();
-    if (!text)
-      return std::unexpected(std::move(text.error()));
-    auto parsed = parse_coordinate(**text);
-    if (!parsed)
-      return std::unexpected(CelestialException(Star::format("Error parsing CelestialCoordinate from '{}'", **text), parsed.error()));
-    return parsed;
-  }
-  if (!value.is_type(Json::Type::Object))
-    return std::unexpected(CelestialException(Star::format("Improper celestial coordinate type {}", value.type_name())));
+    if (value.is_null())
+        return CelestialCoordinate();
+    if (value.is_type(Json::Type::String)) {
+        auto text = value.string_ptr();
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        auto parsed = parse_coordinate(**text);
+        if (!parsed)
+            return std::unexpected(
+                CelestialException(Star::format("Error parsing CelestialCoordinate from '{}'",
+                                                **text),
+                                   parsed.error()));
+        return parsed;
+    }
+    if (!value.is_type(Json::Type::Object))
+        return std::unexpected(CelestialException(
+            Star::format("Improper celestial coordinate type {}", value.type_name())));
 
-  auto position = value.get("location").and_then(celestial_integer_vector<3>);
-  if (!position)
-    return std::unexpected(std::move(position.error()));
-  auto orbit = [&](String const& key) -> std::expected<int, StarException> {
-    auto field = value.find(key);
-    if (!field)
-      return std::unexpected(std::move(field.error()));
-    if (!*field || (*field)->get().is_null())
-      return 0;
-    return celestial_integer((*field)->get());
-  };
-  auto planet = orbit("planet");
-  if (!planet)
-    return std::unexpected(std::move(planet.error()));
-  auto satellite = orbit("satellite");
-  if (!satellite)
-    return std::unexpected(std::move(satellite.error()));
-  if (!valid_orbits(*planet, *satellite))
-    return std::unexpected(CelestialException("Invalid celestial coordinate hierarchy"));
-  return CelestialCoordinate(*position, *planet, *satellite);
+    auto position = value.get("location").and_then(celestial_integer_vector<3>);
+    if (!position)
+        return std::unexpected(std::move(position.error()));
+    auto orbit = [&](String const& key) -> std::expected<int, StarException> {
+        auto field = value.find(key);
+        if (!field)
+            return std::unexpected(std::move(field.error()));
+        if (!*field || (*field)->get().is_null())
+            return 0;
+        return celestial_integer((*field)->get());
+    };
+    auto planet = orbit("planet");
+    if (!planet)
+        return std::unexpected(std::move(planet.error()));
+    auto satellite = orbit("satellite");
+    if (!satellite)
+        return std::unexpected(std::move(satellite.error()));
+    if (!valid_orbits(*planet, *satellite))
+        return std::unexpected(CelestialException("Invalid celestial coordinate hierarchy"));
+    return CelestialCoordinate(*position, *planet, *satellite);
 }
 
 bool CelestialCoordinate::is_null() const {
-  return m_location == Vec3I() && m_planetary_orbit_number == 0 && m_satellite_orbit_number == 0;
+    return location_ == Vec3I() && planetaryOrbitNumber_ == 0 && satelliteOrbitNumber_ == 0;
 }
 
 bool CelestialCoordinate::is_system() const {
-  return m_planetary_orbit_number == 0 && m_satellite_orbit_number == 0 && m_location != Vec3I();
+    return planetaryOrbitNumber_ == 0 && satelliteOrbitNumber_ == 0 && location_ != Vec3I();
 }
 
 bool CelestialCoordinate::is_planetary_body() const {
-  return m_planetary_orbit_number > 0 && m_satellite_orbit_number == 0;
+    return planetaryOrbitNumber_ > 0 && satelliteOrbitNumber_ == 0;
 }
 
 bool CelestialCoordinate::is_satellite_body() const {
-  return m_planetary_orbit_number > 0 && m_satellite_orbit_number > 0;
+    return planetaryOrbitNumber_ > 0 && satelliteOrbitNumber_ > 0;
 }
 
 Vec3I CelestialCoordinate::location() const {
-  return m_location;
+    return location_;
 }
 
 std::expected<CelestialCoordinate, StarException> CelestialCoordinate::system() const {
-  if (is_null())
-    return std::unexpected(CelestialException("CelestialCoordinate::system() called on null coordinate"));
-  return CelestialCoordinate(m_location, 0, 0);
+    if (is_null())
+        return std::unexpected(
+            CelestialException("CelestialCoordinate::system() called on null coordinate"));
+    return CelestialCoordinate(location_, 0, 0);
 }
 
 std::expected<CelestialCoordinate, StarException> CelestialCoordinate::planet() const {
-  if (is_planetary_body())
-    return *this;
-  if (is_satellite_body())
-    return CelestialCoordinate(m_location, m_planetary_orbit_number, 0);
-  return std::unexpected(CelestialException("CelestialCoordinate::planet() called on null or system coordinate type"));
+    if (is_planetary_body())
+        return *this;
+    if (is_satellite_body())
+        return CelestialCoordinate(location_, planetaryOrbitNumber_, 0);
+    return std::unexpected(CelestialException(
+        "CelestialCoordinate::planet() called on null or system coordinate type"));
 }
 
 std::expected<int, StarException> CelestialCoordinate::orbit_number() const {
-  if (is_satellite_body())
-    return m_satellite_orbit_number;
-  if (is_planetary_body())
-    return m_planetary_orbit_number;
-  if (is_system())
-    return 0;
-  return std::unexpected(CelestialException("CelestialCoordinate::orbit_number() called on null coordinate"));
+    if (is_satellite_body())
+        return satelliteOrbitNumber_;
+    if (is_planetary_body())
+        return planetaryOrbitNumber_;
+    if (is_system())
+        return 0;
+    return std::unexpected(
+        CelestialException("CelestialCoordinate::orbit_number() called on null coordinate"));
 }
 
 std::expected<CelestialCoordinate, StarException> CelestialCoordinate::parent() const {
-  if (is_satellite_body())
-    return CelestialCoordinate(m_location, m_planetary_orbit_number, 0);
-  if (is_planetary_body())
-    return CelestialCoordinate(m_location, 0, 0);
-  return std::unexpected(CelestialException("CelestialCoordinate::parent() called on null or system coordinate"));
+    if (is_satellite_body())
+        return CelestialCoordinate(location_, planetaryOrbitNumber_, 0);
+    if (is_planetary_body())
+        return CelestialCoordinate(location_, 0, 0);
+    return std::unexpected(
+        CelestialException("CelestialCoordinate::parent() called on null or system coordinate"));
 }
 
-std::expected<CelestialCoordinate, StarException> CelestialCoordinate::child(int orbit_number) const {
-  if (orbit_number <= 0)
-    return std::unexpected(CelestialException("Child orbit number must be positive"));
-  if (is_system())
-    return CelestialCoordinate(m_location, orbit_number, 0);
-  if (is_planetary_body())
-    return CelestialCoordinate(m_location, m_planetary_orbit_number, orbit_number);
-  return std::unexpected(CelestialException("CelestialCoordinate::child called on null or satellite coordinate"));
+std::expected<CelestialCoordinate, StarException>
+CelestialCoordinate::child(int orbitNumber) const {
+    if (orbitNumber <= 0)
+        return std::unexpected(CelestialException("Child orbit number must be positive"));
+    if (is_system())
+        return CelestialCoordinate(location_, orbitNumber, 0);
+    if (is_planetary_body())
+        return CelestialCoordinate(location_, planetaryOrbitNumber_, orbitNumber);
+    return std::unexpected(
+        CelestialException("CelestialCoordinate::child called on null or satellite coordinate"));
 }
 
 Json CelestialCoordinate::to_json() const {
-  if (is_null()) {
-    return Json();
-  } else {
-    return JsonObject{{"location", json_from_vec3i(m_location)},
-        {"planet", m_planetary_orbit_number},
-        {"satellite", m_satellite_orbit_number}};
-  }
+    if (is_null()) {
+        return Json();
+    } else {
+        return JsonObject{{"location", json_from_vec3i(location_)},
+                          {"planet", planetaryOrbitNumber_},
+                          {"satellite", satelliteOrbitNumber_}};
+    }
 }
 
 String CelestialCoordinate::id() const {
-  return Star::to_string(*this);
+    return Star::to_string(*this);
 }
 
 double CelestialCoordinate::distance(CelestialCoordinate const& rhs) const {
-  return Vec2D(double(m_location[0]) - rhs.m_location[0], double(m_location[1]) - rhs.m_location[1]).magnitude();
+    return Vec2D(double(location_[0]) - rhs.location_[0], double(location_[1]) - rhs.location_[1])
+        .magnitude();
 }
 
 String CelestialCoordinate::filename() const {
-  auto filename = id().utf8();
-  std::replace(filename.begin(), filename.end(), ':', '_');
-  return filename;
+    auto filename = id().utf8();
+    std::replace(filename.begin(), filename.end(), ':', '_');
+    return filename;
 }
 
 CelestialCoordinate::operator bool() const {
-  return !is_null();
+    return !is_null();
 }
 
 bool CelestialCoordinate::operator<(CelestialCoordinate const& rhs) const {
-  return std::tie(m_location, m_planetary_orbit_number, m_satellite_orbit_number)
-      < std::tie(rhs.m_location, rhs.m_planetary_orbit_number, rhs.m_satellite_orbit_number);
+    return std::tie(location_, planetaryOrbitNumber_, satelliteOrbitNumber_) <
+           std::tie(rhs.location_, rhs.planetaryOrbitNumber_, rhs.satelliteOrbitNumber_);
 }
 
 bool CelestialCoordinate::operator==(CelestialCoordinate const& rhs) const {
-  return std::tie(m_location, m_planetary_orbit_number, m_satellite_orbit_number)
-      == std::tie(rhs.m_location, rhs.m_planetary_orbit_number, rhs.m_satellite_orbit_number);
+    return std::tie(location_, planetaryOrbitNumber_, satelliteOrbitNumber_) ==
+           std::tie(rhs.location_, rhs.planetaryOrbitNumber_, rhs.satelliteOrbitNumber_);
 }
 
 bool CelestialCoordinate::operator!=(CelestialCoordinate const& rhs) const {
-  return std::tie(m_location, m_planetary_orbit_number, m_satellite_orbit_number)
-      != std::tie(rhs.m_location, rhs.m_planetary_orbit_number, rhs.m_satellite_orbit_number);
+    return std::tie(location_, planetaryOrbitNumber_, satelliteOrbitNumber_) !=
+           std::tie(rhs.location_, rhs.planetaryOrbitNumber_, rhs.satelliteOrbitNumber_);
 }
 
 void write_text(TextBuffer& buffer, CelestialCoordinate const& coord) {
-  if (coord.is_null()) {
-    append_text(buffer, "null");
-  } else {
-    std::format_to(std::back_inserter(buffer), "{}:{}:{}", coord.m_location[0], coord.m_location[1], coord.m_location[2]);
+    if (coord.is_null()) {
+        append_text(buffer, "null");
+    } else {
+        std::format_to(std::back_inserter(buffer), "{}:{}:{}", coord.location_[0],
+                       coord.location_[1], coord.location_[2]);
 
-    if (coord.m_planetary_orbit_number) {
-      std::format_to(std::back_inserter(buffer), ":{}", coord.m_planetary_orbit_number);
-      if (coord.m_satellite_orbit_number)
-        std::format_to(std::back_inserter(buffer), ":{}", coord.m_satellite_orbit_number);
+        if (coord.planetaryOrbitNumber_) {
+            std::format_to(std::back_inserter(buffer), ":{}", coord.planetaryOrbitNumber_);
+            if (coord.satelliteOrbitNumber_)
+                std::format_to(std::back_inserter(buffer), ":{}", coord.satelliteOrbitNumber_);
+        }
     }
-  }
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, CelestialCoordinate& coordinate) {
-  CelestialCoordinate decoded;
-  auto location = ds.read(decoded.m_location);
-  if (!location)
-    return std::unexpected(std::move(location.error()));
-  auto planet = ds.read(decoded.m_planetary_orbit_number);
-  if (!planet)
-    return std::unexpected(std::move(planet.error()));
-  auto satellite = ds.read(decoded.m_satellite_orbit_number);
-  if (!satellite)
-    return std::unexpected(std::move(satellite.error()));
-  if (!valid_orbits(decoded.m_planetary_orbit_number, decoded.m_satellite_orbit_number))
-    return std::unexpected(CelestialException("Invalid celestial coordinate hierarchy in stream"));
-  coordinate = std::move(decoded);
-  return std::ref(ds);
+std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, CelestialCoordinate& coordinate) {
+    CelestialCoordinate decoded;
+    auto location = ds.read(decoded.location_);
+    if (!location)
+        return std::unexpected(std::move(location.error()));
+    auto planet = ds.read(decoded.planetaryOrbitNumber_);
+    if (!planet)
+        return std::unexpected(std::move(planet.error()));
+    auto satellite = ds.read(decoded.satelliteOrbitNumber_);
+    if (!satellite)
+        return std::unexpected(std::move(satellite.error()));
+    if (!valid_orbits(decoded.planetaryOrbitNumber_, decoded.satelliteOrbitNumber_))
+        return std::unexpected(
+            CelestialException("Invalid celestial coordinate hierarchy in stream"));
+    coordinate = std::move(decoded);
+    return std::ref(ds);
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, CelestialCoordinate const& coordinate) {
-  auto location = ds.write(coordinate.m_location);
-  if (!location)
-    return std::unexpected(std::move(location.error()));
-  auto planet = ds.write(coordinate.m_planetary_orbit_number);
-  if (!planet)
-    return std::unexpected(std::move(planet.error()));
-  auto satellite = ds.write(coordinate.m_satellite_orbit_number);
-  if (!satellite)
-    return std::unexpected(std::move(satellite.error()));
-  return std::ref(ds);
+std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, CelestialCoordinate const& coordinate) {
+    auto location = ds.write(coordinate.location_);
+    if (!location)
+        return std::unexpected(std::move(location.error()));
+    auto planet = ds.write(coordinate.planetaryOrbitNumber_);
+    if (!planet)
+        return std::unexpected(std::move(planet.error()));
+    auto satellite = ds.write(coordinate.satelliteOrbitNumber_);
+    if (!satellite)
+        return std::unexpected(std::move(satellite.error()));
+    return std::ref(ds);
 }
 
-}
+}  // namespace Star

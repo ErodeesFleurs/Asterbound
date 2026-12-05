@@ -56,140 +56,150 @@ import star.image_widget;
 import star.format;
 namespace Star {
 
-std::expected<std::shared_ptr<ImageWidget>, StarException> ImageWidget::create(GuiContext& context, String const& image) {
-  auto widget = std::shared_ptr<ImageWidget>(new ImageWidget(context));
-  auto result = widget->setImage(image);
-  if (!result) return std::unexpected(std::move(result.error()));
-  return widget;
+std::expected<std::shared_ptr<ImageWidget>, StarException>
+ImageWidget::create(GuiContext& context, String const& image) {
+    auto widget = std::shared_ptr<ImageWidget>(new ImageWidget(context));
+    auto result = widget->set_image(image);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return widget;
 }
 
 ImageWidget::ImageWidget(GuiContext& context) : Widget(context) {
-  m_centered = false;
-  m_trim = false;
-  m_scale = 1;
-  m_rotation = 0;
-  m_maxSize = Vec2I{4096, 4096};
-  m_minSize = Vec2I{0, 0};
-  m_offset = Vec2I{0, 0};
+    centered_ = false;
+    trim_ = false;
+    scale_ = 1;
+    rotation_ = 0;
+    maxSize_ = Vec2I{4096, 4096};
+    minSize_ = Vec2I{0, 0};
+    offset_ = Vec2I{0, 0};
 }
 
-std::expected<void, StarException> ImageWidget::renderImpl() {
-  auto screenPos = screenPosition();
-  for (auto const& drawable : m_drawables) {
-    auto result = context().drawDrawable(drawable, Vec2F(screenPos) * context().interfaceScale() + Vec2F(m_offset), context().interfaceScale(), Vec4B::filled(255));
-    if (!result) return std::unexpected(std::move(result.error()));
-  }
-  return {};
+std::expected<void, StarException> ImageWidget::render_impl() {
+    auto screenPos = screen_position();
+    for (auto const& drawable : drawables_) {
+        auto result =
+            context().draw_drawable(drawable,
+                                    Vec2F(screenPos) * context().interface_scale() + Vec2F(offset_),
+                                    context().interface_scale(), Vec4B::filled(255));
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
 bool ImageWidget::interactive() const {
-  return false;
+    return false;
 }
 
-std::expected<void, StarException> ImageWidget::setImage(String const& image) {
-  if (image.empty())
-    return setDrawables({});
-  auto metadata = context().root().image_metadata_database();
-  if (!metadata) return std::unexpected(std::move(metadata.error()));
-  auto drawable = Drawable::make_image(**metadata, image, 1.0f, false, Vec2F());
-  if (!drawable) return std::unexpected(std::move(drawable.error()));
-  return setDrawables({std::move(*drawable)});
+std::expected<void, StarException> ImageWidget::set_image(String const& image) {
+    if (image.empty())
+        return set_drawables({});
+    auto metadata = context().root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    auto drawable = Drawable::make_image(**metadata, image, 1.0f, false, Vec2F());
+    if (!drawable)
+        return std::unexpected(std::move(drawable.error()));
+    return set_drawables({std::move(*drawable)});
 }
 
-std::expected<void, StarException> ImageWidget::setScale(float scale) {
-  m_scale = scale;
-  return transform_drawables();
+std::expected<void, StarException> ImageWidget::set_scale(float scale) {
+    scale_ = scale;
+    return transform_drawables_();
 }
 
-std::expected<void, StarException> ImageWidget::setRotation(float rotation) {
-  m_rotation = rotation;
-  return transform_drawables();
+std::expected<void, StarException> ImageWidget::set_rotation(float rotation) {
+    rotation_ = rotation;
+    return transform_drawables_();
 }
 
 std::expected<String, StarException> ImageWidget::image() const {
-  if (!m_drawables.empty() && !m_drawables[0].is_image())
-    return std::unexpected(GuiException("Image widget drawable is not an image"));
-  if (m_drawables.empty())
-    return "";
-  else
-    return AssetPath::join(m_drawables[0].image_part().image);
+    if (!drawables_.empty() && !drawables_[0].is_image())
+        return std::unexpected(GuiException("Image widget drawable is not an image"));
+    if (drawables_.empty())
+        return "";
+    else
+        return AssetPath::join(drawables_[0].image_part().image);
 }
 
-std::expected<void, StarException> ImageWidget::setDrawables(List<Drawable> drawables) {
-  m_baseDrawables = std::move(drawables);
-  return transform_drawables();
+std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> drawables) {
+    baseDrawables_ = std::move(drawables);
+    return transform_drawables_();
 }
 
 Vec2I ImageWidget::offset() {
-  return m_offset;
+    return offset_;
 }
 
-void ImageWidget::setOffset(Vec2I const& offset) {
-  m_offset = offset;
+void ImageWidget::set_offset(Vec2I const& offset) {
+    offset_ = offset;
 }
 
 bool ImageWidget::centered() {
-  return m_centered;
+    return centered_;
 }
 
-std::expected<void, StarException> ImageWidget::setCentered(bool centered) {
-  m_centered = centered;
-  return transform_drawables();
+std::expected<void, StarException> ImageWidget::set_centered(bool centered) {
+    centered_ = centered;
+    return transform_drawables_();
 }
 
 bool ImageWidget::trim() {
-  return m_trim;
+    return trim_;
 }
 
-std::expected<void, StarException> ImageWidget::setTrim(bool trim) {
-  m_trim = trim;
-  return transform_drawables();
+std::expected<void, StarException> ImageWidget::set_trim(bool trim) {
+    trim_ = trim;
+    return transform_drawables_();
 }
 
-std::expected<void, StarException> ImageWidget::setMaxSize(Vec2I const& size) {
-  m_maxSize = size;
-  return transform_drawables();
+std::expected<void, StarException> ImageWidget::set_max_size(Vec2I const& size) {
+    maxSize_ = size;
+    return transform_drawables_();
 }
 
-std::expected<void, StarException> ImageWidget::setMinSize(Vec2I const& size) {
-  m_minSize = size;
-  return transform_drawables();
+std::expected<void, StarException> ImageWidget::set_min_size(Vec2I const& size) {
+    minSize_ = size;
+    return transform_drawables_();
 }
 
-RectI ImageWidget::screenBoundRect() const {
-  RectI base = RectI::with_size(screenPosition(), size());
-  if (m_centered) {
-    base.translate(-Vec2I::floor(size() / 2));
-  }
-
-  return base;
-}
-
-std::expected<void, StarException> ImageWidget::transform_drawables() {
-  m_drawables = m_baseDrawables;
-
-  if (m_rotation != 0)
-    Drawable::rotate_all(m_drawables, m_rotation);
-
-  auto metadata = context().root().image_metadata_database();
-  if (!metadata) return std::unexpected(std::move(metadata.error()));
-  auto bounds = Drawable::bound_box_all(**metadata, m_drawables, m_trim);
-  if (!bounds) return std::unexpected(std::move(bounds.error()));
-  if (m_centered && !bounds->is_null())
-    Drawable::translate_all(m_drawables, -bounds->center());
-  auto size = bounds->is_null() ? Vec2F() : bounds->size().piecewise_max({0, 0});
-  if (size[0] && size[1]) {
-    if ((size[0] > m_maxSize[0]) || (size[1] > m_maxSize[1])) {
-      m_scale = std::min(m_maxSize[0] / size[0], m_maxSize[1] / size[1]);
-    } else if ((size[0] < m_minSize[0]) || (size[1] < m_minSize[1])) {
-      m_scale = std::min(m_minSize[0] / size[0], m_minSize[1] / size[1]);
+RectI ImageWidget::screen_bound_rect() const {
+    RectI base = RectI::with_size(screen_position(), size());
+    if (centered_) {
+        base.translate(-Vec2I::floor(size() / 2));
     }
-  }
 
-  Drawable::scale_all(m_drawables, m_scale);
-
-  setSize(Vec2I((size * m_scale).ceil()));
-  return {};
+    return base;
 }
 
+std::expected<void, StarException> ImageWidget::transform_drawables_() {
+    drawables_ = baseDrawables_;
+
+    if (rotation_ != 0)
+        Drawable::rotate_all(drawables_, rotation_);
+
+    auto metadata = context().root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    auto bounds = Drawable::bound_box_all(**metadata, drawables_, trim_);
+    if (!bounds)
+        return std::unexpected(std::move(bounds.error()));
+    if (centered_ && !bounds->is_null())
+        Drawable::translate_all(drawables_, -bounds->center());
+    auto size = bounds->is_null() ? Vec2F() : bounds->size().piecewise_max({0, 0});
+    if (size[0] && size[1]) {
+        if ((size[0] > maxSize_[0]) || (size[1] > maxSize_[1])) {
+            scale_ = std::min(maxSize_[0] / size[0], maxSize_[1] / size[1]);
+        } else if ((size[0] < minSize_[0]) || (size[1] < minSize_[1])) {
+            scale_ = std::min(minSize_[0] / size[0], minSize_[1] / size[1]);
+        }
+    }
+
+    Drawable::scale_all(drawables_, scale_);
+
+    set_size(Vec2I((size * scale_).ceil()));
+    return {};
 }
+
+}  // namespace Star

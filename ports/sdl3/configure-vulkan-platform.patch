@@ -1,0 +1,27 @@
+--- a/ports/sdl3/portfile.cmake
++++ b/ports/sdl3/portfile.cmake
+@@ -6,4 +6,6 @@
+     HEAD_REF main
+     PATCHES
+         fix-freebsd.patch
++        "${ASTERBOUND_SDL_IMPLIB_PATCH}"
++        "${ASTERBOUND_SDL_WAYLAND_WITHOUT_EGL_PATCH}"
+ )
+@@ -36,5 +38,5 @@
+ endif()
+ if ("wayland" IN_LIST FEATURES)
+-    message(WARNING "You will need to install Wayland dependencies to use feature wayland:\nsudo apt install libwayland-dev libxkbcommon-dev libegl1-mesa-dev\n")
++    message(WARNING "You will need to install Wayland dependencies to use feature wayland:\nsudo apt install libwayland-dev libxkbcommon-dev\n")
+ endif()
+ if ("ibus" IN_LIST FEATURES)
+@@ -49,8 +51,8 @@
+     endif()
+ endif()
+ 
+-# option for not need to show windows
+-list(APPEND FEATURE_OPTIONS -DSDL_UNIX_CONSOLE_BUILD=ON)
++# Asterbound uses Vulkan WSI; SDL's KMSDRM backend requires EGL.
++list(APPEND FEATURE_OPTIONS -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_KMSDRM=OFF)
+ if (VCPKG_TARGET_IS_LINUX AND NOT "x11" IN_LIST FEATURES AND NOT "wayland" IN_LIST FEATURES)
+     message(WARNING "The selected features don't allow sdl3 to create windows, which is usually unintentional. You can get windowing support by installing the x11 and/or wayland features.")
+ endif()

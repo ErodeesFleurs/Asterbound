@@ -18,64 +18,73 @@ class Assets;
 class Root;
 
 struct BiomePlaceables {
-  [[nodiscard]]
-  static std::expected<BiomePlaceables, StarException> create(Assets const& assets, Json const& json);
+    [[nodiscard]]
+    static std::expected<BiomePlaceables, StarException> create(Assets const& assets,
+                                                                Json const& json);
 
-  [[nodiscard]]
-  std::expected<Json, StarException> to_json() const;
+    [[nodiscard]]
+    std::expected<Json, StarException> to_json() const;
 
-  // Borrows the first tree in distribution order.
-  [[nodiscard]] std::optional<std::reference_wrapper<TreeVariant const>> first_tree() const &;
-  std::optional<std::reference_wrapper<TreeVariant const>> first_tree() const && = delete;
+    // Borrows the first tree in distribution order.
+    [[nodiscard]] std::optional<std::reference_wrapper<TreeVariant const>> first_tree() const&;
+    std::optional<std::reference_wrapper<TreeVariant const>> first_tree() const&& = delete;
 
-  ModId grass_mod = no_mod_id;
-  float grass_mod_density = 0;
-  ModId ceiling_grass_mod = no_mod_id;
-  float ceiling_grass_mod_density = 0;
+    ModId grassMod = NO_MOD_ID;
+    float grassModDensity = 0;
+    ModId ceilingGrassMod = NO_MOD_ID;
+    float ceilingGrassModDensity = 0;
 
-  List<BiomeItemDistribution> item_distributions;
+    List<BiomeItemDistribution> itemDistributions;
 };
 
 struct Biome {
-  [[nodiscard]]
-  static std::expected<Biome, StarException> create(Root& root, Json const& store);
+    [[nodiscard]]
+    static std::expected<Biome, StarException> create(Root& root, Json const& store);
 
-  [[nodiscard]]
-  std::expected<Json, StarException> to_json() const;
+    [[nodiscard]]
+    std::expected<Json, StarException> to_json() const;
 
-  [[nodiscard]] MaterialHue hue_for_material(MaterialId material) const noexcept {
-    return material == main_block ? material_hue_shift : MaterialHue{};
-  }
+    [[nodiscard]] MaterialHue hue_for_material(MaterialId material) const noexcept {
+        return material == mainBlock ? materialHueShift : MaterialHue{};
+    }
 
-  String base_name;
-  String description;
+    [[nodiscard]] MaterialHue hue_for_mod(ModId mod) const noexcept {
+        return mod == surfacePlaceables.grassMod || mod == surfacePlaceables.ceilingGrassMod ||
+                       mod == undergroundPlaceables.grassMod ||
+                       mod == undergroundPlaceables.ceilingGrassMod
+                   ? materialHueShift
+                   : MaterialHue{};
+    }
 
-  MaterialId main_block = empty_material_id;
-  List<MaterialId> sub_blocks;
-  // Pairs the ore type with the commonality multiplier.
-  List<std::pair<ModId, float>> ores;
+    String baseName;
+    String description;
 
-  float hue_shift = 0;
-  MaterialHue material_hue_shift = 0;
+    MaterialId mainBlock = EMPTY_MATERIAL_ID;
+    List<MaterialId> subBlocks;
+    // Pairs the ore type with the commonality multiplier.
+    List<std::pair<ModId, float>> ores;
 
-  BiomePlaceables surface_placeables;
-  BiomePlaceables underground_placeables;
+    float hueShift = 0;
+    MaterialHue materialHueShift = 0;
 
-  SpawnProfile spawn_profile;
+    BiomePlaceables surfacePlaceables;
+    BiomePlaceables undergroundPlaceables;
 
-  std::shared_ptr<Parallax> parallax;
+    SpawnProfile spawnProfile;
 
-  std::shared_ptr<AmbientNoisesDescription const> ambient_noises;
-  std::shared_ptr<AmbientNoisesDescription const> music_track;
+    std::shared_ptr<Parallax> parallax;
+
+    std::shared_ptr<AmbientNoisesDescription const> ambientNoises;
+    std::shared_ptr<AmbientNoisesDescription const> musicTrack;
 };
 
-}
+}  // namespace Star
 
 export module star.biome;
 
 export namespace Star {
-  using ::Star::AmbientNoisesDescription;
-  using ::Star::Parallax;
-  using ::Star::BiomePlaceables;
-  using ::Star::Biome;
-}
+using ::Star::AmbientNoisesDescription;
+using ::Star::Parallax;
+using ::Star::BiomePlaceables;
+using ::Star::Biome;
+}  // namespace Star

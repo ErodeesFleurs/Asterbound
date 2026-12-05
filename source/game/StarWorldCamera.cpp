@@ -8,78 +8,66 @@ import star.world_camera;
 import star.math_common;
 namespace Star {
 
-void WorldCamera::setCenterWorldPosition(Vec2F position, bool force) {
-  m_rawWorldCenter = position;
-  m_renderPixelRatio = m_pixelRatio;
-  if (!m_presentationValid) {
-    m_previousWorldCenter = position;
-    m_previousPixelRatio = m_pixelRatio;
-    m_presentationValid = true;
-  }
-  updateRenderPosition(position, force);
+void WorldCamera::set_center_world_position(Vec2F position, bool force) {
+    rawWorldCenter_ = position;
+    render_.pixelRatio = pixelRatio_;
+    if (!presentationValid_) {
+        previousWorldCenter_ = position;
+        previousPixelRatio_ = pixelRatio_;
+        presentationValid_ = true;
+    }
+    update_render_position_(position, force);
 }
 
-void WorldCamera::beginUpdate() {
-  m_previousWorldCenter = m_rawWorldCenter;
-  m_previousPixelRatio = m_pixelRatio;
-  m_presentationValid = true;
-  m_renderPixelRatio = m_pixelRatio;
-  updateRenderPosition(m_rawWorldCenter, true);
+void WorldCamera::begin_update(Vec2U screenSize) {
+    screenSize_ = screenSize;
+    reset_presentation();
 }
 
-void WorldCamera::setRenderInterpolation(float interpolation) {
-  if (!m_presentationValid) {
-    resetPresentation();
-    return;
-  }
-  float alpha = std::clamp(interpolation, 0.0f, 1.0f);
-  m_renderPixelRatio = std::lerp(m_previousPixelRatio, m_pixelRatio, alpha);
-  auto position = m_previousWorldCenter + m_worldGeometry.diff(m_rawWorldCenter, m_previousWorldCenter) * alpha;
-  updateRenderPosition(position, true);
+void WorldCamera::set_render_interpolation(float interpolation) {
+    if (!presentationValid_) {
+        reset_presentation();
+        return;
+    }
+    float alpha = std::clamp(interpolation, 0.0f, 1.0f);
+    render_.pixelRatio = std::lerp(previousPixelRatio_, pixelRatio_, alpha);
+    auto position =
+        previousWorldCenter_ + worldGeometry_.diff(rawWorldCenter_, previousWorldCenter_) * alpha;
+    update_render_position_(position, true);
 }
 
-void WorldCamera::resetPresentation() {
-  m_previousWorldCenter = m_rawWorldCenter;
-  m_previousPixelRatio = m_renderPixelRatio = m_pixelRatio;
-  m_presentationValid = true;
-  updateRenderPosition(m_rawWorldCenter, true);
+void WorldCamera::reset_presentation() {
+    previousWorldCenter_ = rawWorldCenter_;
+    previousPixelRatio_ = render_.pixelRatio = pixelRatio_;
+    presentationValid_ = true;
+    update_render_position_(rawWorldCenter_, true);
 }
 
-void WorldCamera::updateRenderPosition(Vec2F position, bool force) {
-  // Only actually move the world center if a half pixel distance has been
-  // moved in any direction.  This is sort of arbitrary, but helps prevent
-  // judder if the camera is at a boundary and floating point inaccuracy is
-  // causing the focus to jitter back and forth across the boundary.
-  if (std::fabs(position[0] - m_worldCenter[0]) < 1.0f / (tile_pixels * m_renderPixelRatio * 2)
-   && std::fabs(position[1] - m_worldCenter[1]) < 1.0f / (tile_pixels * m_renderPixelRatio * 2) && !force)
-    return;
+void WorldCamera::update_render_position_(Vec2F position, bool force) {
+    render_.screenSize = screenSize_;
+    render_.geometry = worldGeometry_;
+    float scale = TILE_PIXELS * render_.pixelRatio;
+    if (!force) {
+        // Ignore sub-half-pixel jitter around a rounding boundary.
+        float halfPixel = 1.0f / (scale * 2);
+        if (std::fabs(position[0] - render_.center[0]) < halfPixel &&
+            std::fabs(position[1] - render_.center[1]) < halfPixel)
+            return;
+    }
 
-  // First, make sure the camera center position is inside the main x
-  // coordinate bounds, and that the top and bototm of the screen are not
-  // outside of the y coordinate bounds.
-  m_worldCenter = m_worldGeometry.xwrap(position);
-  if (!m_worldGeometry.is_null())
-    m_worldCenter[1] =
-      clamp(m_worldCenter[1], static_cast<float>(m_screenSize[1]) / (tile_pixels * m_renderPixelRatio * 2),
-            m_worldGeometry.height() - static_cast<float>(m_screenSize[1]) / (tile_pixels * m_renderPixelRatio * 2));
+    auto center = worldGeometry_.xwrap(position);
+    if (!worldGeometry_.is_null()) {
+        float halfHeight = static_cast<float>(screenSize_[1]) / (scale * 2);
+        center[1] = clamp(center[1], halfHeight, worldGeometry_.height() - halfHeight);
+    }
 
-  // Then, position the camera center position so that the tile grid is as
-  // close as possible aligned to whole pixel boundaries.  This is incredibly
-  // important, because this means that even without any complicated rounding,
-  // elements drawn in world space that are aligned with tile_pixels will
-  // eventually also be aligned to real screen pixels.
-
-  float ratio = tile_pixels * m_renderPixelRatio;
-
-  if (m_screenSize[0] % 2 == 0)
-    m_worldCenter[0] = std::round(m_worldCenter[0] * ratio) / ratio;
-  else
-    m_worldCenter[0] = (std::round(m_worldCenter[0] * ratio + 0.5f) - 0.5f) / ratio;
-
-  if (m_screenSize[1] % 2 == 0)
-    m_worldCenter[1] = std::round(m_worldCenter[1] * ratio) / ratio;
-  else
-    m_worldCenter[1] = (std::round(m_worldCenter[1] * ratio + 0.5f) - 0.5f) / ratio;
+    // With an odd viewport, the screen midpoint lies halfway between pixels.
+    auto align = [scale](float value, unsigned extent) {
+        if (extent % 2 == 0)
+            return std::round(value * scale) / scale;
+        return (std::round(value * scale + 0.5f) - 0.5f) / scale;
+    };
+    render_.center = {align(center[0], screenSize_[0]), align(center[1], screenSize_[1])};
 }
 
-}
+}  // namespace Star

@@ -19,7 +19,7 @@ Asterbound is the current product; OpenStarbound is the upstream and compatibili
 | Boundary | Current contract |
 | --- | --- |
 | Network versions | Starbound protocol `747`, OpenStarbound extension protocol `18`, stream version `18` |
-| Handshake | `brand = "Asterbound"`; existing `openProtocolVersion`, compression negotiation, packet IDs and field layouts |
+| Handshake | `brand = "Asterbound"`; existing `openProtocolVersion`, compression negotiation and packet IDs; optional status-effect name capability |
 | Mod/resource identity | `asterbound_base`, `asterbound_compat`; owned virtual paths use `asterbound`, while entity IDs remain unchanged |
 | Script/input identity | Existing `OpenStarbound` script-context names and the `opensb` input group |
 | Public protocol APIs | `clientOpenProtocolVersion` / `serverOpenProtocolVersion` |
@@ -27,9 +27,18 @@ Asterbound is the current product; OpenStarbound is the upstream and compatibili
 
 The existing handshake does not negotiate a common minimum version. Accepting a version number is not proof of compatibility with a future implementation. The owned asset namespace has moved to `asterbound`; this does not rename entity IDs, script contexts or public APIs. The `doc/lua/openstarbound/` and `doc/json/openstarbound/` reference paths also remain stable.
 
+Save migration versions (including mod sub-versions) are unsigned 32-bit
+integers, from `0` through `4294967295`. Out-of-range script filename components
+and fractional or out-of-range JSON versions are errors, not aliases for another
+version. A standalone record stores its sub-versions after its body; older records
+without that trailer remain readable. Installed migrations run at each reached
+main version, including the final one. Removed mods' sub-versions are preserved.
+
 The extension version selects the packet and nested entity field layouts; it is an unsigned 32-bit value. It does not grant access to another player's inventory. Cached entity deltas must also distinguish the recipient's inventory visibility, even for two clients using the same extension version.
 
 Status properties use a full property object for extension versions 0 and 1, including when a delta is needed. Later versions use map change records. A relay encodes newly added dynamic elements for the receiving peer; it does not forward opaque bytes from the sending peer.
+
+Status-effect names replicate only when the server offers `asterboundStatusEffectNames` and the client echoes it. The numeric version alone never enables the extra field. Older peers still exchange effect timings, but unnamed replica entries do not satisfy name-based queries.
 
 Brand artwork and scripts change the asset digest. A server requiring identical assets can reject an otherwise wire-compatible client. Do not disable this policy globally or advertise digest equality; deploy matching assets, or explicitly allow the difference on both endpoints when appropriate.
 
@@ -105,6 +114,8 @@ A metadata-only legacy dependency marker is bundled alongside the real Asterboun
 
 During `postLoad` the compatibility pack checks indexed `.material` and `.matmod` assets, including their inline or referenced render templates. If the effective `zLevel` is a negative signed 32-bit integer, it sets only that consumer's `renderParameters.zLevel` to its unsigned equivalent. For example, Extended Story's `supervoidblock` keeps the old sort order of `-1` as `4294967295`. A local override wins over the template. Shared templates, unrelated negative fields, fractional values and out-of-range integers are left alone. Assets introduced or changed by a later `postLoad` script are not rescanned.
 
+Project Ancient Cosmos 2.1's Black Matter (`/tiles/materials/blackholematerial.material`) uses `-5000`; the normalized key is `4294962296`. If startup instead reports `18446744073709546616`, check the log for the loaded `asterbound_compat` source and the `Normalized legacy zLevel` line for this material. See the local pack override instructions below.
+
 ### Guarded repairs
 
 These are provider/version/content-guarded compatibility fixes, not global suppression of invalid patches or Lua errors. Unknown versions, changed content and foreign providers are not blindly patched. No installed mod files or saves are rewritten; restart the game after installing the compatibility source.
@@ -127,6 +138,7 @@ Additional guarded repairs cover:
 | Advanced Teleporter Interface 1.1.1 | Retain concise inspection warnings and keep complete caught diagnostics in Debug logs instead of embedding native stacks in every warning. |
 | Galaxy in Conflict v4.3.2a | Preserve fractional NPC range sampling and zero-based bomb-tile drawing with writable loop locals; fix the live Sika helicopter's malformed numeric token. The skeleton species references GIC's own silent sound for both genders, without weakening species validation or inventing audio. |
 | FrackinUniverse 6.5.8 | Repair read-only loop assignments in player deployment, SAIL, the Item Transference Device and Item Network Terminal. Correct all ten `odb100` Shadow palette keys to hexadecimal `0db100`. FRHelper tracks its own successfully loaded scripts instead of the removed engine-internal `_SBLOADED` global; callback caching and failed-load retries remain intact. |
+| NpcSpawner+ 1.2.1 and Stalagmite, Stalactite, Spike Fixes and Changes | Give the three NPC Maker 3100 models the same positive period as their predecessors, and the inactive Tesla spike's left-wall orientation the same period as its other orientations. All seven orientations still display only frame zero. |
 
 Rebuild the engine and compatibility source together when building from source: source-owned patch/load-script replacement uses the [current Assets APIs](lua/openstarbound/assets.md).
 
@@ -233,6 +245,8 @@ Lua runtime errors retain their original traceback and append a deduplicated `Lu
 JSON and image Lua patch errors identify the target asset, patch path and exact executing patch provider, even when another mod overrides the same virtual patch path. Asset `onLoad`/`postLoad` failures also include provider metadata. Diagnostics do not track configuration changes field by field. Dynamically generated code without a registered provider retains its original error information.
 
 Database per-file validation adds the concrete asset path and provider where available, including valid JSON with missing or invalid fields. More specific nested asset and patch attribution takes precedence. Recoverable entries still log and skip or use their existing fallback; diagnostic context does not make them fatal.
+
+For duplicate material, material modifier or liquid IDs and names, the normal error summary names both declaration files. `first declaration provider` identifies the source of the already registered file; `Asset provider` identifies the source of the file being registered. Both may be the same mod. These are the providers of the effective files, not necessarily the authors of patches that changed their IDs.
 
 ### Summaries, full details and failure limits
 

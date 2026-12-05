@@ -24,7 +24,6 @@ import star.set;
 import star.audio;
 import star.map;
 
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -46,41 +45,46 @@ class ListWidget;
 
 class ModsMenu : public Pane {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<ModsMenu, Pane>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ModsMenu>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ModsMenu, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ModsMenu>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ModsMenu>, StarException> create(GuiContext& guiContext);
+    [[nodiscard]] static std::expected<std::shared_ptr<ModsMenu>, StarException>
+    create(GuiContext& guiContext);
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 private:
-  explicit ModsMenu(GuiContext& guiContext);
-  [[nodiscard]] std::expected<void, StarException> init();
-  [[nodiscard]] static std::expected<String, StarException> bestModName(JsonObject const& metadata, String const& sourcePath);
+    explicit ModsMenu(GuiContext& guiContext);
+    [[nodiscard]] std::expected<void, StarException> init_();
+    [[nodiscard]] static std::expected<String, StarException>
+    best_mod_name_(JsonObject const& metadata, String const& sourcePath);
 
-  [[nodiscard]] std::expected<void, StarException> openLink();
-  [[nodiscard]] std::expected<void, StarException> openWorkshop();
+    [[nodiscard]] std::expected<void, StarException> open_link_();
+    [[nodiscard]] std::expected<void, StarException> open_workshop_();
 
-  StringList m_assetsSources;
+    StringList assetsSources_;
 
-  std::shared_ptr<ListWidget> m_modList;
-  std::shared_ptr<LabelWidget> m_modName;
-  std::shared_ptr<LabelWidget> m_modAuthor;
-  std::shared_ptr<LabelWidget> m_modVersion;
-  std::shared_ptr<LabelWidget> m_modPath;
-  std::shared_ptr<LabelWidget> m_modDescription;
+    std::shared_ptr<ListWidget> modList_;
+    std::shared_ptr<LabelWidget> modName_;
+    std::shared_ptr<LabelWidget> modAuthor_;
+    std::shared_ptr<LabelWidget> modVersion_;
+    std::shared_ptr<LabelWidget> modPath_;
+    std::shared_ptr<LabelWidget> modDescription_;
 
-  std::shared_ptr<ButtonWidget> m_linkButton;
-  std::shared_ptr<ButtonWidget> m_copyLinkButton;
+    std::shared_ptr<ButtonWidget> linkButton_;
+    std::shared_ptr<ButtonWidget> copyLinkButton_;
 };
 
-}
+}  // namespace Star
 
 export module star.mods_menu;
 
 export namespace Star {
-  using ::Star::LabelWidget;
-  using ::Star::ButtonWidget;
-  using ::Star::ListWidget;
-  using ::Star::ModsMenu;
-}
+using ::Star::LabelWidget;
+using ::Star::ButtonWidget;
+using ::Star::ListWidget;
+using ::Star::ModsMenu;
+}  // namespace Star

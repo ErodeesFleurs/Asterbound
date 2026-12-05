@@ -136,18 +136,6 @@ function interface.paneLayerOccupied(layer) end
 ---@return {hasPlayer:boolean, inWorld:boolean, playerGeneration:integer, worldGeneration:integer}
 function interface.session() end
 
---- Available to client UI scripts; metadata is distinct from instance storage.
----@class client
-client = {}
-
----@class ClientMetadata
----@field get fun(fallback?:Json):Json
----@field set fun(value:Json)
-
----@param namespace string
----@return ClientMetadata
-function client.storage(namespace) end
-
 --- Loaded by require "/interface/asterbound/ui/api.lua"; requests are asynchronous.
 ---@class ui
 ui = {}

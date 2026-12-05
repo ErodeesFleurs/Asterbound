@@ -26,9 +26,6 @@ import star.audio;
 import star.map;
 import star.lua_components;
 
-
-
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -52,38 +49,44 @@ class UniverseClient;
 
 class ScriptPane : public BaseScriptPane {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ScriptPane, BaseScriptPane>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ScriptPane>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ScriptPane, BaseScriptPane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ScriptPane>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ScriptPane>, StarException> create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, Json config, EntityId sourceEntityId = null_entity_id);
+    [[nodiscard]] static std::expected<std::shared_ptr<ScriptPane>, StarException>
+    create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, Json config,
+           EntityId sourceEntityId = NULL_ENTITY_ID);
 
-  [[nodiscard]] std::expected<void, StarException> displayed() override;
-  [[nodiscard]] std::expected<void, StarException> dismissed() override;
+    [[nodiscard]] std::expected<void, StarException> displayed() override;
+    [[nodiscard]] std::expected<void, StarException> dismissed() override;
 
-  [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
+    [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
 
-  [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> createTooltip(Vec2I const& screenPosition) override;
+    [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
+    create_tooltip(Vec2I const& screenPosition) override;
 
-  [[nodiscard]] std::expected<bool, StarException> openWithInventory() const;
-  [[nodiscard]] std::expected<bool, StarException> closeWithInventory() const;
+    [[nodiscard]] std::expected<bool, StarException> open_with_inventory() const;
+    [[nodiscard]] std::expected<bool, StarException> close_with_inventory() const;
 
-  EntityId sourceEntityId() const;
+    EntityId source_entity_id() const;
 
-  [[nodiscard]] std::expected<LuaCallbacks, StarException> makePaneCallbacks() override;
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_pane_callbacks() override;
 private:
-  ScriptPane(GuiContext& guiContext, std::shared_ptr<UniverseClient> client, EntityId sourceEntityId);
-  std::shared_ptr<UniverseClient> m_client;
-  EntityId m_sourceEntityId;
+    ScriptPane(GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
+               EntityId sourceEntityId);
+    std::shared_ptr<UniverseClient> client_;
+    EntityId sourceEntityId_;
 };
 
-}
+}  // namespace Star
 
 export module star.script_pane;
 
 export namespace Star {
-  using ::Star::CanvasWidget;
-  using ::Star::ScriptPane;
-  using ::Star::UniverseClient;
-}
+using ::Star::CanvasWidget;
+using ::Star::ScriptPane;
+using ::Star::UniverseClient;
+}  // namespace Star

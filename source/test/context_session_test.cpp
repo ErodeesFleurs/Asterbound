@@ -1,6 +1,15 @@
 import std;
+import star.algorithm;
 import star.byte_array;
+import star.casting;
 import star.celestial_coordinate;
+import star.celestial_database;
+import star.celestial_lua_bindings;
+import star.chat_processor;
+import star.chat_types;
+import star.client_context;
+import star.data_stream;
+import star.data_stream_devices;
 import star.damage_types;
 import star.file;
 import star.format;
@@ -8,85 +17,1164 @@ import star.game_test;
 import star.game_types;
 import star.host_address;
 import star.json;
+import star.json_rpc;
 import star.list;
+import star.lua;
+import star.lua_game_converters;
+import star.lua_root;
 import star.map;
 import star.net_compatibility;
+import star.net_packet_socket;
+import star.net_packets;
+import star.player;
+import star.player_factory;
+import star.player_storage;
+import star.player_universe_map;
+import star.player_types;
 import star.root;
+import star.rpc_promise;
 import star.server_client_context;
 import star.set;
 import star.string;
 import star.system_world;
+import star.system_world_client;
+import star.team_manager;
+import star.test_universe;
+import star.thread;
+import star.universe_client;
+import star.universe_connection;
+import star.universe_server;
 import star.uuid;
 import star.vector;
+import star.versioning_database;
 import star.warping;
+import star.world_client;
 import star.world_server;
 import star.world_server_thread;
+import star.world_storage;
 #include "gtest/gtest.h"
+
+namespace Star {
+struct UniverseServerPersistenceTestAccess {
+    static auto accept(UniverseServer& server, UniverseConnection connection) {
+        return server.accept_connection_(std::move(connection), {});
+    }
+    static auto context(UniverseServer& server, ConnectionId id) {
+        std::shared_lock lock(server.clientsLock_);
+        return server.clients_.value(id);
+    }
+    static auto create_ship(UniverseServer& server, WorldId const& id) {
+        std::lock_guard mainLock(server.mainLock_);
+        std::shared_lock clientsLock(server.clientsLock_);
+        return server.create_world_(id);
+    }
+    static auto get_world(UniverseServer& server, WorldId const& id) {
+        std::lock_guard mainLock(server.mainLock_);
+        std::shared_lock clientsLock(server.clientsLock_);
+        return server.get_world_(id);
+    }
+    static auto retire_worlds(UniverseServer& server) {
+        return server.shutdown_inactive_worlds_();
+    }
+    static auto periodic(UniverseServer& server) {
+        return server.do_triggered_storage_();
+    }
+    static auto sync_candidate(UniverseServer& server,
+                               std::shared_ptr<ServerClientContext> const& candidate) {
+        return server.sync_connected_client_storage_(candidate);
+    }
+    static auto disconnect(UniverseServer& server, ConnectionId id) {
+        return server.do_disconnection_(id, "context persistence test");
+    }
+    static auto reap(UniverseServer& server) {
+        return server.reap_connections_();
+    }
+    static void use_two_client_ids(UniverseServer& server) {
+        server.clients_ =
+            decltype(server.clients_)::with_range<MIN_CLIENT_CONNECTION_ID,
+                                                  MIN_CLIENT_CONNECTION_ID + 1>();
+    }
+    static auto pending_disconnect_order(UniverseServer& server) {
+        std::lock_guard lock(server.mainLock_);
+        return server.pendingDisconnections_.keys();
+    }
+    static auto sync_teams(UniverseServer& server) {
+        return server.update_teams_();
+    }
+    static TeamManager& team_manager(UniverseServer& server) {
+        return *server.teamManager_;
+    }
+    static ChatProcessor& chat(UniverseServer& server) {
+        return server.chatProcessor_;
+    }
+    static std::expected<void, StarException>
+    send_party_message(UniverseServer& server, ConnectionId id, String message) {
+        if (auto received = server.packets_received_(
+                *server.connectionServer_, id,
+                {std::make_shared<ChatSendPacket>(std::move(message), ChatSendMode::Party)});
+            !received)
+            return received;
+        return server.process_chat_();
+    }
+};
+}  // namespace Star
 
 using namespace Star;
 
 namespace {
-auto create_context(GameTest& fixture) {
-  return ServerClientContext::create(fixture.root(), 1, {}, NetCompatibilityRules(15u), Uuid::nil(), "player", "human", true, {}, {}, {});
+auto create_context(GameTest& fixture, Uuid const& uuid = Uuid::nil()) {
+    return ServerClientContext::create(fixture.root(), 1, {}, NetCompatibilityRules(15u),
+                                       uuid, "player", "human", true, {}, {}, {});
 }
 
-const GameTestRegistration persisted_state("ContextSession", "LateLoadErrorLeavesAllPersistedFieldsUnchanged", [](GameTest& fixture) {
-  auto created = create_context(fixture);
-  ASSERT_TRUE(created) << created.error().what();
-  auto& context = **created;
-  auto original = context.store_server_data();
-  ASSERT_TRUE(original) << original.error().what();
+struct LocalContextPeer {
+    UniverseConnection connection;
+    ConnectionId id;
+};
 
-  CelestialCoordinate planet(Vec3I(11, -7, 3), 2);
-  context.set_ship_coordinate(planet);
-  context.set_ship_location(SystemLocation(planet));
-  context.set_admin(true);
-  context.set_team(EntityDamageTeam(TeamType::PVP, 12));
-  context.set_player_revive_warp(WarpToWorld(CelestialWorldId(planet)));
-  context.set_player_return_warp(WarpToWorld(ClientShipWorldId(Uuid::nil())));
-  auto updated = context.store_server_data();
-  ASSERT_TRUE(updated) << updated.error().what();
-  ASSERT_NE(*original, *updated);
-
-  ASSERT_TRUE(context.load_server_data(*original));
-  auto malformed = updated->set("returnWarp", JsonObject{{"world", 7}});
-  ASSERT_TRUE(malformed);
-  EXPECT_FALSE(context.load_server_data(*malformed));
-  auto retained = context.store_server_data();
-  ASSERT_TRUE(retained);
-  EXPECT_EQ(*retained, *original);
-
-  ASSERT_TRUE(context.load_server_data(*updated));
-  auto restored = context.store_server_data();
-  ASSERT_TRUE(restored);
-  EXPECT_EQ(*restored, *updated);
-});
-
-const GameTestRegistration sub_world_handles("ContextSession", "NullAndClearEraseOnlyTheSelectedSubWorld", [](GameTest& fixture) {
-  auto created = create_context(fixture);
-  ASSERT_TRUE(created) << created.error().what();
-  auto& context = **created;
-  context.set_sub_world(17, {});
-  EXPECT_FALSE(context.has_sub_world(17));
-  EXPECT_FALSE(context.sub_world(17));
-  EXPECT_TRUE(context.sub_worlds().empty());
-
-  auto storage = File::ephemeral_file(fixture.root().random());
-  ASSERT_TRUE(storage) << storage.error().what();
-  auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
-  ASSERT_TRUE(world) << world.error().what();
-  auto thread = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
-  ASSERT_TRUE(thread) << thread.error().what();
-  context.set_sub_world(17, *thread);
-  context.set_sub_world(18, *thread);
-  EXPECT_EQ(context.sub_world(17), *thread);
-  context.set_sub_world(17, {});
-  EXPECT_FALSE(context.has_sub_world(17));
-  EXPECT_EQ(context.sub_worlds(), List<ClientSubWorldId>{18});
-  context.clear_sub_world(18);
-  context.clear_sub_world(18);
-  EXPECT_FALSE(context.sub_world(18));
-  EXPECT_TRUE(context.sub_worlds().empty());
-  EXPECT_TRUE((*thread)->close());
-});
+std::expected<LocalContextPeer, StarException>
+connect_local_peer(UniverseServer& server, Uuid const& uuid,
+                   String playerName = "Persistence Test") {
+    auto [serverSocket, clientSocket] = LocalPacketSocket::open_pair();
+    UniverseConnection wire(std::move(clientSocket));
+    auto accepted =
+        std::async(std::launch::async, [&server, socket = std::move(serverSocket)]() mutable {
+            return UniverseServerPersistenceTestAccess::accept(server, UniverseConnection(
+                                                                           std::move(socket)));
+        });
+    auto closeFailedPeer = make_scope_exit([&] {
+        if (accepted.valid())
+            wire.close();
+    });
+    auto exchange = [&](std::shared_ptr<Packet> request)
+        -> std::expected<std::shared_ptr<Packet>, StarException> {
+        if (auto queued = wire.push_single(std::move(request)); !queued)
+            return std::unexpected(std::move(queued.error()));
+        auto sent = wire.send_all(5000);
+        if (!sent)
+            return std::unexpected(std::move(sent.error()));
+        auto received = wire.receive_any(5000);
+        if (!received)
+            return std::unexpected(std::move(received.error()));
+        if (!*sent || !*received)
+            return std::unexpected(
+                StarException("Timed out exchanging local context handshake packets"));
+        return wire.pull_single();
+    };
+    auto protocol = std::make_shared<ProtocolRequestPacket>(STAR_PROTOCOL_VERSION);
+    protocol->set_compression_mode(PacketCompressionMode::Enabled);
+    auto response = exchange(std::move(protocol));
+    if (!response)
+        return std::unexpected(std::move(response.error()));
+    auto allowed = as<ProtocolResponsePacket>(*response);
+    if (!allowed || !allowed->allowed)
+        return std::unexpected(StarException("Local context protocol rejected"));
+    response = exchange(
+        std::make_shared<ClientConnectPacket>(ByteArray{}, true, uuid, std::move(playerName),
+                                              "human", WorldChunks{}, ShipUpgrades{}, true, "",
+                                              JsonObject{
+                                                  {"openProtocolVersion", OPEN_PROTOCOL_VERSION}}));
+    if (!response)
+        return std::unexpected(std::move(response.error()));
+    if (auto registered = accepted.get(); !registered)
+        return std::unexpected(std::move(registered.error()));
+    auto success = as<ConnectSuccessPacket>(*response);
+    if (!success)
+        return std::unexpected(StarException("Local context login rejected"));
+    return LocalContextPeer{std::move(wire), success->clientId};
 }
+
+const GameTestRegistration
+    ONLINE_MAP("UniverseMap", "OnlineReloadRollbackAndServerPartition", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto universe = TestUniverse::create(root, {100, 100});
+        if (!fixture.check(bool(universe),
+                           universe ? "connect local universe" : universe.error().what()))
+            return;
+        auto close = make_scope_exit(
+            [&] { fixture.check(bool((*universe)->close()), "close local universe"); });
+        auto client = (*universe)->client();
+        auto player = client->main_player();
+        auto session = client->client_context();
+        auto system = client->system_world_client();
+        auto storage = client->player_storage();
+        auto originalId = player->uuid();
+        if (!fixture.check(originalId && session && system, "player has a connected system world"))
+            return;
+        auto serverId = session->server_uuid();
+        Uuid secondId(root.random());
+        CelestialCoordinate const first(Vec3I(121, -45, 9)), second(Vec3I(122, -45, 9)),
+            restored(Vec3I(123, -45, 9));
+        auto visit = [&](CelestialCoordinate const& location) {
+            auto started =
+                std::make_shared<SystemWorldStartPacket>(location.location(), List<ByteArray>{},
+                                                         List<ByteArray>{},
+                                                         std::pair{*originalId,
+                                                                   SystemLocation{Vec2F{0, 0}}});
+            auto handled = system->handle_incoming_packet(std::move(started));
+            return fixture.check(handled && *handled,
+                                 handled ? "system start handled" : handled.error().what());
+        };
+        auto original = player->disk_store();
+        if (!fixture.check(bool(original), "save original player template") || !visit(first))
+            return;
+        auto other = original->set("uuid", secondId.hex()).and_then([](Json const& save) {
+            return save.set("universeMap", JsonObject{});
+        });
+        if (!fixture.check(bool(other), "prepare second character"))
+            return;
+        auto switched = client->reload_player(*other, secondId);
+        if (!fixture.check(switched && *switched && player->uuid() == secondId,
+                           switched ? "switch to second character" : switched.error().what()) ||
+            !visit(second))
+            return;
+        // Fail after the incoming map section has been decoded, forcing the real restore path.
+        auto broken = original->set("codexes", false);
+        if (!fixture.check(broken && !client->reload_player(*broken, *originalId) &&
+                               player->uuid() == secondId,
+                           "late failure restores the second player") ||
+            !visit(restored))
+            return;
+        if (!fixture.check(bool(storage->save_player(*player)),
+                           "persist exploration after rollback"))
+            return;
+        auto directory = File::relative_to((*universe)->storage_directory(), "player");
+        auto loadMap = [&](Uuid const& id) {
+            auto file =
+                VersionedJson::read_file(File::relative_to(directory, id.hex() + ".player"));
+            return std::move(file)
+                .and_then([](VersionedJson const& save) { return save.content.get("universeMap"); })
+                .and_then(PlayerUniverseMap::create);
+        };
+        auto firstMap = loadMap(*originalId);
+        auto secondMap = loadMap(secondId);
+        if (!fixture.check(bool(firstMap),
+                           firstMap ? "decode first saved map" : firstMap.error().what()) ||
+            !fixture.check(bool(secondMap),
+                           secondMap ? "decode second saved map" : secondMap.error().what()))
+            return;
+        firstMap->set_server_uuid(serverId);
+        secondMap->set_server_uuid(serverId);
+        if (!fixture
+                 .check(firstMap->is_mapped(first) == true &&
+                            firstMap->is_mapped(second) == false &&
+                            firstMap->is_mapped(restored) == false &&
+                            secondMap->is_mapped(second) == true &&
+                            secondMap->is_mapped(restored) == true,
+                        "post-switch and post-rollback system packets persist only to their owner"))
+            return;
+
+        if (!fixture.check(bool(client->disconnect()) && !player->universe_map()->is_mapped(second),
+                           "disconnect leaves no active server for non-null coordinates"))
+            return;
+        auto otherSession =
+            ClientContext::create(root.logger(), Uuid(root.random()), secondId, 1, {});
+        if (!fixture.check(bool(otherSession), "create a distinct server session"))
+            return;
+        player->set_client_context(*otherSession);
+        if (!fixture.check(player->universe_map()->is_mapped(second) == false,
+                           "a different server starts unexplored"))
+            return;
+        player->set_client_context(session);
+        fixture.check(player->universe_map()->is_mapped(second) == true,
+                      "reselecting the first server restores its saved partition");
+        player->set_client_context({});
+    });
+
+const GameTestRegistration RELOAD_PREFLIGHT(
+    "CharacterSession", "LegacyReloadVetoAndPreparationFailureDoNotReviveDetachedPlayer",
+    [](GameTest& fixture) {
+        auto universe = TestUniverse::create(fixture.root(), {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] {
+            auto closed = (*universe)->close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        auto client = (*universe)->client();
+        auto player = client->main_player();
+        auto system = client->system_world_client();
+        ASSERT_TRUE(system);
+        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (!player->in_world() || player->is_teleporting() ||
+               system->current_system().is_null()) {
+            ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+            auto tick = (*universe)->update();
+            ASSERT_TRUE(tick) << tick.error().what();
+        }
+        auto world = client->world_client();
+        auto context = client->client_context();
+        auto const originalId = context->player_uuid();
+        auto const targetId = Uuid(fixture.root().random());
+        auto const originalEntity = player->entity_id();
+        auto original = player->disk_store();
+        ASSERT_TRUE(original) << original.error().what();
+        auto incoming = original->set("uuid", targetId.hex());
+        ASSERT_TRUE(incoming) << incoming.error().what();
+
+        // Use the live system rather than replacing its object baseline while
+        // the server can still send deltas for that baseline during disconnect.
+        auto const location = system->current_system();
+        auto map = player->universe_map();
+        ASSERT_EQ(map->is_mapped(location), true);
+        auto unmapped = PlayerUniverseMap::create(JsonObject{});
+        ASSERT_TRUE(unmapped) << unmapped.error().what();
+        unmapped->set_server_uuid(context->server_uuid());
+        *map = std::move(*unmapped);
+
+        auto cleanCallbacks = make_scope_exit([&] {
+            client->player_reload_pre_callback() = {};
+            client->player_reload_callback() = {};
+        });
+        unsigned preCalls = 0, postCalls = 0;
+        auto const veto = StarException("UI vetoed character reload");
+        client->player_reload_pre_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            ++preCalls;
+            return std::unexpected(veto);
+        };
+        client->player_reload_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            ++postCalls;
+            return {};
+        };
+        // Observe queueing rather than the remaining entity set: the legacy
+        // transient indicator could already have been removed on return.
+        auto vetoed = client->reload_player(*incoming, targetId, true, true);
+        ASSERT_FALSE(vetoed);
+        EXPECT_EQ(vetoed.error().what(), veto.what());
+        EXPECT_EQ(preCalls, 1u);
+        EXPECT_EQ(postCalls, 0u);
+        EXPECT_EQ(world->entity(originalEntity), player);
+        EXPECT_TRUE(world->get_outgoing_packets().empty());
+        EXPECT_EQ(map->is_mapped(location), false);
+
+        auto detached = world->remove_entity(originalEntity, false);
+        ASSERT_TRUE(detached) << detached.error().what();
+        ASSERT_FALSE(player->in_world());
+        auto detachedVeto = client->reload_player(*incoming, targetId, true, true);
+        ASSERT_FALSE(detachedVeto);
+        EXPECT_EQ(detachedVeto.error().what(), veto.what());
+        EXPECT_EQ(preCalls, 2u);
+        EXPECT_EQ(postCalls, 0u);
+        EXPECT_FALSE(player->in_world());
+        EXPECT_EQ(map->is_mapped(location), false);
+
+        // Reject the movement splice after validation, before Player::disk_load
+        // can replace any state. No snapshot restore or re-entry is needed.
+        auto changedInput = *incoming;
+        auto humanoid = player->humanoid();
+        client->player_reload_pre_callback() = [&](bool) -> std::expected<void, StarException> {
+            changedInput = Json(false);
+            return {};
+        };
+        auto failedPreparation = client->reload_player(changedInput, targetId, true, true);
+        EXPECT_FALSE(failedPreparation);
+        EXPECT_EQ(player->uuid(), originalId);
+        EXPECT_EQ(player->humanoid(), humanoid);
+        EXPECT_FALSE(player->in_world());
+        EXPECT_EQ(map->is_mapped(location), false);
+        EXPECT_EQ(postCalls, 1u);
+
+        // A valid splice followed by a partial disk_load must restore, attach
+        // the same instance with an allocated ID, then synchronize and bind UI.
+        auto broken = incoming->set("codexes", false);
+        ASSERT_TRUE(broken) << broken.error().what();
+        client->player_reload_pre_callback() = {};
+        client->player_reload_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            EXPECT_EQ(client->main_player(), player);
+            EXPECT_EQ(player->uuid(), originalId);
+            EXPECT_TRUE(player->in_world());
+            EXPECT_EQ(world->entity(player->entity_id()), player);
+            EXPECT_EQ(map->is_mapped(location), true);
+            ++postCalls;
+            return {};
+        };
+        EXPECT_FALSE(client->reload_player(*broken, targetId, true));
+        EXPECT_EQ(postCalls, 2u);
+
+        auto const allocatedEntity = player->entity_id();
+        client->player_reload_callback() = [&](bool reset) -> std::expected<void, StarException> {
+            EXPECT_TRUE(reset);
+            EXPECT_EQ(client->main_player(), player);
+            EXPECT_EQ(player->uuid(), targetId);
+            EXPECT_EQ(player->entity_id(), allocatedEntity);
+            EXPECT_EQ(world->entity(allocatedEntity), player);
+            ++postCalls;
+            return {};
+        };
+        auto reloaded = client->reload_player(*incoming, targetId, true);
+        EXPECT_EQ(reloaded, true);
+        EXPECT_EQ(postCalls, 3u);
+
+        // Return to the login identity while the live world and save owner are
+        // still available. Leave all detach and recreate packets queued in order.
+        client->player_reload_callback() = {};
+        auto restored = client->reload_player(*original, originalId, true);
+        ASSERT_TRUE(restored) << restored.error().what();
+        ASSERT_TRUE(*restored);
+        EXPECT_EQ(player->uuid(), originalId);
+    });
+
+const GameTestRegistration REMOTE_DEFERRED_REPLIES(
+    "UniverseMessages", "RemoteDeferredRepliesPreserveNullAndFailure", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"op":"add","path":"/universeScriptContexts","value":{"probe":["/reply.lua"]}}])"),
+            File::relative_to(overlay, "client.config.patch")));
+        ASSERT_TRUE(File::write_file(
+            String(R"(function init()
+                message.setHandler("deferred", function(_, _, index) return probe.reply(index) end)
+            end)"),
+            File::relative_to(overlay, "reply.lua")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        std::array replies{RpcPromise<Json>::make_pair(), RpcPromise<Json>::make_pair()};
+        std::array<bool, 2> received{};
+        auto universe = TestUniverse::create(**root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto const& client = (*universe)->client();
+        LuaCallbacks host;
+        ASSERT_TRUE(host.register_callback("reply", [&](unsigned index) {
+            received.at(index) = true;
+            return replies.at(index).first;
+        }));
+        ASSERT_TRUE(client->set_lua_callbacks("probe", host));
+        ASSERT_TRUE(client->start_lua_scripts());
+        auto request = [&](int index) {
+            return (*universe)->server()->send_universe_message(
+                client->client_context()->connection_id(), "deferred", {Json(index)});
+        };
+        auto first = request(0);
+        auto second = request(1);
+        ASSERT_TRUE(first && second);
+        auto until = [&](auto ready) {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!ready() && std::chrono::steady_clock::now() < deadline) {
+                if (auto updated = (*universe)->update(); !updated)
+                    return fixture.check(false, updated.error().what());
+            }
+            return ready();
+        };
+        ASSERT_TRUE(until([&] { return received[0] && received[1]; }));
+        ASSERT_EQ(first->finished(), false);
+        ASSERT_EQ(second->finished(), false);
+        ASSERT_TRUE(replies[1].second.fail("declined"));
+        ASSERT_TRUE(until([&] { return second->finished() == true; }));
+        EXPECT_EQ(first->finished(), false);
+        auto failure = second->error();
+        ASSERT_TRUE(failure);
+        EXPECT_EQ(*failure, std::optional<String>("declined"));
+        ASSERT_TRUE(replies[0].second.fulfill(Json()));
+        ASSERT_TRUE(until([&] { return first->finished() == true; }));
+        auto success = first->result();
+        ASSERT_TRUE(success);
+        EXPECT_EQ(*success, std::optional<Json>(Json()));
+    });
+
+const GameTestRegistration MAIN_WORLD_CELESTIAL_CALLBACKS(
+    "CelestialLua", "MainWorldWorkerUsesConnectedStarMap", [](GameTest& fixture) {
+        auto universe = TestUniverse::create(fixture.root(), {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto callbacks = (*universe)->world_client()->lua_thread_callbacks();
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        auto celestial = callbacks->get("celestial");
+        ASSERT_TRUE(celestial);
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        ASSERT_TRUE(context->set_callbacks("celestial", celestial->get()));
+
+        auto loaded = [&] {
+            return context->eval<bool>(
+                "return celestial.scanRegionFullyLoaded({321001,-123001,321002,-123000})");
+        };
+        ASSERT_EQ(loaded(), false);
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline) {
+            ASSERT_TRUE((*universe)->update());
+            auto ready = loaded();
+            ASSERT_TRUE(ready) << ready.error().what();
+            if (*ready)
+                return;
+        }
+        FAIL() << "The connected session did not fulfill its main world's celestial request";
+    });
+
+const GameTestRegistration SYSTEM_ENUMERATION(
+    "CelestialLua", "EnumeratesSystemObjectsAndRemoteShips", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto universe = TestUniverse::create(root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = (*universe)->client();
+        auto world = client->system_world_client();
+        ASSERT_TRUE(world);
+        auto localShip = client->main_player()->uuid();
+        ASSERT_TRUE(localShip) << localShip.error().what();
+        std::array const objectIds{Uuid(root.random()), Uuid(root.random())};
+        std::array const remoteShipIds{Uuid(root.random()), Uuid(root.random())};
+        auto apply = [&](std::shared_ptr<Packet> packet) {
+            auto handled = world->handle_incoming_packet(std::move(packet));
+            return fixture.check(handled && *handled,
+                                 handled ? "handle system packet" : handled.error().what());
+        };
+
+        List<ByteArray> objectStores;
+        for (auto const& id : objectIds) {
+            auto config = world->system_object_config("playerstation", id);
+            ASSERT_TRUE(config) << config.error().what();
+            auto object = SystemObject::create(root, std::move(*config), id, Vec2F{});
+            ASSERT_TRUE(object) << object.error().what();
+            auto store = (*object)->net_store();
+            ASSERT_TRUE(store) << store.error().what();
+            objectStores.push_back(std::move(*store));
+        }
+        SystemLocation const position{Vec2F{}};
+        List<ByteArray> shipStores;
+        for (auto const& id : remoteShipIds) {
+            auto ship = SystemClientShip::create(*world, id, position);
+            ASSERT_TRUE(ship) << ship.error().what();
+            auto store = (*ship)->net_store();
+            ASSERT_TRUE(store) << store.error().what();
+            shipStores.push_back(std::move(*store));
+        }
+        auto duplicateObject = std::make_shared<SystemObjectCreatePacket>(objectStores.front());
+        auto duplicateShip = std::make_shared<SystemShipCreatePacket>(shipStores.front());
+        ASSERT_TRUE(apply(std::make_shared<SystemWorldStartPacket>(
+            Vec3I{121, -45, 9}, std::move(objectStores), std::move(shipStores),
+            std::pair{*localShip, position})));
+
+        auto lua = LuaRoot::create(root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        auto callbacks = lua_bindings::make_celestial_callbacks(root, *client);
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        ASSERT_TRUE(context->set_callbacks("celestial", *callbacks));
+        JsonArray objectOrder;
+        for (auto const& id : world->object_keys())
+            objectOrder.emplace_back(id.hex());
+        ASSERT_TRUE(context->set_path("expectedObjects", Json(std::move(objectOrder))));
+        ASSERT_TRUE(context->set_path("firstShip", remoteShipIds[0].hex()));
+        ASSERT_TRUE(context->set_path("secondShip", remoteShipIds[1].hex()));
+        auto initial = context->eval<bool>(R"lua(
+            function assertIds(actual, expected)
+                assert(#actual == #expected, "unexpected UUID count")
+                for i = 1, #expected do
+                    assert(actual[i] == expected[i], "unexpected UUID or order")
+                end
+            end
+            savedObjects = celestial.systemObjects()
+            savedShips = celestial.playerShips()
+            assertIds(savedObjects, expectedObjects)
+            assert(#savedShips == 2)
+            assert((savedShips[1] == firstShip and savedShips[2] == secondShip)
+                or (savedShips[1] == secondShip and savedShips[2] == firstShip))
+            return true
+        )lua");
+        ASSERT_TRUE(initial) << initial.error().what();
+
+        ASSERT_TRUE(apply(std::move(duplicateObject)));
+        ASSERT_TRUE(apply(std::move(duplicateShip)));
+        auto replaced = context->eval<bool>(R"lua(
+            assertIds(celestial.systemObjects(), expectedObjects)
+            assertIds(celestial.playerShips(), savedShips)
+            return true
+        )lua");
+        ASSERT_TRUE(replaced) << replaced.error().what();
+
+        for (auto const& id : objectIds)
+            ASSERT_TRUE(apply(std::make_shared<SystemObjectDestroyPacket>(id)));
+        for (auto const& id : remoteShipIds)
+            ASSERT_TRUE(apply(std::make_shared<SystemShipDestroyPacket>(id)));
+        auto removed = context->eval<bool>(R"lua(
+            assertIds(celestial.systemObjects(), {})
+            assertIds(celestial.playerShips(), {})
+            assertIds(savedObjects, expectedObjects)
+            assert(#savedShips == 2 and savedShips[1] ~= savedShips[2])
+            return true
+        )lua");
+        EXPECT_TRUE(removed) << removed.error().what();
+        auto closed = (*universe)->close();
+        EXPECT_TRUE(closed) << closed.error().what();
+    });
+
+const GameTestRegistration PAUSED_SYSTEM_PACKETS(
+    "UniverseServerTest", "PausedSystemPublishesPacketsWithoutSimulating", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+
+        auto master = as<CelestialMasterDatabase>(server.celestial_database());
+        ASSERT_TRUE(master);
+        auto planet = master->find_random_world(10, 50, {}, 1);
+        ASSERT_TRUE(planet) << planet.error().what();
+        ASSERT_TRUE(*planet);
+        CelestialCoordinate const system{(**planet).location()};
+        Uuid const player{root.random()};
+        auto context = create_context(fixture, player);
+        ASSERT_TRUE(context) << context.error().what();
+        (*context)->set_ship_coordinate(system);
+        SystemLocation const position{Vec2F{0, 0}};
+        (*context)->set_ship_location(position);
+        auto data = (*context)->store_server_data();
+        ASSERT_TRUE(data) << data.error().what();
+        auto versioning = root.versioning_database();
+        ASSERT_TRUE(versioning) << versioning.error().what();
+        auto save = (*versioning)->make_current_versioned_json("ClientContext", *data);
+        ASSERT_TRUE(save) << save.error().what();
+        auto written = VersionedJson::write_file(
+            *save, File::relative_to(*directory, player.hex() + ".clientcontext"));
+        ASSERT_TRUE(written) << written.error().what();
+
+        // Login loads a new system thread through the real connection accept path.
+        auto paused = server.set_pause(true);
+        ASSERT_TRUE(paused) << paused.error().what();
+        auto peer = connect_local_peer(server, player);
+        ASSERT_TRUE(peer) << peer.error().what();
+        auto receiveUntil = [&](auto match, bool expectPaused)
+            -> std::expected<void, StarException> {
+            using namespace std::chrono;
+            auto deadline = steady_clock::now() + seconds(2);
+            while (true) {
+                auto remaining = ceil<milliseconds>(deadline - steady_clock::now()).count();
+                if (remaining <= 0)
+                    break;
+                auto received = peer->connection.receive_any(static_cast<unsigned>(remaining));
+                if (!received)
+                    return std::unexpected(std::move(received.error()));
+                if (!*received)
+                    break;
+                auto packets = peer->connection.pull();
+                if (!packets)
+                    return std::unexpected(std::move(packets.error()));
+                bool matched = false;
+                for (auto const& packet : *packets) {
+                    if (expectPaused && is<SystemWorldUpdatePacket>(packet))
+                        return std::unexpected(StarException("System simulated while paused"));
+                    matched |= match(packet);
+                }
+                if (matched)
+                    return {};
+            }
+            return std::unexpected(StarException("Timed out waiting for the system packet"));
+        };
+        auto started = receiveUntil([&](auto const& packet) {
+            auto start = as<SystemWorldStartPacket>(packet);
+            if (!start)
+                return false;
+            EXPECT_EQ(start->location, system.location());
+            EXPECT_EQ(start->clientShip.first, player);
+            EXPECT_EQ(start->clientShip.second, position);
+            return true;
+        }, true);
+        ASSERT_TRUE(started) << started.error().what();
+
+        // An incoming spawn and its outgoing create packet still cross the queues paused.
+        Uuid const station{root.random()};
+        auto queued = peer->connection.push_single(std::make_shared<SystemObjectSpawnPacket>(
+            "playerstation", station, std::nullopt, JsonObject{}));
+        ASSERT_TRUE(queued) << queued.error().what();
+        auto sent = peer->connection.send_all(2000);
+        ASSERT_TRUE(sent) << sent.error().what();
+        ASSERT_TRUE(*sent);
+        auto created = receiveUntil([&](auto const& packet) {
+            auto object = as<SystemObjectCreatePacket>(packet);
+            if (!object)
+                return false;
+            DataStreamReader reader(object->objectStore.span());
+            return reader.read<Uuid>() == station;
+        }, true);
+        ASSERT_TRUE(created) << created.error().what();
+
+        auto resumed = server.set_pause(false);
+        ASSERT_TRUE(resumed) << resumed.error().what();
+        auto updated = receiveUntil(
+            [](auto const& packet) { return is<SystemWorldUpdatePacket>(packet); }, false);
+        EXPECT_TRUE(updated) << updated.error().what();
+    });
+
+const GameTestRegistration
+    PERSISTED_STATE("ContextSession", "LateLoadErrorLeavesAllPersistedFieldsUnchanged",
+                    [](GameTest& fixture) {
+                        auto created = create_context(fixture);
+                        ASSERT_TRUE(created) << created.error().what();
+                        auto& context = **created;
+                        auto original = context.store_server_data();
+                        ASSERT_TRUE(original) << original.error().what();
+
+                        CelestialCoordinate planet(Vec3I(11, -7, 3), 2);
+                        context.set_ship_coordinate(planet);
+                        context.set_ship_location(SystemLocation(planet));
+                        context.set_admin(true);
+                        context.set_team(EntityDamageTeam(TeamType::PVP, 12));
+                        context.set_player_revive_warp(WarpToWorld(CelestialWorldId(planet)));
+                        context.set_player_return_warp(WarpToWorld(ClientShipWorldId(Uuid::nil())));
+                        auto updated = context.store_server_data();
+                        ASSERT_TRUE(updated) << updated.error().what();
+                        ASSERT_NE(*original, *updated);
+
+                        ASSERT_TRUE(context.load_server_data(*original));
+                        auto malformed = updated->set("returnWarp", JsonObject{{"world", 7}});
+                        ASSERT_TRUE(malformed);
+                        EXPECT_FALSE(context.load_server_data(*malformed));
+                        auto retained = context.store_server_data();
+                        ASSERT_TRUE(retained);
+                        EXPECT_EQ(*retained, *original);
+
+                        ASSERT_TRUE(context.load_server_data(*updated));
+                        auto restored = context.store_server_data();
+                        ASSERT_TRUE(restored);
+                        EXPECT_EQ(*restored, *updated);
+                    });
+
+const GameTestRegistration STALE_CONTEXT_STORAGE(
+    "ContextSession", "SameUuidReplacementFencesOldSavesAndStoppedShip", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        if (!fixture.check(bool(directory), directory ? "create temporary universe storage"
+                                                      : directory.error().what()))
+            return;
+        auto cleanup = make_scope_exit([&] {
+            auto removed = File::remove_all(*directory);
+            fixture.check(bool(removed),
+                          removed ? "remove temporary universe storage" : removed.error().what());
+        });
+        auto universe = UniverseServer::create(fixture.root(), *directory);
+        if (!fixture.check(bool(universe),
+                           universe ? "create local universe" : universe.error().what()))
+            return;
+        auto close = make_scope_exit([&] {
+            auto closed = (*universe)->close();
+            fixture.check(bool(closed), closed ? "close local universe" : closed.error().what());
+        });
+        auto& server = **universe;
+        Uuid uuid(fixture.root().random());
+        auto oldPeer = connect_local_peer(server, uuid);
+        if (!fixture.check(bool(oldPeer), oldPeer ? "connect old session" : oldPeer.error().what()))
+            return;
+        // Local login grants administrator permission but leaves the active flag off.
+        auto granted = server.set_admin(oldPeer->id, true);
+        if (!fixture.check(bool(granted),
+                           granted ? "enable admin on the old session" : granted.error().what()))
+            return;
+        auto candidate = Access::context(server, oldPeer->id);
+        if (!fixture.check(candidate && candidate->is_admin(),
+                           "capture the old administrator session"))
+            return;
+        WorldId shipId = ClientShipWorldId(uuid);
+        auto oldShip = Access::create_ship(server, shipId);
+        if (!fixture.check(oldShip && *oldShip, oldShip ? "create the old session's real ship world"
+                                                        : oldShip.error().what()) ||
+            !fixture.check(!candidate->ship_chunks().empty(),
+                           "capture the old session's ship chunks"))
+            return;
+
+        // The real administrator takeover retires the old connection while this
+        // storage pass still owns a candidate captured from the previous session.
+        auto replacement = connect_local_peer(server, uuid);
+        if (!fixture.check(bool(replacement),
+                           replacement ? "replace the old session" : replacement.error().what()))
+            return;
+        auto current = Access::context(server, replacement->id);
+        if (!fixture.check(current && current != candidate && current->can_become_admin(),
+                           "the same UUID has a new context with local takeover permission"))
+            return;
+        fixture.check(!Access::context(server, oldPeer->id), "the old registration is removed");
+        auto routedWorld = Access::get_world(server, shipId);
+        fixture.check(routedWorld && !*routedWorld, routedWorld
+                                                        ? "the stopped world is no longer routed"
+                                                        : routedWorld.error().what());
+        auto retiredWorlds = Access::retire_worlds(server);
+        if (!fixture.check(bool(retiredWorlds), retiredWorlds ? "retire the stopped world"
+                                                              : retiredWorlds.error().what()))
+            return;
+        fixture.check(current->ship_chunks().empty(),
+                      "idle retirement does not publish old chunks to the replacement");
+
+        auto filename = File::relative_to(*directory, uuid.hex() + ".clientcontext");
+        auto oldFinal = VersionedJson::read_file(filename);
+        if (!fixture.check(bool(oldFinal),
+                           oldFinal ? "read the old final save" : oldFinal.error().what()))
+            return;
+        auto oldAdmin = oldFinal->content.get_bool("isAdmin");
+        fixture.check(oldAdmin && *oldAdmin, "the old final save records administrator state");
+        auto changed = server.set_admin(replacement->id, false);
+        if (!fixture.check(bool(changed), changed ? "change the replacement's admin state"
+                                                  : changed.error().what()))
+            return;
+        auto synced = Access::periodic(server);
+        if (!fixture.check(bool(synced), synced ? "save the replacement in the periodic pass"
+                                                : synced.error().what()))
+            return;
+        auto stale = Access::sync_candidate(server, candidate);
+        if (!fixture.check(bool(stale),
+                           stale ? "resume the stale storage candidate" : stale.error().what()))
+            return;
+        auto saved = VersionedJson::read_file(filename);
+        if (!fixture.check(bool(saved), saved ? "read the replacement save" : saved.error().what()))
+            return;
+        auto currentAdmin = saved->content.get_bool("isAdmin");
+        fixture.check(currentAdmin && !*currentAdmin,
+                      "the stale candidate does not overwrite the replacement save");
+        auto oldRevive = oldFinal->content.get("reviveWarp");
+        auto currentRevive = saved->content.get("reviveWarp");
+        fixture.check(oldRevive && currentRevive && *oldRevive == *currentRevive,
+                      "the replacement loaded the previous session's final revive position");
+    });
+
+const GameTestRegistration TEAM_SYNC(
+    "UniverseServerTest", "SynchronizesPartyChatAndPvpTeams", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+
+        Uuid leaderUuid(root.random()), wingUuid(root.random()), soloUuid(root.random());
+        auto wing = connect_local_peer(server, wingUuid, "Team Sync Wing");
+        ASSERT_TRUE(wing) << wing.error().what();
+        auto leader = connect_local_peer(server, leaderUuid, "Team Sync Leader");
+        ASSERT_TRUE(leader) << leader.error().what();
+        auto solo = connect_local_peer(server, soloUuid, "Team Sync Solo");
+        ASSERT_TRUE(solo) << solo.error().what();
+        auto leaderContext = Access::context(server, leader->id);
+        auto wingContext = Access::context(server, wing->id);
+        auto soloContext = Access::context(server, solo->id);
+        ASSERT_TRUE(leaderContext && wingContext && soloContext);
+
+        auto worldChannel = print_world_id(leaderContext->player_world_id());
+        ASSERT_TRUE(worldChannel) << worldChannel.error().what();
+        auto& chat = Access::chat(server);
+        auto const clients = std::array{leader->id, wing->id, solo->id};
+        for (auto id : clients) {
+            ASSERT_TRUE(server.set_pvp(id, true));
+            ASSERT_TRUE(chat.join_channel(id, *worldChannel));
+            ASSERT_TRUE(chat.join_channel(id, "stale channel"));
+            ASSERT_TRUE(chat.pull_pending_messages(id));  // Drain connection notices.
+        }
+        ASSERT_TRUE(Access::sync_teams(server));
+        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
+
+        // The invitation uses the name directory published by the server update.
+        auto& manager = Access::team_manager(server);
+        auto leaderHandlers = manager.authenticated_rpc_handlers(leaderUuid);
+        auto wingHandlers = manager.authenticated_rpc_handlers(wingUuid);
+        auto invoke = [](JsonRpcHandlers const& handlers, String const& method, JsonObject args)
+            -> std::expected<Json, StarException> {
+            auto handler = handlers.get(method);
+            if (!handler)
+                return std::unexpected(std::move(handler.error()));
+            return handler->get()(Json(std::move(args)));
+        };
+        auto invited = invoke(leaderHandlers, "team.invite",
+                              {{"inviterUuid", leaderUuid.hex()},
+                               {"inviterName", leaderContext->player_name()},
+                               {"inviteeName", wingContext->player_name()}});
+        ASSERT_TRUE(invited) << invited.error().what();
+        ASSERT_TRUE(invited->is_type(Json::Type::Array));
+        auto polled = invoke(wingHandlers, "team.pollInvitation", {{"playerUuid", wingUuid.hex()}});
+        ASSERT_TRUE(polled) << polled.error().what();
+        EXPECT_EQ(polled->get_string("inviterUuid"), leaderUuid.hex());
+        auto accepted = invoke(wingHandlers, "team.acceptInvitation",
+                               {{"inviterUuid", leaderUuid.hex()}, {"inviteeUuid", wingUuid.hex()}});
+        ASSERT_TRUE(accepted) << accepted.error().what();
+        ASSERT_TRUE(accepted->is_null());
+        auto team = manager.get_team(leaderUuid);
+        ASSERT_TRUE(team);
+        auto teamChannel = team->hex();
+        ASSERT_TRUE(chat.join_channel(solo->id, teamChannel));  // Stale party subscription.
+
+        ASSERT_TRUE(Access::sync_teams(server));
+        auto teamNumber = manager.get_pvp_team(leaderUuid);
+        EXPECT_NE(teamNumber, 0);
+        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, teamNumber));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::PVP, teamNumber));
+        EXPECT_EQ(soloContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(solo->id)));
+
+        ASSERT_TRUE(server.set_pvp(wing->id, false));
+        for (int tick = 0; tick != 4; ++tick)
+            ASSERT_TRUE(Access::sync_teams(server));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
+        for (auto id : {leader->id, wing->id})
+            EXPECT_TRUE(std::ranges::is_permutation(chat.client_channels(id),
+                                                    StringList{*worldChannel, teamChannel}));
+        EXPECT_EQ(chat.client_channels(solo->id), StringList{*worldChannel});
+        ASSERT_TRUE(Access::send_party_message(server, leader->id, "party only"));
+        for (auto id : {leader->id, wing->id}) {
+            auto messages = chat.pull_pending_messages(id);
+            ASSERT_TRUE(messages) << messages.error().what();
+            ASSERT_EQ(messages->size(), 1u);
+            EXPECT_EQ(messages->front().text, "party only");
+            EXPECT_EQ(messages->front().context.mode, MessageContext::Party);
+            EXPECT_EQ(messages->front().context.channelName, teamChannel);
+        }
+        auto soloMessages = chat.pull_pending_messages(solo->id);
+        ASSERT_TRUE(soloMessages) << soloMessages.error().what();
+        EXPECT_TRUE(soloMessages->empty());
+
+        auto removed = invoke(wingHandlers, "team.removeFromTeam",
+                              {{"playerUuid", wingUuid.hex()}, {"teamUuid", teamChannel}});
+        ASSERT_TRUE(removed) << removed.error().what();
+        ASSERT_TRUE(removed->is_null());
+        ASSERT_TRUE(Access::sync_teams(server));
+        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
+        for (auto id : clients)
+            EXPECT_EQ(chat.client_channels(id), StringList{*worldChannel});
+        ASSERT_TRUE(Access::send_party_message(server, leader->id, "local fallback"));
+        soloMessages = chat.pull_pending_messages(solo->id);
+        ASSERT_TRUE(soloMessages) << soloMessages.error().what();
+        ASSERT_EQ(soloMessages->size(), 1u);
+        EXPECT_EQ(soloMessages->front().text, "local fallback");
+        EXPECT_EQ(soloMessages->front().context.mode, MessageContext::Local);
+        EXPECT_EQ(soloMessages->front().context.channelName, *worldChannel);
+    });
+
+const GameTestRegistration RETIRED_CONTEXT_RETRY(
+    "ContextSession", "FailedContextWriteKeepsRetiredSessionForRetry", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        if (!fixture.check(bool(directory), directory ? "create temporary universe storage"
+                                                      : directory.error().what()))
+            return;
+        auto cleanup = make_scope_exit([&] {
+            auto removed = File::remove_all(*directory);
+            fixture.check(bool(removed),
+                          removed ? "remove temporary universe storage" : removed.error().what());
+        });
+        auto universe = UniverseServer::create(fixture.root(), *directory);
+        if (!fixture.check(bool(universe),
+                           universe ? "create local universe" : universe.error().what()))
+            return;
+        auto close = make_scope_exit([&] {
+            auto closed = (*universe)->close();
+            fixture.check(bool(closed), closed ? "close local universe" : closed.error().what());
+        });
+        auto& server = **universe;
+        Uuid uuid(fixture.root().random());
+        auto peer = connect_local_peer(server, uuid);
+        if (!fixture.check(bool(peer), peer ? "connect context session" : peer.error().what()))
+            return;
+        auto filename = File::relative_to(*directory, uuid.hex() + ".clientcontext");
+        auto blocked = File::create_directory(
+            filename);  // Fail the real atomic replacement deterministically.
+        if (!fixture.check(bool(blocked),
+                           blocked ? "obstruct the final save path" : blocked.error().what()))
+            return;
+        auto unblock = make_scope_exit([&] {
+            auto removed = File::remove_all(filename);
+            fixture.check(bool(removed),
+                          removed ? "remove the save obstruction" : removed.error().what());
+        });
+        if (!fixture.check(!Access::disconnect(server, peer->id),
+                           "the final save reports the obstruction"))
+            return;
+        auto retired = Access::context(server, peer->id);
+        if (!fixture.check(bool(retired), "keep the retired context registered for retry"))
+            return;
+        auto periodic = Access::periodic(server);
+        if (!fixture.check(bool(periodic), periodic ? "the active pass skips retired candidates"
+                                                    : periodic.error().what()))
+            return;
+        fixture.check(!VersionedJson::read_file(filename),
+                      "there is still no published context file");
+        auto removed = File::remove_all(filename);
+        if (!fixture.check(bool(removed),
+                           removed ? "unblock the final save path" : removed.error().what()))
+            return;
+        unblock.release();
+
+        auto retried = Access::reap(server);
+        if (!fixture.check(bool(retried),
+                           retried ? "retry the retired context save" : retried.error().what()))
+            return;
+        fixture.check(!Access::context(server, peer->id),
+                      "the successful retry removes the old registration");
+        auto saved = VersionedJson::read_file(filename);
+        if (!fixture.check(bool(saved),
+                           saved ? "read the retried final save" : saved.error().what()))
+            return;
+        auto expected = retired->store_server_data();
+        fixture.check(expected && saved->content == *expected,
+                      expected ? "the retry writes the retained context data unchanged"
+                               : expected.error().what());
+    });
+
+const GameTestRegistration PENDING_DISCONNECTION_RETRY(
+    "ContextSession", "FailedDisconnectPreservesUnvisitedSessionAndReason", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] {
+            auto closed = server.close();
+            EXPECT_TRUE(closed) << closed.error().what();
+        });
+        Access::use_two_client_ids(server);
+
+        auto left = connect_local_peer(server, Uuid(root.random()), "Pending Left");
+        ASSERT_TRUE(left) << left.error().what();
+        auto right = connect_local_peer(server, Uuid(root.random()), "Pending Right");
+        ASSERT_TRUE(right) << right.error().what();
+        String const leftReason = "Left requested disconnect";
+        String const rightReason = "Right requested disconnect";
+        ASSERT_TRUE(server.disconnect_client(left->id, leftReason));
+        ASSERT_TRUE(server.disconnect_client(right->id, rightReason));
+        // Fail the first attempted session independently of the hash-table order.
+        auto order = Access::pending_disconnect_order(server);
+        ASSERT_EQ(order.size(), 2u);
+        bool const leftFirst = order.front() == left->id;
+        auto& first = leftFirst ? *left : *right;
+        auto& second = leftFirst ? *right : *left;
+        auto firstContext = Access::context(server, first.id);
+        auto secondContext = Access::context(server, second.id);
+        ASSERT_TRUE(firstContext && secondContext);
+        auto filename = File::relative_to(*directory, firstContext->player_uuid().hex() +
+                                                          ".clientcontext");
+        auto blocked = File::create_directory(filename);
+        ASSERT_TRUE(blocked) << blocked.error().what();
+        auto unblock = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(filename)); });
+
+        auto failed = Access::reap(server);
+        ASSERT_FALSE(failed);
+        EXPECT_EQ(Access::context(server, first.id), firstContext);
+        EXPECT_EQ(Access::context(server, second.id), secondContext);
+        EXPECT_TRUE(second.connection.is_open());
+
+        auto removed = File::remove_all(filename);
+        ASSERT_TRUE(removed) << removed.error().what();
+        unblock.release();
+        auto retried = Access::reap(server);
+        ASSERT_TRUE(retried) << retried.error().what();
+        EXPECT_FALSE(Access::context(server, first.id));
+        EXPECT_FALSE(Access::context(server, second.id));
+        EXPECT_TRUE(VersionedJson::read_file(filename));
+
+        // The synchronous send has populated the local pipe. receive_any() could
+        // return on an older decoded handshake packet without draining that pipe.
+        auto received = second.connection.receive();
+        ASSERT_TRUE(received) << received.error().what();
+        auto packets = second.connection.pull();
+        ASSERT_TRUE(packets) << packets.error().what();
+        StringList reasons;
+        for (auto const& packet : *packets) {
+            if (auto disconnected = as<ServerDisconnectPacket>(packet))
+                reasons.push_back(disconnected->reason);
+        }
+        EXPECT_EQ(reasons, StringList{leftFirst ? rightReason : leftReason});
+
+        auto replacement = connect_local_peer(server, Uuid(root.random()), "Pending Replacement");
+        ASSERT_TRUE(replacement) << replacement.error().what();
+        EXPECT_EQ(replacement->id, left->id);  // The two-slot ID space has wrapped.
+        auto replacementContext = Access::context(server, replacement->id);
+        ASSERT_TRUE(replacementContext);
+        EXPECT_NE(replacementContext, replacement->id == first.id ? firstContext : secondContext);
+        ASSERT_TRUE(Access::reap(server));
+        EXPECT_EQ(Access::context(server, replacement->id), replacementContext);
+    });
+
+const GameTestRegistration SUB_WORLD_HANDLES(
+    "ContextSession", "NullAndClearEraseOnlyTheSelectedSubWorld", [](GameTest& fixture) {
+        auto created = create_context(fixture);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& context = **created;
+        context.set_sub_world(17, {});
+        EXPECT_FALSE(context.has_sub_world(17));
+        EXPECT_FALSE(context.sub_world(17));
+        EXPECT_TRUE(context.sub_worlds().empty());
+
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(world) << world.error().what();
+        auto thread = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
+        ASSERT_TRUE(thread) << thread.error().what();
+        context.set_sub_world(17, *thread);
+        context.set_sub_world(18, *thread);
+        EXPECT_EQ(context.sub_world(17), *thread);
+        context.set_sub_world(17, {});
+        EXPECT_FALSE(context.has_sub_world(17));
+        EXPECT_EQ(context.sub_worlds(), List<ClientSubWorldId>{18});
+        context.clear_sub_world(18);
+        context.clear_sub_world(18);
+        EXPECT_FALSE(context.sub_world(18));
+        EXPECT_TRUE(context.sub_worlds().empty());
+        EXPECT_TRUE((*thread)->close());
+    });
+
+const GameTestRegistration UNANIMATED_CHARACTER_WARP(
+    "CharacterSession", "UnanimatedWarpRejectsStaleCharacterRequests", [](GameTest& fixture) {
+        auto universe = TestUniverse::create(fixture.root(), {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto client = (*universe)->client();
+        auto original = client->main_player();
+        auto until = [&](auto ready) -> std::expected<void, StarException> {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            while (!ready()) {
+                if (std::chrono::steady_clock::now() >= deadline)
+                    return std::unexpected(
+                        StarException("Timed out waiting for the character warp"));
+                if (auto tick = (*universe)->update(); !tick)
+                    return tick;
+            }
+            return {};
+        };
+        ASSERT_TRUE(until([&] { return original->in_world() && !original->is_teleporting(); }));
+        auto uuid = Uuid(fixture.root().random());
+        auto save = original->disk_store().and_then(
+            [&](Json const& data) { return data.set("uuid", uuid.hex()); });
+        ASSERT_TRUE(save) << save.error().what();
+        auto factory = fixture.root().player_factory();
+        ASSERT_TRUE(factory) << factory.error().what();
+        auto other = (*factory)->disk_load_player(*save);
+        ASSERT_TRUE(other) << other.error().what();
+        ASSERT_TRUE(client->player_storage()->save_player(**other));
+        auto add = client->request_character(UniverseClient::CharacterOperation::Add, uuid);
+        ASSERT_TRUE(until([&] { return add.finished() == true; }));
+        ASSERT_EQ(add.succeeded(), true);
+
+        auto destination = WorldId(InstanceWorldId("outpost"));
+        ASSERT_TRUE(client->warp_player(WarpToWorld(destination), false));
+        auto stale = client->request_character(UniverseClient::CharacterOperation::Control, uuid);
+        ASSERT_TRUE(until([&] { return stale.finished() == true; }));
+        EXPECT_EQ(stale.succeeded(), false);
+        EXPECT_EQ(client->main_player(), original);
+        ASSERT_TRUE(until([&] {
+            return client->player_world() == destination && original->in_world() &&
+                   !original->is_teleporting();
+        }));
+        auto retry = client->request_character(UniverseClient::CharacterOperation::Control, uuid);
+        ASSERT_TRUE(until([&] { return retry.finished() == true; }));
+        EXPECT_EQ(retry.succeeded(), true);
+        EXPECT_EQ(client->main_player()->uuid(), uuid);
+    });
+}  // namespace

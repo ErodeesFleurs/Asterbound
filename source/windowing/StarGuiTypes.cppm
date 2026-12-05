@@ -10,52 +10,46 @@ import star.game_types;
 namespace Star {
 
 struct ImageStretchSet {
-  // how does inner fill up space?
-  enum class ImageStretchType {
-    Stretch,
-    Repeat
-  };
+    // how does inner fill up space?
+    enum class ImageStretchType { Stretch, Repeat };
 
-  String begin;
-  String inner;
-  String end;
-  ImageStretchType type;
+    String begin;
+    String inner;
+    String end;
+    ImageStretchType type;
 
-  bool fullyPopulated() const;
+    bool fully_populated() const;
 };
 
-enum class GuiDirection {
-  Horizontal,
-  Vertical
-};
-extern std::expected<EnumMap<GuiDirection>, StarException> const GuiDirectionNames;
+enum class GuiDirection { Horizontal, Vertical };
+extern std::expected<EnumMap<GuiDirection>, StarException> const GUI_DIRECTION_NAMES;
 
-GuiDirection otherDirection(GuiDirection direction);
+GuiDirection other_direction(GuiDirection direction);
 
 template <typename T>
-T directionalValueFromVector(GuiDirection direction, Vector<T, 2> const& vec);
+T directional_value_from_vector(GuiDirection direction, Vector<T, 2> const& vec);
 
-[[nodiscard]] std::expected<String, StarException> rarityBorder(String border);
+[[nodiscard]] std::expected<String, StarException> rarity_border(String border);
 
 template <typename T>
-T& directionalValueFromVector(GuiDirection direction, Vector<T, 2> const& vec) {
-  switch (direction) {
-    case GuiDirection::Horizontal:
-      return vec[0];
-    case GuiDirection::Vertical:
-      return vec[1];
-  }
+T& directional_value_from_vector(GuiDirection direction, Vector<T, 2> const& vec) {
+    switch (direction) {
+        case GuiDirection::Horizontal:
+            return vec[0];
+        case GuiDirection::Vertical:
+            return vec[1];
+    }
 }
 
-}
+}  // namespace Star
 
 export module star.gui_types;
 
 export namespace Star {
-  using ::Star::ImageStretchSet;
-  using ::Star::GuiDirection;
-  using ::Star::GuiDirectionNames;
-  using ::Star::otherDirection;
-  using ::Star::directionalValueFromVector;
-  using ::Star::rarityBorder;
-}
+using ::Star::ImageStretchSet;
+using ::Star::GuiDirection;
+using ::Star::GUI_DIRECTION_NAMES;
+using ::Star::other_direction;
+using ::Star::directional_value_from_vector;
+using ::Star::rarity_border;
+}  // namespace Star

@@ -3,22 +3,22 @@ import std;
 
 namespace Star {
 
-extern std::string_view const product_version;
-extern std::string_view const bundled_assets_version;
-extern std::string_view const base_game_version;
-extern std::string_view const source_identifier;
-extern std::string_view const target_architecture;
+extern std::string_view const PRODUCT_VERSION;
+extern std::string_view const BUNDLED_ASSETS_VERSION;
+extern std::string_view const BASE_GAME_VERSION;
+extern std::string_view const SOURCE_IDENTIFIER;
+extern std::string_view const TARGET_ARCHITECTURE;
 
 using VersionNumber = std::uint32_t;
-}
+}  // namespace Star
 
 export module star.version;
 
 export namespace Star {
-  using ::Star::product_version;
-  using ::Star::bundled_assets_version;
-  using ::Star::base_game_version;
-  using ::Star::source_identifier;
-  using ::Star::target_architecture;
-  using ::Star::VersionNumber;
-}
+using ::Star::PRODUCT_VERSION;
+using ::Star::BUNDLED_ASSETS_VERSION;
+using ::Star::BASE_GAME_VERSION;
+using ::Star::SOURCE_IDENTIFIER;
+using ::Star::TARGET_ARCHITECTURE;
+using ::Star::VersionNumber;
+}  // namespace Star

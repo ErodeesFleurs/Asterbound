@@ -62,1403 +62,1665 @@ import star.algorithm;
 namespace Star {
 
 std::expected<MovementParameters, StarException> MovementParameters::sensible_defaults(Root& root) {
-  auto assets = root.assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json("/default_movement.config");
-  if (!config) return std::unexpected(std::move(config.error()));
-  if (config->type() != Json::Type::Object)
-    return std::unexpected(config->object_ptr().error());
-  return create(*config);
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/default_movement.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    if (config->type() != Json::Type::Object)
+        return std::unexpected(config->object_ptr().error());
+    return create(*config);
 }
 
 MovementParameters::MovementParameters() = default;
 
 std::expected<MovementParameters, StarException> MovementParameters::create(Json const& config) {
-  MovementParameters value;
-  if (config.is_null())
-    return value;
+    MovementParameters value;
+    if (config.is_null())
+        return value;
 
-  if (auto result = config.opt_float("mass"); result)
-    value.mass = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("gravityMultiplier"); result)
-    value.gravity_multiplier = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("liquidBuoyancy"); result)
-    value.liquid_buoyancy = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("airBuoyancy"); result)
-    value.air_buoyancy = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("bounceFactor"); result)
-    value.bounce_factor = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_bool("stopOnFirstBounce"); result)
-    value.stop_on_first_bounce = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_bool("enableSurfaceSlopeCorrection"); result)
-    value.enable_surface_slope_correction = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("slopeSlidingFactor"); result)
-    value.slope_sliding_factor = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("maxMovementPerStep"); result)
-    value.max_movement_per_step = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("maximumCorrection"); result)
-    value.maximum_correction = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("speedLimit"); result)
-    value.speed_limit = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("discontinuityThreshold"); result)
-    value.discontinuity_threshold = *result;
-  else return std::unexpected(std::move(result.error()));
-  auto collision_poly_config = config.opt("collisionPoly");
-  if (!collision_poly_config) return std::unexpected(std::move(collision_poly_config.error()));
-  if (*collision_poly_config) {
-    auto collision_poly_value = json_to_polyf(**collision_poly_config);
-    if (!collision_poly_value) return std::unexpected(std::move(collision_poly_value.error()));
-    value.collision_poly = std::move(*collision_poly_value);
-  }
-  if (auto result = config.opt_bool("stickyCollision"); result)
-    value.sticky_collision = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("stickyForce"); result)
-    value.sticky_force = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("airFriction"); result)
-    value.air_friction = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("liquidFriction"); result)
-    value.liquid_friction = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("groundFriction"); result)
-    value.ground_friction = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_bool("collisionEnabled"); result)
-    value.collision_enabled = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_bool("frictionEnabled"); result)
-    value.friction_enabled = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_bool("gravityEnabled"); result)
-    value.gravity_enabled = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_bool("ignorePlatformCollision"); result)
-    value.ignore_platform_collision = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("maximumPlatformCorrection"); result)
-    value.maximum_platform_correction = *result;
-  else return std::unexpected(std::move(result.error()));
-  if (auto result = config.opt_float("maximumPlatformCorrectionVelocityFactor"); result)
-    value.maximum_platform_correction_velocity_factor = *result;
-  else return std::unexpected(std::move(result.error()));
-  auto categories_config = config.opt("physicsEffectCategories");
-  if (!categories_config) return std::unexpected(std::move(categories_config.error()));
-  if (*categories_config) {
-    auto categories = json_to_string_set(**categories_config);
-    if (!categories) return std::unexpected(std::move(categories.error()));
-    value.physics_effect_categories = std::move(*categories);
-  }
-  if (auto result = config.opt_int("restDuration"); result)
-    value.rest_duration = *result;
-  else return std::unexpected(std::move(result.error()));
-  return value;
+    if (auto result = config.opt_float("mass"); result)
+        value.mass = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("gravityMultiplier"); result)
+        value.gravityMultiplier = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("liquidBuoyancy"); result)
+        value.liquidBuoyancy = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("airBuoyancy"); result)
+        value.airBuoyancy = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("bounceFactor"); result)
+        value.bounceFactor = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_bool("stopOnFirstBounce"); result)
+        value.stopOnFirstBounce = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_bool("enableSurfaceSlopeCorrection"); result)
+        value.enableSurfaceSlopeCorrection = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("slopeSlidingFactor"); result)
+        value.slopeSlidingFactor = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("maxMovementPerStep"); result)
+        value.maxMovementPerStep = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("maximumCorrection"); result)
+        value.maximumCorrection = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("speedLimit"); result)
+        value.speedLimit = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("discontinuityThreshold"); result)
+        value.discontinuityThreshold = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    auto collisionPolyConfig = config.opt("collisionPoly");
+    if (!collisionPolyConfig)
+        return std::unexpected(std::move(collisionPolyConfig.error()));
+    if (*collisionPolyConfig) {
+        auto collisionPolyValue = json_to_polyf(**collisionPolyConfig);
+        if (!collisionPolyValue)
+            return std::unexpected(std::move(collisionPolyValue.error()));
+        value.collisionPoly = std::move(*collisionPolyValue);
+    }
+    if (auto result = config.opt_bool("stickyCollision"); result)
+        value.stickyCollision = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("stickyForce"); result)
+        value.stickyForce = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("airFriction"); result)
+        value.airFriction = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("liquidFriction"); result)
+        value.liquidFriction = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("groundFriction"); result)
+        value.groundFriction = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_bool("collisionEnabled"); result)
+        value.collisionEnabled = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_bool("frictionEnabled"); result)
+        value.frictionEnabled = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_bool("gravityEnabled"); result)
+        value.gravityEnabled = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_bool("ignorePlatformCollision"); result)
+        value.ignorePlatformCollision = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("maximumPlatformCorrection"); result)
+        value.maximumPlatformCorrection = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    if (auto result = config.opt_float("maximumPlatformCorrectionVelocityFactor"); result)
+        value.maximumPlatformCorrectionVelocityFactor = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    auto categoriesConfig = config.opt("physicsEffectCategories");
+    if (!categoriesConfig)
+        return std::unexpected(std::move(categoriesConfig.error()));
+    if (*categoriesConfig) {
+        auto categories = json_to_string_set(**categoriesConfig);
+        if (!categories)
+            return std::unexpected(std::move(categories.error()));
+        value.physicsEffectCategories = std::move(*categories);
+    }
+    if (auto result = config.opt_int("restDuration"); result)
+        value.restDuration = *result;
+    else
+        return std::unexpected(std::move(result.error()));
+    return value;
 }
 
 namespace {
 template <std::copyable T>
 void merge_field(std::optional<T>& dest, std::optional<T> const& patch) {
-  if (patch)
-    dest = patch;
+    if (patch)
+        dest = patch;
 }
 
 void merge_field(std::optional<PolyF>& dest, std::optional<PolyF> const& patch) {
-  // Use coordinate bits so even a serialized signed-zero change is retained.
-  auto same_vertex = [](Vec2F const& lhs, Vec2F const& rhs) {
-    return std::bit_cast<std::uint32_t>(lhs[0]) == std::bit_cast<std::uint32_t>(rhs[0])
-        && std::bit_cast<std::uint32_t>(lhs[1]) == std::bit_cast<std::uint32_t>(rhs[1]);
-  };
-  if (patch && (!dest || !std::ranges::equal(*dest, *patch, same_vertex)))
-    dest = patch;
+    // Use coordinate bits so even a serialized signed-zero change is retained.
+    auto sameVertex = [](Vec2F const& lhs, Vec2F const& rhs) {
+        return std::bit_cast<std::uint32_t>(lhs[0]) == std::bit_cast<std::uint32_t>(rhs[0]) &&
+               std::bit_cast<std::uint32_t>(lhs[1]) == std::bit_cast<std::uint32_t>(rhs[1]);
+    };
+    if (patch && (!dest || !std::ranges::equal(*dest, *patch, sameVertex)))
+        dest = patch;
 }
 
 bool same_category_sequence(StringSet const& lhs, StringSet const& rhs) {
-  if (lhs.size() != rhs.size())
-    return false;
-  auto other = rhs.begin();
-  for (auto const& category : lhs) {
-    if (category != *other)
-      return false;
-    ++other;
-  }
-  return true;
+    if (lhs.size() != rhs.size())
+        return false;
+    auto other = rhs.begin();
+    for (auto const& category : lhs) {
+        if (category != *other)
+            return false;
+        ++other;
+    }
+    return true;
 }
 
 void merge_field(std::optional<StringSet>& dest, std::optional<StringSet> const& patch) {
-  // JSON and wire serialize the set in iteration order.
-  if (patch && (!dest || !same_category_sequence(*dest, *patch)))
-    dest = patch;
+    // JSON and wire serialize the set in iteration order.
+    if (patch && (!dest || !same_category_sequence(*dest, *patch)))
+        dest = patch;
 }
 
 template <std::copyable T>
-void merge_field(std::optional<T>& dest, std::optional<T> const& base, std::optional<T> const& patch) {
-  dest = patch ? patch : base;
+void merge_field(std::optional<T>& dest, std::optional<T> const& base,
+                 std::optional<T> const& patch) {
+    dest = patch ? patch : base;
 }
 
 template <class T>
 concept movement_parameter_source = std::same_as<T, MovementParameters>;
 
 template <movement_parameter_source... Sources>
-  requires (sizeof...(Sources) == 1 || sizeof...(Sources) == 2)
+requires(sizeof...(Sources) == 1 || sizeof...(Sources) == 2)
 void merge_fields(MovementParameters& dest, Sources const&... sources) {
-  merge_field(dest.mass, sources.mass...);
-  merge_field(dest.gravity_multiplier, sources.gravity_multiplier...);
-  merge_field(dest.liquid_buoyancy, sources.liquid_buoyancy...);
-  merge_field(dest.air_buoyancy, sources.air_buoyancy...);
-  merge_field(dest.bounce_factor, sources.bounce_factor...);
-  merge_field(dest.stop_on_first_bounce, sources.stop_on_first_bounce...);
-  merge_field(dest.enable_surface_slope_correction, sources.enable_surface_slope_correction...);
-  merge_field(dest.slope_sliding_factor, sources.slope_sliding_factor...);
-  merge_field(dest.max_movement_per_step, sources.max_movement_per_step...);
-  merge_field(dest.maximum_correction, sources.maximum_correction...);
-  merge_field(dest.speed_limit, sources.speed_limit...);
-  merge_field(dest.discontinuity_threshold, sources.discontinuity_threshold...);
-  merge_field(dest.collision_poly, sources.collision_poly...);
-  merge_field(dest.sticky_collision, sources.sticky_collision...);
-  merge_field(dest.sticky_force, sources.sticky_force...);
-  merge_field(dest.air_friction, sources.air_friction...);
-  merge_field(dest.liquid_friction, sources.liquid_friction...);
-  merge_field(dest.ground_friction, sources.ground_friction...);
-  merge_field(dest.collision_enabled, sources.collision_enabled...);
-  merge_field(dest.friction_enabled, sources.friction_enabled...);
-  merge_field(dest.gravity_enabled, sources.gravity_enabled...);
-  merge_field(dest.ignore_platform_collision, sources.ignore_platform_collision...);
-  merge_field(dest.maximum_platform_correction, sources.maximum_platform_correction...);
-  merge_field(dest.maximum_platform_correction_velocity_factor, sources.maximum_platform_correction_velocity_factor...);
-  merge_field(dest.physics_effect_categories, sources.physics_effect_categories...);
-  merge_field(dest.rest_duration, sources.rest_duration...);
+    merge_field(dest.mass, sources.mass...);
+    merge_field(dest.gravityMultiplier, sources.gravityMultiplier...);
+    merge_field(dest.liquidBuoyancy, sources.liquidBuoyancy...);
+    merge_field(dest.airBuoyancy, sources.airBuoyancy...);
+    merge_field(dest.bounceFactor, sources.bounceFactor...);
+    merge_field(dest.stopOnFirstBounce, sources.stopOnFirstBounce...);
+    merge_field(dest.enableSurfaceSlopeCorrection, sources.enableSurfaceSlopeCorrection...);
+    merge_field(dest.slopeSlidingFactor, sources.slopeSlidingFactor...);
+    merge_field(dest.maxMovementPerStep, sources.maxMovementPerStep...);
+    merge_field(dest.maximumCorrection, sources.maximumCorrection...);
+    merge_field(dest.speedLimit, sources.speedLimit...);
+    merge_field(dest.discontinuityThreshold, sources.discontinuityThreshold...);
+    merge_field(dest.collisionPoly, sources.collisionPoly...);
+    merge_field(dest.stickyCollision, sources.stickyCollision...);
+    merge_field(dest.stickyForce, sources.stickyForce...);
+    merge_field(dest.airFriction, sources.airFriction...);
+    merge_field(dest.liquidFriction, sources.liquidFriction...);
+    merge_field(dest.groundFriction, sources.groundFriction...);
+    merge_field(dest.collisionEnabled, sources.collisionEnabled...);
+    merge_field(dest.frictionEnabled, sources.frictionEnabled...);
+    merge_field(dest.gravityEnabled, sources.gravityEnabled...);
+    merge_field(dest.ignorePlatformCollision, sources.ignorePlatformCollision...);
+    merge_field(dest.maximumPlatformCorrection, sources.maximumPlatformCorrection...);
+    merge_field(dest.maximumPlatformCorrectionVelocityFactor,
+                sources.maximumPlatformCorrectionVelocityFactor...);
+    merge_field(dest.physicsEffectCategories, sources.physicsEffectCategories...);
+    merge_field(dest.restDuration, sources.restDuration...);
 }
-}
+}  // namespace
 
 MovementParameters MovementParameters::merge(MovementParameters const& patch) const {
-  MovementParameters merged;
-  merge_fields(merged, *this, patch);
-  return merged;
+    MovementParameters merged;
+    merge_fields(merged, *this, patch);
+    return merged;
 }
 
 std::expected<Json, StarException> MovementParameters::to_json() const {
-  auto collision_poly_json = json_from_optional(collision_poly, json_from_polyf);
-  if (!collision_poly_json) return std::unexpected(std::move(collision_poly_json.error()));
-  auto categories_json = json_from_optional(physics_effect_categories, json_from_string_set);
-  if (!categories_json) return std::unexpected(std::move(categories_json.error()));
+    auto collisionPolyJson = json_from_optional(collisionPoly, json_from_polyf);
+    if (!collisionPolyJson)
+        return std::unexpected(std::move(collisionPolyJson.error()));
+    auto categoriesJson = json_from_optional(physicsEffectCategories, json_from_string_set);
+    if (!categoriesJson)
+        return std::unexpected(std::move(categoriesJson.error()));
 
-  return JsonObject{
-    {"mass", json_from_optional(mass)},
-    {"gravityMultiplier", json_from_optional(gravity_multiplier)},
-    {"liquidBuoyancy", json_from_optional(liquid_buoyancy)},
-    {"airBuoyancy", json_from_optional(air_buoyancy)},
-    {"stopOnFirstBounce", json_from_optional(stop_on_first_bounce)},
-    {"enableSurfaceSlopeCorrection", json_from_optional(enable_surface_slope_correction)},
-    {"slopeSlidingFactor", json_from_optional(slope_sliding_factor)},
-    {"maxMovementPerStep", json_from_optional(max_movement_per_step)},
-    {"maximumCorrection", json_from_optional(maximum_correction)},
-    {"speedLimit", json_from_optional(speed_limit)},
-    {"discontinuityThreshold", json_from_optional(discontinuity_threshold)},
-    {"collisionPoly", *collision_poly_json},
-    {"stickyCollision", json_from_optional(sticky_collision)},
-    {"stickyForce", json_from_optional(sticky_force)},
-    {"airFriction", json_from_optional(air_friction)},
-    {"liquidFriction", json_from_optional(liquid_friction)},
-    {"groundFriction", json_from_optional(ground_friction)},
-    {"collisionEnabled", json_from_optional(collision_enabled)},
-    {"frictionEnabled", json_from_optional(friction_enabled)},
-    {"gravityEnabled", json_from_optional(gravity_enabled)},
-    {"ignorePlatformCollision", json_from_optional(ignore_platform_collision)},
-    {"maximumPlatformCorrection", json_from_optional(maximum_platform_correction)},
-    {"maximumPlatformCorrectionVelocityFactor", json_from_optional(maximum_platform_correction_velocity_factor)},
-    {"physicsEffectCategories", *categories_json},
-    {"restDuration", json_from_optional(rest_duration)}
-  };
+    return JsonObject{{"mass", json_from_optional(mass)},
+                      {"gravityMultiplier", json_from_optional(gravityMultiplier)},
+                      {"liquidBuoyancy", json_from_optional(liquidBuoyancy)},
+                      {"airBuoyancy", json_from_optional(airBuoyancy)},
+                      {"stopOnFirstBounce", json_from_optional(stopOnFirstBounce)},
+                      {"enableSurfaceSlopeCorrection",
+                       json_from_optional(enableSurfaceSlopeCorrection)},
+                      {"slopeSlidingFactor", json_from_optional(slopeSlidingFactor)},
+                      {"maxMovementPerStep", json_from_optional(maxMovementPerStep)},
+                      {"maximumCorrection", json_from_optional(maximumCorrection)},
+                      {"speedLimit", json_from_optional(speedLimit)},
+                      {"discontinuityThreshold", json_from_optional(discontinuityThreshold)},
+                      {"collisionPoly", *collisionPolyJson},
+                      {"stickyCollision", json_from_optional(stickyCollision)},
+                      {"stickyForce", json_from_optional(stickyForce)},
+                      {"airFriction", json_from_optional(airFriction)},
+                      {"liquidFriction", json_from_optional(liquidFriction)},
+                      {"groundFriction", json_from_optional(groundFriction)},
+                      {"collisionEnabled", json_from_optional(collisionEnabled)},
+                      {"frictionEnabled", json_from_optional(frictionEnabled)},
+                      {"gravityEnabled", json_from_optional(gravityEnabled)},
+                      {"ignorePlatformCollision", json_from_optional(ignorePlatformCollision)},
+                      {"maximumPlatformCorrection", json_from_optional(maximumPlatformCorrection)},
+                      {"maximumPlatformCorrectionVelocityFactor",
+                       json_from_optional(maximumPlatformCorrectionVelocityFactor)},
+                      {"physicsEffectCategories", *categoriesJson},
+                      {"restDuration", json_from_optional(restDuration)}};
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, MovementParameters& movement_parameters) {
-  if (auto result = ds.read(movement_parameters.mass); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.gravity_multiplier); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.liquid_buoyancy); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.air_buoyancy); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.stop_on_first_bounce); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.enable_surface_slope_correction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.slope_sliding_factor); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.max_movement_per_step); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.maximum_correction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.speed_limit); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.discontinuity_threshold); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.collision_poly); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.sticky_collision); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.sticky_force); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.air_friction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.liquid_friction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.ground_friction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.collision_enabled); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.friction_enabled); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.gravity_enabled); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.ignore_platform_collision); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.maximum_platform_correction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.maximum_platform_correction_velocity_factor); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.physics_effect_categories); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(movement_parameters.rest_duration); !result) return std::unexpected(std::move(result.error()));
+std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, MovementParameters& movementParameters) {
+    if (auto result = ds.read(movementParameters.mass); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.gravityMultiplier); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.liquidBuoyancy); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.airBuoyancy); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.stopOnFirstBounce); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.enableSurfaceSlopeCorrection); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.slopeSlidingFactor); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.maxMovementPerStep); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.maximumCorrection); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.speedLimit); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.discontinuityThreshold); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.collisionPoly); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.stickyCollision); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.stickyForce); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.airFriction); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.liquidFriction); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.groundFriction); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.collisionEnabled); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.frictionEnabled); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.gravityEnabled); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.ignorePlatformCollision); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.maximumPlatformCorrection); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.maximumPlatformCorrectionVelocityFactor); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.physicsEffectCategories); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(movementParameters.restDuration); !result)
+        return std::unexpected(std::move(result.error()));
 
-  return std::ref(ds);
+    return std::ref(ds);
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, MovementParameters const& movement_parameters) {
-  if (auto result = ds.write(movement_parameters.mass); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.gravity_multiplier); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.liquid_buoyancy); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.air_buoyancy); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.stop_on_first_bounce); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.enable_surface_slope_correction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.slope_sliding_factor); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.max_movement_per_step); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.maximum_correction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.speed_limit); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.discontinuity_threshold); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.collision_poly); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.sticky_collision); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.sticky_force); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.air_friction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.liquid_friction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.ground_friction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.collision_enabled); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.friction_enabled); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.gravity_enabled); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.ignore_platform_collision); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.maximum_platform_correction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.maximum_platform_correction_velocity_factor); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.physics_effect_categories); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(movement_parameters.rest_duration); !result) return std::unexpected(std::move(result.error()));
+std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, MovementParameters const& movementParameters) {
+    if (auto result = ds.write(movementParameters.mass); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.gravityMultiplier); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.liquidBuoyancy); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.airBuoyancy); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.stopOnFirstBounce); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.enableSurfaceSlopeCorrection); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.slopeSlidingFactor); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.maxMovementPerStep); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.maximumCorrection); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.speedLimit); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.discontinuityThreshold); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.collisionPoly); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.stickyCollision); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.stickyForce); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.airFriction); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.liquidFriction); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.groundFriction); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.collisionEnabled); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.frictionEnabled); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.gravityEnabled); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.ignorePlatformCollision); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.maximumPlatformCorrection); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.maximumPlatformCorrectionVelocityFactor); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.physicsEffectCategories); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(movementParameters.restDuration); !result)
+        return std::unexpected(std::move(result.error()));
 
-  return std::ref(ds);
+    return std::ref(ds);
 }
 
-MovementController::MovementController(Root& root) : m_root(root) {
-  m_resting = false;
+MovementController::MovementController(Root& root) : root_(root) {
+    resting_ = false;
 
-  m_time_step = root.timing().time_step;
+    timeStep_ = root.timing().time_step();
 
-  m_liquid_percentage = 0.0f;
-  m_liquid_id = empty_liquid_id;
+    liquidPercentage_ = 0.0f;
+    liquidId_ = EMPTY_LIQUID_ID;
 
-  m_x_position.set_fixed_point_base(0.0125f);
-  m_y_position.set_fixed_point_base(0.0125f);
-  m_x_velocity.set_fixed_point_base(0.00625f);
-  m_y_velocity.set_fixed_point_base(0.00625f);
-  m_rotation.set_fixed_point_base(0.01f);
-  m_x_relative_surface_moving_collision_position.set_fixed_point_base(0.0125f);
-  m_y_relative_surface_moving_collision_position.set_fixed_point_base(0.0125f);
+    xPosition_.set_fixed_point_base(0.0125f);
+    yPosition_.set_fixed_point_base(0.0125f);
+    xVelocity_.set_fixed_point_base(0.00625f);
+    yVelocity_.set_fixed_point_base(0.00625f);
+    rotation_.set_fixed_point_base(0.01f);
+    xRelativeSurfaceMovingCollisionPosition_.set_fixed_point_base(0.0125f);
+    yRelativeSurfaceMovingCollisionPosition_.set_fixed_point_base(0.0125f);
 
-  m_x_velocity.set_interpolator(lerp<float, float>);
-  m_y_velocity.set_interpolator(lerp<float, float>);
-  m_rotation.set_interpolator(angle_lerp<float, float>);
-  m_x_relative_surface_moving_collision_position.set_interpolator(lerp<float, float>);
-  m_y_relative_surface_moving_collision_position.set_interpolator(lerp<float, float>);
+    xVelocity_.set_interpolator(lerp<float, float>);
+    yVelocity_.set_interpolator(lerp<float, float>);
+    rotation_.set_interpolator(angle_lerp<float, float>);
+    xRelativeSurfaceMovingCollisionPosition_.set_interpolator(lerp<float, float>);
+    yRelativeSurfaceMovingCollisionPosition_.set_interpolator(lerp<float, float>);
 
-  m_world.reset();
+    world_.reset();
 }
 
-std::expected<std::shared_ptr<MovementController>, StarException> MovementController::create(Root& root, MovementParameters const& parameters) {
-  struct MakeShared final : MovementController {
-    explicit MakeShared(Root& root) : MovementController(root) {}
-  };
-  auto controller = std::make_shared<MakeShared>(root);
-  auto initialized = controller->initialize(parameters);
-  if (!initialized) return std::unexpected(std::move(initialized.error()));
-  return controller;
+std::expected<std::shared_ptr<MovementController>, StarException>
+MovementController::create(Root& root, MovementParameters const& parameters) {
+    struct MakeShared final : MovementController {
+        explicit MakeShared(Root& root) : MovementController(root) {}
+    };
+    auto controller = std::make_shared<MakeShared>(root);
+    auto initialized = controller->initialize(parameters);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return controller;
 }
 
-std::expected<void, StarException> MovementController::initialize(MovementParameters const& parameters) {
-  if (auto result = add_net_element(m_collision_poly); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_mass); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_x_position); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_y_position); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_x_velocity); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_y_velocity); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_rotation); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_colliding); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_collision_stuck); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_null_colliding); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_sticking_direction); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_on_ground); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_zero_g); !result) return std::unexpected(std::move(result.error()));
+std::expected<void, StarException>
+MovementController::initialize(MovementParameters const& parameters) {
+    if (auto result = add_net_element(collisionPoly_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(mass_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(xPosition_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(yPosition_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(xVelocity_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(yVelocity_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(rotation_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(colliding_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(collisionStuck_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(nullColliding_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(stickingDirection_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(onGround_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(zeroG_); !result)
+        return std::unexpected(std::move(result.error()));
 
-  if (auto result = add_net_element(m_surface_moving_collision); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_x_relative_surface_moving_collision_position); !result) return std::unexpected(std::move(result.error()));
-  if (auto result = add_net_element(m_y_relative_surface_moving_collision_position); !result) return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(surfaceMovingCollision_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(xRelativeSurfaceMovingCollisionPosition_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = add_net_element(yRelativeSurfaceMovingCollisionPosition_); !result)
+        return std::unexpected(std::move(result.error()));
 
-  return reset_parameters(parameters);
+    return reset_parameters(parameters);
 }
 
 MovementParameters const& MovementController::parameters() const {
-  return m_parameters;
+    return parameters_;
 }
 
-std::expected<void, StarException> MovementController::apply_parameters(MovementParameters const& parameters) {
-  // An engaged mass marks a set that has already passed full validation.
-  if (!m_parameters.mass) {
-    if (auto validated = validate_parameters(parameters); !validated)
-      return validated;
-    auto complete = parameters;
-    m_parameters = std::move(complete);
-    update_parameters(true);
+std::expected<void, StarException>
+MovementController::apply_parameters(MovementParameters const& parameters) {
+    // An engaged mass marks a set that has already passed full validation.
+    if (!parameters_.mass) {
+        if (auto validated = validate_parameters_(parameters); !validated)
+            return validated;
+        auto complete = parameters;
+        parameters_ = std::move(complete);
+        update_parameters_(true);
+        return {};
+    }
+    bool const refreshInterpolators =
+        parameters.discontinuityThreshold &&
+        parameters_.discontinuityThreshold != parameters.discontinuityThreshold;
+    merge_fields(parameters_, parameters);
+    update_parameters_(refreshInterpolators);
     return {};
-  }
-  bool const refresh_interpolators = parameters.discontinuity_threshold
-      && m_parameters.discontinuity_threshold != parameters.discontinuity_threshold;
-  merge_fields(m_parameters, parameters);
-  update_parameters(refresh_interpolators);
-  return {};
 }
 
-std::expected<void, StarException> MovementController::reset_parameters(MovementParameters const& parameters) {
-  auto defaults = MovementParameters::sensible_defaults(m_root);
-  if (!defaults) return std::unexpected(std::move(defaults.error()));
-  merge_fields(*defaults, parameters);
-  if (auto validated = validate_parameters(*defaults); !validated)
-    return validated;
-  bool const refresh_interpolators = !m_parameters.mass
-      || m_parameters.discontinuity_threshold != defaults->discontinuity_threshold;
-  m_parameters = std::move(*defaults);
-  update_parameters(refresh_interpolators);
-  return {};
+std::expected<void, StarException>
+MovementController::reset_parameters(MovementParameters const& parameters) {
+    auto defaults = MovementParameters::sensible_defaults(root_);
+    if (!defaults)
+        return std::unexpected(std::move(defaults.error()));
+    merge_fields(*defaults, parameters);
+    if (auto validated = validate_parameters_(*defaults); !validated)
+        return validated;
+    bool const refreshInterpolators =
+        !parameters_.mass || parameters_.discontinuityThreshold != defaults->discontinuityThreshold;
+    parameters_ = std::move(*defaults);
+    update_parameters_(refreshInterpolators);
+    return {};
 }
 
 Root& MovementController::root() const {
-  return m_root;
+    return root_;
 }
 
 Json MovementController::store_state() const {
-  return JsonObject{
-    {"position", json_from_vec2f(position())},
-    {"velocity", json_from_vec2f(velocity())},
-    {"rotation", rotation()}
-  };
+    return JsonObject{{"position", json_from_vec2f(position())},
+                      {"velocity", json_from_vec2f(velocity())},
+                      {"rotation", rotation()}};
 }
 
 std::expected<void, StarException> MovementController::load_state(Json const& state) {
-  auto position_json = state.get("position");
-  if (!position_json) return std::unexpected(std::move(position_json.error()));
-  auto position_value = json_to_vec2f(*position_json);
-  if (!position_value) return std::unexpected(std::move(position_value.error()));
-  auto velocity_json = state.get("velocity");
-  if (!velocity_json) return std::unexpected(std::move(velocity_json.error()));
-  auto velocity_value = json_to_vec2f(*velocity_json);
-  if (!velocity_value) return std::unexpected(std::move(velocity_value.error()));
-  auto rotation_value = state.get_float("rotation");
-  if (!rotation_value) return std::unexpected(std::move(rotation_value.error()));
-  set_position(*position_value);
-  set_velocity(*velocity_value);
-  set_rotation(*rotation_value);
-  return {};
+    auto positionJson = state.get("position");
+    if (!positionJson)
+        return std::unexpected(std::move(positionJson.error()));
+    auto positionValue = json_to_vec2f(*positionJson);
+    if (!positionValue)
+        return std::unexpected(std::move(positionValue.error()));
+    auto velocityJson = state.get("velocity");
+    if (!velocityJson)
+        return std::unexpected(std::move(velocityJson.error()));
+    auto velocityValue = json_to_vec2f(*velocityJson);
+    if (!velocityValue)
+        return std::unexpected(std::move(velocityValue.error()));
+    auto rotationValue = state.get_float("rotation");
+    if (!rotationValue)
+        return std::unexpected(std::move(rotationValue.error()));
+    set_position(*positionValue);
+    set_velocity(*velocityValue);
+    set_rotation(*rotationValue);
+    return {};
 }
 
 float MovementController::mass() const {
-  return m_mass.get();
+    return mass_.get();
 }
 
 PolyF const& MovementController::collision_poly() const {
-  return m_collision_poly.get();
+    return collisionPoly_.get();
 }
 
 void MovementController::set_collision_poly(PolyF const& poly) {
-  m_collision_poly.set(poly);
+    collisionPoly_.set(poly);
 }
 
 Vec2F MovementController::position() const {
-  return {m_x_position.get(), m_y_position.get()};
+    return {xPosition_.get(), yPosition_.get()};
 }
 
 float MovementController::x_position() const {
-  return m_x_position.get();
+    return xPosition_.get();
 }
 
 float MovementController::y_position() const {
-  return m_y_position.get();
+    return yPosition_.get();
 }
 
 Vec2F MovementController::velocity() const {
-  return {m_x_velocity.get(), m_y_velocity.get()};
+    return {xVelocity_.get(), yVelocity_.get()};
 }
 
 float MovementController::x_velocity() const {
-  return m_x_velocity.get();
+    return xVelocity_.get();
 }
 
 float MovementController::y_velocity() const {
-  return m_y_velocity.get();
+    return yVelocity_.get();
 }
 
 float MovementController::rotation() const {
-  return m_rotation.get();
+    return rotation_.get();
 }
 
 PolyF MovementController::collision_body() const {
-  auto poly = collision_poly();
-  poly.rotate(rotation());
-  poly.translate(position());
-  return poly;
+    auto poly = collision_poly();
+    poly.rotate(rotation());
+    poly.translate(position());
+    return poly;
 }
 
 RectF MovementController::local_bound_box() const {
-  auto poly = collision_poly();
-  poly.rotate(rotation());
-  return poly.bounding_box();
+    auto poly = collision_poly();
+    poly.rotate(rotation());
+    return poly.bounding_box();
 }
 
 RectF MovementController::collision_bound_box() const {
-  return collision_body().bounding_box();
+    return collision_body().bounding_box();
 }
 
 bool MovementController::is_colliding() const {
-  return m_colliding.get();
+    return colliding_.get();
 }
 
 bool MovementController::is_null_colliding() const {
-  return m_null_colliding.get();
+    return nullColliding_.get();
 }
 
 bool MovementController::is_collision_stuck() const {
-  return m_collision_stuck.get();
+    return collisionStuck_.get();
 }
 
 std::optional<float> MovementController::sticking_direction() const {
-  return m_sticking_direction.get();
+    return stickingDirection_.get();
 }
 
 float MovementController::liquid_percentage() const {
-  return m_liquid_percentage;
+    return liquidPercentage_;
 }
 
 LiquidId MovementController::liquid_id() const {
-  return m_liquid_id;
+    return liquidId_;
 }
 
 bool MovementController::on_ground() const {
-  return m_on_ground.get();
+    return onGround_.get();
 }
 
 bool MovementController::zero_g() const {
-  return m_zero_g.get();
+    return zeroG_.get();
 }
 
-bool MovementController::at_world_limit(bool bottom_only) const {
-  if (m_world) {
-    if (!collision_poly().empty()) {
-      auto bounds = collision_bound_box();
-      return bounds.y_min() <= 0 || (!bottom_only && bounds.y_max() >= m_world->get().geometry().height());
-    } else {
-      return y_position() <= 0 || (!bottom_only && y_position() >= m_world->get().geometry().height());
+bool MovementController::at_world_limit(bool bottomOnly) const {
+    if (world_) {
+        if (!collision_poly().empty()) {
+            auto bounds = collision_bound_box();
+            return bounds.y_min() <= 0 ||
+                   (!bottomOnly && bounds.y_max() >= world_->get().geometry().height());
+        } else {
+            return y_position() <= 0 ||
+                   (!bottomOnly && y_position() >= world_->get().geometry().height());
+        }
     }
-  }
-  return false;
+    return false;
 }
 
 void MovementController::set_position(Vec2F position) {
-  if (m_world)
-    position = m_world->get().geometry().limit(position);
+    if (world_)
+        position = world_->get().geometry().limit(position);
 
-  if (position[0] != m_x_position.get() || position[1] != m_y_position.get())
-    m_resting = false;
+    if (position[0] != xPosition_.get() || position[1] != yPosition_.get())
+        resting_ = false;
 
-  m_x_position.set(position[0]);
-  m_y_position.set(position[1]);
+    xPosition_.set(position[0]);
+    yPosition_.set(position[1]);
 }
 
-void MovementController::set_x_position(float x_position) {
-  set_position({x_position, y_position()});
+void MovementController::set_x_position(float xPosition) {
+    set_position({xPosition, y_position()});
 }
 
-void MovementController::set_y_position(float y_position) {
-  set_position({x_position(), y_position});
+void MovementController::set_y_position(float yPosition) {
+    set_position({x_position(), yPosition});
 }
 
 void MovementController::translate(Vec2F const& direction) {
-  set_position(position() + direction);
+    set_position(position() + direction);
 }
 
 void MovementController::set_velocity(Vec2F vel) {
-  if (m_parameters.speed_limit && vel.magnitude() > (*m_parameters.speed_limit)) {
-    vel.normalize();
-    vel *= (*m_parameters.speed_limit);
-  }
+    if (parameters_.speedLimit && vel.magnitude() > (*parameters_.speedLimit)) {
+        vel.normalize();
+        vel *= (*parameters_.speedLimit);
+    }
 
-  if ((velocity() - vel).magnitude() > 0.0001)
-    m_resting = false;
+    if ((velocity() - vel).magnitude() > 0.0001)
+        resting_ = false;
 
-  m_x_velocity.set(vel[0]);
-  m_y_velocity.set(vel[1]);
+    xVelocity_.set(vel[0]);
+    yVelocity_.set(vel[1]);
 }
 
-void MovementController::set_x_velocity(float x_velocity) {
-  set_velocity({x_velocity, y_velocity()});
+void MovementController::set_x_velocity(float xVelocity) {
+    set_velocity({xVelocity, y_velocity()});
 }
 
-void MovementController::set_y_velocity(float y_velocity) {
-  set_velocity({x_velocity(), y_velocity});
+void MovementController::set_y_velocity(float yVelocity) {
+    set_velocity({x_velocity(), yVelocity});
 }
 
 void MovementController::add_momentum(Vec2F const& momentum) {
-  set_velocity(velocity() + momentum / mass());
+    set_velocity(velocity() + momentum / mass());
 }
 
 void MovementController::set_rotation(float rotation) {
-  m_resting = false;
+    resting_ = false;
 
-  m_rotation.set(rotation);
+    rotation_.set(rotation);
 }
 
-void MovementController::rotate(float rotation_rate) {
-  if (rotation_rate == 0.0)
-    return;
+void MovementController::rotate(float rotationRate) {
+    if (rotationRate == 0.0)
+        return;
 
-  m_resting = false;
-  m_rotation.set(std::fmod(rotation() + rotation_rate * m_time_step, 2 * std::numbers::pi));
+    resting_ = false;
+    rotation_.set(std::fmod(rotation() + rotationRate * timeStep_, 2 * std::numbers::pi));
 }
 
 void MovementController::accelerate(Vec2F const& acceleration) {
-  set_velocity(velocity() + acceleration * m_time_step);
+    set_velocity(velocity() + acceleration * timeStep_);
 }
 
 void MovementController::force(Vec2F const& force) {
-  set_velocity(velocity() + force / mass() * m_time_step);
+    set_velocity(velocity() + force / mass() * timeStep_);
 }
 
-void MovementController::approach_velocity(Vec2F const& target_velocity, float max_control_force) {
-  // Instead of applying the force directly, work backwards and figure out the
-  // maximum acceleration that could be achieved by the current control force,
-  // and maximize the change in velocity based on that.
+void MovementController::approach_velocity(Vec2F const& targetVelocity, float maxControlForce) {
+    // Instead of applying the force directly, work backwards and figure out the
+    // maximum acceleration that could be achieved by the current control force,
+    // and maximize the change in velocity based on that.
 
-  Vec2F diff = target_velocity - velocity();
-  float diff_magnitude = vmag(diff);
+    Vec2F diff = targetVelocity - velocity();
+    float diffMagnitude = vmag(diff);
 
-  if (diff_magnitude == 0.0f)
-    return;
+    if (diffMagnitude == 0.0f)
+        return;
 
-  float maximum_acceleration = max_control_force / mass() * m_time_step;
-  float clamped_magnitude = clamp(diff_magnitude, 0.0f, maximum_acceleration);
+    float maximumAcceleration = maxControlForce / mass() * timeStep_;
+    float clampedMagnitude = clamp(diffMagnitude, 0.0f, maximumAcceleration);
 
-  set_velocity(velocity() + diff * (clamped_magnitude / diff_magnitude));
+    set_velocity(velocity() + diff * (clampedMagnitude / diffMagnitude));
 }
 
-void MovementController::approach_velocity_along_angle(float angle, float target_velocity, float max_control_force, bool positive_only) {
-  // Same strategy as approach_velocity, work backwards to figure out the
-  // maximum acceleration and apply that.
+void MovementController::approach_velocity_along_angle(float angle, float targetVelocity,
+                                                       float maxControlForce, bool positiveOnly) {
+    // Same strategy as approach_velocity, work backwards to figure out the
+    // maximum acceleration and apply that.
 
-  // Project the current velocity along the axis normal, the velocity
-  // difference is the difference between the target_velocity and this
-  // projection.
+    // Project the current velocity along the axis normal, the velocity
+    // difference is the difference between the target_velocity and this
+    // projection.
 
-  Vec2F axis = Vec2F::with_angle(angle, 1.0f);
+    Vec2F axis = Vec2F::with_angle(angle, 1.0f);
 
-  float velocity_along_axis = velocity() * axis;
-  float diff = target_velocity - velocity_along_axis;
-  if (diff == 0.0f)
-    return;
-  if (positive_only && diff < 0)
-    return;
+    float velocityAlongAxis = velocity() * axis;
+    float diff = targetVelocity - velocityAlongAxis;
+    if (diff == 0.0f)
+        return;
+    if (positiveOnly && diff < 0)
+        return;
 
-  float maximum_acceleration = max_control_force / mass() * m_time_step;
+    float maximumAcceleration = maxControlForce / mass() * timeStep_;
 
-  float diff_magnitude = std::fabs(diff);
-  float clamped_magnitude = clamp(diff_magnitude, 0.0f, maximum_acceleration);
+    float diffMagnitude = std::fabs(diff);
+    float clampedMagnitude = clamp(diffMagnitude, 0.0f, maximumAcceleration);
 
-  set_velocity(velocity() + axis * diff * (clamped_magnitude / diff_magnitude));
+    set_velocity(velocity() + axis * diff * (clampedMagnitude / diffMagnitude));
 }
 
-void MovementController::approach_x_velocity(float target_x_velocity, float max_control_force) {
-  approach_velocity_along_angle(0.0f, target_x_velocity, max_control_force, false);
+void MovementController::approach_x_velocity(float targetXVelocity, float maxControlForce) {
+    approach_velocity_along_angle(0.0f, targetXVelocity, maxControlForce, false);
 }
 
-void MovementController::approach_y_velocity(float target_y_velocity, float max_control_force) {
-  approach_velocity_along_angle(std::numbers::pi / 2, target_y_velocity, max_control_force, false);
+void MovementController::approach_y_velocity(float targetYVelocity, float maxControlForce) {
+    approach_velocity_along_angle(std::numbers::pi / 2, targetYVelocity, maxControlForce, false);
 }
 
 void MovementController::init(World& world) {
-  m_world = std::ref(world);
-  set_position(position());
-  update_position_interpolators();
+    world_ = std::ref(world);
+    set_position(position());
+    update_position_interpolators_();
 }
 
 void MovementController::uninit() {
-  m_world.reset();
-  update_position_interpolators();
+    world_.reset();
+    update_position_interpolators_();
 }
 
 void MovementController::set_timestep(float dt) {
-  m_time_step = dt;
+    timeStep_ = dt;
 }
 
 namespace {
-std::expected<std::optional<Vec2F>, StarException> surface_position(World& world, std::optional<MovingCollisionId> const& id) {
-  if (id) {
-    if (auto entity = world.get<PhysicsEntity>(id->physics_entity_id)) {
-      auto collision = entity->movingCollision(id->collision_index);
-      if (!collision) return std::unexpected(std::move(collision.error()));
-      if (*collision)
-        return (*collision)->position;
+std::expected<std::optional<Vec2F>, StarException>
+surface_position(World& world, std::optional<MovingCollisionId> const& id) {
+    if (id) {
+        if (auto entity = world.get<PhysicsEntity>(id->physicsEntityId)) {
+            auto collision = entity->moving_collision(id->collisionIndex);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            if (*collision)
+                return (*collision)->position;
+        }
     }
-  }
-  return {};
+    return {};
 }
-}
+}  // namespace
 
 std::expected<void, StarException> MovementController::tick_master(float dt) {
-  auto active_world = world();
-  if (!active_world) return std::unexpected(std::move(active_world.error()));
-  World& world_ref = active_world->get();
-  set_timestep(dt);
-  auto geometry = world_ref.geometry();
+    auto activeWorld = world();
+    if (!activeWorld)
+        return std::unexpected(std::move(activeWorld.error()));
+    World& worldRef = activeWorld->get();
+    set_timestep(dt);
+    auto geometry = worldRef.geometry();
 
-  bool zero_gravity = !(*m_parameters.gravity_enabled) || (*m_parameters.gravity_multiplier) == 0;
-  if (!zero_gravity) {
-    auto gravity_value = world_ref.gravity(position());
-    if (!gravity_value) return std::unexpected(std::move(gravity_value.error()));
-    zero_gravity = *gravity_value == 0;
-  }
-  m_zero_g.set(zero_gravity);
-
-  auto previous_surface_id = m_surface_moving_collision.get();
-  auto previous_surface_pos = surface_position(world_ref, previous_surface_id);
-  if (!previous_surface_pos) return std::unexpected(std::move(previous_surface_pos.error()));
-  Vec2F carried_velocity;
-  if (*previous_surface_pos) {
-    auto surface_delta = geometry.diff(**previous_surface_pos, m_surface_moving_collision_position);
-    set_position(position() + surface_delta);
-    if (dt == 0.0f) {
-      // A zero-time update can sync the anchor but cannot measure velocity.
-      carried_velocity = m_surface_velocity;
-    } else {
-      carried_velocity = surface_delta / dt;
-      set_velocity(velocity() - m_surface_velocity + carried_velocity);
+    bool zeroGravity = !(*parameters_.gravityEnabled) || (*parameters_.gravityMultiplier) == 0;
+    if (!zeroGravity) {
+        auto gravityValue = worldRef.gravity(position());
+        if (!gravityValue)
+            return std::unexpected(std::move(gravityValue.error()));
+        zeroGravity = *gravityValue == 0;
     }
-  }
+    zeroG_.set(zeroGravity);
 
-  if (m_resting) {
-    if (m_rest_ticks <= 0)
-      m_resting = false;
-    else
-      --m_rest_ticks;
-  }
-
-  // Skip integration and collision checks when resting.
-  Vec2F relative_velocity = m_resting ? Vec2F() : velocity();
-  Vec2F original_movement = relative_velocity * dt;
-  relative_velocity -= carried_velocity;
-
-  unsigned steps = 0;
-  if (!m_resting) {
-    steps = 1;
-    float max_movement_per_step = *m_parameters.max_movement_per_step;
-    if (max_movement_per_step > 0.0f) {
-      float step_count = std::floor(vmag(relative_velocity) * dt / max_movement_per_step) + 1;
-      if (!is_finite(step_count) || step_count < 1 || static_cast<double>(step_count) > std::numeric_limits<unsigned>::max())
-        return std::unexpected(MovementControllerException("Movement substep count is out of range"));
-      steps = static_cast<unsigned>(step_count);
-    }
-  }
-
-  m_collision_correction = {};
-  m_surface_slope = Vec2F(1, 0);
-  std::optional<MovingCollisionId> current_surface_id;
-  float step_dt = steps ? dt / steps : 0.0f;
-  bool check_collision = *m_parameters.collision_enabled && !collision_poly().empty();
-  for (unsigned i = 0; i < steps; ++i) {
-    Vec2F movement = relative_velocity * step_dt;
-
-    if (!check_collision) {
-      set_position(position() + movement);
-      m_colliding.set(false);
-      m_collision_stuck.set(false);
-      m_null_colliding.set(false);
-      m_sticking_direction.set({});
-      m_on_ground.set(false);
-
-    } else {
-      auto body = collision_body();
-
-      float velocity_magnitude = vmag(relative_velocity);
-      bool ignore_platforms = *m_parameters.ignore_platform_collision || relative_velocity[1] > 0;
-      float maximum_correction = *m_parameters.maximum_correction;
-      float maximum_platform_correction = *m_parameters.maximum_platform_correction
-          + *m_parameters.maximum_platform_correction_velocity_factor * velocity_magnitude;
-      Vec2F body_center = body.center();
-
-      RectF query_bounds = body.bounding_box().padded(maximum_correction);
-      query_bounds.combine(query_bounds.translated(movement));
-      if (auto query = query_collisions(query_bounds); !query) return std::unexpected(std::move(query.error()));
-      auto result = collision_move(m_working_collisions, body, movement, ignore_platforms, *m_parameters.enable_surface_slope_correction && !zero_g(),
-          maximum_correction, maximum_platform_correction, body_center, step_dt);
-
-      set_position(position() + result.movement);
-
-      if (result.collision_kind == CollisionKind::Null) {
-        m_null_colliding.set(true);
-        break;
-      } else {
-        m_null_colliding.set(false);
-      }
-
-      Vec2F correction = result.correction;
-
-      m_surface_slope = result.ground_slope;
-      current_surface_id = result.surface_moving_collision_id;
-      m_collision_correction += correction;
-      m_colliding.set(correction != Vec2F() || result.is_stuck);
-      m_on_ground.set(!zero_g() && result.on_ground);
-      m_collision_stuck.set(result.is_stuck);
-
-      // If we have collided, apply either sticky or normal (bouncing) collision physics
-      if (correction != Vec2F()) {
-        if ((*m_parameters.sticky_collision) && result.collision_kind != CollisionKind::Slippery) {
-          // When sticking, cancel all velocity and apply sticky_force in the
-          // opposite of the direction of collision correction.
-          Vec2F norm_correction = vnorm(correction);
-          relative_velocity = -norm_correction * *m_parameters.sticky_force / mass() * step_dt;
-          m_sticking_direction.set(-norm_correction.angle());
-          break;
+    auto previousSurfaceId = surfaceMovingCollision_.get();
+    auto previousSurfacePos = surface_position(worldRef, previousSurfaceId);
+    if (!previousSurfacePos)
+        return std::unexpected(std::move(previousSurfacePos.error()));
+    Vec2F carriedVelocity;
+    if (*previousSurfacePos) {
+        auto surfaceDelta = geometry.diff(**previousSurfacePos, surfaceMovingCollisionPosition_);
+        set_position(position() + surfaceDelta);
+        if (dt == 0.0f) {
+            // A zero-time update can sync the anchor but cannot measure velocity.
+            carriedVelocity = surfaceVelocity_;
         } else {
-          m_sticking_direction.set({});
-
-          if (*m_parameters.bounce_factor != 0.0f) {
-            if (!(velocity_magnitude > 0.0f))
-              continue;
-            Vec2F velocity_direction = relative_velocity / velocity_magnitude;
-            Vec2F correction_direction = correction / vmag(correction);
-            Vec2F adjustment = correction_direction * (velocity_magnitude * (correction_direction * -velocity_direction));
-            relative_velocity += adjustment + *m_parameters.bounce_factor * adjustment;
-            if ((*m_parameters.stop_on_first_bounce)) {
-              // When bouncing, stop integrating at the moment of bounce.  This
-              // prevents the frame of contact from being missed due to multiple
-              // iterations per frame.
-              break;
-            }
-          } else if (dt != 0.0f) {
-            // Only adjust the velocity to the extent that the collision was
-            // caused by the velocity in each axis, to eliminate collision
-            // induced velocity in a platformery way (each axis considered
-            // independently).
-
-            if (relative_velocity[0] < 0 && correction[0] > 0)
-              relative_velocity[0] = std::min(0.0f, relative_velocity[0] + correction[0] / dt);
-            else if (relative_velocity[0] > 0 && correction[0] < 0)
-              relative_velocity[0] = std::max(0.0f, relative_velocity[0] + correction[0] / dt);
-
-            if (relative_velocity[1] < 0 && correction[1] > 0)
-              relative_velocity[1] = std::min(0.0f, relative_velocity[1] + correction[1] / dt);
-            else if (relative_velocity[1] > 0 && correction[1] < 0)
-              relative_velocity[1] = std::max(0.0f, relative_velocity[1] + correction[1] / dt);
-          }
+            carriedVelocity = surfaceDelta / dt;
+            set_velocity(velocity() - surfaceVelocity_ + carriedVelocity);
         }
-      }
-    }
-  }
-  
-  if (!m_colliding.get())
-    m_sticking_direction.set({});
-
-  // Keep the velocity inherited from the previous platform even if we no
-  // longer use that platform as the frame of reference for ground friction.
-  Vec2F new_velocity = relative_velocity + carried_velocity;
-  auto const final_pos = position();
-  auto const final_body = collision_body();
-  auto const final_bounds = final_body.empty() ? RectF(final_pos, final_pos) : final_body.bounding_box();
-  if (auto result = sample_liquid(world_ref, final_pos, final_bounds); !result)
-    return std::unexpected(std::move(result.error()));
-
-  auto current_surface_pos = surface_position(world_ref, current_surface_id);
-  if (!current_surface_pos) return std::unexpected(std::move(current_surface_pos.error()));
-  m_surface_moving_collision_position = current_surface_pos->value_or(Vec2F());
-  m_surface_velocity = {};
-  if (*current_surface_pos) {
-    if (*previous_surface_pos && *previous_surface_id == *current_surface_id)
-      m_surface_velocity = carried_velocity;
-    m_x_relative_surface_moving_collision_position.set(geometry.diff(x_position(), m_surface_moving_collision_position[0]));
-    m_y_relative_surface_moving_collision_position.set(y_position() - m_surface_moving_collision_position[1]);
-  } else {
-    current_surface_id.reset();
-  }
-  m_surface_moving_collision.set(current_surface_id);
-
-  auto calculate_final_gravity = [&]() -> std::expected<float, StarException> {
-    float buoyancy = *m_parameters.liquid_buoyancy * m_liquid_percentage + *m_parameters.air_buoyancy * (1.0f - liquid_percentage());
-    auto gravity_value = world_ref.gravity(final_pos);
-    if (!gravity_value) return std::unexpected(std::move(gravity_value.error()));
-    return *gravity_value * *m_parameters.gravity_multiplier * (1.0f - buoyancy);
-  };
-  std::optional<float> final_gravity;
-
-  // In order to make control work accurately, passive forces need to be
-  // applied to velocity *after* integrating.  This prevents control from
-  // having to account for one timestep of passive forces in order to result
-  // in the correct controlled movement.
-  if (!zero_g() && !sticking_direction()) {
-    auto gravity = calculate_final_gravity();
-    if (!gravity) return std::unexpected(std::move(gravity.error()));
-    final_gravity = *gravity;
-    Vec2F environment_velocity;
-    environment_velocity[1] -= *final_gravity * dt;
-
-    if (on_ground() && (*m_parameters.slope_sliding_factor) != 0 && m_surface_slope[1] != 0)
-      environment_velocity += -m_surface_slope * (m_surface_slope[0] * m_surface_slope[1]) * *m_parameters.slope_sliding_factor;
-
-    new_velocity += environment_velocity;
-  }
-
-  // If original movement was entirely (almost) in the direction of gravity
-  // and was entirely (almost) cancelled by collision correction, put the
-  // entity into rest for rest_duration
-  if (!m_resting && !sticking_direction() && std::abs(original_movement[0]) < 0.0001) {
-    if (!final_gravity) {
-      auto gravity = calculate_final_gravity();
-      if (!gravity) return std::unexpected(std::move(gravity.error()));
-      final_gravity = *gravity;
-    }
-    if (original_movement[1] * *final_gravity <= 0.0 && std::abs(original_movement[1] + m_collision_correction[1]) < 0.0001) {
-      m_resting = true;
-      m_rest_ticks = m_parameters.rest_duration.value_or(0);
-    }
-  }
-
-  if ((*m_parameters.friction_enabled)) {
-    Vec2F reference_velocity;
-    float friction = liquid_percentage() * (*m_parameters.liquid_friction) + (1.0f - liquid_percentage()) * (*m_parameters.air_friction);
-    if (on_ground()) {
-      friction = std::max(friction, (*m_parameters.ground_friction));
-      reference_velocity = m_surface_velocity;
     }
 
-    // The equation for friction here is effectively:
-    // frictionForce = friction * (refVel - velocity)
-    // but it is applied here as a multiplicitave factor from [0, 1] so it does
-    // not induce oscillation at very high friction and so it cannot be
-    // negative.
-    float friction_factor = std::clamp(friction / mass() * dt, 0.0f, 1.0f);
-    new_velocity = lerp(friction_factor, new_velocity, reference_velocity);
-  }
+    if (resting_) {
+        if (restTicks_ <= 0)
+            resting_ = false;
+        else
+            --restTicks_;
+    }
 
-  set_velocity(new_velocity);
-  return apply_force_regions(world_ref, final_pos, final_body, final_bounds);
+    // Skip integration and collision checks when resting.
+    Vec2F relativeVelocity = resting_ ? Vec2F() : velocity();
+    Vec2F originalMovement = relativeVelocity * dt;
+    relativeVelocity -= carriedVelocity;
+
+    unsigned steps = 0;
+    if (!resting_) {
+        steps = 1;
+        float maxMovementPerStep = *parameters_.maxMovementPerStep;
+        if (maxMovementPerStep > 0.0f) {
+            float stepCount = std::floor(vmag(relativeVelocity) * dt / maxMovementPerStep) + 1;
+            if (!is_finite(stepCount) || stepCount < 1 ||
+                static_cast<double>(stepCount) > std::numeric_limits<unsigned>::max())
+                return std::unexpected(
+                    MovementControllerException("Movement substep count is out of range"));
+            steps = static_cast<unsigned>(stepCount);
+        }
+    }
+
+    collisionCorrection_ = {};
+    surfaceSlope_ = Vec2F(1, 0);
+    std::optional<MovingCollisionId> currentSurfaceId;
+    float stepDt = steps ? dt / steps : 0.0f;
+    bool checkCollision = *parameters_.collisionEnabled && !collision_poly().empty();
+    for (unsigned i = 0; i < steps; ++i) {
+        Vec2F movement = relativeVelocity * stepDt;
+
+        if (!checkCollision) {
+            set_position(position() + movement);
+            colliding_.set(false);
+            collisionStuck_.set(false);
+            nullColliding_.set(false);
+            stickingDirection_.set({});
+            onGround_.set(false);
+
+        } else {
+            auto body = collision_body();
+
+            float velocityMagnitude = vmag(relativeVelocity);
+            bool ignorePlatforms = *parameters_.ignorePlatformCollision || relativeVelocity[1] > 0;
+            float maximumCorrection = *parameters_.maximumCorrection;
+            float maximumPlatformCorrection =
+                *parameters_.maximumPlatformCorrection +
+                *parameters_.maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
+            Vec2F bodyCenter = body.center();
+
+            RectF queryBounds = body.bounding_box().padded(maximumCorrection);
+            queryBounds.combine(queryBounds.translated(movement));
+            if (auto query = query_collisions_(queryBounds); !query)
+                return std::unexpected(std::move(query.error()));
+            auto result =
+                collision_move_(workingCollisions_, body, movement, ignorePlatforms,
+                                *parameters_.enableSurfaceSlopeCorrection && !zero_g(),
+                                maximumCorrection, maximumPlatformCorrection, bodyCenter, stepDt);
+
+            set_position(position() + result.movement);
+
+            if (result.collisionKind == CollisionKind::Null) {
+                nullColliding_.set(true);
+                break;
+            } else {
+                nullColliding_.set(false);
+            }
+
+            Vec2F correction = result.correction;
+
+            surfaceSlope_ = result.groundSlope;
+            currentSurfaceId = result.surfaceMovingCollisionId;
+            collisionCorrection_ += correction;
+            colliding_.set(correction != Vec2F() || result.isStuck);
+            onGround_.set(!zero_g() && result.onGround);
+            collisionStuck_.set(result.isStuck);
+
+            // If we have collided, apply either sticky or normal (bouncing) collision physics
+            if (correction != Vec2F()) {
+                if ((*parameters_.stickyCollision) &&
+                    result.collisionKind != CollisionKind::Slippery) {
+                    // When sticking, cancel all velocity and apply sticky_force in the
+                    // opposite of the direction of collision correction.
+                    Vec2F normCorrection = vnorm(correction);
+                    relativeVelocity = -normCorrection * *parameters_.stickyForce / mass() * stepDt;
+                    stickingDirection_.set(-normCorrection.angle());
+                    break;
+                } else {
+                    stickingDirection_.set({});
+
+                    if (*parameters_.bounceFactor != 0.0f) {
+                        if (!(velocityMagnitude > 0.0f))
+                            continue;
+                        Vec2F velocityDirection = relativeVelocity / velocityMagnitude;
+                        Vec2F correctionDirection = correction / vmag(correction);
+                        Vec2F adjustment =
+                            correctionDirection *
+                            (velocityMagnitude * (correctionDirection * -velocityDirection));
+                        relativeVelocity += adjustment + *parameters_.bounceFactor * adjustment;
+                        if ((*parameters_.stopOnFirstBounce)) {
+                            // When bouncing, stop integrating at the moment of bounce.  This
+                            // prevents the frame of contact from being missed due to multiple
+                            // iterations per frame.
+                            break;
+                        }
+                    } else if (dt != 0.0f) {
+                        // Only adjust the velocity to the extent that the collision was
+                        // caused by the velocity in each axis, to eliminate collision
+                        // induced velocity in a platformery way (each axis considered
+                        // independently).
+
+                        if (relativeVelocity[0] < 0 && correction[0] > 0)
+                            relativeVelocity[0] =
+                                std::min(0.0f, relativeVelocity[0] + correction[0] / dt);
+                        else if (relativeVelocity[0] > 0 && correction[0] < 0)
+                            relativeVelocity[0] =
+                                std::max(0.0f, relativeVelocity[0] + correction[0] / dt);
+
+                        if (relativeVelocity[1] < 0 && correction[1] > 0)
+                            relativeVelocity[1] =
+                                std::min(0.0f, relativeVelocity[1] + correction[1] / dt);
+                        else if (relativeVelocity[1] > 0 && correction[1] < 0)
+                            relativeVelocity[1] =
+                                std::max(0.0f, relativeVelocity[1] + correction[1] / dt);
+                    }
+                }
+            }
+        }
+    }
+
+    if (!colliding_.get())
+        stickingDirection_.set({});
+
+    // Keep the velocity inherited from the previous platform even if we no
+    // longer use that platform as the frame of reference for ground friction.
+    Vec2F newVelocity = relativeVelocity + carriedVelocity;
+    auto const finalPos = position();
+    auto const finalBody = collision_body();
+    auto const finalBounds =
+        finalBody.empty() ? RectF(finalPos, finalPos) : finalBody.bounding_box();
+    if (auto result = sample_liquid_(worldRef, finalPos, finalBounds); !result)
+        return std::unexpected(std::move(result.error()));
+
+    auto currentSurfacePos = surface_position(worldRef, currentSurfaceId);
+    if (!currentSurfacePos)
+        return std::unexpected(std::move(currentSurfacePos.error()));
+    surfaceMovingCollisionPosition_ = currentSurfacePos->value_or(Vec2F());
+    surfaceVelocity_ = {};
+    if (*currentSurfacePos) {
+        if (*previousSurfacePos && *previousSurfaceId == *currentSurfaceId)
+            surfaceVelocity_ = carriedVelocity;
+        xRelativeSurfaceMovingCollisionPosition_.set(
+            geometry.diff(x_position(), surfaceMovingCollisionPosition_[0]));
+        yRelativeSurfaceMovingCollisionPosition_.set(y_position() -
+                                                     surfaceMovingCollisionPosition_[1]);
+    } else {
+        currentSurfaceId.reset();
+    }
+    surfaceMovingCollision_.set(currentSurfaceId);
+
+    auto calculateFinalGravity = [&]() -> std::expected<float, StarException> {
+        float buoyancy = *parameters_.liquidBuoyancy * liquidPercentage_ +
+                         *parameters_.airBuoyancy * (1.0f - liquid_percentage());
+        auto gravityValue = worldRef.gravity(finalPos);
+        if (!gravityValue)
+            return std::unexpected(std::move(gravityValue.error()));
+        return *gravityValue * *parameters_.gravityMultiplier * (1.0f - buoyancy);
+    };
+    std::optional<float> finalGravity;
+
+    // In order to make control work accurately, passive forces need to be
+    // applied to velocity *after* integrating.  This prevents control from
+    // having to account for one timestep of passive forces in order to result
+    // in the correct controlled movement.
+    if (!zero_g() && !sticking_direction()) {
+        auto gravity = calculateFinalGravity();
+        if (!gravity)
+            return std::unexpected(std::move(gravity.error()));
+        finalGravity = *gravity;
+        Vec2F environmentVelocity;
+        environmentVelocity[1] -= *finalGravity * dt;
+
+        if (on_ground() && (*parameters_.slopeSlidingFactor) != 0 && surfaceSlope_[1] != 0)
+            environmentVelocity += -surfaceSlope_ * (surfaceSlope_[0] * surfaceSlope_[1]) *
+                                   *parameters_.slopeSlidingFactor;
+
+        newVelocity += environmentVelocity;
+    }
+
+    // If original movement was entirely (almost) in the direction of gravity
+    // and was entirely (almost) cancelled by collision correction, put the
+    // entity into rest for rest_duration
+    if (!resting_ && !sticking_direction() && std::abs(originalMovement[0]) < 0.0001) {
+        if (!finalGravity) {
+            auto gravity = calculateFinalGravity();
+            if (!gravity)
+                return std::unexpected(std::move(gravity.error()));
+            finalGravity = *gravity;
+        }
+        if (originalMovement[1] * *finalGravity <= 0.0 &&
+            std::abs(originalMovement[1] + collisionCorrection_[1]) < 0.0001) {
+            resting_ = true;
+            restTicks_ = parameters_.restDuration.value_or(0);
+        }
+    }
+
+    if ((*parameters_.frictionEnabled)) {
+        Vec2F referenceVelocity;
+        float friction = liquid_percentage() * (*parameters_.liquidFriction) +
+                         (1.0f - liquid_percentage()) * (*parameters_.airFriction);
+        if (on_ground()) {
+            friction = std::max(friction, (*parameters_.groundFriction));
+            referenceVelocity = surfaceVelocity_;
+        }
+
+        // The equation for friction here is effectively:
+        // frictionForce = friction * (refVel - velocity)
+        // but it is applied here as a multiplicitave factor from [0, 1] so it does
+        // not induce oscillation at very high friction and so it cannot be
+        // negative.
+        float frictionFactor = std::clamp(friction / mass() * dt, 0.0f, 1.0f);
+        newVelocity = lerp(frictionFactor, newVelocity, referenceVelocity);
+    }
+
+    set_velocity(newVelocity);
+    return apply_force_regions_(worldRef, finalPos, finalBody, finalBounds);
 }
 
 std::expected<void, StarException> MovementController::tick_slave(float dt) {
-  auto active_world = world();
-  if (!active_world) return std::unexpected(std::move(active_world.error()));
-  World& world_ref = active_world->get();
-  set_timestep(dt);
-  auto surface_pos = surface_position(world_ref, m_surface_moving_collision.get());
-  if (!surface_pos) return std::unexpected(std::move(surface_pos.error()));
-  if (*surface_pos) {
-    m_x_position.set(m_x_relative_surface_moving_collision_position.get() + (**surface_pos)[0]);
-    m_y_position.set(m_y_relative_surface_moving_collision_position.get() + (**surface_pos)[1]);
-  }
-
-  return sample_liquid(world_ref, position(), collision_body().bounding_box());
-}
-
-void MovementController::set_ignore_physics_entities(Set<EntityId> ignore_physics_entities) {
-  m_ignore_physics_entities = std::move(ignore_physics_entities);
-}
-
-std::expected<void, StarException> MovementController::for_each_moving_collision(RectF const& region, MovingCollisionCallback const& callback) {
-  auto active_world = world();
-  if (!active_world) return std::unexpected(std::move(active_world.error()));
-  World& world_ref = active_world->get();
-  auto geometry = world_ref.geometry();
-  auto physics_entities = world_ref.query<PhysicsEntity>(region);
-  if (!physics_entities) return std::unexpected(std::move(physics_entities.error()));
-  static StringSet const empty_categories;
-  for (auto const& entity : *physics_entities) {
-    if (m_ignore_physics_entities.contains(entity->entityId()))
-      continue;
-    for (std::size_t i = 0; i < entity->movingCollisionCount(); ++i) {
-      auto collision = entity->movingCollision(i);
-      if (!collision) return std::unexpected(std::move(collision.error()));
-      if (!*collision) continue;
-      auto& candidate = **collision;
-      auto const& categories = m_parameters.physics_effect_categories;
-      if (!candidate.categoryFilter.check(categories ? *categories : empty_categories))
-        continue;
-      auto& poly = candidate.collision;
-      poly.translate(geometry.nearest_to(region.min(), candidate.position));
-      auto bounds = poly.bounding_box();
-      if (!region.intersects(bounds)) continue;
-      auto keep_going = callback({entity->entityId(), i}, candidate.collisionKind, std::move(poly), bounds);
-      if (!keep_going) return std::unexpected(std::move(keep_going.error()));
-      if (!*keep_going) return {};
+    auto activeWorld = world();
+    if (!activeWorld)
+        return std::unexpected(std::move(activeWorld.error()));
+    World& worldRef = activeWorld->get();
+    set_timestep(dt);
+    auto surfacePos = surface_position(worldRef, surfaceMovingCollision_.get());
+    if (!surfacePos)
+        return std::unexpected(std::move(surfacePos.error()));
+    if (*surfacePos) {
+        xPosition_.set(xRelativeSurfaceMovingCollisionPosition_.get() + (**surfacePos)[0]);
+        yPosition_.set(yRelativeSurfaceMovingCollisionPosition_.get() + (**surfacePos)[1]);
     }
-  }
-  return {};
+
+    return sample_liquid_(worldRef, position(), collision_body().bounding_box());
+}
+
+void MovementController::set_ignore_physics_entities(Set<EntityId> ignorePhysicsEntities) {
+    ignorePhysicsEntities_ = std::move(ignorePhysicsEntities);
+}
+
+std::expected<void, StarException>
+MovementController::for_each_moving_collision(RectF const& region,
+                                              MovingCollisionCallback const& callback) {
+    auto activeWorld = world();
+    if (!activeWorld)
+        return std::unexpected(std::move(activeWorld.error()));
+    World& worldRef = activeWorld->get();
+    auto geometry = worldRef.geometry();
+    auto physicsEntities = worldRef.query<PhysicsEntity>(region);
+    if (!physicsEntities)
+        return std::unexpected(std::move(physicsEntities.error()));
+    static StringSet const emptyCategories;
+    for (auto const& entity : *physicsEntities) {
+        if (ignorePhysicsEntities_.contains(entity->entity_id()))
+            continue;
+        for (std::size_t i = 0; i < entity->moving_collision_count(); ++i) {
+            auto collision = entity->moving_collision(i);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            if (!*collision)
+                continue;
+            auto& candidate = **collision;
+            auto const& categories = parameters_.physicsEffectCategories;
+            if (!candidate.categoryFilter.check(categories ? *categories : emptyCategories))
+                continue;
+            auto& poly = candidate.collision;
+            poly.translate(geometry.nearest_to(region.min(), candidate.position));
+            auto bounds = poly.bounding_box();
+            if (!region.intersects(bounds))
+                continue;
+            auto keepGoing = callback({entity->entity_id(), i}, candidate.collisionKind,
+                                      std::move(poly), bounds);
+            if (!keepGoing)
+                return std::unexpected(std::move(keepGoing.error()));
+            if (!*keepGoing)
+                return {};
+        }
+    }
+    return {};
 }
 
 namespace {
 // Keep normalization and projection as two rounded operations. Inlining across
 // the zero-length guard lets fast-math cancel both lengths into a squared length.
 [[clang::noinline]] float gradient_falloff(Line2F const& gradient, Vec2F const& offset) {
-  auto normal = gradient.direction();
-  float projected = offset[0] * normal[0] + offset[1] * normal[1];
-  return 1.0 - std::clamp(projected / gradient.length(), -1.0f, 1.0f);
+    auto normal = gradient.direction();
+    float projected = offset[0] * normal[0] + offset[1] * normal[1];
+    return 1.0 - std::clamp(projected / gradient.length(), -1.0f, 1.0f);
 }
-}
+}  // namespace
 
 std::expected<void, StarException> MovementController::update_force_regions() {
-  auto active_world = world();
-  if (!active_world) return std::unexpected(std::move(active_world.error()));
-  World& world_ref = active_world->get();
-  auto const pos = position();
-  auto const body = collision_body();
-  // An empty collision polygon still has a position for point-based radial forces.
-  auto const bounds = body.empty() ? RectF(pos, pos) : body.bounding_box();
-  return apply_force_regions(world_ref, pos, body, bounds);
+    auto activeWorld = world();
+    if (!activeWorld)
+        return std::unexpected(std::move(activeWorld.error()));
+    World& worldRef = activeWorld->get();
+    auto const pos = position();
+    auto const body = collision_body();
+    // An empty collision polygon still has a position for point-based radial forces.
+    auto const bounds = body.empty() ? RectF(pos, pos) : body.bounding_box();
+    return apply_force_regions_(worldRef, pos, body, bounds);
 }
 
-std::expected<void, StarException> MovementController::apply_force_regions(World& world_ref, Vec2F const& pos, PolyF const& body, RectF const& bounds) {
-  auto const geometry = world_ref.geometry();
-  static StringSet const empty_categories;
-  auto const& categories = m_parameters.physics_effect_categories ? *m_parameters.physics_effect_categories : empty_categories;
-  std::optional<float> body_area;
-  m_applied_force_region = false;
+std::expected<void, StarException> MovementController::apply_force_regions_(World& worldRef,
+                                                                            Vec2F const& pos,
+                                                                            PolyF const& body,
+                                                                            RectF const& bounds) {
+    auto const geometry = worldRef.geometry();
+    static StringSet const emptyCategories;
+    auto const& categories = parameters_.physicsEffectCategories
+                                 ? *parameters_.physicsEffectCategories
+                                 : emptyCategories;
+    std::optional<float> bodyArea;
+    appliedForceRegion_ = false;
 
-  auto apply_force = [&]<physics_force_region Region>(Region const& region) -> std::expected<bool, StarException> {
-    if (!region.category_filter.check(categories))
-      return false;
-    auto hit = geometry.rect_intersects_rect(bounds, region.bounding_box());
-    if (!hit || !*hit)
-      return hit;
+    auto applyForce = [&]<physics_force_region Region>(
+                          Region const& region) -> std::expected<bool, StarException> {
+        if (!region.categoryFilter.check(categories))
+            return false;
+        auto hit = geometry.rect_intersects_rect(bounds, region.bounding_box());
+        if (!hit || !*hit)
+            return hit;
 
-    if constexpr (std::same_as<Region, RadialForceRegion>) {
-      auto direction = geometry.diff(pos, region.center);
-      float distance = vmag(direction);
-      if (!(distance > 0 && distance < region.outer_radius) || region.inner_radius < 0 || region.inner_radius > region.outer_radius)
-        return false;
-      // At equal radii only the inner ramp exists; at zero inner radius only the outer ramp exists.
-      float incidence = distance < region.inner_radius
-          ? distance / region.inner_radius
-          : 1.0f - (distance - region.inner_radius) / (region.outer_radius - region.inner_radius);
-      float control = region.control_force * incidence;
-      if (!(control > 0))
-        return false;
-      if (region.target_radial_velocity < 0)
-        direction = -direction;
-      approach_velocity_along_angle(direction.angle(), std::abs(region.target_radial_velocity), control, true);
-    } else {
-      if constexpr (std::same_as<Region, DirectionalForceRegion>) {
-        if ((!region.x_target_velocity && !region.y_target_velocity) || region.control_force == 0)
-          return false;
-      }
-      if (!body_area)
-        body_area = body.signed_area();
-      if (*body_area == 0)
-        return false;
-      auto overlap = geometry.poly_overlap_area(region.region, body);
-      if (!overlap) return std::unexpected(std::move(overlap.error()));
-      if (*overlap == 0)
-        return false;
-      if constexpr (std::same_as<Region, DirectionalForceRegion>) {
-        float overlap_factor = *overlap / *body_area;
-        float control = region.control_force * overlap_factor;
-        if (!(control > 0))
-          return false;
-        if (region.x_target_velocity)
-          approach_x_velocity(*region.x_target_velocity, control);
-        if (region.y_target_velocity)
-          approach_y_velocity(*region.y_target_velocity, control);
-      } else {
-        if (!(region.gradient.length() > 0))
-          return false;
-        float falloff = gradient_falloff(region.gradient, geometry.diff(pos, region.gradient.min()));
-        float effect = (*overlap * falloff) / *body_area;
-        float control = region.base_control_force * effect;
-        if (!(control > 0))
-          return false;
-        approach_velocity_along_angle(region.gradient.angle(), region.base_target_velocity * effect, control, true);
-      }
+        if constexpr (std::same_as<Region, RadialForceRegion>) {
+            auto direction = geometry.diff(pos, region.center);
+            float distance = vmag(direction);
+            if (!(distance > 0 && distance < region.outerRadius) || region.innerRadius < 0 ||
+                region.innerRadius > region.outerRadius)
+                return false;
+            // At equal radii only the inner ramp exists; at zero inner radius only the outer ramp exists.
+            float incidence = distance < region.innerRadius
+                                  ? distance / region.innerRadius
+                                  : 1.0f - (distance - region.innerRadius) /
+                                               (region.outerRadius - region.innerRadius);
+            float control = region.controlForce * incidence;
+            if (!(control > 0))
+                return false;
+            if (region.targetRadialVelocity < 0)
+                direction = -direction;
+            approach_velocity_along_angle(direction.angle(), std::abs(region.targetRadialVelocity),
+                                          control, true);
+        } else {
+            if constexpr (std::same_as<Region, DirectionalForceRegion>) {
+                if ((!region.xTargetVelocity && !region.yTargetVelocity) ||
+                    region.controlForce == 0)
+                    return false;
+            }
+            if (!bodyArea)
+                bodyArea = body.signed_area();
+            if (*bodyArea == 0)
+                return false;
+            auto overlap = geometry.poly_overlap_area(region.region, body);
+            if (!overlap)
+                return std::unexpected(std::move(overlap.error()));
+            if (*overlap == 0)
+                return false;
+            if constexpr (std::same_as<Region, DirectionalForceRegion>) {
+                float overlapFactor = *overlap / *bodyArea;
+                float control = region.controlForce * overlapFactor;
+                if (!(control > 0))
+                    return false;
+                if (region.xTargetVelocity)
+                    approach_x_velocity(*region.xTargetVelocity, control);
+                if (region.yTargetVelocity)
+                    approach_y_velocity(*region.yTargetVelocity, control);
+            } else {
+                if (!(region.gradient.length() > 0))
+                    return false;
+                float falloff =
+                    gradient_falloff(region.gradient, geometry.diff(pos, region.gradient.min()));
+                float effect = (*overlap * falloff) / *bodyArea;
+                float control = region.baseControlForce * effect;
+                if (!(control > 0))
+                    return false;
+                approach_velocity_along_angle(region.gradient.angle(),
+                                              region.baseTargetVelocity * effect, control, true);
+            }
+        }
+        return true;
+    };
+
+    auto applyForces =
+        [&](std::span<PhysicsForceRegion const> forces) -> std::expected<void, StarException> {
+        for (auto const& force : forces) {
+            auto applied = std::visit(applyForce, force);
+            if (!applied)
+                return std::unexpected(std::move(applied.error()));
+            appliedForceRegion_ |= *applied;
+        }
+        return {};
+    };
+    auto entities = worldRef.query<PhysicsEntity>(bounds);
+    if (!entities)
+        return std::unexpected(std::move(entities.error()));
+    for (auto const& entity : *entities) {
+        if (ignorePhysicsEntities_.contains(entity->entity_id()))
+            continue;
+        auto forces = entity->force_regions();
+        if (!forces)
+            return std::unexpected(std::move(forces.error()));
+        if (auto result = applyForces(*forces); !result)
+            return std::unexpected(std::move(result.error()));
     }
-    return true;
-  };
-
-  auto apply_forces = [&](std::span<PhysicsForceRegion const> forces) -> std::expected<void, StarException> {
-    for (auto const& force : forces) {
-      auto applied = std::visit(apply_force, force);
-      if (!applied) return std::unexpected(std::move(applied.error()));
-      m_applied_force_region |= *applied;
-    }
-    return {};
-  };
-  auto entities = world_ref.query<PhysicsEntity>(bounds);
-  if (!entities) return std::unexpected(std::move(entities.error()));
-  for (auto const& entity : *entities) {
-    if (m_ignore_physics_entities.contains(entity->entityId()))
-      continue;
-    auto forces = entity->force_regions();
-    if (!forces) return std::unexpected(std::move(forces.error()));
-    if (auto result = apply_forces(*forces); !result) return std::unexpected(std::move(result.error()));
-  }
-  return apply_forces(world_ref.force_regions());
+    return applyForces(worldRef.force_regions());
 }
 
 std::expected<void, StarException> MovementController::update_liquid_percentage() {
-  auto active_world = world();
-  if (!active_world) return std::unexpected(std::move(active_world.error()));
-  return sample_liquid(active_world->get(), position(), collision_body().bounding_box());
+    auto activeWorld = world();
+    if (!activeWorld)
+        return std::unexpected(std::move(activeWorld.error()));
+    return sample_liquid_(activeWorld->get(), position(), collision_body().bounding_box());
 }
 
-std::expected<void, StarException> MovementController::sample_liquid(World& world_ref, Vec2F const& pos, RectF const& bounds) {
-  LiquidLevel level;
-  if (bounds.is_empty()) {
-    level = world_ref.liquidLevel(Vec2I::floor(pos));
-  } else {
-    auto liquid = world_ref.liquidLevel(bounds);
-    if (!liquid) return std::unexpected(std::move(liquid.error()));
-    level = *liquid;
-  }
+std::expected<void, StarException>
+MovementController::sample_liquid_(World& worldRef, Vec2F const& pos, RectF const& bounds) {
+    LiquidLevel level;
+    if (bounds.is_empty()) {
+        level = worldRef.liquid_level(Vec2I::floor(pos));
+    } else {
+        auto liquid = worldRef.liquid_level(bounds);
+        if (!liquid)
+            return std::unexpected(std::move(liquid.error()));
+        level = *liquid;
+    }
 
-  m_liquid_percentage = std::clamp(level.level, 0.0f, 1.0f);
-  m_liquid_id = level.liquid;
-  return {};
+    liquidPercentage_ = std::clamp(level.level, 0.0f, 1.0f);
+    liquidId_ = level.liquid;
+    return {};
 }
 
-void MovementController::set_on_ground(bool on_ground) {
-  m_on_ground.set(on_ground);
+void MovementController::set_on_ground(bool onGround) {
+    onGround_.set(onGround);
 }
 
 bool MovementController::applied_force_region() const {
-  return m_applied_force_region;
+    return appliedForceRegion_;
 }
 
 Vec2F MovementController::collision_correction() const {
-  return m_collision_correction;
+    return collisionCorrection_;
 }
 
 Vec2F MovementController::surface_slope() const {
-  return m_surface_slope;
+    return surfaceSlope_;
 }
 
 Vec2F MovementController::surface_velocity() const {
-  return m_surface_velocity;
+    return surfaceVelocity_;
 }
 
 std::expected<std::reference_wrapper<World>, StarException> MovementController::world() {
-  if (!m_world)
-    return std::unexpected(MovementControllerException("MovementController not initialized!"));
-  return *m_world;
+    if (!world_)
+        return std::unexpected(MovementControllerException("MovementController not initialized!"));
+    return *world_;
 }
 
-CollisionKind MovementController::max_or_null_collision(CollisionKind a, CollisionKind b) {
-  if (a == CollisionKind::Null || b == CollisionKind::Null)
-    return CollisionKind::Null;
-  else
-    return std::max(a, b);
-}
-
-MovementController::CollisionResult MovementController::collision_move(List<CollisionPoly>& collision_polys, PolyF const& body, Vec2F const& movement,
-    bool ignore_platforms, bool enable_surface_slope_correction, float maximum_correction, float maximum_platform_correction, Vec2F sort_center, float dt) {
-  constexpr unsigned maximum_separation_loops = 3;
-  constexpr float slide_angle = std::numbers::pi / 3;
-  constexpr float slide_correction_limit = 0.2f;
-  float separation_tolerance = 0.001f * (dt * 60.f);
-  maximum_platform_correction *= (dt * 60.f);
-
-  if (body.empty())
-    return {movement, Vec2F(), {}, false, false, Vec2F(1, 0), CollisionKind::None};
-
-  // The center and candidate positions stay fixed through all separation passes.
-  // Cache their distances, but not an unstable sort's permutation of equal keys.
-  for (auto& cp : collision_polys)
-    cp.sort_distance = vmag_squared(cp.sort_position - sort_center);
-
-  PolyF check_body = body;
-  check_body.translate(movement);
-  PolyF scratch;
-  Vec2F total_correction{};
-  CollisionKind max_collided = CollisionKind::None;
-  std::optional<MovingCollisionId> surface_moving_collision_id;
-
-  CollisionSeparation separation = {};
-  bool first_separation = true;
-  std::optional<bool> repeat_sort;
-  auto separate = [&](bool platforms_ignored, bool upward) {
-    bool sort_required = std::exchange(first_separation, false);
-    if (!sort_required) {
-      // Strictly increasing keys have exactly one order. Ties and unordered
-      // comparisons must retain every legacy sort, including its tie reshuffle.
-      if (!repeat_sort.has_value()) {
-        repeat_sort = std::adjacent_find(collision_polys.begin(), collision_polys.end(),
-            [](CollisionPoly const& a, CollisionPoly const& b) { return !(a.sort_distance < b.sort_distance); }) != collision_polys.end();
-      }
-      sort_required = *repeat_sort;
-    }
-    if (sort_required) {
-      std::sort(collision_polys.begin(), collision_polys.end(),
-          [](CollisionPoly const& a, CollisionPoly const& b) { return a.sort_distance < b.sort_distance; });
-    }
-    return collision_separate(collision_polys, check_body, platforms_ignored, maximum_platform_correction, upward,
-        separation_tolerance, scratch);
-  };
-
-  if (enable_surface_slope_correction) {
-    // Try separating upward first. Leave the translated body intact for the
-    // normal pass unless the slope correction is accepted.
-    separation = separate(ignore_platforms, true);
-    total_correction += separation.correction;
-    max_collided = max_or_null_collision(max_collided, separation.collision_kind);
-    surface_moving_collision_id = separation.moving_collision_id;
-    if (separation.solution_found) {
-      Vec2F upward_result = movement + separation.correction;
-      float up_mag = upward_result.magnitude();
-      if (!(up_mag < slide_correction_limit)) {
-        float angle_horiz = std::min(Vec2F(1, 0).angle_between_normalized(upward_result / up_mag),
-                                    Vec2F(-1, 0).angle_between_normalized(upward_result / up_mag));
-        separation.solution_found = angle_horiz < slide_angle;
-      }
-      if (separation.solution_found && total_correction.magnitude() > maximum_correction)
-        separation.solution_found = false;
-      if (separation.solution_found)
-        check_body.translate(separation.correction);
-    }
-  }
-
-  if (!separation.solution_found) {
-    total_correction = Vec2F();
-    for (std::size_t i = 0; i < maximum_separation_loops; ++i) {
-      separation = separate(ignore_platforms, false);
-      total_correction += separation.correction;
-      check_body.translate(separation.correction);
-      max_collided = max_or_null_collision(max_collided, separation.collision_kind);
-      surface_moving_collision_id = {};
-
-      if (total_correction.magnitude() > maximum_correction) {
-        separation.solution_found = false;
-        break;
-      }
-      if (separation.solution_found)
-        break;
-    }
-  }
-
-  if (!separation.solution_found && movement != Vec2F()) {
-    // Retry from the original body, ignoring platforms.
-    check_body = body;
-    total_correction = -movement;
-    for (std::size_t i = 0; i < maximum_separation_loops; ++i) {
-      separation = separate(true, false);
-      total_correction += separation.correction;
-      check_body.translate(separation.correction);
-      max_collided = max_or_null_collision(max_collided, separation.collision_kind);
-
-      if (total_correction.magnitude() > maximum_correction) {
-        separation.solution_found = false;
-        break;
-      }
-      if (separation.solution_found)
-        break;
-    }
-  }
-
-  if (!separation.solution_found)
-    return {Vec2F(), -movement, {}, true, true, Vec2F(1, 0), max_collided};
-
-  CollisionResult result;
-  result.movement = movement + total_correction;
-  result.correction = total_correction;
-  result.on_ground = result.correction[1] > separation_tolerance;
-  result.surface_moving_collision_id = surface_moving_collision_id;
-  result.collision_kind = max_collided;
-  result.ground_slope = Vec2F(1, 0);
-  if (result.on_ground) {
-    // Ground slope comes from the touching terrain edge with the greatest
-    // horizontal overlap, not from an edge of the moving body.
-    float max_side_horizontal_overlap = 0.0f;
-    RectF touching_bounds = check_body.bounding_box();
-    touching_bounds.pad(separation_tolerance);
-    for (auto const& cp : collision_polys) {
-      if (!cp.poly_bounds.intersects(touching_bounds))
-        continue;
-
-      for (std::size_t i = 0; i < cp.poly.sides(); ++i) {
-        auto side = cp.poly.side(i);
-        RectF side_bounds = RectF::bound_box_of(side.min(), side.max());
-        float side_horizontal_overlap = side_bounds.overlap(touching_bounds).width();
-        if (side_horizontal_overlap > max_side_horizontal_overlap) {
-          for (auto const& body_vertex : check_body) {
-            float t = std::clamp(side.line_projection(body_vertex), 0.0f, 1.0f);
-            Vec2F near_point = side.eval(t);
-            if (near_point[1] > cp.sort_position[1]) {
-              // Keep the original vertex walk: an early break changes Release
-              // vectorization and the published slope by one ULP on flat edges.
-              if (vmag_squared(body_vertex - near_point) <= square(separation_tolerance)) {
-                max_side_horizontal_overlap = side_horizontal_overlap;
-                result.ground_slope = side.diff().normalized();
-                if (result.ground_slope[0] < 0)
-                  result.ground_slope *= -1;
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-  return result;
-}
-
-MovementController::CollisionSeparation MovementController::collision_separate(List<CollisionPoly> const& collision_polys,
-    PolyF const& poly, bool ignore_platforms, float maximum_platform_correction, bool upward, float separation_tolerance, PolyF& scratch) {
-  CollisionSeparation separation = {};
-  separation.collision_kind = CollisionKind::None;
-  separation.solution_found = true;
-  if (collision_polys.empty())
-    return separation;
-
-  bool corrected = false;
-  RectF corrected_bounds = poly.bounding_box();
-  for (auto const& cp : collision_polys) {
-    if ((ignore_platforms && cp.collision_kind == CollisionKind::Platform) || !corrected_bounds.intersects(cp.poly_bounds, false))
-      continue;
-
-    auto const& current = corrected ? scratch : poly;
-    PolyF::IntersectResult hit;
-    if (upward)
-      hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), false);
-    else if (cp.collision_kind == CollisionKind::Platform)
-      hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), true);
+CollisionKind MovementController::max_or_null_collision_(CollisionKind a, CollisionKind b) {
+    if (a == CollisionKind::Null || b == CollisionKind::Null)
+        return CollisionKind::Null;
     else
-      hit = current.sat_intersection(cp.poly);
+        return std::max(a, b);
+}
 
-    if (!hit.intersects || (cp.collision_kind == CollisionKind::Platform
-        && (hit.overlap[1] <= 0 || hit.overlap[1] > maximum_platform_correction)))
-      continue;
+MovementController::CollisionResult
+MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF const& body,
+                                    Vec2F const& movement, bool ignorePlatforms,
+                                    bool enableSurfaceSlopeCorrection, float maximumCorrection,
+                                    float maximumPlatformCorrection, Vec2F sortCenter, float dt) {
+    constexpr unsigned MAXIMUM_SEPARATION_LOOPS = 3;
+    constexpr float SLIDE_ANGLE = std::numbers::pi / 3;
+    constexpr float SLIDE_CORRECTION_LIMIT = 0.2f;
+    float separationTolerance = 0.001f * (dt * 60.f);
+    maximumPlatformCorrection *= (dt * 60.f);
 
-    // Copy only at the first accepted correction, reusing capacity from any
-    // previous pass. The caller moves its body once by the accumulated vector;
-    // this scratch must instead receive each individual overlap in order.
-    if (!corrected) {
-      scratch = poly;
-      corrected = true;
+    if (body.empty())
+        return {movement, Vec2F(), {}, false, false, Vec2F(1, 0), CollisionKind::None};
+
+    // The center and candidate positions stay fixed through all separation passes.
+    // Cache their distances, but not an unstable sort's permutation of equal keys.
+    for (auto& cp : collisionPolys)
+        cp.sortDistance = vmag_squared(cp.sortPosition - sortCenter);
+
+    PolyF checkBody = body;
+    checkBody.translate(movement);
+    PolyF scratch;
+    Vec2F totalCorrection{};
+    CollisionKind maxCollided = CollisionKind::None;
+    std::optional<MovingCollisionId> surfaceMovingCollisionId;
+
+    CollisionSeparation separation = {};
+    bool firstSeparation = true;
+    std::optional<bool> repeatSort;
+    auto separate = [&](bool platformsIgnored, bool upward) {
+        bool sortRequired = std::exchange(firstSeparation, false);
+        if (!sortRequired) {
+            // Strictly increasing keys have exactly one order. Ties and unordered
+            // comparisons must retain every legacy sort, including its tie reshuffle.
+            if (!repeatSort.has_value()) {
+                repeatSort = std::adjacent_find(collisionPolys.begin(), collisionPolys.end(),
+                                                [](CollisionPoly const& a, CollisionPoly const& b) {
+                                                    return !(a.sortDistance < b.sortDistance);
+                                                }) != collisionPolys.end();
+            }
+            sortRequired = *repeatSort;
+        }
+        if (sortRequired) {
+            std::sort(collisionPolys.begin(), collisionPolys.end(),
+                      [](CollisionPoly const& a, CollisionPoly const& b) {
+                          return a.sortDistance < b.sortDistance;
+                      });
+        }
+        return collision_separate_(collisionPolys, checkBody, platformsIgnored,
+                                   maximumPlatformCorrection, upward, separationTolerance, scratch);
+    };
+
+    if (enableSurfaceSlopeCorrection) {
+        // Try separating upward first. Leave the translated body intact for the
+        // normal pass unless the slope correction is accepted.
+        separation = separate(ignorePlatforms, true);
+        totalCorrection += separation.correction;
+        maxCollided = max_or_null_collision_(maxCollided, separation.collisionKind);
+        surfaceMovingCollisionId = separation.movingCollisionId;
+        if (separation.solutionFound) {
+            Vec2F upwardResult = movement + separation.correction;
+            float upMag = upwardResult.magnitude();
+            if (!(upMag < SLIDE_CORRECTION_LIMIT)) {
+                float angleHoriz =
+                    std::min(Vec2F(1, 0).angle_between_normalized(upwardResult / upMag),
+                             Vec2F(-1, 0).angle_between_normalized(upwardResult / upMag));
+                separation.solutionFound = angleHoriz < SLIDE_ANGLE;
+            }
+            if (separation.solutionFound && totalCorrection.magnitude() > maximumCorrection)
+                separation.solutionFound = false;
+            if (separation.solutionFound)
+                checkBody.translate(separation.correction);
+        }
     }
-    scratch.translate(hit.overlap);
-    corrected_bounds = scratch.bounding_box();
-    separation.correction += hit.overlap;
-    if (cp.moving_collision_id)
-      separation.moving_collision_id = cp.moving_collision_id;
-    separation.collision_kind = max_or_null_collision(separation.collision_kind, cp.collision_kind);
-  }
 
-  if (corrected) {
-    float separation_tolerance_squared = square(separation_tolerance);
-    for (auto const& cp : collision_polys) {
-      if (cp.collision_kind == CollisionKind::Platform || !corrected_bounds.intersects(cp.poly_bounds, false))
-        continue;
-      auto hit = scratch.sat_intersection(cp.poly);
-      if (hit.intersects && hit.overlap.magnitude_squared() > separation_tolerance_squared) {
-        separation.collision_kind = max_or_null_collision(separation.collision_kind, cp.collision_kind);
-        separation.solution_found = false;
-        break;
-      }
+    if (!separation.solutionFound) {
+        totalCorrection = Vec2F();
+        for (std::size_t i = 0; i < MAXIMUM_SEPARATION_LOOPS; ++i) {
+            separation = separate(ignorePlatforms, false);
+            totalCorrection += separation.correction;
+            checkBody.translate(separation.correction);
+            maxCollided = max_or_null_collision_(maxCollided, separation.collisionKind);
+            surfaceMovingCollisionId = {};
+
+            if (totalCorrection.magnitude() > maximumCorrection) {
+                separation.solutionFound = false;
+                break;
+            }
+            if (separation.solutionFound)
+                break;
+        }
     }
-  }
-  return separation;
+
+    if (!separation.solutionFound && movement != Vec2F()) {
+        // Retry from the original body, ignoring platforms.
+        checkBody = body;
+        totalCorrection = -movement;
+        for (std::size_t i = 0; i < MAXIMUM_SEPARATION_LOOPS; ++i) {
+            separation = separate(true, false);
+            totalCorrection += separation.correction;
+            checkBody.translate(separation.correction);
+            maxCollided = max_or_null_collision_(maxCollided, separation.collisionKind);
+
+            if (totalCorrection.magnitude() > maximumCorrection) {
+                separation.solutionFound = false;
+                break;
+            }
+            if (separation.solutionFound)
+                break;
+        }
+    }
+
+    if (!separation.solutionFound)
+        return {Vec2F(), -movement, {}, true, true, Vec2F(1, 0), maxCollided};
+
+    CollisionResult result;
+    result.movement = movement + totalCorrection;
+    result.correction = totalCorrection;
+    result.onGround = result.correction[1] > separationTolerance;
+    result.surfaceMovingCollisionId = surfaceMovingCollisionId;
+    result.collisionKind = maxCollided;
+    result.groundSlope = Vec2F(1, 0);
+    if (result.onGround) {
+        // Ground slope comes from the touching terrain edge with the greatest
+        // horizontal overlap, not from an edge of the moving body.
+        float maxSideHorizontalOverlap = 0.0f;
+        RectF touchingBounds = checkBody.bounding_box();
+        touchingBounds.pad(separationTolerance);
+        for (auto const& cp : collisionPolys) {
+            if (!cp.polyBounds.intersects(touchingBounds))
+                continue;
+
+            for (std::size_t i = 0; i < cp.poly.sides(); ++i) {
+                auto side = cp.poly.side(i);
+                RectF sideBounds = RectF::bound_box_of(side.min(), side.max());
+                float sideHorizontalOverlap = sideBounds.overlap(touchingBounds).width();
+                if (sideHorizontalOverlap > maxSideHorizontalOverlap) {
+                    for (auto const& bodyVertex : checkBody) {
+                        float t = std::clamp(side.line_projection(bodyVertex), 0.0f, 1.0f);
+                        Vec2F nearPoint = side.eval(t);
+                        if (nearPoint[1] > cp.sortPosition[1]) {
+                            // Keep the original vertex walk: an early break changes Release
+                            // vectorization and the published slope by one ULP on flat edges.
+                            if (vmag_squared(bodyVertex - nearPoint) <=
+                                square(separationTolerance)) {
+                                maxSideHorizontalOverlap = sideHorizontalOverlap;
+                                result.groundSlope = side.diff().normalized();
+                                if (result.groundSlope[0] < 0)
+                                    result.groundSlope *= -1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return result;
 }
 
-std::expected<void, StarException> MovementController::validate_parameters(MovementParameters const& parameters) {
-  if (!parameters.speed_limit) return std::unexpected(MovementControllerException("Missing movement parameter 'speedLimit'"));
-  if (!parameters.gravity_enabled) return std::unexpected(MovementControllerException("Missing movement parameter 'gravityEnabled'"));
-  if (!parameters.gravity_multiplier) return std::unexpected(MovementControllerException("Missing movement parameter 'gravityMultiplier'"));
-  if (!parameters.max_movement_per_step) return std::unexpected(MovementControllerException("Missing movement parameter 'maxMovementPerStep'"));
-  if (!parameters.collision_enabled) return std::unexpected(MovementControllerException("Missing movement parameter 'collisionEnabled'"));
-  if (!parameters.ignore_platform_collision) return std::unexpected(MovementControllerException("Missing movement parameter 'ignorePlatformCollision'"));
-  if (!parameters.maximum_correction) return std::unexpected(MovementControllerException("Missing movement parameter 'maximumCorrection'"));
-  if (!parameters.maximum_platform_correction) return std::unexpected(MovementControllerException("Missing movement parameter 'maximumPlatformCorrection'"));
-  if (!parameters.maximum_platform_correction_velocity_factor) return std::unexpected(MovementControllerException("Missing movement parameter 'maximumPlatformCorrectionVelocityFactor'"));
-  if (!parameters.enable_surface_slope_correction) return std::unexpected(MovementControllerException("Missing movement parameter 'enableSurfaceSlopeCorrection'"));
-  if (!parameters.sticky_collision) return std::unexpected(MovementControllerException("Missing movement parameter 'stickyCollision'"));
-  if (!parameters.sticky_force) return std::unexpected(MovementControllerException("Missing movement parameter 'stickyForce'"));
-  if (!parameters.bounce_factor) return std::unexpected(MovementControllerException("Missing movement parameter 'bounceFactor'"));
-  if (!parameters.stop_on_first_bounce) return std::unexpected(MovementControllerException("Missing movement parameter 'stopOnFirstBounce'"));
-  if (!parameters.liquid_buoyancy) return std::unexpected(MovementControllerException("Missing movement parameter 'liquidBuoyancy'"));
-  if (!parameters.air_buoyancy) return std::unexpected(MovementControllerException("Missing movement parameter 'airBuoyancy'"));
-  if (!parameters.slope_sliding_factor) return std::unexpected(MovementControllerException("Missing movement parameter 'slopeSlidingFactor'"));
-  if (!parameters.friction_enabled) return std::unexpected(MovementControllerException("Missing movement parameter 'frictionEnabled'"));
-  if (!parameters.liquid_friction) return std::unexpected(MovementControllerException("Missing movement parameter 'liquidFriction'"));
-  if (!parameters.air_friction) return std::unexpected(MovementControllerException("Missing movement parameter 'airFriction'"));
-  if (!parameters.ground_friction) return std::unexpected(MovementControllerException("Missing movement parameter 'groundFriction'"));
-  if (!parameters.collision_poly) return std::unexpected(MovementControllerException("Missing movement parameter 'collisionPoly'"));
-  if (!parameters.mass) return std::unexpected(MovementControllerException("Missing movement parameter 'mass'"));
-  return {};
+MovementController::CollisionSeparation MovementController::collision_separate_(
+    List<CollisionPoly> const& collisionPolys, PolyF const& poly, bool ignorePlatforms,
+    float maximumPlatformCorrection, bool upward, float separationTolerance, PolyF& scratch) {
+    CollisionSeparation separation = {};
+    separation.collisionKind = CollisionKind::None;
+    separation.solutionFound = true;
+    if (collisionPolys.empty())
+        return separation;
+
+    bool corrected = false;
+    RectF correctedBounds = poly.bounding_box();
+    for (auto const& cp : collisionPolys) {
+        if ((ignorePlatforms && cp.collisionKind == CollisionKind::Platform) ||
+            !correctedBounds.intersects(cp.polyBounds, false))
+            continue;
+
+        auto const& current = corrected ? scratch : poly;
+        PolyF::IntersectResult hit;
+        if (upward)
+            hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), false);
+        else if (cp.collisionKind == CollisionKind::Platform)
+            hit = current.directional_sat_intersection(cp.poly, Vec2F(0, 1), true);
+        else
+            hit = current.sat_intersection(cp.poly);
+
+        if (!hit.intersects ||
+            (cp.collisionKind == CollisionKind::Platform &&
+             (hit.overlap[1] <= 0 || hit.overlap[1] > maximumPlatformCorrection)))
+            continue;
+
+        // Copy only at the first accepted correction, reusing capacity from any
+        // previous pass. The caller moves its body once by the accumulated vector;
+        // this scratch must instead receive each individual overlap in order.
+        if (!corrected) {
+            scratch = poly;
+            corrected = true;
+        }
+        scratch.translate(hit.overlap);
+        correctedBounds = scratch.bounding_box();
+        separation.correction += hit.overlap;
+        if (cp.movingCollisionId)
+            separation.movingCollisionId = cp.movingCollisionId;
+        separation.collisionKind =
+            max_or_null_collision_(separation.collisionKind, cp.collisionKind);
+    }
+
+    if (corrected) {
+        float separationToleranceSquared = square(separationTolerance);
+        for (auto const& cp : collisionPolys) {
+            if (cp.collisionKind == CollisionKind::Platform ||
+                !correctedBounds.intersects(cp.polyBounds, false))
+                continue;
+            auto hit = scratch.sat_intersection(cp.poly);
+            if (hit.intersects && hit.overlap.magnitude_squared() > separationToleranceSquared) {
+                separation.collisionKind =
+                    max_or_null_collision_(separation.collisionKind, cp.collisionKind);
+                separation.solutionFound = false;
+                break;
+            }
+        }
+    }
+    return separation;
 }
 
-void MovementController::update_parameters(bool refresh_interpolators) {
-  // Live network fields can diverge from their configured values. Restore
-  // them even for a patch that omits collision_poly and mass.
-  m_collision_poly.set(*m_parameters.collision_poly);
-  m_mass.set(*m_parameters.mass);
-  if (refresh_interpolators)
-    update_position_interpolators();
+std::expected<void, StarException>
+MovementController::validate_parameters_(MovementParameters const& parameters) {
+    if (!parameters.speedLimit)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'speedLimit'"));
+    if (!parameters.gravityEnabled)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'gravityEnabled'"));
+    if (!parameters.gravityMultiplier)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'gravityMultiplier'"));
+    if (!parameters.maxMovementPerStep)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'maxMovementPerStep'"));
+    if (!parameters.collisionEnabled)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'collisionEnabled'"));
+    if (!parameters.ignorePlatformCollision)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'ignorePlatformCollision'"));
+    if (!parameters.maximumCorrection)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'maximumCorrection'"));
+    if (!parameters.maximumPlatformCorrection)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'maximumPlatformCorrection'"));
+    if (!parameters.maximumPlatformCorrectionVelocityFactor)
+        return std::unexpected(MovementControllerException(
+            "Missing movement parameter 'maximumPlatformCorrectionVelocityFactor'"));
+    if (!parameters.enableSurfaceSlopeCorrection)
+        return std::unexpected(MovementControllerException(
+            "Missing movement parameter 'enableSurfaceSlopeCorrection'"));
+    if (!parameters.stickyCollision)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'stickyCollision'"));
+    if (!parameters.stickyForce)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'stickyForce'"));
+    if (!parameters.bounceFactor)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'bounceFactor'"));
+    if (!parameters.stopOnFirstBounce)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'stopOnFirstBounce'"));
+    if (!parameters.liquidBuoyancy)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'liquidBuoyancy'"));
+    if (!parameters.airBuoyancy)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'airBuoyancy'"));
+    if (!parameters.slopeSlidingFactor)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'slopeSlidingFactor'"));
+    if (!parameters.frictionEnabled)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'frictionEnabled'"));
+    if (!parameters.liquidFriction)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'liquidFriction'"));
+    if (!parameters.airFriction)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'airFriction'"));
+    if (!parameters.groundFriction)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'groundFriction'"));
+    if (!parameters.collisionPoly)
+        return std::unexpected(
+            MovementControllerException("Missing movement parameter 'collisionPoly'"));
+    if (!parameters.mass)
+        return std::unexpected(MovementControllerException("Missing movement parameter 'mass'"));
+    return {};
 }
 
-void MovementController::update_position_interpolators() {
-  if (m_world)
-    m_x_position.set_interpolator(m_world->get().geometry().x_lerp_function(m_parameters.discontinuity_threshold));
-  else
-    m_x_position.set_interpolator(
-      [limit = m_parameters.discontinuity_threshold](float const& offset, float const& from, float const& to) {
+void MovementController::update_parameters_(bool refreshInterpolators) {
+    // Live network fields can diverge from their configured values. Restore
+    // them even for a patch that omits collision_poly and mass.
+    collisionPoly_.set(*parameters_.collisionPoly);
+    mass_.set(*parameters_.mass);
+    if (refreshInterpolators)
+        update_position_interpolators_();
+}
+
+void MovementController::update_position_interpolators_() {
+    if (world_)
+        xPosition_.set_interpolator(
+            world_->get().geometry().x_lerp_function(parameters_.discontinuityThreshold));
+    else
+        xPosition_.set_interpolator(
+            [limit = parameters_.discontinuityThreshold](float const& offset, float const& from,
+                                                         float const& to) {
+                return lerp_with_limit<float, float>(limit, offset, from, to);
+            });
+    yPosition_.set_interpolator([limit = parameters_.discontinuityThreshold](float const& offset,
+                                                                             float const& from,
+                                                                             float const& to) {
         return lerp_with_limit<float, float>(limit, offset, from, to);
-      });
-  m_y_position.set_interpolator(
-    [limit = m_parameters.discontinuity_threshold](float const& offset, float const& from, float const& to) {
-      return lerp_with_limit<float, float>(limit, offset, from, to);
     });
 }
 
-std::expected<void, StarException> MovementController::query_collisions(RectF const& region) {
-  auto active_world = world();
-  if (!active_world) return std::unexpected(std::move(active_world.error()));
-  World& world_ref = active_world->get();
-  while (!m_working_collisions.empty()) {
-    auto& candidate = m_working_collisions.back();
-    if (!candidate.moving_collision_id)
-      m_collision_buffers.push_back(std::move(candidate.poly));
-    m_working_collisions.pop_back();
-  }
-
-  auto geometry = world_ref.geometry();
-  auto blocks = world_ref.for_each_collision_block(RectI::integral(region.padded(1)), [&](CollisionBlock const& block) -> std::expected<void, StarException> {
-    if (block.kind == CollisionKind::None || block.poly.empty())
-      return {};
-    RectF bounds = block.poly_bounds;
-    Vec2F base_position = block.poly.vertex(0);
-    Vec2F translation = geometry.nearest_to(region.min(), base_position) - base_position;
-    bounds.translate(translation);
-    if (region.intersects(bounds)) {
-      auto& candidate = m_working_collisions.emplace_back();
-      if (!m_collision_buffers.empty()) {
-        candidate.poly = std::move(m_collision_buffers.back());
-        m_collision_buffers.pop_back();
-      }
-      candidate.poly = block.poly;
-      candidate.poly.translate(translation);
-      candidate.poly_bounds = bounds;
-      candidate.sort_position = center_of_tile(block.space);
-      candidate.collision_kind = block.kind;
+std::expected<void, StarException> MovementController::query_collisions_(RectF const& region) {
+    auto activeWorld = world();
+    if (!activeWorld)
+        return std::unexpected(std::move(activeWorld.error()));
+    World& worldRef = activeWorld->get();
+    while (!workingCollisions_.empty()) {
+        auto& candidate = workingCollisions_.back();
+        if (!candidate.movingCollisionId)
+            collisionBuffers_.push_back(std::move(candidate.poly));
+        workingCollisions_.pop_back();
     }
-    return {};
-  });
-  if (!blocks) return std::unexpected(std::move(blocks.error()));
 
-  return for_each_moving_collision(region, [&](MovingCollisionId id, CollisionKind kind, PolyF&& poly, RectF const& bounds) -> std::expected<bool, StarException> {
-    auto center = poly.center();
-    m_working_collisions.emplace_back(CollisionPoly{std::move(poly), bounds, center, id, kind, {}});
-    return true;
-  });
+    auto geometry = worldRef.geometry();
+    auto blocks =
+        worldRef.for_each_collision_block(RectI::integral(region.padded(1)),
+                                          [&](CollisionBlock const& block)
+                                              -> std::expected<void, StarException> {
+                                              if (block.kind == CollisionKind::None ||
+                                                  block.poly.empty())
+                                                  return {};
+                                              RectF bounds = block.polyBounds;
+                                              Vec2F basePosition = block.poly.vertex(0);
+                                              Vec2F translation =
+                                                  geometry.nearest_to(region.min(), basePosition) -
+                                                  basePosition;
+                                              bounds.translate(translation);
+                                              if (region.intersects(bounds)) {
+                                                  auto& candidate =
+                                                      workingCollisions_.emplace_back();
+                                                  if (!collisionBuffers_.empty()) {
+                                                      candidate.poly =
+                                                          std::move(collisionBuffers_.back());
+                                                      collisionBuffers_.pop_back();
+                                                  }
+                                                  candidate.poly = block.poly;
+                                                  candidate.poly.translate(translation);
+                                                  candidate.polyBounds = bounds;
+                                                  candidate.sortPosition =
+                                                      center_of_tile(block.space);
+                                                  candidate.collisionKind = block.kind;
+                                              }
+                                              return {};
+                                          });
+    if (!blocks)
+        return std::unexpected(std::move(blocks.error()));
+
+    return for_each_moving_collision(region,
+                                     [&](MovingCollisionId id, CollisionKind kind, PolyF&& poly,
+                                         RectF const& bounds)
+                                         -> std::expected<bool, StarException> {
+                                         auto center = poly.center();
+                                         workingCollisions_.emplace_back(
+                                             CollisionPoly{std::move(poly),
+                                                           bounds,
+                                                           center,
+                                                           id,
+                                                           kind,
+                                                           {}});
+                                         return true;
+                                     });
 }
 
-}
+}  // namespace Star

@@ -30,7 +30,6 @@ import star.logging;
 import star.listener;
 import std;
 
-
 import star.item;
 import star.drawable;
 import star.damage_types;
@@ -86,125 +85,141 @@ export namespace Star {
 
 class ThrownItem : public Item, public SwingableItem, public PreviewableItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ThrownItem, Item, SwingableItem, PreviewableItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ThrownItem>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ThrownItem, Item, SwingableItem, PreviewableItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ThrownItem>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<ThrownItem>, StarException> create(Root& root, Json const& config, String const& directory, Json const& itemParameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<ThrownItem>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& itemParameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> preview(std::optional<std::reference_wrapper<TileDrawer>>, std::shared_ptr<Player> const& viewer = {}) const override;
-
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException>
+    preview(std::optional<std::reference_wrapper<TileDrawer>>,
+            std::shared_ptr<Player> const& viewer = {}) const override;
 protected:
-  [[nodiscard]]
-  std::expected<void, StarException> fire_triggered() override;
-
+    [[nodiscard]]
+    std::expected<void, StarException> fire_triggered() override;
 private:
-  explicit ThrownItem(Root& root) : Item(root) {}
-  String m_projectileType;
-  Json m_projectileConfig;
-  std::size_t m_ammoUsage;
-  List<Drawable> m_drawables;
+    explicit ThrownItem(Root& root) : Item(root) {}
+    String projectileType_;
+    Json projectileConfig_;
+    std::size_t ammoUsage_;
+    List<Drawable> drawables_;
 };
 
-}
+}  // namespace Star
 
 namespace Star {
 
-std::expected<std::shared_ptr<ThrownItem>, StarException> ThrownItem::create(Root& root, Json const& config, String const& directory, Json const& itemParameters) {
-  auto item = std::shared_ptr<ThrownItem>(new ThrownItem(root));
-  auto initialized = item->initialize(config, directory, itemParameters);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto swingable = item->initializeSwingable(config);
-  if (!swingable)
-    return std::unexpected(std::move(swingable.error()));
-  auto projectileType = item->instance_value("projectileType").and_then([](Json const& value) { return value.to_string(); });
-  if (!projectileType)
-    return std::unexpected(std::move(projectileType.error()));
-  item->m_projectileType = std::move(*projectileType);
-  auto projectileConfig = item->instance_value("projectileConfig", {});
-  if (!projectileConfig)
-    return std::unexpected(std::move(projectileConfig.error()));
-  item->m_projectileConfig = std::move(*projectileConfig);
-  auto ammoUsage = item->instance_value("ammoUsage", 1).and_then([](Json const& value) { return value.to_uint(); });
-  if (!ammoUsage)
-    return std::unexpected(std::move(ammoUsage.error()));
-  item->m_ammoUsage = *ammoUsage;
-  auto image = item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
-  if (!image)
-    return std::unexpected(std::move(image.error()));
-  auto metadata = root.image_metadata_database();
-  if (!metadata)
-    return std::unexpected(std::move(metadata.error()));
-  auto drawable =
-    Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image), 1.0f / tile_pixels, true, Vec2F());
-  if (!drawable)
-    return std::unexpected(std::move(drawable.error()));
-  item->m_drawables = {std::move(*drawable)};
-  return item;
+std::expected<std::shared_ptr<ThrownItem>, StarException>
+ThrownItem::create(Root& root, Json const& config, String const& directory,
+                   Json const& itemParameters) {
+    auto item = std::shared_ptr<ThrownItem>(new ThrownItem(root));
+    auto initialized = item->initialize(config, directory, itemParameters);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto swingable = item->initialize_swingable(config);
+    if (!swingable)
+        return std::unexpected(std::move(swingable.error()));
+    auto projectileType = item->instance_value("projectileType").and_then([](Json const& value) {
+        return value.to_string();
+    });
+    if (!projectileType)
+        return std::unexpected(std::move(projectileType.error()));
+    item->projectileType_ = std::move(*projectileType);
+    auto projectileConfig = item->instance_value("projectileConfig", {});
+    if (!projectileConfig)
+        return std::unexpected(std::move(projectileConfig.error()));
+    item->projectileConfig_ = std::move(*projectileConfig);
+    auto ammoUsage = item->instance_value("ammoUsage", 1).and_then([](Json const& value) {
+        return value.to_uint();
+    });
+    if (!ammoUsage)
+        return std::unexpected(std::move(ammoUsage.error()));
+    item->ammoUsage_ = *ammoUsage;
+    auto image =
+        item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
+    if (!image)
+        return std::unexpected(std::move(image.error()));
+    auto metadata = root.image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    auto drawable = Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image),
+                                         1.0f / TILE_PIXELS, true, Vec2F());
+    if (!drawable)
+        return std::unexpected(std::move(drawable.error()));
+    item->drawables_ = {std::move(*drawable)};
+    return item;
 }
 
 std::expected<std::shared_ptr<Item>, StarException> ThrownItem::clone() const {
-  return std::make_shared<ThrownItem>(*this);
+    return std::make_shared<ThrownItem>(*this);
 }
 
 std::expected<List<Drawable>, StarException> ThrownItem::drawables() const {
-  return m_drawables;
+    return drawables_;
 }
 
-std::expected<List<Drawable>, StarException> ThrownItem::preview(std::optional<std::reference_wrapper<TileDrawer>>, std::shared_ptr<Player> const&) const {
-  return icon_drawables();
+std::expected<List<Drawable>, StarException>
+ThrownItem::preview(std::optional<std::reference_wrapper<TileDrawer>>,
+                    std::shared_ptr<Player> const&) const {
+    return icon_drawables();
 }
 
 std::expected<void, StarException> ThrownItem::fire_triggered() {
-  if (!initialized())
-    return std::unexpected(ItemException("Thrown item not init'd properly, or user not recognized as Tool User."));
-  auto itemOwner = owner();
-  if (!itemOwner)
-    return std::unexpected(std::move(itemOwner.error()));
-  auto itemWorld = world();
-  if (!itemWorld)
-    return std::unexpected(std::move(itemWorld.error()));
-  auto aimPosition = itemOwner->get().aim_position();
-  if (!aimPosition)
-    return std::unexpected(std::move(aimPosition.error()));
-  Vec2F direction = itemWorld->get().geometry().diff(*aimPosition, itemOwner->get().position()).normalized();
-  auto relativeFirePosition = ownerFirePosition();
-  if (!relativeFirePosition)
-    return std::unexpected(std::move(relativeFirePosition.error()));
-  Vec2F firePosition = itemOwner->get().position() + *relativeFirePosition;
-  auto collision = itemWorld->get().lineTileCollision(itemOwner->get().position(), firePosition);
-  if (!collision)
-    return std::unexpected(std::move(collision.error()));
-  if (*collision)
-    return {};
-  if (consume(m_ammoUsage)) {
-    auto database = root().projectileDatabase();
-    if (!database)
-      return std::unexpected(std::move(database.error()));
-    auto projectile = (*database)->createProjectile(m_projectileType, m_projectileConfig);
-    if (!projectile)
-      return std::unexpected(std::move(projectile.error()));
-    (*projectile)->setInitialPosition(firePosition);
-    (*projectile)->setInitialDirection(direction);
-    (*projectile)->setSourceEntity(itemOwner->get().entityId(), false);
-    auto multiplier = itemOwner->get().power_multiplier();
-    if (!multiplier)
-      return std::unexpected(std::move(multiplier.error()));
-    (*projectile)->setPowerMultiplier(*multiplier);
-    auto added = itemWorld->get().addEntity(*projectile);
-    if (!added)
-      return std::unexpected(std::move(added.error()));
-  }
-  return FireableItem::fire_triggered();
+    if (!initialized())
+        return std::unexpected(
+            ItemException("Thrown item not init'd properly, or user not recognized as Tool User."));
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
+    auto aimPosition = itemOwner->get().aim_position();
+    if (!aimPosition)
+        return std::unexpected(std::move(aimPosition.error()));
+    Vec2F direction =
+        itemWorld->get().geometry().diff(*aimPosition, itemOwner->get().position()).normalized();
+    auto relativeFirePosition = owner_fire_position();
+    if (!relativeFirePosition)
+        return std::unexpected(std::move(relativeFirePosition.error()));
+    Vec2F firePosition = itemOwner->get().position() + *relativeFirePosition;
+    auto collision =
+        itemWorld->get().line_tile_collision(itemOwner->get().position(), firePosition);
+    if (!collision)
+        return std::unexpected(std::move(collision.error()));
+    if (*collision)
+        return {};
+    if (consume(ammoUsage_)) {
+        auto database = root().projectile_database();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        auto projectile = (*database)->create_projectile(projectileType_, projectileConfig_);
+        if (!projectile)
+            return std::unexpected(std::move(projectile.error()));
+        (*projectile)->set_initial_position(firePosition);
+        (*projectile)->set_initial_direction(direction);
+        (*projectile)->set_source_entity(itemOwner->get().entity_id(), false);
+        auto multiplier = itemOwner->get().power_multiplier();
+        if (!multiplier)
+            return std::unexpected(std::move(multiplier.error()));
+        (*projectile)->set_power_multiplier(*multiplier);
+        auto added = itemWorld->get().add_entity(*projectile);
+        if (!added)
+            return std::unexpected(std::move(added.error()));
+    }
+    return FireableItem::fire_triggered();
 }
 
-}
+}  // namespace Star

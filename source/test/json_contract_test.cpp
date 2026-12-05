@@ -9,6 +9,8 @@ import star.list;
 import star.vector;
 import star.string;
 import star.data_stream_devices;
+import star.bytes;
+import star.io_device;
 import star.text_formatter;
 import star.unicode;
 
@@ -32,528 +34,782 @@ static_assert(can_borrow_array<Json&> && can_borrow_array<Json const&>);
 static_assert(!can_borrow_array<Json> && !can_borrow_array<Json const>);
 
 void expect_equivalent_key_lookup(Json const& stored, Json const& equivalent) {
-  ASSERT_EQ(stored, equivalent);
-  EXPECT_EQ(Star::ValueHash<Json>()(stored), Star::ValueHash<Json>()(equivalent));
-  std::unordered_map<Json, int, Star::ValueHash<Json>> values;
-  values.emplace(stored, 42);
-  auto found = values.find(equivalent);
-  ASSERT_NE(found, values.end());
-  EXPECT_EQ(found->second, 42);
-  values.insert_or_assign(equivalent, 43);
-  EXPECT_EQ(values.size(), 1u);
-  auto updated = values.find(stored);
-  ASSERT_NE(updated, values.end());
-  EXPECT_EQ(updated->second, 43);
+    ASSERT_EQ(stored, equivalent);
+    EXPECT_EQ(Star::ValueHash<Json>()(stored), Star::ValueHash<Json>()(equivalent));
+    std::unordered_map<Json, int, Star::ValueHash<Json>> values;
+    values.emplace(stored, 42);
+    auto found = values.find(equivalent);
+    ASSERT_NE(found, values.end());
+    EXPECT_EQ(found->second, 42);
+    values.insert_or_assign(equivalent, 43);
+    EXPECT_EQ(values.size(), 1u);
+    auto updated = values.find(stored);
+    ASSERT_NE(updated, values.end());
+    EXPECT_EQ(updated->second, 43);
 }
-}// namespace
+}  // namespace
 
 TEST(JsonContractTest, VectorConversionChecksShapeBeforeFirstInvalidComponent) {
-  auto wrong_shape = json_to_vec2f(JsonArray{JsonObject()});
-  ASSERT_FALSE(wrong_shape);
-  EXPECT_NE(std::string_view(wrong_shape.error().what()).find("array of size 2"), std::string_view::npos);
-  auto wrong_component = json_to_vec2f(JsonArray{"first", JsonObject()});
-  ASSERT_FALSE(wrong_component);
-  EXPECT_NE(std::string_view(wrong_component.error().what()).find("string"), std::string_view::npos);
-  auto valid = json_to_vec2f(JsonArray{2, -0.25});
-  ASSERT_TRUE(valid);
-  EXPECT_EQ((*valid)[0], 2.0f);
-  EXPECT_EQ((*valid)[1], -0.25f);
+    auto wrongShape = json_to_vec2f(JsonArray{JsonObject()});
+    ASSERT_FALSE(wrongShape);
+    EXPECT_NE(std::string_view(wrongShape.error().what()).find("array of size 2"),
+              std::string_view::npos);
+    auto wrongComponent = json_to_vec2f(JsonArray{"first", JsonObject()});
+    ASSERT_FALSE(wrongComponent);
+    EXPECT_NE(std::string_view(wrongComponent.error().what()).find("string"),
+              std::string_view::npos);
+    auto valid = json_to_vec2f(JsonArray{2, -0.25});
+    ASSERT_TRUE(valid);
+    EXPECT_EQ((*valid)[0], 2.0f);
+    EXPECT_EQ((*valid)[1], -0.25f);
 }
 
 TEST(JsonContractTest, ListConversionUsesOneMutableLvalueConverter) {
-  struct Converter {
-    int total = 0;
-    std::expected<int, StarException> operator()(Json const& value) & {
-      auto number = value.to_int();
-      if (!number)
-        return std::unexpected(std::move(number.error()));
-      return total += static_cast<int>(*number);
-    }
-  };
-  auto result = json_to_list<int>(JsonArray{2, 3, 4}, Converter{});
-  ASSERT_TRUE(result);
-  EXPECT_EQ(*result, (List<int>{2, 5, 9}));
+    struct Converter {
+        int total = 0;
+        std::expected<int, StarException> operator()(Json const& value) & {
+            auto number = value.to_int();
+            if (!number)
+                return std::unexpected(std::move(number.error()));
+            return total += static_cast<int>(*number);
+        }
+    };
+    auto result = json_to_list<int>(JsonArray{2, 3, 4}, Converter{});
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, (List<int>{2, 5, 9}));
 }
 
 TEST(JsonContractTest, EqualNumericKeysShareHashesRecursively) {
-  for (auto const& [integer, floating] : std::array<std::pair<Json, Json>, 7>{
-         {{Json(1), Json(1.0)},
-          {Json(0), Json(-0.0)},
-          {Json(0.0), Json(-0.0)},
-          {Json(std::numeric_limits<std::int64_t>::min()), Json(-0x1p63)},
-          {Json(std::int64_t{9007199254740992}), Json(0x1p53)},
-          {Json(JsonArray{1, JsonObject{{"level", 0}}}), Json(JsonArray{1.0, JsonObject{{"level", -0.0}}})},
-          {Json(JsonObject{{"level", 1}, {"fraction", 1.25}}),
-           Json(JsonObject{{"fraction", 1.25}, {"level", 1.0}})}}}) {
-    expect_equivalent_key_lookup(integer, floating);
-  }
+    for (auto const& [integer, floating] : std::array<std::pair<Json, Json>, 7>{
+             {{Json(1), Json(1.0)},
+              {Json(0), Json(-0.0)},
+              {Json(0.0), Json(-0.0)},
+              {Json(std::numeric_limits<std::int64_t>::min()), Json(-0x1p63)},
+              {Json(std::int64_t{9007199254740992}), Json(0x1p53)},
+              {Json(JsonArray{1, JsonObject{{"level", 0}}}),
+               Json(JsonArray{1.0, JsonObject{{"level", -0.0}}})},
+              {Json(JsonObject{{"level", 1}, {"fraction", 1.25}}),
+               Json(JsonObject{{"fraction", 1.25}, {"level", 1.0}})}}}) {
+        expect_equivalent_key_lookup(integer, floating);
+    }
 }
 
 TEST(JsonContractTest, NumericHashKeepsLargeIntegersDistinctFromRoundedFloats) {
-  Json exact(std::int64_t{9007199254740992});
-  Json adjacent(std::int64_t{9007199254740993});
-  Json rounded(0x1p53);
-  EXPECT_EQ(exact, rounded);
-  EXPECT_NE(adjacent, rounded);
-  EXPECT_NE(Json(std::numeric_limits<std::int64_t>::max()), Json(0x1p63));
+    Json exact(std::int64_t{9007199254740992});
+    Json adjacent(std::int64_t{9007199254740993});
+    Json rounded(0x1p53);
+    EXPECT_EQ(exact, rounded);
+    EXPECT_NE(adjacent, rounded);
+    EXPECT_NE(Json(std::numeric_limits<std::int64_t>::max()), Json(0x1p63));
 
-  std::unordered_map<Json, int, Star::ValueHash<Json>> values;
-  values.emplace(exact, 1);
-  values.emplace(adjacent, 2);
-  values.emplace(Json(std::numeric_limits<std::int64_t>::max()), 3);
-  values.emplace(Json(0x1p63), 4);
-  ASSERT_EQ(values.size(), 4u);
-  auto first = values.find(rounded);
-  ASSERT_NE(first, values.end());
-  EXPECT_EQ(first->second, 1);
-  auto second = values.find(adjacent);
-  ASSERT_NE(second, values.end());
-  EXPECT_EQ(second->second, 2);
-  auto outside = values.find(Json(0x1p63));
-  ASSERT_NE(outside, values.end());
-  EXPECT_EQ(outside->second, 4);
+    std::unordered_map<Json, int, Star::ValueHash<Json>> values;
+    values.emplace(exact, 1);
+    values.emplace(adjacent, 2);
+    values.emplace(Json(std::numeric_limits<std::int64_t>::max()), 3);
+    values.emplace(Json(0x1p63), 4);
+    ASSERT_EQ(values.size(), 4u);
+    auto first = values.find(rounded);
+    ASSERT_NE(first, values.end());
+    EXPECT_EQ(first->second, 1);
+    auto second = values.find(adjacent);
+    ASSERT_NE(second, values.end());
+    EXPECT_EQ(second->second, 2);
+    auto outside = values.find(Json(0x1p63));
+    ASSERT_NE(outside, values.end());
+    EXPECT_EQ(outside->second, 4);
 }
 
 TEST(JsonContractTest, UnchangedNumericHashDomainsKeepNativeBytes) {
-  // Integer and nonintegral floating hashes retain their pre-cutover domain
-  // byte and native scalar bytes; normalization changes only integral floats.
-  for (auto integer : {std::int64_t{0}, std::int64_t{-17}, std::numeric_limits<std::int64_t>::min(),
-                       std::numeric_limits<std::int64_t>::max()}) {
-    XXHash3 historical;
-    char tag = 3;
-    historical.push(std::span<char const>(&tag, 1));
-    historical.push(std::span<char const>(reinterpret_cast<char const*>(&integer), sizeof(integer)));
-    EXPECT_EQ(Star::ValueHash<Json>()(Json(integer)), historical.digest());
-  }
-  for (double floating : {0.5, -1.25, 0x1p63, std::numeric_limits<double>::denorm_min()}) {
-    XXHash3 historical;
-    char tag = 1;
-    historical.push(std::span<char const>(&tag, 1));
-    historical.push(std::span<char const>(reinterpret_cast<char const*>(&floating), sizeof(floating)));
-    EXPECT_EQ(Star::ValueHash<Json>()(Json(floating)), historical.digest());
-  }
+    // Integer and nonintegral floating hashes retain their pre-cutover domain
+    // byte and native scalar bytes; normalization changes only integral floats.
+    for (auto integer :
+         {std::int64_t{0}, std::int64_t{-17}, std::numeric_limits<std::int64_t>::min(),
+          std::numeric_limits<std::int64_t>::max()}) {
+        XXHash3 historical;
+        char tag = 3;
+        historical.push(std::span<char const>(&tag, 1));
+        historical.push(
+            std::span<char const>(reinterpret_cast<char const*>(&integer), sizeof(integer)));
+        EXPECT_EQ(Star::ValueHash<Json>()(Json(integer)), historical.digest());
+    }
+    for (double floating : {0.5, -1.25, 0x1p63, std::numeric_limits<double>::denorm_min()}) {
+        XXHash3 historical;
+        char tag = 1;
+        historical.push(std::span<char const>(&tag, 1));
+        historical.push(
+            std::span<char const>(reinterpret_cast<char const*>(&floating), sizeof(floating)));
+        EXPECT_EQ(Star::ValueHash<Json>()(Json(floating)), historical.digest());
+    }
 }
 
 TEST(JsonContractTest, ObjectHashFastPathsPreserveHistoricalStreamAndEquivalentKeys) {
-  // Build the historical stream explicitly: object tag, sorted UTF-8 keys,
-  // then recursive value bytes, with no member counts or key lengths.
-  auto object_bytes = [] { return std::string(1, static_cast<char>(Json::Type::Object)); };
-  auto integer_bytes = [](std::int64_t value) {
-    std::string bytes(1, static_cast<char>(Json::Type::Int));
-    bytes.append(reinterpret_cast<char const*>(&value), sizeof(value));
-    return bytes;
-  };
-  auto empty_bytes = object_bytes();
-  auto singleton_bytes = object_bytes() + "value" + integer_bytes(0);
-  auto nested_bytes = object_bytes() + "child" + singleton_bytes;
-  auto multi_bytes = object_bytes() + "a" + nested_bytes + "empty" + empty_bytes + "z" + integer_bytes(1);
+    // Build the historical stream explicitly: object tag, sorted UTF-8 keys,
+    // then recursive value bytes, with no member counts or key lengths.
+    auto objectBytes = [] { return std::string(1, static_cast<char>(Json::Type::Object)); };
+    auto integerBytes = [](std::int64_t value) {
+        std::string bytes(1, static_cast<char>(Json::Type::Int));
+        bytes.append(reinterpret_cast<char const*>(&value), sizeof(value));
+        return bytes;
+    };
+    auto emptyBytes = objectBytes();
+    auto singletonBytes = objectBytes() + "value" + integerBytes(0);
+    auto nestedBytes = objectBytes() + "child" + singletonBytes;
+    auto multiBytes =
+        objectBytes() + "a" + nestedBytes + "empty" + emptyBytes + "z" + integerBytes(1);
 
-  struct Case {
-    Json stored;
-    Json equivalent;
-    std::string historical_bytes;
-  };
-  for (auto const& entry : std::array<Case, 4>{
-         {{JsonObject{}, JsonObject{}, empty_bytes},
-          {JsonObject{{"value", 0}}, JsonObject{{"value", -0.0}}, singleton_bytes},
-          {JsonObject{{"child", JsonObject{{"value", 0}}}}, JsonObject{{"child", JsonObject{{"value", 0.0}}}},
-           nested_bytes},
-          {JsonObject{{"z", 1}, {"empty", JsonObject{}}, {"a", JsonObject{{"child", JsonObject{{"value", 0}}}}}},
-           JsonObject{{"a", JsonObject{{"child", JsonObject{{"value", -0.0}}}}}, {"empty", JsonObject{}}, {"z", 1.0}},
-           multi_bytes}}}) {
-    expect_equivalent_key_lookup(entry.stored, entry.equivalent);
-    XXHash3 historical;
-    historical.push(std::span<char const>(entry.historical_bytes));
-    EXPECT_EQ(Star::ValueHash<Json>()(entry.stored), historical.digest());
-    EXPECT_EQ(Star::ValueHash<Json>()(entry.equivalent), historical.digest());
-
-  }
+    struct Case {
+        Json stored;
+        Json equivalent;
+        std::string historicalBytes;
+    };
+    for (auto const& entry : std::array<Case, 4>{
+             {{JsonObject{}, JsonObject{}, emptyBytes},
+              {JsonObject{{"value", 0}}, JsonObject{{"value", -0.0}}, singletonBytes},
+              {JsonObject{{"child", JsonObject{{"value", 0}}}},
+               JsonObject{{"child", JsonObject{{"value", 0.0}}}}, nestedBytes},
+              {JsonObject{{"z", 1},
+                          {"empty", JsonObject{}},
+                          {"a", JsonObject{{"child", JsonObject{{"value", 0}}}}}},
+               JsonObject{{"a", JsonObject{{"child", JsonObject{{"value", -0.0}}}}},
+                          {"empty", JsonObject{}},
+                          {"z", 1.0}},
+               multiBytes}}}) {
+        expect_equivalent_key_lookup(entry.stored, entry.equivalent);
+        XXHash3 historical;
+        historical.push(std::span<char const>(entry.historicalBytes));
+        EXPECT_EQ(Star::ValueHash<Json>()(entry.stored), historical.digest());
+        EXPECT_EQ(Star::ValueHash<Json>()(entry.equivalent), historical.digest());
+    }
 }
 
 TEST(JsonContractTest, CheckedBorrowsPreserveSnapshotsAndConversionErrors) {
-  Json const original = JsonArray{"old"};
-  auto items = original.array_ref();
-  ASSERT_TRUE(items);
-  ASSERT_EQ(items->get().size(), 1u);
-  auto text = items->get()[0].string_ref();
-  ASSERT_TRUE(text);
-  auto changed = original.set(0, "new");
-  ASSERT_TRUE(changed);
-  EXPECT_EQ(*changed, Json(JsonArray{"new"}));
-  EXPECT_EQ(text->get(), String("old"));
-  auto wrongString = original.string_ref();
-  ASSERT_FALSE(wrongString);
-  EXPECT_TRUE(wrongString.error().is<JsonException>());
-  EXPECT_NE(std::string_view(wrongString.error().what()).find("Cannot convert from array to string"),
-            std::string_view::npos);
-  auto wrongArray = items->get()[0].array_ref();
-  ASSERT_FALSE(wrongArray);
-  EXPECT_TRUE(wrongArray.error().is<JsonException>());
-  EXPECT_NE(std::string_view(wrongArray.error().what()).find("Improper conversion to JsonArray from string"),
-            std::string_view::npos);
+    Json const original = JsonArray{"old"};
+    auto items = original.array_ref();
+    ASSERT_TRUE(items);
+    ASSERT_EQ(items->get().size(), 1u);
+    auto text = items->get()[0].string_ref();
+    ASSERT_TRUE(text);
+    auto changed = original.set(0, "new");
+    ASSERT_TRUE(changed);
+    EXPECT_EQ(*changed, Json(JsonArray{"new"}));
+    EXPECT_EQ(text->get(), String("old"));
+    auto wrongString = original.string_ref();
+    ASSERT_FALSE(wrongString);
+    EXPECT_TRUE(wrongString.error().is<JsonException>());
+    EXPECT_NE(std::string_view(wrongString.error().what())
+                  .find("Cannot convert from array to string"),
+              std::string_view::npos);
+    auto wrongArray = items->get()[0].array_ref();
+    ASSERT_FALSE(wrongArray);
+    EXPECT_TRUE(wrongArray.error().is<JsonException>());
+    EXPECT_NE(std::string_view(wrongArray.error().what())
+                  .find("Improper conversion to JsonArray from string"),
+              std::string_view::npos);
 }
 
 TEST(JsonContractTest, BorrowedLookupDistinguishesMissingNullAndWrongContainer) {
-  Json object = JsonObject{{"null", Json()}, {"child", JsonObject{{"value", 7}}}};
-  auto missing = object.find("missing");
-  ASSERT_TRUE(missing);
-  EXPECT_FALSE(*missing);
-  auto null = object.find("null");
-  ASSERT_TRUE(null);
-  ASSERT_TRUE(*null);
-  EXPECT_TRUE((*null)->get().is_null());
-  auto child = object.find("child");
-  ASSERT_TRUE(child);
-  ASSERT_TRUE(*child);
+    Json object = JsonObject{{"null", Json()}, {"child", JsonObject{{"value", 7}}}};
+    auto missing = object.find("missing");
+    ASSERT_TRUE(missing);
+    EXPECT_FALSE(*missing);
+    auto null = object.find("null");
+    ASSERT_TRUE(null);
+    ASSERT_TRUE(*null);
+    EXPECT_TRUE((*null)->get().is_null());
+    auto child = object.find("child");
+    ASSERT_TRUE(child);
+    ASSERT_TRUE(*child);
 
-  auto changed = object.set("child", 99);
-  ASSERT_TRUE(changed);
-  auto originalValue = (*child)->get().get_int("value");
-  ASSERT_TRUE(originalValue);
-  EXPECT_EQ(*originalValue, 7);
-  auto changedValue = changed->get_int("child");
-  ASSERT_TRUE(changedValue);
-  EXPECT_EQ(*changedValue, 99);
+    auto changed = object.set("child", 99);
+    ASSERT_TRUE(changed);
+    auto originalValue = (*child)->get().get_int("value");
+    ASSERT_TRUE(originalValue);
+    EXPECT_EQ(*originalValue, 7);
+    auto changedValue = changed->get_int("child");
+    ASSERT_TRUE(changedValue);
+    EXPECT_EQ(*changedValue, 99);
 
-  Json array = JsonArray{Json(), 8};
-  auto first = array.find(std::size_t{0});
-  ASSERT_TRUE(first);
-  ASSERT_TRUE(*first);
-  EXPECT_TRUE((*first)->get().is_null());
-  auto outside = array.find(std::size_t{2});
-  ASSERT_TRUE(outside);
-  EXPECT_FALSE(*outside);
-  auto wrongIndex = object.find(std::size_t{0});
-  ASSERT_FALSE(wrongIndex);
-  EXPECT_TRUE(wrongIndex.error().is<JsonException>());
-  auto wrongKey = array.find("value");
-  ASSERT_FALSE(wrongKey);
-  EXPECT_TRUE(wrongKey.error().is<JsonException>());
+    Json array = JsonArray{Json(), 8};
+    auto first = array.find(std::size_t{0});
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(*first);
+    EXPECT_TRUE((*first)->get().is_null());
+    auto outside = array.find(std::size_t{2});
+    ASSERT_TRUE(outside);
+    EXPECT_FALSE(*outside);
+    auto wrongIndex = object.find(std::size_t{0});
+    ASSERT_FALSE(wrongIndex);
+    EXPECT_TRUE(wrongIndex.error().is<JsonException>());
+    auto wrongKey = array.find("value");
+    ASSERT_FALSE(wrongKey);
+    EXPECT_TRUE(wrongKey.error().is<JsonException>());
 }
 
 TEST(JsonContractTest, DefaultsPreserveKeyIndexAndUntypedNullPolicies) {
-  Json object = JsonObject{{"null", Json()}, {"wrong", "text"}};
-  Json array = JsonArray{Json(), "text"};
-  auto keyed = object.get_int("null", 5);
-  ASSERT_TRUE(keyed);
-  EXPECT_EQ(*keyed, 5);
-  auto missing = object.get_int("missing", 5);
-  ASSERT_TRUE(missing);
-  EXPECT_EQ(*missing, 5);
-  auto indexed = array.get_int(std::size_t{0}, 5);
-  ASSERT_FALSE(indexed);
-  EXPECT_TRUE(indexed.error().is<JsonException>());
-  auto outside = array.get_int(std::size_t{2}, 5);
-  ASSERT_TRUE(outside);
-  EXPECT_EQ(*outside, 5);
-  auto outside_without_default = array.get_int(std::size_t{2});
-  ASSERT_FALSE(outside_without_default);
-  EXPECT_TRUE(outside_without_default.error().is<JsonException>());
-  auto wrongKey = object.get_int("wrong", 5);
-  ASSERT_FALSE(wrongKey);
-  auto wrongIndex = array.get_int(std::size_t{1}, 5);
-  ASSERT_FALSE(wrongIndex);
+    Json object = JsonObject{{"null", Json()}, {"wrong", "text"}};
+    Json array = JsonArray{Json(), "text"};
+    auto keyed = object.get_int("null", 5);
+    ASSERT_TRUE(keyed);
+    EXPECT_EQ(*keyed, 5);
+    auto missing = object.get_int("missing", 5);
+    ASSERT_TRUE(missing);
+    EXPECT_EQ(*missing, 5);
+    auto indexed = array.get_int(std::size_t{0}, 5);
+    ASSERT_FALSE(indexed);
+    EXPECT_TRUE(indexed.error().is<JsonException>());
+    auto outside = array.get_int(std::size_t{2}, 5);
+    ASSERT_TRUE(outside);
+    EXPECT_EQ(*outside, 5);
+    auto outsideWithoutDefault = array.get_int(std::size_t{2});
+    ASSERT_FALSE(outsideWithoutDefault);
+    EXPECT_TRUE(outsideWithoutDefault.error().is<JsonException>());
+    auto wrongKey = object.get_int("wrong", 5);
+    ASSERT_FALSE(wrongKey);
+    auto wrongIndex = array.get_int(std::size_t{1}, 5);
+    ASSERT_FALSE(wrongIndex);
 
-  auto rawKey = object.get("null", 5);
-  ASSERT_TRUE(rawKey);
-  EXPECT_TRUE(rawKey->is_null());
-  auto rawIndex = array.get(std::size_t{0}, 5);
-  ASSERT_TRUE(rawIndex);
-  EXPECT_TRUE(rawIndex->is_null());
-  auto optional = object.opt_int("null");
-  ASSERT_TRUE(optional);
-  EXPECT_FALSE(*optional);
-  auto absentOptional = object.opt_int("missing");
-  ASSERT_TRUE(absentOptional);
-  EXPECT_FALSE(*absentOptional);
-  auto invalidOptional = object.opt_int("wrong");
-  ASSERT_FALSE(invalidOptional);
-  auto scalar = Json(1).get_int(std::size_t{0}, 5);
-  ASSERT_FALSE(scalar);
+    auto rawKey = object.get("null", 5);
+    ASSERT_TRUE(rawKey);
+    EXPECT_TRUE(rawKey->is_null());
+    auto rawIndex = array.get(std::size_t{0}, 5);
+    ASSERT_TRUE(rawIndex);
+    EXPECT_TRUE(rawIndex->is_null());
+    auto optional = object.opt_int("null");
+    ASSERT_TRUE(optional);
+    EXPECT_FALSE(*optional);
+    auto absentOptional = object.opt_int("missing");
+    ASSERT_TRUE(absentOptional);
+    EXPECT_FALSE(*absentOptional);
+    auto invalidOptional = object.opt_int("wrong");
+    ASSERT_FALSE(invalidOptional);
+    auto scalar = Json(1).get_int(std::size_t{0}, 5);
+    ASSERT_FALSE(scalar);
 }
 
 TEST(JsonContractTest, TypedQueriesPreserveNullDefaultsAndConversionErrors) {
-  Json owner = JsonObject{{"array", JsonArray{Json(), 12}}, {"wrong", false}};
-  auto nullDefault = owner.query_int("array[0]", 5);
-  ASSERT_TRUE(nullDefault);
-  EXPECT_EQ(*nullDefault, 5);
-  auto missingDefault = owner.query_int("array[8]", 5);
-  ASSERT_TRUE(missingDefault);
-  EXPECT_EQ(*missingDefault, 5);
-  auto value = owner.query_int("array[1]");
-  ASSERT_TRUE(value);
-  EXPECT_EQ(*value, 12);
-  auto nullRequired = owner.query_int("array[0]");
-  ASSERT_FALSE(nullRequired);
-  auto rawNull = owner.query("array[0]", 5);
-  ASSERT_TRUE(rawNull);
-  EXPECT_TRUE(rawNull->is_null());
-  auto wrong = owner.query_int("wrong", 5);
-  ASSERT_FALSE(wrong);
-  auto optionalNull = owner.opt_query_int("array[0]");
-  ASSERT_TRUE(optionalNull);
-  EXPECT_FALSE(*optionalNull);
-  auto optionalMissing = owner.opt_query_int("absent");
-  ASSERT_TRUE(optionalMissing);
-  EXPECT_FALSE(*optionalMissing);
-  auto optionalWrong = owner.opt_query_int("wrong");
-  ASSERT_FALSE(optionalWrong);
+    Json owner = JsonObject{{"array", JsonArray{Json(), 12}}, {"wrong", false}};
+    auto nullDefault = owner.query_int("array[0]", 5);
+    ASSERT_TRUE(nullDefault);
+    EXPECT_EQ(*nullDefault, 5);
+    auto missingDefault = owner.query_int("array[8]", 5);
+    ASSERT_TRUE(missingDefault);
+    EXPECT_EQ(*missingDefault, 5);
+    auto value = owner.query_int("array[1]");
+    ASSERT_TRUE(value);
+    EXPECT_EQ(*value, 12);
+    auto nullRequired = owner.query_int("array[0]");
+    ASSERT_FALSE(nullRequired);
+    auto rawNull = owner.query("array[0]", 5);
+    ASSERT_TRUE(rawNull);
+    EXPECT_TRUE(rawNull->is_null());
+    auto wrong = owner.query_int("wrong", 5);
+    ASSERT_FALSE(wrong);
+    auto optionalNull = owner.opt_query_int("array[0]");
+    ASSERT_TRUE(optionalNull);
+    EXPECT_FALSE(*optionalNull);
+    auto optionalMissing = owner.opt_query_int("absent");
+    ASSERT_TRUE(optionalMissing);
+    EXPECT_FALSE(*optionalMissing);
+    auto optionalWrong = owner.opt_query_int("wrong");
+    ASSERT_FALSE(optionalWrong);
 }
 
 TEST(JsonContractTest, NumericHashNormalizationDoesNotNormalizeWireTypes) {
-  for (auto const& [value, tag] :
-       std::array<std::pair<Json, unsigned char>, 7>{{{Json(), 1},
-                                                      {Json(1.0), 2},
-                                                      {Json(true), 3},
-                                                      {Json(1), 4},
-                                                      {Json("text"), 5},
-                                                      {Json(JsonArray{1}), 6},
-                                                      {Json(JsonObject{{"level", 1}}), 7}}}) {
-    DataStreamBuffer stream;
-    auto written = stream << value;
-    ASSERT_TRUE(written);
-    ASSERT_GT(stream.size(), 0u);
-    EXPECT_EQ(static_cast<unsigned char>(stream.span()[0]), tag);
-    auto sought = stream.seek(0);
-    ASSERT_TRUE(sought);
-    Json restored;
-    auto decoded = stream >> restored;
-    ASSERT_TRUE(decoded);
-    EXPECT_EQ(restored.type(), value.type());
-    EXPECT_EQ(restored, value);
-  }
+    for (auto const& [value, tag] :
+         std::array<std::pair<Json, unsigned char>, 7>{{{Json(), 1},
+                                                        {Json(1.0), 2},
+                                                        {Json(true), 3},
+                                                        {Json(1), 4},
+                                                        {Json("text"), 5},
+                                                        {Json(JsonArray{1}), 6},
+                                                        {Json(JsonObject{{"level", 1}}), 7}}}) {
+        DataStreamBuffer stream;
+        auto written = stream << value;
+        ASSERT_TRUE(written);
+        ASSERT_GT(stream.size(), 0u);
+        EXPECT_EQ(static_cast<unsigned char>(stream.span()[0]), tag);
+        auto sought = stream.seek(0);
+        ASSERT_TRUE(sought);
+        Json restored;
+        auto decoded = stream >> restored;
+        ASSERT_TRUE(decoded);
+        EXPECT_EQ(restored.type(), value.type());
+        EXPECT_EQ(restored, value);
+    }
 }
 
 TEST(JsonContractTest, RecursiveMergeDistinguishesNullFromDeletion) {
-  Json base = JsonObject{{"nested", JsonObject{{"keep", 1}, {"remove", 2}}}};
-  Json patch = JsonObject{{"nested", JsonObject{{"remove", Json()}}}};
-  EXPECT_EQ(json_merge(base, patch), base);
-  EXPECT_EQ(json_merge_nulling(base, patch), (JsonObject{{"nested", JsonObject{{"keep", 1}}}}));
+    Json base = JsonObject{{"nested", JsonObject{{"keep", 1}, {"remove", 2}}}};
+    Json patch = JsonObject{{"nested", JsonObject{{"remove", Json()}}}};
+    EXPECT_EQ(json_merge(base, patch), base);
+    EXPECT_EQ(json_merge_nulling(base, patch), (JsonObject{{"nested", JsonObject{{"keep", 1}}}}));
 }
 
 TEST(JsonContractTest, WritableMergeMatchesImmutableMergeAndConversion) {
-  Json base = JsonObject{{"shared", JsonObject{{"keep", 1}, {"replace", 2}}}};
-  Json patch = JsonObject{{"shared", JsonObject{{"keep", Json()}, {"replace", 3}}}, {"added", true}};
-  for (Json const& left : {Json(), Json(1), base}) {
-    for (Json const& right : {Json(), Json(false), Json(JsonArray{}), patch}) {
-      auto expected = json_merge(left, right).to_object();
-      auto actual = json_merge_object(left, right);
-      ASSERT_EQ(actual.has_value(), expected.has_value());
-      if (expected) {
-        EXPECT_EQ(*actual, *expected);
-        actual->insert_or_assign("independent", true);
-        EXPECT_FALSE(expected->contains("independent"));
-      } else {
-        EXPECT_EQ(actual.error().what(), expected.error().what());
-      }
+    Json base = JsonObject{{"shared", JsonObject{{"keep", 1}, {"replace", 2}}}};
+    Json patch =
+        JsonObject{{"shared", JsonObject{{"keep", Json()}, {"replace", 3}}}, {"added", true}};
+    for (Json const& left : {Json(), Json(1), base}) {
+        for (Json const& right : {Json(), Json(false), Json(JsonArray{}), patch}) {
+            auto expected = json_merge(left, right).to_object();
+            auto actual = json_merge_object(left, right);
+            ASSERT_EQ(actual.has_value(), expected.has_value());
+            if (expected) {
+                EXPECT_EQ(*actual, *expected);
+                actual->insert_or_assign("independent", true);
+                EXPECT_FALSE(expected->contains("independent"));
+            } else {
+                EXPECT_EQ(actual.error().what(), expected.error().what());
+            }
+        }
     }
-  }
+}
+
+TEST(JsonContractTest, EmptyObjectMergePreservesObjectsAndReplacesOtherValues) {
+    auto makeBase = [] {
+        return Json(JsonObject{{"object", JsonObject{{"keep", 1}}},
+                               {"array", JsonArray{1}},
+                               {"scalar", 2},
+                               {"null", Json()},
+                               {"keepOnNull", 3},
+                               {"recursive", JsonObject{{"keep", 4}, {"replace", 5}}}});
+    };
+    Json const base = makeBase();
+    Json const snapshot = makeBase();
+    Json const empty = JsonObject{};
+    auto expectMerge = [](Json const& left, Json const& overlay, Json const& expected) {
+        EXPECT_EQ(json_merge(left, overlay), expected);
+        auto object = json_merge_object(left, overlay);
+        ASSERT_TRUE(object);
+        EXPECT_EQ(Json(std::move(*object)), expected);
+    };
+
+    expectMerge(base, empty, snapshot);
+    for (Json const& nonObject : {Json(), Json(2), Json(JsonArray{1})})
+        expectMerge(nonObject, empty, empty);
+
+    Json const overlay =
+        JsonObject{{"object", empty},   {"array", empty},
+                   {"scalar", empty},   {"null", empty},
+                   {"newEmpty", empty}, {"keepOnNull", Json()},
+                   {"newNull", Json()}, {"recursive", JsonObject{{"replace", 6}, {"added", 7}}}};
+    Json const expected =
+        JsonObject{{"object", JsonObject{{"keep", 1}}},
+                   {"array", empty},
+                   {"scalar", empty},
+                   {"null", empty},
+                   {"newEmpty", empty},
+                   {"keepOnNull", 3},
+                   {"newNull", Json()},
+                   {"recursive", JsonObject{{"keep", 4}, {"replace", 6}, {"added", 7}}}};
+    expectMerge(base, overlay, expected);
+    EXPECT_EQ(base, snapshot);
 }
 
 TEST(JsonContractTest, PartialMatchPreservesSharedObjectsAndArrayPatternDirection) {
-  Json shared = JsonObject{{"value", std::numeric_limits<double>::quiet_NaN()}};
-  Json snapshot = shared;
-  EXPECT_TRUE(json_partial_match(shared, snapshot));
-  EXPECT_TRUE(json_partial_match(shared, JsonObject{}));
+    Json shared = JsonObject{{"value", std::numeric_limits<double>::quiet_NaN()}};
+    Json snapshot = shared;
+    EXPECT_TRUE(json_partial_match(shared, snapshot));
+    EXPECT_TRUE(json_partial_match(shared, JsonObject{}));
 
-  Json subset = JsonObject{{"id", 1}};
-  Json superset = JsonObject{{"id", 1}, {"extra", 2}};
-  EXPECT_TRUE(json_partial_match(superset, subset));
-  EXPECT_FALSE(json_partial_match(subset, superset));
-  EXPECT_TRUE(json_partial_match(JsonArray{subset}, JsonArray{superset}));
-  EXPECT_FALSE(json_partial_match(JsonArray{superset}, JsonArray{subset}));
-  EXPECT_TRUE(json_partial_match(JsonArray{1, 2, 1}, JsonArray{1, 2, 1}));
+    Json subset = JsonObject{{"id", 1}};
+    Json superset = JsonObject{{"id", 1}, {"extra", 2}};
+    EXPECT_TRUE(json_partial_match(superset, subset));
+    EXPECT_FALSE(json_partial_match(subset, superset));
+    EXPECT_TRUE(json_partial_match(JsonArray{subset}, JsonArray{superset}));
+    EXPECT_FALSE(json_partial_match(JsonArray{superset}, JsonArray{subset}));
+    EXPECT_TRUE(json_partial_match(JsonArray{1, 2, 1}, JsonArray{1, 2, 1}));
 }
 
 TEST(JsonContractTest, BinaryStringPreservesLongEmbeddedNullAndCommitsOnlyCompletePayload) {
-  std::string bytes(4096, 'x');
-  bytes[127] = '\0';
-  String text(std::move(bytes));
-  Json value(text);
-  auto encoded = DataStreamBuffer::serialize(value);
-  ASSERT_TRUE(encoded);
-  DataStreamBuffer expected;
-  ASSERT_TRUE(expected.write<std::uint8_t>(5));
-  ASSERT_TRUE(expected.write(text));
-  EXPECT_EQ(*encoded, expected.data());
+    std::string bytes(4096, 'x');
+    bytes[127] = '\0';
+    String text(std::move(bytes));
+    Json value(text);
+    auto encoded = DataStreamBuffer::serialize(value);
+    ASSERT_TRUE(encoded);
+    DataStreamBuffer expected;
+    ASSERT_TRUE(expected.write<std::uint8_t>(5));
+    ASSERT_TRUE(expected.write(text));
+    EXPECT_EQ(*encoded, expected.data());
 
-  Json decoded;
-  ASSERT_TRUE(DataStreamBuffer::deserialize(decoded, encoded->span()));
-  EXPECT_EQ(decoded, value);
-  encoded->resize(encoded->size() - 1);
-  Json retained = JsonObject{{"keep", 17}};
-  auto failed = DataStreamBuffer::deserialize(retained, encoded->span());
-  ASSERT_FALSE(failed);
-  EXPECT_EQ(retained, Json(JsonObject{{"keep", 17}}));
+    Json decoded;
+    ASSERT_TRUE(DataStreamBuffer::deserialize(decoded, encoded->span()));
+    EXPECT_EQ(decoded, value);
+    encoded->resize(encoded->size() - 1);
+    Json retained = JsonObject{{"keep", 17}};
+    auto failed = DataStreamBuffer::deserialize(retained, encoded->span());
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(retained, Json(JsonObject{{"keep", 17}}));
+}
+
+TEST(JsonContractTest, BinaryNestedValuesPreserveWireBytesAndStreamOptions) {
+    using namespace std::string_view_literals;
+    Json value = JsonArray{JsonObject{{"a", JsonArray{"b", -65, 1.25, true, Json()}}}};
+    for (bool legacy : {false, true}) {
+        DataStreamBuffer stream;
+        stream.set_byte_order(legacy ? ByteOrder::LittleEndian : ByteOrder::BigEndian);
+        stream.set_null_terminated_strings(legacy);
+        auto expected = legacy ? "\x06\x01\x07\x01"
+                                 "a\0"
+                                 "\x06\x05\x05"
+                                 "b\0"
+                                 "\x04\x81\x01\x02\0\0\0\0\0\0\xf4\x3f\x03\x01\x01"sv
+                               : "\x06\x01\x07\x01\x01"
+                                 "a"
+                                 "\x06\x05\x05\x01"
+                                 "b"
+                                 "\x04\x81\x01\x02\x3f\xf4\0\0\0\0\0\0\x03\x01\x01"sv;
+        ASSERT_TRUE(stream << value);
+        EXPECT_EQ(std::string_view(stream.span().data(), stream.size()), expected);
+        ASSERT_TRUE(stream.seek(0));
+        Json decoded;
+        ASSERT_TRUE(stream >> decoded);
+        EXPECT_EQ(decoded, value);
+    }
+}
+
+TEST(JsonContractTest, BinaryWriterPinsTheRootAfterTheReentrantHeader) {
+    using namespace std::string_view_literals;
+    Json value = true;
+    std::weak_ptr<JsonArray const> payloadRoot;
+    std::string bytes;
+    auto beforeStringLength = "\x03\x02\x07\x01\x01"
+                              "k"
+                              "\x06\x02\x05"sv;
+    DataStreamFunctions
+        stream({}, [&](std::span<char const> chunk) -> std::expected<std::size_t, StarException> {
+            if (bytes.empty()) {
+                // The bool tag is already chosen; the payload must use the replacement.
+                value = JsonArray{JsonObject{{"k", JsonArray{"text", 9}}}, false};
+                payloadRoot = value.array_ptr().value();
+            } else if (bytes == beforeStringLength) {
+                // Replace the last external owner before the string body is written.
+                value = Json();
+                EXPECT_FALSE(payloadRoot.expired());
+            }
+            bytes.append(chunk.data(), chunk.size());
+            return chunk.size();
+        });
+    ASSERT_TRUE(stream << value);
+    EXPECT_TRUE(value.is_null());
+    EXPECT_TRUE(payloadRoot.expired());
+    EXPECT_EQ(bytes, "\x03\x02\x07\x01\x01"
+                     "k"
+                     "\x06\x02\x05\x04"
+                     "text"
+                     "\x04\x12\x03\0"sv);
+}
+
+TEST(JsonContractTest, BinaryWriterStopsAtShortHeaderOrNestedPayloadWrite) {
+    using namespace std::string_view_literals;
+    Json value = JsonArray{JsonObject{{"k", "text"}}, false};
+    auto expected = "\x06\x02\x07\x01\x01"
+                    "k"
+                    "\x05\x04"
+                    "text"
+                    "\x03\0"sv;
+    for (std::size_t limit : {0u, 10u}) {
+        std::string bytes;
+        bool shortWrite = false;
+        DataStreamFunctions stream({},
+                                   [&](std::span<char const> chunk)
+                                       -> std::expected<std::size_t, StarException> {
+                                       EXPECT_FALSE(shortWrite);
+                                       auto accepted = std::min(limit - bytes.size(), chunk.size());
+                                       bytes.append(chunk.data(), accepted);
+                                       shortWrite = accepted != chunk.size();
+                                       return accepted;
+                                   });
+        auto result = stream << value;
+        ASSERT_FALSE(result);
+        EXPECT_TRUE(result.error().is<EofException>());
+        EXPECT_EQ(bytes, expected.substr(0, limit));
+    }
 }
 
 TEST(JsonContractTest, ArrayMutationBoundsPreserveOriginalValues) {
-  for (Json const& original : {Json(JsonArray{}), Json(JsonArray{1, Json(), 3})}) {
-    auto snapshot = original;
-    auto values = original.to_array();
-    ASSERT_TRUE(values);
-    auto count = values->size();
-    for (std::size_t index : {count, count + 1, std::numeric_limits<std::size_t>::max()}) {
-      auto replaced = original.set(index, 9);
-      auto erased = original.erase(index);
-      ASSERT_FALSE(replaced);
-      ASSERT_FALSE(erased);
-      EXPECT_TRUE(replaced.error().is<JsonException>());
-      EXPECT_TRUE(erased.error().is<JsonException>());
-      if (index != count) {
-        auto inserted = original.insert(index, 9);
-        ASSERT_FALSE(inserted);
-        EXPECT_TRUE(inserted.error().is<JsonException>());
-      }
+    for (Json const& original : {Json(JsonArray{}), Json(JsonArray{1, Json(), 3})}) {
+        auto snapshot = original;
+        auto values = original.to_array();
+        ASSERT_TRUE(values);
+        auto count = values->size();
+        for (std::size_t index : {count, count + 1, std::numeric_limits<std::size_t>::max()}) {
+            auto replaced = original.set(index, 9);
+            auto erased = original.erase(index);
+            ASSERT_FALSE(replaced);
+            ASSERT_FALSE(erased);
+            EXPECT_TRUE(replaced.error().is<JsonException>());
+            EXPECT_TRUE(erased.error().is<JsonException>());
+            if (index != count) {
+                auto inserted = original.insert(index, 9);
+                ASSERT_FALSE(inserted);
+                EXPECT_TRUE(inserted.error().is<JsonException>());
+            }
+        }
+        auto inserted = original.insert(count, 9);
+        auto appended = original.append(9);
+        ASSERT_TRUE(inserted);
+        ASSERT_TRUE(appended);
+        values->push_back(9);
+        EXPECT_EQ(*inserted, Json(*values));
+        EXPECT_EQ(*appended, Json(*values));
+        EXPECT_EQ(original, snapshot);
     }
-    auto inserted = original.insert(count, 9);
-    auto appended = original.append(9);
-    ASSERT_TRUE(inserted);
-    ASSERT_TRUE(appended);
-    values->push_back(9);
-    EXPECT_EQ(*inserted, Json(*values));
-    EXPECT_EQ(*appended, Json(*values));
-    EXPECT_EQ(original, snapshot);
-  }
 
-  Json scalar = 1;
-  auto replaced = scalar.set(std::size_t{0}, 9);
-  auto inserted = scalar.insert(std::size_t{0}, 9);
-  auto appended = scalar.append(9);
-  auto erased = scalar.erase(std::size_t{0});
-  ASSERT_FALSE(replaced);
-  ASSERT_FALSE(inserted);
-  ASSERT_FALSE(appended);
-  ASSERT_FALSE(erased);
-  EXPECT_TRUE(replaced.error().is<JsonException>());
-  EXPECT_TRUE(inserted.error().is<JsonException>());
-  EXPECT_TRUE(appended.error().is<JsonException>());
-  EXPECT_TRUE(erased.error().is<JsonException>());
+    Json scalar = 1;
+    auto replaced = scalar.set(std::size_t{0}, 9);
+    auto inserted = scalar.insert(std::size_t{0}, 9);
+    auto appended = scalar.append(9);
+    auto erased = scalar.erase(std::size_t{0});
+    ASSERT_FALSE(replaced);
+    ASSERT_FALSE(inserted);
+    ASSERT_FALSE(appended);
+    ASSERT_FALSE(erased);
+    EXPECT_TRUE(replaced.error().is<JsonException>());
+    EXPECT_TRUE(inserted.error().is<JsonException>());
+    EXPECT_TRUE(appended.error().is<JsonException>());
+    EXPECT_TRUE(erased.error().is<JsonException>());
 }
 
 TEST(JsonContractTest, ArrayMutationsAcceptSelfAndBorrowedChildrenWithoutChangingSnapshots) {
-  Json original = JsonArray{JsonObject{{"value", 7}}, Json(), 3};
-  auto snapshot = original;
-  auto child = original.find(std::size_t{0});
-  ASSERT_TRUE(child);
-  ASSERT_TRUE(*child);
-  Json child_snapshot = (*child)->get();
+    Json original = JsonArray{JsonObject{{"value", 7}}, Json(), 3};
+    auto snapshot = original;
+    auto child = original.find(std::size_t{0});
+    ASSERT_TRUE(child);
+    ASSERT_TRUE(*child);
+    Json childSnapshot = (*child)->get();
 
-  for (std::size_t index : {std::size_t{0}, std::size_t{1}, std::size_t{2}}) {
-    auto replaced = original.set(index, original);
-    auto inserted = original.insert(index, original);
-    auto erased = original.erase(index);
-    ASSERT_TRUE(replaced);
-    ASSERT_TRUE(inserted);
-    ASSERT_TRUE(erased);
-    JsonArray expected{child_snapshot, Json(), 3};
-    expected[index] = snapshot;
-    EXPECT_EQ(*replaced, Json(expected));
-    expected = JsonArray{child_snapshot, Json(), 3};
-    expected.insert(expected.begin() + index, snapshot);
-    EXPECT_EQ(*inserted, Json(expected));
-    expected = JsonArray{child_snapshot, Json(), 3};
-    expected.erase(expected.begin() + index);
-    EXPECT_EQ(*erased, Json(expected));
-  }
-  auto appended = original.append(original);
-  auto borrowed = original.insert(std::size_t{1}, (*child)->get());
-  ASSERT_TRUE(appended);
-  ASSERT_TRUE(borrowed);
-  EXPECT_EQ(*appended, (Json(JsonArray{child_snapshot, Json(), 3, snapshot})));
-  EXPECT_EQ(*borrowed, (Json(JsonArray{child_snapshot, child_snapshot, Json(), 3})));
-  original = *appended;
-  EXPECT_EQ(snapshot, (Json(JsonArray{child_snapshot, Json(), 3})));
-  EXPECT_EQ(child_snapshot, (Json(JsonObject{{"value", 7}})));
-  EXPECT_EQ(*borrowed, (Json(JsonArray{child_snapshot, child_snapshot, Json(), 3})));
+    for (std::size_t index : {std::size_t{0}, std::size_t{1}, std::size_t{2}}) {
+        auto replaced = original.set(index, original);
+        auto inserted = original.insert(index, original);
+        auto erased = original.erase(index);
+        ASSERT_TRUE(replaced);
+        ASSERT_TRUE(inserted);
+        ASSERT_TRUE(erased);
+        JsonArray expected{childSnapshot, Json(), 3};
+        expected[index] = snapshot;
+        EXPECT_EQ(*replaced, Json(expected));
+        expected = JsonArray{childSnapshot, Json(), 3};
+        expected.insert(expected.begin() + index, snapshot);
+        EXPECT_EQ(*inserted, Json(expected));
+        expected = JsonArray{childSnapshot, Json(), 3};
+        expected.erase(expected.begin() + index);
+        EXPECT_EQ(*erased, Json(expected));
+    }
+    auto appended = original.append(original);
+    auto borrowed = original.insert(std::size_t{1}, (*child)->get());
+    ASSERT_TRUE(appended);
+    ASSERT_TRUE(borrowed);
+    EXPECT_EQ(*appended, (Json(JsonArray{childSnapshot, Json(), 3, snapshot})));
+    EXPECT_EQ(*borrowed, (Json(JsonArray{childSnapshot, childSnapshot, Json(), 3})));
+    original = *appended;
+    EXPECT_EQ(snapshot, (Json(JsonArray{childSnapshot, Json(), 3})));
+    EXPECT_EQ(childSnapshot, (Json(JsonObject{{"value", 7}})));
+    EXPECT_EQ(*borrowed, (Json(JsonArray{childSnapshot, childSnapshot, Json(), 3})));
 }
 
 TEST(JsonContractTest, DirectObjectTextPreservesTraversalNestedValuesAndKeyQuirks) {
-  JsonObject object{{"z", JsonArray{String(std::string_view("a\0b\n", 4)), "水😀", true, Json()}},
-                    {"a", JsonObject{{"number", std::numeric_limits<std::int64_t>::min()}}},
-                    {"empty", JsonObject{}}};
-  auto expected = Json(object).repr(0, false);
-  ASSERT_TRUE(expected);
-  TextBuffer output;
-  output.append("prefix:");
-  ASSERT_TRUE(write_text(output, object));
-  EXPECT_EQ(output.view(), std::string("prefix:") + expected->utf8());
-  auto parsed = Json::parse_json(*expected);
-  ASSERT_TRUE(parsed);
-  EXPECT_EQ(*parsed, Json(object));
+    JsonObject object{{"z", JsonArray{String(std::string_view("a\0b\n", 4)), "水😀", true, Json()}},
+                      {"a", JsonObject{{"number", std::numeric_limits<std::int64_t>::min()}}},
+                      {"empty", JsonObject{}}};
+    auto expected = Json(object).repr(0, false);
+    ASSERT_TRUE(expected);
+    TextBuffer output;
+    output.append("prefix:");
+    ASSERT_TRUE(write_text(output, object));
+    EXPECT_EQ(output.view(), std::string("prefix:") + expected->utf8());
+    auto parsed = Json::parse_json(*expected);
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(*parsed, Json(object));
 
-  TextBuffer empty_output;
-  ASSERT_TRUE(write_text(empty_output, JsonObject{}));
-  EXPECT_EQ(empty_output.view(), "{}");
+    TextBuffer emptyOutput;
+    ASSERT_TRUE(write_text(emptyOutput, JsonObject{}));
+    EXPECT_EQ(emptyOutput.view(), "{}");
 
-  String key(std::string_view("é\"key\0suffix", 13));
-  TextBuffer key_output;
-  ASSERT_TRUE(write_text(key_output, JsonObject{{key, String(std::string_view("a\0b\n", 4))}}));
-  // Raw keys stop at NUL without escaping quotes; values remain JSON-escaped.
-  EXPECT_EQ(key_output.view(), R"({"é"key":"a\u0000b\n"})");
+    String key(std::string_view("é\"key\0suffix", 13));
+    TextBuffer keyOutput;
+    ASSERT_TRUE(write_text(keyOutput, JsonObject{{key, String(std::string_view("a\0b\n", 4))}}));
+    // Raw keys stop at NUL without escaping quotes; values remain JSON-escaped.
+    EXPECT_EQ(keyOutput.view(), R"({"é"key":"a\u0000b\n"})");
 }
 
 TEST(JsonContractTest, DirectObjectTextValidatesEachKeyAndValueBeforeItsOwnOutput) {
-  struct Case {
-    JsonObject m_value;
-    std::string m_prefix;
-  };
-  String invalid(std::string_view("bad\xff", 4));
-  String invalid_key(std::string_view("key\0\xff", 5));
-  for (auto const& entry :
-       std::array<Case, 4>{{{JsonObject{{invalid_key, invalid}}, "prefix:{"},
-                            {JsonObject{{"key", invalid}}, "prefix:{\"key\":"},
-                            {JsonObject{{"key", JsonArray{1, invalid, 2}}}, "prefix:{\"key\":[1,"},
-                            {JsonObject{{"key", JsonObject{{invalid_key, 1}}}}, "prefix:{\"key\":{"}}}) {
-    TextBuffer output;
-    output.append("prefix:");
-    auto written = write_text(output, entry.m_value);
-    ASSERT_FALSE(written);
-    EXPECT_TRUE(written.error().is<UnicodeException>());
-    EXPECT_EQ(output.view(), entry.m_prefix);
-  }
+    struct Case {
+        JsonObject value;
+        std::string prefix;
+    };
+    String invalid(std::string_view("bad\xff", 4));
+    String invalidKey(std::string_view("key\0\xff", 5));
+    for (auto const& entry : std::array<Case, 4>{
+             {{JsonObject{{invalidKey, invalid}}, "prefix:{"},
+              {JsonObject{{"key", invalid}}, "prefix:{\"key\":"},
+              {JsonObject{{"key", JsonArray{1, invalid, 2}}}, "prefix:{\"key\":[1,"},
+              {JsonObject{{"key", JsonObject{{invalidKey, 1}}}}, "prefix:{\"key\":{"}}}) {
+        TextBuffer output;
+        output.append("prefix:");
+        auto written = write_text(output, entry.value);
+        ASSERT_FALSE(written);
+        EXPECT_TRUE(written.error().is<UnicodeException>());
+        EXPECT_EQ(output.view(), entry.prefix);
+    }
+}
+
+TEST(JsonContractTest, BuilderOwnedKeysValidateUnicodeBeforeChangingState) {
+    using namespace std::string_view_literals;
+    auto parsed = Json::parse_json(R"({"long UTF-8 key 水😀":{"水\u0000\ud83d\ude00":1}})");
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(*parsed,
+              (Json(JsonObject{{"long UTF-8 key 水😀", JsonObject{{String("水\0😀"sv), 1}}}})));
+
+    JsonBuilderStream builder;
+    ASSERT_TRUE(builder.begin_object());
+    std::array invalidUtf32{U'水', char32_t{0x110000}};
+    auto utf32Error = builder.object_key(invalidUtf32);
+    ASSERT_FALSE(utf32Error);
+    EXPECT_TRUE(utf32Error.error().is<UnicodeException>());
+    auto utf8Error = builder.object_key_utf8("水\0\xff"sv);
+    ASSERT_FALSE(utf8Error);
+    EXPECT_TRUE(utf8Error.error().is<UnicodeException>());
+    EXPECT_EQ(builder.stack_size(), 1u);
+    ASSERT_TRUE(builder.object_key_utf8("水\0😀"sv));
+    ASSERT_TRUE(builder.put_integer("2"));
+    ASSERT_TRUE(builder.end_object());
+    auto result = builder.take_top();
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, (Json(JsonObject{{String("水\0😀"sv), 2}})));
+}
+
+TEST(JsonContractTest, BuilderKeysKeepBothVirtualStringCallbacks) {
+    struct Builder : JsonBuilderStream {
+        std::expected<void, StarException> put_string(std::span<char32_t const> text) override {
+            EXPECT_TRUE(std::ranges::equal(text, std::u32string_view(U"utf32")));
+            return JsonBuilderStream::put_string(std::u32string_view(U"replacement32"));
+        }
+        std::expected<void, StarException> put_string_utf8(std::string_view text) override {
+            if (text == "reject")
+                return std::unexpected(JsonParsingException("callback rejected key"));
+            EXPECT_EQ(text, "utf8");
+            return JsonBuilderStream::put_string_utf8("replacement8");
+        }
+    } builder;
+
+    ASSERT_TRUE(builder.begin_object());
+    auto rejected = builder.object_key_utf8("reject");
+    ASSERT_FALSE(rejected);
+    EXPECT_EQ(rejected.error().diagnostic_summary()->reason, "callback rejected key");
+    EXPECT_EQ(builder.stack_size(), 1u);
+    ASSERT_TRUE(builder.object_key_utf8("utf8"));
+    ASSERT_TRUE(builder.put_integer("8"));
+    ASSERT_TRUE(builder.object_key(std::u32string_view(U"utf32")));
+    ASSERT_TRUE(builder.put_integer("32"));
+    ASSERT_TRUE(builder.end_object());
+    auto result = builder.take_top();
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, (Json(JsonObject{{"replacement8", 8}, {"replacement32", 32}})));
+}
+
+TEST(JsonContractTest, BuilderDuplicateKeysReportInReverseAndConsumeOnlyVisitedEntries) {
+    JsonBuilderStream builder;
+    ASSERT_TRUE(builder.begin_object());
+    ASSERT_TRUE(builder.object_key_utf8("retained key"));
+    ASSERT_TRUE(builder.put_integer("1"));
+    ASSERT_TRUE(builder.object_key_utf8("first duplicate with a long key"));
+    ASSERT_TRUE(builder.put_integer("2"));
+    ASSERT_TRUE(builder.object_key(std::u32string_view(U"second duplicate with a long key")));
+    ASSERT_TRUE(builder.put_integer("3"));
+    ASSERT_TRUE(builder.object_key_utf8("first duplicate with a long key"));
+    ASSERT_TRUE(builder.put_integer("4"));
+    ASSERT_TRUE(builder.object_key_utf8("second duplicate with a long key"));
+    ASSERT_TRUE(builder.put_integer("5"));
+    auto duplicate = builder.end_object();
+    ASSERT_FALSE(duplicate);
+    EXPECT_TRUE(duplicate.error().is<JsonParsingException>());
+    EXPECT_EQ(duplicate.error().diagnostic_summary()->reason,
+              "Json object contains a duplicate entry for key 'second duplicate with a long key'");
+    EXPECT_EQ(builder.stack_size(), 5u);
+    ASSERT_TRUE(builder.end_object());
+    auto recovered = builder.take_top();
+    ASSERT_TRUE(recovered);
+    EXPECT_EQ(*recovered,
+              (Json(JsonObject{{"retained key", 1}, {"first duplicate with a long key", 2}})));
+}
+
+TEST(JsonContractTest, BuilderMalformedClosesKeepStringRolesAndConsumeIncompletePairs) {
+    JsonBuilderStream builder;
+    ASSERT_TRUE(builder.begin_object());
+    ASSERT_TRUE(builder.object_key_utf8("orphan"));
+    auto incomplete = builder.end_object();
+    ASSERT_FALSE(incomplete);
+    EXPECT_EQ(incomplete.error().diagnostic_summary()->reason, "Incomplete JSON builder stream");
+    EXPECT_EQ(builder.stack_size(), 1u);
+
+    ASSERT_TRUE(builder.object_key_utf8("child"));
+    ASSERT_TRUE(builder.begin_object());
+    ASSERT_TRUE(builder.object_key_utf8("first"));
+    ASSERT_TRUE(builder.put_string_utf8("value"));
+    ASSERT_TRUE(builder.object_key_utf8("last"));
+    ASSERT_TRUE(builder.end_array());
+    ASSERT_TRUE(builder.end_object());
+    auto recovered = builder.take_top();
+    ASSERT_TRUE(recovered);
+    EXPECT_EQ(*recovered, (Json(JsonObject{{"child", JsonArray{"first", "value", "last"}}})));
+
+    ASSERT_TRUE(builder.begin_array());
+    ASSERT_TRUE(builder.object_key_utf8("ordinary JSON string key"));
+    ASSERT_TRUE(builder.put_integer("7"));
+    ASSERT_TRUE(builder.end_object());
+    auto reversedClose = builder.take_top();
+    ASSERT_TRUE(reversedClose);
+    EXPECT_EQ(*reversedClose, (Json(JsonObject{{"ordinary JSON string key", 7}})));
 }
 
 TEST(JsonContractTest, BuilderCopyAndMoveKeepIndependentActiveNestedContainers) {
-  JsonBuilderStream original;
-  ASSERT_TRUE(original.begin_array());
-  ASSERT_TRUE(original.put_integer("1"));
-  ASSERT_TRUE(original.begin_object());
-  ASSERT_TRUE(original.object_key_utf8("items"));
-  ASSERT_TRUE(original.begin_array());
-  ASSERT_TRUE(original.put_integer("2"));
+    JsonBuilderStream original;
+    ASSERT_TRUE(original.begin_array());
+    ASSERT_TRUE(original.put_integer("1"));
+    ASSERT_TRUE(original.begin_object());
+    ASSERT_TRUE(original.object_key_utf8("items in a long-lived nested container"));
+    ASSERT_TRUE(original.begin_array());
+    ASSERT_TRUE(original.put_integer("2"));
 
-  JsonBuilderStream copied(original);
-  JsonBuilderStream moved(std::move(original));
-  JsonBuilderStream assigned;
-  ASSERT_TRUE(assigned.begin_object());
-  assigned = std::move(moved);
+    JsonBuilderStream copied(original);
+    JsonBuilderStream copyAssigned;
+    ASSERT_TRUE(copyAssigned.begin_object());
+    ASSERT_TRUE(copyAssigned.object_key_utf8("discarded copy destination key"));
+    copyAssigned = original;
+    JsonBuilderStream moved(std::move(original));
+    JsonBuilderStream assigned;
+    ASSERT_TRUE(assigned.begin_object());
+    ASSERT_TRUE(assigned.object_key_utf8("discarded move destination key"));
+    assigned = std::move(moved);
 
-  for (auto builder : std::array{std::ref(copied), std::ref(assigned)}) {
-    ASSERT_TRUE(builder.get().put_integer("3"));
-    ASSERT_TRUE(builder.get().end_array());
-    ASSERT_TRUE(builder.get().end_object());
-    ASSERT_TRUE(builder.get().end_array());
-    auto result = builder.get().take_top();
-    ASSERT_TRUE(result);
-    EXPECT_EQ(*result, (Json(JsonArray{1, JsonObject{{"items", JsonArray{2, 3}}}})));
-  }
+    for (auto builder : std::array{std::ref(copied), std::ref(copyAssigned), std::ref(assigned)}) {
+        ASSERT_TRUE(builder.get().put_integer("3"));
+        ASSERT_TRUE(builder.get().end_array());
+        ASSERT_TRUE(builder.get().end_object());
+        ASSERT_TRUE(builder.get().end_array());
+        auto result = builder.get().take_top();
+        ASSERT_TRUE(result);
+        EXPECT_EQ(*result, (Json(JsonArray{1, JsonObject{{"items in a long-lived nested container",
+                                                          JsonArray{2, 3}}}})));
+    }
 
-  for (auto builder : std::array{std::ref(original), std::ref(moved)}) {
-    ASSERT_TRUE(builder.get().begin_array());
-    ASSERT_TRUE(builder.get().put_null());
-    ASSERT_TRUE(builder.get().end_array());
-    auto result = builder.get().take_top();
-    ASSERT_TRUE(result);
-    EXPECT_EQ(*result, Json(JsonArray{Json()}));
-    auto incomplete = builder.get().end_array();
-    ASSERT_FALSE(incomplete);
-    EXPECT_TRUE(incomplete.error().is<JsonParsingException>());
-    ASSERT_TRUE(builder.get().begin_array());
-    ASSERT_TRUE(builder.get().put_integer("7"));
-    ASSERT_TRUE(builder.get().end_array());
-    auto recovered = builder.get().take_top();
-    ASSERT_TRUE(recovered);
-    EXPECT_EQ(*recovered, Json(JsonArray{7}));
-  }
+    for (auto builder : std::array{std::ref(original), std::ref(moved)}) {
+        ASSERT_TRUE(builder.get().begin_array());
+        ASSERT_TRUE(builder.get().put_null());
+        ASSERT_TRUE(builder.get().end_array());
+        auto result = builder.get().take_top();
+        ASSERT_TRUE(result);
+        EXPECT_EQ(*result, Json(JsonArray{Json()}));
+        auto incomplete = builder.get().end_array();
+        ASSERT_FALSE(incomplete);
+        EXPECT_TRUE(incomplete.error().is<JsonParsingException>());
+        ASSERT_TRUE(builder.get().begin_array());
+        ASSERT_TRUE(builder.get().put_integer("7"));
+        ASSERT_TRUE(builder.get().end_array());
+        auto recovered = builder.get().take_top();
+        ASSERT_TRUE(recovered);
+        EXPECT_EQ(*recovered, Json(JsonArray{7}));
+    }
 }

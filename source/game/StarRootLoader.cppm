@@ -1,31 +1,11 @@
 module;
-import star.json;
-import star.string;
-import star.ordered_map;
-import star.ordered_set;
 import std;
 import star.format;
-import star.bi_map;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
+import star.json;
 import star.logging;
-import star.listener;
-
-import star.option_parser;
-import star.version_option_parser;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
+import star.string;
+import star.version_option_parser;
 
 namespace Star {
 
@@ -38,11 +18,11 @@ namespace Star {
 // are:
 //
 // -bootconfig <bootconfig> - sets path to the boot configuration file, defaults to sbinit.config
-// -logfile <logfile> - sets path to logfile, if any, relative to root storage directory
+// -logfile <logfile> - sets the log filename relative to logDirectory, or storageDirectory if unset
 // -loglevel <level> - sets logging level
 // -quiet - turns off stdout logging
 // -verbose - turns on stdout logging
-// -runtimeconfig - sets the path to the runtime configuration storage file, relative to root storage directory
+// -runtimeconfig <path> - sets the runtime configuration file relative to the root storage directory
 //
 // The boot config file can contain the following options:
 // 'assetDirectories' - Asset source search directories
@@ -53,48 +33,49 @@ namespace Star {
 // 'defaultConfiguration' - Merged with base default configuration
 class RootLoader : public VersionOptionParser {
 public:
-  struct Defaults {
-    // Merged on top of the base assets settings hard-coded in RootLoader.
-    Json additional_assets_settings;
+    struct Defaults {
+        // Merged on top of the base assets settings hard-coded in RootLoader.
+        Json additionalAssetsSettings;
 
-    // Merged on top of the base default configuration hard-coded in RootLoader.
-    Json additional_default_configuration;
+        // Merged on top of the base default configuration hard-coded in RootLoader.
+        Json additionalDefaultConfiguration;
 
-    // Name of the log file that should be written, if any, relative to the
-    // storage directory
-    std::optional<String> log_file;
+        // Relative to logDirectory, or storageDirectory if unset.
+        std::optional<String> logFile;
 
-    // The minimum log level to write to any log sink
-    LogLevel log_level;
+        // The minimum log level to write to any log sink
+        LogLevel logLevel;
 
-    // If true, doesn't write any logging to stdout, only to the log file if
-    // given.
-    bool quiet;
+        // If true, doesn't write any logging to stdout, only to the log file if
+        // given.
+        bool quiet;
 
-    // If given, will write changed configuration to the given file within the
-    // storage directory.
-    std::optional<String> runtime_config_file;
-  };
+        // If given, will write changed configuration to the given file within the
+        // storage directory.
+        std::optional<String> runtimeConfigFile;
+    };
 
-  [[nodiscard]] static std::expected<RootLoader, StarException> create(Defaults defaults);
+    [[nodiscard]] static std::expected<RootLoader, StarException> create(Defaults defaults);
 
-  [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException> parse_or_die(std::span<String const> arguments) const;
-  [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException> init_or_die(std::span<String const> arguments) const;
+    [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException>
+    parse_or_die(std::span<String const> arguments) const;
+    [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException>
+    init_or_die(std::span<String const> arguments) const;
 
-  [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException> command_parse_or_die(std::span<String const> argv);
-  [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException> command_init_or_die(std::span<String const> argv);
-
+    [[nodiscard]] std::expected<std::pair<Root::Settings, Options>, StarException>
+    command_parse_or_die(std::span<String const> argv);
+    [[nodiscard]] std::expected<std::pair<std::unique_ptr<Root>, Options>, StarException>
+    command_init_or_die(std::span<String const> argv);
 private:
-  explicit RootLoader(Defaults defaults);
-  [[nodiscard]] std::expected<Root::Settings, StarException> root_settings_for_options(Options const& options) const;
+    explicit RootLoader(Defaults defaults);
 
-  Defaults m_defaults;
+    Defaults defaults_;
 };
 
-}
+}  // namespace Star
 
 export module star.root_loader;
 
 export namespace Star {
-  using ::Star::RootLoader;
+using ::Star::RootLoader;
 }

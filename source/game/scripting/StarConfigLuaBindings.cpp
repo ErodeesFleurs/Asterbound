@@ -13,13 +13,14 @@ module star.config_lua_bindings;
 
 namespace Star {
 
-std::expected<LuaCallbacks, StarException> LuaBindings::makeConfigCallbacks(std::function<std::expected<Json, StarException>(String const&, Json const&)> getParameter) {
-  LuaCallbacks callbacks;
+std::expected<LuaCallbacks, StarException> lua_bindings::make_config_callbacks(
+    std::function<std::expected<Json, StarException>(String const&, Json const&)> getParameter) {
+    LuaCallbacks callbacks;
 
-  if (auto result = callbacks.register_callback("getParameter", std::move(getParameter)); !result)
-    return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback("getParameter", std::move(getParameter)); !result)
+        return std::unexpected(std::move(result.error()));
 
-  return callbacks;
+    return callbacks;
 }
 
-}
+}  // namespace Star

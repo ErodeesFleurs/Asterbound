@@ -17,9 +17,9 @@ runs:
       shell: bash
       run: cmake -S scripts/ci/lua-preflight -B build/lua-preflight -G Ninja
 
-    - name: Install xclang 23.1.5.2
+    - name: Install xclang 23.1.6.2
       shell: bash
-      run: cmake "-DXCLANG_INSTALL_DIR=$RUNNER_TEMP/xclang-23.1.5.2" -P scripts/ci/install-xclang.cmake
+      run: cmake "-DXCLANG_INSTALL_DIR=$RUNNER_TEMP/xclang-23.1.6.2" -P scripts/ci/install-xclang.cmake
 
     - name: Bootstrap vcpkg
       uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
@@ -39,8 +39,8 @@ runs:
       id: keys
       shell: bash
       env:
-        CACHE_SCOPE: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-xclang23.1.5.2-${{ steps.sdk.outputs.sdk }}
-        DEPENDENCIES: ${{ hashFiles('source/vcpkg.json', 'source/vcpkg-configuration.json', 'source/CMakePresets.json', 'ports/**', 'triplets/**', 'scripts/ci/*.cmake') }}
+        CACHE_SCOPE: ${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-xclang23.1.6.2-${{ steps.sdk.outputs.sdk }}
+        DEPENDENCIES: ${{ hashFiles('source/vcpkg.json', 'source/vcpkg-configuration.json', 'source/CMakePresets.json', 'ports/**', 'triplets/**', 'cmake/dependencies/GTestBuildProfile.cmake', 'scripts/ci/*.cmake') }}
         COMPILER_CACHE_REVISION: ${{ runner.os == 'Windows' && format('win-clang-rsp-{0}', hashFiles('scripts/ci/install-sccache.py', 'scripts/ci/sccache-*.patch')) || 'v1' }}
         COMPILER_CACHE_SIZE: ${{ runner.os == 'Windows' && '2G' || '512M' }}
         LINK_CACHE_SIZE: ${{ runner.os == 'Windows' && '2g' || '512m' }}
@@ -59,7 +59,7 @@ runs:
         key: ${{ steps.keys.outputs.vcpkg }}-lookup
         restore-keys: |
           ${{ steps.keys.outputs.vcpkg }}-
-          vcpkg-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-xclang23.1.5.2-${{ steps.sdk.outputs.sdk }}-
+          vcpkg-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.preset }}-xclang23.1.6.2-${{ steps.sdk.outputs.sdk }}-
 
     - name: Snapshot restored dependencies
       id: dependency-baseline
@@ -137,7 +137,11 @@ runs:
       run: |
         SECONDS=0
         status=0
-        cmake --preset "$PRESET" -DSTAR_LINK_JOBS=1 "-DSTAR_THINLTO_CACHE_DIR=$GITHUB_WORKSPACE/.cache/thinlto" "-DSTAR_THINLTO_CACHE_SIZE=$LINK_CACHE_SIZE" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache || status=$?
+        discord=()
+        if [[ -n "$DISCORD_APPLICATION_ID" && "$PRESET" != linux-arm-release ]]; then
+          discord=(-DSTAR_ENABLE_DISCORD_INTEGRATION=ON "-DSTAR_DISCORD_APPLICATION_ID=$DISCORD_APPLICATION_ID")
+        fi
+        cmake --preset "$PRESET" "${discord[@]}" -DSTAR_LINK_JOBS=1 "-DSTAR_THINLTO_CACHE_DIR=$GITHUB_WORKSPACE/.cache/thinlto" "-DSTAR_THINLTO_CACHE_SIZE=$LINK_CACHE_SIZE" -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache || status=$?
         echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
         exit "$status"
 

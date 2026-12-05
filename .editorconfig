@@ -1,0 +1,21 @@
+root = true
+
+# First-party C++, including module interfaces. Formatting is owned by .clang-format.
+[source/{application,base,benchmark,client,core,frontend,game,json_tool,mod_uploader,platform,rendering,server,test,utility,windowing}/**.{cc,cpp,cxx,cppm,cxxm,ixx,h,hh,hpp,hxx,inl,ipp,tpp}]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+max_line_length = 100
+trim_trailing_whitespace = true
+
+# Vendored Discord SDK wrappers live inside the application subtree.
+[source/application/discord/**.{cc,cpp,cxx,cppm,cxxm,ixx,h,hh,hpp,hxx,inl,ipp,tpp}]
+charset = unset
+end_of_line = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+max_line_length = unset
+trim_trailing_whitespace = unset

@@ -24,7 +24,6 @@ import star.string_view;
 import star.directives;
 import star.asset_path;
 
-
 import star.drawable;
 import star.animated_part_set;
 import star.mixer;
@@ -50,102 +49,118 @@ class Item;
 class Npc;
 
 struct NpcExceptionTag {
-  static constexpr std::string_view name() { return "NpcException"; }
+    static constexpr std::string_view name() {
+        return "NpcException";
+    }
 };
 using NpcException = StarError<NpcExceptionTag, StarException>;
 
 struct NpcVariant {
-  String species;
-  String type_name;
-  float level;
-  std::uint64_t seed;
+    String species;
+    String typeName;
+    float level;
+    std::uint64_t seed;
 
-  Json overrides;
+    Json overrides;
 
-  StringList scripts;
-  unsigned initial_script_delta;
-  Json script_config;
+    StringList scripts;
+    unsigned initialScriptDelta;
+    Json scriptConfig;
 
-  std::optional<String> description;
+    std::optional<String> description;
 
-  HumanoidIdentity humanoid_identity;
-  Json humanoid_config;
-  bool unique_humanoid_config;
-  JsonObject humanoid_parameters;
+    HumanoidIdentity humanoidIdentity;
+    Json humanoidConfig;
+    bool uniqueHumanoidConfig;
+    JsonObject humanoidParameters;
 
-  Json movement_parameters;
-  Json status_controller_settings;
-  List<PersistentStatusEffect> innate_status_effects;
-  Json touch_damage_config;
+    Json movementParameters;
+    Json statusControllerSettings;
+    List<PersistentStatusEffect> innateStatusEffects;
+    Json touchDamageConfig;
 
-  StringMap<ItemDescriptor> items;
+    StringMap<ItemDescriptor> items;
 
-  StringList drop_pools;
-  bool disable_worn_armor;
+    StringList dropPools;
+    bool disableWornArmor;
 
-  bool persistent;
-  bool keep_alive;
+    bool persistent;
+    bool keepAlive;
 
-  TeamType damage_team_type;
-  std::uint8_t damage_team;
+    TeamType damageTeamType;
+    std::uint8_t damageTeam;
 
-  Vec3B nametag_color;
+    Vec3B nametagColor;
 
-  EntitySplashConfig splash_config;
+    EntitySplashConfig splashConfig;
 };
 
 class NpcDatabase {
-  class ConstructionKey {
-    friend class NpcDatabase;
-    ConstructionKey() = default;
-  };
-
+    class ConstructionKey {
+        friend class NpcDatabase;
+        ConstructionKey() = default;
+    };
 public:
-  explicit NpcDatabase(ConstructionKey, Root& root);
-  [[nodiscard]] static std::expected<std::shared_ptr<NpcDatabase>, StarException> create(Root& root);
+    explicit NpcDatabase(ConstructionKey, Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<NpcDatabase>, StarException>
+    create(Root& root);
 
-  [[nodiscard]] std::expected<NpcVariant, StarException> generate_npc_variant(String const& species, String const& type_name, float level, std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog = std::nullopt) const;
-  [[nodiscard]] std::expected<NpcVariant, StarException> generate_npc_variant(String const& species, String const& type_name, float level, std::uint64_t seed, Json const& overrides, std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog = std::nullopt) const;
+    [[nodiscard]] std::expected<NpcVariant, StarException> generate_npc_variant(
+        String const& species, String const& typeName, float level,
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt) const;
+    [[nodiscard]] std::expected<NpcVariant, StarException> generate_npc_variant(
+        String const& species, String const& typeName, float level, std::uint64_t seed,
+        Json const& overrides,
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt) const;
 
-  [[nodiscard]] std::expected<ByteArray, StarException> write_npc_variant(NpcVariant const& variant, NetCompatibilityRules rules = {}) const;
-  [[nodiscard]] std::expected<NpcVariant, StarException> read_npc_variant(ByteArray const& data, NetCompatibilityRules rules = {}) const;
+    [[nodiscard]] std::expected<ByteArray, StarException>
+    write_npc_variant(NpcVariant const& variant, NetCompatibilityRules rules = {}) const;
+    [[nodiscard]] std::expected<NpcVariant, StarException>
+    read_npc_variant(ByteArray const& data, NetCompatibilityRules rules = {}) const;
 
-  [[nodiscard]] std::expected<Json, StarException> write_npc_variant_to_json(NpcVariant const& variant) const;
-  [[nodiscard]] std::expected<NpcVariant, StarException> read_npc_variant_from_json(Json const& data) const;
+    [[nodiscard]] std::expected<Json, StarException>
+    write_npc_variant_to_json(NpcVariant const& variant) const;
+    [[nodiscard]] std::expected<NpcVariant, StarException>
+    read_npc_variant_from_json(Json const& data) const;
 
-  [[nodiscard]] std::expected<std::shared_ptr<Npc>, StarException> create_npc(NpcVariant variant) const;
-  [[nodiscard]] std::expected<std::shared_ptr<Npc>, StarException> disk_load_npc(Json const& disk_store) const;
-  [[nodiscard]] std::expected<std::shared_ptr<Npc>, StarException> net_load_npc(ByteArray const& net_store, NetCompatibilityRules rules = {}) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Npc>, StarException>
+    create_npc(NpcVariant variant) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Npc>, StarException>
+    disk_load_npc(Json const& diskStore) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Npc>, StarException>
+    net_load_npc(ByteArray const& netStore, NetCompatibilityRules rules = {}) const;
 
-  [[nodiscard]] std::expected<List<Drawable>, StarException> npc_portrait(NpcVariant const& npc_variant, PortraitMode mode, std::optional<std::reference_wrapper<ItemDatabase const>> item_catalog = std::nullopt) const;
+    [[nodiscard]] std::expected<List<Drawable>, StarException> npc_portrait(
+        NpcVariant const& npcVariant, PortraitMode mode,
+        std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = std::nullopt) const;
 
-  [[nodiscard]] std::expected<Json, StarException> build_config(String const& type_name, Json const& overrides = Json()) const;
-
+    [[nodiscard]] std::expected<Json, StarException>
+    build_config(String const& typeName, Json const& overrides = Json()) const;
 private:
-  [[nodiscard]] std::expected<void, StarException> initialize();
+    [[nodiscard]] std::expected<void, StarException> initialize_();
 
-  struct TypeConfig {
-    Json config;
-    std::expected<String, StarException> base_type;
-  };
+    struct TypeConfig {
+        Json config;
+        std::expected<String, StarException> baseType;
+    };
 
-  Root& m_root;
+    Root& root_;
 
-  std::shared_ptr<Rebuilder> m_rebuilder;
+    std::shared_ptr<Rebuilder> rebuilder_;
 
-  StringMap<TypeConfig> m_npc_types;
+    StringMap<TypeConfig> npcTypes_;
 };
 
-}
+}  // namespace Star
 
 export module star.npc_database;
 
 export namespace Star {
-  using ::Star::NpcExceptionTag;
-  using ::Star::NpcException;
-  using ::Star::NpcVariant;
-  using ::Star::Rebuilder;
-  using ::Star::Item;
-  using ::Star::Npc;
-  using ::Star::NpcDatabase;
-}
+using ::Star::NpcExceptionTag;
+using ::Star::NpcException;
+using ::Star::NpcVariant;
+using ::Star::Rebuilder;
+using ::Star::Item;
+using ::Star::Npc;
+using ::Star::NpcDatabase;
+}  // namespace Star

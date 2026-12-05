@@ -3,7 +3,6 @@ module;
 import std;
 import star.string;
 import star.format;
-import star.bi_map;
 import star.json;
 
 namespace Star {
@@ -11,56 +10,73 @@ namespace Star {
 class Root;
 
 struct RadioMessageDatabaseExceptionTag {
-  static constexpr std::string_view name() { return "RadioMessageDatabaseException"; }
+    static constexpr std::string_view name() {
+        return "RadioMessageDatabaseException";
+    }
 };
 using RadioMessageDatabaseException = StarError<RadioMessageDatabaseExceptionTag, StarException>;
 
 enum class RadioMessageType { Generic, Mission, Quest, Tutorial };
-extern std::expected<EnumMap<RadioMessageType>, StarException> const radio_message_type_names;
 
 struct RadioMessage {
-  // Break the default-construction trait cycle in the recursive StringMap members.
-  RadioMessage() = default;
+    String messageId;
+    RadioMessageType type;
+    bool unique;
+    bool important;
+    String text;
+    String senderName;
+    String portraitImage;
+    int portraitFrames;
+    float portraitSpeed;
+    float textSpeed;
+    float persistTime;
+    String chatterSound;
+};
 
-  String message_id;
-  RadioMessageType type;
-  bool unique;
-  bool important;
-  String text;
-  String sender_name;
-  String portrait_image;
-  int portrait_frames;
-  float portrait_speed;
-  float text_speed;
-  float persist_time;
-  String chatter_sound;
+struct RadioMessageDefinition {
+    // Break the default-construction trait cycle in the recursive StringMap members.
+    RadioMessageDefinition() = default;
 
-  StringMap<RadioMessage> species_ai_message;
-  StringMap<RadioMessage> species_message;
+    RadioMessage payload;
+
+    StringMap<RadioMessageDefinition> speciesAiMessage;
+    StringMap<RadioMessageDefinition> speciesMessage;
 };
 
 class RadioMessageDatabase {
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<RadioMessageDatabase>, StarException> create(Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<RadioMessageDatabase>, StarException>
+    create(Root& root);
 
-  [[nodiscard]] std::expected<RadioMessage, StarException> radio_message(String const& message_name) const;
-  [[nodiscard]] std::expected<RadioMessage, StarException> create_radio_message(Json const& config, std::optional<String> const& unique_id = {}) const;
-
+    [[nodiscard]] std::expected<RadioMessage, StarException>
+    resolve_radio_message(Json const& config, String const& shipSpecies,
+                          String const& playerSpecies) const;
+    [[nodiscard]] std::expected<void, StarException>
+    validate_radio_message(Json const& config) const;
 private:
-  explicit RadioMessageDatabase(Json defaults);
-  Json m_defaults;
-  StringMap<RadioMessage> m_radio_messages;
+    explicit RadioMessageDatabase(Json defaults);
+
+    [[nodiscard]] std::expected<std::reference_wrapper<RadioMessageDefinition const>, StarException>
+    find_radio_message_(Json const& name) const;
+    [[nodiscard]] std::expected<void, StarException> parse_radio_message_(
+        Json const& config, Json const& defaults,
+        std::optional<std::reference_wrapper<String const>> messageId,
+        std::optional<std::reference_wrapper<RadioMessageDefinition>> output) const;
+
+    Json defaults_;
+    Json inheritedDefaults_;
+    StringMap<RadioMessageDefinition> radioMessages_;
 };
 
-}
+}  // namespace Star
 
 export module star.radio_message_database;
 
 export namespace Star {
-  using ::Star::RadioMessageDatabaseExceptionTag;
-  using ::Star::RadioMessageDatabaseException;
-  using ::Star::RadioMessageType;
-  using ::Star::radio_message_type_names;
-  using ::Star::RadioMessage;
-  using ::Star::RadioMessageDatabase;
-}
+using ::Star::RadioMessageDatabaseExceptionTag;
+using ::Star::RadioMessageDatabaseException;
+using ::Star::RadioMessageType;
+using ::Star::RadioMessage;
+using ::Star::RadioMessageDefinition;
+using ::Star::RadioMessageDatabase;
+}  // namespace Star

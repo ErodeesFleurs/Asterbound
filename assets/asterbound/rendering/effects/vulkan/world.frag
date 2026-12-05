@@ -5,42 +5,39 @@ layout(location = 2) in vec4 fragmentColor;
 layout(location = 3) in float fragmentLightMapMultiplier;
 layout(location = 4) in vec2 fragmentLightMapCoordinate;
 layout(location = 0) out vec4 outColor;
-vec4 cubic(float v) {
-  vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v;
-  vec4 s = n * n * n;
-  float x = s.x;
-  float y = s.y - 4.0 * s.x;
-  float z = s.z - 4.0 * s.y + 6.0 * s.x;
-  float w = 6.0 - x - y - z;
-  return vec4(x, y, z, w);
+vec4 cubicWeights(float t) {
+  float u = 1.0 - t;
+  float shape = 1.0 + u * t;
+  return vec4(u * u * u / 6.0, 1.0 / 6.0 + 0.5 * u * shape,
+              1.0 / 6.0 + 0.5 * t * shape, t * t * t / 6.0);
 }
-vec4 bicubicSample(sampler2D tex, vec2 texcoord, vec2 texscale) {
-  texcoord = texcoord - vec2(0.5, 0.5);
-  float fx = fract(texcoord.x);
-  float fy = fract(texcoord.y);
-  texcoord.x -= fx;
-  texcoord.y -= fy;
-  vec4 xcubic = cubic(fx);
-  vec4 ycubic = cubic(fy);
-  vec4 c = vec4(texcoord.x - 0.5, texcoord.x + 1.5, texcoord.y - 0.5, texcoord.y + 1.5);
-  vec4 s = vec4(xcubic.x + xcubic.y, xcubic.z + xcubic.w, ycubic.x + ycubic.y, ycubic.z + ycubic.w);
-  vec4 offset = c + vec4(xcubic.y, xcubic.w, ycubic.y, ycubic.w) / s;
-  vec4 sample0 = texture(tex, vec2(offset.x, offset.z) * texscale);
-  vec4 sample1 = texture(tex, vec2(offset.y, offset.z) * texscale);
-  vec4 sample2 = texture(tex, vec2(offset.x, offset.w) * texscale);
-  vec4 sample3 = texture(tex, vec2(offset.y, offset.w) * texscale);
-  float sx = s.x / (s.x + s.y);
-  float sy = s.z / (s.z + s.w);
-  return mix(mix(sample3, sample2, sx), mix(sample1, sample0, sx), sy);
+
+vec3 lightRow(ivec4 x, int y, vec4 w) {
+  return (texelFetch(lightMap, ivec2(x.x, y), 0).rgb * w.x
+        + texelFetch(lightMap, ivec2(x.y, y), 0).rgb * w.y)
+       + (texelFetch(lightMap, ivec2(x.z, y), 0).rgb * w.z
+        + texelFetch(lightMap, ivec2(x.w, y), 0).rgb * w.w);
 }
-vec3 sampleLight(vec2 coord, vec2 scale) {
-  const float threshold = 1.0;
-  vec3 rgb = bicubicSample(lightMap, coord, scale).rgb;
+
+vec3 sampleLight(vec2 coord) {
+  // Reconstruct the cubic B-spline from texels: folding taps into bilinear
+  // samples quantizes the fractional weights in the hardware sampler.
+  ivec2 last = textureSize(lightMap, 0) - 1;
+  vec2 centered = clamp(coord - 0.5, vec2(-1.0), vec2(last) + 1.0);
+  ivec2 base = ivec2(floor(centered));
+  vec4 wx = cubicWeights(fract(centered.x));
+  vec4 wy = cubicWeights(fract(centered.y));
+  ivec4 taps = ivec4(-1, 0, 1, 2);
+  ivec4 x = clamp(base.x + taps, 0, last.x);
+  ivec4 y = clamp(base.y + taps, 0, last.y);
+  vec3 rgb = (lightRow(x, y.x, wx) * wy.x + lightRow(x, y.y, wx) * wy.y)
+           + (lightRow(x, y.z, wx) * wy.z + lightRow(x, y.w, wx) * wy.w);
+
   if (starColorState.x != 0.0) return rgb;
-  vec3 lower = min(rgb, threshold);
-  vec3 upper = max(rgb, threshold) - threshold;
-  return lower + upper / (vec3(1.0) + upper);
+  // Leave the linear range unchanged and soften brighter values toward 2.
+  return min(rgb, 2.0 - 1.0 / max(rgb, 1.0));
 }
+
 void main() {
   vec4 texColor;
   if (fragmentTextureIndex == 3) texColor = texture(texture3, fragmentTextureCoordinate);
@@ -50,8 +47,9 @@ void main() {
   if (texColor.a <= 0.0) discard;
   vec4 finalColor = texColor * fragmentColor;
   float finalLightMapMultiplier = fragmentLightMapMultiplier * lightMapMultiplier;
-  if (texColor.a == 0.99607843137) finalColor.a = fragmentColor.a;
+  // UNORM8 samplers can return the adjacent float for the fullbright alpha byte.
+  if (abs(texColor.a - 254.0 / 255.0) <= 5.9604644775390625e-8) finalColor.a = fragmentColor.a;
   else if (lightMapEnabled && finalLightMapMultiplier > 0.0)
-    finalColor.rgb *= sampleLight(fragmentLightMapCoordinate, 1.0 / lightMapSize) * finalLightMapMultiplier;
+    finalColor.rgb *= sampleLight(fragmentLightMapCoordinate) * finalLightMapMultiplier;
   outColor = finalColor;
 }

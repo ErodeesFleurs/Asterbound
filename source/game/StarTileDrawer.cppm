@@ -5,7 +5,6 @@ import star.drawable;
 import star.format;
 import star.game_types;
 import star.list;
-import star.map;
 import star.material_render_profile;
 import star.material_types;
 import star.rect;
@@ -22,87 +21,137 @@ class Root;
 
 class TileDrawer {
 public:
-  using QuadZLevel = std::uint64_t;
-  using Drawables = HashMap<QuadZLevel, List<Drawable>>;
+    using QuadZLevel = std::uint64_t;
 
-  using MaterialRenderPieceIndex = std::size_t;
-  // Pieces borrow the profile that owns them.
-  using MaterialPieceResultList = List<std::pair<std::reference_wrapper<MaterialRenderPiece const>, Vec2F>>;
+    using MaterialRenderPieceIndex = std::size_t;
+    // Pieces borrow the profile that owns them.
+    using MaterialPieceResultList =
+        List<std::pair<std::reference_wrapper<MaterialRenderPiece const>, Vec2F>>;
 
-  enum class TerrainLayer { Background, Midground, Foreground };
+    enum class TerrainLayer { Background, Midground, Foreground };
 
-  static RenderTile const default_render_tile;
+    static RenderTile const DEFAULT_RENDER_TILE;
 
-  // Root must outlive this drawer. Runtime consumers borrow this instance
-  // explicitly; an absent renderer does not require constructing a drawer.
-  [[nodiscard]] static std::expected<std::shared_ptr<TileDrawer>, StarException> create(Root& root);
+    // Root must outlive this drawer. Runtime consumers borrow this instance
+    // explicitly; an absent renderer does not require constructing a drawer.
+    [[nodiscard]] static std::expected<std::shared_ptr<TileDrawer>, StarException>
+    create(Root& root);
 
-  [[nodiscard]] std::expected<bool, StarException> produce_terrain_drawables(Drawables& drawables, TerrainLayer terrain_layer, Vec2I const& pos,
-      WorldRenderData const& render_data, float scale = 1.0f, Vec2I variant_offset = {}, std::optional<TerrainLayer> variant_layer = {});
+    [[nodiscard]] std::expected<List<Drawable>, StarException>
+    material_preview(MaterialId material, MaterialHue hue, bool isBlock,
+                     Vec2I const& position) const;
 
-  WorldRenderData& render_data();
-  std::unique_lock<std::mutex> lock_render_data();
+    // Appends in draw order and returns whether any match succeeded. Keep the
+    // profile alive and unchanged while using the resulting piece references.
+    [[nodiscard]] static std::expected<bool, StarException> determine_matching_pieces(
+        MaterialPieceResultList& resultList, std::optional<std::reference_wrapper<bool>> occlude,
+        MaterialDatabase const& materialDatabase, MaterialRenderProfile const& profile,
+        WorldRenderData const& renderData, Vec2I const& basePos, TileLayer layer, bool isMod);
 
-  // Appends in draw order and returns whether any match succeeded. Keep the
-  // profile alive and unchanged while using the resulting piece references.
-  [[nodiscard]] static std::expected<bool, StarException> determine_matching_pieces(
-      MaterialPieceResultList& result_list, std::optional<std::reference_wrapper<bool>> occlude, MaterialDatabase const& material_database,
-      MaterialRenderProfile const& profile, WorldRenderData const& render_data, Vec2I const& base_pos, TileLayer layer, bool is_mod);
-
-  template <typename Function>
-    requires std::same_as<std::invoke_result_t<Function&, Vec2I, RenderTile const&>, std::expected<void, StarException>>
-  [[nodiscard]] static std::expected<void, StarException> for_each_render_tile(WorldRenderData const& render_data, RectI const& world_coord_range,
-      Function&& function);
+    // Visits present tiles in x-major order, keeping the requested world coordinates.
+    template <typename Function>
+    requires std::same_as<std::invoke_result_t<Function&, Vec2I, RenderTile const&>,
+                          std::expected<void, StarException>>
+    [[nodiscard]] static std::expected<void, StarException>
+    for_each_render_tile(WorldRenderData const& renderData, RectI const& worldCoordRange,
+                         Function&& function);
 protected:
-  explicit TileDrawer(Root& root) : m_root(root) {}
-  [[nodiscard]] std::expected<void, StarException> initialize_tile_drawer();
+    explicit TileDrawer(Root& root) : root_(root) {}
+    [[nodiscard]] std::expected<void, StarException> initialize_tile_drawer();
 private:
-  friend class TilePainter;
+    friend class TilePainter;
 
-  struct MatchEvaluator;
+    template <typename TileAt>
+    struct MatchEvaluator;
 
-  static RenderTile const& get_render_tile(WorldRenderData const& render_data, Vec2I const& world_pos);
+    static RenderTile const& get_render_tile_(WorldRenderData const& renderData,
+                                              Vec2I const& worldPos);
 
-  static QuadZLevel material_z_level(std::uint32_t z_level, MaterialId material, MaterialHue hue, MaterialColorVariant color_variant);
-  static QuadZLevel mod_z_level(std::uint32_t z_level, ModId mod, MaterialHue hue, MaterialColorVariant color_variant);
-  static QuadZLevel damage_z_level();
+    static QuadZLevel material_z_level_(std::uint32_t zLevel, MaterialId material, MaterialHue hue,
+                                        MaterialColorVariant colorVariant);
+    static QuadZLevel mod_z_level_(std::uint32_t zLevel, ModId mod, MaterialHue hue,
+                                   MaterialColorVariant colorVariant);
+    static QuadZLevel damage_z_level_();
 
-  Root& m_root;
-  Vec4B m_background_layer_color;
-  Vec4B m_foreground_layer_color;
-  Vec2F m_liquid_draw_levels;
-
-  WorldRenderData m_temp_render_data;
-  std::mutex m_temp_render_data_mutex;
+    Root& root_;
+    Vec4B backgroundLayerColor_;
+    Vec4B foregroundLayerColor_;
+    Vec2F liquidDrawLevels_;
 };
 
 template <typename Function>
-  requires std::same_as<std::invoke_result_t<Function&, Vec2I, RenderTile const&>, std::expected<void, StarException>>
-std::expected<void, StarException> TileDrawer::for_each_render_tile(WorldRenderData const& render_data, RectI const& world_coord_range,
-    Function&& function) {
-  auto const& range_min = world_coord_range.min();
-  auto const& tile_min = render_data.tile_min_position;
-  auto index_rect = RectI::with_size(Vec2I(render_data.geometry.pdiff(range_min[0], tile_min[0]), range_min[1] - tile_min[1]), world_coord_range.size());
-  index_rect.limit(RectI::with_size(Vec2I(0, 0), Vec2I(render_data.tiles.extents())));
-  if (!index_rect.is_empty()) {
-    auto const& clipped_min = index_rect.min();
-    for (int x = index_rect.x_min(); x < index_rect.x_max(); ++x) {
-      for (int y = index_rect.y_min(); y < index_rect.y_max(); ++y) {
-        auto applied = std::invoke(function, range_min + (Vec2I(x, y) - clipped_min), render_data.tiles(Array2S(x, y)));
-        if (!applied)
-          return std::unexpected(std::move(applied.error()));
-      }
+requires std::same_as<std::invoke_result_t<Function&, Vec2I, RenderTile const&>,
+                      std::expected<void, StarException>>
+std::expected<void, StarException>
+TileDrawer::for_each_render_tile(WorldRenderData const& renderData, RectI const& worldCoordRange,
+                                Function&& function) {
+    if (worldCoordRange.is_empty())
+        return {};
+
+    int const xMin = worldCoordRange.x_min();
+    int const xMax = worldCoordRange.x_max();
+    int const yMin = worldCoordRange.y_min();
+    int const yMax = worldCoordRange.y_max();
+    auto const tileMinY = renderData.tileMinPosition.y();
+    auto const& tiles = renderData.tiles;
+    auto const tileHeight = tiles.extent(1);
+    int const firstY = std::max(yMin, tileMinY);
+    int const lastY = static_cast<int>(
+        tileMinY + std::min(std::int64_t{yMax} - tileMinY, static_cast<std::int64_t>(tileHeight)));
+
+    if (tiles.empty() || firstY >= lastY)
+        return {};
+
+    // A wrapped snapshot can only expose its first period, as in point sampling.
+    // Walk contiguous runs, resetting the storage column only at the wrap boundary.
+    auto const period = static_cast<std::int64_t>(renderData.geometry.width());
+    auto tileWidth = static_cast<std::int64_t>(tiles.extent(0));
+    auto tileX = std::int64_t{xMin} - renderData.tileMinPosition.x();
+    if (period) {
+        tileWidth = std::min(tileWidth, period);
+        if (tileX < 0 || tileX >= period) {
+            tileX %= period;
+            if (tileX < 0)
+                tileX += period;
+        }
     }
-  }
-  return {};
+
+    auto const firstTileY = static_cast<std::size_t>(std::int64_t{firstY} - tileMinY);
+    for (int x = xMin; x < xMax;) {
+        auto run = std::int64_t{xMax} - x;
+        bool const present = tileX >= 0 && tileX < tileWidth;
+        if (present)
+            run = std::min(run, tileWidth - tileX);
+        else if (tileX < 0)
+            run = std::min(run, -tileX);
+        else if (period)
+            run = std::min(run, period - tileX);
+
+        int const endX = static_cast<int>(x + run);
+        if (present) {
+            auto column = static_cast<std::size_t>(tileX) * tileHeight + firstTileY;
+            for (; x < endX; ++x, column += tileHeight) {
+                auto index = column;
+                for (int y = firstY; y < lastY; ++y, ++index)
+                    if (auto result = std::invoke(function, Vec2I{x, y}, tiles[index]); !result)
+                        return result;
+            }
+        } else {
+            x = endX;
+        }
+        tileX += run;
+        if (period && tileX == period)
+            tileX = 0;
+    }
+    return {};
 }
 
-}
+}  // namespace Star
 
 export module star.tile_drawer;
 
 export namespace Star {
-  using ::Star::MaterialDatabase;
-  using ::Star::TilePainter;
-  using ::Star::TileDrawer;
-}
+using ::Star::MaterialDatabase;
+using ::Star::TilePainter;
+using ::Star::TileDrawer;
+}  // namespace Star

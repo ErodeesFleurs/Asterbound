@@ -53,23 +53,26 @@ namespace Star {
 // currently
 class FlowLayout : public Layout {
 public:
-  void query_type(TypeQuery& query) const noexcept override { query_type_of<FlowLayout, Layout>(*this, query); }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<FlowLayout>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<FlowLayout, Layout>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<FlowLayout>();
+    }
 
-  FlowLayout(GuiContext& context);
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
-  void setSpacing(Vec2I const& spacing);
-  void setWrapping(bool wrap);
-
+    FlowLayout(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
+    void set_spacing(Vec2I const& spacing);
+    void set_wrapping(bool wrap);
 private:
-  Vec2I m_spacing;
-  bool m_wrap;
+    Vec2I spacing_;
+    bool wrap_;
 };
 
-}
+}  // namespace Star
 
 export module star.flow_layout;
 
 export namespace Star {
-  using ::Star::FlowLayout;
+using ::Star::FlowLayout;
 }

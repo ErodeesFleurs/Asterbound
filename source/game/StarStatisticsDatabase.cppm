@@ -1,65 +1,68 @@
 module;
 import std;
 import star.format;
-import star.string;
 import star.json;
-
-import star.thread;
-import star.ordered_map;
-import star.lru_cache;
+import star.map;
+import star.string;
 
 namespace Star {
 
 class Assets;
+class Logger;
 class Root;
 
-struct StatEvent {
-  String event_name;
-  StringList scripts;
-  Json config;
-};
-
-struct Achievement {
-  String name;
-  StringList triggers;
-  StringList scripts;
-  Json config;
+struct StatisticsScriptDefinition {
+    StringList scripts;
+    Json config;
 };
 
 class StatisticsDatabase {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 
+    enum class Kind { Event, Achievement };
+
+    struct Slot {
+        String path;
+        Json config;
+        mutable std::shared_ptr<StatisticsScriptDefinition const> definition;
+    };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<StatisticsDatabase>, StarException> create(Root& root);
-  StatisticsDatabase(ConstructionKey, Root& root) : m_root(root) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<StatisticsDatabase>, StarException>
+    create(Root& root);
+    StatisticsDatabase(ConstructionKey, std::shared_ptr<Assets const> assets)
+        : assets_(std::move(assets)) {}
 
-  [[nodiscard]] std::expected<std::shared_ptr<StatEvent>, StarException> event(String const& name) const;
-
-  [[nodiscard]] std::expected<std::shared_ptr<Achievement>, StarException> achievement(String const& name) const;
-  StringList all_achievements() const;
-  // The index is immutable after creation; the view is valid while this database lives.
-  std::span<String const> achievements_for_stat(String const& stat_name) const;
-
+    [[nodiscard]] std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
+    event(String const& name) const;
+    [[nodiscard]] std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
+    achievement(String const& name) const;
+    std::size_t achievement_count() const noexcept {
+        return achievements_.size();
+    }
+    // The index is immutable after creation; the view is valid while this database lives.
+    std::span<String const> achievements_for_stat(String const& statName) const;
 private:
-  [[nodiscard]] std::expected<void, StarException> load();
-  [[nodiscard]] static std::expected<std::shared_ptr<StatEvent>, StarException> read_event(Assets const& assets, String const& path);
-  [[nodiscard]] static std::expected<std::shared_ptr<Achievement>, StarException> read_achievement(Assets const& assets, String const& path);
+    [[nodiscard]] std::expected<void, StarException> load_(Logger& logger);
+    [[nodiscard]] std::expected<void, StarException> register_file_(Kind kind, String const& path,
+                                                                    Logger& logger);
+    [[nodiscard]] std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
+    resolve_(String const& name, StringMap<Slot> const& entries, std::string_view operation) const;
 
-  Root& m_root;
-  StringMap<String> m_event_paths;
-  StringMap<String> m_achievement_paths;
-  StringMap<StringList> m_stat_achievements;
-  mutable std::mutex m_cache_mutex;
-  mutable HashLruCache<String, std::shared_ptr<StatEvent>> m_event_cache;
-  mutable HashLruCache<String, std::shared_ptr<Achievement>> m_achievement_cache;
+    // Also retain this generation's provider index for errors in deferred scripts.
+    std::shared_ptr<Assets const> assets_;
+    StringMap<Slot> events_;
+    StringMap<Slot> achievements_;
+    StringMap<StringList> statAchievements_;
+    mutable std::mutex cacheMutex_;
 };
 
-}
+}  // namespace Star
 
 export module star.statistics_database;
 
 export namespace Star {
-  using ::Star::StatEvent;
-  using ::Star::Achievement;
-  using ::Star::StatisticsDatabase;
-}
+using ::Star::StatisticsScriptDefinition;
+using ::Star::StatisticsDatabase;
+}  // namespace Star

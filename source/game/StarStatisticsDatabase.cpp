@@ -1,183 +1,143 @@
+import std;
+import star.assets;
+import star.format;
 import star.json;
 import star.json_extra;
-import star.ordered_map;
-import star.bi_map;
-import star.thread;
-import star.io_device;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
 import star.logging;
-import star.output_proxy;
-import star.listener;
-import std;
-import star.string;
-import star.format;
-
-import star.asset_source;
-import star.assets;
+import star.map;
 import star.root;
-
+import star.set;
 import star.statistics_database;
+import star.string;
 
 namespace Star {
 
 namespace {
 std::expected<StringList, StarException> read_triggers(Json const& config) {
-  auto triggers = config.get("triggers", Json());
-  if (!triggers) return std::unexpected(std::move(triggers.error()));
-  if (triggers->is_null()) return StringList{};
-  return json_to_string_list(*triggers);
+    auto triggers = config.get("triggers", Json());
+    if (!triggers)
+        return std::unexpected(std::move(triggers.error()));
+    if (triggers->is_null())
+        return StringList{};
+    return json_to_string_list(*triggers);
 }
+}  // namespace
+
+std::expected<std::shared_ptr<StatisticsDatabase>, StarException>
+StatisticsDatabase::create(Root& root) {
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto result = std::make_shared<StatisticsDatabase>(ConstructionKey{}, std::move(*assets));
+    if (auto loaded = result->load_(root.logger()); !loaded)
+        return std::unexpected(std::move(loaded.error()));
+    return result;
 }
 
-std::expected<std::shared_ptr<StatisticsDatabase>, StarException> StatisticsDatabase::create(Root& root) {
-  auto result = std::make_shared<StatisticsDatabase>(ConstructionKey{}, root);
-  if (auto loaded = result->load(); !loaded)
-    return std::unexpected(std::move(loaded.error()));
-  return result;
-}
+std::expected<void, StarException> StatisticsDatabase::load_(Logger& logger) {
+    auto eventFiles = assets_->scan_extension("event");
+    if (!eventFiles)
+        return std::unexpected(std::move(eventFiles.error()));
+    if (auto queued = assets_->queue_jsons(eventFiles->get()); !queued)
+        return queued;
+    auto achievementFiles = assets_->scan_extension("achievement");
+    if (!achievementFiles)
+        return std::unexpected(std::move(achievementFiles.error()));
+    if (auto queued = assets_->queue_jsons(achievementFiles->get()); !queued)
+        return queued;
 
-std::expected<void, StarException> StatisticsDatabase::load() {
-  auto assets = m_root.assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto event_files = (*assets)->scan_extension("event");
-  if (!event_files) return std::unexpected(std::move(event_files.error()));
-  if (auto result = (*assets)->queue_jsons(event_files->get()); !result) return std::unexpected(std::move(result.error()));
-  auto achievement_files = (*assets)->scan_extension("achievement");
-  if (!achievement_files) return std::unexpected(std::move(achievement_files.error()));
-  if (auto result = (*assets)->queue_jsons(achievement_files->get()); !result) return std::unexpected(std::move(result.error()));
-  for (auto const& path : event_files->get()) {
-    auto const& file = path.string();
-    std::expected<void, StarException> logging_result;
-    auto loaded = [&]() -> std::expected<void, StarException> {
-      auto config = (*assets)->json(file);
-      if (!config) return std::unexpected(std::move(config.error()));
-      auto name = config->get_string("eventName");
-      if (!name) return std::unexpected(std::move(name.error()));
-      auto [entry, inserted] = m_event_paths.try_emplace(std::move(*name), file);
-      if (!inserted)
-        logging_result = m_root.logger().error("Event {} defined twice, second time from {}", entry->first, file);
-      return {};
-    }();
-    if (!logging_result) return std::unexpected(std::move(logging_result.error()));
-    if (!loaded) {
-      if (auto result =
-            m_root.logger().error_exception(Star::format("Error loading event file {}", file),
-                                            ExceptionDiagnostic((*assets)->with_asset_context(
-                                              std::move(loaded.error()), file, "Loading statistics event")));
-          !result)
-        return std::unexpected(std::move(result.error()));
+    events_.reserve(eventFiles->get().size());
+    achievements_.reserve(achievementFiles->get().size());
+    for (auto const& path : eventFiles->get()) {
+        if (auto result = register_file_(Kind::Event, path.string(), logger); !result)
+            return result;
     }
-  }
-  for (auto const& path : achievement_files->get()) {
-    auto const& file = path.string();
-    std::expected<void, StarException> logging_result;
-    auto loaded = [&]() -> std::expected<void, StarException> {
-      auto config = (*assets)->json(file);
-      if (!config) return std::unexpected(std::move(config.error()));
-      auto name = config->get_string("name");
-      if (!name) return std::unexpected(std::move(name.error()));
-      auto triggers = read_triggers(*config);
-      if (!triggers) return std::unexpected(std::move(triggers.error()));
-      auto [entry, inserted] = m_achievement_paths.try_emplace(std::move(*name), file);
-      if (!inserted) {
-        logging_result = m_root.logger().error("Achievement {} defined twice, second time from {}", entry->first, file);
-        return {};
-      }
-      for (auto& stat : *triggers)
-        m_stat_achievements.try_emplace(std::move(stat)).first->second.push_back(entry->first);
-      return {};
-    }();
-    if (!logging_result) return std::unexpected(std::move(logging_result.error()));
-    if (!loaded) {
-      if (auto result = m_root.logger().error_exception(
-            Star::format("Error loading achievement file {}", file),
-            ExceptionDiagnostic((*assets)->with_asset_context(std::move(loaded.error()), file, "Loading achievement")));
-          !result)
-        return std::unexpected(std::move(result.error()));
+    for (auto const& path : achievementFiles->get()) {
+        if (auto result = register_file_(Kind::Achievement, path.string(), logger); !result)
+            return result;
     }
-  }
-  return {};
+    return {};
 }
 
-std::expected<std::shared_ptr<StatEvent>, StarException> StatisticsDatabase::event(String const& name) const {
-  std::lock_guard locker(m_cache_mutex);
-  auto cached = m_event_cache.get(name, [&database = *this](String const& name) -> std::expected<std::shared_ptr<StatEvent>, StarException> {
-    if (auto path = database.m_event_paths.find_ref(name)) {
-      auto assets = database.m_root.assets();
-      if (!assets) return std::unexpected(std::move(assets.error()));
-      return read_event(**assets, path->get());
+std::expected<void, StarException> StatisticsDatabase::register_file_(Kind kind, String const& path,
+                                                                      Logger& logger) {
+    bool const isEvent = kind == Kind::Event;
+    auto report = [&](StarException error) {
+        return logger
+            .error_exception(Star::format("Error loading {} file {}",
+                                          isEvent ? "event" : "achievement", path),
+                             ExceptionDiagnostic(
+                                 assets_->with_asset_context(std::move(error), path,
+                                                             isEvent ? "Loading statistics event"
+                                                                     : "Loading achievement")));
+    };
+    auto config = assets_->json(path);
+    if (!config)
+        return report(std::move(config.error()));
+    auto name = isEvent ? config->get_string("eventName") : config->get_string("name");
+    if (!name)
+        return report(std::move(name.error()));
+    if (isEvent) {
+        auto [entry, inserted] = events_.try_emplace(std::move(*name), path, std::move(*config));
+        if (!inserted)
+            return logger.error("Event {} defined twice, second time from {}", entry->first, path);
+    } else {
+        auto triggers = read_triggers(*config);
+        if (!triggers)
+            return report(std::move(triggers.error()));
+        auto [entry, inserted] =
+            achievements_.try_emplace(std::move(*name), path, std::move(*config));
+        if (!inserted)
+            return logger.error("Achievement {} defined twice, second time from {}", entry->first,
+                                path);
+        for (auto& stat : *triggers)
+            statAchievements_.try_emplace(std::move(stat)).first->second.push_back(entry->first);
     }
-    return std::shared_ptr<StatEvent>{};
-  });
-  if (!cached) return std::unexpected(std::move(cached.error()));
-  return cached->get();
+    return {};
 }
 
-std::expected<std::shared_ptr<Achievement>, StarException> StatisticsDatabase::achievement(String const& name) const {
-  std::lock_guard locker(m_cache_mutex);
-  auto cached = m_achievement_cache.get(name, [&database = *this](String const& name) -> std::expected<std::shared_ptr<Achievement>, StarException> {
-    if (auto path = database.m_achievement_paths.find_ref(name)) {
-      auto assets = database.m_root.assets();
-      if (!assets) return std::unexpected(std::move(assets.error()));
-      return read_achievement(**assets, path->get());
+std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
+StatisticsDatabase::resolve_(String const& name, StringMap<Slot> const& entries,
+                             std::string_view operation) const {
+    auto found = entries.find_ref(name);
+    if (!found)
+        return std::shared_ptr<StatisticsScriptDefinition const>{};
+    auto const& slot = found->get();
+
+    {
+        std::lock_guard lock(cacheMutex_);
+        if (slot.definition)
+            return slot.definition;
     }
-    return std::shared_ptr<Achievement>{};
-  });
-  if (!cached) return std::unexpected(std::move(cached.error()));
-  return cached->get();
+
+    auto scripts = slot.config.get("scripts").and_then(json_to_string_list);
+    if (!scripts)
+        return std::unexpected(
+            assets_->with_asset_context(std::move(scripts.error()), slot.path, operation));
+
+    // Parse outside the lock; publish a single owner even on a concurrent first lookup.
+    std::lock_guard lock(cacheMutex_);
+    if (!slot.definition)
+        slot.definition =
+            std::make_shared<StatisticsScriptDefinition const>(std::move(*scripts), slot.config);
+    return slot.definition;
 }
 
-StringList StatisticsDatabase::all_achievements() const {
-  return m_achievement_paths.keys();
+std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
+StatisticsDatabase::event(String const& name) const {
+    return resolve_(name, events_, "Loading statistics event");
 }
 
-std::span<String const> StatisticsDatabase::achievements_for_stat(String const& stat_name) const {
-  if (auto names = m_stat_achievements.find_ref(stat_name))
-    return names->get();
-  return {};
+std::expected<std::shared_ptr<StatisticsScriptDefinition const>, StarException>
+StatisticsDatabase::achievement(String const& name) const {
+    return resolve_(name, achievements_, "Loading achievement");
 }
 
-std::expected<std::shared_ptr<StatEvent>, StarException> StatisticsDatabase::read_event(Assets const& assets, String const& path) {
-  auto parsed = [&]() -> std::expected<std::shared_ptr<StatEvent>, StarException> {
-    auto config = assets.json(path);
-    if (!config) return std::unexpected(std::move(config.error()));
-    auto name = config->get_string("eventName");
-    if (!name) return std::unexpected(std::move(name.error()));
-    auto scripts_json = config->get("scripts");
-    if (!scripts_json) return std::unexpected(std::move(scripts_json.error()));
-    auto scripts = json_to_string_list(*scripts_json);
-    if (!scripts) return std::unexpected(std::move(scripts.error()));
-    return std::make_shared<StatEvent>(StatEvent{std::move(*name), std::move(*scripts), std::move(*config)});
-  }();
-  if (!parsed)
-    return std::unexpected(assets.with_asset_context(std::move(parsed.error()), path, "Loading statistics event"));
-  return parsed;
+std::span<String const> StatisticsDatabase::achievements_for_stat(String const& statName) const {
+    if (auto names = statAchievements_.find_ref(statName))
+        return names->get();
+    return {};
 }
 
-std::expected<std::shared_ptr<Achievement>, StarException> StatisticsDatabase::read_achievement(Assets const& assets, String const& path) {
-  auto parsed = [&]() -> std::expected<std::shared_ptr<Achievement>, StarException> {
-    auto config = assets.json(path);
-    if (!config) return std::unexpected(std::move(config.error()));
-    auto name = config->get_string("name");
-    if (!name) return std::unexpected(std::move(name.error()));
-    auto triggers = read_triggers(*config);
-    if (!triggers) return std::unexpected(std::move(triggers.error()));
-    auto scripts_json = config->get("scripts");
-    if (!scripts_json) return std::unexpected(std::move(scripts_json.error()));
-    auto scripts = json_to_string_list(*scripts_json);
-    if (!scripts) return std::unexpected(std::move(scripts.error()));
-    return std::make_shared<Achievement>(Achievement{std::move(*name), std::move(*triggers), std::move(*scripts), std::move(*config)});
-  }();
-  if (!parsed)
-    return std::unexpected(assets.with_asset_context(std::move(parsed.error()), path, "Loading achievement"));
-  return parsed;
-}
-
-}
+}  // namespace Star

@@ -50,44 +50,44 @@ namespace Star {
 
 class ProgressWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ProgressWidget, Widget>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ProgressWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ProgressWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ProgressWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ProgressWidget>, StarException> create(GuiContext& context, String const& background,
-      String const& overlay,
-      ImageStretchSet const& progressSet,
-      GuiDirection direction);
-  ~ProgressWidget() override = default;
+    [[nodiscard]] static std::expected<std::shared_ptr<ProgressWidget>, StarException>
+    create(GuiContext& context, String const& background, String const& overlay,
+           ImageStretchSet const& progressSet, GuiDirection direction);
+    ~ProgressWidget() override = default;
 
-  void setCurrentProgressLevel(float amount);
-  void setMaxProgressLevel(float amount);
+    void set_current_progress_level(float amount);
+    void set_max_progress_level(float amount);
 
-  void setColor(Color const& color);
-  void setOverlay(String const& overlay);
-
+    void set_color(Color const& color);
+    void set_overlay(String const& overlay);
 protected:
-  [[nodiscard]] std::expected<void, StarException> renderImpl() override;
+    [[nodiscard]] std::expected<void, StarException> render_impl() override;
 
-  float m_progressLevel;
-  float m_maxLevel;
+    float progressLevel;
+    float maxLevel;
 
-  Color m_color;
+    Color color;
 
-  String m_background;
-  String m_overlay;
-  ImageStretchSet m_bar;
-  GuiDirection m_direction;
-
+    String background;
+    String overlay;
+    ImageStretchSet bar;
+    GuiDirection direction;
 private:
-  ProgressWidget(GuiContext& context, String const& background, String const& overlay, ImageStretchSet const& progressSet, GuiDirection direction);
+    ProgressWidget(GuiContext& context, String const& background, String const& overlay,
+                   ImageStretchSet const& progressSet, GuiDirection direction);
 };
 
-}
+}  // namespace Star
 
 export module star.progress_widget;
 
 export namespace Star {
-  using ::Star::ProgressWidget;
+using ::Star::ProgressWidget;
 }

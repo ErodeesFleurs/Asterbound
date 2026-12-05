@@ -1,3 +1,4 @@
+import star.algorithm;
 import star.memory;
 import star.json;
 import star.json_extra;
@@ -110,7 +111,6 @@ import star.movement_controller_lua_bindings;
 import star.particle_database;
 import star.material_database;
 
-
 import star.data_stream_devices;
 
 import star.net_compatibility;
@@ -119,1727 +119,2194 @@ import star.line;
 import star.math_common;
 namespace Star {
 
-Projectile::Projectile(Root& rootContext) : Entity(rootContext), m_scriptComponent(rootContext) {}
+Projectile::Projectile(ConstructionKey, Root& root, std::shared_ptr<ProjectileConfig const> config)
+    : Entity(root),
+      config_(std::move(config)),
+      scriptComponent_(root) {}
 
-
-std::expected<std::shared_ptr<Projectile>, StarException> Projectile::create(Root& rootContext, std::shared_ptr<ProjectileConfig> const& config, Json const& parameters) {
-  struct MakeShared final : Projectile {
-    explicit MakeShared(Root& root) : Entity(root), Projectile(root) {}
-  };
-  auto entity = std::make_shared<MakeShared>(rootContext);
-
-  if (auto result = entity->initialize(config, parameters); !result) return std::unexpected(std::move(result.error()));
-  return entity;
-}
-
-std::expected<void, StarException> Projectile::initialize(std::shared_ptr<ProjectileConfig> const& config, Json const& parameters) {
-  m_config = config;
-  m_parameters = parameters;
-
-  auto result667 = setup();
-if (!result667) return std::unexpected(std::move(result667.error()));
-  return {};
+std::expected<std::shared_ptr<Projectile>, StarException>
+Projectile::create(Root& root, std::shared_ptr<ProjectileConfig const> const& config,
+                   Json const& parameters) {
+    auto entity = std::make_shared<Projectile>(ConstructionKey{}, root, config);
+    entity->parameters_ = parameters;
+    if (auto result = entity->setup_(); !result)
+        return std::unexpected(std::move(result.error()));
+    return entity;
 }
 
 std::expected<std::shared_ptr<Projectile>, StarException>
-Projectile::create(Root& rootContext, std::shared_ptr<ProjectileConfig> const& config, DataStream& data,
-                   NetCompatibilityRules rules) {
-  struct MakeShared final : Projectile {
-    explicit MakeShared(Root& root) : Entity(root), Projectile(root) {}
-  };
-  auto entity = std::make_shared<MakeShared>(rootContext);
-
-  if (auto result = entity->initialize(config, data, rules); !result) return std::unexpected(std::move(result.error()));
-  return entity;
-}
-
-std::expected<void, StarException> Projectile::initialize(std::shared_ptr<ProjectileConfig> const& config,
-                                                          DataStream& data, NetCompatibilityRules) {
-  m_config = config;
-  auto result660 = data.read(m_parameters);
-if (!result660) return std::unexpected(std::move(result660.error()));
-  auto result661 = setup();
-if (!result661) return std::unexpected(std::move(result661.error()));
-
-auto result662 = data.read_vlq_i();
-if (!result662) return std::unexpected(std::move(result662.error()));
-EntityId sourceEntity = std::move(*result662);
-  auto result663 = data.read<bool>();
-if (!result663) return std::unexpected(std::move(result663.error()));
-bool trackSourceEntity = std::move(*result663);
-  setSourceEntity(sourceEntity, trackSourceEntity);
-
-  auto result664 = data.read(m_initialSpeed);
-if (!result664) return std::unexpected(std::move(result664.error()));
-  auto result665 = data.read(m_powerMultiplier);
-if (!result665) return std::unexpected(std::move(result665.error()));
-  auto result666 = data.read<EntityDamageTeam>();
-if (!result666) return std::unexpected(std::move(result666.error()));
-setTeam(std::move(*result666));
-  return {};
+Projectile::create(Root& root, std::shared_ptr<ProjectileConfig const> const& config,
+                   DataStream& data, NetCompatibilityRules) {
+    auto parameters = data.read<Json>();
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+    auto entity = create(root, config, *parameters);
+    if (!entity)
+        return std::unexpected(std::move(entity.error()));
+    auto source = data.read_vlq_i();
+    if (!source)
+        return std::unexpected(std::move(source.error()));
+    auto trackSource = data.read<bool>();
+    if (!trackSource)
+        return std::unexpected(std::move(trackSource.error()));
+    (*entity)->set_source_entity(*source, *trackSource);
+    if (auto result = data.read((*entity)->initialSpeed_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = data.read((*entity)->powerMultiplier_); !result)
+        return std::unexpected(std::move(result.error()));
+    auto team = data.read<EntityDamageTeam>();
+    if (!team)
+        return std::unexpected(std::move(team.error()));
+    (*entity)->set_damage_team(*team);
+    return entity;
 }
 
 std::expected<ByteArray, StarException> Projectile::net_store(NetCompatibilityRules rules) const {
-  DataStreamBuffer ds;
-  ds.set_stream_compatibility_version(rules);
+    DataStreamBuffer ds;
+    ds.set_stream_compatibility_version(rules);
 
-  auto result977 = ds.write(m_config->typeName);
-if (!result977) return std::unexpected(std::move(result977.error()));
-  auto result978 = ds.write(m_parameters);
-if (!result978) return std::unexpected(std::move(result978.error()));
-
-  auto result979 = ds.viwrite(m_sourceEntity);
-if (!result979) return std::unexpected(std::move(result979.error()));
-  auto result980 = ds.write(m_trackSourceEntity);
-if (!result980) return std::unexpected(std::move(result980.error()));
-
-  auto result981 = ds.write(m_initialSpeed);
-if (!result981) return std::unexpected(std::move(result981.error()));
-  auto result982 = ds.write(m_powerMultiplier);
-if (!result982) return std::unexpected(std::move(result982.error()));
-  auto result983 = ds.write(getTeam());
-if (!result983) return std::unexpected(std::move(result983.error()));
-
-return ds.take_data();
+    if (auto result = ds.write(config_->typeName); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(parameters_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viwrite(sourceEntity_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(trackSourceEntity_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(initialSpeed_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(powerMultiplier_); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(get_team()); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.take_data();
 }
 
 EntityType Projectile::entity_type() const {
-  return EntityType::Projectile;
+    return EntityType::Projectile;
 }
 
-std::expected<Json, StarException> Projectile::configValue(String const& name, Json const& def) const {
-  auto result975 = m_config->config.query(name, def);
-if (!result975) return std::unexpected(std::move(result975.error()));
-auto result976 = m_parameters.query(name, std::move(*result975));
-if (!result976) return std::unexpected(std::move(result976.error()));
-return std::move(*result976);
+std::expected<Json, StarException> Projectile::config_value(String const& name,
+                                                            Json const& def) const {
+    auto fallback = config_->config.query(name, def);
+    if (!fallback)
+        return std::unexpected(std::move(fallback.error()));
+    return parameters_.query(name, *fallback);
 }
 
-std::expected<void, StarException> Projectile::init(World& world, EntityId entityId, EntityMode mode) {
-  auto result948 = Entity::init(world, entityId, mode);
-if (!result948) return std::unexpected(std::move(result948.error()));
-  m_movement_controller->init(world);
-  m_movement_controller->set_ignore_physics_entities({entityId});
+std::expected<void, StarException> Projectile::init(World& world, EntityId entityId,
+                                                    EntityMode mode) {
+    auto result948 = Entity::init(world, entityId, mode);
+    if (!result948)
+        return std::unexpected(std::move(result948.error()));
+    pendingCollisions_ = 0;
+    collisionProgress_.reset();
+    destroyProgress_.reset();
+    periodicRetry_.reset();
+    destroyPhase_ = DestroyPhase::Live;
+    renderRetry_ = false;
+    pendingRenderables_.clear();
+    hiddenOneShots_.reset();
+    renderLights_.clear();
+    movementController_->init(world);
+    movementController_->set_ignore_physics_entities({entityId});
 
-  auto result949 = m_parameters.get_float("timeToLive", m_config->timeToLive);
-if (!result949) return std::unexpected(std::move(result949.error()));
-m_timeToLive = std::move(*result949);
-  setSourceEntity(m_sourceEntity, m_trackSourceEntity);
+    auto result949 = parameters_.get_float("timeToLive", config_->timeToLive);
+    if (!result949)
+        return std::unexpected(std::move(result949.error()));
+    timeToLive_ = std::move(*result949);
+    set_source_entity(sourceEntity_, trackSourceEntity_);
 
-  m_periodic_actions.clear();
-  auto result950 = m_parameters.contains("periodicActions");
-if (!result950) return std::unexpected(std::move(result950.error()));
-if (std::move(*result950)) {
-    auto result951 = m_parameters.get_array("periodicActions", {});
-if (!result951) return std::unexpected(std::move(result951.error()));
-for (auto const& c : std::move(*result951))
-      {
-auto result952 = c.get_float("time");
-if (!result952) return std::unexpected(std::move(result952.error()));
-auto result953 = c.get_bool("repeat", true);
-if (!result953) return std::unexpected(std::move(result953.error()));
-m_periodic_actions.push_back(std::make_tuple(GameTimer(std::move(*result952)), std::move(*result953), c));
-}
-  } else {
-    for (auto const& [time, repeat, action] : m_config->periodic_actions)
-      m_periodic_actions.push_back(std::make_tuple(GameTimer(time), repeat, action));
-  }
-
-  if (isMaster()) {
-    auto result957 = m_parameters.get("scripts", Json());
-if (!result957) return std::unexpected(std::move(result957.error()));
-auto result958 = json_to_optional<StringList>(std::move(*result957), json_to_string_list);
-if (!result958) return std::unexpected(std::move(result958.error()));
-auto parameterScripts = std::move(*result958);
-    auto scripts = parameterScripts ? *parameterScripts : m_config->scripts;
-    if (!scripts.empty()) {
-      auto result959 = m_scriptComponent.set_scripts(scripts);
-if (!result959) return std::unexpected(std::move(result959.error()));
-      auto result960 = m_config->config.get_uint("scriptDelta", 1);
-if (!result960) return std::unexpected(std::move(result960.error()));
-auto result961 = m_parameters.get_uint("scriptDelta", std::move(*result960));
-if (!result961) return std::unexpected(std::move(result961.error()));
-m_scriptComponent.set_update_delta(std::move(*result961));
-
-      auto result962 = makeProjectileCallbacks();
-if (!result962) return std::unexpected(std::move(result962.error()));
-auto result963 = m_scriptComponent.add_callbacks("projectile", std::move(*result962));
-if (!result963) return std::unexpected(std::move(result963.error()));
-auto result964 =
-  LuaBindings::makeConfigCallbacks([this](String const& name, Json const& def) { return configValue(name, def); });
-if (!result964) return std::unexpected(std::move(result964.error()));
-auto result965 = m_scriptComponent.add_callbacks("config", std::move(*result964));
-if (!result965) return std::unexpected(std::move(result965.error()));
-      auto result966 = LuaBindings::makeEntityCallbacks(*this);
-if (!result966) return std::unexpected(std::move(result966.error()));
-auto result967 = m_scriptComponent.add_callbacks("entity", std::move(*result966));
-if (!result967) return std::unexpected(std::move(result967.error()));
-      auto result968 = LuaBindings::make_movement_controller_callbacks(*m_movement_controller);
-if (!result968) return std::unexpected(std::move(result968.error()));
-auto result969 = m_scriptComponent.add_callbacks("mcontroller", std::move(*result968));
-if (!result969) return std::unexpected(std::move(result969.error()));
-      auto result970 = recover_lua_script_error(m_scriptComponent.init(world));
-if (!result970) return std::unexpected(std::move(result970.error()));
+    periodicActions_.clear();
+    auto result950 = parameters_.contains("periodicActions");
+    if (!result950)
+        return std::unexpected(std::move(result950.error()));
+    if (std::move(*result950)) {
+        auto result951 = parameters_.get_array("periodicActions", {});
+        if (!result951)
+            return std::unexpected(std::move(result951.error()));
+        for (auto const& c : std::move(*result951)) {
+            auto result952 = c.get_float("time");
+            if (!result952)
+                return std::unexpected(std::move(result952.error()));
+            auto result953 = c.get_bool("repeat", true);
+            if (!result953)
+                return std::unexpected(std::move(result953.error()));
+            periodicActions_.push_back(
+                std::make_tuple(GameTimer(std::move(*result952)), std::move(*result953), c));
+        }
+    } else {
+        for (auto const& [time, repeat, action] : config_->periodicActions)
+            periodicActions_.push_back(std::make_tuple(GameTimer(time), repeat, action));
     }
-  }
-  m_travelLine = Line2F(position(), position());
 
-  auto result971 = m_parameters.get("referenceVelocity", Json());
-if (!result971) return std::unexpected(std::move(result971.error()));
-auto referenceVelocity = std::move(*result971);
-  if (!referenceVelocity.is_null()) {
-auto result972 = json_to_vec2f(referenceVelocity);
-if (!result972) return std::unexpected(std::move(result972.error()));
-setReferenceVelocity(std::move(*result972));
-}
+    if (is_master()) {
+        auto scriptsJson = parameters_.get("scripts", Json());
+        if (!scriptsJson)
+            return std::unexpected(std::move(scriptsJson.error()));
+        auto overrides = json_to_optional<StringList>(*scriptsJson, json_to_string_list);
+        if (!overrides)
+            return std::unexpected(std::move(overrides.error()));
+        if (*overrides ? !(**overrides).empty() : !config_->scripts.empty()) {
+            if (auto result = scriptComponent_.set_scripts(*overrides ? std::move(**overrides)
+                                                                      : config_->scripts);
+                !result)
+                return result;
+            auto delta =
+                config_->config.get_uint("scriptDelta", 1).and_then([&](std::uint64_t fallback) {
+                    return parameters_.get_uint("scriptDelta", fallback);
+                });
+            if (!delta)
+                return std::unexpected(std::move(delta.error()));
+            scriptComponent_.set_update_delta(*delta);
 
-  if (world.isClient() && !m_persistentAudioFile.empty()) {
-    auto result973 = this->root().assets();
-if (!result973) return std::unexpected(std::move(result973.error()));
-auto result974 = std::move(*result973)->audio(m_persistentAudioFile);
-if (!result974) return std::unexpected(std::move(result974.error()));
-auto result1276 = AudioInstance::create(*std::move(*result974));
-if (!result1276) return std::unexpected(std::move(result1276.error()));
-m_persistentAudio = std::move(*result1276);
-m_persistentAudio->set_loops(-1);
-m_persistentAudio->set_position(position());
-m_pendingRenderables.push_back(m_persistentAudio);
-  }
-  return {};
+            auto bind = [&](String group, std::expected<LuaCallbacks, StarException> callbacks)
+                -> std::expected<void, StarException> {
+                if (!callbacks)
+                    return std::unexpected(std::move(callbacks.error()));
+                return scriptComponent_.add_callbacks(std::move(group), std::move(*callbacks));
+            };
+            if (auto result = bind("projectile", make_projectile_callbacks_()); !result)
+                return result;
+            if (auto result = bind("config", lua_bindings::make_config_callbacks(
+                                                 [this](String const& name, Json const& fallback) {
+                                                     return config_value(name, fallback);
+                                                 }));
+                !result)
+                return result;
+            if (auto result = bind("entity", lua_bindings::make_entity_callbacks(*this)); !result)
+                return result;
+            if (auto result = bind("mcontroller", lua_bindings::make_movement_controller_callbacks(
+                                                      *movementController_));
+                !result)
+                return result;
+            if (auto result = recover_lua_script_error(scriptComponent_.init(world)); !result)
+                return result;
+        }
+    }
+    travelLine_ = Line2F(position(), position());
+
+    auto result971 = parameters_.get("referenceVelocity", Json());
+    if (!result971)
+        return std::unexpected(std::move(result971.error()));
+    auto referenceVelocity = std::move(*result971);
+    if (!referenceVelocity.is_null()) {
+        auto result972 = json_to_vec2f(referenceVelocity);
+        if (!result972)
+            return std::unexpected(std::move(result972.error()));
+        set_reference_velocity(std::move(*result972));
+    }
+
+    if (world.is_client() && !persistentAudioFile_.empty()) {
+        auto result973 = this->root().assets();
+        if (!result973)
+            return std::unexpected(std::move(result973.error()));
+        auto result974 = std::move(*result973)->audio(persistentAudioFile_);
+        if (!result974)
+            return std::unexpected(std::move(result974.error()));
+        auto result1276 = AudioInstance::create(*std::move(*result974));
+        if (!result1276)
+            return std::unexpected(std::move(result1276.error()));
+        persistentAudio_ = std::move(*result1276);
+        persistentAudio_->set_loops(-1);
+        persistentAudio_->set_position(position());
+        pendingRenderables_.push_back(persistentAudio_);
+    }
+    return {};
 }
 
 std::expected<void, StarException> Projectile::uninit() {
-  if (m_persistentAudio)
-    m_persistentAudio->stop();
-  m_movement_controller->uninit();
-  if (isMaster()) {
-    auto result940 = configValue("scripts", Json());
-if (!result940) return std::unexpected(std::move(result940.error()));
-auto result941 = json_to_optional<StringList>(std::move(*result940), json_to_string_list);
-if (!result941) return std::unexpected(std::move(result941.error()));
-auto scripts = std::move(*result941);
-    if (scripts && !(*scripts).empty()) {
-      auto result942 = recover_lua_script_error(m_scriptComponent.uninit());
-if (!result942) return std::unexpected(std::move(result942.error()));
-      auto result943 = m_scriptComponent.remove_callbacks("projectile");
-if (!result943) return std::unexpected(std::move(result943.error()));
-      auto result944 = m_scriptComponent.remove_callbacks("config");
-if (!result944) return std::unexpected(std::move(result944.error()));
-      auto result945 = m_scriptComponent.remove_callbacks("entity");
-if (!result945) return std::unexpected(std::move(result945.error()));
-      auto result946 = m_scriptComponent.remove_callbacks("mcontroller");
-if (!result946) return std::unexpected(std::move(result946.error()));
+    if (persistentAudio_)
+        persistentAudio_->stop();
+    movementController_->uninit();
+    if (is_master() && !scriptComponent_.scripts().empty()) {
+        if (auto result = recover_lua_script_error(scriptComponent_.uninit()); !result)
+            return result;
+        for (std::string_view group : {"projectile", "config", "entity", "mcontroller"}) {
+            if (auto result = scriptComponent_.remove_callbacks(String(group)); !result)
+                return std::unexpected(std::move(result.error()));
+        }
     }
-  }
-  auto result947 = Entity::uninit();
-if (!result947) return std::unexpected(std::move(result947.error()));
-  return {};
-}
-
-String Projectile::typeName() const {
-  return m_config->typeName;
+    return Entity::uninit();
 }
 
 std::expected<String, StarException> Projectile::name() const {
-  return m_config->typeName;
+    return config_->typeName;
 }
 
 std::expected<String, StarException> Projectile::description() const {
-  return m_config->description;
+    return config_->description;
 }
 
 Vec2F Projectile::position() const {
-  return m_movement_controller->position();
+    return movementController_->position();
 }
 
 RectF Projectile::meta_bound_box() const {
-  return m_config->boundBox;
+    return config_->boundBox;
 }
 
 Vec2F Projectile::velocity() const {
-  return m_movement_controller->velocity();
+    return movementController_->velocity();
 }
 
-std::expected<std::pair<ByteArray, std::uint64_t>, StarException> Projectile::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
-  auto result939 = m_netGroup.write_net_state(fromVersion, rules);
-if (!result939) return std::unexpected(std::move(result939.error()));
-return std::move(*result939);
+std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+Projectile::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
+    return netGroup_.write_net_state(fromVersion, rules);
 }
 
-std::expected<std::pair<ByteArray, std::uint64_t>, StarException> Projectile::snapshot_net_state(NetCompatibilityRules rules) const {
-  return m_netGroup.snapshot_net_state(rules);
+std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
+Projectile::snapshot_net_state(NetCompatibilityRules rules) const {
+    return netGroup_.snapshot_net_state(rules);
 }
 
-std::expected<void, StarException> Projectile::read_net_state(ByteArray const& data, float interpolation_time, NetCompatibilityRules rules) {
-  return m_netGroup.read_net_state(data, interpolation_time, rules);
+std::expected<void, StarException> Projectile::read_net_state(ByteArray const& data,
+                                                              float interpolationTime,
+                                                              NetCompatibilityRules rules) {
+    return netGroup_.read_net_state(data, interpolationTime, rules);
 }
 
-std::expected<void, StarException> Projectile::enable_interpolation(float extrapolation_hint) {
-  auto result937 = m_netGroup.enable_net_interpolation(extrapolation_hint);
-if (!result937) return std::unexpected(std::move(result937.error()));
-  return {};
+std::expected<void, StarException> Projectile::enable_interpolation(float extrapolationHint) {
+    return netGroup_.enable_net_interpolation(extrapolationHint);
 }
 
 std::expected<void, StarException> Projectile::disable_interpolation() {
-  auto result936 = m_netGroup.disable_net_interpolation();
-if (!result936) return std::unexpected(std::move(result936.error()));
-  return {};
+    return netGroup_.disable_net_interpolation();
 }
 
 std::expected<bool, StarException> Projectile::should_destroy() const {
-  auto result935 = recover_lua_script_error(m_scriptComponent.invoke<bool>("shouldDestroy"));
-if (!result935) return std::unexpected(std::move(result935.error()));
-if (auto res = std::move(*result935))
-    return *res;
-  return m_timeToLive <= 0.0f;
+    if (destroyPhase_ != DestroyPhase::Live)
+        return true;
+    auto decision = recover_lua_script_error(scriptComponent_.invoke<bool>("shouldDestroy"));
+    if (!decision)
+        return std::unexpected(std::move(decision.error()));
+    return decision->value_or(timeToLive_ <= 0.0f);
 }
 
-std::expected<void, StarException> Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) {
-  auto result927 = m_parameters.get_array("actionOnReap", m_config->actionOnReap);
-if (!result927) return std::unexpected(std::move(result927.error()));
-for (auto const& action : std::move(*result927))
-    {
-auto result928 = processAction(action);
-if (!result928) return std::unexpected(std::move(result928.error()));
-}
-
-  if (m_collision) {
-    auto result929 = m_parameters.get_array("actionOnHit", m_config->actionOnHit);
-if (!result929) return std::unexpected(std::move(result929.error()));
-for (auto const& action : std::move(*result929))
-      {
-auto result930 = processAction(action);
-if (!result930) return std::unexpected(std::move(result930.error()));
-}
-  } else {
-    auto result931 = m_parameters.get_array("actionOnTimeout", m_config->actionOnTimeout);
-if (!result931) return std::unexpected(std::move(result931.error()));
-for (auto const& action : std::move(*result931))
-      {
-auto result932 = processAction(action);
-if (!result932) return std::unexpected(std::move(result932.error()));
-}
-  }
-
-  if (render_callback)
-    {
-auto result933 = collectPendingRenderEvents(render_callback->get());
-if (!result933) return std::unexpected(std::move(result933.error()));
-}
-
-  auto result934 = recover_lua_script_error(m_scriptComponent.invoke("destroy"));
-if (!result934) return std::unexpected(std::move(result934.error()));
-  return {};
+std::expected<void, StarException>
+Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) {
+    if (destroyPhase_ == DestroyPhase::Live)
+        destroyPhase_ = DestroyPhase::Collisions;
+    auto drainPrefix =
+        [&](std::expected<void, StarException> failed) -> std::expected<void, StarException> {
+        if (renderCallback) {
+            auto collected = collect_pending_render_events_(renderCallback->get());
+            if (!collected)
+                return std::unexpected(failed.error().with_context(
+                    Star::format("Also failed collecting projectile presentation events: {}",
+                                 collected.error().what())));
+        }
+        return failed;
+    };
+    if (destroyPhase_ == DestroyPhase::Collisions) {
+        // A fresh collision edge still belongs to the next tick, if the
+        // projectile lives. Only resume an already dispatched occurrence here.
+        if (auto result = process_pending_collisions_(); !result)
+            return drainPrefix(std::move(result));
+        destroyPhase_ = DestroyPhase::Reap;
+    }
+    if (destroyPhase_ == DestroyPhase::Reap) {
+        if (auto result =
+                process_action_parameter_("actionOnReap", config_->actionOnReap, destroyProgress_);
+            !result)
+            return drainPrefix(std::move(result));
+        destroyOnHit_ = collision_;
+        destroyPhase_ = DestroyPhase::Impact;
+    }
+    if (destroyPhase_ == DestroyPhase::Impact) {
+        auto result =
+            destroyOnHit_
+                ? process_action_parameter_("actionOnHit", config_->actionOnHit, destroyProgress_)
+                : process_action_parameter_("actionOnTimeout", config_->actionOnTimeout,
+                                            destroyProgress_);
+        if (!result)
+            return drainPrefix(std::move(result));
+        destroyPhase_ = DestroyPhase::Render;
+    }
+    if (destroyPhase_ == DestroyPhase::Render) {
+        if (renderCallback) {
+            if (auto result = collect_pending_render_events_(renderCallback->get()); !result)
+                return result;
+        }
+        destroyPhase_ = DestroyPhase::Script;
+    }
+    if (destroyPhase_ == DestroyPhase::Script) {
+        // Lua can perform side effects before failing. Do not replay its destroy hook.
+        destroyPhase_ = DestroyPhase::Complete;
+        auto result = recover_lua_script_error(scriptComponent_.invoke("destroy"));
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
 std::expected<List<DamageSource>, StarException> Projectile::damage_sources() const {
-  if (m_onlyHitTerrain)
-    return {};
+    if (onlyHitTerrain_)
+        return {};
 
-  float time_per_frame = m_animationCycle / m_config->frameNumber;
-  if ((m_config->intangibleWindup && m_animationTimer < time_per_frame * m_config->windupFrames)
-      || (m_config->intangibleWinddown && m_timeToLive < time_per_frame * m_config->winddownFrames))
-    return {};
+    if ((config_->intangibleWindup && animationTime_ < windupDuration_) ||
+        (config_->intangibleWinddown && timeToLive_ < winddownDuration_))
+        return {};
 
-  EntityDamageTeam sourceTeam = getTeam();
+    if (!damageParameters_)
+        return std::unexpected(damageParameters_.error());
+    auto worldResult = world();
+    if (!worldResult)
+        return std::unexpected(std::move(worldResult.error()));
 
-  auto statusEffects = m_config->statusEffects;
-  auto result921 = m_parameters.get_array("statusEffects", {});
-if (!result921) return std::unexpected(std::move(result921.error()));
-for (auto const& effect : std::move(*result921)) {
-auto result922 = jsonToEphemeralStatusEffect(effect);
-if (!result922) return std::unexpected(std::move(result922.error()));
-statusEffects.push_back(std::move(*result922));
-}
+    auto const& damageParameters = *damageParameters_;
+    auto const& effects = damageParameters.combinedStatusEffects.empty()
+                              ? config_->statusEffects
+                              : damageParameters.combinedStatusEffects;
+    float rotation = movementController_->rotation();
+    DamageSource::Knockback knockback = damageParameters.knockback;
+    if (damageParameters.knockbackDirectional)
+        knockback = Vec2F::with_angle(rotation) * damageParameters.knockback;
 
-  auto result923 = m_parameters.get_float("knockback", m_config->knockback);
-if (!result923) return std::unexpected(std::move(result923.error()));
-float knockbackMagnitude = std::move(*result923);
+    auto sourceTeam = get_team();
+    float power = power_ * powerMultiplier_;
+    constexpr float MINIMUM_DAMAGE_LINE_DELTA = 0.1f;
+    Vec2F positionDelta = worldResult->get().geometry().diff(travelLine_.min(), travelLine_.max());
+    bool useDamageLine = positionDelta.magnitude_squared() >= square(MINIMUM_DAMAGE_LINE_DELTA);
+    bool useDamagePoly = !config_->damagePoly.empty();
 
-  DamageSource::Knockback knockback;
-  auto result924 = m_parameters.get_bool("knockbackDirectional", m_config->knockbackDirectional);
-if (!result924) return std::unexpected(std::move(result924.error()));
-if (std::move(*result924))
-  knockback = Vec2F::with_angle(m_movement_controller->rotation()) * knockbackMagnitude;
-  else
-    knockback = knockbackMagnitude;
+    List<DamageSource> sources;
+    sources.reserve(1 + (useDamageLine && useDamagePoly));
+    auto addSource = [&](DamageSource::DamageArea area) {
+        sources.emplace_back(damageType_, std::move(area), power, true, sourceEntity_, sourceTeam,
+                             damageRepeatGroup_, damageRepeatTimeout_, damageKind_, effects,
+                             knockback, rayCheckToSource_);
+    };
+    if (useDamageLine)
+        addSource(Line2F(positionDelta, Vec2F()));
 
-  List<DamageSource> res;
-  auto addDamageSource = [&, &self = *this](DamageSource::DamageArea damageArea) {
-    res.push_back(DamageSource(self.m_damageType, std::move(damageArea), self.m_power * self.m_powerMultiplier, true,
-                               self.m_sourceEntity, sourceTeam, self.m_damageRepeatGroup, self.m_damageRepeatTimeout,
-                               self.m_damageKind, statusEffects, knockback, self.m_rayCheckToSource));
-  };
-
-  auto result925 = world();
-if (!result925) return std::unexpected(std::move(result925.error()));
-  Vec2F positionDelta = result925->get().geometry().diff(m_travelLine.min(), m_travelLine.max());
-  static float const MinimumDamageLineDelta = 0.1f;
-  bool useDamageLine = positionDelta.magnitude_squared() >= square(MinimumDamageLineDelta);
-  if (useDamageLine)
-    addDamageSource(Line2F(positionDelta, Vec2F()));
-
-  if (!m_config->damagePoly.empty()) {
-    PolyF damagePoly = m_config->damagePoly;
-    if (m_config->flippable) {
-      auto angleSide = get_angle_side(m_movement_controller->rotation(), true);
-      if (angleSide.second == Direction::Left)
-        damagePoly.flip_horizontal(0);
-      damagePoly.rotate(angleSide.first);
-    } else {
-      damagePoly.rotate(m_movement_controller->rotation());
+    if (useDamagePoly) {
+        PolyF damagePoly = config_->damagePoly;
+        if (config_->flippable) {
+            auto [angle, side] = get_angle_side(rotation, true);
+            if (side == Direction::Left)
+                damagePoly.flip_horizontal(0);
+            damagePoly.rotate(angle);
+        } else {
+            damagePoly.rotate(rotation);
+        }
+        addSource(std::move(damagePoly));
+    } else if (!useDamageLine) {
+        addSource(PolyF(RectF::with_center(Vec2F(), Vec2F::filled(MINIMUM_DAMAGE_LINE_DELTA))));
     }
-    addDamageSource(damagePoly);
-  } else if (!useDamageLine) {
-    addDamageSource(PolyF(RectF::with_center(Vec2F(), Vec2F::filled(MinimumDamageLineDelta))));
-  }
 
-  return res;
+    return sources;
 }
 
 std::expected<void, StarException> Projectile::hit_other(EntityId entity, DamageRequest const&) {
-  auto result916 = m_parameters.get_bool("piercing", m_config->piercing);
-if (!result916) return std::unexpected(std::move(result916.error()));
-if (!std::move(*result916)) {
-    auto result917 = world();
-if (!result917) return std::unexpected(std::move(result917.error()));
-auto victimEntity = result917->get().entity(entity);
-    if (!victimEntity || (victimEntity->getTeam().type != TeamType::Passive && victimEntity->getTeam().type != TeamType::Environment)) {
-      if (victimEntity) {
-        auto result918 = victimEntity->hit_poly();
-if (!result918) return std::unexpected(std::move(result918.error()));
-if (auto hitPoly = std::move(*result918)) {
-          auto result919 = world();
-if (!result919) return std::unexpected(std::move(result919.error()));
-auto geometry = result919->get().geometry();
-          Vec2F checkVec = m_movement_controller->velocity().normalized() * 5;
-          Vec2F nearMin = geometry.nearest_to(hitPoly->center(), m_movement_controller->position() - checkVec);
-          if (auto intersection = hitPoly->line_intersection(Line2F(nearMin, nearMin + checkVec * 2)))
-            m_movement_controller->set_position(intersection->point);
+    if (!piercing_)
+        return std::unexpected(piercing_.error());
+    if (!*piercing_) {
+        auto result917 = world();
+        if (!result917)
+            return std::unexpected(std::move(result917.error()));
+        auto victimEntity = result917->get().entity(entity);
+        if (!victimEntity || (victimEntity->get_team().type != TeamType::Passive &&
+                              victimEntity->get_team().type != TeamType::Environment)) {
+            if (victimEntity) {
+                auto result918 = victimEntity->hit_poly();
+                if (!result918)
+                    return std::unexpected(std::move(result918.error()));
+                if (auto hitPoly = std::move(*result918)) {
+                    auto result919 = world();
+                    if (!result919)
+                        return std::unexpected(std::move(result919.error()));
+                    auto geometry = result919->get().geometry();
+                    Vec2F checkVec = movementController_->velocity().normalized() * 5;
+                    Vec2F nearMin = geometry.nearest_to(hitPoly->center(),
+                                                        movementController_->position() - checkVec);
+                    if (auto intersection =
+                            hitPoly->line_intersection(Line2F(nearMin, nearMin + checkVec * 2)))
+                        movementController_->set_position(intersection->point);
+                }
+            }
+            movementController_->set_velocity({0, 0});
+            collision_ = true;
+            timeToLive_ = 0.0f;
         }
-      }
-      m_movement_controller->set_velocity({0, 0});
-      m_collision = true;
-      m_timeToLive = 0.0f;
     }
-  }
-  auto result920 = recover_lua_script_error(m_scriptComponent.invoke("hit", entity));
-if (!result920) return std::unexpected(std::move(result920.error()));
-  return {};
+    auto result920 = recover_lua_script_error(scriptComponent_.invoke("hit", entity));
+    if (!result920)
+        return std::unexpected(std::move(result920.error()));
+    return {};
 }
 
 std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
-  capturePresentationRotation(m_movement_controller->rotation());
-  m_previousAnimationTimer = m_animationTimer;
-  m_previousTimeToLive = m_timeToLive;
-  m_movement_controller->set_timestep(dt);
+    if (destroyPhase_ != DestroyPhase::Live)
+        return {};
+    capture_presentation_rotation(movementController_->rotation());
+    previousAnimationTime_ = animationTime_;
+    previousTimeToLive_ = timeToLive_;
+    movementController_->set_timestep(dt);
 
-  if (isMaster()) {
-    m_timeToLive -= dt;
-    if (m_timeToLive < 0)
-      m_timeToLive = 0;
+    if (is_master()) {
+        timeToLive_ -= dt;
+        if (timeToLive_ < 0)
+            timeToLive_ = 0;
 
-    m_effectEmitter->add_effect_sources("normal", m_config->emitters);
+        effectEmitter_->add_effect_sources("normal", config_->emitters);
 
-    if (m_referenceVelocity)
-      m_movement_controller->set_velocity(m_movement_controller->velocity() - *m_referenceVelocity);
+        if (referenceVelocity_)
+            movementController_->set_velocity(movementController_->velocity() -
+                                              *referenceVelocity_);
 
-    auto result905 = recover_lua_script_error(m_scriptComponent.update(m_scriptComponent.update_dt(dt)));
-if (!result905) return std::unexpected(std::move(result905.error()));
-    m_movement_controller->accelerate(m_movement_controller->velocity().normalized() * m_acceleration);
+        if (auto result =
+                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
+            !result)
+            return std::unexpected(std::move(result.error()));
+        movementController_->accelerate(movementController_->velocity().normalized() *
+                                        acceleration_);
 
-    if (m_referenceVelocity)
-      m_movement_controller->set_velocity(m_movement_controller->velocity() + *m_referenceVelocity);
+        if (referenceVelocity_)
+            movementController_->set_velocity(movementController_->velocity() +
+                                              *referenceVelocity_);
 
-    auto result906 = m_movement_controller->tick_master(dt);
-if (!result906) return std::unexpected(std::move(result906.error()));
-    m_travelLine.min() = m_travelLine.max();
-    m_travelLine.max() = m_movement_controller->position();
+        if (auto result = movementController_->tick_master(dt); !result)
+            return result;
+        travelLine_.min() = travelLine_.max();
+        travelLine_.max() = movementController_->position();
 
-    auto result907 = tickShared(dt);
-if (!result907) return std::unexpected(std::move(result907.error()));
+        if (auto result = tick_shared_(dt); !result)
+            return result;
 
-    if (m_trackSourceEntity) {
-      auto result908 = world();
-if (!result908) return std::unexpected(std::move(result908.error()));
-if (auto sourceEntity = result908->get().entity(m_sourceEntity)) {
-        Vec2F newEntityPosition = sourceEntity->position();
-        m_movement_controller->translate(newEntityPosition - m_lastEntityPosition);
-        m_lastEntityPosition = newEntityPosition;
-      } else {
-        m_trackSourceEntity = false;
-      }
-    }
-
-    if (m_movement_controller->at_world_limit())
-      m_timeToLive = 0.0f;
-
-    if ((m_movement_controller->is_colliding() || m_movement_controller->sticking_direction()) && !m_movement_controller->is_null_colliding()) {
-      if (!m_wasColliding)
-        m_collisionEvent.trigger();
-      m_wasColliding = true;
-    } else {
-      m_wasColliding = false;
-    }
-
-    if (m_movement_controller->is_colliding()) {
-      if (m_movement_controller->is_null_colliding()) {
-        // Don't trigger collision action, just silently die if we collide with a
-        // null block.
-        m_timeToLive = 0.0f;
-      } else if (m_bounces != 0) {
-        auto result909 = recover_lua_script_error(m_scriptComponent.invoke("bounce"));
-if (!result909) return std::unexpected(std::move(result909.error()));
-        if (m_bounces > 0)
-          --m_bounces;
-      } else if (m_falldown && !(m_movement_controller->on_ground() || m_movement_controller->is_collision_stuck() || m_movement_controller->sticking_direction())) {
-        // Wait til this projectile actually hits the ground before dying
-
-      } else if (!m_movement_controller->sticking_direction()) {
-        m_collision = true;
-        m_timeToLive = 0.0f;
-        // Move slightly less than one tile unit in the direction that the projectile
-        // has most recently moved to find the collision tile.  This is *not* perfect by any means.
-        m_collisionTile = Vec2I::floor(m_movement_controller->position() + m_travelLine.direction() * 0.9f);
-
-        m_lastNonCollidingTile = Vec2I::floor(m_movement_controller->position());
-        for (float i = 0; i < 1.51f; i += 0.5f) {
-          auto pos = Vec2I::floor(m_movement_controller->position() + m_travelLine.direction() * -i);
-          auto result910 = world();
-if (!result910) return std::unexpected(std::move(result910.error()));
-if (result910->get().material(pos, TileLayer::Foreground) == empty_material_id) {
-            m_lastNonCollidingTile = pos;
-            break;
-          }
+        if (trackSourceEntity_) {
+            auto currentWorld = world();
+            if (!currentWorld)
+                return std::unexpected(std::move(currentWorld.error()));
+            auto source = trackedSource_.lock();
+            if (source && source == currentWorld->get().entity(sourceEntity_)) {
+                auto next = source->position();
+                movementController_->translate(
+                    currentWorld->get().geometry().diff(next, lastEntityPosition_));
+                lastEntityPosition_ = next;
+            } else {
+                trackedSource_.reset();
+                trackSourceEntity_ = false;
+            }
         }
-      }
+
+        if (movementController_->at_world_limit())
+            timeToLive_ = 0.0f;
+
+        bool colliding = movementController_->is_colliding();
+        bool sticking = movementController_->sticking_direction().has_value();
+        bool solidContact = (colliding || sticking) && !movementController_->is_null_colliding();
+        if (solidContact && !wasColliding_)
+            collisionEvent_.trigger();
+        wasColliding_ = solidContact;
+
+        if (colliding) {
+            if (movementController_->is_null_colliding()) {
+                // Don't trigger collision action, just silently die if we collide with a
+                // null block.
+                timeToLive_ = 0.0f;
+            } else if (bounces_ != 0) {
+                if (auto result = recover_lua_script_error(scriptComponent_.invoke("bounce"));
+                    !result)
+                    return std::unexpected(std::move(result.error()));
+                if (bounces_ > 0)
+                    --bounces_;
+            } else if (!sticking && (!falldown_ || movementController_->on_ground() ||
+                                     movementController_->is_collision_stuck())) {
+                collision_ = true;
+                timeToLive_ = 0.0f;
+                // Move slightly less than one tile unit in the direction that the projectile
+                // has most recently moved to find the collision tile.  This is *not* perfect by any means.
+                auto contact = position();
+                auto direction = travelLine_.direction();
+                collisionTile_ = Vec2I::floor(contact + direction * 0.9f);
+                lastNonCollidingTile_ = Vec2I::floor(contact);
+                auto currentWorld = world();
+                if (!currentWorld)
+                    return std::unexpected(std::move(currentWorld.error()));
+                for (float i = 0; i < 1.51f; i += 0.5f) {
+                    auto pos = Vec2I::floor(contact + direction * -i);
+                    if (currentWorld->get().material(pos, TileLayer::Foreground) ==
+                        EMPTY_MATERIAL_ID) {
+                        lastNonCollidingTile_ = pos;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!collision_ && hydrophobic_) {
+            auto currentWorld = world();
+            if (!currentWorld)
+                return std::unexpected(std::move(currentWorld.error()));
+            auto tile = Vec2I::floor(position());
+            if (currentWorld->get().liquid_level(tile).level > 0.5f) {
+                collision_ = true;
+                timeToLive_ = 0.0f;
+                collisionTile_ = tile;
+                lastNonCollidingTile_ = tile;
+            }
+        }
+    } else {
+        if (auto result = netGroup_.tick_net_interpolation(dt); !result)
+            return result;
+        if (auto result = movementController_->tick_slave(dt); !result)
+            return result;
+        travelLine_.min() = travelLine_.max();
+        travelLine_.max() = movementController_->position();
+
+        timeToLive_ -= dt;
+
+        if (auto result = tick_shared_(dt); !result)
+            return result;
     }
 
-    if (!m_collision && m_hydrophobic) {
-      auto result911 = world();
-if (!result911) return std::unexpected(std::move(result911.error()));
-auto liquid = result911->get().liquidLevel(Vec2I::floor(position()));
-      if (liquid.level > 0.5f) {
-        m_collision = true;
-        m_timeToLive = 0.0f;
-        m_collisionTile = Vec2I::floor(position());
-        m_lastNonCollidingTile = m_collisionTile;
-      }
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    if (currentWorld->get().is_client() && root().spatial_logger().observed()) {
+        root().spatial_logger().log_poly("world", movementController_->collision_body(),
+                                         Color::PALETTE_RED.to_rgba());
     }
-  } else {
-    auto result912 = m_netGroup.tick_net_interpolation(dt);
-if (!result912) return std::unexpected(std::move(result912.error()));
-    auto result913 = m_movement_controller->tick_slave(dt);
-if (!result913) return std::unexpected(std::move(result913.error()));
-    m_travelLine.min() = m_travelLine.max();
-    m_travelLine.max() = m_movement_controller->position();
-
-    m_timeToLive -= dt;
-
-    auto result914 = tickShared(dt);
-if (!result914) return std::unexpected(std::move(result914.error()));
-  }
-
-  auto result915 = world();
-  if (!result915) return std::unexpected(std::move(result915.error()));
-  if (result915->get().isClient()) {
-    this->root().spatialLogger().log_poly("world", m_movement_controller->collision_body(), Color::palette_red.to_rgba());
-  }
-  return {};
+    return {};
 }
 
 std::uint64_t Projectile::presentation_epoch() const {
-  return Entity::presentation_epoch() + m_movement_controller->presentation_epoch();
+    return Entity::presentation_epoch() + movementController_->presentation_epoch();
 }
 
-std::expected<void, StarException> Projectile::collect_render_events(RenderCallback& render_callback) {
-  auto result900 = collectPendingRenderEvents(render_callback);
-if (!result900) return std::unexpected(std::move(result900.error()));
-
-  if (m_persistentAudio)
-    m_persistentAudio->set_position(position());
-
-  auto result901 = m_effectEmitter->collect_render_events(render_callback);
-if (!result901) return std::unexpected(std::move(result901.error()));
-
-  return {};
+void Projectile::set_startup_hidden(bool hidden) {
+    if (hidden) {
+        hiddenOneShots_.emplace();
+    } else if (hiddenOneShots_) {
+        if (!hiddenOneShots_->empty()) {
+            hiddenOneShots_->append_range(std::move(pendingRenderables_));
+            pendingRenderables_ = std::move(*hiddenOneShots_);
+        }
+        hiddenOneShots_.reset();
+    }
 }
 
-std::expected<void, StarException> Projectile::render(RenderCallback& render_callback) {
-  float rotation = samplePresentationRotation(m_movement_controller->rotation(), render_callback.presentation().interpolation());
-  float alpha = render_callback.presentation().interpolation();
-  int frame = m_frame;
-  if (frame == getFrame())
-    frame = frameAt(std::lerp(m_previousAnimationTimer, m_animationTimer, alpha), std::lerp(m_previousTimeToLive, m_timeToLive, alpha));
-  String image = Star::format("{}:{}{}", m_config->image, frame, m_imageSuffix);
-  auto result902 = this->root().image_metadata_database();
-if (!result902) return std::unexpected(std::move(result902.error()));
-auto result1280 = Drawable::make_image(*std::move(*result902), image, 1.0f / tile_pixels, true, Vec2F());
-if (!result1280) return std::unexpected(std::move(result1280.error()));
-Drawable drawable = std::move(*result1280);
-  auto result903 = this->root().image_metadata_database();
-if (!result903) return std::unexpected(std::move(result903.error()));
-  auto directivesResult = drawable.image_part().add_directives(**result903, m_imageDirectives, true);
-  if (!directivesResult)
-    return std::unexpected(std::move(directivesResult.error()));
-  if (m_config->flippable) {
-    auto angleSide = get_angle_side(rotation, true);
-    if (angleSide.second == Direction::Left)
-      drawable.scale(Vec2F(-1, 1));
-    drawable.rotate(angleSide.first);
-  } else {
-    drawable.rotate(rotation);
-  }
-  drawable.fullbright = m_config->fullbright;
-  drawable.translate(position());
-  auto result904 = render_callback.add_drawable(std::move(drawable), m_config->renderLayer);
-if (!result904) return std::unexpected(std::move(result904.error()));
-  return {};
+std::expected<void, StarException>
+Projectile::collect_render_events(RenderCallback& renderCallback) {
+    if (auto result = collect_pending_render_events_(renderCallback); !result)
+        return result;
+
+    if (persistentAudio_)
+        persistentAudio_->set_position(position());
+
+    return effectEmitter_->collect_render_events(renderCallback);
 }
 
-std::expected<void, StarException> Projectile::render_light_sources(RenderCallback& render_callback) {
-  if (auto added = render_callback.add_light_sources(m_render_lights); !added)
-    return std::unexpected(std::move(added.error()));
-  return render_callback.add_light_source({position(), m_config->light_color.to_rgb_f(), m_config->light_type});
+std::expected<void, StarException> Projectile::render(RenderCallback& renderCallback) {
+    float alpha = renderCallback.presentation().interpolation();
+    float rotation = sample_presentation_rotation(movementController_->rotation(), alpha);
+    int frame = frame_;
+    // A stored frame different from the current time sample takes precedence.
+    if (alpha != 1.0f && frame == frame_at_(animationTime_, timeToLive_))
+        frame = frame_at_(std::lerp(previousAnimationTime_, animationTime_, alpha),
+                          std::lerp(previousTimeToLive_, timeToLive_, alpha));
+
+    auto metadata = root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    auto drawable =
+        Drawable::make_image(**metadata, drawable_frame_path_(frame), 1.0f / TILE_PIXELS, true, {});
+    if (!drawable)
+        return std::unexpected(std::move(drawable.error()));
+    if (config_->flippable) {
+        auto [angle, side] = get_angle_side(rotation, true);
+        if (side == Direction::Left)
+            drawable->scale(Vec2F(-1, 1));
+        drawable->rotate(angle);
+    } else {
+        drawable->rotate(rotation);
+    }
+    drawable->fullbright = config_->fullbright;
+    drawable->translate(position());
+    return renderCallback.add_drawable(std::move(*drawable), config_->renderLayer);
 }
 
-MessageResponseResult Projectile::receive_message(ConnectionId sending_connection, String const& message, JsonArray const& args) {
-  auto result896 = world();
-if (!result896) return std::unexpected(std::move(result896.error()));
-auto result897 = recover_lua_script_error(m_scriptComponent.handle_message(message, sending_connection == result896->get().connection(), args));
-if (!result897) return std::unexpected(std::move(result897.error()));
-return std::move(*result897);
+std::expected<void, StarException>
+Projectile::render_light_sources(RenderCallback& renderCallback) {
+    if (auto added = renderCallback.add_light_sources(renderLights_); !added)
+        return std::unexpected(std::move(added.error()));
+    return renderCallback.add_light_source(
+        {position(), config_->lightColor.to_rgb_f(), config_->lightType});
 }
 
-std::expected<std::optional<LuaValue>, StarException> Projectile::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
-  auto result895 = recover_lua_script_error(m_scriptComponent.invoke(func, args));
-if (!result895) return std::unexpected(std::move(result895.error()));
-return std::move(*result895);
+MessageResponseResult Projectile::receive_message(ConnectionId sendingConnection,
+                                                  String const& message, JsonArray const& args) {
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    return recover_lua_script_error(
+        scriptComponent_.handle_message(message,
+                                        sendingConnection == currentWorld->get().connection(),
+                                        args));
+}
+
+std::expected<std::optional<LuaValue>, StarException>
+Projectile::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
+    return recover_lua_script_error(scriptComponent_.invoke(func, args));
 }
 
 std::expected<std::optional<LuaValue>, StarException> Projectile::eval_script(String const& code) {
-  auto result894 = recover_lua_script_error(m_scriptComponent.eval(code));
-if (!result894) return std::unexpected(std::move(result894.error()));
-return std::move(*result894);
+    return recover_lua_script_error(scriptComponent_.eval(code));
 }
 
-String Projectile::projectileType() const {
-  return m_config->typeName;
+void Projectile::set_reference_velocity(std::optional<Vec2F> const& velocity) {
+    movementController_->set_velocity(movementController_->velocity() -
+                                      referenceVelocity_.value_or(Vec2F{}));
+    referenceVelocity_ = velocity;
+    movementController_->set_velocity(movementController_->velocity() + velocity.value_or(Vec2F{}));
+    effectEmitter_->set_base_velocity(velocity.value_or(Vec2F{}));
 }
 
-void Projectile::setReferenceVelocity(std::optional<Vec2F> const& velocity) {
-  m_movement_controller->set_velocity(m_movement_controller->velocity() - m_referenceVelocity.value_or(Vec2F{}));
-  m_referenceVelocity = velocity;
-  m_movement_controller->set_velocity(m_movement_controller->velocity() + velocity.value_or(Vec2F{}));
-  m_effectEmitter->set_base_velocity(velocity.value_or(Vec2F{}));
+float Projectile::initial_speed() const {
+    return initialSpeed_;
 }
 
-float Projectile::initialSpeed() const {
-  return m_initialSpeed;
+void Projectile::set_initial_speed(float speed) {
+    initialSpeed_ = speed;
 }
 
-void Projectile::setInitialSpeed(float speed) {
-  m_initialSpeed = speed;
+void Projectile::set_initial_position(Vec2F const& position) {
+    reset_presentation();
+    movementController_->set_position(position);
 }
 
-void Projectile::setInitialPosition(Vec2F const& position) {
-  resetPresentation();
-  m_movement_controller->set_position(position);
+void Projectile::set_initial_direction(Vec2F const& direction) {
+    movementController_->set_velocity(vnorm(direction) * initialSpeed_ +
+                                      referenceVelocity_.value_or(Vec2F{}));
+    movementController_->set_rotation(direction.angle());
 }
 
-void Projectile::setInitialDirection(Vec2F const& direction) {
-  m_movement_controller->set_velocity(vnorm(direction) * m_initialSpeed + m_referenceVelocity.value_or(Vec2F{}));
-  m_movement_controller->set_rotation(direction.angle());
+void Projectile::set_initial_velocity(Vec2F const& velocity) {
+    movementController_->set_velocity(velocity + referenceVelocity_.value_or(Vec2F{}));
+    movementController_->set_rotation(velocity.angle());
 }
 
-void Projectile::setInitialVelocity(Vec2F const& velocity) {
-  m_movement_controller->set_velocity(velocity + m_referenceVelocity.value_or(Vec2F{}));
-  m_movement_controller->set_rotation(velocity.angle());
-}
-
-void Projectile::setSourceEntity(EntityId source, bool trackSource) {
-  m_sourceEntity = source;
-  m_trackSourceEntity = trackSource;
-  if (auto world = maybeWorld()) {
-    if (auto sourceEntity = world->get().entity(source)) {
-      m_lastEntityPosition = sourceEntity->position();
-      if (!m_damageTeam)
-        setTeam(sourceEntity->getTeam());
-    } else {
-      m_sourceEntity = null_entity_id;
-      m_trackSourceEntity = false;
+void Projectile::set_source_entity(EntityId source, bool trackSource) {
+    sourceEntity_ = source;
+    trackSourceEntity_ = trackSource;
+    trackedSource_.reset();
+    if (auto world = maybe_world()) {
+        if (auto sourceEntity = world->get().entity(source)) {
+            if (trackSource)
+                trackedSource_ = sourceEntity;
+            lastEntityPosition_ = sourceEntity->position();
+            if (!damageTeam_)
+                set_damage_team(sourceEntity->get_team());
+        } else {
+            sourceEntity_ = NULL_ENTITY_ID;
+            trackSourceEntity_ = false;
+        }
     }
-  }
 }
 
-float Projectile::powerMultiplier() const {
-  return m_powerMultiplier;
+float Projectile::power_multiplier() const {
+    return powerMultiplier_;
 }
 
-void Projectile::setPowerMultiplier(float powerMultiplier) {
-  m_powerMultiplier = powerMultiplier;
+void Projectile::set_power_multiplier(float powerMultiplier) {
+    powerMultiplier_ = powerMultiplier;
 }
 
-EntityId Projectile::sourceEntity() const {
-  return m_sourceEntity;
+void Projectile::set_damage_team(EntityDamageTeam team) {
+    Entity::set_team(std::move(team));
+}
+
+EntityId Projectile::source_entity() const {
+    return sourceEntity_;
 }
 
 std::expected<List<PersistentStatusEffect>, StarException> Projectile::status_effects() const {
-  return m_config->persistentStatusEffects;
+    return config_->persistentStatusEffects;
 }
 
 PolyF Projectile::status_effect_area() const {
-  return m_config->statusEffectArea;
+    return config_->statusEffectArea;
 }
 
 std::expected<List<PhysicsForceRegion>, StarException> Projectile::force_regions() const {
-  return collect_force_regions(m_physics_forces, *this);
+    auto const& templates = config_->physicsTemplates->forces;
+    List<PhysicsForceRegion> forces;
+    Vec2F sourcePosition;
+    for (std::size_t i = 0; i < templates.size(); ++i) {
+        if (!physicsEnabled_[i].get())
+            continue;
+        if (forces.empty())
+            sourcePosition = position();
+        auto& force = forces.emplace_back(templates[i].first);
+        std::visit([&](physics_force_region auto& region) { region.translate(sourcePosition); },
+                   force);
+    }
+    return forces;
 }
 
-std::size_t Projectile::movingCollisionCount() const {
-  return m_physicsCollisions.size();
+std::size_t Projectile::moving_collision_count() const {
+    return config_->physicsTemplates->collisions.size();
 }
 
-std::expected<std::optional<PhysicsMovingCollision>, StarException> Projectile::movingCollision(std::size_t positionIndex) const {
-  auto result893 = m_physicsCollisions.value_at(positionIndex);
-  if (!result893)
-    return std::unexpected(std::move(result893.error()));
-  auto const& mc = result893->get();
-  if (!mc.enabled.get())
-    return {};
-  PhysicsMovingCollision collision = mc.movingCollision;
-  collision.translate(position());
-  return collision;
+std::expected<std::optional<PhysicsMovingCollision>, StarException>
+Projectile::moving_collision(std::size_t index) const {
+    auto const& templates = *config_->physicsTemplates;
+    if (index >= templates.collisions.size())
+        return std::unexpected(
+            MapException::format("Projectile moving collision index {} is out of range", index));
+    if (!physicsEnabled_[templates.forces.size() + index].get())
+        return {};
+    PhysicsMovingCollision collision = templates.collisions[index].first;
+    collision.translate(position());
+    return collision;
 }
 
 MovementController& Projectile::movement_controller() {
-  return *m_movement_controller;
+    return *movementController_;
 }
 
-std::expected<List<Particle>, StarException> Projectile::sparkBlock(Root& rootContext, World& world, Vec2I const& position, Vec2F const& damageSource) {
-  auto& root = rootContext;
-  auto result885 = root.assets();
-if (!result885) return std::unexpected(std::move(result885.error()));
-auto assets = std::move(*result885);
-  auto result886 = root.material_database();
-if (!result886) return std::unexpected(std::move(result886.error()));
-auto material_database = std::move(*result886);
+std::expected<List<Particle>, StarException> Projectile::spark_block_(Root& rootContext,
+                                                                      World& world,
+                                                                      Vec2I const& position,
+                                                                      Vec2F const& damageSource) {
+    auto& root = rootContext;
+    auto result885 = root.assets();
+    if (!result885)
+        return std::unexpected(std::move(result885.error()));
+    auto assets = std::move(*result885);
+    auto result886 = root.material_database();
+    if (!result886)
+        return std::unexpected(std::move(result886.error()));
+    auto materialDatabase = std::move(*result886);
 
-  auto result887 = assets->json("/client.config:blockDamageParticle");
-if (!result887) return std::unexpected(std::move(result887.error()));
-auto result888 = Particle::create(rootContext, std::move(*result887));
-if (!result888) return std::unexpected(std::move(result888.error()));
-auto blockDamageParticle = std::move(*result888);
-  auto result889 = assets->json("/client.config:blockDamageParticleVariance");
-if (!result889) return std::unexpected(std::move(result889.error()));
-auto result890 = Particle::create(rootContext, std::move(*result889));
-if (!result890) return std::unexpected(std::move(result890.error()));
-auto blockDamageVariance = std::move(*result890);
+    auto result887 = assets->json("/client.config:blockDamageParticle");
+    if (!result887)
+        return std::unexpected(std::move(result887.error()));
+    auto result888 = Particle::create(rootContext, std::move(*result887));
+    if (!result888)
+        return std::unexpected(std::move(result888.error()));
+    auto blockDamageParticle = std::move(*result888);
+    auto result889 = assets->json("/client.config:blockDamageParticleVariance");
+    if (!result889)
+        return std::unexpected(std::move(result889.error()));
+    auto result890 = Particle::create(rootContext, std::move(*result889));
+    if (!result890)
+        return std::unexpected(std::move(result890.error()));
+    auto blockDamageVariance = std::move(*result890);
 
-  List<Particle> result;
-  for (auto layer : {TileLayer::Background, TileLayer::Foreground}) {
-    auto material = world.material(position, layer);
-    auto hueShift = world.materialHueShift(position, layer);
-    if (is_real_material(material)) {
-      auto particle = blockDamageParticle;
-      particle.position += center_of_tile(position);
-      particle.velocity = particle.velocity.magnitude() * vnorm(world.geometry().diff(damageSource, particle.position));
-      auto result892 = material_database->material_particle_color(material, hueShift);
-if (!result892) return std::unexpected(std::move(result892.error()));
-particle.color = std::move(*result892);
-      particle.apply_variance(rootContext, blockDamageVariance);
+    List<Particle> result;
+    for (auto layer : {TileLayer::Background, TileLayer::Foreground}) {
+        auto material = world.material(position, layer);
+        auto hueShift = world.material_hue_shift(position, layer);
+        if (is_real_material(material)) {
+            auto particle = blockDamageParticle;
+            particle.position += center_of_tile(position);
+            particle.velocity = particle.velocity.magnitude() *
+                                vnorm(world.geometry().diff(damageSource, particle.position));
+            auto result892 = materialDatabase->material_particle_color(material, hueShift);
+            if (!result892)
+                return std::unexpected(std::move(result892.error()));
+            particle.color = std::move(*result892);
+            particle.apply_variance(rootContext, blockDamageVariance);
 
-      particle.approach += Vec2F(0.0f, 5.0f);
-      particle.velocity += Vec2F(rootContext.random().uniform_float() - 0.5f, 5.0f + rootContext.random().uniform_float());
-      particle.velocity += 10.0f * Vec2F(1.0f - 2.0f * rootContext.random().uniform_float(), 1.0f - 2.0f * rootContext.random().uniform_float());
-      particle.final_velocity = 0.5f * (particle.final_velocity + Vec2F(rootContext.random().uniform_float() - 0.5f, -20.0f + rootContext.random().uniform_float()));
-      particle.trail = true;
+            particle.approach += Vec2F(0.0f, 5.0f);
+            particle.velocity += Vec2F(rootContext.random().uniform_float() - 0.5f,
+                                       5.0f + rootContext.random().uniform_float());
+            particle.velocity += 10.0f * Vec2F(1.0f - 2.0f * rootContext.random().uniform_float(),
+                                               1.0f - 2.0f * rootContext.random().uniform_float());
+            particle.finalVelocity = 0.5f * (particle.finalVelocity +
+                                             Vec2F(rootContext.random().uniform_float() - 0.5f,
+                                                   -20.0f + rootContext.random().uniform_float()));
+            particle.trail = true;
 
-      result.push_back(std::move(particle));
+            result.push_back(std::move(particle));
+        }
     }
-  }
-  return result;
+    return result;
 }
 
-int Projectile::getFrame() const {
-  return frameAt(m_animationTimer, m_timeToLive);
-}
+int Projectile::frame_at_(float animationTime, float timeToLive) const {
+    auto const& config = *config_;
+    auto frameCount = config.frameNumber;
+    if (frameCount == 1 &&
+        (!config.animationLoops || (config.windupFrames == 0 && config.winddownFrames == 0)))
+        return 0;
 
-int Projectile::frameAt(float animationTimer, float timeToLive) const {
-  float time_per_frame = m_animationCycle / m_config->frameNumber;
+    auto frameInPhase = [this](float elapsed, unsigned count) {
+        // Keep the division in float; compare against the exact integer bound
+        // before converting, even if the quotient exceeds the integer range.
+        float index = elapsed / timePerFrame_;
+        if (!(index > 0.0f))
+            return 0u;
+        unsigned last = count - 1;
+        return double(index) >= last ? last : static_cast<unsigned>(index);
+    };
 
-  if (m_config->animationLoops) {
-    if (animationTimer < time_per_frame * m_config->windupFrames) {
-      return std::floor(animationTimer / time_per_frame);
-    } else if (timeToLive < time_per_frame * m_config->winddownFrames) {
-      return m_config->windupFrames + m_config->frameNumber
-          + clamp<int>((time_per_frame * m_config->winddownFrames - timeToLive) / time_per_frame, 0, m_config->winddownFrames - 1);
-    } else {
-      float time_within_cycle = std::fmod(animationTimer, m_animationCycle);
-      return m_config->windupFrames + std::floor(time_within_cycle / time_per_frame);
+    if (!config.animationLoops)
+        return static_cast<int>(frameInPhase(animationTime, frameCount));
+    if (animationTime < windupDuration_ && config.windupFrames != 0)
+        return static_cast<int>(frameInPhase(animationTime, config.windupFrames));
+
+    if (timeToLive < winddownDuration_) {
+        unsigned endOfLoop = config.windupFrames + frameCount;
+        // A slave can go past zero before removal. With no winddown it holds the
+        // last loop frame rather than entering an empty phase.
+        if (timeToLive <= 0.0f)
+            return static_cast<int>(endOfLoop + config.winddownFrames - 1);
+        return static_cast<int>(
+            endOfLoop + frameInPhase(winddownDuration_ - timeToLive, config.winddownFrames));
     }
-  } else {
-    return clamp<int>(animationTimer / time_per_frame, 0, m_config->frameNumber - 1);
-  }
+
+    float timeWithinCycle = animationTime;
+    if (timeWithinCycle >= animationCycle_)
+        timeWithinCycle =
+            is_finite(animationTime) ? std::fmod(animationTime, animationCycle_) : 0.0f;
+    return static_cast<int>(config.windupFrames + frameInPhase(timeWithinCycle, frameCount));
 }
 
-void Projectile::setFrame(int frame) {
-  m_frame = frame;
-}
-
-std::expected<String, StarException> Projectile::drawableFrame() {
-  String str = Star::format("{}:{}{}", m_config->image, m_frame, m_imageSuffix);
-  return m_imageDirectives.append_to(str);
+AssetPath const& Projectile::drawable_frame_path_(int frame) {
+    if (drawableFrame_ != frame) {
+        drawableFramePath_ = AssetPath(
+            std::string_view(Star::format("{}:{}{}", config_->image, frame, imageSuffix_)));
+        drawableFramePath_.directives += imageDirectives_;
+        drawableFrame_ = frame;
+    }
+    return drawableFramePath_;
 }
 
 bool Projectile::ephemeral() const {
-  return true;
+    return true;
 }
 
 ClientEntityMode Projectile::client_entity_mode() const {
-  return m_config->client_entity_mode;
+    return config_->clientEntityMode;
 }
 
-bool Projectile::masterOnly() const {
-  return m_config->masterOnly;
+bool Projectile::master_only() const {
+    return config_->masterOnly;
 }
 
-std::expected<void, StarException> Projectile::processAction(Json const& action) {
-  Json parameters;
-  String command;
-
-  if (action.type() == Json::Type::Object) {
-    parameters = action;
-    auto result729 = parameters.get_string("action");
-if (!result729) return std::unexpected(std::move(result729.error()));
-auto result730 = std::move(*result729).to_lower();
-if (!result730) return std::unexpected(std::move(result730.error()));
-command = std::move(*result730);
-  } else {
-    auto result731 = action.to_string();
-if (!result731) return std::unexpected(std::move(result731.error()));
-auto result732 = std::move(*result731).to_lower();
-if (!result732) return std::unexpected(std::move(result732.error()));
-command = std::move(*result732);
-  }
-
-  auto doWithDelay = [&self = *this](int stepsDelay, WorldAction function)  -> std::expected<void, StarException> {
-    if (stepsDelay == 0)
-      {
-auto result657 = self.world();
-if (!result657) return std::unexpected(std::move(result657.error()));
-auto result658 = function(result657->get());
-if (!result658) return std::unexpected(std::move(result658.error()));
+std::expected<void, StarException> Projectile::process_action_(Json const& action) {
+    ActionProgress progress;
+    std::vector<ActionReference> active;
+    return process_action_(action, progress, active);
 }
-    else
-      {
-auto result659 = self.world();
-if (!result659) return std::unexpected(std::move(result659.error()));
-result659->get().timer(static_cast<float>(stepsDelay) / 60.f, function);
+
+std::expected<void, StarException>
+Projectile::process_child_action_(Json const& action, ActionProgress& progress,
+                                  std::vector<ActionReference>& active) {
+    ActionProgress fresh;
+    auto result = process_action_(action, progress.child ? *progress.child : fresh, active);
+    if (result)
+        progress.child.reset();
+    else if (!progress.child)
+        progress.child = std::make_unique<ActionProgress>(std::move(fresh));
+    return result;
 }
+
+std::expected<void, StarException>
+Projectile::process_action_list_(JsonArray const& actions, ActionProgress& progress,
+                                 std::vector<ActionReference>& active) {
+    for (; progress.index < actions.size(); ++progress.index) {
+        if (auto result = process_child_action_(actions[progress.index], progress, active); !result)
+            return result;
+    }
     return {};
-};
-
-  if (command == "tile") {
-    if (isSlave())
-      return {};
-
-    auto result733 = this->root().material_database();
-if (!result733) return std::unexpected(std::move(result733.error()));
-auto material_database = std::move(*result733);
-    List<MaterialId> tileDrops;
-    unsigned totalDrops = 0;
-    auto result734 = parameters.get_array("materials");
-if (!result734) return std::unexpected(std::move(result734.error()));
-for (auto const& sets : std::move(*result734)) {
-  auto result735 = sets.get_uint("quantity", 1);
-  if (!result735)
-    return std::unexpected(std::move(result735.error()));
-  unsigned numDrops = std::move(*result735);
-  auto result736 = sets.get_string("kind");
-  if (!result736)
-    return std::unexpected(std::move(result736.error()));
-  auto result737 = material_database->material_id(std::move(*result736));
-  if (!result737)
-    return std::unexpected(std::move(result737.error()));
-  auto mat = std::move(*result737);
-  for (unsigned i = 0; i < numDrops; i++)
-    tileDrops.push_back(mat);
-  totalDrops += numDrops;
 }
 
-    auto result738 = world();
-if (!result738) return std::unexpected(std::move(result738.error()));
-auto result739 = parameters.get_int("radius", 2);
-if (!result739) return std::unexpected(std::move(result739.error()));
-auto result740 = result738->get().findEmptyTiles(m_lastNonCollidingTile, std::move(*result739), totalDrops);
-if (!result740) return std::unexpected(std::move(result740.error()));
-List<Vec2I> openSpaces = std::move(*result740);
-    if (openSpaces.size() < totalDrops)
-      {
-auto result741 = this->root().logger().debug("Couldn't find a place for all the tile drops. {} drops requested, {} spaces found.", totalDrops, openSpaces.size());
-if (!result741) return std::unexpected(std::move(result741.error()));
+std::expected<void, StarException>
+Projectile::process_action_parameter_(String const& name, JsonArray const& defaults,
+                                      std::unique_ptr<ActionProgress>& pending) {
+    auto value = parameters_.find(name);
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    std::shared_ptr<JsonArray const> overrideActions;
+    if (*value && !(*value)->get().is_null()) {
+        auto actions = (*value)->get().array_ptr();
+        if (!actions)
+            return std::unexpected(std::move(actions.error()));
+        overrideActions = std::move(*actions);
+    }
+    ActionProgress fresh;
+    std::vector<ActionReference> active;
+    auto result = process_action_list_(overrideActions ? *overrideActions : defaults,
+                                       pending ? *pending : fresh, active);
+    if (result)
+        pending.reset();
+    else if (!pending)
+        pending = std::make_unique<ActionProgress>(std::move(fresh));
+    return result;
 }
 
-    auto result742 = parameters.get_bool("allowEntityOverlap", true);
-if (!result742) return std::unexpected(std::move(result742.error()));
-bool allowEntityOverlap = std::move(*result742);
+std::expected<void, StarException> Projectile::process_pending_collisions_() {
+    while (pendingCollisions_ != 0) {
+        if (auto result = process_action_parameter_("actionOnCollide", config_->actionOnCollide,
+                                                    collisionProgress_);
+            !result)
+            return result;
+        --pendingCollisions_;
+    }
+    return {};
+}
 
-    this->root().random().shuffle(tileDrops);
-    for (auto const& tile : std::views::zip(openSpaces, tileDrops)) {
-      auto result743 = world();
-if (!result743) return std::unexpected(std::move(result743.error()));
-auto result746 = result743->get().modifyTile(std::get<0>(tile), PlaceMaterial{TileLayer::Foreground, std::get<1>(tile), MaterialHue()}, allowEntityOverlap);
-if (!result746) return std::unexpected(std::move(result746.error()));
-if (!std::move(*result746)) {
-auto result748 = material_database->material_item_drop(std::get<1>(tile));
-if (!result748) return std::unexpected(std::move(result748.error()));
-auto result750 = ItemDrop::create_randomized_drop(this->root(), std::move(*result748), Vec2F(std::get<0>(tile)));
-if (!result750) return std::unexpected(std::move(result750.error()));
-auto itemDrop = std::move(*result750);
-        auto result751 = world();
-if (!result751) return std::unexpected(std::move(result751.error()));
-auto result752 = result751->get().addEntity(itemDrop);
-if (!result752) return std::unexpected(std::move(result752.error()));
-      }
+namespace {
+
+void queue_projectile_world_action(World& world, float delay, WorldAction action) {
+    world.timer(delay,
+                [action = std::move(action)](
+                    World& world) mutable -> std::expected<void, StarException> {
+                    auto result = action(world);
+                    if (!result)
+                        queue_projectile_world_action(world, 0.0f, std::move(action));
+                    return result;
+                });
+}
+
+}  // namespace
+
+std::expected<void, StarException>
+Projectile::process_action_(Json const& action, ActionProgress& progress,
+                            std::vector<ActionReference>& active) {
+    // Prepared world operations own their inputs and any partial progress.
+    if (progress.worldAction) {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        return progress.worldAction(currentWorld->get());
     }
 
-  } else if (command == "applysurfacemod") {
-    if (isSlave())
-      return {};
+    bool isObject = action.is_type(Json::Type::Object);
+    Json const empty;
+    auto const& parameters = isObject ? action : empty;
+    auto commandResult = (isObject ? action.get_string("action") : action.to_string())
+                             .and_then([](String const& name) { return name.to_lower(); });
+    if (!commandResult)
+        return std::unexpected(std::move(commandResult.error()));
+    auto const& command = *commandResult;
 
-    auto result753 = this->root().material_database();
-if (!result753) return std::unexpected(std::move(result753.error()));
-auto material_database = std::move(*result753);
-    std::optional<ModId> previousMod;
-    auto result754 = parameters.opt_string("previousMod");
-if (!result754) return std::unexpected(std::move(result754.error()));
-if (auto previousName = std::move(*result754)) {
-auto result755 = material_database->mod_id(*previousName);
-if (!result755) return std::unexpected(std::move(result755.error()));
-previousMod = std::move(*result755);
-}
-    auto result756 = parameters.get_string("newMod");
-if (!result756) return std::unexpected(std::move(result756.error()));
-auto result757 = material_database->mod_id(std::move(*result756));
-if (!result757) return std::unexpected(std::move(result757.error()));
-ModId newMod = std::move(*result757);
-    auto result758 = parameters.get_int("radius", 0);
-if (!result758) return std::unexpected(std::move(result758.error()));
-int radius = std::move(*result758);
-    auto result759 = parameters.get_float("chance", 1.0f);
-if (!result759) return std::unexpected(std::move(result759.error()));
-float chance = std::move(*result759);
-
-    Set<TileLayer> layers;
-    auto result760 = parameters.get_bool("foreground", true);
-if (!result760) return std::unexpected(std::move(result760.error()));
-if (std::move(*result760))
-      layers.add(TileLayer::Foreground);
-    auto result761 = parameters.get_bool("background", false);
-if (!result761) return std::unexpected(std::move(result761.error()));
-if (std::move(*result761))
-      layers.add(TileLayer::Background);
-
-    for (auto layer : layers) {
-      // Go in vertical lines for each column, stop at the first non-emppty
-      // material in each column.
-      for (int x = m_collisionTile[0] - radius; x <= m_collisionTile[0] + radius; ++x) {
-        auto result762 = world();
-if (!result762) return std::unexpected(std::move(result762.error()));
-if (result762->get().material({x, m_collisionTile[1] + radius + 1}, layer) == empty_material_id) {
-          for (int y = m_collisionTile[1] + radius; y >= m_collisionTile[1] - radius; --y) {
-            auto result763 = world();
-if (!result763) return std::unexpected(std::move(result763.error()));
-auto mat = result763->get().material({x, y}, layer);
-            if (this->root().random().uniform_float() <= chance) {
-              if (is_real_material(mat)) {
-                auto result764 = world();
-if (!result764) return std::unexpected(std::move(result764.error()));
-auto mod = result764->get().mod({x, y}, layer);
-                if (!previousMod || *previousMod == mod)
-                  {
-auto result765 = world();
-if (!result765) return std::unexpected(std::move(result765.error()));
-auto result766 = result765->get().modifyTile({x, y}, PlaceMod{layer, newMod, {}}, true);
-if (!result766) return std::unexpected(std::move(result766.error()));
-}
-              }
-            }
-            if (mat != empty_material_id)
-              break;
-          }
+    auto runWorldAction = [&]<std::invocable<World&> Operation>(int delaySteps, Operation operation)
+        -> std::expected<void, StarException> {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        if (delaySteps != 0) {
+            queue_projectile_world_action(currentWorld->get(),
+                                          static_cast<float>(delaySteps) / 60.0f,
+                                          std::move(operation));
+            return {};
         }
-      }
-    }
-
-  } else if (command == "liquid") {
-    if (isSlave())
-      return {};
-
-    auto quantity = parameters.get_float("quantity", 1.0f);
-    if (!quantity) return std::unexpected(std::move(quantity.error()));
-    auto liquids_database = this->root().liquids_database();
-    if (!liquids_database) return std::unexpected(std::move(liquids_database.error()));
-    auto liquid_name = parameters.get_string("liquid");
-    if (!liquid_name) return std::unexpected(std::move(liquid_name.error()));
-    auto liquid_id = (*liquids_database)->liquid_id(*liquid_name);
-    if (!liquid_id) return std::unexpected(std::move(liquid_id.error()));
-    auto result771 = world();
-if (!result771) return std::unexpected(std::move(result771.error()));
-auto result772 = parameters.get_int("radius", 5);
-if (!result772) return std::unexpected(std::move(result772.error()));
-auto result773 = result771->get().findEmptyTiles(m_lastNonCollidingTile, std::move(*result772), 50);
-if (!result773) return std::unexpected(std::move(result773.error()));
-auto empty = std::move(*result773);
-    for (Vec2I pos : empty) {
-      auto result774 = world();
-if (!result774) return std::unexpected(std::move(result774.error()));
-auto result775 = result774->get().lineTileCollision(Vec2F(pos), Vec2F(m_lastNonCollidingTile));
-if (!result775) return std::unexpected(std::move(result775.error()));
-if (std::move(*result775))
-        continue;
-
-      auto result776 = world();
-if (!result776) return std::unexpected(std::move(result776.error()));
-      auto liquid_level = result776->get().liquidLevel(pos);
-      if (liquid_level.liquid == empty_liquid_id || liquid_level.liquid == *liquid_id) {
-        auto result777 = world();
-if (!result777) return std::unexpected(std::move(result777.error()));
-        auto result778 = result777->get().modifyTile(pos, PlaceLiquid{*liquid_id, *quantity}, true);
-if (!result778) return std::unexpected(std::move(result778.error()));
-        break;
-      }
-    }
-
-  } else if (command == "projectile") {
-    if (isSlave())
-      return {};
-
-    auto type_result = parameters.get_string("type");
-    if (!type_result)
-      return std::unexpected(std::move(type_result.error()));
-    String projectile_type = std::move(*type_result);
-    auto config_result = parameters.get("config", JsonObject());
-    if (!config_result)
-      return std::unexpected(std::move(config_result.error()));
-    auto projectile_parameters = std::move(*config_result);
-    std::optional<JsonObject> parameter_updates;
-    auto set_parameter = [&](String key, Json value) -> std::expected<void, StarException> {
-      if (!parameter_updates) {
-        auto object = projectile_parameters.to_object();
-        if (!object)
-          return std::unexpected(std::move(object.error()));
-        parameter_updates.emplace(std::move(*object));
-      }
-      (*parameter_updates)[std::move(key)] = std::move(value);
-      return {};
+        auto result = operation(currentWorld->get());
+        if (!result)
+            progress.worldAction = std::move(operation);
+        return result;
     };
-    auto has_damage_team = projectile_parameters.contains("damageTeam");
-    if (!has_damage_team)
-      return std::unexpected(std::move(has_damage_team.error()));
-    if (!*has_damage_team && m_damageTeam) {
-      auto updated = set_parameter("damageTeam", m_damageTeam);
-      if (!updated)
-        return std::unexpected(std::move(updated.error()));
-    }
-    auto inherits_damage = parameters.contains("inheritDamageFactor");
-    if (!inherits_damage)
-      return std::unexpected(std::move(inherits_damage.error()));
-    if (*inherits_damage) {
-      auto has_power = projectile_parameters.contains("power");
-      if (!has_power)
-        return std::unexpected(std::move(has_power.error()));
-      if (!*has_power) {
-        auto damage_factor = parameters.get_float("inheritDamageFactor");
-        if (!damage_factor)
-          return std::unexpected(std::move(damage_factor.error()));
-        auto updated = set_parameter("power", m_power * *damage_factor);
-        if (!updated)
-          return std::unexpected(std::move(updated.error()));
-      }
-    }
-    auto inherits_speed = parameters.contains("inheritSpeedFactor");
-    if (!inherits_speed)
-      return std::unexpected(std::move(inherits_speed.error()));
-    if (*inherits_speed) {
-      auto speed_factor = parameters.get_float("inheritSpeedFactor");
-      if (!speed_factor)
-        return std::unexpected(std::move(speed_factor.error()));
-      auto updated = set_parameter(
-        "speed",
-        (m_movement_controller->velocity() - m_referenceVelocity.value_or(Vec2F{})).magnitude() * *speed_factor);
-      if (!updated)
-        return std::unexpected(std::move(updated.error()));
-    }
-    if (parameter_updates)
-      projectile_parameters = Json(std::move(*parameter_updates));
 
-    auto result791 = this->root().projectileDatabase();
-if (!result791) return std::unexpected(std::move(result791.error()));
-auto result792 = std::move(*result791)->createProjectile(projectile_type, projectile_parameters);
-if (!result792) return std::unexpected(std::move(result792.error()));
-auto projectile = std::move(*result792);
-    Vec2F offset;
-    auto result793 = parameters.contains("offset");
-if (!result793) return std::unexpected(std::move(result793.error()));
-if (std::move(*result793)) {
-      auto result794 = parameters.get_array("offset", {0.0f, 0.0f});
-if (!result794) return std::unexpected(std::move(result794.error()));
-auto result795 = json_to_vec2f(std::move(*result794));
-if (!result795) return std::unexpected(std::move(result795.error()));
-offset = std::move(*result795);
+    if (command == "tile") {
+        if (is_slave())
+            return {};
+
+        auto result733 = this->root().material_database();
+        if (!result733)
+            return std::unexpected(std::move(result733.error()));
+        auto materialDatabase = std::move(*result733);
+        List<MaterialId> tileDrops;
+        unsigned totalDrops = 0;
+        auto result734 = parameters.get_array("materials");
+        if (!result734)
+            return std::unexpected(std::move(result734.error()));
+        for (auto const& sets : std::move(*result734)) {
+            auto result735 = sets.get_uint("quantity", 1);
+            if (!result735)
+                return std::unexpected(std::move(result735.error()));
+            unsigned numDrops = std::move(*result735);
+            auto result736 = sets.get_string("kind");
+            if (!result736)
+                return std::unexpected(std::move(result736.error()));
+            auto result737 = materialDatabase->material_id(std::move(*result736));
+            if (!result737)
+                return std::unexpected(std::move(result737.error()));
+            auto mat = std::move(*result737);
+            for (unsigned i = 0; i < numDrops; i++)
+                tileDrops.push_back(mat);
+            totalDrops += numDrops;
+        }
+
+        auto result738 = world();
+        if (!result738)
+            return std::unexpected(std::move(result738.error()));
+        auto result739 = parameters.get_int("radius", 2);
+        if (!result739)
+            return std::unexpected(std::move(result739.error()));
+        auto result740 = result738->get().find_empty_tiles(lastNonCollidingTile_,
+                                                           std::move(*result739), totalDrops);
+        if (!result740)
+            return std::unexpected(std::move(result740.error()));
+        List<Vec2I> openSpaces = std::move(*result740);
+        if (openSpaces.size() < totalDrops) {
+            auto result741 =
+                this->root().logger().debug("Couldn't find a place for all the tile drops. {} "
+                                            "drops requested, {} spaces found.",
+                                            totalDrops, openSpaces.size());
+            if (!result741)
+                return std::unexpected(std::move(result741.error()));
+        }
+
+        auto result742 = parameters.get_bool("allowEntityOverlap", true);
+        if (!result742)
+            return std::unexpected(std::move(result742.error()));
+        bool allowEntityOverlap = std::move(*result742);
+
+        root().random().shuffle(tileDrops);
+        return runWorldAction(0,
+                              [spaces = std::move(openSpaces), drops = std::move(tileDrops),
+                               materialDatabase = std::move(materialDatabase), allowEntityOverlap,
+                               index = std::size_t(0), needsDrop = false,
+                               pendingDrop = std::shared_ptr<ItemDrop>{}](
+                                  World& world) mutable -> std::expected<void, StarException> {
+                                  for (; index < std::min(spaces.size(), drops.size()); ++index) {
+                                      auto const& position = spaces[index];
+                                      auto material = drops[index];
+                                      if (!needsDrop) {
+                                          auto placed =
+                                              world.modify_tile(position,
+                                                                PlaceMaterial{TileLayer::Foreground,
+                                                                              material,
+                                                                              MaterialHue()},
+                                                                allowEntityOverlap);
+                                          if (!placed) {
+                                              // The server can report an error notifying neighbors after placing the tile.
+                                              if (world.material(position, TileLayer::Foreground) ==
+                                                  material)
+                                                  ++index;
+                                              return std::unexpected(std::move(placed.error()));
+                                          }
+                                          if (*placed)
+                                              continue;
+                                          needsDrop = true;
+                                      }
+                                      if (!pendingDrop) {
+                                          auto descriptor =
+                                              materialDatabase->material_item_drop(material);
+                                          if (!descriptor)
+                                              return std::unexpected(std::move(descriptor.error()));
+                                          auto created =
+                                              ItemDrop::create_randomized_drop(world.root(),
+                                                                               std::move(
+                                                                                   *descriptor),
+                                                                               Vec2F(position));
+                                          if (!created)
+                                              return std::unexpected(std::move(created.error()));
+                                          pendingDrop = std::move(*created);
+                                      }
+                                      if (auto added = world.add_entity(pendingDrop); !added)
+                                          return added;
+                                      pendingDrop.reset();
+                                      needsDrop = false;
+                                  }
+                                  return {};
+                              });
+
+    } else if (command == "applysurfacemod") {
+        if (is_slave())
+            return {};
+
+        auto result753 = this->root().material_database();
+        if (!result753)
+            return std::unexpected(std::move(result753.error()));
+        auto materialDatabase = std::move(*result753);
+        std::optional<ModId> previousMod;
+        auto result754 = parameters.opt_string("previousMod");
+        if (!result754)
+            return std::unexpected(std::move(result754.error()));
+        if (auto previousName = std::move(*result754)) {
+            auto result755 = materialDatabase->mod_id(*previousName);
+            if (!result755)
+                return std::unexpected(std::move(result755.error()));
+            previousMod = std::move(*result755);
+        }
+        auto result756 = parameters.get_string("newMod");
+        if (!result756)
+            return std::unexpected(std::move(result756.error()));
+        auto result757 = materialDatabase->mod_id(std::move(*result756));
+        if (!result757)
+            return std::unexpected(std::move(result757.error()));
+        ModId newMod = std::move(*result757);
+        auto result758 = parameters.get_int("radius", 0);
+        if (!result758)
+            return std::unexpected(std::move(result758.error()));
+        int radius = std::move(*result758);
+        auto result759 = parameters.get_float("chance", 1.0f);
+        if (!result759)
+            return std::unexpected(std::move(result759.error()));
+        float chance = std::move(*result759);
+
+        Set<TileLayer> layers;
+        auto result760 = parameters.get_bool("foreground", true);
+        if (!result760)
+            return std::unexpected(std::move(result760.error()));
+        if (std::move(*result760))
+            layers.add(TileLayer::Foreground);
+        auto result761 = parameters.get_bool("background", false);
+        if (!result761)
+            return std::unexpected(std::move(result761.error()));
+        if (std::move(*result761))
+            layers.add(TileLayer::Background);
+
+        return runWorldAction(0,
+                              [layers = std::move(layers), center = collisionTile_, radius, chance,
+                               previousMod, newMod, nextLayer = std::size_t(0),
+                               x = collisionTile_[0] - radius, target = std::optional<Vec2I>{}](
+                                  World& world) mutable -> std::expected<void, StarException> {
+                                  std::size_t layerIndex = 0;
+                                  for (auto layer : layers) {
+                                      if (layerIndex++ < nextLayer)
+                                          continue;
+                                      for (; x <= center[0] + radius; ++x) {
+                                          if (!target &&
+                                              world.material({x, center[1] + radius + 1}, layer) ==
+                                                  EMPTY_MATERIAL_ID) {
+                                              for (int y = center[1] + radius;
+                                                   y >= center[1] - radius; --y) {
+                                                  Vec2I position(x, y);
+                                                  auto material = world.material(position, layer);
+                                                  // Empty cells also consumed a draw in the original scan.
+                                                  if (world.root().random().uniform_float() <=
+                                                          chance &&
+                                                      is_real_material(material) &&
+                                                      (!previousMod ||
+                                                       *previousMod == world.mod(position, layer)))
+                                                      target = position;
+                                                  if (material != EMPTY_MATERIAL_ID)
+                                                      break;
+                                              }
+                                          }
+                                          if (target) {
+                                              auto result =
+                                                  world.modify_tile(*target,
+                                                                    PlaceMod{layer, newMod, {}},
+                                                                    true);
+                                              if (!result) {
+                                                  if (world.mod(*target, layer) == newMod) {
+                                                      target.reset();
+                                                      ++x;
+                                                  }
+                                                  return std::unexpected(std::move(result.error()));
+                                              }
+                                              target.reset();
+                                          }
+                                      }
+                                      x = center[0] - radius;
+                                      ++nextLayer;
+                                  }
+                                  return {};
+                              });
+
+    } else if (command == "liquid") {
+        if (is_slave())
+            return {};
+
+        auto quantity = parameters.get_float("quantity", 1.0f);
+        if (!quantity)
+            return std::unexpected(std::move(quantity.error()));
+        auto liquidsDatabase = this->root().liquids_database();
+        if (!liquidsDatabase)
+            return std::unexpected(std::move(liquidsDatabase.error()));
+        auto liquidName = parameters.get_string("liquid");
+        if (!liquidName)
+            return std::unexpected(std::move(liquidName.error()));
+        auto liquidId = (*liquidsDatabase)->liquid_id(*liquidName);
+        if (!liquidId)
+            return std::unexpected(std::move(liquidId.error()));
+        auto result771 = world();
+        if (!result771)
+            return std::unexpected(std::move(result771.error()));
+        auto result772 = parameters.get_int("radius", 5);
+        if (!result772)
+            return std::unexpected(std::move(result772.error()));
+        auto result773 =
+            result771->get().find_empty_tiles(lastNonCollidingTile_, std::move(*result772), 50);
+        if (!result773)
+            return std::unexpected(std::move(result773.error()));
+        auto empty = std::move(*result773);
+        for (Vec2I pos : empty) {
+            auto result774 = world();
+            if (!result774)
+                return std::unexpected(std::move(result774.error()));
+            auto result775 =
+                result774->get().line_tile_collision(Vec2F(pos), Vec2F(lastNonCollidingTile_));
+            if (!result775)
+                return std::unexpected(std::move(result775.error()));
+            if (std::move(*result775))
+                continue;
+
+            auto result776 = world();
+            if (!result776)
+                return std::unexpected(std::move(result776.error()));
+            auto liquidLevel = result776->get().liquid_level(pos);
+            if (liquidLevel.liquid == EMPTY_LIQUID_ID || liquidLevel.liquid == *liquidId) {
+                return runWorldAction(0,
+                                      [pos, id = *liquidId, amount = *quantity,
+                                       committed = false](World& world) mutable
+                                          -> std::expected<void, StarException> {
+                                          if (committed)
+                                              return {};
+                                          auto before = world.liquid_level(pos);
+                                          auto result =
+                                              world.modify_tile(pos, PlaceLiquid{id, amount}, true);
+                                          if (!result) {
+                                              auto after = world.liquid_level(pos);
+                                              committed = after.liquid != before.liquid ||
+                                                          after.level != before.level;
+                                              return std::unexpected(std::move(result.error()));
+                                          }
+                                          return {};
+                                      });
+            }
+        }
+
+    } else if (command == "projectile") {
+        if (is_slave())
+            return {};
+
+        auto typeResult = parameters.get_string("type");
+        if (!typeResult)
+            return std::unexpected(std::move(typeResult.error()));
+        String projectileType = std::move(*typeResult);
+        auto configResult = parameters.get("config", JsonObject());
+        if (!configResult)
+            return std::unexpected(std::move(configResult.error()));
+        auto projectileParameters = std::move(*configResult);
+        std::optional<JsonObject> parameterUpdates;
+        auto setParameter = [&](String key, Json value) -> std::expected<void, StarException> {
+            if (!parameterUpdates) {
+                auto object = projectileParameters.to_object();
+                if (!object)
+                    return std::unexpected(std::move(object.error()));
+                parameterUpdates.emplace(std::move(*object));
+            }
+            (*parameterUpdates)[std::move(key)] = std::move(value);
+            return {};
+        };
+        auto hasDamageTeam = projectileParameters.contains("damageTeam");
+        if (!hasDamageTeam)
+            return std::unexpected(std::move(hasDamageTeam.error()));
+        if (!*hasDamageTeam && damageTeam_) {
+            auto updated = setParameter("damageTeam", damageTeam_);
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+        }
+        auto inheritsDamage = parameters.contains("inheritDamageFactor");
+        if (!inheritsDamage)
+            return std::unexpected(std::move(inheritsDamage.error()));
+        if (*inheritsDamage) {
+            auto hasPower = projectileParameters.contains("power");
+            if (!hasPower)
+                return std::unexpected(std::move(hasPower.error()));
+            if (!*hasPower) {
+                auto damageFactor = parameters.get_float("inheritDamageFactor");
+                if (!damageFactor)
+                    return std::unexpected(std::move(damageFactor.error()));
+                auto updated = setParameter("power", power_ * *damageFactor);
+                if (!updated)
+                    return std::unexpected(std::move(updated.error()));
+            }
+        }
+        auto inheritsSpeed = parameters.contains("inheritSpeedFactor");
+        if (!inheritsSpeed)
+            return std::unexpected(std::move(inheritsSpeed.error()));
+        if (*inheritsSpeed) {
+            auto speedFactor = parameters.get_float("inheritSpeedFactor");
+            if (!speedFactor)
+                return std::unexpected(std::move(speedFactor.error()));
+            auto updated = setParameter("speed", (movementController_->velocity() -
+                                                  referenceVelocity_.value_or(Vec2F{}))
+                                                         .magnitude() *
+                                                     *speedFactor);
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+        }
+        if (parameterUpdates)
+            projectileParameters = Json(std::move(*parameterUpdates));
+
+        auto result791 = this->root().projectile_database();
+        if (!result791)
+            return std::unexpected(std::move(result791.error()));
+        auto result792 =
+            std::move(*result791)->create_projectile(projectileType, projectileParameters);
+        if (!result792)
+            return std::unexpected(std::move(result792.error()));
+        auto projectile = std::move(*result792);
+        Vec2F offset;
+        auto result793 = parameters.contains("offset");
+        if (!result793)
+            return std::unexpected(std::move(result793.error()));
+        if (std::move(*result793)) {
+            auto result794 = parameters.get_array("offset", {0.0f, 0.0f});
+            if (!result794)
+                return std::unexpected(std::move(result794.error()));
+            auto result795 = json_to_vec2f(std::move(*result794));
+            if (!result795)
+                return std::unexpected(std::move(result795.error()));
+            offset = std::move(*result795);
+        } else {
+            auto result796 = parameters.contains("offsetRange");
+            if (!result796)
+                return std::unexpected(std::move(result796.error()));
+            if (std::move(*result796)) {
+                auto result797 = parameters.get("offsetRange");
+                if (!result797)
+                    return std::unexpected(std::move(result797.error()));
+                auto result798 = json_to_vec4f(std::move(*result797));
+                if (!result798)
+                    return std::unexpected(std::move(result798.error()));
+                auto offsetRange = std::move(*result798);
+                auto result799 =
+                    this->root().random().uniform_float(offsetRange[0], offsetRange[2]);
+                if (!result799)
+                    return std::unexpected(std::move(result799.error()));
+                auto result800 =
+                    this->root().random().uniform_float(offsetRange[1], offsetRange[3]);
+                if (!result800)
+                    return std::unexpected(std::move(result800.error()));
+                offset = Vec2F(std::move(*result799), std::move(*result800));
+            }
+        }
+        if (referenceVelocity_)
+            projectile->set_reference_velocity(referenceVelocity_);
+        projectile->set_initial_position(position() + offset);
+        auto result801 = parameters.contains("direction");
+        if (!result801)
+            return std::unexpected(std::move(result801.error()));
+        if (std::move(*result801)) {
+            auto result802 = parameters.get("direction");
+            if (!result802)
+                return std::unexpected(std::move(result802.error()));
+            auto result803 = json_to_vec2f(std::move(*result802));
+            if (!result803)
+                return std::unexpected(std::move(result803.error()));
+            projectile->set_initial_direction(std::move(*result803));
+        } else {
+            float angle = movementController_->rotation();
+            float angleAdjust = 0;
+            auto result804 = parameters.contains("angle");
+            if (!result804)
+                return std::unexpected(std::move(result804.error()));
+            if (std::move(*result804)) {
+                auto result805 = parameters.get_float("angle");
+                if (!result805)
+                    return std::unexpected(std::move(result805.error()));
+                angle = std::move(*result805) * std::numbers::pi / 180.0f;
+            }
+            auto result806 = parameters.contains("fuzzAngle");
+            if (!result806)
+                return std::unexpected(std::move(result806.error()));
+            if (std::move(*result806)) {
+                auto result807 = this->root().random().uniform_float(-1, 1);
+                if (!result807)
+                    return std::unexpected(std::move(result807.error()));
+                auto result808 = parameters.get_float("fuzzAngle");
+                if (!result808)
+                    return std::unexpected(std::move(result808.error()));
+                angleAdjust +=
+                    std::move(*result807) * std::move(*result808) * std::numbers::pi / 180.0f;
+            }
+            auto result809 = parameters.contains("angleAdjust");
+            if (!result809)
+                return std::unexpected(std::move(result809.error()));
+            if (std::move(*result809)) {
+                auto result810 = parameters.get_float("angleAdjust");
+                if (!result810)
+                    return std::unexpected(std::move(result810.error()));
+                angleAdjust += std::move(*result810) * std::numbers::pi / 180.0f;
+            }
+            auto result811 = parameters.contains("autoFlipAdjust");
+            if (!result811)
+                return std::unexpected(std::move(result811.error()));
+            bool condition813 = static_cast<bool>(std::move(*result811));
+            if (condition813) {
+                auto result812 = parameters.get_bool("autoFlipAdjust");
+                if (!result812)
+                    return std::unexpected(std::move(result812.error()));
+                condition813 = static_cast<bool>(std::move(*result812));
+            }
+            if (condition813) {
+                if (Vec2F::with_angle(movementController_->rotation())[0] < 0)
+                    angleAdjust = -angleAdjust;
+            }
+            auto result814 = parameters.contains("autoFlipAngle");
+            if (!result814)
+                return std::unexpected(std::move(result814.error()));
+            bool condition816 = static_cast<bool>(std::move(*result814));
+            if (condition816) {
+                auto result815 = parameters.get_bool("autoFlipAngle");
+                if (!result815)
+                    return std::unexpected(std::move(result815.error()));
+                condition816 = static_cast<bool>(std::move(*result815));
+            }
+            if (condition816) {
+                if (Vec2F::with_angle(movementController_->rotation())[0] < 0)
+                    angle = -angle;
+            }
+            angle += angleAdjust;
+            projectile->set_initial_direction(Vec2F::with_angle(angle, 1.0f));
+        }
+        projectile->set_source_entity(sourceEntity_, false);
+        projectile->set_power_multiplier(powerMultiplier_);
+
+        // if the entity no longer exists and no explicit damage team is set, inherit damage team
+        bool condition818 = static_cast<bool>(!projectile->damageTeam_);
+        if (condition818) {
+            auto result817 = world();
+            if (!result817)
+                return std::unexpected(std::move(result817.error()));
+            condition818 = static_cast<bool>(!result817->get().entity(sourceEntity_));
+        }
+        if (condition818)
+            projectile->set_damage_team(get_team());
+
+        auto result819 = parameters.get_uint("delaySteps", 0);
+        if (!result819)
+            return std::unexpected(std::move(result819.error()));
+        return runWorldAction(*result819, [projectile = std::move(projectile)](World& world) {
+            return world.add_entity(projectile);
+        });
+
+    } else if (command == "spark") {
+        auto result821 = world();
+        if (!result821)
+            return std::unexpected(std::move(result821.error()));
+        if (!result821->get().is_client())
+            return {};
+
+        auto result822 = world();
+        if (!result822)
+            return std::unexpected(std::move(result822.error()));
+        auto collisionMaterial = result822->get().material(collisionTile_, TileLayer::Foreground);
+        if (!collision_ || collisionMaterial == EMPTY_MATERIAL_ID)
+            return {};
+
+        auto result823 = world();
+        if (!result823)
+            return std::unexpected(std::move(result823.error()));
+        auto result824 = spark_block_(this->root(), result823->get(), collisionTile_, position());
+        if (!result824)
+            return std::unexpected(std::move(result824.error()));
+        for (auto& particle : std::move(*result824)) {
+            // enable trails and such
+            particle.approach += Vec2F(0.0f, 5.0f);
+            particle.velocity += Vec2F(this->root().random().uniform_float() - 0.5f,
+                                       5.0f + this->root().random().uniform_float());
+            particle.velocity += 10.0f * Vec2F(1.0f - 2.0f * this->root().random().uniform_float(),
+                                               1.0f - 2.0f * this->root().random().uniform_float());
+            particle.finalVelocity = 0.5f * (particle.finalVelocity +
+                                             Vec2F(this->root().random().uniform_float() - 0.5f,
+                                                   -20.0f + this->root().random().uniform_float()));
+            particle.trail = true;
+
+            pendingRenderables_.push_back(std::move(particle));
+        }
+
+    } else if (command == "particle") {
+        auto result825 = world();
+        if (!result825)
+            return std::unexpected(std::move(result825.error()));
+        if (!result825->get().is_client())
+            return {};
+
+        auto result826 = this->root().particle_database();
+        if (!result826)
+            return std::unexpected(std::move(result826.error()));
+        auto result827 = parameters.get("specification");
+        if (!result827)
+            return std::unexpected(std::move(result827.error()));
+        auto result828 = std::move(*result826)->particle(std::move(*result827));
+        if (!result828)
+            return std::unexpected(std::move(result828.error()));
+        Particle particle = std::move(*result828);
+        particle.position = particle.position.rotate(movementController_->rotation());
+        auto result829 = parameters.get_bool("rotate", false);
+        if (!result829)
+            return std::unexpected(std::move(result829.error()));
+        if (std::move(*result829)) {
+            particle.rotation = movementController_->rotation();
+            particle.velocity = particle.velocity.rotate(movementController_->rotation());
+        }
+        particle.translate(position());
+        particle.velocity += referenceVelocity_.value_or(Vec2F{});
+        pendingRenderables_.push_back(std::move(particle));
+
+    } else if (command == "explosion") {
+        if (is_slave())
+            return {};
+
+        auto result830 = parameters.get_float("foregroundRadius");
+        if (!result830)
+            return std::unexpected(std::move(result830.error()));
+        float foregroundRadius = std::move(*result830);
+        auto result831 = parameters.get_float("backgroundRadius");
+        if (!result831)
+            return std::unexpected(std::move(result831.error()));
+        float backgroundRadius = std::move(*result831);
+        auto result832 = parameters.get_float("explosiveDamageAmount");
+        if (!result832)
+            return std::unexpected(std::move(result832.error()));
+        float explosiveDamageAmount = std::move(*result832);
+        auto result833 = parameters.get_string("tileDamageType", "explosive");
+        if (!result833)
+            return std::unexpected(std::move(result833.error()));
+        if (!TILE_DAMAGE_TYPE_NAMES)
+            return std::unexpected(TILE_DAMAGE_TYPE_NAMES.error());
+        auto result834 = TILE_DAMAGE_TYPE_NAMES->get_left(std::move(*result833));
+        if (!result834)
+            return std::unexpected(std::move(result834.error()));
+        auto damageType = result834->get();
+        auto result835 = parameters.get_uint("harvestLevel", 0);
+        if (!result835)
+            return std::unexpected(std::move(result835.error()));
+        unsigned harvestLevel = std::move(*result835);
+        Vec2F explosionPosition = position();
+
+        auto result836 = parameters.get_uint("delaySteps", 0);
+        if (!result836)
+            return std::unexpected(std::move(result836.error()));
+        return runWorldAction(*result836,
+                              [foregroundRadius, backgroundRadius, explosionPosition, damageType,
+                               explosiveDamageAmount, harvestLevel,
+                               sourceEntityId = source_entity(), layer = 0](
+                                  World& world) mutable -> std::expected<void, StarException> {
+                                  for (; layer < 2;) {
+                                      bool foreground = layer == 0;
+                                      auto result =
+                                          world.damage_tiles(tile_area_brush(foreground
+                                                                                 ? foregroundRadius
+                                                                                 : backgroundRadius,
+                                                                             explosionPosition,
+                                                                             false),
+                                                             foreground ? TileLayer::Foreground
+                                                                        : TileLayer::Background,
+                                                             explosionPosition,
+                                                             {damageType, explosiveDamageAmount,
+                                                              harvestLevel},
+                                                             sourceEntityId);
+                                      // A server damage group may have mutated an unknown subset before
+                                      // returning an error. Never replay that group; resume at the next
+                                      // layer. The client validates the group before queueing any packets.
+                                      if (result || !world.is_client())
+                                          ++layer;
+                                      if (!result)
+                                          return std::unexpected(std::move(result.error()));
+                                  }
+                                  return {};
+                              });
+
+    } else if (command == "spawnmonster") {
+        if (is_master() && progress.index == 0) {
+            if (!progress.pendingSpawn) {
+                auto type = parameters.get_string("type");
+                if (!type)
+                    return std::unexpected(std::move(type.error()));
+                auto arguments = parameters.get_object("arguments", JsonObject{});
+                if (!arguments)
+                    return std::unexpected(std::move(arguments.error()));
+                auto level = parameters_.get_float("level", 0.0f).and_then([&](float defaultLevel) {
+                    return parameters.get_float("level", defaultLevel);
+                });
+                if (!level)
+                    return std::unexpected(std::move(level.error()));
+                auto database = root().monster_database();
+                if (!database)
+                    return std::unexpected(std::move(database.error()));
+                auto variant = (*database)->random_monster(*type, *arguments);
+                if (!variant)
+                    return std::unexpected(std::move(variant.error()));
+                auto created = (*database)->create_monster(std::move(*variant), *level);
+                if (!created)
+                    return std::unexpected(std::move(created.error()));
+                auto spawnPosition = position();
+                auto offset = parameters.find("offset");
+                if (!offset)
+                    return std::unexpected(std::move(offset.error()));
+                if (*offset) {
+                    auto parsed = json_to_vec2f((*offset)->get());
+                    if (!parsed)
+                        return std::unexpected(std::move(parsed.error()));
+                    spawnPosition += *parsed;
+                }
+                (*created)->set_position(spawnPosition);
+                progress.pendingSpawn = std::move(*created);
+            }
+            auto currentWorld = world();
+            if (!currentWorld)
+                return std::unexpected(std::move(currentWorld.error()));
+            if (auto added = currentWorld->get().add_entity(progress.pendingSpawn); !added)
+                return added;
+            progress.pendingSpawn.reset();
+            progress.index = 1;
+        }
+
+        auto result850 = world();
+        if (!result850)
+            return std::unexpected(std::move(result850.error()));
+        bool condition852 = static_cast<bool>(result850->get().is_client());
+        if (condition852) {
+            auto result851 = parameters.contains("particle");
+            if (!result851)
+                return std::unexpected(std::move(result851.error()));
+            condition852 = static_cast<bool>(std::move(*result851));
+        }
+        if (condition852) {
+            auto result853 = parameters.get_object("particle");
+            if (!result853)
+                return std::unexpected(std::move(result853.error()));
+            auto result854 = Particle::create(root(), std::move(*result853));
+            if (!result854)
+                return std::unexpected(std::move(result854.error()));
+            auto particle = std::move(*result854);
+            particle.translate(position());
+            particle.velocity += referenceVelocity_.value_or(Vec2F{});
+            pendingRenderables_.push_back(std::move(particle));
+        }
+
+    } else if (command == "item") {
+        if (is_slave())
+            return {};
+
+        auto result855 = parameters.get_string("name");
+        if (!result855)
+            return std::unexpected(std::move(result855.error()));
+        String const name = std::move(*result855);
+        auto result856 = parameters.get_int("count", 1);
+        if (!result856)
+            return std::unexpected(std::move(result856.error()));
+        std::size_t count = std::move(*result856);
+        auto result857 = parameters.get_object("data", JsonObject{});
+        if (!result857)
+            return std::unexpected(std::move(result857.error()));
+        JsonObject data = std::move(*result857);
+
+        auto result858 = ItemDescriptor::create(name, count, data);
+        if (!result858)
+            return std::unexpected(std::move(result858.error()));
+        auto result859 =
+            ItemDrop::create_randomized_drop(this->root(), std::move(*result858), position());
+        if (!result859)
+            return std::unexpected(std::move(result859.error()));
+        auto itemDrop = std::move(*result859);
+        return runWorldAction(0, [itemDrop = std::move(itemDrop)](World& world) {
+            return world.add_entity(itemDrop);
+        });
+
+    } else if (command == "sound") {
+        auto result862 = world();
+        if (!result862)
+            return std::unexpected(std::move(result862.error()));
+        if (!result862->get().is_client())
+            return {};
+
+        auto result863 = this->root().assets();
+        if (!result863)
+            return std::unexpected(std::move(result863.error()));
+        if (!progress.selected) {
+            auto options = parameters.get("options").and_then(
+                [](Json const& value) { return value.array_ptr(); });
+            if (!options)
+                return std::unexpected(std::move(options.error()));
+            auto selected = root().random().sample_ref(**options);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            progress.selected.emplace(selected->get());
+        }
+        auto soundPath = progress.selected->to_string();
+        if (!soundPath)
+            return std::unexpected(std::move(soundPath.error()));
+        auto result866 = (*result863)->audio(*soundPath);
+        if (!result866)
+            return std::unexpected(std::move(result866.error()));
+        auto result1275 = AudioInstance::create(*std::move(*result866));
+        if (!result1275)
+            return std::unexpected(std::move(result1275.error()));
+        std::shared_ptr<AudioInstance> sound = std::move(*result1275);
+        sound->set_position(position());
+        auto result867 = parameters.get_float("volume", 1.0f);
+        if (!result867)
+            return std::unexpected(std::move(result867.error()));
+        sound->set_volume(std::move(*result867));
+        auto result868 = parameters.get_float("pitch", 1.0f);
+        if (!result868)
+            return std::unexpected(std::move(result868.error()));
+        sound->set_pitch_multiplier(std::move(*result868));
+        pendingRenderables_.push_back(std::move(sound));
+
+    } else if (command == "light") {
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        if (!currentWorld->get().is_client())
+            return {};
+
+        auto color = parameters.get("color").and_then(
+            [](Json const& value) { return json_to_color(value); });
+        if (!color)
+            return std::unexpected(std::move(color.error()));
+        auto point = parameters.get_bool("pointLight", true);
+        if (!point)
+            return std::unexpected(std::move(point.error()));
+        pendingRenderables_.push_back(LightSource{position(), color->to_rgb_f(),
+                                                  *point ? LightType::Point : LightType::Spread});
+
+    } else if (command == "option") {
+        if (!progress.selected) {
+            auto options = parameters.get("options").and_then(
+                [](Json const& value) { return value.array_ptr(); });
+            if (!options)
+                return std::unexpected(std::move(options.error()));
+            if ((*options)->empty())
+                return {};
+            auto selected = root().random().sample_ref(**options);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            progress.selected.emplace(selected->get());
+        }
+        return process_child_action_(*progress.selected, progress, active);
+
+    } else if (command == "actions") {
+        auto actions =
+            parameters.get("list").and_then([](Json const& value) { return value.array_ptr(); });
+        if (!actions)
+            return std::unexpected(std::move(actions.error()));
+        return process_action_list_(**actions, progress, active);
+
+    } else if (command == "loop") {
+        auto count = parameters.get_int("count");
+        if (!count)
+            return std::unexpected(std::move(count.error()));
+        auto body =
+            parameters.get("body").and_then([](Json const& value) { return value.array_ptr(); });
+        if (!body)
+            return std::unexpected(std::move(body.error()));
+        auto iterations = static_cast<int>(*count);
+        if (iterations > 0 && !(*body)->empty()) {
+            for (; progress.iteration < static_cast<std::size_t>(iterations);
+                 ++progress.iteration) {
+                if (auto result = process_action_list_(**body, progress, active); !result)
+                    return result;
+                progress.index = 0;
+            }
+        }
+
+    } else if (command == "config") {
+        auto assets = root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto file = parameters.get_string("file");
+        if (!file)
+            return std::unexpected(std::move(file.error()));
+        // Assets validates the absolute path syntax. Only the filesystem base is
+        // case-insensitive; JSON keys and embedded bytes are not.
+        auto path = AssetPath::split(*file);
+        if (!AssetPath::is_embedded(path.basePath)) {
+            auto base = path.basePath.to_lower();
+            if (!base)
+                return std::unexpected(std::move(base.error()));
+            path.basePath = std::move(*base);
+        }
+        auto loaded = (*assets)->json(AssetPath::join(path));
+        if (!loaded)
+            return std::unexpected(std::move(loaded.error()));
+        std::shared_ptr<JsonObject const> object;
+        if (loaded->is_type(Json::Type::Object)) {
+            auto borrowed = loaded->object_ptr();
+            if (!borrowed)
+                return std::unexpected(std::move(borrowed.error()));
+            object = std::move(*borrowed);
+        }
+        if (std::ranges::any_of(active, [&](ActionReference const& entry) {
+                // Storage identity covers equivalent selectors, e.g. list[0] and list.0.
+                return entry.path == path || (object && entry.object == object);
+            })) {
+            String chain;
+            for (auto const& entry : active) {
+                chain.append(entry.file);
+                chain.append(" -> ");
+            }
+            chain.append(*file);
+            return std::unexpected(
+                StarException::format("Recursive projectile config action: {}", chain));
+        }
+        active.push_back({*file, path, object});
+        auto result = process_child_action_(*loaded, progress, active);
+        active.pop_back();
+        return result;
+
     } else {
-auto result796 = parameters.contains("offsetRange");
-if (!result796) return std::unexpected(std::move(result796.error()));
-if (std::move(*result796)) {
-      auto result797 = parameters.get("offsetRange");
-if (!result797) return std::unexpected(std::move(result797.error()));
-auto result798 = json_to_vec4f(std::move(*result797));
-if (!result798) return std::unexpected(std::move(result798.error()));
-auto offsetRange = std::move(*result798);
-      auto result799 = this->root().random().uniform_float(offsetRange[0], offsetRange[2]);
-if (!result799) return std::unexpected(std::move(result799.error()));
-auto result800 = this->root().random().uniform_float(offsetRange[1], offsetRange[3]);
-if (!result800) return std::unexpected(std::move(result800.error()));
-offset = Vec2F(std::move(*result799), std::move(*result800));
+        return std::unexpected(
+            StarException(Star::format("Unknown projectile reap command {}", command)));
     }
+    return {};
 }
-    if (m_referenceVelocity)
-      projectile->setReferenceVelocity(m_referenceVelocity);
-    projectile->setInitialPosition(position() + offset);
-    auto result801 = parameters.contains("direction");
-if (!result801) return std::unexpected(std::move(result801.error()));
-if (std::move(*result801)) {
-      auto result802 = parameters.get("direction");
-if (!result802) return std::unexpected(std::move(result802.error()));
-auto result803 = json_to_vec2f(std::move(*result802));
-if (!result803) return std::unexpected(std::move(result803.error()));
-projectile->setInitialDirection(std::move(*result803));
-    } else {
-      float angle = m_movement_controller->rotation();
-      float angleAdjust = 0;
-      auto result804 = parameters.contains("angle");
-if (!result804) return std::unexpected(std::move(result804.error()));
-if (std::move(*result804))
-        {
-auto result805 = parameters.get_float("angle");
-if (!result805) return std::unexpected(std::move(result805.error()));
-angle = std::move(*result805) * std::numbers::pi / 180.0f;
-}
-      auto result806 = parameters.contains("fuzzAngle");
-if (!result806) return std::unexpected(std::move(result806.error()));
-if (std::move(*result806))
-        {
-auto result807 = this->root().random().uniform_float(-1, 1);
-if (!result807) return std::unexpected(std::move(result807.error()));
-auto result808 = parameters.get_float("fuzzAngle");
-if (!result808) return std::unexpected(std::move(result808.error()));
-angleAdjust += std::move(*result807) * std::move(*result808) * std::numbers::pi / 180.0f;
-}
-      auto result809 = parameters.contains("angleAdjust");
-if (!result809) return std::unexpected(std::move(result809.error()));
-if (std::move(*result809))
-        {
-auto result810 = parameters.get_float("angleAdjust");
-if (!result810) return std::unexpected(std::move(result810.error()));
-angleAdjust += std::move(*result810) * std::numbers::pi / 180.0f;
-}
-      auto result811 = parameters.contains("autoFlipAdjust");
-if (!result811) return std::unexpected(std::move(result811.error()));
-bool condition813 = static_cast<bool>(std::move(*result811));
-if (condition813) {
-auto result812 = parameters.get_bool("autoFlipAdjust");
-if (!result812) return std::unexpected(std::move(result812.error()));
-condition813 = static_cast<bool>(std::move(*result812));
-}
-if (condition813) {
-  if (Vec2F::with_angle(m_movement_controller->rotation())[0] < 0)
-    angleAdjust = -angleAdjust;
-      }
-      auto result814 = parameters.contains("autoFlipAngle");
-if (!result814) return std::unexpected(std::move(result814.error()));
-bool condition816 = static_cast<bool>(std::move(*result814));
-if (condition816) {
-auto result815 = parameters.get_bool("autoFlipAngle");
-if (!result815) return std::unexpected(std::move(result815.error()));
-condition816 = static_cast<bool>(std::move(*result815));
-}
-if (condition816) {
-  if (Vec2F::with_angle(m_movement_controller->rotation())[0] < 0)
-    angle = -angle;
-      }
-      angle += angleAdjust;
-      projectile->setInitialDirection(Vec2F::with_angle(angle, 1.0f));
-    }
-    projectile->setSourceEntity(m_sourceEntity, false);
-    projectile->setPowerMultiplier(m_powerMultiplier);
-    
-    // if the entity no longer exists and no explicit damage team is set, inherit damage team
-    bool condition818 = static_cast<bool>(!projectile->m_damageTeam);
-if (condition818) {
-auto result817 = world();
-if (!result817) return std::unexpected(std::move(result817.error()));
-condition818 = static_cast<bool>(!result817->get().entity(m_sourceEntity));
-}
-if (condition818)
-      projectile->setTeam(getTeam());
 
-    auto result819 = parameters.get_uint("delaySteps", 0);
-if (!result819) return std::unexpected(std::move(result819.error()));
-auto result820 = doWithDelay(std::move(*result819), [projectile](World& world)  -> std::expected<void, StarException> { auto result656 = world.addEntity(projectile);
-if (!result656) return std::unexpected(std::move(result656.error()));   return {};
-});
-if (!result820) return std::unexpected(std::move(result820.error()));
-
-  } else if (command == "spark") {
-    auto result821 = world();
-if (!result821) return std::unexpected(std::move(result821.error()));
-if (!result821->get().isClient())
-      return {};
-
-    auto result822 = world();
-if (!result822) return std::unexpected(std::move(result822.error()));
-auto collisionMaterial = result822->get().material(m_collisionTile, TileLayer::Foreground);
-    if (!m_collision || collisionMaterial == empty_material_id)
-      return {};
-
-    auto result823 = world();
-if (!result823) return std::unexpected(std::move(result823.error()));
-auto result824 = sparkBlock(this->root(), result823->get(), m_collisionTile, position());
-if (!result824) return std::unexpected(std::move(result824.error()));
-for (auto& particle : std::move(*result824)) {
-      // enable trails and such
-      particle.approach += Vec2F(0.0f, 5.0f);
-      particle.velocity += Vec2F(this->root().random().uniform_float() - 0.5f, 5.0f + this->root().random().uniform_float());
-      particle.velocity += 10.0f * Vec2F(1.0f - 2.0f * this->root().random().uniform_float(), 1.0f - 2.0f * this->root().random().uniform_float());
-      particle.final_velocity = 0.5f * (particle.final_velocity + Vec2F(this->root().random().uniform_float() - 0.5f, -20.0f + this->root().random().uniform_float()));
-      particle.trail = true;
-
-      m_pendingRenderables.push_back(std::move(particle));
+std::expected<void, StarException> Projectile::tick_shared_(float dt) {
+    if (!config_->orientationLocked && !movementController_->sticking_direction()) {
+        auto apparentVelocity =
+            movementController_->velocity() - referenceVelocity_.value_or(Vec2F{});
+        if (apparentVelocity != Vec2F())
+            movementController_->set_rotation(apparentVelocity.angle());
     }
 
-  } else if (command == "particle") {
-    auto result825 = world();
-if (!result825) return std::unexpected(std::move(result825.error()));
-if (!result825->get().isClient())
-      return {};
+    animationTime_ += dt;
+    frame_ = frame_at_(animationTime_, timeToLive_);
 
-    auto result826 = this->root().particle_database();
-if (!result826) return std::unexpected(std::move(result826.error()));
-auto result827 = parameters.get("specification");
-if (!result827) return std::unexpected(std::move(result827.error()));
-auto result828 = std::move(*result826)->particle(std::move(*result827));
-if (!result828) return std::unexpected(std::move(result828.error()));
-Particle particle = std::move(*result828);
-    particle.position = particle.position.rotate(m_movement_controller->rotation());
-    auto result829 = parameters.get_bool("rotate", false);
-if (!result829) return std::unexpected(std::move(result829.error()));
-if (std::move(*result829)) {
-      particle.rotation = m_movement_controller->rotation();
-      particle.velocity = particle.velocity.rotate(m_movement_controller->rotation());
+    effectEmitter_->set_source_position("normal", position());
+    effectEmitter_->set_direction(get_angle_side(movementController_->rotation(), true).second);
+    auto result719 = effectEmitter_->tick(dt, *entity_mode());
+    if (!result719)
+        return std::unexpected(std::move(result719.error()));
+
+    // Preserve wire coalescing within a tick, but not across failed dispatches.
+    if (collisionEvent_.pull_occurred())
+        ++pendingCollisions_;
+    if (auto result = process_pending_collisions_(); !result)
+        return result;
+
+    auto dispatch = [&](Json const& action, bool repeat, ActionProgress& progress) {
+        std::vector<ActionReference> active;
+        if (repeat || !hiddenOneShots_)
+            return process_action_(action, progress, active);
+        // Keep only this one-shot's presentation output, including any successful
+        // prefix before a retry. Gameplay and repeating actions stay on their clocks.
+        pendingRenderables_.swap(*hiddenOneShots_);
+        auto restore = make_scope_exit([&] { pendingRenderables_.swap(*hiddenOneShots_); });
+        return process_action_(action, progress, active);
+    };
+
+    std::optional<std::size_t> resumed;
+    if (periodicRetry_) {
+        auto index = periodicRetry_->index;
+        auto& [timer, repeat, action] = periodicActions_[index];
+        if (auto result = dispatch(action, repeat, periodicRetry_->progress); !result)
+            return result;
+        periodicRetry_.reset();
+        if (repeat)
+            resumed = index;
+        else
+            periodicActions_.erase(periodicActions_.begin() + index);
     }
-    particle.translate(position());
-    particle.velocity += m_referenceVelocity.value_or(Vec2F{});
-    m_pendingRenderables.push_back(std::move(particle));
-
-  } else if (command == "explosion") {
-    if (isSlave())
-      return {};
-
-    auto result830 = parameters.get_float("foregroundRadius");
-if (!result830) return std::unexpected(std::move(result830.error()));
-float foregroundRadius = std::move(*result830);
-    auto result831 = parameters.get_float("backgroundRadius");
-if (!result831) return std::unexpected(std::move(result831.error()));
-float backgroundRadius = std::move(*result831);
-    auto result832 = parameters.get_float("explosiveDamageAmount");
-if (!result832) return std::unexpected(std::move(result832.error()));
-float explosiveDamageAmount = std::move(*result832);
-    auto result833 = parameters.get_string("tileDamageType", "explosive");
-if (!result833) return std::unexpected(std::move(result833.error()));
-if (!tile_damage_type_names) return std::unexpected(tile_damage_type_names.error());
-auto result834 = tile_damage_type_names->get_left(std::move(*result833));
-if (!result834) return std::unexpected(std::move(result834.error()));
-auto damageType = result834->get();
-    auto result835 = parameters.get_uint("harvestLevel", 0);
-if (!result835) return std::unexpected(std::move(result835.error()));
-unsigned harvestLevel = std::move(*result835);
-    Vec2F explosionPosition = position();
-
-    auto result836 = parameters.get_uint("delaySteps", 0);
-if (!result836) return std::unexpected(std::move(result836.error()));
-auto result837 = doWithDelay(std::move(*result836),
-        [foregroundRadius, backgroundRadius, explosionPosition, damageType,
-            explosiveDamageAmount, harvestLevel, sourceEntityId = sourceEntity()](World& world)  -> std::expected<void, StarException> {
-        auto result654 = world.damageTiles(tile_area_brush(foregroundRadius, explosionPosition, false),
-            TileLayer::Foreground,
-            explosionPosition,
-            {damageType, explosiveDamageAmount, harvestLevel},
-            sourceEntityId);
-if (!result654) return std::unexpected(std::move(result654.error()));
-        auto result655 = world.damageTiles(tile_area_brush(backgroundRadius, explosionPosition, false),
-            TileLayer::Background,
-            explosionPosition,
-            {damageType, explosiveDamageAmount, harvestLevel},
-            sourceEntityId);
-if (!result655) return std::unexpected(std::move(result655.error()));
-        return {};
-});
-if (!result837) return std::unexpected(std::move(result837.error()));
-
-  } else if (command == "spawnmonster") {
-    if (isMaster()) {
-      auto result838 = parameters.get_string("type");
-if (!result838) return std::unexpected(std::move(result838.error()));
-String const type = std::move(*result838);
-
-      auto result839 = parameters.get_object("arguments", JsonObject{});
-if (!result839) return std::unexpected(std::move(result839.error()));
-JsonObject arguments = std::move(*result839);
-
-      auto result840 = m_parameters.get_float("level", 0.0f);
-if (!result840) return std::unexpected(std::move(result840.error()));
-auto result841 = parameters.get_float("level", std::move(*result840));
-if (!result841) return std::unexpected(std::move(result841.error()));
-float level = std::move(*result841);
-
-      auto database = root().monster_database();
-      if (!database)
-        return std::unexpected(std::move(database.error()));
-      auto variant = (*database)->random_monster(type, arguments);
-      if (!variant)
-        return std::unexpected(std::move(variant.error()));
-      auto created = (*database)->create_monster(std::move(*variant), level);
-      if (!created)
-        return std::unexpected(std::move(created.error()));
-      auto monster = std::move(*created);
-
-      auto spawnPosition = position();
-      auto result845 = parameters.contains("offset");
-if (!result845) return std::unexpected(std::move(result845.error()));
-if (std::move(*result845))
-        {
-auto result846 = parameters.get("offset");
-if (!result846) return std::unexpected(std::move(result846.error()));
-auto result847 = json_to_vec2f(std::move(*result846));
-if (!result847) return std::unexpected(std::move(result847.error()));
-spawnPosition += std::move(*result847);
-}
-      monster->setPosition(spawnPosition);
-      auto result848 = world();
-if (!result848) return std::unexpected(std::move(result848.error()));
-auto result849 = result848->get().addEntity(monster);
-if (!result849) return std::unexpected(std::move(result849.error()));
+    for (std::size_t index = 0; index < periodicActions_.size();) {
+        auto& [timer, repeat, action] = periodicActions_[index];
+        if (resumed == index ||
+            !(repeat ? timer.wrap_tick(root().timing().time_step()) : timer.tick(dt))) {
+            ++index;
+            continue;
+        }
+        ActionProgress progress;
+        if (auto result = dispatch(action, repeat, progress); !result) {
+            periodicRetry_ = std::make_unique<PeriodicActionRetry>(
+                PeriodicActionRetry{index, std::move(progress)});
+            return result;
+        }
+        if (repeat) {
+            ++index;
+        } else {
+            periodicActions_.erase(periodicActions_.begin() + index);
+            if (resumed && index < *resumed)
+                --*resumed;
+        }
     }
-
-    auto result850 = world();
-if (!result850) return std::unexpected(std::move(result850.error()));
-bool condition852 = static_cast<bool>(result850->get().isClient());
-if (condition852) {
-auto result851 = parameters.contains("particle");
-if (!result851) return std::unexpected(std::move(result851.error()));
-condition852 = static_cast<bool>(std::move(*result851));
-}
-if (condition852) {
-      auto result853 = parameters.get_object("particle");
-if (!result853) return std::unexpected(std::move(result853.error()));
-auto result854 = Particle::create(root(), std::move(*result853));
-if (!result854) return std::unexpected(std::move(result854.error()));
-auto particle = std::move(*result854);
-      particle.translate(position());
-      particle.velocity += m_referenceVelocity.value_or(Vec2F{});
-      m_pendingRenderables.push_back(std::move(particle));
-    }
-
-  } else if (command == "item") {
-    if (isSlave())
-      return {};
-
-    auto result855 = parameters.get_string("name");
-if (!result855) return std::unexpected(std::move(result855.error()));
-String const name = std::move(*result855);
-    auto result856 = parameters.get_int("count", 1);
-if (!result856) return std::unexpected(std::move(result856.error()));
-std::size_t count = std::move(*result856);
-    auto result857 = parameters.get_object("data", JsonObject{});
-if (!result857) return std::unexpected(std::move(result857.error()));
-JsonObject data = std::move(*result857);
-
-    auto result858 = ItemDescriptor::create(name, count, data);
-if (!result858) return std::unexpected(std::move(result858.error()));
-auto result859 = ItemDrop::create_randomized_drop(this->root(), std::move(*result858), position());
-if (!result859) return std::unexpected(std::move(result859.error()));
-auto itemDrop = std::move(*result859);
-    auto result860 = world();
-if (!result860) return std::unexpected(std::move(result860.error()));
-auto result861 = result860->get().addEntity(itemDrop);
-if (!result861) return std::unexpected(std::move(result861.error()));
-
-  } else if (command == "sound") {
-    auto result862 = world();
-if (!result862) return std::unexpected(std::move(result862.error()));
-if (!result862->get().isClient())
-      return {};
-
-    auto result863 = this->root().assets();
-if (!result863) return std::unexpected(std::move(result863.error()));
-auto result864 = parameters.get_array("options");
-if (!result864) return std::unexpected(std::move(result864.error()));
-auto result865 = this->root().random().sample_value(std::move(*result864)).and_then([](Json const& value) { return value.to_string(); });
-if (!result865) return std::unexpected(std::move(result865.error()));
-auto result866 = std::move(*result863)->audio(std::move(*result865));
-if (!result866) return std::unexpected(std::move(result866.error()));
-auto result1275 = AudioInstance::create(*std::move(*result866));
-if (!result1275) return std::unexpected(std::move(result1275.error()));
-std::shared_ptr<AudioInstance> sound = std::move(*result1275);
-sound->set_position(position());
-auto result867 = parameters.get_float("volume", 1.0f);
-if (!result867) return std::unexpected(std::move(result867.error()));
-sound->set_volume(std::move(*result867));
-auto result868 = parameters.get_float("pitch", 1.0f);
-if (!result868) return std::unexpected(std::move(result868.error()));
-sound->set_pitch_multiplier(std::move(*result868));
-m_pendingRenderables.push_back(std::move(sound));
-
-  } else if (command == "light") {
-    auto current_world = world();
-    if (!current_world)
-      return std::unexpected(std::move(current_world.error()));
-    if (!current_world->get().isClient())
-      return {};
-
-    auto color = parameters.get("color").and_then([](Json const& value) { return json_to_color(value); });
-    if (!color)
-      return std::unexpected(std::move(color.error()));
-    auto point = parameters.get_bool("pointLight", true);
-    if (!point)
-      return std::unexpected(std::move(point.error()));
-    m_pendingRenderables.push_back(LightSource{position(), color->to_rgb_f(), *point ? LightType::Point : LightType::Spread});
-
-  } else if (command == "option") {
-    auto result873 = parameters.get_array("options");
-if (!result873) return std::unexpected(std::move(result873.error()));
-JsonArray options = std::move(*result873);
-    if (options.size())
-      {
-auto result874 = this->root().random().sample_ref(options);
-if (!result874) return std::unexpected(std::move(result874.error()));
-auto result875 = processAction(result874->get());
-if (!result875) return std::unexpected(std::move(result875.error()));
+    return {};
 }
 
-  } else if (command == "actions") {
-    auto result876 = parameters.get_array("list");
-if (!result876) return std::unexpected(std::move(result876.error()));
-JsonArray list = std::move(*result876);
-    for (auto const& action : list)
-      {
-auto result877 = processAction(action);
-if (!result877) return std::unexpected(std::move(result877.error()));
-}
+std::expected<void, StarException> Projectile::setup_() {
+    auto result681 = parameters_.opt_string("uniqueId");
+    if (!result681)
+        return std::unexpected(std::move(result681.error()));
+    if (auto uniqueId = std::move(*result681))
+        set_unique_id(*uniqueId);
 
-  } else if (command == "loop") {
-    auto result878 = parameters.get_int("count");
-if (!result878) return std::unexpected(std::move(result878.error()));
-int count = std::move(*result878);
-    auto result879 = parameters.get_array("body");
-if (!result879) return std::unexpected(std::move(result879.error()));
-JsonArray body = std::move(*result879);
-    while (count > 0) {
-      for (auto const& action : body)
-        {
-auto result880 = processAction(action);
-if (!result880) return std::unexpected(std::move(result880.error()));
-}
-      count--;
-    }
-
-  } else if (command == "config") {
-    auto result881 = this->root().assets();
-if (!result881) return std::unexpected(std::move(result881.error()));
-auto result882 = parameters.get_string("file");
-if (!result882) return std::unexpected(std::move(result882.error()));
-auto result883 = std::move(*result881)->json(std::move(*result882));
-if (!result883) return std::unexpected(std::move(result883.error()));
-auto result884 = processAction(std::move(*result883));
-if (!result884) return std::unexpected(std::move(result884.error()));
-
-  } else {
-    return std::unexpected(StarException(Star::format("Unknown projectile reap command {}", command)));
-  }
-  return {};
-}
-
-std::expected<void, StarException> Projectile::tickShared(float dt) {
-  if (!m_config->orientationLocked && !m_movement_controller->sticking_direction()) {
-    auto apparentVelocity = m_movement_controller->velocity() - m_referenceVelocity.value_or(Vec2F{});
-    if (apparentVelocity != Vec2F())
-      m_movement_controller->set_rotation(apparentVelocity.angle());
-  }
-
-  m_animationTimer += dt;
-  setFrame(getFrame());
-
-  m_effectEmitter->set_source_position("normal", position());
-  m_effectEmitter->set_direction(get_angle_side(m_movement_controller->rotation(), true).second);
-  auto result719 = m_effectEmitter->tick(dt, *entityMode());
-if (!result719) return std::unexpected(std::move(result719.error()));
-
-  if (m_collisionEvent.pull_occurred()) {
-    auto result720 = m_parameters.get_array("actionOnCollide", m_config->actionOnCollide);
-if (!result720) return std::unexpected(std::move(result720.error()));
-for (auto const& action : std::move(*result720))
-      {
-auto result721 = processAction(action);
-if (!result721) return std::unexpected(std::move(result721.error()));
-}
-  }
-
-  for (auto periodic_action_it = m_periodic_actions.begin(); periodic_action_it != m_periodic_actions.end();) {
-    auto& periodic_action = *periodic_action_it;
-    if (std::get<1>(periodic_action)) {
-      if (std::get<0>(periodic_action).wrap_tick(root().timing().time_step)) {
-        auto actionResult = processAction(std::get<2>(periodic_action));
-        if (!actionResult)
-          return std::unexpected(std::move(actionResult.error()));
-      }
-    } else {
-      if (std::get<0>(periodic_action).tick(dt)) {
-        auto actionResult = processAction(std::get<2>(periodic_action));
-        if (!actionResult)
-          return std::unexpected(std::move(actionResult.error()));
-        periodic_action_it = m_periodic_actions.erase(periodic_action_it);
-        continue;
-      }
-    }
-    ++periodic_action_it;
-  }
-  return {};
-}
-
-std::expected<void, StarException> Projectile::setup() {
-  auto result681 = m_parameters.opt_string("uniqueId");
-if (!result681) return std::unexpected(std::move(result681.error()));
-if (auto uniqueId = std::move(*result681))
-    set_unique_id(*uniqueId);
-
-  auto result682 = m_parameters.get_float("acceleration", m_config->acceleration);
-if (!result682) return std::unexpected(std::move(result682.error()));
-m_acceleration = std::move(*result682);
-  auto result683 = m_parameters.get_float("power", m_config->power);
-if (!result683) return std::unexpected(std::move(result683.error()));
-m_power = std::move(*result683);
-  auto result684 = m_parameters.get_float("powerMultiplier", 1.0f);
-if (!result684) return std::unexpected(std::move(result684.error()));
-m_powerMultiplier = std::move(*result684);
-  { // it is possible to shove a frame name in processing. I hope nobody actually does this but account for it...
-    auto result685 = m_parameters.get_string("processing", "");
-if (!result685) return std::unexpected(std::move(result685.error()));
-String processing = std::move(*result685);
-    auto begin = processing.utf8().find_first_of('?');
+    auto result682 = parameters_.get_float("acceleration", config_->acceleration);
+    if (!result682)
+        return std::unexpected(std::move(result682.error()));
+    acceleration_ = std::move(*result682);
+    auto result683 = parameters_.get_float("power", config_->power);
+    if (!result683)
+        return std::unexpected(std::move(result683.error()));
+    power_ = std::move(*result683);
+    auto result684 = parameters_.get_float("powerMultiplier", 1.0f);
+    if (!result684)
+        return std::unexpected(std::move(result684.error()));
+    powerMultiplier_ = std::move(*result684);
+    // A processing string may start with a suffix for the numeric frame name.
+    auto processing = parameters_.get_string("processing", "");
+    if (!processing)
+        return std::unexpected(std::move(processing.error()));
+    auto begin = processing->utf8().find('?');
     if (begin == npos) {
-      m_imageDirectives = "";
-      m_imageSuffix = std::move(processing);
+        imageSuffix_ = std::move(*processing);
+    } else {
+        auto bytes = std::string_view(processing->utf8());
+        imageSuffix_ = String(bytes.substr(0, begin));
+        imageDirectives_ = String(bytes.substr(begin));
     }
-    else if (begin == 0) {
-      m_imageDirectives = std::move(processing);
-      m_imageSuffix = "";
+    auto result686 = parameters_.get_string("persistentAudio", config_->persistentAudio);
+    if (!result686)
+        return std::unexpected(std::move(result686.error()));
+    persistentAudioFile_ = std::move(*result686);
+
+    auto damageKind = parameters_.get_string("damageKind", config_->damageKind);
+    if (!damageKind)
+        return std::unexpected(std::move(damageKind.error()));
+    damageKind_ = std::move(*damageKind);
+    auto damageTypeOverride = parameters_.opt_string("damageType");
+    if (!damageTypeOverride)
+        return std::unexpected(std::move(damageTypeOverride.error()));
+    if (*damageTypeOverride) {
+        auto damageType = enum_value<DAMAGE_TYPE_NAMES>(**damageTypeOverride);
+        if (!damageType)
+            return std::unexpected(std::move(damageType.error()));
+        damageType_ = *damageType;
+    } else {
+        if (!config_->damageType)
+            return std::unexpected(config_->damageType.error());
+        damageType_ = *config_->damageType;
     }
-    else {
-      m_imageDirectives = static_cast<String>(processing.utf8().substr(begin));
-      m_imageSuffix = processing.utf8().substr(0, begin);
+    auto rayCheckToSource = parameters_.get_bool("rayCheckToSource", config_->rayCheckToSource);
+    if (!rayCheckToSource)
+        return std::unexpected(std::move(rayCheckToSource.error()));
+    rayCheckToSource_ = *rayCheckToSource;
+
+    auto damageTeam = parameters_.get("damageTeam", config_->damageTeam);
+    if (!damageTeam)
+        return std::unexpected(std::move(damageTeam.error()));
+    if (*damageTeam) {
+        auto parsedTeam = EntityDamageTeam::create(*damageTeam);
+        if (!parsedTeam)
+            return std::unexpected(std::move(parsedTeam.error()));
+        damageTeam_ = std::move(*damageTeam);
+        set_damage_team(*parsedTeam);
     }
-  }
-  auto result686 = m_parameters.get_string("persistentAudio", m_config->persistentAudio);
-if (!result686) return std::unexpected(std::move(result686.error()));
-m_persistentAudioFile = std::move(*result686);
+    auto damageRepeatGroup = parameters_.opt_string("damageRepeatGroup");
+    if (!damageRepeatGroup)
+        return std::unexpected(std::move(damageRepeatGroup.error()));
+    damageRepeatGroup_ =
+        *damageRepeatGroup ? std::move(*damageRepeatGroup) : config_->damageRepeatGroup;
+    auto damageRepeatTimeout = parameters_.opt_float("damageRepeatTimeout");
+    if (!damageRepeatTimeout)
+        return std::unexpected(std::move(damageRepeatTimeout.error()));
+    damageRepeatTimeout_ =
+        *damageRepeatTimeout ? *damageRepeatTimeout : config_->damageRepeatTimeout;
 
-  auto result687 = m_parameters.get_string("damageKind", m_config->damageKind);
-if (!result687) return std::unexpected(std::move(result687.error()));
-m_damageKind = std::move(*result687);
-  auto result688 = m_parameters.get_string("damageType", m_config->damageType);
-if (!result688) return std::unexpected(std::move(result688.error()));
-auto result689 = enum_value<DamageTypeNames>(*result688);
-if (!result689) return std::unexpected(std::move(result689.error()));
-m_damageType = *result689;
-auto result690 = m_parameters.get_bool("rayCheckToSource", m_config->rayCheckToSource);
-if (!result690) return std::unexpected(std::move(result690.error()));
-m_rayCheckToSource = std::move(*result690);
+    auto falldown = parameters_.get_bool("falldown", config_->falldown);
+    if (!falldown)
+        return std::unexpected(std::move(falldown.error()));
+    falldown_ = *falldown;
+    auto hydrophobic = parameters_.get_bool("hydrophobic", config_->hydrophobic);
+    if (!hydrophobic)
+        return std::unexpected(std::move(hydrophobic.error()));
+    hydrophobic_ = *hydrophobic;
+    auto onlyHitTerrain = parameters_.get_bool("onlyHitTerrain", config_->onlyHitTerrain);
+    if (!onlyHitTerrain)
+        return std::unexpected(std::move(onlyHitTerrain.error()));
+    onlyHitTerrain_ = *onlyHitTerrain;
 
-  auto result691 = m_parameters.get("damageTeam", m_config->damageTeam);
-if (!result691) return std::unexpected(std::move(result691.error()));
-if (auto damageTeam = std::move(*result691)) {
-    m_damageTeam = damageTeam;
-    auto result692 = EntityDamageTeam::create(damageTeam);
-if (!result692) return std::unexpected(std::move(result692.error()));
-setTeam(std::move(*result692));
-  }
-  auto result693 = m_parameters.opt_string("damageRepeatGroup");
-if (!result693) return std::unexpected(std::move(result693.error()));
-auto damageRepeatGroup = std::move(*result693);
-  auto const& defaultDamageRepeatGroup = m_config->damageRepeatGroup;
-  m_damageRepeatGroup = damageRepeatGroup ? damageRepeatGroup : defaultDamageRepeatGroup;
-  auto result694 = m_parameters.opt_float("damageRepeatTimeout");
-if (!result694) return std::unexpected(std::move(result694.error()));
-auto damageRepeatTimeout = std::move(*result694);
-  auto const& defaultDamageRepeatTimeout = m_config->damageRepeatTimeout;
-  m_damageRepeatTimeout = damageRepeatTimeout ? damageRepeatTimeout : defaultDamageRepeatTimeout;
+    piercing_ = parameters_.get_bool("piercing", config_->piercing);
+    if (!onlyHitTerrain_) {
+        damageParameters_ = [&]() -> std::expected<DamageParameters, StarException> {
+            DamageParameters result;
+            auto statusEffects = parameters_.opt("statusEffects");
+            if (!statusEffects)
+                return std::unexpected(std::move(statusEffects.error()));
+            if (*statusEffects) {
+                auto effects = (*statusEffects)->iterate_array();
+                if (!effects)
+                    return std::unexpected(std::move(effects.error()));
+                if (!effects->container->empty()) {
+                    auto const& defaults = config_->statusEffects;
+                    result.combinedStatusEffects.reserve(defaults.size() +
+                                                         effects->container->size());
+                    result.combinedStatusEffects.append_range(defaults);
+                    for (auto const& effect : *effects) {
+                        auto parsed = json_to_ephemeral_status_effect(effect);
+                        if (!parsed)
+                            return std::unexpected(std::move(parsed.error()));
+                        result.combinedStatusEffects.push_back(std::move(*parsed));
+                    }
+                }
+            }
+            auto knockback = parameters_.get_float("knockback", config_->knockback);
+            if (!knockback)
+                return std::unexpected(std::move(knockback.error()));
+            auto directional =
+                parameters_.get_bool("knockbackDirectional", config_->knockbackDirectional);
+            if (!directional)
+                return std::unexpected(std::move(directional.error()));
+            result.knockback = *knockback;
+            result.knockbackDirectional = *directional;
+            return result;
+        }();
+    }
 
-  auto result695 = m_parameters.get_bool("falldown", m_config->falldown);
-if (!result695) return std::unexpected(std::move(result695.error()));
-m_falldown = std::move(*result695);
+    auto movementOverride = parameters_.opt("movementSettings");
+    if (!movementOverride)
+        return std::unexpected(std::move(movementOverride.error()));
+    auto movement = [&]() -> std::expected<std::shared_ptr<MovementController>, StarException> {
+        if (*movementOverride) {
+            auto parameters = config_->merge_movement_parameters(**movementOverride);
+            if (!parameters)
+                return std::unexpected(std::move(parameters.error()));
+            return MovementController::create(root(), *parameters);
+        }
+        if (!config_->defaultMovement)
+            return std::unexpected(config_->defaultMovement.error());
+        return MovementController::create(root(), *config_->defaultMovement);
+    }();
+    if (!movement)
+        return std::unexpected(std::move(movement.error()));
+    movementController_ = std::move(*movement);
 
-  auto result696 = m_parameters.get_bool("hydrophobic", m_config->hydrophobic);
-if (!result696) return std::unexpected(std::move(result696.error()));
-m_hydrophobic = std::move(*result696);
-  auto result697 = m_parameters.get_bool("onlyHitTerrain", m_config->onlyHitTerrain);
-if (!result697) return std::unexpected(std::move(result697.error()));
-m_onlyHitTerrain = std::move(*result697);
+    auto result704 = EffectEmitter::create(this->root());
+    if (!result704)
+        return std::unexpected(std::move(result704.error()));
+    effectEmitter_ = std::move(*result704);
 
-  auto result698 = m_parameters.get("movementSettings", Json());
-if (!result698) return std::unexpected(std::move(result698.error()));
-  auto movementSettings = json_merge(m_config->movementSettings, *result698);
-  auto result700 = movementSettings.contains("physicsEffectCategories");
-if (!result700) return std::unexpected(std::move(result700.error()));
-if (!std::move(*result700))
-    {
-auto result701 = movementSettings.set("physicsEffectCategories", JsonArray{"projectile"});
-if (!result701) return std::unexpected(std::move(result701.error()));
-movementSettings = std::move(*result701);
-}
-  auto result702 = MovementParameters::create(movementSettings);
-if (!result702) return std::unexpected(std::move(result702.error()));
-auto result703 = MovementController::create(this->root(), std::move(*result702));
-if (!result703) return std::unexpected(std::move(result703.error()));
-m_movement_controller = std::move(*result703);
+    auto result705 = parameters_.get_float("speed", config_->initialSpeed);
+    if (!result705)
+        return std::unexpected(std::move(result705.error()));
+    initialSpeed_ = std::move(*result705);
+    sourceEntity_ = NULL_ENTITY_ID;
+    trackSourceEntity_ = false;
+    auto result706 = parameters_.get_int("bounces", config_->bounces);
+    if (!result706)
+        return std::unexpected(std::move(result706.error()));
+    bounces_ = std::move(*result706);
 
-  auto result704 = EffectEmitter::create(this->root());
-if (!result704) return std::unexpected(std::move(result704.error()));
-m_effectEmitter = std::move(*result704);
+    auto cycle = parameters_.get_double("animationCycle", config_->animationCycle);
+    if (!cycle)
+        return std::unexpected(std::move(cycle.error()));
+    auto timing = config_->animation_timing(*cycle);
+    if (!timing)
+        return std::unexpected(std::move(timing.error()));
+    animationCycle_ = timing->cycle;
+    timePerFrame_ = timing->timePerFrame;
+    windupDuration_ = timing->windupDuration;
+    winddownDuration_ = timing->winddownDuration;
+    collision_ = false;
 
-  auto result705 = m_parameters.get_float("speed", m_config->initialSpeed);
-if (!result705) return std::unexpected(std::move(result705.error()));
-m_initialSpeed = std::move(*result705);
-  m_sourceEntity = null_entity_id;
-  m_trackSourceEntity = false;
-  auto result706 = m_parameters.get_int("bounces", m_config->bounces);
-if (!result706) return std::unexpected(std::move(result706.error()));
-m_bounces = std::move(*result706);
-
-  m_frame = 0;
-
-  m_animationTimer = 0.0f;
-  auto result707 = m_parameters.get_float("animationCycle", m_config->animationCycle);
-if (!result707) return std::unexpected(std::move(result707.error()));
-m_animationCycle = std::move(*result707);
-  m_collision = false;
-
-  auto result708 = m_config->physics_forces.iterate_object();
-  if (!result708)
-    return std::unexpected(std::move(result708.error()));
-  for (auto const& p : std::move(*result708)) {
-    auto& force_config = m_physics_forces[p.first];
-
-    auto result709 = json_to_physics_force_region(p.second);
-if (!result709) return std::unexpected(std::move(result709.error()));
-force_config.force_region = std::move(*result709);
-    auto result710 = p.second.get_bool("enabled", true);
-if (!result710) return std::unexpected(std::move(result710.error()));
-force_config.enabled.set(std::move(*result710));
-  }
-
-  auto result711 = m_config->physicsCollisions.iterate_object();
-  if (!result711)
-    return std::unexpected(std::move(result711.error()));
-  for (auto const& p : std::move(*result711)) {
-    auto& forceConfig = m_physicsCollisions[p.first];
-
-    auto result712 = PhysicsMovingCollision::fromJson(p.second);
-if (!result712) return std::unexpected(std::move(result712.error()));
-forceConfig.movingCollision = std::move(*result712);
-    auto result713 = p.second.get_bool("enabled", true);
-if (!result713) return std::unexpected(std::move(result713.error()));
-forceConfig.enabled.set(std::move(*result713));
-  }
-
-  m_physics_forces.sort_by_key();
-  for (auto& p : m_physics_forces)
-    {
-auto result714 = m_netGroup.add_net_element(p.second.enabled);
-if (!result714) return std::unexpected(std::move(result714.error()));
-}
-
-m_physicsCollisions.sort_by_key();
-for (auto& p : m_physicsCollisions) {
-  auto result715 = m_netGroup.add_net_element(p.second.enabled);
-  if (!result715)
-    return std::unexpected(std::move(result715.error()));
-}
-
-  auto result716 = m_netGroup.add_net_element(m_collisionEvent);
-if (!result716) return std::unexpected(std::move(result716.error()));
-  auto result717 = m_netGroup.add_net_element(*m_movement_controller);
-if (!result717) return std::unexpected(std::move(result717.error()));
-  auto result718 = m_netGroup.add_net_element(*m_effectEmitter);
-if (!result718) return std::unexpected(std::move(result718.error()));
-  return {};
-}
-
-std::expected<LuaCallbacks, StarException> Projectile::makeProjectileCallbacks() {
-  LuaCallbacks callbacks;
-  auto result670 = callbacks.register_callback("getParameter", [&self = *this](String const& name, Json const& def) {
-      return self.configValue(name,def);
-    });
-if (!result670) return std::unexpected(std::move(result670.error()));
-  auto result671 = callbacks.register_callback("die", [&self = *this]() { self.m_timeToLive = 0.0f; });
-if (!result671) return std::unexpected(std::move(result671.error()));
-  auto result672 = callbacks.register_callback("sourceEntity", [&self = *this]() -> std::optional<EntityId> {
-      if (self.m_sourceEntity == null_entity_id)
+    auto const& templates = config_->physicsTemplates;
+    if (!templates)
+        return std::unexpected(templates.error());
+    physicsEnabled_.resize(templates->forces.size() + templates->collisions.size());
+    std::size_t enabledIndex = 0;
+    auto registerEnabled =
+        [&](std::ranges::input_range auto const& entries) -> std::expected<void, StarException> {
+        for (auto const& entry : entries) {
+            auto& enabled = physicsEnabled_[enabledIndex++];
+            enabled.set(entry.second);
+            if (auto registered = netGroup_.add_net_element(enabled); !registered)
+                return std::unexpected(std::move(registered.error()));
+        }
         return {};
-      else
-        return self.m_sourceEntity;
+    };
+    if (auto registered = registerEnabled(templates->forces); !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = registerEnabled(templates->collisions); !registered)
+        return std::unexpected(std::move(registered.error()));
+
+    if (auto registered = netGroup_.add_net_element(collisionEvent_); !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = netGroup_.add_net_element(*movementController_); !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = netGroup_.add_net_element(*effectEmitter_); !registered)
+        return std::unexpected(std::move(registered.error()));
+    return {};
+}
+
+std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks_() {
+    LuaCallbacks callbacks;
+    auto result670 = callbacks.register_callback("getParameter", [&self = *this](String const& name,
+                                                                                 Json const& def) {
+        return self.config_value(name, def);
     });
-if (!result672) return std::unexpected(std::move(result672.error()));
-  auto result673 = callbacks.register_callback("powerMultiplier", [&self = *this]() { return self.powerMultiplier(); });
-if (!result673) return std::unexpected(std::move(result673.error()));
-  auto result674 = callbacks.register_callback("timeToLive", [&self = *this]() { return self.m_timeToLive; });
-if (!result674) return std::unexpected(std::move(result674.error()));
-  auto result675 = callbacks.register_callback("setTimeToLive", [&self = *this](float const& timeToLive) { return self.m_timeToLive = timeToLive; });
-if (!result675) return std::unexpected(std::move(result675.error()));
-  auto result676 = callbacks.register_callback("collision", [&self = *this]() { return self.m_collision; });
-if (!result676) return std::unexpected(std::move(result676.error()));
-  auto result677 = callbacks.register_callback("processAction", [&self = *this](Json const& action)  -> std::expected<void, StarException> { auto result653 = self.processAction(action);
-if (!result653) return std::unexpected(std::move(result653.error()));   return {};
-});
-if (!result677) return std::unexpected(std::move(result677.error()));
-  auto result678 = callbacks.register_callback("power", [&self = *this]() { return self.m_power; });
-if (!result678) return std::unexpected(std::move(result678.error()));
-  auto result679 = callbacks.register_callback("setPower", [&self = *this](float const& power) { self.m_power = power; });
-if (!result679) return std::unexpected(std::move(result679.error()));
-  auto result680 = callbacks.register_callback("setReferenceVelocity", [&self = *this](std::optional<Vec2F> const& referenceVelocity) { self.setReferenceVelocity(referenceVelocity); });
-if (!result680) return std::unexpected(std::move(result680.error()));
-  return callbacks;
+    if (!result670)
+        return std::unexpected(std::move(result670.error()));
+    auto result671 =
+        callbacks.register_callback("die", [&self = *this]() { self.timeToLive_ = 0.0f; });
+    if (!result671)
+        return std::unexpected(std::move(result671.error()));
+    auto result672 =
+        callbacks.register_callback("sourceEntity", [&self = *this]() -> std::optional<EntityId> {
+            if (self.sourceEntity_ == NULL_ENTITY_ID)
+                return {};
+            else
+                return self.sourceEntity_;
+        });
+    if (!result672)
+        return std::unexpected(std::move(result672.error()));
+    auto result673 = callbacks.register_callback("powerMultiplier", [&self = *this]() {
+        return self.power_multiplier();
+    });
+    if (!result673)
+        return std::unexpected(std::move(result673.error()));
+    auto result674 =
+        callbacks.register_callback("timeToLive", [&self = *this]() { return self.timeToLive_; });
+    if (!result674)
+        return std::unexpected(std::move(result674.error()));
+    auto result675 =
+        callbacks.register_callback("setTimeToLive", [&self = *this](float const& timeToLive) {
+            return self.timeToLive_ = timeToLive;
+        });
+    if (!result675)
+        return std::unexpected(std::move(result675.error()));
+    auto result676 =
+        callbacks.register_callback("collision", [&self = *this]() { return self.collision_; });
+    if (!result676)
+        return std::unexpected(std::move(result676.error()));
+    auto result677 =
+        callbacks.register_callback("processAction", [&self = *this](Json const& action) {
+            return self.process_action_(action);
+        });
+    if (!result677)
+        return std::unexpected(std::move(result677.error()));
+    auto result678 =
+        callbacks.register_callback("power", [&self = *this]() { return self.power_; });
+    if (!result678)
+        return std::unexpected(std::move(result678.error()));
+    auto result679 = callbacks.register_callback("setPower", [&self = *this](float const& power) {
+        self.power_ = power;
+    });
+    if (!result679)
+        return std::unexpected(std::move(result679.error()));
+    auto result680 =
+        callbacks.register_callback("setReferenceVelocity",
+                                    [&self = *this](std::optional<Vec2F> const& referenceVelocity) {
+                                        self.set_reference_velocity(referenceVelocity);
+                                    });
+    if (!result680)
+        return std::unexpected(std::move(result680.error()));
+    return callbacks;
 }
 
-std::expected<void, StarException> Projectile::collectPendingRenderEvents(RenderCallback& render_callback) {
-  m_render_lights.clear();
-  for (auto const& renderable : m_pendingRenderables) {
-    if (std::holds_alternative<std::shared_ptr<AudioInstance>>(renderable))
-      {
-auto result668 = render_callback.add_audio(std::get<std::shared_ptr<AudioInstance>>(renderable));
-if (!result668) return std::unexpected(std::move(result668.error()));
-}
-    else if (std::holds_alternative<Particle>(renderable))
-      {
-auto result669 = render_callback.add_particle(Particle(std::get<Particle>(renderable)));
-if (!result669) return std::unexpected(std::move(result669.error()));
-}
-    else
-      m_render_lights.push_back(std::get<LightSource>(renderable));
-  }
-  m_pendingRenderables.clear();
-  return {};
+std::expected<void, StarException>
+Projectile::collect_pending_render_events_(RenderCallback& renderCallback) {
+    if (!renderRetry_)
+        renderLights_.clear();
+    auto current = pendingRenderables_.begin();
+    for (; current != pendingRenderables_.end(); ++current) {
+        std::expected<void, StarException> submitted;
+        if (auto audio = std::get_if<std::shared_ptr<AudioInstance>>(&*current))
+            submitted = renderCallback.add_audio(*audio);
+        else if (auto particle = std::get_if<Particle>(&*current))
+            submitted = renderCallback.add_particle(std::move(*particle));
+        else
+            renderLights_.push_back(std::get<LightSource>(*current));
+        if (!submitted) {
+            pendingRenderables_.erase(pendingRenderables_.begin(), current);
+            renderRetry_ = true;
+            return submitted;
+        }
+    }
+    pendingRenderables_.clear();
+    renderRetry_ = false;
+    return {};
 }
 
-}
+}  // namespace Star

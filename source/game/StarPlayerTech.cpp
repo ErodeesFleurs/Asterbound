@@ -1,169 +1,136 @@
-import star.format;
 import star.json;
 import star.json_extra;
 import star.bi_map;
-import star.game_types;
+import star.format;
 import star.logging;
-import star.ordered_map;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
-import star.listener;
 import std;
 import star.string;
 import star.map;
 
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
-
 import star.tech_database;
 import star.player_tech;
 
 namespace Star {
 
-PlayerTech::PlayerTech(Root& root) : m_root(root) {}
+std::expected<PlayerTech, StarException> PlayerTech::create(Root& root, Json const& json) {
+    auto available = json.get("availableTechs").and_then(json_to_string_set);
+    if (!available)
+        return std::unexpected(std::move(available.error()));
+    auto enabled = json.get("enabledTechs").and_then(json_to_string_set);
+    if (!enabled)
+        return std::unexpected(std::move(enabled.error()));
 
-std::expected<std::shared_ptr<PlayerTech>, StarException> PlayerTech::create(Root& root, Json const& json) {
-  auto playerTech = std::make_shared<PlayerTech>(root);
-  auto availableJson = json.get("availableTechs");
-  if (!availableJson)
-    return std::unexpected(std::move(availableJson.error()));
-  auto available = json_to_string_set(*availableJson);
-  if (!available)
-    return std::unexpected(std::move(available.error()));
-  playerTech->m_availableTechs = std::move(*available);
-  auto enabledJson = json.get("enabledTechs");
-  if (!enabledJson)
-    return std::unexpected(std::move(enabledJson.error()));
-  auto enabled = json_to_string_set(*enabledJson);
-  if (!enabled)
-    return std::unexpected(std::move(enabled.error()));
-  playerTech->m_enabledTechs = std::move(*enabled);
-  auto techDatabase = root.techDatabase();
-  if (!techDatabase)
-    return std::unexpected(std::move(techDatabase.error()));
-  auto equipped = json.get_object("equippedTechs");
-  if (!equipped)
-    return std::unexpected(std::move(equipped.error()));
-  if (!TechTypeNames)
-    return std::unexpected(TechTypeNames.error());
-  for (auto const& entry : *equipped) {
-    auto techName = entry.second.to_string();
-    if (!techName)
-      return std::unexpected(std::move(techName.error()));
-    if ((*techDatabase)->contains(*techName)) {
-      auto type = TechTypeNames->get_left(entry.first);
-      if (!type)
-        return std::unexpected(std::move(type.error()));
-      playerTech->m_equipped_techs[type->get()] = std::move(*techName);
-    } else {
-      auto logged = root.logger().warn("Unequipping unknown tech '{}' from slot '{}'", *techName, entry.first);
-      if (!logged)
-        return std::unexpected(std::move(logged.error()));
+    PlayerTech result;
+    result.availableTechs_ = std::move(*available);
+    result.enabledTechs_ = std::move(*enabled);
+    auto equipped =
+        json.get("equippedTechs").and_then([](Json const& value) { return value.object_ptr(); });
+    if (equipped && (*equipped)->empty())
+        return result;
+
+    auto database = root.tech_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    // Keep the catalogue error ahead of a malformed equipped section.
+    if (!equipped)
+        return std::unexpected(std::move(equipped.error()));
+    for (auto const& [slot, value] : **equipped) {
+        auto name = value.string_ptr();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        if ((*database)->find_tech(**name)) {
+            auto type = enum_value<TECH_TYPE_NAMES>(slot);
+            if (!type)
+                return std::unexpected(std::move(type.error()));
+            result.equippedTechs_[*type] = **name;
+        } else if (auto logged = root.logger().warn("Unequipping unknown tech '{}' from slot '{}'",
+                                                    **name, slot);
+                   !logged) {
+            return std::unexpected(std::move(logged.error()));
+        }
     }
-  }
-  return playerTech;
+    return result;
 }
 
-std::expected<Json, StarException> PlayerTech::toJson() const {
-  if (!TechTypeNames)
-    return std::unexpected(TechTypeNames.error());
-  JsonObject equipped;
-  for (auto const& entry : m_equipped_techs) {
-    auto type = TechTypeNames->get_right(entry.first);
-    if (!type)
-      return std::unexpected(std::move(type.error()));
-    equipped[type->get()] = entry.second;
-  }
-  return JsonObject{
-      {"availableTechs", json_from_string_set(m_availableTechs)},
-      {"enabledTechs", json_from_string_set(m_enabledTechs)},
-      {"equippedTechs", std::move(equipped)}};
+std::expected<Json, StarException> PlayerTech::to_json() const {
+    JsonObject equipped;
+    for (auto const& [type, name] : equippedTechs_) {
+        auto slot = enum_name<TECH_TYPE_NAMES>(type);
+        if (!slot)
+            return std::unexpected(std::move(slot.error()));
+        equipped[String(*slot)] = name;
+    }
+    return JsonObject{{"availableTechs", json_from_string_set(availableTechs_)},
+                      {"enabledTechs", json_from_string_set(enabledTechs_)},
+                      {"equippedTechs", std::move(equipped)}};
 }
 
-bool PlayerTech::isAvailable(String const& techModule) const {
-  return m_availableTechs.contains(techModule);
+void PlayerTech::make_available(String const& techName) {
+    availableTechs_.add(techName);
 }
 
-void PlayerTech::makeAvailable(String const& techModule) {
-  m_availableTechs.add(techModule);
+void PlayerTech::make_unavailable(String const& techName) {
+    auto enabled = enabledTechs_.find(techName);
+    auto available = availableTechs_.find(techName);
+    unequip(techName);
+    if (enabled != enabledTechs_.end())
+        enabledTechs_.erase(enabled);
+    if (available != availableTechs_.end())
+        availableTechs_.erase(available);
 }
 
-void PlayerTech::makeUnavailable(String const& techModule) {
-  disable(techModule);
-  m_availableTechs.remove(techModule);
+std::expected<void, StarException> PlayerTech::enable(String const& techName) {
+    if (!availableTechs_.contains(techName))
+        return std::unexpected(
+            PlayerTechException::format("Enabling tech module '{}' when not available", techName));
+    enabledTechs_.add(techName);
+    return {};
 }
 
-bool PlayerTech::isEnabled(String const& techModule) const {
-  return m_enabledTechs.contains(techModule);
+std::expected<void, StarException> PlayerTech::equip(Root& root, String const& techName) {
+    if (!enabledTechs_.contains(techName))
+        return std::unexpected(
+            PlayerTechException::format("Equipping tech module '{}' when not enabled", techName));
+    auto database = root.tech_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto tech = (*database)->require_tech(techName);
+    if (!tech)
+        return std::unexpected(std::move(tech.error()));
+    // The input may be borrowed from another equipped slot. Copy before insertion.
+    equippedTechs_.insert_or_assign(tech->get().type, String(techName));
+    return {};
 }
 
-std::expected<void, StarException> PlayerTech::enable(String const& techModule) {
-  if (!m_availableTechs.contains(techModule))
-    return std::unexpected(PlayerTechException::format("Enabling tech module '{}' when not available", techModule));
-  m_enabledTechs.add(techModule);
-  return {};
+void PlayerTech::unequip(String const& techName) {
+    // A legacy save can equip one name in several slots, and the caller can
+    // borrow that name from this map. Finish inspecting it before erasing.
+    std::array<TechType, TECH_TYPE_NAMES.size()> slots;
+    std::size_t count = 0;
+    for (auto const& [type, name] : equippedTechs_) {
+        if (name == techName)
+            slots[count++] = type;
+    }
+    for (auto type : std::span(slots).first(count))
+        equippedTechs_.erase(type);
 }
 
-void PlayerTech::disable(String const& techModule) {
-  unequip(techModule);
-  m_enabledTechs.remove(techModule);
+StringSet const& PlayerTech::available_techs() const& {
+    return availableTechs_;
 }
 
-bool PlayerTech::isEquipped(String const& techModule) const {
-  for (auto const& entry : m_equipped_techs) {
-    if (entry.second == techModule)
-      return true;
-  }
-  return false;
+StringSet const& PlayerTech::enabled_techs() const& {
+    return enabledTechs_;
 }
 
-std::expected<void, StarException> PlayerTech::equip(String const& techModule) {
-  if (!m_enabledTechs.contains(techModule))
-    return std::unexpected(PlayerTechException::format("Equipping tech module '{}' when not enabled", techModule));
-  auto techDatabase = m_root.techDatabase();
-  if (!techDatabase)
-    return std::unexpected(std::move(techDatabase.error()));
-  auto tech = (*techDatabase)->tech(techModule);
-  if (!tech)
-    return std::unexpected(std::move(tech.error()));
-  m_equipped_techs[tech->type] = techModule;
-  return {};
+std::optional<std::reference_wrapper<String const>>
+PlayerTech::equipped_tech(TechType type) const& {
+    return equippedTechs_.find_ref(type);
 }
 
-void PlayerTech::unequip(String const& techModule) {
-  for (auto entry = m_equipped_techs.begin(); entry != m_equipped_techs.end();) {
-    if (entry->second == techModule)
-      entry = m_equipped_techs.erase(entry);
-    else
-      ++entry;
-  }
+HashMap<TechType, String> const& PlayerTech::equipped_techs() const& {
+    return equippedTechs_;
 }
 
-StringSet const& PlayerTech::availableTechs() const {
-  return m_availableTechs;
-}
-
-StringSet const& PlayerTech::enabledTechs() const {
-  return m_enabledTechs;
-}
-
-HashMap<TechType, String> const& PlayerTech::equipped_techs() const {
-  return m_equipped_techs;
-}
-
-StringList PlayerTech::techModules() const {
-  return m_equipped_techs.values();
-}
-
-}
+}  // namespace Star

@@ -111,3 +111,5 @@ target_link_libraries (star_frontend_modules PRIVATE
 target_link_libraries (star_frontend_modules PUBLIC star_frontend_module_interfaces star_game_modules star_rendering_modules star_windowing_modules star_application_modules PRIVATE star_build_config star_voice_dependencies)
 set_target_properties (star_frontend_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
+star_image_math(StarClipboardLuaBindings.cpp StarNameplatePainter.cpp StarQuestIndicatorPainter.cpp)
+

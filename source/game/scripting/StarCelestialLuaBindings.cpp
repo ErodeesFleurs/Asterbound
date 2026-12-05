@@ -14,10 +14,10 @@ import star.byte_array;
 import star.data_stream_devices;
 
 import std;
-using ZSTD_CCtx = struct ZSTD_CCtx_s;
-using ZSTD_DCtx = struct ZSTD_DCtx_s;
-using ZSTD_DStream = ZSTD_DCtx;
-using ZSTD_CStream = ZSTD_CCtx;
+using ZstdCCtx = struct ZSTD_CCtx_s;
+using ZstdDCtx = struct ZSTD_DCtx_s;
+using ZstdDStream = ZstdDCtx;
+using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
 import std;
@@ -52,7 +52,6 @@ import star.asset_path;
 import star.ref_ptr;
 import star.logging;
 import star.listener;
-
 
 // Match client include order for SIMD intrinsics used by xxhash.
 import star.lua_game_converters;
@@ -143,367 +142,612 @@ import star.biome_database;
 import star.celestial_database;
 import star.sky;
 
-
 namespace Star {
-std::expected<LuaCallbacks, StarException> LuaBindings::make_celestial_callbacks(Root& root, std::shared_ptr<CelestialDatabase> celestial_database) {
-  LuaCallbacks callbacks;
-  
-  if (auto registration = callbacks.register_callback("planetParameters", [celestial_database](Json const& coords) -> std::expected<Json, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    auto parameters = celestial_database->parameters(*coordinate);
-    if (!parameters)
-      return std::unexpected(std::move(parameters.error()));
-    if (*parameters)
-      return (*parameters)->parameters();
-    return {};
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("visitableParameters", [celestial_database](Json const& coords) -> std::expected<Json, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    auto parameters = celestial_database->parameters(*coordinate);
-    if (!parameters)
-      return std::unexpected(std::move(parameters.error()));
-    if (*parameters)
-      if (auto visitable = (*parameters)->visitable_parameters())
-        return visitable->store();
-    return Json();
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("planetName", [celestial_database](Json const& coords) -> std::expected<std::optional<String>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return celestial_database->name(*coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("planetSeed", [celestial_database](Json const& coords) -> std::expected<std::optional<std::uint64_t>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    auto parameters = celestial_database->parameters(*coordinate);
-    if (!parameters)
-      return std::unexpected(std::move(parameters.error()));
-    if (*parameters)
-      return (*parameters)->seed();
-    return {};
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("planetOres", [&root, celestial_database](Json const& coords, float threat_level) -> std::expected<List<String>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    auto parameters = celestial_database->parameters(*coordinate);
-    if (!parameters)
-      return std::unexpected(std::move(parameters.error()));
-    if (!*parameters)
-      return {};
-    auto visitable_parameters = (*parameters)->visitable_parameters();
-    if (!visitable_parameters)
-      return {};
-    auto biome_database = root.biome_database();
-    if (!biome_database)
-      return std::unexpected(std::move(biome_database.error()));
-    StringSet planet_ores;
-    auto add_ores = [&](String const& biome_name) -> std::expected<void, StarException> {
-      auto ores = (*biome_database)->biome_ores(biome_name, threat_level);
-      if (!ores)
-        return std::unexpected(std::move(ores.error()));
-      planet_ores.insert_range(*ores);
-      return {};
-    };
-    if (auto terrestrial = as<TerrestrialWorldParameters>(visitable_parameters)) {
-      auto ore_result0 = add_ores(terrestrial->primaryBiome);
-      if (!ore_result0)
-        return std::unexpected(std::move(ore_result0.error()));
-      auto ore_result1 = add_ores(terrestrial->surfaceLayer.primaryRegion.biome);
-      if (!ore_result1)
-        return std::unexpected(std::move(ore_result1.error()));
-      auto ore_result2 = add_ores(terrestrial->subsurfaceLayer.primaryRegion.biome);
-      if (!ore_result2)
-        return std::unexpected(std::move(ore_result2.error()));
-      for (auto const& layer : terrestrial->undergroundLayers) {
-        auto layer_ores = add_ores(layer.primaryRegion.biome);
-        if (!layer_ores)
-          return std::unexpected(std::move(layer_ores.error()));
-      }
-      auto ore_result3 = add_ores(terrestrial->coreLayer.primaryRegion.biome);
-      if (!ore_result3)
-        return std::unexpected(std::move(ore_result3.error()));
-    } else if (auto asteroid = as<AsteroidsWorldParameters>(visitable_parameters)) {
-      auto asteroid_ores = add_ores(asteroid->asteroidBiome);
-      if (!asteroid_ores)
-        return std::unexpected(std::move(asteroid_ores.error()));
+std::expected<LuaCallbacks, StarException>
+lua_bindings::make_celestial_callbacks(Root& root,
+                                       std::shared_ptr<CelestialDatabase> celestialDatabase) {
+    LuaCallbacks callbacks;
+
+    if (auto registration =
+            callbacks
+                .register_callback("planetParameters",
+                                   [celestialDatabase](
+                                       Json const& coords) -> std::expected<Json, StarException> {
+                                       auto coordinate = CelestialCoordinate::create(coords);
+                                       if (!coordinate)
+                                           return std::unexpected(std::move(coordinate.error()));
+                                       auto parameters = celestialDatabase->parameters(*coordinate);
+                                       if (!parameters)
+                                           return std::unexpected(std::move(parameters.error()));
+                                       if (*parameters)
+                                           return (*parameters)->parameters();
+                                       return {};
+                                   });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks
+                .register_callback("visitableParameters",
+                                   [celestialDatabase](
+                                       Json const& coords) -> std::expected<Json, StarException> {
+                                       auto coordinate = CelestialCoordinate::create(coords);
+                                       if (!coordinate)
+                                           return std::unexpected(std::move(coordinate.error()));
+                                       auto parameters = celestialDatabase->parameters(*coordinate);
+                                       if (!parameters)
+                                           return std::unexpected(std::move(parameters.error()));
+                                       if (*parameters)
+                                           if (auto visitable =
+                                                   (*parameters)->visitable_parameters())
+                                               return visitable->store();
+                                       return Json();
+                                   });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("planetName",
+                                        [celestialDatabase](Json const& coords)
+                                            -> std::expected<std::optional<String>, StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            return celestialDatabase->name(*coordinate);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("planetSeed",
+                                        [celestialDatabase](Json const& coords)
+                                            -> std::expected<std::optional<std::uint64_t>,
+                                                             StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            auto parameters =
+                                                celestialDatabase->parameters(*coordinate);
+                                            if (!parameters)
+                                                return std::unexpected(
+                                                    std::move(parameters.error()));
+                                            if (*parameters)
+                                                return (*parameters)->seed();
+                                            return {};
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks
+                .register_callback("planetOres",
+                                   [&root, celestialDatabase](Json const& coords, float threatLevel)
+                                       -> std::expected<List<String>, StarException> {
+                                       auto coordinate = CelestialCoordinate::create(coords);
+                                       if (!coordinate)
+                                           return std::unexpected(std::move(coordinate.error()));
+                                       auto parameters = celestialDatabase->parameters(*coordinate);
+                                       if (!parameters)
+                                           return std::unexpected(std::move(parameters.error()));
+                                       if (!*parameters)
+                                           return {};
+                                       auto visitableParameters =
+                                           (*parameters)->visitable_parameters();
+                                       if (!visitableParameters)
+                                           return {};
+                                       auto biomeDatabase = root.biome_database();
+                                       if (!biomeDatabase)
+                                           return std::unexpected(std::move(biomeDatabase.error()));
+                                       StringSet planetOres;
+                                       auto addOres = [&](String const& biomeName)
+                                           -> std::expected<void, StarException> {
+                                           auto ores =
+                                               (*biomeDatabase)->biome_ores(biomeName, threatLevel);
+                                           if (!ores)
+                                               return std::unexpected(std::move(ores.error()));
+                                           planetOres.insert_range(*ores);
+                                           return {};
+                                       };
+                                       if (auto terrestrial = as<TerrestrialWorldParameters>(
+                                               visitableParameters)) {
+                                           auto primaryOres = addOres(terrestrial->primaryBiome);
+                                           if (!primaryOres)
+                                               return std::unexpected(
+                                                   std::move(primaryOres.error()));
+                                           auto surfaceOres = addOres(
+                                               terrestrial->surfaceLayer.primaryRegion.biome);
+                                           if (!surfaceOres)
+                                               return std::unexpected(
+                                                   std::move(surfaceOres.error()));
+                                           auto subsurfaceOres = addOres(
+                                               terrestrial->subsurfaceLayer.primaryRegion.biome);
+                                           if (!subsurfaceOres)
+                                               return std::unexpected(
+                                                   std::move(subsurfaceOres.error()));
+                                           for (auto const& layer :
+                                                terrestrial->undergroundLayers) {
+                                               auto layerOres = addOres(layer.primaryRegion.biome);
+                                               if (!layerOres)
+                                                   return std::unexpected(
+                                                       std::move(layerOres.error()));
+                                           }
+                                           auto coreOres =
+                                               addOres(terrestrial->coreLayer.primaryRegion.biome);
+                                           if (!coreOres)
+                                               return std::unexpected(std::move(coreOres.error()));
+                                       } else if (auto asteroid = as<AsteroidsWorldParameters>(
+                                                      visitableParameters)) {
+                                           auto asteroidOres = addOres(asteroid->asteroidBiome);
+                                           if (!asteroidOres)
+                                               return std::unexpected(
+                                                   std::move(asteroidOres.error()));
+                                       }
+                                       return planetOres.values();
+                                   });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+
+    if (auto registration =
+            callbacks.register_callback("hasChildren",
+                                        [celestialDatabase](Json const& coords)
+                                            -> std::expected<std::optional<bool>, StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            return celestialDatabase->has_children(*coordinate);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("children",
+                                        [celestialDatabase](Json const& coords)
+                                            -> std::expected<List<Json>, StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            auto children =
+                                                celestialDatabase->children(*coordinate);
+                                            if (!children)
+                                                return std::unexpected(std::move(children.error()));
+                                            return children->transformed(
+                                                [](CelestialCoordinate const& c) {
+                                                    return c.to_json();
+                                                });
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("childOrbits",
+                                        [celestialDatabase](Json const& coords)
+                                            -> std::expected<List<int>, StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            return celestialDatabase->child_orbits(*coordinate);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("scanSystems",
+                                        [celestialDatabase](RectI const& region,
+                                                            std::optional<StringSet> const
+                                                                & includedTypes)
+                                            -> std::expected<List<Json>, StarException> {
+                                            auto systems =
+                                                celestialDatabase->scan_systems(region,
+                                                                                includedTypes);
+                                            if (!systems)
+                                                return std::unexpected(std::move(systems.error()));
+                                            return systems->transformed(
+                                                [](CelestialCoordinate const& c) {
+                                                    return c.to_json();
+                                                });
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("scanConstellationLines",
+                                        [celestialDatabase](RectI const& region)
+                                            -> std::expected<List<std::pair<Vec2I, Vec2I>>,
+                                                             StarException> {
+                                            return celestialDatabase->scan_constellation_lines(
+                                                region);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("scanRegionFullyLoaded",
+                                        [celestialDatabase](RectI const& region)
+                                            -> std::expected<bool, StarException> {
+                                            return celestialDatabase->scan_region_fully_loaded(
+                                                region);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+
+    if (auto registration =
+            callbacks.register_callback("centralBodyImages",
+                                        [celestialDatabase](Json const& coords)
+                                            -> std::expected<List<std::pair<String, float>>,
+                                                             StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            return CelestialGraphics::
+                                                draw_system_central_body(*celestialDatabase,
+                                                                         *coordinate);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("planetaryObjectImages",
+                                        [celestialDatabase](Json const& coords)
+                                            -> std::expected<List<std::pair<String, float>>,
+                                                             StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            return CelestialGraphics::
+                                                draw_system_planetary_object(*celestialDatabase,
+                                                                             *coordinate);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("worldImages",
+                                        [&root, celestialDatabase](Json const& coords)
+                                            -> std::expected<List<std::pair<String, float>>,
+                                                             StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            return CelestialGraphics::draw_world(root,
+                                                                                 *celestialDatabase,
+                                                                                 *coordinate);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+    if (auto registration =
+            callbacks.register_callback("starImages",
+                                        [&root, celestialDatabase](Json const& coords,
+                                                                   float twinkleTime)
+                                            -> std::expected<List<std::pair<String, float>>,
+                                                             StarException> {
+                                            auto coordinate = CelestialCoordinate::create(coords);
+                                            if (!coordinate)
+                                                return std::unexpected(
+                                                    std::move(coordinate.error()));
+                                            return CelestialGraphics::
+                                                draw_system_twinkle(root, *celestialDatabase,
+                                                                    *coordinate, twinkleTime);
+                                        });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+
+    return callbacks;
+}
+
+std::expected<LuaCallbacks, StarException>
+lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
+    auto createdCallbacks = make_celestial_callbacks(root, universe.celestial_database());
+    if (!createdCallbacks)
+        return std::unexpected(std::move(createdCallbacks.error()));
+    LuaCallbacks callbacks = std::move(*createdCallbacks);
+
+    if (auto client = as_ref<UniverseClient>(universe)) {
+        auto systemWorld = client->get().system_world_client();
+
+        if (auto registration =
+                callbacks.register_callback("skyFlying",
+                                            [client]() {
+                                                return client->get().current_sky()->flying();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("skyFlyingType",
+                                            [client]() -> std::expected<String, StarException> {
+                                                if (!FLYING_TYPE_NAMES)
+                                                    return std::unexpected(
+                                                        FLYING_TYPE_NAMES.error());
+                                                auto name = FLYING_TYPE_NAMES->get_right(
+                                                    client->get().current_sky()->flying_type());
+                                                if (!name)
+                                                    return std::unexpected(std::move(name.error()));
+                                                return name->get();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("skyWarpPhase",
+                                            [client]() -> std::expected<String, StarException> {
+                                                if (!WARP_PHASE_NAMES)
+                                                    return std::unexpected(
+                                                        WARP_PHASE_NAMES.error());
+                                                auto name = WARP_PHASE_NAMES->get_right(
+                                                    client->get().current_sky()->warp_phase());
+                                                if (!name)
+                                                    return std::unexpected(std::move(name.error()));
+                                                return name->get();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("skyWarpProgress",
+                                            [client]() -> float {
+                                                return client->get().current_sky()->warp_progress();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("skyInHyperspace",
+                                            [client]() -> bool {
+                                                return client->get().current_sky()->in_hyperspace();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+
+        if (auto registration =
+                callbacks.register_callback("flyShip",
+                                            [client](Vec3I const& system, Json const& destination,
+                                                     Json const& settings)
+                                                -> std::expected<void, StarException> {
+                                                auto location =
+                                                    json_to_system_location(destination);
+                                                if (!location)
+                                                    return std::unexpected(
+                                                        std::move(location.error()));
+                                                return client->get().fly_ship(system, *location,
+                                                                              settings);
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("flying",
+                                            [systemWorld]() { return systemWorld->flying(); });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("shipSystemPosition",
+                                            [systemWorld]() -> std::optional<Vec2F> {
+                                                return systemWorld->ship_position();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("shipDestination",
+                                            [systemWorld]() -> std::expected<Json, StarException> {
+                                                return json_from_system_location(
+                                                    systemWorld->ship_destination());
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("shipLocation",
+                                            [systemWorld]() -> std::expected<Json, StarException> {
+                                                return json_from_system_location(
+                                                    systemWorld->ship_location());
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("currentSystem",
+                                            [systemWorld]() -> Json {
+                                                return systemWorld->current_system().to_json();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+
+        if (auto registration =
+                callbacks.register_callback("planetSize",
+                                            [systemWorld](Json const& coords)
+                                                -> std::expected<float, StarException> {
+                                                auto coordinate =
+                                                    CelestialCoordinate::create(coords);
+                                                if (!coordinate)
+                                                    return std::unexpected(
+                                                        std::move(coordinate.error()));
+                                                return systemWorld->planet_size(*coordinate);
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("planetPosition",
+                                            [systemWorld](Json const& coords)
+                                                -> std::expected<Vec2F, StarException> {
+                                                auto coordinate =
+                                                    CelestialCoordinate::create(coords);
+                                                if (!coordinate)
+                                                    return std::unexpected(
+                                                        std::move(coordinate.error()));
+                                                return systemWorld->planet_position(*coordinate);
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("clusterSize",
+                                            [systemWorld](Json const& coords)
+                                                -> std::expected<float, StarException> {
+                                                auto coordinate =
+                                                    CelestialCoordinate::create(coords);
+                                                if (!coordinate)
+                                                    return std::unexpected(
+                                                        std::move(coordinate.error()));
+                                                return systemWorld->cluster_size(*coordinate);
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+
+        if (auto registration =
+                callbacks
+                    .register_callback("systemPosition",
+                                       [systemWorld](Json const& l)
+                                           -> std::expected<std::optional<Vec2F>, StarException> {
+                                           auto location = json_to_system_location(l);
+                                           if (!location)
+                                               return std::unexpected(std::move(location.error()));
+                                           return systemWorld->system_location_position(*location);
+                                       });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("orbitPosition",
+                                            [systemWorld](Json const& orbit)
+                                                -> std::expected<Vec2F, StarException> {
+                                                auto parsedOrbit = CelestialOrbit::from_json(orbit);
+                                                if (!parsedOrbit)
+                                                    return std::unexpected(
+                                                        std::move(parsedOrbit.error()));
+                                                return systemWorld->orbit_position(*parsedOrbit);
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+
+        if (auto registration =
+                callbacks.register_callback("systemObjects", [systemWorld]() {
+                    return systemWorld->object_uuid_hexes();
+                });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks
+                    .register_callback("objectType",
+                                       [systemWorld](String const& uuid)
+                                           -> std::expected<std::optional<String>, StarException> {
+                                           auto id = Uuid::from_hex((uuid).utf8());
+                                           if (!id)
+                                               return std::unexpected(std::move(id.error()));
+                                           if (auto object = systemWorld->get_object(*id))
+                                               return object->name();
+                                           return {};
+                                       });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("objectParameters",
+                                            [systemWorld](String const& uuid)
+                                                -> std::expected<Json, StarException> {
+                                                auto id = Uuid::from_hex((uuid).utf8());
+                                                if (!id)
+                                                    return std::unexpected(std::move(id.error()));
+                                                if (auto object = systemWorld->get_object(*id))
+                                                    return object->parameters();
+                                                return {};
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks
+                    .register_callback("objectWarpActionWorld",
+                                       [systemWorld](String const& uuid)
+                                           -> std::expected<std::optional<String>, StarException> {
+                                           auto id = Uuid::from_hex((uuid).utf8());
+                                           if (!id)
+                                               return std::unexpected(std::move(id.error()));
+                                           auto action = systemWorld->object_warp_action(*id);
+                                           if (!action)
+                                               return std::unexpected(std::move(action.error()));
+                                           if (*action)
+                                               if (std::holds_alternative<WarpToWorld>(**action))
+                                                   return Star::print_world_id(
+                                                       std::get<WarpToWorld>(**action).world);
+                                           return {};
+                                       });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks
+                    .register_callback("objectOrbit",
+                                       [systemWorld](String const& uuid)
+                                           -> std::expected<Json, StarException> {
+                                           auto id = Uuid::from_hex((uuid).utf8());
+                                           if (!id)
+                                               return std::unexpected(std::move(id.error()));
+                                           if (auto object = systemWorld->get_object(*id))
+                                               return json_from_optional<
+                                                   CelestialOrbit>(object->orbit(),
+                                                                   [](CelestialOrbit const& orbit) {
+                                                                       return orbit.to_json();
+                                                                   });
+                                           return Json();
+                                       });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks
+                    .register_callback("objectPosition",
+                                       [systemWorld](String const& uuid)
+                                           -> std::expected<std::optional<Vec2F>, StarException> {
+                                           auto id = Uuid::from_hex((uuid).utf8());
+                                           if (!id)
+                                               return std::unexpected(std::move(id.error()));
+                                           if (auto object = systemWorld->get_object(*id))
+                                               return object->position();
+                                           return {};
+                                       });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks
+                    .register_callback("objectTypeConfig",
+                                       [&root](String const& typeName)
+                                           -> std::expected<Json, StarException> {
+                                           return SystemWorld::system_object_type_config(root,
+                                                                                         typeName);
+                                       });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks.register_callback("systemSpawnObject",
+                                            [systemWorld](String const& typeName,
+                                                          std::optional<Vec2F> const& position,
+                                                          std::optional<String> uuidHex,
+                                                          std::optional<JsonObject> parameters)
+                                                -> std::expected<String, StarException> {
+                                                std::optional<Uuid> uuid;
+                                                if (uuidHex) {
+                                                    auto parsed = Uuid::from_hex((*uuidHex).utf8());
+                                                    if (!parsed)
+                                                        return std::unexpected(
+                                                            std::move(parsed.error()));
+                                                    uuid = *parsed;
+                                                }
+                                                return systemWorld
+                                                    ->spawn_object(typeName, position, uuid,
+                                                                   parameters.value_or(
+                                                                       JsonObject{}))
+                                                    .hex();
+                                            });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+
+        if (auto registration =
+                callbacks.register_callback("playerShips", [systemWorld]() {
+                    return systemWorld->remote_ship_uuid_hexes();
+                });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
+        if (auto registration =
+                callbacks
+                    .register_callback("playerShipPosition",
+                                       [systemWorld](String const& uuid)
+                                           -> std::expected<std::optional<Vec2F>, StarException> {
+                                           auto id = Uuid::from_hex((uuid).utf8());
+                                           if (!id)
+                                               return std::unexpected(std::move(id.error()));
+                                           if (auto ship = systemWorld->get_ship(*id))
+                                               return ship->position();
+                                           return {};
+                                       });
+            !registration)
+            return std::unexpected(std::move(registration.error()));
     }
-    return planet_ores.values();
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
 
-  if (auto registration = callbacks.register_callback("hasChildren", [celestial_database](Json const& coords) -> std::expected<std::optional<bool>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return celestial_database->has_children(*coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("children", [celestial_database](Json const& coords) -> std::expected<List<Json>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    auto children = celestial_database->children(*coordinate);
-    if (!children)
-      return std::unexpected(std::move(children.error()));
-    return children->transformed([](CelestialCoordinate const& c) { return c.to_json(); });
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("childOrbits", [celestial_database](Json const& coords) -> std::expected<List<int>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return celestial_database->child_orbits(*coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("scanSystems", [celestial_database](RectI const& region, std::optional<StringSet> const& included_types) -> std::expected<List<Json>, StarException> {
-    auto systems = celestial_database->scan_systems(region, included_types);
-    if (!systems)
-      return std::unexpected(std::move(systems.error()));
-    return systems->transformed([](CelestialCoordinate const& c) { return c.to_json(); });
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("scanConstellationLines", [celestial_database](RectI const& region) -> std::expected<List<std::pair<Vec2I, Vec2I>>, StarException> {
-    return celestial_database->scan_constellation_lines(region);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("scanRegionFullyLoaded", [celestial_database](RectI const& region) -> std::expected<bool, StarException> {
-    return celestial_database->scan_region_fully_loaded(region);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-
-  if (auto registration = callbacks.register_callback("centralBodyImages", [celestial_database](Json const& coords) -> std::expected<List<std::pair<String, float>>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return CelestialGraphics::draw_system_central_body(*celestial_database, *coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("planetaryObjectImages", [celestial_database](Json const& coords) -> std::expected<List<std::pair<String, float>>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return CelestialGraphics::draw_system_planetary_object(*celestial_database, *coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("worldImages", [&root, celestial_database](Json const& coords) -> std::expected<List<std::pair<String, float>>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return CelestialGraphics::draw_world(root, *celestial_database, *coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  if (auto registration = callbacks.register_callback("starImages", [&root, celestial_database](Json const& coords, float twinkle_time) -> std::expected<List<std::pair<String, float>>, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return CelestialGraphics::draw_system_twinkle(root, *celestial_database, *coordinate, twinkle_time);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  
-  return callbacks;
+    return callbacks;
 }
 
-std::expected<LuaCallbacks, StarException> LuaBindings::make_celestial_callbacks(Root& root, Universe& universe) {
-  auto created_callbacks = make_celestial_callbacks(root, universe.celestial_database());
-  if (!created_callbacks)
-    return std::unexpected(std::move(created_callbacks.error()));
-  LuaCallbacks callbacks = std::move(*created_callbacks);
-
-  if (auto client = as_ref<UniverseClient>(universe)) {
-    auto system_world = client->get().systemWorldClient();
-
-    if (auto registration = callbacks.register_callback("skyFlying", [client]() {
-        return client->get().currentSky()->flying();
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("skyFlyingType", [client]() -> std::expected<String, StarException> {
-    if (!FlyingTypeNames)
-      return std::unexpected(FlyingTypeNames.error());
-    auto name = FlyingTypeNames->get_right(client->get().currentSky()->flyingType());
-    if (!name)
-      return std::unexpected(std::move(name.error()));
-    return name->get();
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("skyWarpPhase", [client]() -> std::expected<String, StarException> {
-    if (!WarpPhaseNames)
-      return std::unexpected(WarpPhaseNames.error());
-    auto name = WarpPhaseNames->get_right(client->get().currentSky()->warpPhase());
-    if (!name)
-      return std::unexpected(std::move(name.error()));
-    return name->get();
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("skyWarpProgress", [client]() -> float {
-        return client->get().currentSky()->warpProgress();
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("skyInHyperspace", [client]() -> bool {
-        return client->get().currentSky()->inHyperspace();
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-
-    if (auto registration = callbacks.register_callback("flyShip", [client](Vec3I const& system, Json const& destination, Json const& settings)  -> std::expected<void, StarException> {
-    auto location = jsonToSystemLocation(destination);
-    if (!location)
-      return std::unexpected(std::move(location.error()));
-    return client->get().flyShip(system, *location, settings);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("flying", [system_world]() {
-        return system_world->flying();
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("shipSystemPosition", [system_world]() -> std::optional<Vec2F> {
-        return system_world->shipPosition();
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("shipDestination", [system_world]() -> std::expected<Json, StarException> {
-    return jsonFromSystemLocation(system_world->shipDestination());
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("shipLocation", [system_world]() -> std::expected<Json, StarException> {
-    return jsonFromSystemLocation(system_world->shipLocation());
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("currentSystem", [system_world]() -> Json {
-        return system_world->currentSystem().to_json();
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-
-    if (auto registration = callbacks.register_callback("planetSize", [system_world](Json const& coords) -> std::expected<float, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return system_world->planetSize(*coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("planetPosition", [system_world](Json const& coords) -> std::expected<Vec2F, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return system_world->planetPosition(*coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("clusterSize", [system_world](Json const& coords) -> std::expected<float, StarException> {
-    auto coordinate = CelestialCoordinate::create(coords);
-    if (!coordinate)
-      return std::unexpected(std::move(coordinate.error()));
-    return system_world->clusterSize(*coordinate);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-
-    if (auto registration = callbacks.register_callback("systemPosition", [system_world](Json const& l) -> std::expected<std::optional<Vec2F>, StarException> {
-    auto location = jsonToSystemLocation(l);
-    if (!location)
-      return std::unexpected(std::move(location.error()));
-    return system_world->systemLocationPosition(*location);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("orbitPosition", [system_world](Json const& orbit) -> std::expected<Vec2F, StarException> {
-    auto parsed_orbit = CelestialOrbit::fromJson(orbit);
-    if (!parsed_orbit)
-      return std::unexpected(std::move(parsed_orbit.error()));
-    return system_world->orbitPosition(*parsed_orbit);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-
-    if (auto registration = callbacks.register_callback("systemObjects", [system_world]() -> List<String> {
-        return system_world->objects().transformed([](std::shared_ptr<SystemObject> const& object) { return object->uuid().hex(); });
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("objectType", [system_world](String const& uuid) -> std::expected<std::optional<String>, StarException> {
-    auto id = Uuid::from_hex((uuid).utf8());
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    if (auto object = system_world->getObject(*id))
-      return object->name();
-    return {};
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("objectParameters", [system_world](String const& uuid) -> std::expected<Json, StarException> {
-    auto id = Uuid::from_hex((uuid).utf8());
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    if (auto object = system_world->getObject(*id))
-      return object->parameters();
-    return {};
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("objectWarpActionWorld", [system_world](String const& uuid) -> std::expected<std::optional<String>, StarException> {
-    auto id = Uuid::from_hex((uuid).utf8());
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    auto action = system_world->objectWarpAction(*id);
-    if (!action)
-      return std::unexpected(std::move(action.error()));
-    if (*action)
-      if (std::holds_alternative<WarpToWorld>(**action))
-        return Star::print_world_id(std::get<WarpToWorld>(**action).world);
-    return {};
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("objectOrbit", [system_world](String const& uuid) -> std::expected<Json, StarException> {
-    auto id = Uuid::from_hex((uuid).utf8());
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    if (auto object = system_world->getObject(*id))
-      return json_from_optional<CelestialOrbit>(object->orbit(), [](CelestialOrbit const& orbit) { return orbit.toJson(); });
-    return Json();
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("objectPosition", [system_world](String const& uuid) -> std::expected<std::optional<Vec2F>, StarException> {
-    auto id = Uuid::from_hex((uuid).utf8());
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    if (auto object = system_world->getObject(*id))
-      return object->position();
-    return {};
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("objectTypeConfig", [&root](String const& type_name) -> std::expected<Json, StarException> {
-    return SystemWorld::systemObjectTypeConfig(root, type_name);
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("systemSpawnObject", [system_world](String const& type_name, std::optional<Vec2F> const& position, std::optional<String> uuid_hex, std::optional<JsonObject> parameters) -> std::expected<String, StarException> {
-    std::optional<Uuid> uuid;
-    if (uuid_hex) {
-      auto parsed = Uuid::from_hex((*uuid_hex).utf8());
-      if (!parsed)
-        return std::unexpected(std::move(parsed.error()));
-      uuid = *parsed;
-    }
-    return system_world->spawnObject(type_name, position, uuid, parameters.value_or(JsonObject{})).hex();
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-
-    if (auto registration = callbacks.register_callback("playerShips", [system_world]() -> List<String> {
-        return system_world->ships().transformed([](std::shared_ptr<SystemClientShip> const& ship) { return ship->uuid().hex(); });
-      }); !registration)
-      return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("playerShipPosition", [system_world](String const& uuid) -> std::expected<std::optional<Vec2F>, StarException> {
-    auto id = Uuid::from_hex((uuid).utf8());
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    if (auto ship = system_world->getShip(*id))
-      return ship->position();
-    return {};
-  }); !registration)
-      return std::unexpected(std::move(registration.error()));
-  }
-
-  return callbacks;
-}
-
-}
+}  // namespace Star

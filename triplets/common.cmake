@@ -12,7 +12,7 @@ set(VCPKG_HASH_ADDITIONAL_FILES
     "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/install-xclang.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/../scripts/ci/configure-native-linux-sdk.cmake")
 if(NOT EXISTS "$ENV{XCLANG_ROOT}/lib/cmake/xclang/toolchain.cmake")
-    message(FATAL_ERROR "Set XCLANG_ROOT to the unpacked xclang 23.1.5.2 toolchain")
+    message(FATAL_ERROR "Set XCLANG_ROOT to the unpacked xclang 23.1.6.2 toolchain")
 endif()
 set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE "${CMAKE_CURRENT_LIST_DIR}/toolchain.cmake")
 set(OSB_COMPILER_ROOT "$ENV{XCLANG_ROOT}")
@@ -71,6 +71,13 @@ if(PORT MATCHES "^discord-")
 endif()
 if(VCPKG_CMAKE_SYSTEM_NAME STREQUAL "MinGW" AND PORT STREQUAL "sdl3")
     set(VCPKG_LIBRARY_LINKAGE dynamic)
+endif()
+
+if(PORT STREQUAL "gtest")
+    set(gtest_profile "${CMAKE_CURRENT_LIST_DIR}/../cmake/dependencies/GTestBuildProfile.cmake")
+    list(APPEND VCPKG_HASH_ADDITIONAL_FILES "${gtest_profile}")
+    list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS
+        "-DCMAKE_PROJECT_googletest-distribution_INCLUDE=${gtest_profile}")
 endif()
 
 if(PORT STREQUAL "opus")

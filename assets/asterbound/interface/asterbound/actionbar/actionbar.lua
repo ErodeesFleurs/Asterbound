@@ -98,7 +98,7 @@ function init()
   end
   for name in pairs(layout) do
     if name:match("^customBar%d+[LR]$") then
-      widget.setItemSlotDisplay(name, {countPosition = {position = style.countMidAnchor, horizontalAnchor = "mid"}})
+      widget.setItemSlotDisplay(name, {countPosition = {position = style.countMidAnchor, horizontalAnchor = "mid", verticalAnchor = "bottom"}})
     end
   end
   refresh()

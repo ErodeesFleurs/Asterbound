@@ -81,259 +81,287 @@ class ToolUserEntity;
 
 class MiningTool : public Item, public SwingableItem, public DurabilityItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<MiningTool, Item, SwingableItem, DurabilityItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<MiningTool>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<MiningTool, Item, SwingableItem, DurabilityItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<MiningTool>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<MiningTool>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<MiningTool>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
-  // In pixels, offset from image center
-  Vec2F handPosition() const override;
-  [[nodiscard]]
-  std::expected<void, StarException> fire(FireMode mode, bool shifting, bool edgeTriggered) override;
-  [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
+    // In pixels, offset from image center
+    Vec2F hand_position() const override;
+    [[nodiscard]]
+    std::expected<void, StarException> fire(FireMode mode, bool shifting,
+                                            bool edgeTriggered) override;
+    [[nodiscard]]
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
+                                              HashSet<MoveControlType> const& moves) override;
 
-  [[nodiscard]]
-  std::expected<float, StarException> durabilityStatus() override;
+    [[nodiscard]]
+    std::expected<float, StarException> durability_status() override;
 
-  [[nodiscard]]
-  std::expected<float, StarException> getAngle(float aimAngle) override;
-
+    [[nodiscard]]
+    std::expected<float, StarException> get_angle(float aimAngle) override;
 private:
-  explicit MiningTool(Root& root) : Item(root) {}
-  [[nodiscard]]
-  std::expected<void, StarException> changeDurability(float amount);
+    explicit MiningTool(Root& root) : Item(root) {}
+    [[nodiscard]]
+    std::expected<void, StarException> change_durability_(float amount);
 
-  String m_image;
-  int m_frames;
-  float m_frameCycle;
-  float m_frameTiming;
-  List<String> m_animationFrame;
-  String m_idleFrame;
+    String image_;
+    int frames_;
+    float frameCycle_;
+    float frameTiming_;
+    List<String> animationFrame_;
+    String idleFrame_;
 
-  Vec2F m_handPosition;
-  float m_blockRadius;
-  float m_altBlockRadius;
+    Vec2F handPosition_;
+    float blockRadius_;
+    float altBlockRadius_;
 
-  StringList m_strikeSounds;
-  String m_breakSound;
-  float m_toolVolume;
-  float m_blockVolume;
+    StringList strikeSounds_;
+    String breakSound_;
+    float toolVolume_;
+    float blockVolume_;
 
-  bool m_pointable;
+    bool pointable_;
 };
 
 class HarvestingTool : public Item, public SwingableItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<HarvestingTool, Item, SwingableItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<HarvestingTool>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<HarvestingTool, Item, SwingableItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<HarvestingTool>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<HarvestingTool>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<HarvestingTool>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
-  // In pixels, offset from image center
-  Vec2F handPosition() const override;
-  [[nodiscard]]
-  std::expected<void, StarException> fire(FireMode mode, bool shifting, bool edgeTriggered) override;
-  [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
-  [[nodiscard]]
-  std::expected<float, StarException> getAngle(float aimAngle) override;
-
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
+    // In pixels, offset from image center
+    Vec2F hand_position() const override;
+    [[nodiscard]]
+    std::expected<void, StarException> fire(FireMode mode, bool shifting,
+                                            bool edgeTriggered) override;
+    [[nodiscard]]
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
+                                              HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]]
+    std::expected<float, StarException> get_angle(float aimAngle) override;
 private:
-  explicit HarvestingTool(Root& root) : Item(root) {}
-  String m_image;
-  int m_frames;
-  float m_frameCycle;
-  float m_frameTiming;
-  List<String> m_animationFrame;
-  String m_idleFrame;
+    explicit HarvestingTool(Root& root) : Item(root) {}
+    String image_;
+    int frames_;
+    float frameCycle_;
+    float frameTiming_;
+    List<String> animationFrame_;
+    String idleFrame_;
 
-  Vec2F m_handPosition;
+    Vec2F handPosition_;
 
-  String m_idleSound;
-  StringList m_strikeSounds;
-  float m_toolVolume;
-  float m_harvestPower;
+    String idleSound_;
+    StringList strikeSounds_;
+    float toolVolume_;
+    float harvestPower_;
 };
-
 
 class WireTool : public Item, public FireableItem, public PointableItem, public BeamItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<WireTool, Item, FireableItem, PointableItem, BeamItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<WireTool>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<WireTool, Item, FireableItem, PointableItem, BeamItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<WireTool>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<WireTool>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<WireTool>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
-  [[nodiscard]]
-  std::expected<void, StarException> uninit() override;
-  [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]]
+    std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
+    [[nodiscard]]
+    std::expected<void, StarException> uninit() override;
+    [[nodiscard]]
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
+                                              HashSet<MoveControlType> const& moves) override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
-  bool beamActive() const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
+    bool beam_active() const override;
 
-  void setEnd(EndType type) override;
+    void set_end(EndType type) override;
 
-  // In pixels, offset from image center
-  Vec2F handPosition() const override;
-  [[nodiscard]]
-  std::expected<void, StarException> fire(FireMode mode, bool shifting, bool edgeTriggered) override;
-  [[nodiscard]]
-  std::expected<float, StarException> getAngle(float aimAngle) override;
+    // In pixels, offset from image center
+    Vec2F hand_position() const override;
+    [[nodiscard]]
+    std::expected<void, StarException> fire(FireMode mode, bool shifting,
+                                            bool edgeTriggered) override;
+    [[nodiscard]]
+    std::expected<float, StarException> get_angle(float aimAngle) override;
 
-  void setConnector(std::optional<std::reference_wrapper<WireConnector>> connector);
-
+    void set_connector(std::optional<std::reference_wrapper<WireConnector>> connector);
 private:
-  explicit WireTool(Root& root) : Item(root), BeamItem(root) {}
-  String m_image;
-  Vec2F m_handPosition;
+    explicit WireTool(Root& root) : Item(root), BeamItem(root) {}
+    String image_;
+    Vec2F handPosition_;
 
-  StringList m_strikeSounds;
-  float m_toolVolume;
+    StringList strikeSounds_;
+    float toolVolume_;
 
-  std::optional<std::reference_wrapper<WireConnector>> m_wireConnector;
+    std::optional<std::reference_wrapper<WireConnector>> wireConnector_;
 };
 
-class BeamMiningTool : public Item, public FireableItem, public PreviewTileTool, public PointableItem, public BeamItem {
+class BeamMiningTool : public Item,
+                       public FireableItem,
+                       public PreviewTileTool,
+                       public PointableItem,
+                       public BeamItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<BeamMiningTool, Item, FireableItem, PreviewTileTool, PointableItem, BeamItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<BeamMiningTool>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<BeamMiningTool, Item, FireableItem, PreviewTileTool, PointableItem,
+                      BeamItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<BeamMiningTool>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<BeamMiningTool>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<BeamMiningTool>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
 
-  void setEnd(EndType type) override;
-  [[nodiscard]]
-  std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
-  bool beamActive() const override;
-  [[nodiscard]]
-  std::expected<void, StarException> fire(FireMode mode, bool shifting, bool edgeTriggered) override;
+    void set_end(EndType type) override;
+    [[nodiscard]]
+    std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
+    bool beam_active() const override;
+    [[nodiscard]]
+    std::expected<void, StarException> fire(FireMode mode, bool shifting,
+                                            bool edgeTriggered) override;
 
-  [[nodiscard]]
-  std::expected<float, StarException> getAngle(float angle) override;
+    [[nodiscard]]
+    std::expected<float, StarException> get_angle(float angle) override;
 
-  [[nodiscard]]
-  std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
-  [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]]
+    std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
+    [[nodiscard]]
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
+                                              HashSet<MoveControlType> const& moves) override;
 
-  [[nodiscard]]
-  std::expected<List<PersistentStatusEffect>, StarException> statusEffects() const override;
-
+    [[nodiscard]]
+    std::expected<List<PersistentStatusEffect>, StarException> status_effects() const override;
 private:
-  explicit BeamMiningTool(Root& root) : Item(root), BeamItem(root) {}
-  float m_blockRadius;
-  float m_altBlockRadius;
+    explicit BeamMiningTool(Root& root) : Item(root), BeamItem(root) {}
+    float blockRadius_;
+    float altBlockRadius_;
 
-  float m_tileDamage;
-  unsigned m_harvestLevel;
-  bool m_canCollectLiquid;
+    float tileDamage_;
+    unsigned harvestLevel_;
+    bool canCollectLiquid_;
 
-  StringList m_strikeSounds;
-  float m_toolVolume;
-  float m_blockVolume;
+    StringList strikeSounds_;
+    float toolVolume_;
+    float blockVolume_;
 
-  List<PersistentStatusEffect> m_inhandStatusEffects;
+    List<PersistentStatusEffect> inhandStatusEffects_;
 };
 
-
-class PaintingBeamTool
-  : public Item,
-    public FireableItem,
-    public PreviewTileTool,
-    public PointableItem,
-    public BeamItem {
+class PaintingBeamTool : public Item,
+                         public FireableItem,
+                         public PreviewTileTool,
+                         public PointableItem,
+                         public BeamItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<PaintingBeamTool, Item, FireableItem, PreviewTileTool, PointableItem, BeamItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<PaintingBeamTool>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<PaintingBeamTool, Item, FireableItem, PreviewTileTool, PointableItem,
+                      BeamItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<PaintingBeamTool>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<PaintingBeamTool>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<PaintingBeamTool>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drawables() const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException> drawables() const override;
 
-  void setEnd(EndType type) override;
-  [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
-  [[nodiscard]]
-  std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
-  [[nodiscard]]
-  std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
-  bool beamActive() const override;
-  [[nodiscard]]
-  std::expected<void, StarException> fire(FireMode mode, bool shifting, bool edgeTriggered) override;
+    void set_end(EndType type) override;
+    [[nodiscard]]
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
+                                              HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]]
+    std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
+    [[nodiscard]]
+    std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
+    bool beam_active() const override;
+    [[nodiscard]]
+    std::expected<void, StarException> fire(FireMode mode, bool shifting,
+                                            bool edgeTriggered) override;
 
-  [[nodiscard]]
-  std::expected<float, StarException> getAngle(float angle) override;
-
+    [[nodiscard]]
+    std::expected<float, StarException> get_angle(float angle) override;
 private:
-  explicit PaintingBeamTool(Root& root) : Item(root), BeamItem(root) {}
-  List<Color> m_colors;
-  List<String> m_colorKeys;
-  int m_colorIndex;
+    explicit PaintingBeamTool(Root& root) : Item(root), BeamItem(root) {}
+    List<Color> colors_;
+    List<String> colorKeys_;
+    int colorIndex_;
 
-  float m_blockRadius;
-  float m_altBlockRadius;
+    float blockRadius_;
+    float altBlockRadius_;
 
-  StringList m_strikeSounds;
-  float m_toolVolume;
-  float m_blockVolume;
+    StringList strikeSounds_;
+    float toolVolume_;
+    float blockVolume_;
 };
 
-}
+}  // namespace Star
 
 export module star.tools;
 
 export namespace Star {
-  using ::Star::World;
-  using ::Star::WireConnector;
-  using ::Star::ToolUserEntity;
-  using ::Star::MiningTool;
-  using ::Star::HarvestingTool;
-  using ::Star::WireTool;
-  using ::Star::BeamMiningTool;
-  using ::Star::PaintingBeamTool;
-}
+using ::Star::World;
+using ::Star::WireConnector;
+using ::Star::ToolUserEntity;
+using ::Star::MiningTool;
+using ::Star::HarvestingTool;
+using ::Star::WireTool;
+using ::Star::BeamMiningTool;
+using ::Star::PaintingBeamTool;
+}  // namespace Star
 
 export {
-  using ::PreviewTile;
+    using ::PreviewTile;
 }

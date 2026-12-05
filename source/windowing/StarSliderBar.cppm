@@ -56,57 +56,63 @@ namespace Star {
 // implement it in.
 class SliderBarWidget : public Widget {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<SliderBarWidget, Widget>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<SliderBarWidget>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<SliderBarWidget, Widget>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<SliderBarWidget>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<SliderBarWidget>, StarException> create(GuiContext& context, String const& grid, bool showSpinner = true);
+    [[nodiscard]] static std::expected<std::shared_ptr<SliderBarWidget>, StarException>
+    create(GuiContext& context, String const& grid, bool showSpinner = true);
 
-  [[nodiscard]] std::expected<void, StarException> setJogImages(String const& baseImage, String const& hoverImage = "", String const& pressedImage = "", String const& disabledImage = "");
+    [[nodiscard]] std::expected<void, StarException>
+    set_jog_images(String const& baseImage, String const& hoverImage = "",
+                   String const& pressedImage = "", String const& disabledImage = "");
 
-  [[nodiscard]] std::expected<void, StarException> setRange(int low, int high, int delta);
-  [[nodiscard]] std::expected<void, StarException> setRange(Vec2I const& range, int delta);
-  [[nodiscard]] std::expected<void, StarException> setVal(int val, bool callbackIfChanged = true);
-  int val() const;
+    [[nodiscard]] std::expected<void, StarException> set_range(int low, int high, int delta);
+    [[nodiscard]] std::expected<void, StarException> set_range(Vec2I const& range, int delta);
+    [[nodiscard]] std::expected<void, StarException> set_val(int val,
+                                                             bool callbackIfChanged = true);
+    int val() const;
 
-  void setEnabled(bool enabled);
+    void set_enabled(bool enabled);
 
-  void setCallback(WidgetCallbackFunc callback);
+    void set_callback(WidgetCallbackFunc callback);
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt) override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 private:
-  explicit SliderBarWidget(GuiContext& context);
-  [[nodiscard]] std::expected<void, StarException> initialize(String const& grid, bool showSpinner);
-  [[nodiscard]] std::expected<void, StarException> leftCallback();
-  [[nodiscard]] std::expected<void, StarException> rightCallback();
+    explicit SliderBarWidget(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> initialize_(String const& grid,
+                                                                 bool showSpinner);
+    [[nodiscard]] std::expected<void, StarException> left_callback_();
+    [[nodiscard]] std::expected<void, StarException> right_callback_();
 
-  std::shared_ptr<ButtonWidget> m_leftButton;
-  std::shared_ptr<ButtonWidget> m_rightButton;
-  std::shared_ptr<ImageWidget> m_grid;
-  std::shared_ptr<ButtonWidget> m_jog;
-  int m_low;
-  int m_high;
-  int m_delta;
-  int m_val;
+    std::shared_ptr<ButtonWidget> leftButton_;
+    std::shared_ptr<ButtonWidget> rightButton_;
+    std::shared_ptr<ImageWidget> grid_;
+    std::shared_ptr<ButtonWidget> jog_;
+    int low_;
+    int high_;
+    int delta_;
+    int sliderValue_;
 
-  bool m_updateJog;
+    bool updateJog_;
 
-  Vec2I m_savedJogPos;
-  Vec2I m_jogDragPos;
-  bool m_jogDragActive;
+    Vec2I savedJogPos_;
+    Vec2I jogDragPos_;
+    bool jogDragActive_;
 
-  bool m_enabled;
+    bool enabled_;
 
-  WidgetCallbackFunc m_callback;
+    WidgetCallbackFunc callback_;
 };
-}
+}  // namespace Star
 
 export module star.slider_bar;
 
 export namespace Star {
-  using ::Star::SliderBarWidget;
+using ::Star::SliderBarWidget;
 }

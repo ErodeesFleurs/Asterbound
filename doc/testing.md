@@ -87,7 +87,7 @@ rendered-session or cross-platform gameplay evidence.
 
 Linux GUI builds include `renderer_regression_tests`, which uses real SDL
 windows and backend rendering without Root or game assets. Put Xvfb on `PATH`,
-install working OpenGL and Vulkan drivers and the Khronos validation layer,
+install a working Vulkan driver and the Khronos validation layer,
 and launch the tests from the repository root:
 
 ```sh
@@ -120,25 +120,20 @@ Vulkan cases require the Khronos validation layer and enable synchronization
 validation. Readback copies the engine's presentation-source image, not the
 swapchain image; the latter is not allocated with transfer-source usage.
 
-The six cases cover canceled atlas uploads before differently sized cell reuse,
-two/three consecutive ping-pong passes in both backends, OpenGL fixed/divided
-target viewports and active-target resize, bidirectional framebuffer scaling
-with single-sample/4x MSAA and byte/float targets, and framebuffer sampler-size
-uniforms after resize with same-effect reselection. Pixel tolerances use integer
-byte differences, avoiding floating-point assertion behavior under fast-math.
-The old backend failed all five non-atlas pixel cases; its separate atlas
-reproducer reported `SYNC-HAZARD-WRITE-AFTER-WRITE`. The repaired suite passed all
-six cases on Mesa 26.3 llvmpipe/lvp with no Vulkan validation errors, including
-teardown. Both production backends also reached the title, resized to 960x720
-without clipping, and exited normally through Quit in private client fixtures.
-This is software Linux evidence, not Windows or hardware-driver proof.
+Exercise atlas cell reuse and repeated ping-pong passes with native pixel
+readback and synchronization validation. Use integer byte tolerances under
+fast-math, and check validation output through teardown.
 
-### Vulkan/OpenGL rendered-session checks
+For allocator changes, compare successful `vkAllocateMemory` calls and peak
+live bytes on the same driver and scene. These measure backing allocations,
+not resident VRAM or frame rate. The renderer suite also checks production
+RGBA readback and forces device allocation failure before VMA has any blocks
+to reuse; recovery must render a valid frame once allocations are allowed.
 
-Both backends are built into GUI clients. Use a private HOME/XDG/D-Bus and
-storage fixture, then select `-renderer opengl` or `-renderer vulkan`; do not
-share writable saves between instances. Vulkan needs an actual WSI surface:
-SDL's OpenGL offscreen path is not a Vulkan window test. Enable the Khronos
+### Vulkan rendered-session checks
+
+Use a private HOME/XDG/D-Bus and storage fixture; do not share writable saves
+between instances. Vulkan needs an actual WSI surface. Enable the Khronos
 validation layer and synchronization validation when available.
 
 Swapchain replacement must pass the current non-retired handle in
@@ -158,9 +153,9 @@ failure, and exited with no live swapchains or core/synchronization validation
 errors. The real client also resized its window, applied SDR through Graphics,
 and quit normally. This does not establish Windows or hardware-driver coverage.
 
-The November 2026 Linux X11/Xvfb check used Mesa 26.3 llvmpipe for both APIs.
-An actual `Application`/`ThreadedRenderer` probe produced byte-identical baseline
-RGB images, including ImGui. It exercised ordered getter/transport-slot reuse,
+Before removal of the second backend, the November 2026 Linux X11/Xvfb
+`Application`/`ThreadedRenderer` probe compared baseline RGB images including
+ImGui. It exercised ordered getter/transport-slot reuse,
 texture deletion before native flush, retained-buffer updates after an earlier
 draw, two ping-pong postprocess passes, rejected scriptable parameter types,
 MSAA/HDR toggles, resize, VSync changes, reload and normal teardown. Hidden-window
@@ -170,7 +165,7 @@ render loop. No Vulkan core or synchronization validation errors were observed.
 The real Vulkan client also created a private character, entered its ship,
 moved, opened inventory, reloaded assets and exited through Save & Quit.
 A legacy-only shader override was rejected with the affected effect/stage and
-OpenGL/variant migration instructions. The scheduler suite and 58 frontend cases
+variant migration instructions. The scheduler suite and 58 frontend cases
 passed; frontend execution used a newer compatible glibc loader because a host
 audio dependency required a newer symbol version than the pinned build runtime.
 
@@ -192,8 +187,7 @@ normally without core/synchronization validation errors. The three
 The real 800×600 client also exercised the expanded graphics menu: applying SDR,
 displaying an unsupported-HDR10 error without exiting, discarding staged changes
 with Back, and restoring the saved SDR/EV settings on restart. The final header,
-body and footer were inspected in the running client. A separate native OpenGL
-probe rejected linear SDR, accepted legacy again and exited normally. The full
+body and footer were inspected in the running client. The full
 client's unsupported-output startup logged the intended error but its unattended
 fatal-error path timed out; this is not clean-exit evidence.
 
@@ -247,8 +241,8 @@ span: failed growth preserves the size and contents, and shrinking on a fresh
 thread uses that thread's allocator heap. The Lua allocator callback and global
 replacement new/delete operators retain their required pointer-based ABIs.
 
-`star_test_gtest` compiles the shared GoogleTest implementation once. Test mains,
-Root providers, syscall wrappers and SDK configuration stay executable-specific.
+Test executables link the toolchain's static `GTest::gtest`, not `gtest_main`.
+Test mains, Root providers, syscall wrappers and SDK configuration stay executable-specific.
 Reuse fixtures/assertion sequences without collapsing distinct failures,
 single-pass inputs, recovery paths or lifecycle transitions.
 
@@ -382,6 +376,18 @@ rejection of infinities and NaNs must leave both the exact bounds and the
 secondary index unchanged. For the game path, also run
 `PhysicsObject.LocalBoundsAndWorldForcesAtLargeCoordinates` with real assets.
 
+### Tile damage and brush order
+
+`TileAreaBrush.*` checks world-origin distance order, including large coordinates
+and lexicographic ties. Material placement can consume only a prefix of this
+list; compare ordered positions, not sets. `MaterialTypesTest.BrushCacheReusesQuantizedOriginAndTracksRadius`
+exercises the material item across sub-tile movement and radius changes.
+
+Run `TileDamageTest.*:TileDamageWire.*` for sparse factor merging, explicit
+immunity, zero health, and legacy stream compatibility. Binary keys are bytes:
+unnamed keys survive round trips, repeated keys keep the first value, and the
+writer emits ascending keys regardless of input order.
+
 ### Process signal handling
 
 `SignalHandler::create()` allows one successful registration per process.
@@ -411,10 +417,11 @@ exercises client/server argument boundaries independently of command dispatch.
 
 `ShaTest.*` checks independent digest vectors, chunk boundaries and hasher reuse.
 Repeated `compute()` returns the same digest; the next `push()`, even empty,
-starts a new message. The bit length uses all eight standard big-endian bytes.
-Digests of messages below 512 MiB remain compatible; at and above that size,
-old builds truncated the length. Persisted hash keys derived from such inputs
-may need rebuilding from the original keys. The handshake hashes the unchanged
+starts a new message. The libsodium backend preserves the previous engine's
+32-byte digests, including `BTreeSha256Database` keys. Builds predating the
+64-bit length fix truncated the length for inputs of 512 MiB or more; keys
+written by those historical builds may need rebuilding from the originals.
+The handshake hashes the unchanged
 sequence of UTF-8 password bytes, UTF-8 account bytes and binary salt.
 
 ### Multidimensional storage
@@ -442,6 +449,24 @@ finish out of order: a `false` stops that strip, and all submitted work must
 finish before the callback or array can be released. Distinct logical cells
 of a packed-bit output are not necessarily independently writable.
 
+For non-sector-aligned worlds, horizontal *sector* steps wrap by sector count,
+not tile width. A wrapped monitoring window may touch the same sector ID twice
+through disjoint tile windows. Keep both windows for cell traversal, but only
+one ID for membership. `WorldClientTest.MonitoringRetainsWrappedTilesAndEvictsDistantSectors`
+checks the client through packets and ticks; `WorldSnapshot.ClientSnapshotsRetainPresenceAcrossCameraTransitions`
+checks server membership and shared packets as the camera moves.
+
+`WorldServerTilePackets.SharesClippedSnapshotAndPreservesDeltaAndMissingBytes`
+checks the shared sector encoder against single-tile deltas and the default for
+missing blocks. `WorldClientTest.TileArrayPatchesPreserveOtherCellsAndFullResendResetsDamage`
+distinguishes partial packets (update only the supplied cells) from full
+visible-sector snapshots (reset local damage even on resend).
+
+`ClientLightingWideSnapshot.*` and `ClientLightingColumns.*` cover lighting's
+different rule: every loaded image of a sector in the requested coordinate
+space contributes, even across several wraps. Preserve the gaps for missing
+sectors and the original (unwrapped) coordinates on both serial and worker paths.
+
 `MultiTable` validates nondecreasing axes once when configuring or adopting data.
 Duplicates and empty axes remain supported; failed configuration preserves the
 old table. `assign` move-adopts matching axes and data without a second grid.
@@ -453,23 +478,18 @@ tile-update packets keep their distinct y-outer/x-inner traversal.
 ### Colors and byte codecs
 
 `Color` uses finite straight RGBA floats and defaults to transparent black.
-RGB byte getters round; alpha and the shared float-to-byte helpers truncate.
+RGB getters round; alpha truncates, preserving the canonical float encoding of
+each byte. Simulation and wire codecs keep their own quantization rules.
 Gamma conversion changes RGB only; mixing does not implicitly convert color
-spaces or premultiply alpha. `data()` borrows only from lvalues; `to_rgba_f()`
-returns an owned value.
+spaces or premultiply alpha. `rgba_channels()` borrows only from lvalues;
+`to_rgba_f()` returns an owned value.
 
 HSV hue uses turns: factories and `set_hue` clamp, while shifts wrap.
-Image hue directives take degrees. Placement warnings retain their original
-clamped red hue. Keep getter/setter saturation arithmetic in image kernels:
-reusing the HSV tuple can change half-byte rounding under optimized fast-math.
-Color hue shifts compute hue once and reconstruct through scalar saturation/value
-getters, retaining the old float and byte results without a second HSV conversion.
-The secondary-channel interpolation in `Color::hsva` retains separate
-multiply/subtract rounding: ARM FMA can otherwise change a half-byte result.
-`StarColor.cpp` uses `-ffp-contract=fast-honor-pragmas` so its local precise,
-noncontracting region is honored without disabling fast contraction elsewhere.
-Plain `-ffp-contract=fast` overrides the source pragma, even when LLVM IR lacks
-contraction flags. Keep the non-primary exact-byte regression on ARM and x86.
+Image hue directives take degrees. Placement warnings retain their clamped
+red hue. Color and pixel kernels use the image-specific FP policy rather
+than the simulation's fast-math defaults. Compare colors against independent
+channel values at quantization boundaries; do not use differences caused
+by approximate reciprocals or implicit FMA as reference values.
 
 Angle boundary tests use a precise, non-inlined helper and derive pi from
 `__builtin_acosl(-1.0L)`, rounded to the tested type. Caller pragmas do not
@@ -573,6 +593,37 @@ integer half-size on either side, so an odd requested size rounds down.
 bounds. Use `intersects` when a yes/no answer is sufficient: a directed
 integer `intersection` requires a signed type wide enough for the displacement.
 
+### Tile edits, prediction and refunds
+
+Check both the returned **ordered** list of unplaced edits and the resulting
+world. `WorldServerTileEdits.*` covers authoritative application and failure
+replies; `WorldServerTileSwap.*` distinguishes replacement from damage alone.
+`CharacterSession.RejectedTileEditsRefundSecondaryWhoPaid` drives a real
+rejection after prediction and checks the exact descriptor and paying player.
+`TileEditWire.*` keeps the version 4–6 replacement payload distinct from v7.
+
+For performance comparisons, use identical loaded tiles and reset their state
+outside the timed region. Measure single-position preflight separately from
+whole-batch application; include all-success, all-refused, and reverse-order
+support chains. A trailing permanent refusal must not prevent an earlier tile
+from using support installed mid-pass. A change in the number actually placed
+is a correctness result, not an equal-work speedup.
+
+### Equipped tools
+
+`ToolUserTest.DamageAndShieldGeometryFollowEquippedHands` uses two scripted
+active items to check damage-source order and world-space shield hits across
+unequip and suppression. Beam radius requires a bound owner, including after
+`uninit()`. `ToolUserTest.HandEffectsKeepOrderAndDuplicates` checks that effects
+from both instruments survive aggregation without deduplication.
+
+For before/after comparisons, reuse the equipment fixtures in `game_tests`.
+Measure nonempty hand lists, hit/miss queries and equipped ticks separately;
+keep item creation and script initialization outside the timed calls. Distinguish
+client spatial-debug logging from gameplay shield queries: disabling debug
+geometry must not disable shield hits. `ItemTest.BeamTransitionsBelongToTicksNotDisplaySampling`
+checks that extra display calls do not advance the beam simulation.
+
 ### Periodic scheduling
 
 `PeriodicTest.*` checks tick cadence and phase preservation when the interval changes.
@@ -584,6 +635,22 @@ A nonpositive sampled duration reaches its target immediately, without division
 by zero or a replacement draw.
 Use `AssetsTest.ObjectCursorPreviewColdAndWarmCachesPreserveGameplayRandom` for
 the installed-asset path and its gameplay/presentation random stream separation.
+
+### Treasure generation
+
+Compare ordered, complete item descriptors for a fixed pool, level and seed,
+not just counts or the distribution of drops. Fill and child-pool results
+deduplicate *built* items; direct weighted rolls deduplicate the *configured*
+descriptor before calling a builder. A child may appear in two sibling
+branches; only revisiting a pool on the active path is a cycle. Generation
+must succeed before a bag is modified, and overflow preserves generation order.
+
+For performance comparisons, use the same loaded item catalog and asset-backed
+`game_tests` consumer. Measure repeated weighted rolls, shallow/deep nested
+pools, and chest selection separately. Keep asset loading and world setup
+outside timed calls. Use the same seeds, original chest ordering and placement
+conditions: a failed placement and a successfully constructed container are
+not equal work.
 
 ### Random stream compatibility
 
@@ -638,6 +705,27 @@ For paired timings, exercise the legacy and animator paths separately. Compare
 ordered drawable output for empty hands, two held items with non-rotated
 prefixes, a dance, and a masked portrait before interpreting CPU times.
 
+For player techs, run the asset-backed `TechControllerRegression.*` cases.
+Failed preparation must leave the old script effects active; retiring the
+modules must release their directives and tool suppression. Compare ordered
+tech pieces on both sides of the humanoid at the same interpolation value.
+When measuring `tick_master`, keep Lua update ticks separate from skipped
+ticks: movement controls and pending messages still run on skipped ticks.
+
+For tech catalog changes, compare `TechDatabase::create` on the same `.tech`
+assets with a fresh asset cache and with the JSON already loaded. Timing a
+second `Root::tech_database()` call only measures reuse of the published catalog.
+`InventoryPane.TechIconsRebindAndTooltipsFollowEquipment` exercises the native
+tooltip after a reload, including a changed description at the same icon path.
+
+### Tenant catalog
+
+Test `root.tenantConfig` and `root.getMatchingTenants` against the original
+JSON, including mod fields. Indexing reads names only; a full match must still
+validate a malformed nonmatching tenant. Compare index creation, the first
+match on an empty tenant cache, and a repeated match separately. Keep asset
+JSON cache state, tags, and the ordered result configs identical across builds.
+
 ### Game timers
 
 `GameTimers.GlobalBreakRequestsFollowElapsedSteps` counts actual tile-entity
@@ -668,6 +756,29 @@ level-difference threshold. Empty liquid emits nothing; unknown nonempty IDs
 are errors. Compare ordered particle fields and the next RNG value, including
 for a template with zero variance.
 
+### Vehicles
+
+`InteractionEntities.VehicleEnabledSeatsAndAnchorOrder` checks seating decisions,
+including the single-seat case where no anchor lookup is required.
+`WorldClientTest.VehicleSendsOrderedControlEdgesAndFullHeartbeats` inspects
+the outgoing replica packets: presses before releases, aim after controls,
+and a complete heartbeat for every seat, including an empty one.
+
+For Release comparisons use the same vehicle config and seat order on both
+sides. Measure interaction separately from construction and the master tick
+separately from the client tick. Distinguish steady input, changed input,
+heartbeat and connection expiry; compare packet payloads and held controls
+before comparing time. Measure observed and unobserved spatial logging
+separately: disabling debug geometry does not remove the physics sampler's
+own collision-body calculation.
+
+For the vehicle database, measure a fresh catalog separately from repeated
+spawns against a loaded one. Use a vehicle in a subdirectory with relative
+script and animation paths. Check the creation record and the versioned disk
+record with a dynamic `name` override: the outer name is always the base
+vehicle type, while the override remains in `dynamicConfig`. A repair script
+can replace both, so each retry must construct and restore a fresh vehicle.
+
 ### Entity rendering
 
 Verify world-space particle birth on the logic tick separately from drawable,
@@ -690,8 +801,12 @@ capability casts, tile spaces and world wrapping.
 
 Run `game_tests --gtest_filter='*Emote*'` with real assets. Matching ranks the
 first occurrence of each binding by codepoint position and binding length;
-equal scores retain configuration iteration order. The animation tests cover
-wire names and ordinals, frame boundaries, and retry after a rejected transition.
+equal scores retain configuration iteration order. A message must be valid UTF-8
+even after the last match. A malformed binding reports an error only if the
+search reaches its invalid bytes. Measure catalog construction separately from
+ASCII, mixed-text misses and mixed-text hits on an already loaded processor.
+The animation tests cover wire names and ordinals, frame boundaries, and retry
+after a rejected transition.
 
 ### Effect delivery and status lifecycle
 
@@ -711,6 +826,45 @@ order, liquid pressure and the fixed planetary fingerprint. Use real assets.
 binaries with the same assets, `-dungeonWorld`, `-repetitions` and `-reportevery`.
 Timing starts after loading Root and includes world creation, storage and server
 shutdown; it is not a measurement of an individual generation pass.
+
+For seeded comparisons, preserve the ordered list of tile events (including
+overlapping TMX layers), not just the final footprint. A rejected connector
+candidate still consumes its weighted draw. `overrideAllowAlways` skips the
+anchor's world checks; it does not exempt a connected candidate from the
+generator's collision rejection. Ordinary placements use the historical
+truncated integer distance, not a strict Euclidean radius.
+
+Native callers use `Root::dungeon_definitions()`, `DungeonDefinition::display_name()`
+and `DungeonDefinition::is_protected()`. Keep asset keys such as `displayName`
+and Lua entry points such as `world.placeDungeon` unchanged when migrating callers.
+
+For image parts, the first PNG supplies the nominal dimensions; point queries
+visit only layers covering the coordinate, in the same order as a full scan.
+Tile colors are four integral bytes. Only opaque pixels can reference tiles.
+Non-opaque palette definitions still parse their rules and brushes, but cannot
+alias opaque white or black; duplicate opaque entries keep the first tile.
+An unmapped pixel reports its original RGBA, PNG path and local coordinate.
+
+For TMX parts, the **last** map supplies the nominal dimensions. The three flip
+bits are not part of a tileset's GID range. Later definitions replace overlaps,
+including empty entries. Holes within the covered extent use the layer's empty
+tile; a GID beyond the extent fails only when visited. Compare dense and sparse
+tileset construction separately from object parsing and repeated `can_place`
+on a loaded part. `map_grep` reports each matching object once, not once per
+covered tile.
+
+`TilesetMaterialInput.*` covers full-token integer parsing at the Tiled boundary:
+local tile IDs, numeric spawn seeds and item counts must fit their destination.
+The literal `"stable"` is a construction-time RNG draw, not a shared seed for
+both layers. `DungeonTmxTest.*` and `DungeonPartTest.TmxPaintOrderDeferredConstraintsAndOffMapOffsets`
+exercise background-before-foreground construction, property inheritance and
+ordered brush effects. Compare cold tileset construction separately from a
+warm database lookup or a GID lookup on an already-built map.
+
+`MicroDungeonPlacement.*` also exercises the server's Lua-facing placement path
+with tile protection initially on and off. A failed lookup and a successful
+placement must both restore the incoming setting. Resetting a reused dungeon
+writer discards buffered commands; it does not undo facade calls already made.
 
 ### Weighted selection compatibility
 
@@ -786,6 +940,19 @@ the keeper for a subsequent valid response. A truncated binary batch must not
 dispatch even its complete prefix. Local cancellation and transform diagnostics
 are separate from these wire outcomes.
 
+`TeamClientTest.*` counts real outgoing roster and invitation RPCs across
+immediate solo replies and a delayed invitation. The roster test also feeds a
+malformed second member while an unrelated invite is in flight: the previous
+HUD snapshot must survive, and the late invite result must still be delivered.
+
+For server-side changes, run `TeamManagerTest.*` with `TeamClientTest.*` and
+`UniverseServerTest.SynchronizesPartyChatAndPvpTeams`. The manager tests drive
+the registered RPC handlers; the universe test checks what party members and
+solo clients actually receive for PvP teams and chat channel membership.
+For performance comparisons, use the same server-side handler and universe
+update boundaries on both builds. Measure full status uploads separately from
+dynamic updates and roster reads: only the full upload supplies a portrait.
+
 Run the asset-backed `game_tests --gtest_filter=LuaComponentLifecycle.ClientEntityMessagesPreserveOrigin`
 to check entity-message origin at the Lua handler. A direct call on the owner
 is local; a server request and a request relayed from another client are not.
@@ -824,9 +991,12 @@ parameters there. The reader restores the canonical empty object without
 changing validation for active noise. `BiomePlacement.EmptyRandomPoolDoesNotPlaceDefaultGrass`
 exercises this through a stored biome item distribution.
 
-For the asset-facing path run
-`game_tests --gtest_filter='TerrainDatabaseTest.UnknownNamesAndSeededNamedSelectorsPreserveSampling'`
-with the normal game-test assets. Named-versus-direct agreement alone does not
+For the asset-facing path run `game_tests --gtest_filter='TerrainDatabaseTest.*'`.
+Use a biased Perlin child as the reference for a cache wrapper, including
+eviction and restoration from its stored config. Measure catalog construction,
+layout/selector construction and fixed-coordinate sampling separately; compare
+stored selector order and one-based region indices across builds.
+Named-versus-direct agreement alone does not
 prove seed compatibility: compare fixed-seed 1D/2D/3D sample bits for all three
 modes against a pre-change build on the same target with the same FP flags.
 
@@ -933,6 +1103,10 @@ need not deliver a NaN to the code under test.
   `ImageScalingTest.*` uses narrowly scoped precise-FP scalar references;
   volatile loads alone do not prevent fast-math sampling changes. Keep independent
   nearest/directive checks on both sides of half-integer boundaries.
+- For engine PNG changes, run `core_tests --gtest_filter='Image*Test.*'`.
+  Compare decoded pixels, format and row orientation, not compressed PNG bytes
+  across codecs. The `^Image/Png` benchmark rows measure encode and decode
+  separately and report encoded size alongside raw-pixel throughput.
 - Directives retain exact child text and ordered nonempty-child identity; empty
   appends preserve equality/hash and truth means nonempty. Entry ranges are UTF-8
   byte ranges. Parsed operations publish once and remain immutable; long children
@@ -967,6 +1141,20 @@ exec and process death; Linux checks an interrupted blocking `flock`.
 With private assets and storage, run `game_tests --gtest_filter=ServerTest.DirectoryLockPrecedesLuaInit`.
 The Lua counter distinguishes a rejected contender from a server that ran scripts
 before discovering the lock, and checks reacquisition after failed initialization.
+
+### Universe flags and save recovery
+
+Use private assets and storage with `clearUniverseFiles` disabled. A malformed
+`/universeflags.config` must fail startup without moving a valid `universe.dat`;
+test malformed saved settings separately, with a valid action catalog.
+On restoration the saved flags affect newly created instances, but are not
+new flag transitions and must not enqueue actions against existing worlds.
+
+For performance comparisons, time the `world.universeFlagSet` Lua call
+separately from `world.universeFlags` (which returns a snapshot), and test
+instance replay with matching and nonmatching actions. Separate catalog
+construction from total world creation or loading; keep standalone worlds
+and worlds initialized under a running universe distinct.
 
 ## Benchmarks
 
@@ -1025,16 +1213,25 @@ platform search benchmark nor its output fingerprint measures actor tick cost.
 | Logging | `logging_benchmarks --benchmark_filter='^Logging/'` | Ordinary and suppressed messages, whole short/multiline file records, four-recipient local/dedicated map preparation, concurrent callers, and spatial logs. Map timings exclude packet encoding and network I/O. |
 | Audio | `ownership_benchmarks -bootconfig <private-config> --benchmark_filter='^Ownership/Audio/'` | Shared-byte clone/seek/read, PCM resampling, looping mixer callbacks and cold filter lifecycles. |
 | Flat hash storage | `./result/bin/flat_hash_benchmarks --benchmark_filter='FlatHash/'` | Insertion/duplicates, collision rehash, lookup, churn, reuse and sparse iteration. |
-| Images | `./result/bin/image_benchmarks --benchmark_filter='^(Image/\|Vector/ImageBlend/)'` | Ownership, pixel operations, scaling, masks/blends, directives and libpng; historical `Vector/ImageBlend/*` rows now live here, not in `vector_benchmarks`. |
+| Images | `./result/bin/image_benchmarks --benchmark_filter='^(Image/\|Vector/ImageBlend/)'` | Ownership, pixel operations, scaling, masks/blends, directives and libspng; historical `Vector/ImageBlend/*` rows now live here, not in `vector_benchmarks`. |
 | LRU/TTL caches | `./result/bin/lru_benchmarks --benchmark_filter='^(Lru\|Ttl)/'` | Hits/misses, updates, trim/shrink, TTL refresh and cleanup. |
 | Pools and small vectors | `./result/bin/block_allocator_benchmarks --benchmark_filter='^(BlockAllocator\|StdList\|StdMap\|SmallVector)/'` | Family allocation/reuse/release, real list/map nodes and inline/spill vectors. |
 | Type identity and casts | `./result/bin/casting_benchmarks --benchmark_filter='Casting/'` | Identity, graph/owner/borrow casts, diagnostics and real Reader/NetElement graphs. |
 
-`tile_performance_benchmarks` owns a visible SDL/OpenGL session on its calling
-thread and uses the concrete renderer with a current context, not the threaded
-application renderer facade. Keep cached/fresh framebuffer comparisons and
+`tile_performance_benchmarks` owns a visible SDL/Vulkan window on its calling
+thread and uses the concrete renderer, not the threaded application renderer
+facade. Keep cached/fresh framebuffer comparisons and
 setup-failure/recovery checks before timing. This isolated renderer workload is
 not production frame pacing or FPS evidence.
+
+`TilePainter/Setup/Stable` times warm chunk lookup, not terrain submission;
+`Foreground` exercises local rebuilds and `Reload` starts with a fresh painter.
+To compare submission work, time the background, midground and foreground
+render calls separately from `setup`, liquid, presentation and pixel readback.
+`VulkanRendererRegression.TerrainChunkSeamPreservesTranslucentSubmissionOrder`
+compares a cached edit against a fresh frame: a translucent fringe from the
+preceding chunk must appear underneath the next tile, just as it does inside
+a chunk. The left edge of this fixture also exercises the wrapped hash halo.
 
 ### Batch accounting and correctness oracles
 
@@ -1054,7 +1251,7 @@ not production frame pacing or FPS evidence.
   storage throughput; file/log writes exclude durability sync. Full-hash collisions
   are stress cases. The image RGB alpha-only control is constant-foldable: count
   reductions, not pixel memory traffic (normalize the frozen consumer to one
-  reduction per iteration). Matrix upload packing is CPU copying, not GL/GPU work.
+  reduction per iteration). Matrix upload packing is CPU copying, not GPU work.
 - **Matrix baseline:** keep independent long-double full-value and cofactor
   oracles. Historical inverse results are incorrect; missing direction support and
   narrowed double-angle results also make `AfterOnly` cases incomparable. Exclude
@@ -1106,6 +1303,21 @@ coverage includes `AssetsTest.OggCloneIndependentCursorsAndLifetime` at nonzero/
 decompression positions and `MainMixerTest.*` for initially muted/live settings.
 The latter permits one LSB after perceptual conversion and int16 quantization.
 
+### Universe client sessions
+
+`CelestialLua.MainWorldWorkerUsesConnectedStarMap` queries a cold region
+through the primary world's worker callback table, then waits for the live
+connection to deliver it. A headless world constructed *after* the handshake
+does not exercise capture of the primary world's celestial database.
+
+Compare roster enumeration with the same ordered saves and active players;
+include the full Lua-visible rows, not just their count. For world packet
+dispatch, preserve packet order, hooks and WorldStart/WorldStop generations.
+For network diagnostics use a populated TCP or P2P statistics window, not a
+local socket: only compare matching totals and worst-packet measurements.
+Keep setup outside the timings and distinguish per-query costs from whole
+client update time.
+
 ### Compression contracts and comparison
 
 `star.compression` exposes span-based `compress`, `decompress` and
@@ -1146,6 +1358,27 @@ Run `CompressionTest.*:PathEmbedTest.*` in `core_tests`, and
 fixture. The transport regression includes two valid packets whose combined
 plaintext exceeds one packet budget.
 
+`UniverseConnections.RegistrationDeliversUnreadHandshakeBeforeFreshBatch` checks
+the handoff from the handshake reader to a network worker: unread packets must
+precede newly arrived packets in the same callback. On a local socket, check
+packet identity as well as order; `receive()` can report no wire I/O even when
+`pull()` has packets. `ShardCallbacksReenterAndRemovalReturnsUnprocessedQueues`
+covers callback reentry and the queues returned by removal. The existing
+`Network/SnapshotManyClients` benchmark exercises the TCP connection queues,
+not worker scheduling; measure idle wakeups and callback latency separately.
+An empty shard waits for membership or shutdown. An occupied shard continues
+polling remote ingress at the 1 ms interval when idle; outgoing work wakes only
+its own worker. A callback may remove and re-add the same ID, so membership
+changes invalidate the worker's snapshot even when the count is unchanged.
+
+`WorldSnapshot.WorkerDrainsInterleavedPacketsAndReportsOnlyDetachedClients`
+checks the world worker's single-packet and batch paths against one FIFO:
+updates before the world acknowledgement are ignored, later updates reach the
+final packet drain in order. A client detached from the world remains visible
+to the universe's error survey until the worker registration is removed.
+`CelestialDatabase.ServerDeliversMapDataAfterOneChunkFails` checks that a failed
+map request does not suppress successful replies from the same queue.
+
 Reuse `byte_array_benchmarks --benchmark_filter='^ByteArray/(Zlib|Zstd)/'`.
 Its eight owning one-shot rows use 17/4096-byte independent fixtures, full native
 decode validation and four operations per batch, including destruction. Preserve
@@ -1164,7 +1397,7 @@ not just nonzero alpha. Both formats place source row `y` at destination
 bytes belong to a row; source pitch can include padding or be negative.
 
 Use `tile_performance_benchmarks --benchmark_filter='^Font/'` with a private
-`-bootconfig` and a real OpenGL context. Separate CPU rasterization, cached
+`-bootconfig` and a real Vulkan surface. Separate CPU rasterization, cached
 texture lookup, alternating-size width lookup and layered drawing. Compare
 identical fonts, output fingerprints and renderer settings; synthetic pitch
 tests cover row layouts that the installed fonts need not exercise.
@@ -1238,8 +1471,9 @@ Raw broadcasts do not perform a redundant second signature.
 Run `core_tests --gtest_filter='Curve25519Test.*:SecureRandomTest.*'` for
 [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032#section-7.1) complete key/signature
 vectors, binary messages, move ownership, exact input boundaries, scalar
-malleability and identity-key rejection. Linux's scoped native read fault checks
-entropy failure and recovery. In a private asset-backed fixture run
+malleability and identity-key rejection. On Linux, `core_io_fault_tests` alone
+wraps `read` and `write`; it checks entropy failure and recovery, short log
+writes, and rotation after a partial write. In a private asset-backed fixture run
 `RootTest.SecureIdentityStability:RootTest.SignedBroadcastPublicationAndKeyReplacement`
 for actual WorldClient signing/receive paths, modern/legacy key replacement,
 missing/wrong tags and repair after an update.
@@ -1297,23 +1531,21 @@ Use identical-binary A/A controls: affinity does not remove clock/cache/system
 noise, and overlapping work does not guarantee higher FPS.
 
 Measure uncapped rendering with VSync, capped with VSync and the same cap without
-VSync separately; record the actual swap interval, not just the requested setting.
+VSync separately; record the actual presentation mode, not just the requested setting.
 Keep synthetic waits out of performance runs. Delayed frame-setup handshakes and
 slow swaps are separate checks; compare presentation alpha with the scheduler's
 post-handshake sample.
 
-Record texture redefinitions versus subimage updates, uploaded bytes and buffer
-API CPU time before choosing a streaming scheme. Fewer storage-definition calls
-do not prove less driver work: in-use texture or VBO overwrites can wait.
+Record uploaded bytes, buffer reuse, fence waits and API CPU time before choosing
+a streaming scheme. Fewer allocations do not prove less driver work.
 Validate packed upload bytes and native pixels for both legacy and detached
 geometry, including atlas offsets, mixed primitives and multi-texture boundaries.
 
 Keep GPU-query diagnostics separate from throughput runs. Timestamp pairs around
 individual draw/upload calls measure those command spans, not utilization or the
 whole frame; report skipped and unresolved queries rather than extrapolating.
-They can materially perturb small draws. Offscreen EGL vendor selection must be
-explicit and checked against the actual renderer; `DRI_PRIME` alone need not
-override GLVND's selected vendor.
+They can materially perturb small draws. Record the selected Vulkan physical
+device and driver; an environment variable alone does not establish which GPU ran.
 
 Rendered-session evidence needs bounded readiness, not a fixed frame delay, and
 real native scene layers rather than HUD imitations. Preserve same-tick display

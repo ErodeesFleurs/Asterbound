@@ -1,4 +1,4 @@
-#include "opus/opus.h"
+#include <opus.h>
 #include "SDL3/SDL.h"
 import std;
 import star.json;
@@ -46,7 +46,6 @@ import star.root_base;
 import star.configuration;
 import star.root;
 
-
 constexpr int VOICE_SAMPLE_RATE = 48000;
 constexpr int VOICE_FRAME_SIZE = 960;
 
@@ -57,787 +56,872 @@ constexpr std::uint16_t VOICE_VERSION = 1;
 import star.math_common;
 namespace Star {
 
-inline float getAudioChunkLoudness(std::span<std::int16_t const> data, float volume) {
-  if (data.empty())
-    return 0.f;
+inline float get_audio_chunk_loudness(std::span<std::int16_t const> data, float volume) {
+    if (data.empty())
+        return 0.f;
 
-  double rms = 0.;
-  for (std::size_t i = 0; i != data.size(); ++i) {
-    float sample = (static_cast<float>(data[i]) / 32767.f) * volume;
-    rms += static_cast<double>(sample * sample);
-  }
+    double rms = 0.;
+    for (std::size_t i = 0; i != data.size(); ++i) {
+        float sample = (static_cast<float>(data[i]) / 32767.f) * volume;
+        rms += static_cast<double>(sample * sample);
+    }
 
-  float fRms = std::sqrtf(static_cast<float>(rms / data.size()));
+    float fRms = std::sqrtf(static_cast<float>(rms / data.size()));
 
-  if (fRms > 0)
-    return std::clamp<float>(20.f * std::log10f(fRms), -127.f, 0.f);
-  else
-    return -127.f;
+    if (fRms > 0)
+        return std::clamp<float>(20.f * std::log10f(fRms), -127.f, 0.f);
+    else
+        return -127.f;
 }
 
-float getAudioLoudness(std::span<std::int16_t const> data, float volume = 1.0f) {
-  constexpr std::size_t CHUNK_SIZE = 50;
+float get_audio_loudness(std::span<std::int16_t const> data, float volume = 1.0f) {
+    constexpr std::size_t CHUNK_SIZE = 50;
 
-  float highest = -127.f;
-  for (std::size_t i = 0; i < data.size(); i += CHUNK_SIZE) {
-    float level = getAudioChunkLoudness(data.subspan(i, std::min(CHUNK_SIZE, data.size() - i)), volume);
-    if (level > highest)
-      highest = level;
-  }
+    float highest = -127.f;
+    for (std::size_t i = 0; i < data.size(); i += CHUNK_SIZE) {
+        float level =
+            get_audio_chunk_loudness(data.subspan(i, std::min(CHUNK_SIZE, data.size() - i)),
+                                     volume);
+        if (level > highest)
+            highest = level;
+    }
 
-  return highest;
+    return highest;
 }
 
 class VoiceAudioStream {
 public:
-  // TODO: This should really be a ring buffer instead.
-  std::queue<std::int16_t> samples;
-  std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)> sdlAudioStreamMono{nullptr, SDL_DestroyAudioStream};
-  std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)> sdlAudioStreamStereo{nullptr, SDL_DestroyAudioStream};
-  std::mutex mutex;
+    // TODO: This should really be a ring buffer instead.
+    std::queue<std::int16_t> samples;
+    std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)>
+        sdlAudioStreamMono{nullptr, SDL_DestroyAudioStream};
+    std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)>
+        sdlAudioStreamStereo{nullptr, SDL_DestroyAudioStream};
+    std::mutex mutex;
 
-  [[nodiscard]] static std::expected<std::shared_ptr<VoiceAudioStream>, StarException> create() {
-    auto audio = std::make_shared<VoiceAudioStream>();
-    SDL_AudioSpec srcSpec = {SDL_AUDIO_S16LE, 1, 48000};
-    SDL_AudioSpec dstSpec = {SDL_AUDIO_S16,   1, 44100};
-    audio->sdlAudioStreamMono.reset(SDL_CreateAudioStream(&srcSpec, &dstSpec));
-    if (!audio->sdlAudioStreamMono)
-      return std::unexpected(VoiceException::format("Could not create mono audio stream: {}", SDL_GetError()));
-    srcSpec.channels = dstSpec.channels = 2;
-    audio->sdlAudioStreamStereo.reset(SDL_CreateAudioStream(&srcSpec, &dstSpec));
-    if (!audio->sdlAudioStreamStereo)
-      return std::unexpected(VoiceException::format("Could not create stereo audio stream: {}", SDL_GetError()));
-    return audio;
-  }
-
-  inline std::int16_t take() {
-    std::int16_t sample = 0;
-    if (!samples.empty()) {
-      sample = samples.front();
-      samples.pop();
+    [[nodiscard]] static std::expected<std::shared_ptr<VoiceAudioStream>, StarException> create() {
+        auto audio = std::make_shared<VoiceAudioStream>();
+        SDL_AudioSpec srcSpec = {SDL_AUDIO_S16LE, 1, 48000};
+        SDL_AudioSpec dstSpec = {SDL_AUDIO_S16, 1, 44100};
+        audio->sdlAudioStreamMono.reset(SDL_CreateAudioStream(&srcSpec, &dstSpec));
+        if (!audio->sdlAudioStreamMono)
+            return std::unexpected(
+                VoiceException::format("Could not create mono audio stream: {}", SDL_GetError()));
+        srcSpec.channels = dstSpec.channels = 2;
+        audio->sdlAudioStreamStereo.reset(SDL_CreateAudioStream(&srcSpec, &dstSpec));
+        if (!audio->sdlAudioStreamStereo)
+            return std::unexpected(
+                VoiceException::format("Could not create stereo audio stream: {}", SDL_GetError()));
+        return audio;
     }
-    return sample;
-  }
 
-  [[nodiscard]] std::expected<void, StarException> resample(std::span<std::int16_t const> in, std::vector<std::int16_t>& out, bool mono) {
-    auto& stream = mono ? *sdlAudioStreamMono : *sdlAudioStreamStereo;
-    if (!SDL_PutAudioStreamData(&stream, in.data(), in.size_bytes()))
-      return std::unexpected(VoiceException::format("Could not resample voice data: {}", SDL_GetError()));
-    int available = SDL_GetAudioStreamAvailable(&stream);
-    if (available < 0)
-      return std::unexpected(VoiceException::format("Could not inspect resampled voice data: {}", SDL_GetError()));
-    out.resize(available / sizeof(std::int16_t));
-    if (available) {
-      int received = SDL_GetAudioStreamData(&stream, out.data(), available);
-      if (received < 0)
-        return std::unexpected(VoiceException::format("Could not read resampled voice data: {}", SDL_GetError()));
-      out.resize(received / sizeof(std::int16_t));
+    inline std::int16_t take() {
+        std::int16_t sample = 0;
+        if (!samples.empty()) {
+            sample = samples.front();
+            samples.pop();
+        }
+        return sample;
     }
-    return {};
-  }
+
+    [[nodiscard]] std::expected<void, StarException>
+    resample(std::span<std::int16_t const> in, std::vector<std::int16_t>& out, bool mono) {
+        auto& stream = mono ? *sdlAudioStreamMono : *sdlAudioStreamStereo;
+        if (!SDL_PutAudioStreamData(&stream, in.data(), in.size_bytes()))
+            return std::unexpected(
+                VoiceException::format("Could not resample voice data: {}", SDL_GetError()));
+        int available = SDL_GetAudioStreamAvailable(&stream);
+        if (available < 0)
+            return std::unexpected(
+                VoiceException::format("Could not inspect resampled voice data: {}",
+                                       SDL_GetError()));
+        out.resize(available / sizeof(std::int16_t));
+        if (available) {
+            int received = SDL_GetAudioStreamData(&stream, out.data(), available);
+            if (received < 0)
+                return std::unexpected(
+                    VoiceException::format("Could not read resampled voice data: {}",
+                                           SDL_GetError()));
+            out.resize(received / sizeof(std::int16_t));
+        }
+        return {};
+    }
 };
 
 Voice::Speaker::Speaker(SpeakerId id)
-  : decoderMono(nullptr, opus_decoder_destroy), decoderStereo(nullptr, opus_decoder_destroy) {
-  speakerId = id;
+    : decoderMono(nullptr, opus_decoder_destroy),
+      decoderStereo(nullptr, opus_decoder_destroy) {
+    speakerId = id;
 }
 
 std::expected<std::shared_ptr<Voice::Speaker>, StarException> Voice::Speaker::create(SpeakerId id) {
-  auto speaker = std::shared_ptr<Speaker>(new Speaker(id));
-  auto mono = createDecoder(1);
-  if (!mono)
-    return std::unexpected(std::move(mono.error()));
-  speaker->decoderMono = std::move(*mono);
-  auto stereo = createDecoder(2);
-  if (!stereo)
-    return std::unexpected(std::move(stereo.error()));
-  speaker->decoderStereo = std::move(*stereo);
-  auto stream = VoiceAudioStream::create();
-  if (!stream)
-    return std::unexpected(std::move(stream.error()));
-  speaker->audioStream = std::move(*stream);
-  return speaker;
+    auto speaker = std::shared_ptr<Speaker>(new Speaker(id));
+    auto mono = create_decoder(1);
+    if (!mono)
+        return std::unexpected(std::move(mono.error()));
+    speaker->decoderMono = std::move(*mono);
+    auto stereo = create_decoder(2);
+    if (!stereo)
+        return std::unexpected(std::move(stereo.error()));
+    speaker->decoderStereo = std::move(*stereo);
+    auto stream = VoiceAudioStream::create();
+    if (!stream)
+        return std::unexpected(std::move(stream.error()));
+    speaker->audioStream = std::move(*stream);
+    return speaker;
 }
 
-Json Voice::Speaker::toJson() const {
-  return JsonObject{{"speakerId", speakerId},
-                    {"entityId", entityId},
-                    {"name", name},
-                    {"playing", static_cast<bool>(playing)},
-                    {"muted", static_cast<bool>(muted)},
-                    {"decibels", static_cast<float>(decibelLevel)},
-                    {"smoothDecibels", static_cast<float>(smoothDb)},
-                    {"position", json_from_vec2f(position)}};
+Json Voice::Speaker::to_json() const {
+    return JsonObject{{"speakerId", speakerId},
+                      {"entityId", entityId},
+                      {"name", name},
+                      {"playing", static_cast<bool>(playing)},
+                      {"muted", static_cast<bool>(muted)},
+                      {"decibels", static_cast<float>(decibelLevel)},
+                      {"smoothDecibels", static_cast<float>(smoothDb)},
+                      {"position", json_from_vec2f(position)}};
 }
 
 Voice::Voice(Root& root, std::shared_ptr<ApplicationController> appController)
-  : m_root(root), m_encoder(nullptr, opus_encoder_destroy) {
+    : root_(root),
+      encoder_(nullptr, opus_encoder_destroy) {
 
-  m_inputMode = VoiceInputMode::PushToTalk;
-  m_channelMode = VoiceChannelMode::Mono;
-  m_applicationController = std::move(appController);
+    inputMode_ = VoiceInputMode::PushToTalk;
+    channelMode_ = VoiceChannelMode::Mono;
+    applicationController_ = std::move(appController);
 }
 
-std::expected<std::shared_ptr<Voice>, StarException> Voice::create(Root& root, std::shared_ptr<ApplicationController> appController) {
-  auto voice = std::shared_ptr<Voice>(new Voice(root, std::move(appController)));
-  auto speaker = Speaker::create(voice->m_speakerId);
-  if (!speaker)
-    return std::unexpected(std::move(speaker.error()));
-  voice->m_clientSpeaker = std::move(*speaker);
-  voice->m_threadStopSource = std::stop_source{};
-  auto thread = Thread::invoke("Voice::thread", std::mem_fn(&Voice::thread), std::ref(*voice), voice->m_threadStopSource.get_token());
-  if (!thread)
-    return std::unexpected(std::move(thread.error()));
-  voice->m_thread = std::move(*thread);
-  return voice;
+std::expected<std::shared_ptr<Voice>, StarException>
+Voice::create(Root& root, std::shared_ptr<ApplicationController> appController) {
+    auto voice = std::shared_ptr<Voice>(new Voice(root, std::move(appController)));
+    auto speaker = Speaker::create(voice->speakerId_);
+    if (!speaker)
+        return std::unexpected(std::move(speaker.error()));
+    voice->clientSpeaker_ = std::move(*speaker);
+    voice->threadStopSource_ = std::stop_source{};
+    auto thread = Thread::invoke("Voice::thread", std::mem_fn(&Voice::run_capture_thread_),
+                                 std::ref(*voice), voice->threadStopSource_.get_token());
+    if (!thread)
+        return std::unexpected(std::move(thread.error()));
+    voice->thread_ = std::move(*thread);
+    return voice;
 }
 
 Voice::~Voice() {
-  // Detach and finish capture callbacks before stopping their consumer.
-  closeDevice();
+    // Detach and finish capture callbacks before stopping their consumer.
+    close_device_();
 
-  {
-    std::lock_guard locker(m_threadMutex);
-    m_threadStopSource.request_stop();
-    m_threadCond.notify_all();
-  }
+    {
+        std::lock_guard locker(threadMutex_);
+        threadStopSource_.request_stop();
+        threadCond_.notify_all();
+    }
 
-  if (m_thread) {
-    if (auto result = m_thread.finish(); !result) {
-      auto logged = m_root.logger().error("Voice: Error finishing capture thread: {}", result.error().what());
-      if (!logged) EmergencyLog::error("Voice: Error logging capture thread failure: {}", logged.error().what());
+    if (thread_) {
+        if (auto result = thread_.finish(); !result) {
+            auto logged = root_.logger().error("Voice: Error finishing capture thread: {}",
+                                               result.error().what());
+            if (!logged)
+                EmergencyLog::error("Voice: Error logging capture thread failure: {}",
+                                    logged.error().what());
+        }
     }
-  }
-  if (m_nextSaveTime != std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{}) {
-    if (auto result = save(); !result) {
-      auto logged = m_root.logger().error("Voice: Error saving settings: {}", result.error().what());
-      if (!logged) EmergencyLog::error("Voice: Error logging save failure: {}", logged.error().what());
+    if (nextSaveTime_ !=
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{}) {
+        if (auto result = save(); !result) {
+            auto logged =
+                root_.logger().error("Voice: Error saving settings: {}", result.error().what());
+            if (!logged)
+                EmergencyLog::error("Voice: Error logging save failure: {}", logged.error().what());
+        }
     }
-  }
 }
 
 std::expected<void, StarException> Voice::init() {
-  if (auto result = resetEncoder(); !result)
-    return result;
-  if (shouldEnableInput())
-    return openDevice();
-  return {};
+    if (auto result = reset_encoder_(); !result)
+        return result;
+    if (should_enable_input_())
+        return open_device_();
+    return {};
 }
-
 
 template <typename T>
 inline bool change(T& value, T newValue, bool& out) {
-  bool changed = value != newValue;
-  out |= changed;
-  value = std::move(newValue);
-  return changed;
+    bool changed = value != newValue;
+    out |= changed;
+    value = std::move(newValue);
+    return changed;
 }
 
-std::expected<void, StarException> Voice::loadJson(Json const& config, bool skipSave) {
-  auto enabled = config.get_bool("enabled", m_enabled);
-  if (!enabled) return std::unexpected(std::move(enabled.error()));
-  auto inputEnabled = config.get_bool("inputEnabled", m_inputEnabled);
-  if (!inputEnabled) return std::unexpected(std::move(inputEnabled.error()));
-  auto deviceName = config.opt_string("deviceName");
-  if (!deviceName) return std::unexpected(std::move(deviceName.error()));
-  auto threshold = config.get_float("threshold", m_threshold);
-  if (!threshold) return std::unexpected(std::move(threshold.error()));
-  auto inputVolume = config.get_float("inputVolume", m_inputVolume);
-  if (!inputVolume) return std::unexpected(std::move(inputVolume.error()));
-  auto outputVolume = config.get_float("outputVolume", m_outputVolume);
-  if (!outputVolume) return std::unexpected(std::move(outputVolume.error()));
-  auto loopback = config.get_bool("loopback", m_loopback);
-  if (!loopback) return std::unexpected(std::move(loopback.error()));
-  auto inputModeName = config.opt_string("inputMode");
-  if (!inputModeName) return std::unexpected(std::move(inputModeName.error()));
-  auto channelModeName = config.opt_string("channelMode");
-  if (!channelModeName) return std::unexpected(std::move(channelModeName.error()));
-  auto inputMode = m_inputMode;
-  if (*inputModeName) {
-    auto parsed = enum_value<VoiceInputModeNames>(**inputModeName);
-    if (!parsed) return std::unexpected(std::move(parsed.error()));
-    inputMode = *parsed;
-  }
-  auto channelMode = m_channelMode;
-  if (*channelModeName) {
-    auto parsed = enum_value<VoiceChannelModeNames>(**channelModeName);
-    if (!parsed) return std::unexpected(std::move(parsed.error()));
-    channelMode = *parsed;
-  }
-  auto bitrate = config.opt("bitrate");
-  if (!bitrate) return std::unexpected(std::move(bitrate.error()));
-  unsigned newBitrate = m_bitrate;
-  if (*bitrate) {
-    newBitrate = 0;
-    if ((**bitrate).can_convert(Json::Type::Int)) {
-      auto value = (**bitrate).to_uint();
-      if (!value) return std::unexpected(std::move(value.error()));
-      newBitrate = std::clamp(static_cast<unsigned>(*value), 6000u, 510000u);
+std::expected<void, StarException> Voice::load_json(Json const& config, bool skipSave) {
+    auto enabled = config.get_bool("enabled", enabled_);
+    if (!enabled)
+        return std::unexpected(std::move(enabled.error()));
+    auto inputEnabled = config.get_bool("inputEnabled", inputEnabled_);
+    if (!inputEnabled)
+        return std::unexpected(std::move(inputEnabled.error()));
+    auto deviceName = config.opt_string("deviceName");
+    if (!deviceName)
+        return std::unexpected(std::move(deviceName.error()));
+    auto threshold = config.get_float("threshold", threshold_);
+    if (!threshold)
+        return std::unexpected(std::move(threshold.error()));
+    auto inputVolume = config.get_float("inputVolume", inputVolume_);
+    if (!inputVolume)
+        return std::unexpected(std::move(inputVolume.error()));
+    auto outputVolume = config.get_float("outputVolume", outputVolume_);
+    if (!outputVolume)
+        return std::unexpected(std::move(outputVolume.error()));
+    auto loopback = config.get_bool("loopback", loopback_);
+    if (!loopback)
+        return std::unexpected(std::move(loopback.error()));
+    auto inputModeName = config.opt_string("inputMode");
+    if (!inputModeName)
+        return std::unexpected(std::move(inputModeName.error()));
+    auto channelModeName = config.opt_string("channelMode");
+    if (!channelModeName)
+        return std::unexpected(std::move(channelModeName.error()));
+    auto inputMode = inputMode_;
+    if (*inputModeName) {
+        auto parsed = enum_value<VOICE_INPUT_MODE_NAMES>(**inputModeName);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        inputMode = *parsed;
     }
-  }
-  bool changed = false;
-  bool wasEnabled = shouldEnableInput();
-  m_enabled = *enabled;
-  m_inputEnabled = *inputEnabled;
-  bool shouldResetDevice = wasEnabled != shouldEnableInput();
-  changed |= shouldResetDevice;
-  auto hasDeviceName = config.contains("deviceName");
-  if (!hasDeviceName) return std::unexpected(std::move(hasDeviceName.error()));
-  if (*hasDeviceName && change(m_deviceName, std::move(*deviceName), changed))
-    shouldResetDevice = true;
-  m_threshold = *threshold;
-  m_inputAmplitude = perceptual_to_amplitude(m_inputVolume = *inputVolume);
-  m_outputAmplitude = perceptual_to_amplitude(m_outputVolume = *outputVolume);
-  if (change(m_loopback, *loopback, changed))
-    m_clientSpeaker->playing = false;
-  if (change(m_inputMode, inputMode, changed))
-    m_lastInputTime = {};
-  bool shouldResetEncoder = change(m_bitrate, newBitrate, changed);
-  if (change(m_channelMode, channelMode, changed)) {
-    closeDevice();
-    shouldResetEncoder = shouldResetDevice = true;
-  }
-  // Startup loads preferences before init() creates the encoder and opens capture.
-  if (m_encoder && shouldResetEncoder) {
-    if (auto result = resetEncoder(); !result) return result;
-  }
-  if (m_encoder && shouldResetDevice) {
-    if (auto result = resetDevice(); !result) return result;
-  }
-  if (changed && !skipSave)
-    scheduleSave();
-  return {};
+    auto channelMode = channelMode_;
+    if (*channelModeName) {
+        auto parsed = enum_value<VOICE_CHANNEL_MODE_NAMES>(**channelModeName);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        channelMode = *parsed;
+    }
+    auto bitrate = config.opt("bitrate");
+    if (!bitrate)
+        return std::unexpected(std::move(bitrate.error()));
+    unsigned newBitrate = bitrate_;
+    if (*bitrate) {
+        newBitrate = 0;
+        if ((**bitrate).can_convert(Json::Type::Int)) {
+            auto value = (**bitrate).to_uint();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            newBitrate = std::clamp(static_cast<unsigned>(*value), 6000u, 510000u);
+        }
+    }
+    bool changed = false;
+    bool wasEnabled = should_enable_input_();
+    enabled_ = *enabled;
+    inputEnabled_ = *inputEnabled;
+    bool shouldResetDevice = wasEnabled != should_enable_input_();
+    changed |= shouldResetDevice;
+    auto hasDeviceName = config.contains("deviceName");
+    if (!hasDeviceName)
+        return std::unexpected(std::move(hasDeviceName.error()));
+    if (*hasDeviceName && change(deviceName_, std::move(*deviceName), changed))
+        shouldResetDevice = true;
+    threshold_ = *threshold;
+    inputAmplitude_ = perceptual_to_amplitude(inputVolume_ = *inputVolume);
+    outputAmplitude_ = perceptual_to_amplitude(outputVolume_ = *outputVolume);
+    if (change(loopback_, *loopback, changed))
+        clientSpeaker_->playing = false;
+    if (change(inputMode_, inputMode, changed))
+        lastInputTime_ = {};
+    bool shouldResetEncoder = change(bitrate_, newBitrate, changed);
+    if (change(channelMode_, channelMode, changed)) {
+        close_device_();
+        shouldResetEncoder = shouldResetDevice = true;
+    }
+    // Startup loads preferences before init() creates the encoder and opens capture.
+    if (encoder_ && shouldResetEncoder) {
+        if (auto result = reset_encoder_(); !result)
+            return result;
+    }
+    if (encoder_ && shouldResetDevice) {
+        if (auto result = reset_device_(); !result)
+            return result;
+    }
+    if (changed && !skipSave)
+        schedule_save();
+    return {};
 }
 
-
-
-Json Voice::saveJson() const {
-  return JsonObject{
-    {"enabled",      m_enabled},
-    {"deviceName",   m_deviceName ? Json(*m_deviceName) : Json()},
-    {"inputEnabled", m_inputEnabled},
-    {"threshold",    m_threshold},
-    {"inputVolume",  m_inputVolume},
-    {"outputVolume", m_outputVolume},
-    {"inputMode",    m_inputMode == VoiceInputMode::PushToTalk ? std::string_view("PushToTalk") : std::string_view("VoiceActivity")},
-    {"channelMode",  m_channelMode == VoiceChannelMode::Mono ? std::string_view("Mono") : std::string_view("Stereo")},
-    {"loopback",     m_loopback},
-    {"version",      1}
-  };
+Json Voice::save_json() const {
+    return JsonObject{{"enabled", enabled_},
+                      {"deviceName", deviceName_ ? Json(*deviceName_) : Json()},
+                      {"inputEnabled", inputEnabled_},
+                      {"threshold", threshold_},
+                      {"inputVolume", inputVolume_},
+                      {"outputVolume", outputVolume_},
+                      {"inputMode", inputMode_ == VoiceInputMode::PushToTalk
+                                        ? std::string_view("PushToTalk")
+                                        : std::string_view("VoiceActivity")},
+                      {"channelMode", channelMode_ == VoiceChannelMode::Mono
+                                          ? std::string_view("Mono")
+                                          : std::string_view("Stereo")},
+                      {"loopback", loopback_},
+                      {"version", 1}};
 }
 
 std::expected<void, StarException> Voice::save() const {
-  auto configuration = m_root.configuration();
-  if (!configuration)
-    return std::unexpected(std::move(configuration.error()));
-  return (*configuration)->set("voice", saveJson());
+    auto configuration = root_.configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    return (*configuration)->set("voice", save_json());
 }
 
-void Voice::scheduleSave() {
-  if (m_nextSaveTime == std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{})
-    m_nextSaveTime = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500)) + std::chrono::milliseconds(2000);
+void Voice::schedule_save() {
+    if (nextSaveTime_ ==
+        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{})
+        nextSaveTime_ = std::chrono::time_point_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() + std::chrono::microseconds(500)) +
+                        std::chrono::milliseconds(2000);
 }
 
-std::shared_ptr<Voice::Speaker> Voice::setLocalSpeaker(SpeakerId speakerId) {
-  if (m_speakers.contains(m_speakerId))
-    m_speakers.remove(m_speakerId);
+std::shared_ptr<Voice::Speaker> Voice::set_local_speaker(SpeakerId speakerId) {
+    if (speakers_.contains(speakerId_))
+        speakers_.remove(speakerId_);
 
-  m_clientSpeaker->speakerId = m_speakerId = speakerId;
-  return m_speakers.insert(m_speakerId, m_clientSpeaker).first->second;
+    clientSpeaker_->speakerId = speakerId_ = speakerId;
+    return speakers_.insert(speakerId_, clientSpeaker_).first->second;
 }
 
-std::shared_ptr<Voice::Speaker> Voice::localSpeaker() {
-  return m_clientSpeaker;
+std::shared_ptr<Voice::Speaker> Voice::local_speaker() {
+    return clientSpeaker_;
 }
 
 std::expected<std::shared_ptr<Voice::Speaker>, StarException> Voice::speaker(SpeakerId speakerId) {
-  if (m_speakerId == speakerId)
-    return m_clientSpeaker;
-  if (auto speaker = m_speakers.find_ref(speakerId))
-    return speaker->get();
-  auto created = Speaker::create(speakerId);
-  if (!created)
-    return std::unexpected(std::move(created.error()));
-  return m_speakers.emplace(speakerId, std::move(*created)).first->second;
+    if (speakerId_ == speakerId)
+        return clientSpeaker_;
+    if (auto speaker = speakers_.find_ref(speakerId))
+        return speaker->get();
+    auto created = Speaker::create(speakerId);
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    return speakers_.emplace(speakerId, std::move(*created)).first->second;
 }
 
 HashMap<Voice::SpeakerId, std::shared_ptr<Voice::Speaker>>& Voice::speakers() {
-  return m_speakers;
+    return speakers_;
 }
 
-List<std::shared_ptr<Voice::Speaker>> Voice::sortedSpeakers(bool onlyPlaying) {
-  List<std::shared_ptr<Speaker>> result;
+List<std::shared_ptr<Voice::Speaker>> Voice::sorted_speakers(bool onlyPlaying) {
+    List<std::shared_ptr<Speaker>> result;
 
-  auto sorter = [](std::shared_ptr<Speaker> const& a, std::shared_ptr<Speaker> const& b) -> bool {
-    if (a->lastPlayTime != b->lastPlayTime)
-      return a->lastPlayTime < b->lastPlayTime;
-    else
-      return a->speakerId < b->speakerId;
-  };
+    auto sorter = [](std::shared_ptr<Speaker> const& a, std::shared_ptr<Speaker> const& b) -> bool {
+        if (a->lastPlayTime != b->lastPlayTime)
+            return a->lastPlayTime < b->lastPlayTime;
+        else
+            return a->speakerId < b->speakerId;
+    };
 
-  for (auto&& p : m_speakers) {
-    if (!onlyPlaying || p.second->playing)
-      result.insert_sorted(p.second, sorter);
-  }
-
-  return result;
-}
-
-void Voice::clearSpeakers() {
-  auto it = m_speakers.begin();
-  while (it != m_speakers.end()) {
-    if (it->second == m_clientSpeaker)
-      it = ++it;
-    else
-      it = m_speakers.erase(it);
-  }
-}
-
-void Voice::readAudioData(std::span<std::uint8_t> stream) {
-  auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-  bool active = m_encoder && m_encodedChunksLength < 2048
-       && (m_inputMode == VoiceInputMode::VoiceActivity || now < m_lastInputTime);
-
-  std::size_t sampleCount = stream.size() / sizeof(std::int16_t);
-  // The application capture boundary supplies native signed 16-bit samples.
-  std::span<std::int16_t const> samples(reinterpret_cast<std::int16_t const*>(stream.data()), sampleCount);
-
-  if (active) {
-    float decibels = getAudioLoudness(samples);
-
-    if (m_inputMode == VoiceInputMode::VoiceActivity) {
-      if (decibels > m_threshold)
-        m_lastThresholdTime = now;
-      active = now - m_lastThresholdTime < std::chrono::milliseconds(50);
+    for (auto&& p : speakers_) {
+        if (!onlyPlaying || p.second->playing)
+            result.insert_sorted(p.second, sorter);
     }
-  }
 
-  m_clientSpeaker->decibelLevel = getAudioLoudness(samples, m_inputAmplitude);
+    return result;
+}
 
-  if (!m_loopback) {
-    if (active && !m_clientSpeaker->playing)
-      m_clientSpeaker->lastPlayTime = now;
+void Voice::clear_speakers() {
+    auto it = speakers_.begin();
+    while (it != speakers_.end()) {
+        if (it->second == clientSpeaker_)
+            it = ++it;
+        else
+            it = speakers_.erase(it);
+    }
+}
 
-    m_clientSpeaker->playing = active;
-  }
+void Voice::read_audio_data(std::span<std::uint8_t> stream) {
+    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+    bool active = encoder_ && encodedChunksLength_ < 2048 &&
+                  (inputMode_ == VoiceInputMode::VoiceActivity || now < lastInputTime_);
 
-  std::lock_guard captureLock(m_captureMutex);
-  if (active) {
-    auto data = std::make_unique_for_overwrite<std::int16_t[]>(sampleCount);
-    std::memcpy(data.get(), stream.data(), sampleCount * sizeof(std::int16_t));
-    m_capturedChunks.emplace(std::move(data), sampleCount);
-    m_capturedChunksFrames += sampleCount / m_deviceChannels;
-    m_threadCond.notify_one();
-  }
-  else { // Clear out any residual data so they don't manifest at the start of the next encode, whenever that is
-    while (!m_capturedChunks.empty())
-      m_capturedChunks.pop();
+    std::size_t sampleCount = stream.size() / sizeof(std::int16_t);
+    // The application capture boundary supplies native signed 16-bit samples.
+    std::span<std::int16_t const> samples(reinterpret_cast<std::int16_t const*>(stream.data()),
+                                          sampleCount);
 
-    m_capturedChunksFrames = 0;
-  }
+    if (active) {
+        float decibels = get_audio_loudness(samples);
+
+        if (inputMode_ == VoiceInputMode::VoiceActivity) {
+            if (decibels > threshold_)
+                lastThresholdTime_ = now;
+            active = now - lastThresholdTime_ < std::chrono::milliseconds(50);
+        }
+    }
+
+    clientSpeaker_->decibelLevel = get_audio_loudness(samples, inputAmplitude_);
+
+    if (!loopback_) {
+        if (active && !clientSpeaker_->playing)
+            clientSpeaker_->lastPlayTime = now;
+
+        clientSpeaker_->playing = active;
+    }
+
+    std::lock_guard captureLock(captureMutex_);
+    if (active) {
+        auto data = std::make_unique_for_overwrite<std::int16_t[]>(sampleCount);
+        std::memcpy(data.get(), stream.data(), sampleCount * sizeof(std::int16_t));
+        capturedChunks_.emplace(std::move(data), sampleCount);
+        capturedChunksFrames_ += sampleCount / deviceChannels_;
+        threadCond_.notify_one();
+    } else {  // Clear out any residual data so they don't manifest at the start of the next encode, whenever that is
+        while (!capturedChunks_.empty())
+            capturedChunks_.pop();
+
+        capturedChunksFrames_ = 0;
+    }
 }
 
 void Voice::mix(std::span<std::int16_t> buffer, std::size_t frameCount, unsigned channels) {
-  std::size_t samples = frameCount * channels;
-  auto& finalBuffer = m_mixFinalBuffer;
-  auto& speakerBuffer = m_mixSpeakerBuffer;
-  auto& sharedBuffer = m_mixSharedBuffer; // int32 to reduce clipping
-  speakerBuffer.resize(samples);
-  sharedBuffer.resize(samples);
+    std::size_t samples = frameCount * channels;
+    auto& finalBuffer = mixFinalBuffer_;
+    auto& speakerBuffer = mixSpeakerBuffer_;
+    auto& sharedBuffer = mixSharedBuffer_;  // int32 to reduce clipping
+    speakerBuffer.resize(samples);
+    sharedBuffer.resize(samples);
 
-  bool mix = false;
-  {
-    std::lock_guard lock(m_activeSpeakersMutex);
-    auto it = m_activeSpeakers.begin();
-    while (it != m_activeSpeakers.end()) {
-      std::shared_ptr<Speaker> const& speaker = *it;
-      auto& audio = *speaker->audioStream;
-      std::lock_guard audioLock(audio.mutex);
-      if (speaker->playing && !audio.samples.empty()) {
-        for (std::size_t i = 0; i != samples; ++i)
-          speakerBuffer[i] = audio.take();
+    bool mix = false;
+    {
+        std::lock_guard lock(activeSpeakersMutex_);
+        auto it = activeSpeakers_.begin();
+        while (it != activeSpeakers_.end()) {
+            std::shared_ptr<Speaker> const& speaker = *it;
+            auto& audio = *speaker->audioStream;
+            std::lock_guard audioLock(audio.mutex);
+            if (speaker->playing && !audio.samples.empty()) {
+                for (std::size_t i = 0; i != samples; ++i)
+                    speakerBuffer[i] = audio.take();
 
-        if (speaker != m_clientSpeaker)
-          speaker->decibelLevel = getAudioLoudness(speakerBuffer);
+                if (speaker != clientSpeaker_)
+                    speaker->decibelLevel = get_audio_loudness(speakerBuffer);
 
-        if (!speaker->muted) {
-          mix = true;
+                if (!speaker->muted) {
+                    mix = true;
 
-          float volume = speaker->volume;
-          std::array<float, 2> levels;
-          {
-            std::lock_guard locker(speaker->mutex);
-            std::ranges::copy(speaker->channelVolumes, levels.begin());
-          }
-          for (std::size_t i = 0; i != samples; ++i)
-            sharedBuffer[i] += static_cast<std::int32_t>(speakerBuffer[i]) * levels[i % 2] * volume;
+                    float volume = speaker->volume;
+                    std::array<float, 2> levels;
+                    {
+                        std::lock_guard locker(speaker->mutex);
+                        std::ranges::copy(speaker->channelVolumes, levels.begin());
+                    }
+                    for (std::size_t i = 0; i != samples; ++i)
+                        sharedBuffer[i] +=
+                            static_cast<std::int32_t>(speakerBuffer[i]) * levels[i % 2] * volume;
+                }
+                ++it;
+            } else {
+                speaker->playing = false;
+                if (speaker != clientSpeaker_)
+                    speaker->decibelLevel = -96.0f;
+                it = activeSpeakers_.erase(it);
+            }
         }
-        ++it;
-      }
-      else {
-        speaker->playing = false;
-        if (speaker != m_clientSpeaker)
-          speaker->decibelLevel = -96.0f;
-        it = m_activeSpeakers.erase(it);
-      }
     }
-  }
 
-  if (mix) {
-    finalBuffer.resize(sharedBuffer.size(), 0);
+    if (mix) {
+        finalBuffer.resize(sharedBuffer.size(), 0);
 
-    float vol = m_outputAmplitude;
-    for (std::size_t i = 0; i != sharedBuffer.size(); ++i)
-      finalBuffer[i] = static_cast<std::int16_t>(std::clamp<int>(sharedBuffer[i] * vol, INT16_MIN, INT16_MAX));
+        float vol = outputAmplitude_;
+        for (std::size_t i = 0; i != sharedBuffer.size(); ++i)
+            finalBuffer[i] = static_cast<std::int16_t>(
+                std::clamp<int>(sharedBuffer[i] * vol, INT16_MIN, INT16_MAX));
 
-    SDL_MixAudio(reinterpret_cast<Uint8*>(buffer.data()), reinterpret_cast<Uint8 const*>(finalBuffer.data()), SDL_AUDIO_S16LE, finalBuffer.size() * sizeof(std::int16_t), 1.0f);
-    std::memset(sharedBuffer.data(), 0, sharedBuffer.size() * sizeof(std::int32_t));
-  }
+        SDL_MixAudio(reinterpret_cast<Uint8*>(buffer.data()),
+                     reinterpret_cast<Uint8 const*>(finalBuffer.data()), SDL_AUDIO_S16LE,
+                     finalBuffer.size() * sizeof(std::int16_t), 1.0f);
+        std::memset(sharedBuffer.data(), 0, sharedBuffer.size() * sizeof(std::int32_t));
+    }
 }
 
-std::expected<void, StarException> Voice::update(float, Mixer::PositionalAttenuationFunction positional_attenuation) {
-  for (auto&& entry : m_speakers) {
-    if (std::shared_ptr<Speaker>& speaker = entry.second) {
-      Vec2F channel_volumes{1.0f, 1.0f};
-      if (positional_attenuation) {
-        std::array<float, 2> attenuation{};
-        if (auto result = positional_attenuation(speaker->position, 1.0f, attenuation); !result)
-          return std::unexpected(std::move(result.error()));
-        channel_volumes = Vec2F{1.0f - attenuation[0], 1.0f - attenuation[1]};
-      }
-      {
-        std::lock_guard locker(speaker->mutex);
-        speaker->channelVolumes = channel_volumes;
-      }
-      auto& db_history = speaker->dbHistory;
-      std::move_backward(db_history.begin(), std::prev(db_history.end()), db_history.end());
-      db_history[0] = speaker->decibelLevel;
-      float smooth_db = 0.0f;
-      for (float decibels : db_history)
-        smooth_db += decibels;
+std::expected<void, StarException>
+Voice::update(float, Mixer::PositionalAttenuationFunction positionalAttenuation) {
+    for (auto&& entry : speakers_) {
+        if (std::shared_ptr<Speaker>& speaker = entry.second) {
+            Vec2F channelVolumes{1.0f, 1.0f};
+            if (positionalAttenuation) {
+                std::array<float, 2> attenuation{};
+                if (auto result = positionalAttenuation(speaker->position, 1.0f, attenuation);
+                    !result)
+                    return std::unexpected(std::move(result.error()));
+                channelVolumes = Vec2F{1.0f - attenuation[0], 1.0f - attenuation[1]};
+            }
+            {
+                std::lock_guard locker(speaker->mutex);
+                speaker->channelVolumes = channelVolumes;
+            }
+            auto& dbHistory = speaker->dbHistory;
+            std::move_backward(dbHistory.begin(), std::prev(dbHistory.end()), dbHistory.end());
+            dbHistory[0] = speaker->decibelLevel;
+            float smoothDb = 0.0f;
+            for (float decibels : dbHistory)
+                smoothDb += decibels;
 
-      speaker->smoothDb = smooth_db / db_history.size();
+            speaker->smoothDb = smoothDb / dbHistory.size();
+        }
     }
-  }
 
-  if (m_nextSaveTime != std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{} && std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500)) > m_nextSaveTime) {
-    m_nextSaveTime = {};
-    if (auto result = save(); !result)
-      return result;
-  }
-  return {};
-}
-
-std::expected<void, StarException> Voice::setDeviceName(std::optional<String> deviceName) {
-  if (m_deviceName == deviceName)
+    if (nextSaveTime_ !=
+            std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{} &&
+        std::chrono::time_point_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() + std::chrono::microseconds(500)) > nextSaveTime_) {
+        nextSaveTime_ = {};
+        if (auto result = save(); !result)
+            return result;
+    }
     return {};
-  m_deviceName = std::move(deviceName);
-  if (m_encoder && shouldEnableInput())
-    return resetDevice();
-  return {};
 }
 
-StringList Voice::availableDevices() {
-  StringList list;
-  if (!SDL_WasInit(SDL_INIT_AUDIO))
+std::expected<void, StarException> Voice::set_device_name(std::optional<String> deviceName) {
+    if (deviceName_ == deviceName)
+        return {};
+    deviceName_ = std::move(deviceName);
+    if (encoder_ && should_enable_input_())
+        return reset_device_();
+    return {};
+}
+
+StringList Voice::available_devices() {
+    StringList list;
+    if (!SDL_WasInit(SDL_INIT_AUDIO))
+        return list;
+    int numDevices;
+    std::unique_ptr<SDL_AudioDeviceID, decltype(&SDL_free)> devices(SDL_GetAudioRecordingDevices(
+                                                                        &numDevices),
+                                                                    SDL_free);
+    if (devices) {
+        list.reserve(numDevices);
+        for (auto device : std::span<SDL_AudioDeviceID const>(devices.get(), numDevices))
+            if (auto name = SDL_GetAudioDeviceName(device))
+                list.emplace_back(std::string_view(name));
+    }
+    list.sort();
     return list;
-  int numDevices;
-  std::unique_ptr<SDL_AudioDeviceID, decltype(&SDL_free)> devices(SDL_GetAudioRecordingDevices(&numDevices), SDL_free);
-  if (devices) {
-    list.reserve(numDevices);
-    for (auto device : std::span<SDL_AudioDeviceID const>(devices.get(), numDevices))
-      if (auto name = SDL_GetAudioDeviceName(device))
-        list.emplace_back(std::string_view(name));
-  }
-  list.sort();
-  return list;
 }
 
 std::expected<int, StarException> Voice::send(DataStreamBuffer& out, std::size_t budget) {
-  out.set_byte_order(ByteOrder::LittleEndian);
-  if (auto result = out.write<std::uint16_t>(VOICE_VERSION); !result)
-    return std::unexpected(std::move(result.error()));
+    out.set_byte_order(ByteOrder::LittleEndian);
+    if (auto result = out.write<std::uint16_t>(VOICE_VERSION); !result)
+        return std::unexpected(std::move(result.error()));
 
-  std::unique_lock encodeLock(m_encodeMutex);
+    std::unique_lock encodeLock(encodeMutex_);
 
-  if (m_encodedChunks.empty())
-    return 0;
+    if (encodedChunks_.empty())
+        return 0;
 
-  std::vector<ByteArray> encodedChunks = std::move(m_encodedChunks);
-  m_encodedChunksLength = 0;
+    std::vector<ByteArray> encodedChunks = std::move(encodedChunks_);
+    encodedChunksLength_ = 0;
 
-  encodeLock.unlock();
+    encodeLock.unlock();
 
-  for (auto& chunk : encodedChunks) {
-    if (auto result = out.write<std::uint32_t>(chunk.size()); !result)
-      return std::unexpected(std::move(result.error()));
-    if (auto result = out.write_bytes(chunk); !result)
-      return std::unexpected(std::move(result.error()));
-    if (budget && (budget -= std::min<std::size_t>(budget, chunk.size())) == 0)
-      break;
-  }
-
-  m_lastSentTime = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-  if (m_loopback) {
-    auto received = receive(m_clientSpeaker, std::string_view(out.span()));
-    if (!received) return std::unexpected(std::move(received.error()));
-  }
-  return 1;
-}
-
-std::expected<bool, StarException> Voice::receive(std::shared_ptr<Speaker> speaker, std::string_view view) {
-  if (!m_enabled || !speaker || view.empty())
-    return false;
-
-  auto decoded = decode(speaker, view);
-  if (!decoded) {
-    auto logged = m_root.logger().error("Voice: Error receiving voice data for speaker #{} ('{}'): {}", speaker->speakerId, speaker->name, decoded.error().what());
-    if (!logged) return std::unexpected(std::move(logged.error()));
-    return false;
-  }
-  return *decoded;
-}
-
-std::expected<bool, StarException> Voice::decode(std::shared_ptr<Speaker> const& speaker, std::string_view view) {
-  DataStreamReader reader{std::span<char const>(view)};
-  reader.set_byte_order(ByteOrder::LittleEndian);
-  auto version = reader.read<std::uint16_t>();
-  if (!version)
-    return std::unexpected(std::move(version.error()));
-  if (*version > VOICE_VERSION)
-    return false;
-  while (true) {
-    auto atEnd = reader.at_end();
-    if (!atEnd)
-      return std::unexpected(std::move(atEnd.error()));
-    if (*atEnd)
-      break;
-    auto opusLength = reader.read<std::uint32_t>();
-    if (!opusLength)
-      return std::unexpected(std::move(opusLength.error()));
-    auto position = reader.pos();
-    if (!position)
-      return std::unexpected(std::move(position.error()));
-    if (*position > reader.size() || *opusLength > reader.size() - *position)
-      return std::unexpected(VoiceException("Opus packet length goes past end of buffer", false));
-    auto packet = reader.span().subspan(*position, *opusLength);
-    if (auto result = reader.seek(*opusLength, IOSeek::Relative); !result)
-      return std::unexpected(std::move(result.error()));
-    if (!*opusLength)
-      return std::unexpected(VoiceException("Empty Opus packet", false));
-    int channels = opus_packet_get_nb_channels(reinterpret_cast<unsigned char const*>(packet.data()));
-    if (channels == OPUS_INVALID_PACKET)
-      continue;
-    bool mono = channels == 1;
-    OpusDecoder* decoder = mono ? speaker->decoderMono.get() : speaker->decoderStereo.get();
-    int samples =
-      opus_decoder_get_nb_samples(decoder, reinterpret_cast<unsigned char const*>(packet.data()), packet.size());
-    if (samples < 0)
-      return std::unexpected(VoiceException::format("Decoder error: {}", opus_strerror(samples)));
-
-    m_decodeBuffer.resize(samples * static_cast<std::size_t>(channels));
-
-    int decodedSamples = opus_decode(decoder, reinterpret_cast<unsigned char const*>(packet.data()), packet.size(),
-                                     m_decodeBuffer.data(), samples, 0);
-    if (decodedSamples < 0)
-      return std::unexpected(VoiceException::format("Decoder error: {}", opus_strerror(decodedSamples)));
-    if (!decodedSamples)
-      return true;
-    auto resampled = speaker->audioStream->resample(
-      std::span<std::int16_t const>(m_decodeBuffer).first(static_cast<std::size_t>(decodedSamples) * channels),
-      m_resampleBuffer, mono);
-    if (!resampled)
-      return std::unexpected(std::move(resampled.error()));
-
-    {
-      std::lock_guard lock(speaker->audioStream->mutex);
-      auto& samples = speaker->audioStream->samples;
-
-      auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()
-                                                                         + std::chrono::microseconds(500));
-      if (now - speaker->lastReceiveTime < std::chrono::milliseconds(1000)) {
-        auto limit = static_cast<std::size_t>(speaker->minimumPlaySamples) + 22050;
-        if (samples.size() > limit) {// skip ahead if we're getting too far
-          for (std::size_t i = samples.size(); i >= limit; --i)
-            samples.pop();
-        }
-      } else
-        samples = std::queue<std::int16_t>();
-
-      speaker->lastReceiveTime = now;
-
-      if (mono) {
-        for (std::int16_t sample : m_resampleBuffer) {
-          samples.push(sample);
-          samples.push(sample);
-        }
-      } else {
-        for (std::int16_t sample : m_resampleBuffer)
-          samples.push(sample);
-      }
+    for (auto& chunk : encodedChunks) {
+        if (auto result = out.write<std::uint32_t>(chunk.size()); !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result = out.write_bytes(chunk); !result)
+            return std::unexpected(std::move(result.error()));
+        if (budget && (budget -= std::min<std::size_t>(budget, chunk.size())) == 0)
+            break;
     }
-    playSpeaker(speaker, channels);
-  }
+
+    lastSentTime_ = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+    if (loopback_) {
+        auto received = receive(clientSpeaker_, std::string_view(out.span()));
+        if (!received)
+            return std::unexpected(std::move(received.error()));
+    }
+    return 1;
+}
+
+std::expected<bool, StarException> Voice::receive(std::shared_ptr<Speaker> speaker,
+                                                  std::string_view view) {
+    if (!enabled_ || !speaker || view.empty())
+        return false;
+
+    auto decoded = decode_(speaker, view);
+    if (!decoded) {
+        auto logged =
+            root_.logger().error("Voice: Error receiving voice data for speaker #{} ('{}'): {}",
+                                 speaker->speakerId, speaker->name, decoded.error().what());
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+        return false;
+    }
+    return *decoded;
+}
+
+std::expected<bool, StarException> Voice::decode_(std::shared_ptr<Speaker> const& speaker,
+                                                  std::string_view view) {
+    DataStreamReader reader{std::span<char const>(view)};
+    reader.set_byte_order(ByteOrder::LittleEndian);
+    auto version = reader.read<std::uint16_t>();
+    if (!version)
+        return std::unexpected(std::move(version.error()));
+    if (*version > VOICE_VERSION)
+        return false;
+    while (true) {
+        auto atEnd = reader.at_end();
+        if (!atEnd)
+            return std::unexpected(std::move(atEnd.error()));
+        if (*atEnd)
+            break;
+        auto opusLength = reader.read<std::uint32_t>();
+        if (!opusLength)
+            return std::unexpected(std::move(opusLength.error()));
+        auto position = reader.pos();
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        if (*position > reader.size() || *opusLength > reader.size() - *position)
+            return std::unexpected(
+                VoiceException("Opus packet length goes past end of buffer", false));
+        auto packet = reader.span().subspan(*position, *opusLength);
+        if (auto result = reader.seek(*opusLength, IOSeek::Relative); !result)
+            return std::unexpected(std::move(result.error()));
+        if (!*opusLength)
+            return std::unexpected(VoiceException("Empty Opus packet", false));
+        int channels =
+            opus_packet_get_nb_channels(reinterpret_cast<unsigned char const*>(packet.data()));
+        if (channels == OPUS_INVALID_PACKET)
+            continue;
+        bool mono = channels == 1;
+        OpusDecoder* decoder = mono ? speaker->decoderMono.get() : speaker->decoderStereo.get();
+        int samples =
+            opus_decoder_get_nb_samples(decoder,
+                                        reinterpret_cast<unsigned char const*>(packet.data()),
+                                        packet.size());
+        if (samples < 0)
+            return std::unexpected(
+                VoiceException::format("Decoder error: {}", opus_strerror(samples)));
+
+        decodeBuffer_.resize(samples * static_cast<std::size_t>(channels));
+
+        int decodedSamples =
+            opus_decode(decoder, reinterpret_cast<unsigned char const*>(packet.data()),
+                        packet.size(), decodeBuffer_.data(), samples, 0);
+        if (decodedSamples < 0)
+            return std::unexpected(
+                VoiceException::format("Decoder error: {}", opus_strerror(decodedSamples)));
+        if (!decodedSamples)
+            return true;
+        auto resampled =
+            speaker->audioStream->resample(std::span<std::int16_t const>(decodeBuffer_)
+                                               .first(static_cast<std::size_t>(decodedSamples) *
+                                                      channels),
+                                           resampleBuffer_, mono);
+        if (!resampled)
+            return std::unexpected(std::move(resampled.error()));
+
+        {
+            std::lock_guard lock(speaker->audioStream->mutex);
+            auto& samples = speaker->audioStream->samples;
+
+            auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+            if (now - speaker->lastReceiveTime < std::chrono::milliseconds(1000)) {
+                auto limit = static_cast<std::size_t>(speaker->minimumPlaySamples) + 22050;
+                if (samples.size() > limit) {  // skip ahead if we're getting too far
+                    for (std::size_t i = samples.size(); i >= limit; --i)
+                        samples.pop();
+                }
+            } else
+                samples = std::queue<std::int16_t>();
+
+            speaker->lastReceiveTime = now;
+
+            if (mono) {
+                for (std::int16_t sample : resampleBuffer_) {
+                    samples.push(sample);
+                    samples.push(sample);
+                }
+            } else {
+                for (std::int16_t sample : resampleBuffer_)
+                    samples.push(sample);
+            }
+        }
+        play_speaker_(speaker, channels);
+    }
     return true;
 }
 
-void Voice::setInput(bool input) {
-  m_lastInputTime = (m_deviceOpen && input) ? std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500)) + std::chrono::milliseconds(1000) : std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{};
+void Voice::set_input(bool input) {
+    lastInputTime_ =
+        (deviceOpen_ && input)
+            ? std::chrono::time_point_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now() + std::chrono::microseconds(500)) +
+                  std::chrono::milliseconds(1000)
+            : std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{};
 }
 
-std::expected<std::unique_ptr<OpusDecoder, void(*)(OpusDecoder*)>, StarException> Voice::createDecoder(int channels) {
-  int error;
-  OpusDecoder* decoder = opus_decoder_create(VOICE_SAMPLE_RATE, channels, &error);
-  if (error != OPUS_OK)
-    return std::unexpected(VoiceException::format("Could not create decoder: {}", opus_strerror(error)));
-  else
-    return std::unique_ptr<OpusDecoder, void(*)(OpusDecoder*)>(decoder, opus_decoder_destroy);
+std::expected<std::unique_ptr<OpusDecoder, void (*)(OpusDecoder*)>, StarException>
+Voice::create_decoder(int channels) {
+    int error;
+    OpusDecoder* decoder = opus_decoder_create(VOICE_SAMPLE_RATE, channels, &error);
+    if (error != OPUS_OK)
+        return std::unexpected(
+            VoiceException::format("Could not create decoder: {}", opus_strerror(error)));
+    else
+        return std::unique_ptr<OpusDecoder, void (*)(OpusDecoder*)>(decoder, opus_decoder_destroy);
 }
 
-std::expected<std::unique_ptr<OpusEncoder, void(*)(OpusEncoder*)>, StarException> Voice::createEncoder(int channels) {
-  int error;
-  OpusEncoder* encoder = opus_encoder_create(VOICE_SAMPLE_RATE, channels, OPUS_APPLICATION_AUDIO, &error);
-  if (error != OPUS_OK)
-    return std::unexpected(VoiceException::format("Could not create encoder: {}", opus_strerror(error)));
-  else
-    return std::unique_ptr<OpusEncoder, void(*)(OpusEncoder*)>(encoder, opus_encoder_destroy);
+std::expected<std::unique_ptr<OpusEncoder, void (*)(OpusEncoder*)>, StarException>
+Voice::create_encoder(int channels) {
+    int error;
+    OpusEncoder* encoder =
+        opus_encoder_create(VOICE_SAMPLE_RATE, channels, OPUS_APPLICATION_AUDIO, &error);
+    if (error != OPUS_OK)
+        return std::unexpected(
+            VoiceException::format("Could not create encoder: {}", opus_strerror(error)));
+    else
+        return std::unique_ptr<OpusEncoder, void (*)(OpusEncoder*)>(encoder, opus_encoder_destroy);
 }
 
-std::expected<void, StarException> Voice::resetEncoder() {
-  int channels = encoderChannels();
-  std::lock_guard locker(m_threadMutex);
-  auto created = createEncoder(channels);
-  if (!created) return std::unexpected(std::move(created.error()));
-  auto encoder = std::move(*created);
-  int bitrate = m_bitrate > 0 ? static_cast<int>(m_bitrate) : (channels == 2 ? 50000 : 24000);
-  int error = opus_encoder_ctl(encoder.get(), OPUS_SET_BITRATE(bitrate));
-  if (error != OPUS_OK)
-    return std::unexpected(VoiceException::format("Could not configure encoder: {}", opus_strerror(error)));
-  m_encoder = std::move(encoder);
-  return {};
-}
-
-std::expected<void, StarException> Voice::resetDevice() {
-  closeDevice();
-  if (shouldEnableInput())
-    return openDevice();
-  return {};
-}
-
-std::expected<void, StarException> Voice::openDevice() {
-  if (m_deviceOpen)
+std::expected<void, StarException> Voice::reset_encoder_() {
+    int channels = encoder_channels();
+    std::lock_guard locker(threadMutex_);
+    auto created = create_encoder(channels);
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    auto encoder = std::move(*created);
+    int bitrate = bitrate_ > 0 ? static_cast<int>(bitrate_) : (channels == 2 ? 50000 : 24000);
+    int error = opus_encoder_ctl(encoder.get(), OPUS_SET_BITRATE(bitrate));
+    if (error != OPUS_OK)
+        return std::unexpected(
+            VoiceException::format("Could not configure encoder: {}", opus_strerror(error)));
+    encoder_ = std::move(encoder);
     return {};
+}
 
-  std::uint32_t deviceId = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
-  if (m_deviceName && SDL_WasInit(SDL_INIT_AUDIO)) {
-    int numDevices;
-    std::unique_ptr<SDL_AudioDeviceID, decltype(&SDL_free)> devices(SDL_GetAudioRecordingDevices(&numDevices), SDL_free);
-    if (devices) {
-      for (auto device : std::span<SDL_AudioDeviceID const>(devices.get(), numDevices)) {
-        if (auto name = SDL_GetAudioDeviceName(device); name && *m_deviceName == std::string_view(name)) {
-          deviceId = device;
-          break;
+std::expected<void, StarException> Voice::reset_device_() {
+    close_device_();
+    if (should_enable_input_())
+        return open_device_();
+    return {};
+}
+
+std::expected<void, StarException> Voice::open_device_() {
+    if (deviceOpen_)
+        return {};
+
+    std::uint32_t deviceId = SDL_AUDIO_DEVICE_DEFAULT_RECORDING;
+    if (deviceName_ && SDL_WasInit(SDL_INIT_AUDIO)) {
+        int numDevices;
+        std::unique_ptr<SDL_AudioDeviceID, decltype(&SDL_free)>
+            devices(SDL_GetAudioRecordingDevices(&numDevices), SDL_free);
+        if (devices) {
+            for (auto device : std::span<SDL_AudioDeviceID const>(devices.get(), numDevices)) {
+                if (auto name = SDL_GetAudioDeviceName(device);
+                    name && *deviceName_ == std::string_view(name)) {
+                    deviceId = device;
+                    break;
+                }
+            }
         }
-      }
     }
-  }
-  auto opened = m_applicationController->openAudioInputDevice(
-    deviceId,
-    VOICE_SAMPLE_RATE,
-    m_deviceChannels = encoderChannels(),
-    [this](std::span<std::uint8_t> stream) {
-      readAudioData(stream);
+    auto opened =
+        applicationController_->open_audio_input_device(deviceId, VOICE_SAMPLE_RATE,
+                                                        deviceChannels_ = encoder_channels(),
+                                                        [this](std::span<std::uint8_t> stream) {
+                                                            read_audio_data(stream);
+                                                        });
+    if (!opened)
+        return std::unexpected(std::move(opened.error()));
+    deviceOpen_ = *opened;
+    return {};
+}
+
+void Voice::close_device_() {
+    if (!deviceOpen_)
+        return;
+
+    applicationController_->close_audio_input_device();
+    clientSpeaker_->playing = false;
+    clientSpeaker_->decibelLevel = -96.0f;
+    deviceOpen_ = false;
+}
+
+bool Voice::play_speaker_(std::shared_ptr<Speaker> const& speaker, int) {
+    if (speaker->playing || speaker->audioStream->samples.size() < speaker->minimumPlaySamples)
+        return false;
+
+    if (!speaker->playing) {
+        speaker->lastPlayTime = std::chrono::time_point_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+        speaker->playing = true;
+        std::lock_guard lock(activeSpeakersMutex_);
+        activeSpeakers_.insert(speaker);
     }
-  );
-  if (!opened) return std::unexpected(std::move(opened.error()));
-  m_deviceOpen = *opened;
-  return {};
+    return true;
 }
 
-void Voice::closeDevice() {
-  if (!m_deviceOpen)
-    return;
+std::expected<void, StarException> Voice::run_capture_thread_(std::stop_token stopToken) {
+    while (true) {
+        std::unique_lock locker(threadMutex_);
+        if (stopToken.stop_requested())
+            return {};
 
-  m_applicationController->closeAudioInputDevice();
-  m_clientSpeaker->playing = false;
-  m_clientSpeaker->decibelLevel = -96.0f;
-  m_deviceOpen = false;
-}
+        threadCond_.wait(locker);
+        if (stopToken.stop_requested())
+            return {};
 
-bool Voice::playSpeaker(std::shared_ptr<Speaker> const& speaker, int) {
-  if (speaker->playing || speaker->audioStream->samples.size() < speaker->minimumPlaySamples)
-    return false;
+        {
+            std::lock_guard locker(captureMutex_);
+            ByteArray encoded(VOICE_MAX_PACKET_SIZE, 0);
+            std::size_t frameSamples = VOICE_FRAME_SIZE * static_cast<std::size_t>(deviceChannels_);
+            while (capturedChunksFrames_ >= VOICE_FRAME_SIZE) {
+                std::vector<opus_int16> samples;
+                samples.reserve(frameSamples);
+                std::size_t samplesLeft = frameSamples;
+                while (samplesLeft && !capturedChunks_.empty()) {
+                    auto& front = capturedChunks_.front();
+                    if (front.exhausted())
+                        capturedChunks_.pop();
+                    else
+                        samplesLeft -= front.take_samples(samples, samplesLeft);
+                }
+                capturedChunksFrames_ -= VOICE_FRAME_SIZE;
 
-  if (!speaker->playing) {
-    speaker->lastPlayTime = std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    speaker->playing = true;
-    std::lock_guard lock(m_activeSpeakersMutex);
-    m_activeSpeakers.insert(speaker);
-  }
-  return true;
-}
+                if (inputAmplitude_ != 1.0f) {
+                    for (std::size_t i = 0; i != samples.size(); ++i)
+                        samples[i] *= inputAmplitude_;
+                }
 
-std::expected<void, StarException> Voice::thread(std::stop_token stopToken) {
-  while (true) {
-    std::unique_lock locker(m_threadMutex);
-    if (stopToken.stop_requested())
-      return {};
+                int encodedSize =
+                    opus_encode(encoder_.get(), samples.data(), VOICE_FRAME_SIZE,
+                                reinterpret_cast<unsigned char*>(encoded.span().data()),
+                                encoded.size());
+                if (encodedSize > 0) {
+                    if (encodedSize == 1)
+                        continue;
 
-    m_threadCond.wait(locker);
-    if (stopToken.stop_requested())
-      return {};
+                    encoded.resize(encodedSize);
 
-    {
-      std::lock_guard locker(m_captureMutex);
-      ByteArray encoded(VOICE_MAX_PACKET_SIZE, 0);
-      std::size_t frameSamples = VOICE_FRAME_SIZE * static_cast<std::size_t>(m_deviceChannels);
-      while (m_capturedChunksFrames >= VOICE_FRAME_SIZE) {
-        std::vector<opus_int16> samples;
-        samples.reserve(frameSamples);
-        std::size_t samplesLeft = frameSamples;
-        while (samplesLeft && !m_capturedChunks.empty()) {
-          auto& front = m_capturedChunks.front();
-          if (front.exhausted())
-            m_capturedChunks.pop();
-          else
-            samplesLeft -= front.takeSamples(samples, samplesLeft);
+                    {
+                        std::lock_guard locker(encodeMutex_);
+                        encodedChunks_.emplace_back(std::move(encoded));
+                        encodedChunksLength_ += encodedSize;
+
+                        encoded = ByteArray(VOICE_MAX_PACKET_SIZE, 0);
+                    }
+
+                } else if (encodedSize < 0) {
+                    auto logged = root_.logger().error("Voice: Opus encode error {}",
+                                                       opus_strerror(encodedSize));
+                    if (!logged)
+                        return std::unexpected(std::move(logged.error()));
+                }
+            }
         }
-        m_capturedChunksFrames -= VOICE_FRAME_SIZE;
 
-        if (m_inputAmplitude != 1.0f) {
-          for (std::size_t i = 0; i != samples.size(); ++i)
-            samples[i] *= m_inputAmplitude;
-        }
+        continue;
 
-        int encodedSize = opus_encode(m_encoder.get(), samples.data(), VOICE_FRAME_SIZE, reinterpret_cast<unsigned char*>(encoded.span().data()), encoded.size());
-        if (encodedSize > 0) {
-          if (encodedSize == 1)
-            continue;
-
-          encoded.resize(encodedSize);
-
-          {
-            std::lock_guard locker(m_encodeMutex);
-            m_encodedChunks.emplace_back(std::move(encoded));
-            m_encodedChunksLength += encodedSize;
-
-            encoded = ByteArray(VOICE_MAX_PACKET_SIZE, 0);
-          }
-
-        }
-        else if (encodedSize < 0) {
-          auto logged = m_root.logger().error("Voice: Opus encode error {}", opus_strerror(encodedSize));
-          if (!logged) return std::unexpected(std::move(logged.error()));
-        }
-      }
+        locker.unlock();
+        std::this_thread::yield();
     }
-
-    continue;
-
-    locker.unlock();
-    std::this_thread::yield();
-  }
-  return {};
+    return {};
 }
 
-}// namespace Star
+}  // namespace Star

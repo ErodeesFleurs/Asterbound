@@ -27,8 +27,6 @@ import star.set;
 import star.audio;
 import star.map;
 
-
-
 import star.application;
 import star.statistics_service;
 import star.p2p_networking_service;
@@ -58,9 +56,7 @@ import star.pane;
 import star.widget_parsing;
 import star.gui_reader;
 
-
 import star.base_script_pane;
-
 
 import star.voice_settings_menu;
 
@@ -70,33 +66,37 @@ namespace Star {
 
 VoiceSettingsMenu::VoiceSettingsMenu(GuiContext& guiContext) : BaseScriptPane(guiContext) {}
 
-std::expected<std::shared_ptr<VoiceSettingsMenu>, StarException> VoiceSettingsMenu::create(GuiContext& guiContext, Json const& config) {
-  auto menu = std::shared_ptr<VoiceSettingsMenu>(new VoiceSettingsMenu(guiContext));
-  if (auto initialized = menu->init(config); !initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto luaRoot = LuaRoot::create(menu->context().root());
-  if (!luaRoot) return std::unexpected(std::move(luaRoot.error()));
-  if (auto set = menu->m_script.set_lua_root(std::move(*luaRoot)); !set)
-    return std::unexpected(std::move(set.error()));
-  auto voice = menu->context().voice();
-  if (!voice) return std::unexpected(std::move(voice.error()));
-  auto callbacks = LuaBindings::makeVoiceCallbacks(voice->get());
-  if (!callbacks) return std::unexpected(std::move(callbacks.error()));
-  if (auto added = menu->m_script.add_callbacks("voice", std::move(*callbacks)); !added)
-    return std::unexpected(std::move(added.error()));
-  return menu;
+std::expected<std::shared_ptr<VoiceSettingsMenu>, StarException>
+VoiceSettingsMenu::create(GuiContext& guiContext, Json const& config) {
+    auto menu = std::shared_ptr<VoiceSettingsMenu>(new VoiceSettingsMenu(guiContext));
+    if (auto initialized = menu->init(config); !initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto luaRoot = LuaRoot::create(menu->context().root());
+    if (!luaRoot)
+        return std::unexpected(std::move(luaRoot.error()));
+    if (auto set = menu->script.set_lua_root(std::move(*luaRoot)); !set)
+        return std::unexpected(std::move(set.error()));
+    auto voice = menu->context().voice();
+    if (!voice)
+        return std::unexpected(std::move(voice.error()));
+    auto callbacks = lua_bindings::make_voice_callbacks(voice->get());
+    if (!callbacks)
+        return std::unexpected(std::move(callbacks.error()));
+    if (auto added = menu->script.add_callbacks("voice", std::move(*callbacks)); !added)
+        return std::unexpected(std::move(added.error()));
+    return menu;
 }
 
 std::expected<void, StarException> VoiceSettingsMenu::show() {
-  return BaseScriptPane::show();
+    return BaseScriptPane::show();
 }
 
 std::expected<void, StarException> VoiceSettingsMenu::displayed() {
-  return BaseScriptPane::displayed();
+    return BaseScriptPane::displayed();
 }
 
 std::expected<void, StarException> VoiceSettingsMenu::dismissed() {
-  return BaseScriptPane::dismissed();
+    return BaseScriptPane::dismissed();
 }
 
-}
+}  // namespace Star

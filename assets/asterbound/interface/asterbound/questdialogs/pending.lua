@@ -1,14 +1,12 @@
 -- Acknowledgment belongs to the native quest; presentation and modal priority
 -- belong to Lua. The request/config survive controller and pane script reloads.
 QuestDialogs = {}
+local dialogPriority = {"preview", "failed", "complete", "offer"}
 
 function QuestDialogs.update(manager)
   if not manager.state.session.hasPlayer or not manager.state.session.inWorld
       or interface.paneLayerOccupied("ModalWindow") then return end
-  local request = player.pendingQuestDialog("preview")
-      or player.pendingQuestDialog("failed")
-      or player.pendingQuestDialog("complete")
-      or player.pendingQuestDialog("offer")
+  local request = player.nextQuestDialog(dialogPriority)
   if not request then return end
   local defaults = root.assetJson("/quests/quests.config:defaultGuiConfigs")
   local key = request.kind == "offer" and (#request.objectivePortrait > 0 and "newQuestPortrait" or "newQuest")

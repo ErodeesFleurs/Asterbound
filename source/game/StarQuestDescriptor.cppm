@@ -6,9 +6,7 @@ import star.list;
 import star.json;
 
 import star.game_types;
-import star.strong_typedef;
 import star.data_stream;
-import star.bi_map;
 import star.item_descriptor;
 import star.celestial_coordinate;
 
@@ -23,190 +21,235 @@ class Root;
 // "any <bandage>", whereas the text for QuestItemList is always a list, e.g.
 // "<1 bandage, 3 apple>."
 struct QuestItem {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestItem& param);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestItem const& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestItem& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestItem const& param);
 
-  bool operator==(QuestItem const& rhs) const;
-  [[nodiscard]] std::expected<ItemDescriptor, StarException> descriptor() const;
+    bool operator==(QuestItem const&) const = default;
+    [[nodiscard]] std::expected<ItemDescriptor, StarException> descriptor() const;
 
-  String itemName;
-  Json parameters;
+    String itemName;
+    Json parameters;
 };
 
-// An item itemTag, indicating a set of possible items
+// An item tag, indicating a set of possible items
 struct QuestItemTag : String {
-  using String::String;
-  QuestItemTag() = default;
-  explicit QuestItemTag(String const& value) : String(value) {}
-  explicit QuestItemTag(String&& value) : String(std::move(value)) {}
+    using String::String;
+    QuestItemTag() = default;
+    explicit QuestItemTag(String const& value) : String(value) {}
+    explicit QuestItemTag(String&& value) : String(std::move(value)) {}
 };
 
 // A collection of items
 struct QuestItemList : List<ItemDescriptor> {
-  using List<ItemDescriptor>::List;
-  QuestItemList() = default;
-  explicit QuestItemList(List<ItemDescriptor> const& value) : List<ItemDescriptor>(value) {}
-  explicit QuestItemList(List<ItemDescriptor>&& value) : List<ItemDescriptor>(std::move(value)) {}
+    using List<ItemDescriptor>::List;
+    QuestItemList() = default;
+    explicit QuestItemList(List<ItemDescriptor> const& value) : List<ItemDescriptor>(value) {}
+    explicit QuestItemList(List<ItemDescriptor>&& value) : List<ItemDescriptor>(std::move(value)) {}
 };
 
-// The uniqueId of a specific entity
+// The unique ID of a specific entity
 struct QuestEntity {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestEntity& param);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestEntity const& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestEntity& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestEntity const& param);
 
-  bool operator==(QuestEntity const& rhs) const;
+    bool operator==(QuestEntity const&) const = default;
 
-  std::optional<String> uniqueId;
-  std::optional<String> species;
-  std::optional<Gender> gender;
+    std::optional<String> uniqueId;
+    std::optional<String> species;
+    std::optional<Gender> gender;
 };
 
 // A location within the world, which could represent a spawn point or a dungeon
 struct QuestLocation {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestLocation& param);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestLocation const& param);
-  bool operator==(QuestLocation const& rhs) const;
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestLocation& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestLocation const& param);
+    bool operator==(QuestLocation const&) const = default;
 
-  std::optional<String> uniqueId;
-  RectF region;
+    std::optional<String> uniqueId;
+    RectF region;
 };
 
 struct QuestMonsterType {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestMonsterType& param);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestMonsterType const& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestMonsterType& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestMonsterType const& param);
 
-  bool operator==(QuestMonsterType const& rhs) const;
+    bool operator==(QuestMonsterType const&) const = default;
 
-  String typeName;
-  JsonObject parameters;
+    String typeName;
+    JsonObject parameters;
 };
 
 struct QuestNpcType {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestNpcType& param);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestNpcType const& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestNpcType& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestNpcType const& param);
 
-  bool operator==(QuestNpcType const& rhs) const;
+    bool operator==(QuestNpcType const&) const = default;
 
-  String species;
-  String typeName;
-  JsonObject parameters;
-  std::optional<std::uint64_t> seed;
+    String species;
+    String typeName;
+    JsonObject parameters;
+    std::optional<std::uint64_t> seed;
 };
 
 struct QuestCoordinate {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestCoordinate& param);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestCoordinate const& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestCoordinate& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestCoordinate const& param);
 
-  bool operator==(QuestCoordinate const& rhs) const;
+    bool operator==(QuestCoordinate const&) const = default;
 
-  CelestialCoordinate coordinate;
+    CelestialCoordinate coordinate;
 };
 
 using QuestJson = Json;
 
-using QuestParamDetail = std::variant<std::monostate, QuestItem, QuestItemTag, QuestItemList, QuestEntity,
-                                      QuestLocation, QuestMonsterType, QuestNpcType, QuestCoordinate, QuestJson>;
+// The alternative indices are part of the legacy wire format.
+using QuestParamDetail =
+    std::variant<std::monostate, QuestItem, QuestItemTag, QuestItemList, QuestEntity, QuestLocation,
+                 QuestMonsterType, QuestNpcType, QuestCoordinate, QuestJson>;
 
 struct QuestParam {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestParam& param);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestParam const& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestParam& param);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestParam const& param);
 
-  [[nodiscard]] static std::expected<QuestParam, StarException> fromJson(Json const& json);
-  [[nodiscard]] static std::expected<QuestParam, StarException> diskLoad(Root& root, Json const& json);
+    [[nodiscard]] static std::expected<QuestParam, StarException> from_json(Json const& json);
+    [[nodiscard]] static std::expected<QuestParam, StarException> disk_load(Root& root,
+                                                                            Json const& json);
 
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
-  [[nodiscard]] std::expected<Json, StarException> diskStore(Root& root) const;
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
+    [[nodiscard]] std::expected<Json, StarException> disk_store(Root& root) const;
 
-  bool operator==(QuestParam const& rhs) const;
+    bool operator==(QuestParam const&) const = default;
 
-  QuestParamDetail detail;
-  std::optional<String> name;
-  std::optional<Json> portrait;
-  std::optional<String> indicator;
+    QuestParamDetail detail;
+    std::optional<String> name;
+    std::optional<Json> portrait;
+    std::optional<String> indicator;
 };
 
 struct QuestDescriptor {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestDescriptor& quest);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestDescriptor const& quest);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestDescriptor& quest);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestDescriptor const& quest);
 
-  [[nodiscard]] static std::expected<QuestDescriptor, StarException> fromJson(Root& root, Json const& json);
-  [[nodiscard]] static std::expected<QuestDescriptor, StarException> diskLoad(Root& root, Json const& json);
+    [[nodiscard]] static std::expected<QuestDescriptor, StarException> from_json(Root& root,
+                                                                                 Json const& json);
+    [[nodiscard]] static std::expected<QuestDescriptor, StarException> disk_load(Root& root,
+                                                                                 Json const& json);
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
+    [[nodiscard]] std::expected<Json, StarException> disk_store(Root& root) const;
 
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
-  [[nodiscard]] std::expected<Json, StarException> diskStore(Root& root) const;
+    bool operator==(QuestDescriptor const&) const = default;
 
-  bool operator==(QuestDescriptor const& rhs) const;
-
-  String questId;
-  String templateId;
-  StringMap<QuestParam> parameters;
-  std::uint64_t seed;
+    String questId;
+    String templateId;
+    StringMap<QuestParam> parameters;
+    std::uint64_t seed;
 };
 
 struct QuestArcDescriptor {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestArcDescriptor& questArc);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestArcDescriptor const& questArc);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, QuestArcDescriptor& arc);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, QuestArcDescriptor const& arc);
 
-  [[nodiscard]] static std::expected<QuestArcDescriptor, StarException> fromJson(Root& root, Json const& json);
-  [[nodiscard]] static std::expected<QuestArcDescriptor, StarException> diskLoad(Root& root, Json const& json);
+    [[nodiscard]] static std::expected<QuestArcDescriptor, StarException>
+    from_json(Root& root, Json const& json);
+    [[nodiscard]] static std::expected<QuestArcDescriptor, StarException>
+    disk_load(Root& root, Json const& json);
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
+    [[nodiscard]] std::expected<Json, StarException> disk_store(Root& root) const;
 
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
-  [[nodiscard]] std::expected<Json, StarException> diskStore(Root& root) const;
+    bool operator==(QuestArcDescriptor const&) const = default;
 
-  bool operator==(QuestArcDescriptor const& rhs) const;
-
-  List<QuestDescriptor> quests;
-  std::optional<String> stagehandUniqueId;
+    List<QuestDescriptor> quests;
+    std::optional<String> stagehandUniqueId;
+private:
+    friend class Quest;
+    [[nodiscard]] static std::expected<QuestArcDescriptor, StarException>
+    disk_load_(Root& root, Json const& json, List<std::size_t>& defaultSeedIndices,
+               bool& migrationUsed);
 };
 
-[[nodiscard]] std::expected<String, StarException> questParamText(Root& root, QuestParam const& param);
-[[nodiscard]] std::expected<StringMap<String>, StarException> questParamTags(Root& root, StringMap<QuestParam> const& parameters);
+[[nodiscard]] std::expected<StringMap<QuestParam>, StarException>
+quest_params_from_json(Json const& json);
+[[nodiscard]] std::expected<StringMap<QuestParam>, StarException>
+quest_params_disk_load(Root& root, Json const& json);
+[[nodiscard]] std::expected<Json, StarException>
+quest_params_to_json(StringMap<QuestParam> const& parameters);
+[[nodiscard]] std::expected<Json, StarException>
+quest_params_disk_store(Root& root, StringMap<QuestParam> const& parameters);
 
-[[nodiscard]] std::expected<StringMap<QuestParam>, StarException> questParamsFromJson(Json const& json);
-[[nodiscard]] std::expected<StringMap<QuestParam>, StarException> questParamsDiskLoad(Root& root, Json const& json);
-[[nodiscard]] std::expected<Json, StarException> questParamsToJson(StringMap<QuestParam> const& parameters);
-[[nodiscard]] std::expected<Json, StarException> questParamsDiskStore(Root& root, StringMap<QuestParam> const& parameters);
-
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestItem& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestItem const& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestEntity& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestEntity const& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestLocation& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestLocation const& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestMonsterType& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestMonsterType const& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestNpcType& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestNpcType const& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestCoordinate& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestCoordinate const& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestParam& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestParam const& param);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestDescriptor& quest);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestDescriptor const& quest);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, QuestArcDescriptor& questArc);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, QuestArcDescriptor const& questArc);
-}
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestItem& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestItem const& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestEntity& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestEntity const& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestLocation& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestLocation const& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestMonsterType& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestMonsterType const& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestNpcType& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestNpcType const& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestCoordinate& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestCoordinate const& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestParam& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestParam const& param);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestDescriptor& quest);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestDescriptor const& quest);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, QuestArcDescriptor& arc);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, QuestArcDescriptor const& arc);
+}  // namespace Star
 
 export module star.quest_descriptor;
 
 export namespace Star {
-  using ::Star::QuestItem;
-  using ::Star::QuestItemTag;
-  using ::Star::QuestItemList;
-  using ::Star::QuestEntity;
-  using ::Star::QuestLocation;
-  using ::Star::QuestMonsterType;
-  using ::Star::QuestNpcType;
-  using ::Star::QuestCoordinate;
-  using ::Star::QuestJson;
-  using ::Star::QuestParamDetail;
-  using ::Star::QuestParam;
-  using ::Star::QuestDescriptor;
-  using ::Star::QuestArcDescriptor;
-  using ::Star::questParamText;
-  using ::Star::questParamTags;
-  using ::Star::questParamsFromJson;
-  using ::Star::questParamsDiskLoad;
-  using ::Star::questParamsToJson;
-  using ::Star::questParamsDiskStore;
-}
+using ::Star::QuestItem;
+using ::Star::QuestItemTag;
+using ::Star::QuestItemList;
+using ::Star::QuestEntity;
+using ::Star::QuestLocation;
+using ::Star::QuestMonsterType;
+using ::Star::QuestNpcType;
+using ::Star::QuestCoordinate;
+using ::Star::QuestJson;
+using ::Star::QuestParamDetail;
+using ::Star::QuestParam;
+using ::Star::QuestDescriptor;
+using ::Star::QuestArcDescriptor;
+using ::Star::quest_params_from_json;
+using ::Star::quest_params_disk_load;
+using ::Star::quest_params_to_json;
+using ::Star::quest_params_disk_store;
+}  // namespace Star

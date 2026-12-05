@@ -1,35 +1,38 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "dependencies": [
-    "glew",
-    { "name": "sdl3", "default-features": false, "features": ["wayland", "x11", "alsa", "ibus", "dbus"], "platform": "linux" },
-    { "name": "sdl3", "platform": "!linux" },
     { "name": "cpptrace", "platform": "!windows" },
     "libvorbis",
     "zlib-ng",
     "freetype",
-    "libpng",
-    "libjpeg-turbo",
-    { "name": "libwebp", "default-features": false, "features": ["simd"] },
-    "opus",
+    "libspng",
     { "name": "libsodium", "version>=": "1.0.21" },
     "zstd",
+    "xxhash",
     { "name": "mimalloc", "default-features": false },
     "re2",
-    { "name": "imgui", "features": ["sdl3-binding", "opengl3-binding", "freetype"] },
-    { "name": "curl", "version>=": "8.8.0", "default-features": false, "features": ["ssl", "idn"] },
-    { "name": "cpr", "version>=": "1.14.2", "features": ["ssl"] }
+    { "name": "imgui", "features": ["freetype"] },
+    { "name": "curl", "version>=": "8.8.0", "default-features": false, "features": ["ssl", "idn"] }
   ],
   "features": {
-    "vulkan": {
-      "description": "Vulkan client renderer and runtime GLSL compiler",
+    "client": {
+      "description": "SDL3 client, Vulkan renderer and runtime GLSL compiler",
       "dependencies": [
         "vulkan",
+        "vulkan-memory-allocator",
         "shaderc",
+        { "name": "sdl3", "default-features": false, "features": ["wayland", "x11", "alsa", "ibus", "dbus"], "platform": "linux" },
         { "name": "sdl3", "features": ["vulkan"] },
-        { "name": "imgui", "features": ["vulkan-binding"] },
+        { "name": "imgui", "features": ["sdl3-binding", "vulkan-binding"] },
+        "libjpeg-turbo",
+        { "name": "libwebp", "default-features": false, "features": ["simd"] },
+        "opus",
         { "name": "vulkan-loader", "features": ["wayland", "xcb", "xlib"], "platform": "linux" }
       ]
+    },
+    "tests": {
+      "description": "GoogleTest for the native test executables",
+      "dependencies": [{ "name": "gtest", "version>=": "1.17.0" }]
     },
     "benchmarks": {
       "description": "Standalone Google Benchmark performance executables",

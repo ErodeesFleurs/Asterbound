@@ -88,310 +88,340 @@ import star.net_packets;
 import star.byte_array;
 namespace Star {
 
-extern VersionNumber const star_protocol_version = 747;
+extern VersionNumber const STAR_PROTOCOL_VERSION = 747;
 
 namespace {
 using PacketRandomSource = std::optional<std::reference_wrapper<RandomService>>;
 
 struct PacketRegistration {
-  // The type/name pair also serves as the fixed enum-name table.
-  using first_type = PacketType;
-  using Factory = std::shared_ptr<Packet>(PacketRandomSource);
+    // The type/name pair also serves as the fixed enum-name table.
+    using first_type = PacketType;
+    using Factory = std::shared_ptr<Packet>(PacketRandomSource);
 
-  PacketType first;
-  std::string_view second;
-  std::reference_wrapper<Factory> factory;
+    PacketType first;
+    std::string_view second;
+    std::reference_wrapper<Factory> factory;
 };
 
 template <typename T>
-concept registered_packet = std::default_initializable<T> && std::derived_from<T, PacketBase<T::packet_type>>;
+concept registered_packet =
+    std::default_initializable<T> && std::derived_from<T, PacketBase<T::PACKET_TYPE>>;
 
 template <typename T, auto identity>
 concept packet_identity = std::same_as<decltype(identity), std::nullptr_t> || requires(T& packet) {
-  { std::invoke(identity, packet) } -> std::same_as<Uuid&>;
+    { std::invoke(identity, packet) } -> std::same_as<Uuid&>;
 };
 
-template <registered_packet T, auto identity> requires packet_identity<T, identity>
+template <registered_packet T, auto identity>
+requires packet_identity<T, identity>
 std::shared_ptr<Packet> construct_registered_packet(PacketRandomSource random) {
-  auto packet = std::make_shared<T>();
-  if constexpr (!std::same_as<decltype(identity), std::nullptr_t>) {
-    if (random)
-      std::invoke(identity, *packet) = Uuid(random->get());
-  }
-  return packet;
+    auto packet = std::make_shared<T>();
+    if constexpr (!std::same_as<decltype(identity), std::nullptr_t>) {
+        if (random)
+            std::invoke(identity, *packet) = Uuid(random->get());
+    }
+    return packet;
 }
 
-template <registered_packet T, auto identity = nullptr> requires packet_identity<T, identity>
+template <registered_packet T, auto identity = nullptr>
+requires packet_identity<T, identity>
 constexpr PacketRegistration register_packet(std::string_view name) {
-  return {T::packet_type, name, construct_registered_packet<T, identity>};
+    return {T::PACKET_TYPE, name, construct_registered_packet<T, identity>};
 }
 
-constexpr auto packet_registrations = std::to_array<PacketRegistration>({
-  register_packet<ProtocolRequestPacket>("ProtocolRequest"),
-  register_packet<ProtocolResponsePacket>("ProtocolResponse"),
-  register_packet<ServerDisconnectPacket>("ServerDisconnect"),
-  register_packet<ConnectSuccessPacket, [](ConnectSuccessPacket& packet) -> Uuid& { return packet.server_uuid; }>("ConnectSuccess"),
-  register_packet<ConnectFailurePacket>("ConnectFailure"),
-  register_packet<HandshakeChallengePacket>("HandshakeChallenge"),
-  register_packet<ChatReceivePacket>("ChatReceive"),
-  register_packet<UniverseTimeUpdatePacket>("UniverseTimeUpdate"),
-  register_packet<CelestialResponsePacket>("CelestialResponse"),
-  register_packet<PlayerWarpResultPacket>("PlayerWarpResult"),
-  register_packet<PlanetTypeUpdatePacket>("PlanetTypeUpdate"),
-  register_packet<PausePacket>("Pause"),
-  register_packet<ServerInfoPacket>("ServerInfo"),
-  register_packet<ClientConnectPacket, [](ClientConnectPacket& packet) -> Uuid& { return packet.player_uuid; }>("ClientConnect"),
-  register_packet<ClientDisconnectRequestPacket>("ClientDisconnectRequest"),
-  register_packet<HandshakeResponsePacket>("HandshakeResponse"),
-  register_packet<PlayerWarpPacket>("PlayerWarp"),
-  register_packet<FlyShipPacket>("FlyShip"),
-  register_packet<ChatSendPacket>("ChatSend"),
-  register_packet<CelestialRequestPacket>("CelestialRequest"),
-  register_packet<ClientContextUpdatePacket>("ClientContextUpdate"),
-  register_packet<WorldStartPacket>("WorldStart"),
-  register_packet<WorldStopPacket>("WorldStop"),
-  register_packet<WorldLayoutUpdatePacket>("WorldLayoutUpdate"),
-  register_packet<WorldParametersUpdatePacket>("WorldParametersUpdate"),
-  register_packet<CentralStructureUpdatePacket>("CentralStructureUpdate"),
-  register_packet<TileArrayUpdatePacket>("TileArrayUpdate"),
-  register_packet<TileUpdatePacket>("TileUpdate"),
-  register_packet<TileLiquidUpdatePacket>("TileLiquidUpdate"),
-  register_packet<TileDamageUpdatePacket>("TileDamageUpdate"),
-  register_packet<TileModificationFailurePacket>("TileModificationFailure"),
-  register_packet<GiveItemPacket>("GiveItem"),
-  register_packet<EnvironmentUpdatePacket>("EnvironmentUpdate"),
-  register_packet<UpdateTileProtectionPacket>("UpdateTileProtection"),
-  register_packet<SetDungeonGravityPacket>("SetDungeonGravity"),
-  register_packet<SetDungeonBreathablePacket>("SetDungeonBreathable"),
-  register_packet<SetPlayerStartPacket>("SetPlayerStart"),
-  register_packet<FindUniqueEntityResponsePacket>("FindUniqueEntityResponse"),
-  register_packet<PongPacket>("Pong"),
-  register_packet<ModifyTileListPacket>("ModifyTileList"),
-  register_packet<DamageTileGroupPacket>("DamageTileGroup"),
-  register_packet<CollectLiquidPacket>("CollectLiquid"),
-  register_packet<RequestDropPacket>("RequestDrop"),
-  register_packet<SpawnEntityPacket>("SpawnEntity"),
-  register_packet<ConnectWirePacket>("ConnectWire"),
-  register_packet<DisconnectAllWiresPacket>("DisconnectAllWires"),
-  register_packet<WorldClientStateUpdatePacket>("WorldClientStateUpdate"),
-  register_packet<FindUniqueEntityPacket>("FindUniqueEntity"),
-  register_packet<WorldStartAcknowledgePacket>("WorldStartAcknowledge"),
-  register_packet<PingPacket>("Ping"),
-  register_packet<EntityCreatePacket>("EntityCreate"),
-  register_packet<EntityUpdateSetPacket>("EntityUpdate"),
-  register_packet<EntityDestroyPacket>("EntityDestroy"),
-  register_packet<EntityInteractPacket, [](EntityInteractPacket& packet) -> Uuid& { return packet.request_id; }>("EntityInteract"),
-  register_packet<EntityInteractResultPacket, [](EntityInteractResultPacket& packet) -> Uuid& {
-    return packet.request_id;
-  }>("EntityInteractResult"),
-  register_packet<HitRequestPacket>("HitRequest"),
-  register_packet<DamageRequestPacket>("DamageRequest"),
-  register_packet<DamageNotificationPacket>("DamageNotification"),
-  register_packet<EntityMessagePacket, [](EntityMessagePacket& packet) -> Uuid& { return packet.uuid; }>("EntityMessage"),
-  register_packet<EntityMessageResponsePacket, [](EntityMessageResponsePacket& packet) -> Uuid& {
-    return packet.uuid;
-  }>("EntityMessageResponse"),
-  register_packet<UpdateWorldPropertiesPacket>("UpdateWorldProperties"),
-  register_packet<StepUpdatePacket>("StepUpdate"),
-  register_packet<SystemWorldStartPacket, [](SystemWorldStartPacket& packet) -> Uuid& {
-    return packet.client_ship.first;
-  }>("SystemWorldStart"),
-  register_packet<SystemWorldUpdatePacket>("SystemWorldUpdate"),
-  register_packet<SystemObjectCreatePacket>("SystemObjectCreate"),
-  register_packet<SystemObjectDestroyPacket, [](SystemObjectDestroyPacket& packet) -> Uuid& {
-    return packet.object_uuid;
-  }>("SystemObjectDestroy"),
-  register_packet<SystemShipCreatePacket>("SystemShipCreate"),
-  register_packet<SystemShipDestroyPacket, [](SystemShipDestroyPacket& packet) -> Uuid& {
-    return packet.ship_uuid;
-  }>("SystemShipDestroy"),
-  register_packet<SystemObjectSpawnPacket, [](SystemObjectSpawnPacket& packet) -> Uuid& { return packet.uuid; }>("SystemObjectSpawn"),
-  // OpenStarbound packets
-  register_packet<ReplaceTileListPacket>("ReplaceTileList"),
-  register_packet<UpdateWorldTemplatePacket>("UpdateWorldTemplate"),
-  register_packet<ClientCustomWorldRequest>("ClientCustomWorldRequest"),
-  register_packet<ClientCustomWorldResponse>("ClientCustomWorldResponse"),
-  register_packet<ClientCustomWorldCreate>("ClientCustomWorldCreate"),
-  register_packet<ClientSubWorldPackets>("ClientSubWorldPackets"),
-  register_packet<ClientSubWorldRequest>("ClientSubWorldRequest"),
-  register_packet<ClientSubWorldReject>("ClientSubWorldReject"),
-  register_packet<NotifyWorldLoad>("NotifyWorldLoad"),
-  register_packet<LogMapUpdate>("LogMapUpdate"),
-  register_packet<UniverseMessage, [](UniverseMessage& packet) -> Uuid& { return packet.uuid; }>("UniverseMessage"),
-  register_packet<UniverseMessageResponse, [](UniverseMessageResponse& packet) -> Uuid& {
-    return packet.uuid;
-  }>("UniverseMessageResponse")
-});
+constexpr auto PACKET_REGISTRATIONS = std::to_array<PacketRegistration>(
+    {register_packet<ProtocolRequestPacket>("ProtocolRequest"),
+     register_packet<ProtocolResponsePacket>("ProtocolResponse"),
+     register_packet<ServerDisconnectPacket>("ServerDisconnect"),
+     register_packet<ConnectSuccessPacket,
+                     [](ConnectSuccessPacket& packet) -> Uuid& { return packet.serverUuid; }>(
+         "ConnectSuccess"),
+     register_packet<ConnectFailurePacket>("ConnectFailure"),
+     register_packet<HandshakeChallengePacket>("HandshakeChallenge"),
+     register_packet<ChatReceivePacket>("ChatReceive"),
+     register_packet<UniverseTimeUpdatePacket>("UniverseTimeUpdate"),
+     register_packet<CelestialResponsePacket>("CelestialResponse"),
+     register_packet<PlayerWarpResultPacket>("PlayerWarpResult"),
+     register_packet<PlanetTypeUpdatePacket>("PlanetTypeUpdate"),
+     register_packet<PausePacket>("Pause"), register_packet<ServerInfoPacket>("ServerInfo"),
+     register_packet<ClientConnectPacket,
+                     [](ClientConnectPacket& packet) -> Uuid& { return packet.playerUuid; }>(
+         "ClientConnect"),
+     register_packet<ClientDisconnectRequestPacket>("ClientDisconnectRequest"),
+     register_packet<HandshakeResponsePacket>("HandshakeResponse"),
+     register_packet<PlayerWarpPacket>("PlayerWarp"), register_packet<FlyShipPacket>("FlyShip"),
+     register_packet<ChatSendPacket>("ChatSend"),
+     register_packet<CelestialRequestPacket>("CelestialRequest"),
+     register_packet<ClientContextUpdatePacket>("ClientContextUpdate"),
+     register_packet<WorldStartPacket>("WorldStart"), register_packet<WorldStopPacket>("WorldStop"),
+     register_packet<WorldLayoutUpdatePacket>("WorldLayoutUpdate"),
+     register_packet<WorldParametersUpdatePacket>("WorldParametersUpdate"),
+     register_packet<CentralStructureUpdatePacket>("CentralStructureUpdate"),
+     register_packet<TileArrayUpdatePacket>("TileArrayUpdate"),
+     register_packet<TileUpdatePacket>("TileUpdate"),
+     register_packet<TileLiquidUpdatePacket>("TileLiquidUpdate"),
+     register_packet<TileDamageUpdatePacket>("TileDamageUpdate"),
+     register_packet<TileModificationFailurePacket>("TileModificationFailure"),
+     register_packet<GiveItemPacket>("GiveItem"),
+     register_packet<EnvironmentUpdatePacket>("EnvironmentUpdate"),
+     register_packet<UpdateTileProtectionPacket>("UpdateTileProtection"),
+     register_packet<SetDungeonGravityPacket>("SetDungeonGravity"),
+     register_packet<SetDungeonBreathablePacket>("SetDungeonBreathable"),
+     register_packet<SetPlayerStartPacket>("SetPlayerStart"),
+     register_packet<FindUniqueEntityResponsePacket>("FindUniqueEntityResponse"),
+     register_packet<PongPacket>("Pong"), register_packet<ModifyTileListPacket>("ModifyTileList"),
+     register_packet<DamageTileGroupPacket>("DamageTileGroup"),
+     register_packet<CollectLiquidPacket>("CollectLiquid"),
+     register_packet<RequestDropPacket>("RequestDrop"),
+     register_packet<SpawnEntityPacket>("SpawnEntity"),
+     register_packet<ConnectWirePacket>("ConnectWire"),
+     register_packet<DisconnectAllWiresPacket>("DisconnectAllWires"),
+     register_packet<WorldClientStateUpdatePacket>("WorldClientStateUpdate"),
+     register_packet<FindUniqueEntityPacket>("FindUniqueEntity"),
+     register_packet<WorldStartAcknowledgePacket>("WorldStartAcknowledge"),
+     register_packet<PingPacket>("Ping"), register_packet<EntityCreatePacket>("EntityCreate"),
+     register_packet<EntityUpdateSetPacket>("EntityUpdate"),
+     register_packet<EntityDestroyPacket>("EntityDestroy"),
+     register_packet<EntityInteractPacket,
+                     [](EntityInteractPacket& packet) -> Uuid& { return packet.requestId; }>(
+         "EntityInteract"),
+     register_packet<EntityInteractResultPacket,
+                     [](EntityInteractResultPacket& packet) -> Uuid& { return packet.requestId; }>(
+         "EntityInteractResult"),
+     register_packet<HitRequestPacket>("HitRequest"),
+     register_packet<DamageRequestPacket>("DamageRequest"),
+     register_packet<DamageNotificationPacket>("DamageNotification"),
+     register_packet<EntityMessagePacket,
+                     [](EntityMessagePacket& packet) -> Uuid& { return packet.uuid; }>(
+         "EntityMessage"),
+     register_packet<EntityMessageResponsePacket,
+                     [](EntityMessageResponsePacket& packet) -> Uuid& { return packet.uuid; }>(
+         "EntityMessageResponse"),
+     register_packet<UpdateWorldPropertiesPacket>("UpdateWorldProperties"),
+     register_packet<StepUpdatePacket>("StepUpdate"),
+     register_packet<SystemWorldStartPacket,
+                     [](SystemWorldStartPacket& packet) -> Uuid& {
+                         return packet.clientShip.first;
+                     }>("SystemWorldStart"),
+     register_packet<SystemWorldUpdatePacket>("SystemWorldUpdate"),
+     register_packet<SystemObjectCreatePacket>("SystemObjectCreate"),
+     register_packet<SystemObjectDestroyPacket,
+                     [](SystemObjectDestroyPacket& packet) -> Uuid& { return packet.objectUuid; }>(
+         "SystemObjectDestroy"),
+     register_packet<SystemShipCreatePacket>("SystemShipCreate"),
+     register_packet<SystemShipDestroyPacket,
+                     [](SystemShipDestroyPacket& packet) -> Uuid& { return packet.shipUuid; }>(
+         "SystemShipDestroy"),
+     register_packet<SystemObjectSpawnPacket,
+                     [](SystemObjectSpawnPacket& packet) -> Uuid& { return packet.uuid; }>(
+         "SystemObjectSpawn"),
+     // OpenStarbound packets
+     register_packet<ReplaceTileListPacket>("ReplaceTileList"),
+     register_packet<UpdateWorldTemplatePacket>("UpdateWorldTemplate"),
+     register_packet<ClientCustomWorldRequest>("ClientCustomWorldRequest"),
+     register_packet<ClientCustomWorldResponse>("ClientCustomWorldResponse"),
+     register_packet<ClientCustomWorldCreate>("ClientCustomWorldCreate"),
+     register_packet<ClientSubWorldPackets>("ClientSubWorldPackets"),
+     register_packet<ClientSubWorldRequest>("ClientSubWorldRequest"),
+     register_packet<ClientSubWorldReject>("ClientSubWorldReject"),
+     register_packet<NotifyWorldLoad>("NotifyWorldLoad"),
+     register_packet<LogMapUpdate>("LogMapUpdate"),
+     register_packet<UniverseMessage, [](UniverseMessage& packet) -> Uuid& { return packet.uuid; }>(
+         "UniverseMessage"),
+     register_packet<UniverseMessageResponse, [](UniverseMessageResponse& packet) -> Uuid& {
+         return packet.uuid;
+     }>("UniverseMessageResponse")});
 
 static_assert(std::to_underlying(PacketType::EntityUpdateSet) == 51);
-static_assert([] {
-  if (packet_registrations.size() != std::to_underlying(PacketType::UniverseMessageResponse) + 1u)
-    return false;
-  for (std::size_t i = 0; i < packet_registrations.size(); ++i) {
-    if (std::to_underlying(packet_registrations[i].first) != i)
-      return false;
-  }
-  return true;
-}(), "Packet registrations must cover the wire IDs in order");
+static_assert(
+    [] {
+        if (PACKET_REGISTRATIONS.size() !=
+            std::to_underlying(PacketType::UniverseMessageResponse) + 1u)
+            return false;
+        for (std::size_t i = 0; i < PACKET_REGISTRATIONS.size(); ++i) {
+            if (std::to_underlying(PACKET_REGISTRATIONS[i].first) != i)
+                return false;
+        }
+        return true;
+    }(),
+    "Packet registrations must cover the wire IDs in order");
 
-std::expected<std::shared_ptr<Packet>, StarException> construct_packet(PacketType type, PacketRandomSource random = {}) {
-  auto wire_id = std::to_underlying(type);
-  if (wire_id >= packet_registrations.size())
-    return std::unexpected(StarPacketException::format("Unrecognized packet type {}", static_cast<unsigned int>(wire_id)));
-  return packet_registrations[wire_id].factory(random);
+std::expected<std::shared_ptr<Packet>, StarException>
+construct_packet(PacketType type, PacketRandomSource random = {}) {
+    auto wireId = std::to_underlying(type);
+    if (wireId >= PACKET_REGISTRATIONS.size())
+        return std::unexpected(StarPacketException::format("Unrecognized packet type {}",
+                                                           static_cast<unsigned int>(wireId)));
+    return PACKET_REGISTRATIONS[wireId].factory(random);
 }
-}
+}  // namespace
 
 std::expected<std::string_view, StarException> packet_type_name(PacketType type) {
-  return enum_name<packet_registrations>(type);
+    return enum_name<PACKET_REGISTRATIONS>(type);
 }
 
 std::expected<PacketType, StarException> packet_type_from_name(StringView name) {
-  return enum_value<packet_registrations>(name);
+    return enum_value<PACKET_REGISTRATIONS>(name);
 }
 
-extern std::expected<EnumMap<NetCompressionMode>, StarException> const net_compression_mode_names = EnumMap<NetCompressionMode>::create({
-  {NetCompressionMode::None, "None"},
-  {NetCompressionMode::Zstd, "Zstd"}
-});
+extern std::expected<EnumMap<NetCompressionMode>, StarException> const NET_COMPRESSION_MODE_NAMES =
+    EnumMap<NetCompressionMode>::create(
+        {{NetCompressionMode::None, "None"}, {NetCompressionMode::Zstd, "Zstd"}});
 
 Packet::~Packet() = default;
 
-std::expected<void, StarException> Packet::read(DataStream&) { return {}; }
-std::expected<void, StarException> Packet::write(DataStream&) const { return {}; }
-std::expected<void, StarException> Packet::read_json(Json const&) { return {}; }
-std::expected<Json, StarException> Packet::write_json() const  { return JsonObject{}; }
+std::expected<void, StarException> Packet::read(DataStream&) {
+    return {};
+}
+std::expected<void, StarException> Packet::write(DataStream&) const {
+    return {};
+}
+std::expected<void, StarException> Packet::read_json(Json const&) {
+    return {};
+}
+std::expected<Json, StarException> Packet::write_json() const {
+    return JsonObject{};
+}
 
-PacketCompressionMode Packet::compression_mode() const { return compression_mode_setting; }
-void Packet::set_compression_mode(PacketCompressionMode compression_mode) { compression_mode_setting = compression_mode; }
+PacketCompressionMode Packet::compression_mode() const {
+    return compressionModeSetting;
+}
+void Packet::set_compression_mode(PacketCompressionMode compressionMode) {
+    compressionModeSetting = compressionMode;
+}
 
 namespace {
 template <stream_readable... Fields>
 std::expected<void, StarException> read_packet_fields(DataStream& ds, Fields&... fields) {
-  auto references = std::tie(fields...);
-  return ds.read(references);
+    auto references = std::tie(fields...);
+    return ds.read(references);
 }
 
 template <stream_writable... Fields>
 std::expected<void, StarException> write_packet_fields(DataStream& ds, Fields const&... fields) {
-  return ds.write(std::tie(fields...));
+    return ds.write(std::tie(fields...));
 }
 
 // Empty packet construction stages a subsequent wire/JSON read, not an identity.
 // Sending code supplies IDs or uses the explicit random-source factory below.
 Uuid unfilled_packet_uuid() {
-  return Uuid::nil();
+    return Uuid::nil();
 }
 
 // Message responses retain their historical error/success tags, independently
 // of the in-memory expected representation. Unknown tags consume no payload.
-std::expected<void, StarException> read_message_response(DataStream& ds, std::expected<Json, String>& response) {
-  auto tag = ds.read<std::uint8_t>();
-  if (!tag)
-    return std::unexpected(std::move(tag.error()));
-  if (*tag == 1) {
-    auto error = ds.read<String>();
-    if (!error)
-      return std::unexpected(std::move(error.error()));
-    response = std::unexpected(std::move(*error));
-  } else if (*tag == 2) {
-    auto value = ds.read<Json>();
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    response = std::move(*value);
-  }
-  return {};
+std::expected<void, StarException> read_message_response(DataStream& ds,
+                                                         std::expected<Json, String>& response) {
+    auto tag = ds.read<std::uint8_t>();
+    if (!tag)
+        return std::unexpected(std::move(tag.error()));
+    if (*tag == 1) {
+        auto error = ds.read<String>();
+        if (!error)
+            return std::unexpected(std::move(error.error()));
+        response = std::unexpected(std::move(*error));
+    } else if (*tag == 2) {
+        auto value = ds.read<Json>();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        response = std::move(*value);
+    }
+    return {};
 }
 
-std::expected<void, StarException> write_message_response(DataStream& ds, std::expected<Json, String> const& response) {
-  auto tag = ds.write<std::uint8_t>(response.has_value() ? 2 : 1);
-  if (!tag)
-    return std::unexpected(std::move(tag.error()));
-  return response.has_value() ? ds.write(*response) : ds.write(response.error());
+std::expected<void, StarException>
+write_message_response(DataStream& ds, std::expected<Json, String> const& response) {
+    auto tag = ds.write<std::uint8_t>(response.has_value() ? 2 : 1);
+    if (!tag)
+        return std::unexpected(std::move(tag.error()));
+    return response.has_value() ? ds.write(*response) : ds.write(response.error());
 }
-}
+}  // namespace
 
 std::expected<std::shared_ptr<Packet>, StarException> create_packet(PacketType type) {
-  return construct_packet(type);
+    return construct_packet(type);
 }
 
-std::expected<std::shared_ptr<Packet>, StarException> create_packet(
-    RandomService& random, PacketType type, std::optional<Json> const& args) {
-  // Omitted JSON fields retain the generated identities. Even explicit fields
-  // or a failing JSON read consume the historical draw before parsing.
-  auto created = construct_packet(type, std::ref(random));
-  if (!created)
-    return std::unexpected(std::move(created.error()));
-  auto packet = std::move(*created);
+std::expected<std::shared_ptr<Packet>, StarException>
+create_packet(RandomService& random, PacketType type, std::optional<Json> const& args) {
+    // Omitted JSON fields retain the generated identities. Even explicit fields
+    // or a failing JSON read consume the historical draw before parsing.
+    auto created = construct_packet(type, std::ref(random));
+    if (!created)
+        return std::unexpected(std::move(created.error()));
+    auto packet = std::move(*created);
 
-  if (args && !args->is_null()) {
-    auto read = packet->read_json(*args);
-    if (!read)
-      return std::unexpected(std::move(read.error()));
-  }
+    if (args && !args->is_null()) {
+        auto read = packet->read_json(*args);
+        if (!read)
+            return std::unexpected(std::move(read.error()));
+    }
 
-  return packet;
+    return packet;
 }
 
-ProtocolRequestPacket::ProtocolRequestPacket()
-  : request_protocol_version(0) {}
+ProtocolRequestPacket::ProtocolRequestPacket() : requestProtocolVersion(0) {}
 
-ProtocolRequestPacket::ProtocolRequestPacket(VersionNumber request_protocol_version)
-  : request_protocol_version(request_protocol_version) {}
+ProtocolRequestPacket::ProtocolRequestPacket(VersionNumber requestProtocolVersion)
+    : requestProtocolVersion(requestProtocolVersion) {}
 
 std::expected<void, StarException> ProtocolRequestPacket::read(DataStream& ds) {
-  return ds.read(request_protocol_version);
+    return ds.read(requestProtocolVersion);
 }
 
 std::expected<void, StarException> ProtocolRequestPacket::write(DataStream& ds) const {
-  return ds.write(request_protocol_version);
+    return ds.write(requestProtocolVersion);
 }
 
 ProtocolResponsePacket::ProtocolResponsePacket() : ProtocolResponsePacket(false, {}) {}
 
-ProtocolResponsePacket::ProtocolResponsePacket(bool allowed, Json info) : allowed(allowed), info(std::move(info)) {}
+ProtocolResponsePacket::ProtocolResponsePacket(bool allowed, Json info)
+    : allowed(allowed),
+      info(std::move(info)) {}
 
 std::expected<void, StarException> ProtocolResponsePacket::read(DataStream& ds) {
-  if (auto result = ds.read(allowed); !result)
-    return std::unexpected(std::move(result.error()));
-  if (compression_mode() != PacketCompressionMode::Enabled)
-    return {};
+    if (auto result = ds.read(allowed); !result)
+        return std::unexpected(std::move(result.error()));
+    if (compression_mode() != PacketCompressionMode::Enabled)
+        return {};
 
-  // Older OpenStarbound compressed replies may omit the info field.
-  if (auto external_buffer = as_ref<DataStreamExternalBuffer>(ds)) {
-    auto ended = external_buffer->get().at_end();
-    if (!ended)
-      return std::unexpected(std::move(ended.error()));
-    if (*ended)
-      return {};
-  }
-  return ds.read(info);
+    // Older OpenStarbound compressed replies may omit the info field.
+    if (auto externalBuffer = as_ref<DataStreamExternalBuffer>(ds)) {
+        auto ended = externalBuffer->get().at_end();
+        if (!ended)
+            return std::unexpected(std::move(ended.error()));
+        if (*ended)
+            return {};
+    }
+    return ds.read(info);
 }
 
 std::expected<void, StarException> ProtocolResponsePacket::write(DataStream& ds) const {
-  if (auto result = ds.write(allowed); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() != legacy_version)
-    return ds.write(info);
-  return {};
+    if (auto result = ds.write(allowed); !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
+        return ds.write(info);
+    return {};
 }
 
-ConnectSuccessPacket::ConnectSuccessPacket() : server_uuid(unfilled_packet_uuid()) {}
+ConnectSuccessPacket::ConnectSuccessPacket() : serverUuid(unfilled_packet_uuid()) {}
 
-ConnectSuccessPacket::ConnectSuccessPacket(
-    ConnectionId client_id, Uuid server_uuid, CelestialBaseInformation celestial_information)
-  : client_id(client_id), server_uuid(std::move(server_uuid)), celestial_information(std::move(celestial_information)) {}
+ConnectSuccessPacket::ConnectSuccessPacket(ConnectionId clientId, Uuid serverUuid,
+                                           CelestialBaseInformation celestialInformation)
+    : clientId(clientId),
+      serverUuid(std::move(serverUuid)),
+      celestialInformation(std::move(celestialInformation)) {}
 
 std::expected<void, StarException> ConnectSuccessPacket::read(DataStream& ds) {
-  if (auto result = ds.vuread(client_id); !result)
-    return std::unexpected(std::move(result.error()));
-  return read_packet_fields(ds, server_uuid, celestial_information);
+    if (auto result = ds.vuread(clientId); !result)
+        return std::unexpected(std::move(result.error()));
+    return read_packet_fields(ds, serverUuid, celestialInformation);
 }
 
 std::expected<void, StarException> ConnectSuccessPacket::write(DataStream& ds) const {
-  if (auto result = ds.vuwrite(client_id); !result)
-    return std::unexpected(std::move(result.error()));
-  return write_packet_fields(ds, server_uuid, celestial_information);
+    if (auto result = ds.vuwrite(clientId); !result)
+        return std::unexpected(std::move(result.error()));
+    return write_packet_fields(ds, serverUuid, celestialInformation);
 }
 
 ConnectFailurePacket::ConnectFailurePacket() = default;
@@ -399,108 +429,112 @@ ConnectFailurePacket::ConnectFailurePacket() = default;
 ConnectFailurePacket::ConnectFailurePacket(String reason) : reason(std::move(reason)) {}
 
 std::expected<void, StarException> ConnectFailurePacket::read(DataStream& ds) {
-  return ds.read(reason);
+    return ds.read(reason);
 }
 
 std::expected<void, StarException> ConnectFailurePacket::write(DataStream& ds) const {
-  return ds.write(reason);
+    return ds.write(reason);
 }
 
 HandshakeChallengePacket::HandshakeChallengePacket() = default;
 
-HandshakeChallengePacket::HandshakeChallengePacket(ByteArray const& password_salt) : password_salt(password_salt) {}
+HandshakeChallengePacket::HandshakeChallengePacket(ByteArray const& passwordSalt)
+    : passwordSalt(passwordSalt) {}
 
 std::expected<void, StarException> HandshakeChallengePacket::read(DataStream& ds) {
-  return ds.read(password_salt);
+    return ds.read(passwordSalt);
 }
 
 std::expected<void, StarException> HandshakeChallengePacket::write(DataStream& ds) const {
-  return ds.write(password_salt);
+    return ds.write(passwordSalt);
 }
 
 ChatReceivePacket::ChatReceivePacket() = default;
 
-ChatReceivePacket::ChatReceivePacket(ChatReceivedMessage received_message)
-    : received_message(std::move(received_message)) {}
+ChatReceivePacket::ChatReceivePacket(ChatReceivedMessage receivedMessage)
+    : receivedMessage(std::move(receivedMessage)) {}
 
 std::expected<void, StarException> ChatReceivePacket::read(DataStream& ds) {
-  return ds.read(received_message);
+    return ds.read(receivedMessage);
 }
 
 std::expected<void, StarException> ChatReceivePacket::write(DataStream& ds) const {
-  return ds.write(received_message);
+    return ds.write(receivedMessage);
 }
 
 std::expected<void, StarException> ChatReceivePacket::read_json(Json const& json) {
-  auto data = json.get("receivedMessage");
-  if (!data)
-    return std::unexpected(std::move(data.error()));
-  auto decoded = ChatReceivedMessage::create(*data);
-  if (!decoded)
-    return std::unexpected(std::move(decoded.error()));
-  received_message = std::move(*decoded);
-  return {};
+    auto data = json.get("receivedMessage");
+    if (!data)
+        return std::unexpected(std::move(data.error()));
+    auto decoded = ChatReceivedMessage::create(*data);
+    if (!decoded)
+        return std::unexpected(std::move(decoded.error()));
+    receivedMessage = std::move(*decoded);
+    return {};
 }
 
 std::expected<Json, StarException> ChatReceivePacket::write_json() const {
-  auto encoded = received_message.to_json();
-  if (!encoded)
-    return std::unexpected(std::move(encoded.error()));
-  return JsonObject{
-    {"receivedMessage", std::move(*encoded)}
-  };
+    auto encoded = receivedMessage.to_json();
+    if (!encoded)
+        return std::unexpected(std::move(encoded.error()));
+    return JsonObject{{"receivedMessage", std::move(*encoded)}};
 }
 
 UniverseTimeUpdatePacket::UniverseTimeUpdatePacket() {
-  universe_time = 0;
+    universeTime = 0;
 }
 
-UniverseTimeUpdatePacket::UniverseTimeUpdatePacket(double universe_time) : universe_time(universe_time) {}
+UniverseTimeUpdatePacket::UniverseTimeUpdatePacket(double universeTime)
+    : universeTime(universeTime) {}
 
 std::expected<void, StarException> UniverseTimeUpdatePacket::read(DataStream& ds) {
-  return ds.vfread(universe_time, 0.05);
+    return ds.vfread(universeTime, 0.05);
 }
 
 std::expected<void, StarException> UniverseTimeUpdatePacket::write(DataStream& ds) const {
-  return ds.vfwrite(universe_time, 0.05);
+    return ds.vfwrite(universeTime, 0.05);
 }
 
 CelestialResponsePacket::CelestialResponsePacket() = default;
 
-CelestialResponsePacket::CelestialResponsePacket(List<CelestialResponse> responses) : responses(std::move(responses)) {}
+CelestialResponsePacket::CelestialResponsePacket(List<CelestialResponse> responses)
+    : responses(std::move(responses)) {}
 
 std::expected<void, StarException> CelestialResponsePacket::read(DataStream& ds) {
-  return ds.read(responses);
+    return ds.read(responses);
 }
 
 std::expected<void, StarException> CelestialResponsePacket::write(DataStream& ds) const {
-  return ds.write(responses);
+    return ds.write(responses);
 }
 
-PlayerWarpResultPacket::PlayerWarpResultPacket() : warp_action_invalid(false) {}
+PlayerWarpResultPacket::PlayerWarpResultPacket() : warpActionInvalid(false) {}
 
-PlayerWarpResultPacket::PlayerWarpResultPacket(bool success, WarpAction warp_action, bool warp_action_invalid)
-  : success(success), warp_action(std::move(warp_action)), warp_action_invalid(warp_action_invalid) {}
+PlayerWarpResultPacket::PlayerWarpResultPacket(bool success, WarpAction warpAction,
+                                               bool warpActionInvalid)
+    : success(success),
+      warpAction(std::move(warpAction)),
+      warpActionInvalid(warpActionInvalid) {}
 
 std::expected<void, StarException> PlayerWarpResultPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, success, warp_action, warp_action_invalid);
+    return read_packet_fields(ds, success, warpAction, warpActionInvalid);
 }
 
 std::expected<void, StarException> PlayerWarpResultPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, success, warp_action, warp_action_invalid);
+    return write_packet_fields(ds, success, warpAction, warpActionInvalid);
 }
 
 PlanetTypeUpdatePacket::PlanetTypeUpdatePacket() = default;
 
 PlanetTypeUpdatePacket::PlanetTypeUpdatePacket(CelestialCoordinate coordinate)
-  : coordinate(coordinate) {}
+    : coordinate(coordinate) {}
 
 std::expected<void, StarException> PlanetTypeUpdatePacket::read(DataStream& ds) {
-  return ds.read(coordinate);
+    return ds.read(coordinate);
 }
 
 std::expected<void, StarException> PlanetTypeUpdatePacket::write(DataStream& ds) const {
-  return ds.write(coordinate);
+    return ds.write(coordinate);
 }
 
 PausePacket::PausePacket() = default;
@@ -508,244 +542,262 @@ PausePacket::PausePacket() = default;
 PausePacket::PausePacket(bool pause, float timescale) : pause(pause), timescale(timescale) {}
 
 std::expected<void, StarException> PausePacket::read(DataStream& ds) {
-  if (auto result = ds.read(pause); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() != legacy_version)
-    return ds.read(timescale);
-  timescale = 1.0f;
-  return {};
+    if (auto result = ds.read(pause); !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
+        return ds.read(timescale);
+    timescale = 1.0f;
+    return {};
 }
 
 std::expected<void, StarException> PausePacket::write(DataStream& ds) const {
-  if (auto result = ds.write(pause); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() != legacy_version)
-    return ds.write(timescale);
-  return {};
+    if (auto result = ds.write(pause); !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
+        return ds.write(timescale);
+    return {};
 }
 
 std::expected<void, StarException> PausePacket::read_json(Json const& json) {
-  {
-    auto result = json.get_bool("pause");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    pause = std::move(*result);
-  }
-  {
-    auto result = json.get_float("timescale", 1.0f);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    timescale = std::move(*result);
-  }
-  return {};
+    {
+        auto result = json.get_bool("pause");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        pause = std::move(*result);
+    }
+    {
+        auto result = json.get_float("timescale", 1.0f);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        timescale = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> PausePacket::write_json() const {
-  return JsonObject{
-    {"pause", pause},
-    {"timescale", timescale}
-  };
+    return JsonObject{{"pause", pause}, {"timescale", timescale}};
 }
 
 ServerInfoPacket::ServerInfoPacket() = default;
 
-ServerInfoPacket::ServerInfoPacket(std::uint16_t players, std::uint16_t max_players) :
-  players(players),
-  max_players(max_players) {}
+ServerInfoPacket::ServerInfoPacket(std::uint16_t players, std::uint16_t maxPlayers)
+    : players(players),
+      maxPlayers(maxPlayers) {}
 
 std::expected<void, StarException> ServerInfoPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, players, max_players);
+    return read_packet_fields(ds, players, maxPlayers);
 }
 
 std::expected<void, StarException> ServerInfoPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, players, max_players);
+    return write_packet_fields(ds, players, maxPlayers);
 }
 
 std::expected<void, StarException> ServerInfoPacket::read_json(Json const& json) {
-  {
-    auto result = json.get_uint("players");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    players = std::move(*result);
-  }
-  {
-    auto result = json.get_uint("maxPlayers");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    max_players = std::move(*result);
-  }
-  return {};
+    {
+        auto result = json.get_uint("players");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        players = std::move(*result);
+    }
+    {
+        auto result = json.get_uint("maxPlayers");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        maxPlayers = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> ServerInfoPacket::write_json() const {
-  return JsonObject{
-    {"players", players},
-    {"maxPlayers", max_players}
-  };
+    return JsonObject{{"players", players}, {"maxPlayers", maxPlayers}};
 }
 
-ClientConnectPacket::ClientConnectPacket() : player_uuid(unfilled_packet_uuid()) {}
+ClientConnectPacket::ClientConnectPacket() : playerUuid(unfilled_packet_uuid()) {}
 
-ClientConnectPacket::ClientConnectPacket(ByteArray assets_digest, bool allow_assets_mismatch, Uuid player_uuid,
-    String player_name, String ship_species, WorldChunks ship_chunks, ShipUpgrades ship_upgrades,
-    bool intro_complete, String account, Json info)
-  : assets_digest(std::move(assets_digest)), allow_assets_mismatch(allow_assets_mismatch), player_uuid(std::move(player_uuid)),
-    player_name(std::move(player_name)), ship_species(std::move(ship_species)), ship_chunks(std::move(ship_chunks)),
-    ship_upgrades(std::move(ship_upgrades)), intro_complete(std::move(intro_complete)), account(std::move(account)), info(std::move(info)) {}
-
+ClientConnectPacket::ClientConnectPacket(ByteArray assetsDigest, bool allowAssetsMismatch,
+                                         Uuid playerUuid, String playerName, String shipSpecies,
+                                         WorldChunks shipChunks, ShipUpgrades shipUpgrades,
+                                         bool introComplete, String account, Json info)
+    : assetsDigest(std::move(assetsDigest)),
+      allowAssetsMismatch(allowAssetsMismatch),
+      playerUuid(std::move(playerUuid)),
+      playerName(std::move(playerName)),
+      shipSpecies(std::move(shipSpecies)),
+      shipChunks(std::move(shipChunks)),
+      shipUpgrades(std::move(shipUpgrades)),
+      introComplete(std::move(introComplete)),
+      account(std::move(account)),
+      info(std::move(info)) {}
 
 std::expected<void, StarException> ClientConnectPacket::read(DataStream& ds) {
-  if (auto result = read_packet_fields(
-      ds, assets_digest, allow_assets_mismatch, player_uuid, player_name, ship_species,
-      ship_chunks, ship_upgrades, intro_complete, account); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() != legacy_version)
-    return ds.read(info);
-  return {};
+    if (auto result =
+            read_packet_fields(ds, assetsDigest, allowAssetsMismatch, playerUuid, playerName,
+                               shipSpecies, shipChunks, shipUpgrades, introComplete, account);
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
+        return ds.read(info);
+    return {};
 }
 
 std::expected<void, StarException> ClientConnectPacket::write(DataStream& ds) const {
-  if (auto result = write_packet_fields(
-      ds, assets_digest, allow_assets_mismatch, player_uuid, player_name, ship_species,
-      ship_chunks, ship_upgrades, intro_complete, account); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() != legacy_version)
-    return ds.write(info);
-  return {};
+    if (auto result =
+            write_packet_fields(ds, assetsDigest, allowAssetsMismatch, playerUuid, playerName,
+                                shipSpecies, shipChunks, shipUpgrades, introComplete, account);
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
+        return ds.write(info);
+    return {};
 }
 
 ClientDisconnectRequestPacket::ClientDisconnectRequestPacket() = default;
 
 std::expected<void, StarException> ClientDisconnectRequestPacket::read(DataStream& ds) {
-  // Packets cannot be empty due to the way packet serialization is handled.
-  if (auto result = ds.read<std::uint8_t>(); !result)
-    return std::unexpected(std::move(result.error()));
-  return {};
+    // Packets cannot be empty due to the way packet serialization is handled.
+    if (auto result = ds.read<std::uint8_t>(); !result)
+        return std::unexpected(std::move(result.error()));
+    return {};
 }
 
 std::expected<void, StarException> ClientDisconnectRequestPacket::write(DataStream& ds) const {
-  // Packets cannot be empty due to the way packet serialization is handled.
-  return ds.write<std::uint8_t>(0);
+    // Packets cannot be empty due to the way packet serialization is handled.
+    return ds.write<std::uint8_t>(0);
 }
 
-ByteArray HandshakeResponsePacket::password_digest(String const& password, String const& account, ByteArray const& salt) {
-  Sha256Hasher digest;
-  digest.push(password);
-  digest.push(account);
-  digest.push(salt);
-  return digest.compute();
+ByteArray HandshakeResponsePacket::password_digest(String const& password, String const& account,
+                                                   ByteArray const& salt) {
+    Sha256Hasher digest;
+    digest.push(password);
+    digest.push(account);
+    digest.push(salt);
+    return digest.compute();
 }
 
 HandshakeResponsePacket::HandshakeResponsePacket() = default;
 
-HandshakeResponsePacket::HandshakeResponsePacket(ByteArray const& pass_hash) : pass_hash(pass_hash) {}
+HandshakeResponsePacket::HandshakeResponsePacket(ByteArray const& passHash) : passHash(passHash) {}
 
 std::expected<void, StarException> HandshakeResponsePacket::read(DataStream& ds) {
-  return ds.read(pass_hash);
+    return ds.read(passHash);
 }
 
 std::expected<void, StarException> HandshakeResponsePacket::write(DataStream& ds) const {
-  return ds.write(pass_hash);
+    return ds.write(passHash);
 }
 
 PlayerWarpPacket::PlayerWarpPacket() = default;
 
-PlayerWarpPacket::PlayerWarpPacket(WarpAction action, bool deploy) : action(std::move(action)), deploy(std::move(deploy)) {}
+PlayerWarpPacket::PlayerWarpPacket(WarpAction action, bool deploy)
+    : action(std::move(action)),
+      deploy(std::move(deploy)) {}
 
 std::expected<void, StarException> PlayerWarpPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, action, deploy);
+    return read_packet_fields(ds, action, deploy);
 }
 
 std::expected<void, StarException> PlayerWarpPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, action, deploy);
+    return write_packet_fields(ds, action, deploy);
 }
 
 FlyShipPacket::FlyShipPacket() = default;
 
-FlyShipPacket::FlyShipPacket(Vec3I system, SystemLocation location, Json settings) : system(std::move(system)), location(std::move(location)), settings(std::move(settings)) {}
+FlyShipPacket::FlyShipPacket(Vec3I system, SystemLocation location, Json settings)
+    : system(std::move(system)),
+      location(std::move(location)),
+      settings(std::move(settings)) {}
 
 std::expected<void, StarException> FlyShipPacket::read(DataStream& ds) {
-  if (auto result = read_packet_fields(ds, system, location); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() >= 3)
-    return ds.read(settings);
-  return {};
+    if (auto result = read_packet_fields(ds, system, location); !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() >= 3)
+        return ds.read(settings);
+    return {};
 }
 
 std::expected<void, StarException> FlyShipPacket::write(DataStream& ds) const {
-  if (auto result = write_packet_fields(ds, system, location); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() >= 3)
-    return ds.write(settings);
-  return {};
+    if (auto result = write_packet_fields(ds, system, location); !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() >= 3)
+        return ds.write(settings);
+    return {};
 }
 
-ChatSendPacket::ChatSendPacket() : send_mode(ChatSendMode::Broadcast) {}
+ChatSendPacket::ChatSendPacket() : sendMode(ChatSendMode::Broadcast) {}
 
-ChatSendPacket::ChatSendPacket(String text, ChatSendMode send_mode) : text(std::move(text)), send_mode(send_mode) {}
+ChatSendPacket::ChatSendPacket(String text, ChatSendMode sendMode)
+    : text(std::move(text)),
+      sendMode(sendMode) {}
 
-ChatSendPacket::ChatSendPacket(String text, ChatSendMode send_mode, JsonObject data) : text(std::move(text)), send_mode(send_mode), data(std::move(data)) {}
+ChatSendPacket::ChatSendPacket(String text, ChatSendMode sendMode, JsonObject data)
+    : text(std::move(text)),
+      sendMode(sendMode),
+      data(std::move(data)) {}
 
 std::expected<void, StarException> ChatSendPacket::read(DataStream& ds) {
-  String decoded_text;
-  ChatSendMode decoded_mode;
-  JsonObject decoded_data;
-  if (auto result = read_packet_fields(ds, decoded_text, decoded_mode); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() >= 5) {
-    if (auto result = ds.read(decoded_data); !result)
-      return std::unexpected(std::move(result.error()));
-  }
-  text = std::move(decoded_text);
-  send_mode = decoded_mode;
-  data = std::move(decoded_data);
-  return {};
+    String decodedText;
+    ChatSendMode decodedMode;
+    JsonObject decodedData;
+    if (auto result = read_packet_fields(ds, decodedText, decodedMode); !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() >= 5) {
+        if (auto result = ds.read(decodedData); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    text = std::move(decodedText);
+    sendMode = decodedMode;
+    data = std::move(decodedData);
+    return {};
 }
 
 std::expected<void, StarException> ChatSendPacket::write(DataStream& ds) const {
-  if (auto result = write_packet_fields(ds, text, send_mode); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() >= 5)
-    return ds.write(data);
-  return {};
+    if (auto result = write_packet_fields(ds, text, sendMode); !result)
+        return std::unexpected(std::move(result.error()));
+    if (ds.stream_compatibility_version() >= 5)
+        return ds.write(data);
+    return {};
 }
 
 CelestialRequestPacket::CelestialRequestPacket() = default;
 
-CelestialRequestPacket::CelestialRequestPacket(List<CelestialRequest> requests) : requests(std::move(requests)) {}
+CelestialRequestPacket::CelestialRequestPacket(List<CelestialRequest> requests)
+    : requests(std::move(requests)) {}
 
 std::expected<void, StarException> CelestialRequestPacket::read(DataStream& ds) {
-  return ds.read(requests);
+    return ds.read(requests);
 }
 
 std::expected<void, StarException> CelestialRequestPacket::write(DataStream& ds) const {
-  return ds.write(requests);
+    return ds.write(requests);
 }
 
 ClientContextUpdatePacket::ClientContextUpdatePacket() = default;
 
-ClientContextUpdatePacket::ClientContextUpdatePacket(ByteArray update_data) : update_data(std::move(update_data)) {}
+ClientContextUpdatePacket::ClientContextUpdatePacket(ByteArray updateData)
+    : updateData(std::move(updateData)) {}
 
 std::expected<void, StarException> ClientContextUpdatePacket::read(DataStream& ds) {
-  return ds.read(update_data);
+    return ds.read(updateData);
 }
 
 std::expected<void, StarException> ClientContextUpdatePacket::write(DataStream& ds) const {
-  return ds.write(update_data);
+    return ds.write(updateData);
 }
 
-WorldStartPacket::WorldStartPacket() : client_id(), local_interpolation_mode() {}
+WorldStartPacket::WorldStartPacket() : clientId(), localInterpolationMode() {}
 
 std::expected<void, StarException> WorldStartPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, template_data, sky_data, weather_data, player_start, player_respawn,
-      respawn_in_world, world_properties, dungeon_id_gravity, dungeon_id_breathable, protected_dungeon_ids,
-      client_id, local_interpolation_mode);
+    return read_packet_fields(ds, templateData, skyData, weatherData, playerStart, playerRespawn,
+                              respawnInWorld, worldProperties, dungeonIdGravity,
+                              dungeonIdBreathable, protectedDungeonIds, clientId,
+                              localInterpolationMode);
 }
 
 std::expected<void, StarException> WorldStartPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, template_data, sky_data, weather_data, player_start, player_respawn,
-      respawn_in_world, world_properties, dungeon_id_gravity, dungeon_id_breathable, protected_dungeon_ids,
-      client_id, local_interpolation_mode);
+    return write_packet_fields(ds, templateData, skyData, weatherData, playerStart, playerRespawn,
+                               respawnInWorld, worldProperties, dungeonIdGravity,
+                               dungeonIdBreathable, protectedDungeonIds, clientId,
+                               localInterpolationMode);
 }
 
 WorldStopPacket::WorldStopPacket() = default;
@@ -753,141 +805,146 @@ WorldStopPacket::WorldStopPacket() = default;
 WorldStopPacket::WorldStopPacket(String const& reason) : reason(reason) {}
 
 std::expected<void, StarException> WorldStopPacket::read(DataStream& ds) {
-  return ds.read(reason);
+    return ds.read(reason);
 }
 
 std::expected<void, StarException> WorldStopPacket::write(DataStream& ds) const {
-  return ds.write(reason);
+    return ds.write(reason);
 }
 
 WorldLayoutUpdatePacket::WorldLayoutUpdatePacket() = default;
 
-WorldLayoutUpdatePacket::WorldLayoutUpdatePacket(Json const& layout_data) : layout_data(layout_data) {}
+WorldLayoutUpdatePacket::WorldLayoutUpdatePacket(Json const& layoutData) : layoutData(layoutData) {}
 
 std::expected<void, StarException> WorldLayoutUpdatePacket::read(DataStream& ds) {
-  return ds.read(layout_data);
+    return ds.read(layoutData);
 }
 
 std::expected<void, StarException> WorldLayoutUpdatePacket::write(DataStream& ds) const {
-  return ds.write(layout_data);
+    return ds.write(layoutData);
 }
 
 WorldParametersUpdatePacket::WorldParametersUpdatePacket() = default;
 
-WorldParametersUpdatePacket::WorldParametersUpdatePacket(ByteArray parameters_data) : parameters_data(std::move(parameters_data)) {}
+WorldParametersUpdatePacket::WorldParametersUpdatePacket(ByteArray parametersData)
+    : parametersData(std::move(parametersData)) {}
 
 std::expected<void, StarException> WorldParametersUpdatePacket::read(DataStream& ds) {
-  return ds.read(parameters_data);
+    return ds.read(parametersData);
 }
 
 std::expected<void, StarException> WorldParametersUpdatePacket::write(DataStream& ds) const {
-  return ds.write(parameters_data);
+    return ds.write(parametersData);
 }
 
 CentralStructureUpdatePacket::CentralStructureUpdatePacket() = default;
 
-CentralStructureUpdatePacket::CentralStructureUpdatePacket(Json structure_data) : structure_data(std::move(structure_data)) {}
+CentralStructureUpdatePacket::CentralStructureUpdatePacket(Json structureData)
+    : structureData(std::move(structureData)) {}
 
 std::expected<void, StarException> CentralStructureUpdatePacket::read(DataStream& ds) {
-  return ds.read(structure_data);
+    return ds.read(structureData);
 }
 
 std::expected<void, StarException> CentralStructureUpdatePacket::write(DataStream& ds) const {
-  return ds.write(structure_data);
+    return ds.write(structureData);
 }
 
 TileArrayUpdatePacket::TileArrayUpdatePacket() = default;
 
 std::expected<void, StarException> TileArrayUpdatePacket::read(DataStream& ds) {
-  if (auto result = ds.viread(min[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viread(min[1]); !result)
-    return std::unexpected(std::move(result.error()));
-
-  std::size_t width, height;
-  if (auto result = ds.vuread(width); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.vuread(height); !result)
-    return std::unexpected(std::move(result.error()));
-  auto resized = array.set_size(width, height);
-  if (!resized)
-    return std::unexpected(std::move(resized.error()));
-  for (std::size_t y = 0; y < height; ++y) {
-    for (std::size_t x = 0; x < width; ++x) {
-      if (auto result = ds.read(array(x, y)); !result)
+    if (auto result = ds.viread(min[0]); !result)
         return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viread(min[1]); !result)
+        return std::unexpected(std::move(result.error()));
+
+    std::size_t width, height;
+    if (auto result = ds.vuread(width); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.vuread(height); !result)
+        return std::unexpected(std::move(result.error()));
+    auto resized = array.set_size(width, height);
+    if (!resized)
+        return std::unexpected(std::move(resized.error()));
+    for (std::size_t y = 0; y < height; ++y) {
+        for (std::size_t x = 0; x < width; ++x) {
+            if (auto result = ds.read(array(x, y)); !result)
+                return std::unexpected(std::move(result.error()));
+        }
     }
-  }
-  return {};
+    return {};
 }
 
 std::expected<void, StarException> TileArrayUpdatePacket::write(DataStream& ds) const {
-  if (auto result = ds.viwrite(min[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viwrite(min[1]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.vuwrite(array.extent(0)); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.vuwrite(array.extent(1)); !result)
-    return std::unexpected(std::move(result.error()));
-  for (std::size_t y = 0; y < array.extent(1); ++y) {
-    for (std::size_t x = 0; x < array.extent(0); ++x) {
-      if (auto result = ds.write(array(x, y)); !result)
+    if (auto result = ds.viwrite(min[0]); !result)
         return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viwrite(min[1]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.vuwrite(array.extent(0)); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.vuwrite(array.extent(1)); !result)
+        return std::unexpected(std::move(result.error()));
+    for (std::size_t y = 0; y < array.extent(1); ++y) {
+        for (std::size_t x = 0; x < array.extent(0); ++x) {
+            if (auto result = ds.write(array(x, y)); !result)
+                return std::unexpected(std::move(result.error()));
+        }
     }
-  }
-  return {};
+    return {};
 }
 
 std::expected<void, StarException> TileUpdatePacket::read(DataStream& ds) {
-  if (auto result = ds.viread(position[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viread(position[1]); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.read(tile);
+    if (auto result = ds.viread(position[0]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viread(position[1]); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.read(tile);
 }
 
 std::expected<void, StarException> TileUpdatePacket::write(DataStream& ds) const {
-  if (auto result = ds.viwrite(position[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viwrite(position[1]); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.write(tile);
+    if (auto result = ds.viwrite(position[0]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viwrite(position[1]); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.write(tile);
 }
 
 TileLiquidUpdatePacket::TileLiquidUpdatePacket() = default;
 
-TileLiquidUpdatePacket::TileLiquidUpdatePacket(Vec2I const& position, LiquidNetUpdate liquid_update)
-  : position(position), liquid_update(liquid_update) {}
+TileLiquidUpdatePacket::TileLiquidUpdatePacket(Vec2I const& position, LiquidNetUpdate liquidUpdate)
+    : position(position),
+      liquidUpdate(liquidUpdate) {}
 
 std::expected<void, StarException> TileLiquidUpdatePacket::read(DataStream& ds) {
-  if (auto result = ds.viread(position[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viread(position[1]); !result)
-    return std::unexpected(std::move(result.error()));
-  return read_packet_fields(ds, liquid_update.liquid, liquid_update.level);
+    if (auto result = ds.viread(position[0]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viread(position[1]); !result)
+        return std::unexpected(std::move(result.error()));
+    return read_packet_fields(ds, liquidUpdate.liquid, liquidUpdate.level);
 }
 
 std::expected<void, StarException> TileLiquidUpdatePacket::write(DataStream& ds) const {
-  if (auto result = ds.viwrite(position[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viwrite(position[1]); !result)
-    return std::unexpected(std::move(result.error()));
-  return write_packet_fields(ds, liquid_update.liquid, liquid_update.level);
+    if (auto result = ds.viwrite(position[0]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viwrite(position[1]); !result)
+        return std::unexpected(std::move(result.error()));
+    return write_packet_fields(ds, liquidUpdate.liquid, liquidUpdate.level);
 }
 
 TileDamageUpdatePacket::TileDamageUpdatePacket() : layer(TileLayer::Foreground) {}
 
-TileDamageUpdatePacket::TileDamageUpdatePacket(
-    Vec2I const& position, TileLayer layer, TileDamageStatus const& tile_damage)
-  : position(position), layer(layer), tile_damage(tile_damage) {}
+TileDamageUpdatePacket::TileDamageUpdatePacket(Vec2I const& position, TileLayer layer,
+                                               TileDamageStatus const& tileDamage)
+    : position(position),
+      layer(layer),
+      tileDamage(tileDamage) {}
 
 std::expected<void, StarException> TileDamageUpdatePacket::read(DataStream& ds) {
-  return read_packet_fields(ds, position, layer, tile_damage);
+    return read_packet_fields(ds, position, layer, tileDamage);
 }
 
 std::expected<void, StarException> TileDamageUpdatePacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, position, layer, tile_damage);
+    return write_packet_fields(ds, position, layer, tileDamage);
 }
 
 TileModificationFailurePacket::TileModificationFailurePacket() = default;
@@ -896,11 +953,11 @@ TileModificationFailurePacket::TileModificationFailurePacket(TileModificationLis
     : modifications(std::move(modifications)) {}
 
 std::expected<void, StarException> TileModificationFailurePacket::read(DataStream& ds) {
-  return ds.read_container(modifications);
+    return ds.read_container(modifications);
 }
 
 std::expected<void, StarException> TileModificationFailurePacket::write(DataStream& ds) const {
-  return ds.write_container(modifications);
+    return ds.write_container(modifications);
 }
 
 GiveItemPacket::GiveItemPacket() = default;
@@ -908,193 +965,209 @@ GiveItemPacket::GiveItemPacket() = default;
 GiveItemPacket::GiveItemPacket(ItemDescriptor const& item) : item(item) {}
 
 std::expected<void, StarException> GiveItemPacket::read(DataStream& ds) {
-  return ds.read(item);
+    return ds.read(item);
 }
 
 std::expected<void, StarException> GiveItemPacket::write(DataStream& ds) const {
-  return ds.write(item);
+    return ds.write(item);
 }
 
 std::expected<void, StarException> GiveItemPacket::read_json(Json const& json) {
-  auto data = json.get("item");
-  if (!data)
-    return std::unexpected(std::move(data.error()));
-  auto decoded = ItemDescriptor::create(*data);
-  if (!decoded)
-    return std::unexpected(std::move(decoded.error()));
-  item = std::move(*decoded);
-  return {};
+    auto data = json.get("item");
+    if (!data)
+        return std::unexpected(std::move(data.error()));
+    auto decoded = ItemDescriptor::create(*data);
+    if (!decoded)
+        return std::unexpected(std::move(decoded.error()));
+    item = std::move(*decoded);
+    return {};
 }
 
 std::expected<Json, StarException> GiveItemPacket::write_json() const {
-  return JsonObject{
-    {"item", item.to_json()}
-  };
+    return JsonObject{{"item", item.to_json()}};
 }
 
 EnvironmentUpdatePacket::EnvironmentUpdatePacket() = default;
 
-EnvironmentUpdatePacket::EnvironmentUpdatePacket(ByteArray sky_delta, ByteArray weather_delta)
-  : sky_delta(std::move(sky_delta)), weather_delta(std::move(weather_delta)) {}
+EnvironmentUpdatePacket::EnvironmentUpdatePacket(ByteArray skyDelta, ByteArray weatherDelta)
+    : skyDelta(std::move(skyDelta)),
+      weatherDelta(std::move(weatherDelta)) {}
 
 std::expected<void, StarException> EnvironmentUpdatePacket::read(DataStream& ds) {
-  return read_packet_fields(ds, sky_delta, weather_delta);
+    return read_packet_fields(ds, skyDelta, weatherDelta);
 }
 
 std::expected<void, StarException> EnvironmentUpdatePacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, sky_delta, weather_delta);
+    return write_packet_fields(ds, skyDelta, weatherDelta);
 }
 
-ModifyTileListPacket::ModifyTileListPacket() : allow_entity_overlap() {}
+ModifyTileListPacket::ModifyTileListPacket() : allowEntityOverlap() {}
 
-ModifyTileListPacket::ModifyTileListPacket(TileModificationList modifications, bool allow_entity_overlap)
-    : modifications(std::move(modifications)), allow_entity_overlap(allow_entity_overlap) {}
+ModifyTileListPacket::ModifyTileListPacket(TileModificationList modifications,
+                                           bool allowEntityOverlap)
+    : modifications(std::move(modifications)),
+      allowEntityOverlap(allowEntityOverlap) {}
 
 std::expected<void, StarException> ModifyTileListPacket::read(DataStream& ds) {
-  if (auto result = ds.read_container(modifications); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.read(allow_entity_overlap);
+    if (auto result = ds.read_container(modifications); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.read(allowEntityOverlap);
 }
 
 std::expected<void, StarException> ModifyTileListPacket::write(DataStream& ds) const {
-  if (auto result = ds.write_container(modifications); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.write(allow_entity_overlap);
+    if (auto result = ds.write_container(modifications); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.write(allowEntityOverlap);
 }
 
-ReplaceTileListPacket::ReplaceTileListPacket() : apply_damage() {}
+ReplaceTileListPacket::ReplaceTileListPacket() : applyDamage() {}
 
-ReplaceTileListPacket::ReplaceTileListPacket(TileModificationList modifications, TileDamage tile_damage,
-                                             bool apply_damage)
-    : modifications(std::move(modifications)), tile_damage(std::move(tile_damage)), apply_damage(apply_damage) {}
+ReplaceTileListPacket::ReplaceTileListPacket(TileModificationList modifications,
+                                             TileDamage tileDamage, bool applyDamage)
+    : modifications(std::move(modifications)),
+      tileDamage(std::move(tileDamage)),
+      applyDamage(applyDamage) {}
 
 std::expected<void, StarException> ReplaceTileListPacket::read(DataStream& ds) {
-  if (auto result = ds.read_container(modifications); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.read(tile_damage); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() >= 7)
-    return ds.read(apply_damage);
-  apply_damage = false;
-  return {};
+    if (auto result = ds.read_container(modifications); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(tileDamage); !result)
+        return std::unexpected(std::move(result.error()));
+    if (NetCompatibilityRules{ds.stream_compatibility_version()}.supports_tile_replacement_damage())
+        return ds.read(applyDamage);
+    applyDamage = false;
+    return {};
 }
 
 std::expected<void, StarException> ReplaceTileListPacket::write(DataStream& ds) const {
-  if (auto result = ds.write_container(modifications); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(tile_damage); !result)
-    return std::unexpected(std::move(result.error()));
-  if (ds.stream_compatibility_version() >= 7)
-    return ds.write(apply_damage);
-  return {};
+    if (auto result = ds.write_container(modifications); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(tileDamage); !result)
+        return std::unexpected(std::move(result.error()));
+    if (NetCompatibilityRules{ds.stream_compatibility_version()}.supports_tile_replacement_damage())
+        return ds.write(applyDamage);
+    return {};
 }
 
 DamageTileGroupPacket::DamageTileGroupPacket() : layer(TileLayer::Foreground) {}
 
-DamageTileGroupPacket::DamageTileGroupPacket(
-    List<Vec2I> tile_positions, TileLayer layer, Vec2F source_position, TileDamage tile_damage, std::optional<EntityId> source_entity)
-  : tile_positions(std::move(tile_positions)), layer(layer), source_position(source_position), tile_damage(std::move(tile_damage)), source_entity(std::move(source_entity)) {}
+DamageTileGroupPacket::DamageTileGroupPacket(List<Vec2I> tilePositions, TileLayer layer,
+                                             Vec2F sourcePosition, TileDamage tileDamage,
+                                             std::optional<EntityId> sourceEntity)
+    : tilePositions(std::move(tilePositions)),
+      layer(layer),
+      sourcePosition(sourcePosition),
+      tileDamage(std::move(tileDamage)),
+      sourceEntity(std::move(sourceEntity)) {}
 
 std::expected<void, StarException> DamageTileGroupPacket::read(DataStream& ds) {
-  if (auto result = ds.read_container(tile_positions); !result)
-    return std::unexpected(std::move(result.error()));
-  return read_packet_fields(ds, layer, source_position, tile_damage, source_entity);
+    if (auto result = ds.read_container(tilePositions); !result)
+        return std::unexpected(std::move(result.error()));
+    return read_packet_fields(ds, layer, sourcePosition, tileDamage, sourceEntity);
 }
 
 std::expected<void, StarException> DamageTileGroupPacket::write(DataStream& ds) const {
-  if (auto result = ds.write_container(tile_positions); !result)
-    return std::unexpected(std::move(result.error()));
-  return write_packet_fields(ds, layer, source_position, tile_damage, source_entity);
+    if (auto result = ds.write_container(tilePositions); !result)
+        return std::unexpected(std::move(result.error()));
+    return write_packet_fields(ds, layer, sourcePosition, tileDamage, sourceEntity);
 }
 
 CollectLiquidPacket::CollectLiquidPacket() = default;
 
-CollectLiquidPacket::CollectLiquidPacket(List<Vec2I> tile_positions, LiquidId liquid_id)
-  : tile_positions(std::move(tile_positions)), liquid_id(liquid_id) {}
+CollectLiquidPacket::CollectLiquidPacket(List<Vec2I> tilePositions, LiquidId liquidId)
+    : tilePositions(std::move(tilePositions)),
+      liquidId(liquidId) {}
 
 std::expected<void, StarException> CollectLiquidPacket::read(DataStream& ds) {
-  if (auto result = ds.read_container(tile_positions); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.read(liquid_id);
+    if (auto result = ds.read_container(tilePositions); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.read(liquidId);
 }
 
 std::expected<void, StarException> CollectLiquidPacket::write(DataStream& ds) const {
-  if (auto result = ds.write_container(tile_positions); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.write(liquid_id);
+    if (auto result = ds.write_container(tilePositions); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.write(liquidId);
 }
 
 RequestDropPacket::RequestDropPacket() {
-  drop_entity_id = null_entity_id;
+    dropEntityId = NULL_ENTITY_ID;
 }
 
-RequestDropPacket::RequestDropPacket(EntityId drop_entity_id) : drop_entity_id(drop_entity_id) {}
+RequestDropPacket::RequestDropPacket(EntityId dropEntityId) : dropEntityId(dropEntityId) {}
 
 std::expected<void, StarException> RequestDropPacket::read(DataStream& ds) {
-  return ds.viread(drop_entity_id);
+    return ds.viread(dropEntityId);
 }
 
 std::expected<void, StarException> RequestDropPacket::write(DataStream& ds) const {
-  return ds.viwrite(drop_entity_id);
+    return ds.viwrite(dropEntityId);
 }
 
 SpawnEntityPacket::SpawnEntityPacket() = default;
 
-SpawnEntityPacket::SpawnEntityPacket(EntityType entity_type, ByteArray store_data, ByteArray first_net_state)
-  : entity_type(entity_type), store_data(std::move(store_data)), first_net_state(std::move(first_net_state)) {}
+SpawnEntityPacket::SpawnEntityPacket(EntityType entityType, ByteArray storeData,
+                                     ByteArray firstNetState)
+    : entityType(entityType),
+      storeData(std::move(storeData)),
+      firstNetState(std::move(firstNetState)) {}
 
 std::expected<void, StarException> SpawnEntityPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, entity_type, store_data, first_net_state);
+    return read_packet_fields(ds, entityType, storeData, firstNetState);
 }
 
 std::expected<void, StarException> SpawnEntityPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, entity_type, store_data, first_net_state);
+    return write_packet_fields(ds, entityType, storeData, firstNetState);
 }
 
-EntityInteractPacket::EntityInteractPacket(InteractRequest interact_request, Uuid request_id)
-    : interact_request(interact_request), request_id(request_id) {}
+EntityInteractPacket::EntityInteractPacket(InteractRequest interactRequest, Uuid requestId)
+    : interactRequest(interactRequest),
+      requestId(requestId) {}
 
 std::expected<void, StarException> EntityInteractPacket::read(DataStream& ds) {
-  auto request = ds.read<InteractRequest>();
-  if (!request)
-    return std::unexpected(std::move(request.error()));
-  auto id = ds.read<Uuid>();
-  if (!id)
-    return std::unexpected(std::move(id.error()));
-  interact_request = *request;
-  request_id = *id;
-  return {};
+    auto request = ds.read<InteractRequest>();
+    if (!request)
+        return std::unexpected(std::move(request.error()));
+    auto id = ds.read<Uuid>();
+    if (!id)
+        return std::unexpected(std::move(id.error()));
+    interactRequest = *request;
+    requestId = *id;
+    return {};
 }
 
 std::expected<void, StarException> EntityInteractPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, interact_request, request_id);
+    return write_packet_fields(ds, interactRequest, requestId);
 }
 
-EntityInteractResultPacket::EntityInteractResultPacket(InteractAction action, Uuid request_id, EntityId source_entity_id)
-    : action(std::move(action)), request_id(request_id), source_entity_id(source_entity_id) {}
+EntityInteractResultPacket::EntityInteractResultPacket(InteractAction action, Uuid requestId,
+                                                       EntityId sourceEntityId)
+    : action(std::move(action)),
+      requestId(requestId),
+      sourceEntityId(sourceEntityId) {}
 
 std::expected<void, StarException> EntityInteractResultPacket::read(DataStream& ds) {
-  auto decoded = ds.read<InteractAction>();
-  if (!decoded)
-    return std::unexpected(std::move(decoded.error()));
-  auto id = ds.read<Uuid>();
-  if (!id)
-    return std::unexpected(std::move(id.error()));
-  auto source = ds.read<EntityId>();
-  if (!source)
-    return std::unexpected(std::move(source.error()));
-  action = std::move(*decoded);
-  request_id = *id;
-  source_entity_id = *source;
-  return {};
+    auto decoded = ds.read<InteractAction>();
+    if (!decoded)
+        return std::unexpected(std::move(decoded.error()));
+    auto id = ds.read<Uuid>();
+    if (!id)
+        return std::unexpected(std::move(id.error()));
+    auto source = ds.read<EntityId>();
+    if (!source)
+        return std::unexpected(std::move(source.error()));
+    action = std::move(*decoded);
+    requestId = *id;
+    sourceEntityId = *source;
+    return {};
 }
 
 std::expected<void, StarException> EntityInteractResultPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, action, request_id, source_entity_id);
+    return write_packet_fields(ds, action, requestId, sourceEntityId);
 }
 
 EntityCreatePacket::EntityCreatePacket() {
-  entity_id = null_entity_id;
+    entityId = NULL_ENTITY_ID;
 }
 
 ServerDisconnectPacket::ServerDisconnectPacket() = default;
@@ -1102,658 +1175,706 @@ ServerDisconnectPacket::ServerDisconnectPacket() = default;
 ServerDisconnectPacket::ServerDisconnectPacket(String reason) : reason(std::move(reason)) {}
 
 std::expected<void, StarException> ServerDisconnectPacket::read(DataStream& ds) {
-  return ds.read(reason);
+    return ds.read(reason);
 }
 
 std::expected<void, StarException> ServerDisconnectPacket::write(DataStream& ds) const {
-  return ds.write(reason);
+    return ds.write(reason);
 }
 
 ConnectWirePacket::ConnectWirePacket() = default;
 
-ConnectWirePacket::ConnectWirePacket(WireConnection output_connection, WireConnection input_connection)
-  : output_connection(output_connection), input_connection(input_connection) {}
+ConnectWirePacket::ConnectWirePacket(WireConnection outputConnection,
+                                     WireConnection inputConnection)
+    : outputConnection(outputConnection),
+      inputConnection(inputConnection) {}
 
 std::expected<void, StarException> ConnectWirePacket::read(DataStream& ds) {
-  return read_packet_fields(ds, output_connection, input_connection);
+    WireConnection output;
+    WireConnection input;
+    if (auto result = read_packet_fields(ds, output, input); !result)
+        return std::unexpected(std::move(result.error()));
+    outputConnection = output;
+    inputConnection = input;
+    return {};
 }
 
 std::expected<void, StarException> ConnectWirePacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, output_connection, input_connection);
+    return write_packet_fields(ds, outputConnection, inputConnection);
 }
 
 DisconnectAllWiresPacket::DisconnectAllWiresPacket() = default;
 
-DisconnectAllWiresPacket::DisconnectAllWiresPacket(Vec2I entity_position, WireNode wire_node)
-  : entity_position(entity_position), wire_node(wire_node) {}
+DisconnectAllWiresPacket::DisconnectAllWiresPacket(Vec2I entityPosition, WireNode wireNode)
+    : entityPosition(entityPosition),
+      wireNode(wireNode) {}
 
 std::expected<void, StarException> DisconnectAllWiresPacket::read(DataStream& ds) {
-  if (auto result = ds.viread(entity_position[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viread(entity_position[1]); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.read(wire_node);
+    Vec2I position;
+    WireNode node;
+    if (auto result = ds.viread(position[0]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viread(position[1]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.read(node); !result)
+        return std::unexpected(std::move(result.error()));
+    entityPosition = position;
+    wireNode = node;
+    return {};
 }
 
 std::expected<void, StarException> DisconnectAllWiresPacket::write(DataStream& ds) const {
-  if (auto result = ds.viwrite(entity_position[0]); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.viwrite(entity_position[1]); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.write(wire_node);
+    if (auto result = ds.viwrite(entityPosition[0]); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.viwrite(entityPosition[1]); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.write(wireNode);
 }
 
 WorldClientStateUpdatePacket::WorldClientStateUpdatePacket() = default;
 
-WorldClientStateUpdatePacket::WorldClientStateUpdatePacket(ByteArray world_client_state_delta)
-  : world_client_state_delta(std::move(world_client_state_delta)) {}
+WorldClientStateUpdatePacket::WorldClientStateUpdatePacket(ByteArray worldClientStateDelta)
+    : worldClientStateDelta(std::move(worldClientStateDelta)) {}
 
 std::expected<void, StarException> WorldClientStateUpdatePacket::read(DataStream& ds) {
-  return ds.read(world_client_state_delta);
+    return ds.read(worldClientStateDelta);
 }
 
 std::expected<void, StarException> WorldClientStateUpdatePacket::write(DataStream& ds) const {
-  return ds.write(world_client_state_delta);
+    return ds.write(worldClientStateDelta);
 }
 
 FindUniqueEntityPacket::FindUniqueEntityPacket() = default;
 
-FindUniqueEntityPacket::FindUniqueEntityPacket(String unique_entity_id)
-  : unique_entity_id(std::move(unique_entity_id)) {}
+FindUniqueEntityPacket::FindUniqueEntityPacket(String uniqueEntityId)
+    : uniqueEntityId(std::move(uniqueEntityId)) {}
 
 std::expected<void, StarException> FindUniqueEntityPacket::read(DataStream& ds) {
-  return ds.read(unique_entity_id);
+    return ds.read(uniqueEntityId);
 }
 
 std::expected<void, StarException> FindUniqueEntityPacket::write(DataStream& ds) const {
-  return ds.write(unique_entity_id);
+    return ds.write(uniqueEntityId);
 }
 
 WorldStartAcknowledgePacket::WorldStartAcknowledgePacket() = default;
 
 std::expected<void, StarException> WorldStartAcknowledgePacket::read(DataStream& ds) {
-  // Packets can't be empty, read the trash data
-  if (auto result = ds.read<bool>(); !result)
-    return std::unexpected(std::move(result.error()));
-  return {};
+    // Packets can't be empty, read the trash data
+    if (auto result = ds.read<bool>(); !result)
+        return std::unexpected(std::move(result.error()));
+    return {};
 }
 
 std::expected<void, StarException> WorldStartAcknowledgePacket::write(DataStream& ds) const {
-  // Packets can't be empty, write some trash data
-  return ds.write<bool>(false);
+    // Packets can't be empty, write some trash data
+    return ds.write<bool>(false);
 }
 
 PingPacket::PingPacket() = default;
 PingPacket::PingPacket(std::int64_t time) : time(time) {}
 
 std::expected<void, StarException> PingPacket::read(DataStream& ds) {
-  if (ds.stream_compatibility_version() == legacy_version) {
-    // Packets can't be empty, read the trash data
-    if (auto result = ds.read<bool>(); !result)
-      return std::unexpected(std::move(result.error()));
-    time = 0;
-  } else {
-    if (auto result = ds.read_vlq_i(time); !result)
-      return std::unexpected(std::move(result.error()));
-  }
-  return {};
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
+        // Packets can't be empty, read the trash data
+        if (auto result = ds.read<bool>(); !result)
+            return std::unexpected(std::move(result.error()));
+        time = 0;
+    } else {
+        if (auto result = ds.read_vlq_i(time); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
 std::expected<void, StarException> PingPacket::write(DataStream& ds) const {
-  if (ds.stream_compatibility_version() == legacy_version) {
-    // Packets can't be empty, write some trash data
-    if (auto result = ds.write<bool>(false); !result)
-      return std::unexpected(std::move(result.error()));
-  } else {
-    if (auto result = ds.write_vlq_i(time); !result)
-      return std::unexpected(std::move(result.error()));
-  }
-  return {};
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
+        // Packets can't be empty, write some trash data
+        if (auto result = ds.write<bool>(false); !result)
+            return std::unexpected(std::move(result.error()));
+    } else {
+        if (auto result = ds.write_vlq_i(time); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
-EntityCreatePacket::EntityCreatePacket(EntityType entity_type, ByteArray store_data, ByteArray first_net_state, EntityId entity_id)
-  : entity_type(entity_type), store_data(std::move(store_data)), first_net_state(std::move(first_net_state)), entity_id(entity_id) {}
+EntityCreatePacket::EntityCreatePacket(EntityType entityType, ByteArray storeData,
+                                       ByteArray firstNetState, EntityId entityId)
+    : entityType(entityType),
+      storeData(std::move(storeData)),
+      firstNetState(std::move(firstNetState)),
+      entityId(entityId) {}
 
 std::expected<void, StarException> EntityCreatePacket::read(DataStream& ds) {
-  if (auto result = read_packet_fields(ds, entity_type, store_data, first_net_state); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.viread(entity_id);
+    if (auto result = read_packet_fields(ds, entityType, storeData, firstNetState); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.viread(entityId);
 }
 
 std::expected<void, StarException> EntityCreatePacket::write(DataStream& ds) const {
-  if (auto result = write_packet_fields(ds, entity_type, store_data, first_net_state); !result)
-    return std::unexpected(std::move(result.error()));
-  return ds.viwrite(entity_id);
+    if (auto result = write_packet_fields(ds, entityType, storeData, firstNetState); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.viwrite(entityId);
 }
 
-EntityUpdateSetPacket::EntityUpdateSetPacket() : EntityUpdateSetPacket(server_connection_id) {}
+EntityUpdateSetPacket::EntityUpdateSetPacket() : EntityUpdateSetPacket(SERVER_CONNECTION_ID) {}
 
-EntityUpdateSetPacket::EntityUpdateSetPacket(ConnectionId for_connection) : for_connection(for_connection) {}
+EntityUpdateSetPacket::EntityUpdateSetPacket(ConnectionId forConnection)
+    : forConnection(forConnection) {}
 
 std::expected<void, StarException> EntityUpdateSetPacket::read(DataStream& ds) {
-  {
-    auto result = ds.vuread(for_connection);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-  }
-  auto decoded = ds.read_map_container(
-    deltas, [](DataStream& ds, EntityId& entity_id, ByteArray& delta) -> std::expected<void, StarException> {
-      auto id = ds.viread(entity_id);
-      if (!id)
-        return std::unexpected(std::move(id.error()));
-      return ds.read(delta);
-    });
-  if (!decoded)
-    return std::unexpected(std::move(decoded.error()));
-  return {};
+    {
+        auto result = ds.vuread(forConnection);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    auto decoded =
+        ds.read_map_container(deltas,
+                              [](DataStream& ds, EntityId& entityId,
+                                 ByteArray& delta) -> std::expected<void, StarException> {
+                                  auto id = ds.viread(entityId);
+                                  if (!id)
+                                      return std::unexpected(std::move(id.error()));
+                                  return ds.read(delta);
+                              });
+    if (!decoded)
+        return std::unexpected(std::move(decoded.error()));
+    return {};
 }
 
 std::expected<void, StarException> EntityUpdateSetPacket::write(DataStream& ds) const {
-  {
-    auto result = ds.vuwrite(for_connection);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-  }
-  auto encoded = ds.write_map_container(
-    deltas, [](DataStream& ds, EntityId const& entity_id, ByteArray const& delta) -> std::expected<void, StarException> {
-      auto id = ds.viwrite(entity_id);
-      if (!id)
-        return std::unexpected(std::move(id.error()));
-      return ds.write(delta);
-    });
-  if (!encoded)
-    return std::unexpected(std::move(encoded.error()));
-  return {};
+    {
+        auto result = ds.vuwrite(forConnection);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    auto encoded =
+        ds.write_map_container(deltas,
+                               [](DataStream& ds, EntityId const& entityId,
+                                  ByteArray const& delta) -> std::expected<void, StarException> {
+                                   auto id = ds.viwrite(entityId);
+                                   if (!id)
+                                       return std::unexpected(std::move(id.error()));
+                                   return ds.write(delta);
+                               });
+    if (!encoded)
+        return std::unexpected(std::move(encoded.error()));
+    return {};
 }
 
 EntityDestroyPacket::EntityDestroyPacket() {
-  entity_id = null_entity_id;
-  death = false;
+    entityId = NULL_ENTITY_ID;
+    death = false;
 }
 
-EntityDestroyPacket::EntityDestroyPacket(EntityId entity_id, ByteArray final_net_state, bool death)
-  : entity_id(entity_id), final_net_state(std::move(final_net_state)), death(death) {}
+EntityDestroyPacket::EntityDestroyPacket(EntityId entityId, ByteArray finalNetState, bool death)
+    : entityId(entityId),
+      finalNetState(std::move(finalNetState)),
+      death(death) {}
 
 std::expected<void, StarException> EntityDestroyPacket::read(DataStream& ds) {
-  if (auto result = ds.viread(entity_id); !result)
-    return std::unexpected(std::move(result.error()));
-  return read_packet_fields(ds, final_net_state, death);
+    if (auto result = ds.viread(entityId); !result)
+        return std::unexpected(std::move(result.error()));
+    return read_packet_fields(ds, finalNetState, death);
 }
 
 std::expected<void, StarException> EntityDestroyPacket::write(DataStream& ds) const {
-  if (auto result = ds.viwrite(entity_id); !result)
-    return std::unexpected(std::move(result.error()));
-  return write_packet_fields(ds, final_net_state, death);
+    if (auto result = ds.viwrite(entityId); !result)
+        return std::unexpected(std::move(result.error()));
+    return write_packet_fields(ds, finalNetState, death);
 }
 
 HitRequestPacket::HitRequestPacket() = default;
 
-HitRequestPacket::HitRequestPacket(RemoteHitRequest remote_hit_request) : remote_hit_request(std::move(remote_hit_request)) {}
+HitRequestPacket::HitRequestPacket(RemoteHitRequest remoteHitRequest)
+    : remoteHitRequest(std::move(remoteHitRequest)) {}
 
 std::expected<void, StarException> HitRequestPacket::read(DataStream& ds) {
-  return ds.read(remote_hit_request);
+    return ds.read(remoteHitRequest);
 }
 
 std::expected<void, StarException> HitRequestPacket::write(DataStream& ds) const {
-  return ds.write(remote_hit_request);
+    return ds.write(remoteHitRequest);
 }
 
 DamageRequestPacket::DamageRequestPacket() = default;
 
-DamageRequestPacket::DamageRequestPacket(RemoteDamageRequest remote_damage_request)
-  : remote_damage_request(std::move(remote_damage_request)) {}
+DamageRequestPacket::DamageRequestPacket(RemoteDamageRequest remoteDamageRequest)
+    : remoteDamageRequest(std::move(remoteDamageRequest)) {}
 
 std::expected<void, StarException> DamageRequestPacket::read(DataStream& ds) {
-  return ds.read(remote_damage_request);
+    return ds.read(remoteDamageRequest);
 }
 
 std::expected<void, StarException> DamageRequestPacket::write(DataStream& ds) const {
-  return ds.write(remote_damage_request);
+    return ds.write(remoteDamageRequest);
 }
 
 DamageNotificationPacket::DamageNotificationPacket() = default;
 
-DamageNotificationPacket::DamageNotificationPacket(RemoteDamageNotification remote_damage_notification)
-  : remote_damage_notification(std::move(remote_damage_notification)) {}
+DamageNotificationPacket::DamageNotificationPacket(
+    RemoteDamageNotification remoteDamageNotification)
+    : remoteDamageNotification(std::move(remoteDamageNotification)) {}
 
 std::expected<void, StarException> DamageNotificationPacket::read(DataStream& ds) {
-  return ds.read(remote_damage_notification);
+    return ds.read(remoteDamageNotification);
 }
 
 std::expected<void, StarException> DamageNotificationPacket::write(DataStream& ds) const {
-  return ds.write(remote_damage_notification);
+    return ds.write(remoteDamageNotification);
 }
 
 EntityMessagePacket::EntityMessagePacket() : uuid(unfilled_packet_uuid()) {}
 
-EntityMessagePacket::EntityMessagePacket(std::variant<EntityId, String> entity_id, String message, JsonArray args,
-                                         Uuid uuid, ConnectionId from_connection)
-    : entity_id(std::move(entity_id)), message(std::move(message)), args(std::move(args)), uuid(uuid),
-      from_connection(from_connection) {}
+EntityMessagePacket::EntityMessagePacket(std::variant<EntityId, String> entityId, String message,
+                                         JsonArray args, Uuid uuid, ConnectionId fromConnection)
+    : entityId(std::move(entityId)),
+      message(std::move(message)),
+      args(std::move(args)),
+      uuid(uuid),
+      fromConnection(fromConnection) {}
 
 std::expected<void, StarException> EntityMessagePacket::read(DataStream& ds) {
-  return read_packet_fields(ds, entity_id, message, args, uuid, from_connection);
+    return read_packet_fields(ds, entityId, message, args, uuid, fromConnection);
 }
 
 std::expected<void, StarException> EntityMessagePacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, entity_id, message, args, uuid, from_connection);
+    return write_packet_fields(ds, entityId, message, args, uuid, fromConnection);
 }
 
 std::expected<void, StarException> EntityMessagePacket::read_json(Json const& json) {
-  auto json_entity_id = json.get("entityId");
-  if (!json_entity_id)
-    return std::unexpected(std::move(json_entity_id.error()));
-  if (json_entity_id->can_convert(Json::Type::Int)) {
-    auto id = json_entity_id->to_int();
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    entity_id = static_cast<EntityId>(*id);
-  } else {
-    auto id = json_entity_id->to_string();
-    if (!id)
-      return std::unexpected(std::move(id.error()));
-    entity_id = std::move(*id);
-  }
-  auto decoded_message = json.get_string("message");
-  if (!decoded_message)
-    return std::unexpected(std::move(decoded_message.error()));
-  message = std::move(*decoded_message);
-  auto decoded_args = json.get_array("args");
-  if (!decoded_args)
-    return std::unexpected(std::move(decoded_args.error()));
-  args = std::move(*decoded_args);
-  auto uuid_string = json.get_string("uuid");
-  if (!uuid_string)
-    return std::unexpected(std::move(uuid_string.error()));
-  auto decoded_uuid = Uuid::from_hex((*uuid_string).utf8());
-  if (!decoded_uuid)
-    return std::unexpected(std::move(decoded_uuid.error()));
-  uuid = std::move(*decoded_uuid);
-  auto from = json.get_uint("fromConnection");
-  if (!from)
-    return std::unexpected(std::move(from.error()));
-  from_connection = *from;
-  return {};
+    auto jsonEntityId = json.get("entityId");
+    if (!jsonEntityId)
+        return std::unexpected(std::move(jsonEntityId.error()));
+    if (jsonEntityId->can_convert(Json::Type::Int)) {
+        auto id = jsonEntityId->to_int();
+        if (!id)
+            return std::unexpected(std::move(id.error()));
+        entityId = static_cast<EntityId>(*id);
+    } else {
+        auto id = jsonEntityId->to_string();
+        if (!id)
+            return std::unexpected(std::move(id.error()));
+        entityId = std::move(*id);
+    }
+    auto decodedMessage = json.get_string("message");
+    if (!decodedMessage)
+        return std::unexpected(std::move(decodedMessage.error()));
+    message = std::move(*decodedMessage);
+    auto decodedArgs = json.get_array("args");
+    if (!decodedArgs)
+        return std::unexpected(std::move(decodedArgs.error()));
+    args = std::move(*decodedArgs);
+    auto uuidString = json.get_string("uuid");
+    if (!uuidString)
+        return std::unexpected(std::move(uuidString.error()));
+    auto decodedUuid = Uuid::from_hex((*uuidString).utf8());
+    if (!decodedUuid)
+        return std::unexpected(std::move(decodedUuid.error()));
+    uuid = std::move(*decodedUuid);
+    auto from = json.get_uint("fromConnection");
+    if (!from)
+        return std::unexpected(std::move(from.error()));
+    fromConnection = *from;
+    return {};
 }
 
 std::expected<Json, StarException> EntityMessagePacket::write_json() const {
-  return JsonObject{
-    {"entityId", std::holds_alternative<EntityId>(entity_id) ? Json(std::get<EntityId>(entity_id)) : Json(std::get<String>(entity_id))},
-    {"message", message},
-    {"args", args},
-    {"uuid", uuid.hex()},
-    {"fromConnection", from_connection}
-  };
+    return JsonObject{{"entityId", std::holds_alternative<EntityId>(entityId)
+                                       ? Json(std::get<EntityId>(entityId))
+                                       : Json(std::get<String>(entityId))},
+                      {"message", message},
+                      {"args", args},
+                      {"uuid", uuid.hex()},
+                      {"fromConnection", fromConnection}};
 }
 
 EntityMessageResponsePacket::EntityMessageResponsePacket()
-    : response(std::unexpected(String{})), uuid(unfilled_packet_uuid()) {}
+    : response(std::unexpected(String{})),
+      uuid(unfilled_packet_uuid()) {}
 
-EntityMessageResponsePacket::EntityMessageResponsePacket(std::expected<Json, String> response, Uuid uuid)
-    : response(std::move(response)), uuid(uuid) {}
+EntityMessageResponsePacket::EntityMessageResponsePacket(std::expected<Json, String> response,
+                                                         Uuid uuid)
+    : response(std::move(response)),
+      uuid(uuid) {}
 
 std::expected<void, StarException> EntityMessageResponsePacket::read(DataStream& ds) {
-  if (auto decoded = read_message_response(ds, response); !decoded)
-    return std::unexpected(std::move(decoded.error()));
-  return ds.read(uuid);
+    if (auto decoded = read_message_response(ds, response); !decoded)
+        return std::unexpected(std::move(decoded.error()));
+    return ds.read(uuid);
 }
 
 std::expected<void, StarException> EntityMessageResponsePacket::write(DataStream& ds) const {
-  if (auto encoded = write_message_response(ds, response); !encoded)
-    return std::unexpected(std::move(encoded.error()));
-  return ds.write(uuid);
+    if (auto encoded = write_message_response(ds, response); !encoded)
+        return std::unexpected(std::move(encoded.error()));
+    return ds.write(uuid);
 }
 
 UpdateWorldPropertiesPacket::UpdateWorldPropertiesPacket() = default;
 
-UpdateWorldPropertiesPacket::UpdateWorldPropertiesPacket(JsonObject const& updated_properties)
-  : updated_properties(updated_properties) {}
+UpdateWorldPropertiesPacket::UpdateWorldPropertiesPacket(JsonObject const& updatedProperties)
+    : updatedProperties(updatedProperties) {}
 
 std::expected<void, StarException> UpdateWorldPropertiesPacket::read(DataStream& ds) {
-  return ds.read_map_container(updated_properties);
+    return ds.read_map_container(updatedProperties);
 }
 
 std::expected<void, StarException> UpdateWorldPropertiesPacket::write(DataStream& ds) const {
-  return ds.write_map_container(updated_properties);
+    return ds.write_map_container(updatedProperties);
 }
 
-
 std::expected<void, StarException> UpdateWorldPropertiesPacket::read_json(Json const& json) {
-  {
-    auto result = json.get_object("updatedProperties");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    updated_properties = std::move(*result);
-  }
-  return {};
+    {
+        auto result = json.get_object("updatedProperties");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        updatedProperties = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> UpdateWorldPropertiesPacket::write_json() const {
-  return JsonObject{
-    {"updatedProperties", updated_properties},
-  };
+    return JsonObject{
+        {"updatedProperties", updatedProperties},
+    };
 }
 
 UpdateTileProtectionPacket::UpdateTileProtectionPacket() = default;
 
-UpdateTileProtectionPacket::UpdateTileProtectionPacket(DungeonId dungeon_id, bool is_protected)
-  : dungeon_id(dungeon_id), is_protected(is_protected) {}
+UpdateTileProtectionPacket::UpdateTileProtectionPacket(DungeonId dungeonId, bool isProtected)
+    : dungeonId(dungeonId),
+      isProtected(isProtected) {}
 
 std::expected<void, StarException> UpdateTileProtectionPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, dungeon_id, is_protected);
+    return read_packet_fields(ds, dungeonId, isProtected);
 }
 
 std::expected<void, StarException> UpdateTileProtectionPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, dungeon_id, is_protected);
+    return write_packet_fields(ds, dungeonId, isProtected);
 }
 
 std::expected<void, StarException> UpdateTileProtectionPacket::read_json(Json const& json) {
-  {
-    auto result = json.get_uint("dungeonId");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    dungeon_id = std::move(*result);
-  }
-  {
-    auto result = json.get_bool("isProtected");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    is_protected = std::move(*result);
-  }
-  return {};
+    {
+        auto result = json.get_uint("dungeonId");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        dungeonId = std::move(*result);
+    }
+    {
+        auto result = json.get_bool("isProtected");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        isProtected = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> UpdateTileProtectionPacket::write_json() const {
-  return JsonObject{
-    {"dungeonId", dungeon_id},
-    {"isProtected", is_protected}
-  };
+    return JsonObject{{"dungeonId", dungeonId}, {"isProtected", isProtected}};
 }
 
 SetDungeonGravityPacket::SetDungeonGravityPacket() = default;
 
-SetDungeonGravityPacket::SetDungeonGravityPacket(DungeonId dungeon_id, std::optional<float> gravity)
-  : dungeon_id(std::move(dungeon_id)), gravity(std::move(gravity)) {}
+SetDungeonGravityPacket::SetDungeonGravityPacket(DungeonId dungeonId, std::optional<float> gravity)
+    : dungeonId(std::move(dungeonId)),
+      gravity(std::move(gravity)) {}
 
 std::expected<void, StarException> SetDungeonGravityPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, dungeon_id, gravity);
+    return read_packet_fields(ds, dungeonId, gravity);
 }
 
 std::expected<void, StarException> SetDungeonGravityPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, dungeon_id, gravity);
+    return write_packet_fields(ds, dungeonId, gravity);
 }
 
 std::expected<void, StarException> SetDungeonGravityPacket::read_json(Json const& json) {
-  {
-    auto result = json.get_uint("dungeonId");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    dungeon_id = std::move(*result);
-  }
-  {
-    auto result = json.opt_float("gravity");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    gravity = std::move(*result);
-  }
-  return {};
+    {
+        auto result = json.get_uint("dungeonId");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        dungeonId = std::move(*result);
+    }
+    {
+        auto result = json.opt_float("gravity");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        gravity = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> SetDungeonGravityPacket::write_json() const {
-  return JsonObject{
-    {"dungeonId", dungeon_id},
-    {"gravity", json_from_optional<float>(gravity)}
-  };
+    return JsonObject{{"dungeonId", dungeonId}, {"gravity", json_from_optional<float>(gravity)}};
 }
 
 SetDungeonBreathablePacket::SetDungeonBreathablePacket() = default;
 
-SetDungeonBreathablePacket::SetDungeonBreathablePacket(DungeonId dungeon_id, std::optional<bool> breathable)
-  : dungeon_id(std::move(dungeon_id)), breathable(std::move(breathable)) {}
+SetDungeonBreathablePacket::SetDungeonBreathablePacket(DungeonId dungeonId,
+                                                       std::optional<bool> breathable)
+    : dungeonId(std::move(dungeonId)),
+      breathable(std::move(breathable)) {}
 
 std::expected<void, StarException> SetDungeonBreathablePacket::read(DataStream& ds) {
-  return read_packet_fields(ds, dungeon_id, breathable);
+    return read_packet_fields(ds, dungeonId, breathable);
 }
 
 std::expected<void, StarException> SetDungeonBreathablePacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, dungeon_id, breathable);
+    return write_packet_fields(ds, dungeonId, breathable);
 }
 
 std::expected<void, StarException> SetDungeonBreathablePacket::read_json(Json const& json) {
-  {
-    auto result = json.get_uint("dungeonId");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    dungeon_id = std::move(*result);
-  }
-  {
-    auto result = json.opt_bool("breathable");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    breathable = std::move(*result);
-  }
-  return {};
+    {
+        auto result = json.get_uint("dungeonId");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        dungeonId = std::move(*result);
+    }
+    {
+        auto result = json.opt_bool("breathable");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        breathable = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> SetDungeonBreathablePacket::write_json() const {
-  return JsonObject{
-    {"dungeonId", dungeon_id},
-    {"breathable", json_from_optional<bool>(breathable)}
-  };
+    return JsonObject{{"dungeonId", dungeonId},
+                      {"breathable", json_from_optional<bool>(breathable)}};
 }
 
 SetPlayerStartPacket::SetPlayerStartPacket() = default;
 
-SetPlayerStartPacket::SetPlayerStartPacket(Vec2F player_start, bool respawn_in_world) : player_start(player_start), respawn_in_world(respawn_in_world) {}
+SetPlayerStartPacket::SetPlayerStartPacket(Vec2F playerStart, bool respawnInWorld)
+    : playerStart(playerStart),
+      respawnInWorld(respawnInWorld) {}
 
 std::expected<void, StarException> SetPlayerStartPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, player_start, respawn_in_world);
+    return read_packet_fields(ds, playerStart, respawnInWorld);
 }
 
 std::expected<void, StarException> SetPlayerStartPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, player_start, respawn_in_world);
+    return write_packet_fields(ds, playerStart, respawnInWorld);
 }
 
 std::expected<void, StarException> SetPlayerStartPacket::read_json(Json const& json) {
-  auto start_data = json.get("playerStart");
-  if (!start_data)
-    return std::unexpected(std::move(start_data.error()));
-  auto start = json_to_vec2f(*start_data);
-  if (!start)
-    return std::unexpected(std::move(start.error()));
-  player_start = *start;
-  {
-    auto result = json.get_bool("respawnInWorld");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    respawn_in_world = std::move(*result);
-  }
-  return {};
+    auto startData = json.get("playerStart");
+    if (!startData)
+        return std::unexpected(std::move(startData.error()));
+    auto start = json_to_vec2f(*startData);
+    if (!start)
+        return std::unexpected(std::move(start.error()));
+    playerStart = *start;
+    {
+        auto result = json.get_bool("respawnInWorld");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        respawnInWorld = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> SetPlayerStartPacket::write_json() const {
-  return JsonObject{
-    {"playerStart", json_from_vec2f(player_start)},
-    {"respawnInWorld", respawn_in_world}
-  };
+    return JsonObject{{"playerStart", json_from_vec2f(playerStart)},
+                      {"respawnInWorld", respawnInWorld}};
 }
 
 FindUniqueEntityResponsePacket::FindUniqueEntityResponsePacket() = default;
 
-FindUniqueEntityResponsePacket::FindUniqueEntityResponsePacket(String unique_entity_id, std::optional<Vec2F> entity_position)
-  : unique_entity_id(std::move(unique_entity_id)), entity_position(std::move(entity_position)) {}
+FindUniqueEntityResponsePacket::FindUniqueEntityResponsePacket(String uniqueEntityId,
+                                                               std::optional<Vec2F> entityPosition)
+    : uniqueEntityId(std::move(uniqueEntityId)),
+      entityPosition(std::move(entityPosition)) {}
 
 std::expected<void, StarException> FindUniqueEntityResponsePacket::read(DataStream& ds) {
-  return read_packet_fields(ds, unique_entity_id, entity_position);
+    return read_packet_fields(ds, uniqueEntityId, entityPosition);
 }
 
 std::expected<void, StarException> FindUniqueEntityResponsePacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, unique_entity_id, entity_position);
+    return write_packet_fields(ds, uniqueEntityId, entityPosition);
 }
 
 PongPacket::PongPacket() = default;
 PongPacket::PongPacket(std::int64_t time) : time(time) {}
 
-
 std::expected<void, StarException> PongPacket::read(DataStream& ds) {
-  if (ds.stream_compatibility_version() == legacy_version) {
-    // Packets can't be empty, read the trash data
-    if (auto result = ds.read<bool>(); !result)
-      return std::unexpected(std::move(result.error()));
-    time = 0;
-  } else {
-    if (auto result = ds.read_vlq_i(time); !result)
-      return std::unexpected(std::move(result.error()));
-  }
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
+        // Packets can't be empty, read the trash data
+        if (auto result = ds.read<bool>(); !result)
+            return std::unexpected(std::move(result.error()));
+        time = 0;
+    } else {
+        if (auto result = ds.read_vlq_i(time); !result)
+            return std::unexpected(std::move(result.error()));
+    }
 
-  return {};
+    return {};
 }
 
 std::expected<void, StarException> PongPacket::write(DataStream& ds) const {
-  if (ds.stream_compatibility_version() == legacy_version) {
-    // Packets can't be empty, write some trash data
-    if (auto result = ds.write<bool>(false); !result)
-      return std::unexpected(std::move(result.error()));
-  } else {
-    if (auto result = ds.write_vlq_i(time); !result)
-      return std::unexpected(std::move(result.error()));
-  }
-  return {};
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
+        // Packets can't be empty, write some trash data
+        if (auto result = ds.write<bool>(false); !result)
+            return std::unexpected(std::move(result.error()));
+    } else {
+        if (auto result = ds.write_vlq_i(time); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
 namespace {
-constexpr double legacy_steps_per_second = 60.0;
+constexpr double LEGACY_STEPS_PER_SECOND = 60.0;
 }
 
-StepUpdatePacket::StepUpdatePacket(double remote_time) : remote_time(remote_time) {}
+StepUpdatePacket::StepUpdatePacket(double remoteTime) : remoteTime(remoteTime) {}
 
 std::expected<void, StarException> StepUpdatePacket::read(DataStream& ds) {
-  if (ds.stream_compatibility_version() == legacy_version) {
-    auto steps = ds.read_vlq_u();
-    if (!steps)
-      return std::unexpected(std::move(steps.error()));
-    remote_time = static_cast<double>(*steps) / legacy_steps_per_second;
-  } else {
-    auto seconds = ds.read<double>();
-    if (!seconds)
-      return std::unexpected(std::move(seconds.error()));
-    if (!is_finite(*seconds))
-      return std::unexpected(StarPacketException("StepUpdate time must be finite"));
-    remote_time = *seconds;
-  }
-  return {};
+    if (ds.stream_compatibility_version() == LEGACY_VERSION) {
+        auto steps = ds.read_vlq_u();
+        if (!steps)
+            return std::unexpected(std::move(steps.error()));
+        remoteTime = static_cast<double>(*steps) / LEGACY_STEPS_PER_SECOND;
+    } else {
+        auto seconds = ds.read<double>();
+        if (!seconds)
+            return std::unexpected(std::move(seconds.error()));
+        if (!is_finite(*seconds))
+            return std::unexpected(StarPacketException("StepUpdate time must be finite"));
+        remoteTime = *seconds;
+    }
+    return {};
 }
 
 std::expected<void, StarException> StepUpdatePacket::write(DataStream& ds) const {
-  if (!is_finite(remote_time))
-    return std::unexpected(StarPacketException("StepUpdate time must be finite"));
-  if (ds.stream_compatibility_version() != legacy_version)
-    return ds.write(remote_time);
+    if (!is_finite(remoteTime))
+        return std::unexpected(StarPacketException("StepUpdate time must be finite"));
+    if (ds.stream_compatibility_version() != LEGACY_VERSION)
+        return ds.write(remoteTime);
 
-  // This binary64 boundary scales to 2^64, while its predecessor scales
-  // to 2^64 - 4096. Check before multiplication and the unsigned cast.
-  if (remote_time < 0.0 || remote_time >= 0x1p64 / legacy_steps_per_second)
-    return std::unexpected(StarPacketException("StepUpdate time is outside the legacy step range"));
-  return ds.vuwrite(static_cast<std::uint64_t>(std::round(remote_time * legacy_steps_per_second)));
+    // This binary64 boundary scales to 2^64, while its predecessor scales
+    // to 2^64 - 4096. Check before multiplication and the unsigned cast.
+    if (remoteTime < 0.0 || remoteTime >= 0x1p64 / LEGACY_STEPS_PER_SECOND)
+        return std::unexpected(
+            StarPacketException("StepUpdate time is outside the legacy step range"));
+    return ds.vuwrite(static_cast<std::uint64_t>(std::round(remoteTime * LEGACY_STEPS_PER_SECOND)));
 }
 
-SystemWorldStartPacket::SystemWorldStartPacket() : client_ship(unfilled_packet_uuid(), SystemLocation()) {}
+SystemWorldStartPacket::SystemWorldStartPacket()
+    : clientShip(unfilled_packet_uuid(), SystemLocation()) {}
 
-SystemWorldStartPacket::SystemWorldStartPacket(Vec3I location, List<ByteArray> object_stores, List<ByteArray> ship_stores, std::pair<Uuid, SystemLocation> client_ship)
-  : location(std::move(location)), object_stores(std::move(object_stores)), ship_stores(std::move(ship_stores)), client_ship(std::move(client_ship)) {}
+SystemWorldStartPacket::SystemWorldStartPacket(Vec3I location, List<ByteArray> objectStores,
+                                               List<ByteArray> shipStores,
+                                               std::pair<Uuid, SystemLocation> clientShip)
+    : location(std::move(location)),
+      objectStores(std::move(objectStores)),
+      shipStores(std::move(shipStores)),
+      clientShip(std::move(clientShip)) {}
 
 std::expected<void, StarException> SystemWorldStartPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, location, object_stores, ship_stores, client_ship);
+    return read_packet_fields(ds, location, objectStores, shipStores, clientShip);
 }
 
 std::expected<void, StarException> SystemWorldStartPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, location, object_stores, ship_stores, client_ship);
+    return write_packet_fields(ds, location, objectStores, shipStores, clientShip);
 }
 
 SystemWorldUpdatePacket::SystemWorldUpdatePacket() = default;
 
-SystemWorldUpdatePacket::SystemWorldUpdatePacket(HashMap<Uuid, ByteArray> object_updates, HashMap<Uuid, ByteArray> ship_updates)
-  : object_updates(std::move(object_updates)), ship_updates(std::move(ship_updates)) {}
+SystemWorldUpdatePacket::SystemWorldUpdatePacket(HashMap<Uuid, ByteArray> objectUpdates,
+                                                 HashMap<Uuid, ByteArray> shipUpdates)
+    : objectUpdates(std::move(objectUpdates)),
+      shipUpdates(std::move(shipUpdates)) {}
 
 std::expected<void, StarException> SystemWorldUpdatePacket::read(DataStream& ds) {
-  return read_packet_fields(ds, object_updates, ship_updates);
+    return read_packet_fields(ds, objectUpdates, shipUpdates);
 }
 
 std::expected<void, StarException> SystemWorldUpdatePacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, object_updates, ship_updates);
+    return write_packet_fields(ds, objectUpdates, shipUpdates);
 }
 
 SystemObjectCreatePacket::SystemObjectCreatePacket() = default;
 
-SystemObjectCreatePacket::SystemObjectCreatePacket(ByteArray object_store) : object_store(std::move(object_store)) {}
+SystemObjectCreatePacket::SystemObjectCreatePacket(ByteArray objectStore)
+    : objectStore(std::move(objectStore)) {}
 
 std::expected<void, StarException> SystemObjectCreatePacket::read(DataStream& ds) {
-  return ds.read(object_store);
+    return ds.read(objectStore);
 }
 
 std::expected<void, StarException> SystemObjectCreatePacket::write(DataStream& ds) const {
-  return ds.write(object_store);
+    return ds.write(objectStore);
 }
 
-SystemObjectDestroyPacket::SystemObjectDestroyPacket() : object_uuid(unfilled_packet_uuid()) {}
+SystemObjectDestroyPacket::SystemObjectDestroyPacket() : objectUuid(unfilled_packet_uuid()) {}
 
-SystemObjectDestroyPacket::SystemObjectDestroyPacket(Uuid object_uuid) : object_uuid(std::move(object_uuid)) {}
+SystemObjectDestroyPacket::SystemObjectDestroyPacket(Uuid objectUuid)
+    : objectUuid(std::move(objectUuid)) {}
 
 std::expected<void, StarException> SystemObjectDestroyPacket::read(DataStream& ds) {
-  return ds.read(object_uuid);
+    return ds.read(objectUuid);
 }
 
 std::expected<void, StarException> SystemObjectDestroyPacket::write(DataStream& ds) const {
-  return ds.write(object_uuid);
+    return ds.write(objectUuid);
 }
 
 SystemShipCreatePacket::SystemShipCreatePacket() = default;
 
-SystemShipCreatePacket::SystemShipCreatePacket(ByteArray ship_store) : ship_store(std::move(ship_store)) {}
+SystemShipCreatePacket::SystemShipCreatePacket(ByteArray shipStore)
+    : shipStore(std::move(shipStore)) {}
 
 std::expected<void, StarException> SystemShipCreatePacket::read(DataStream& ds) {
-  return ds.read(ship_store);
+    return ds.read(shipStore);
 }
 
 std::expected<void, StarException> SystemShipCreatePacket::write(DataStream& ds) const {
-  return ds.write(ship_store);
+    return ds.write(shipStore);
 }
 
-SystemShipDestroyPacket::SystemShipDestroyPacket() : ship_uuid(unfilled_packet_uuid()) {}
+SystemShipDestroyPacket::SystemShipDestroyPacket() : shipUuid(unfilled_packet_uuid()) {}
 
-SystemShipDestroyPacket::SystemShipDestroyPacket(Uuid ship_uuid) : ship_uuid(std::move(ship_uuid)) {}
+SystemShipDestroyPacket::SystemShipDestroyPacket(Uuid shipUuid) : shipUuid(std::move(shipUuid)) {}
 
 std::expected<void, StarException> SystemShipDestroyPacket::read(DataStream& ds) {
-  return ds.read(ship_uuid);
+    return ds.read(shipUuid);
 }
 
 std::expected<void, StarException> SystemShipDestroyPacket::write(DataStream& ds) const {
-  return ds.write(ship_uuid);
+    return ds.write(shipUuid);
 }
 
 SystemObjectSpawnPacket::SystemObjectSpawnPacket() : uuid(unfilled_packet_uuid()) {}
 
-SystemObjectSpawnPacket::SystemObjectSpawnPacket(String type_name, Uuid uuid, std::optional<Vec2F> position, JsonObject parameters)
-  : type_name(std::move(type_name)), uuid(std::move(uuid)), position(std::move(position)), parameters(std::move(parameters)) {}
+SystemObjectSpawnPacket::SystemObjectSpawnPacket(String typeName, Uuid uuid,
+                                                 std::optional<Vec2F> position,
+                                                 JsonObject parameters)
+    : typeName(std::move(typeName)),
+      uuid(std::move(uuid)),
+      position(std::move(position)),
+      parameters(std::move(parameters)) {}
 
 std::expected<void, StarException> SystemObjectSpawnPacket::read(DataStream& ds) {
-  return read_packet_fields(ds, type_name, uuid, position, parameters);
+    return read_packet_fields(ds, typeName, uuid, position, parameters);
 }
 
 std::expected<void, StarException> SystemObjectSpawnPacket::write(DataStream& ds) const {
-  return write_packet_fields(ds, type_name, uuid, position, parameters);
+    return write_packet_fields(ds, typeName, uuid, position, parameters);
 }
 
 UpdateWorldTemplatePacket::UpdateWorldTemplatePacket() = default;
 
-UpdateWorldTemplatePacket::UpdateWorldTemplatePacket(Json template_data) : template_data(std::move(template_data)) {}
+UpdateWorldTemplatePacket::UpdateWorldTemplatePacket(Json templateData)
+    : templateData(std::move(templateData)) {}
 
 std::expected<void, StarException> UpdateWorldTemplatePacket::read(DataStream& ds) {
-  return ds.read(template_data);
+    return ds.read(templateData);
 }
 
 std::expected<void, StarException> UpdateWorldTemplatePacket::write(DataStream& ds) const {
-  return ds.write(template_data);
+    return ds.write(templateData);
 }
 
 ClientCustomWorldRequest::ClientCustomWorldRequest() = default;
@@ -1761,211 +1882,229 @@ ClientCustomWorldRequest::ClientCustomWorldRequest() = default;
 ClientCustomWorldRequest::ClientCustomWorldRequest(String name) : name(std::move(name)) {}
 
 std::expected<void, StarException> ClientCustomWorldRequest::read(DataStream& ds) {
-  return ds.read(name);
+    return ds.read(name);
 }
 
 std::expected<void, StarException> ClientCustomWorldRequest::write(DataStream& ds) const {
-  return ds.write(name);
+    return ds.write(name);
 }
 
 ClientCustomWorldResponse::ClientCustomWorldResponse() = default;
 
-ClientCustomWorldResponse::ClientCustomWorldResponse(String name, WorldChunks chunks) : name(std::move(name)), chunks(std::move(chunks)) {}
+ClientCustomWorldResponse::ClientCustomWorldResponse(String name, WorldChunks chunks)
+    : name(std::move(name)),
+      chunks(std::move(chunks)) {}
 
 std::expected<void, StarException> ClientCustomWorldResponse::read(DataStream& ds) {
-  return read_packet_fields(ds, name, chunks);
+    return read_packet_fields(ds, name, chunks);
 }
 
 std::expected<void, StarException> ClientCustomWorldResponse::write(DataStream& ds) const {
-  return write_packet_fields(ds, name, chunks);
+    return write_packet_fields(ds, name, chunks);
 }
 
 ClientCustomWorldCreate::ClientCustomWorldCreate() = default;
 
-ClientCustomWorldCreate::ClientCustomWorldCreate(String name, Json template_data) : name(std::move(name)), template_data(std::move(template_data)) {}
+ClientCustomWorldCreate::ClientCustomWorldCreate(String name, Json templateData)
+    : name(std::move(name)),
+      templateData(std::move(templateData)) {}
 
 std::expected<void, StarException> ClientCustomWorldCreate::read(DataStream& ds) {
-  return read_packet_fields(ds, name, template_data);
+    return read_packet_fields(ds, name, templateData);
 }
 
 std::expected<void, StarException> ClientCustomWorldCreate::write(DataStream& ds) const {
-  return write_packet_fields(ds, name, template_data);
+    return write_packet_fields(ds, name, templateData);
 }
 
 ClientSubWorldPackets::ClientSubWorldPackets() = default;
 
-ClientSubWorldPackets::ClientSubWorldPackets(ClientSubWorldId const& sub_world_id, List<std::shared_ptr<Packet>> packets) : sub_world_id(sub_world_id), packets(std::move(packets)) {}
+ClientSubWorldPackets::ClientSubWorldPackets(ClientSubWorldId const& subWorldId,
+                                             List<std::shared_ptr<Packet>> packets)
+    : subWorldId(subWorldId),
+      packets(std::move(packets)) {}
 
 std::expected<void, StarException> ClientSubWorldPackets::read(DataStream& ds) {
-  auto decoded_id = ds.read<ClientSubWorldId>();
-  if (!decoded_id)
-    return std::unexpected(std::move(decoded_id.error()));
-  auto count = ds.read<std::uint32_t>();
-  if (!count)
-    return std::unexpected(std::move(count.error()));
-  List<std::shared_ptr<Packet>> decoded;
-  if (auto buffered = as_ref<DataStreamExternalBuffer>(ds)) {
-    auto available = buffered->get().remaining();
-    if (!available)
-      return std::unexpected(std::move(available.error()));
-    // Every child has at least a type byte. Never allocate from count alone.
-    if (*count > *available)
-      return std::unexpected(StarPacketException("Subworld packet count exceeds remaining bytes"));
-    decoded.reserve(std::min<std::size_t>(*count, *available / sizeof(std::shared_ptr<Packet>)));
-  }
-  for (std::uint32_t i = 0; i < *count; ++i) {
-    auto packet_type = ds.read<PacketType>();
-    if (!packet_type)
-      return std::unexpected(std::move(packet_type.error()));
-    auto packet = create_packet(*packet_type);
-    if (!packet)
-      return std::unexpected(std::move(packet.error()));
-    if (auto result = (*packet)->read(ds); !result)
-      return std::unexpected(std::move(result.error()));
-    decoded.push_back(std::move(*packet));
-  }
-  sub_world_id = *decoded_id;
-  packets = std::move(decoded);
-  return {};
+    auto decodedId = ds.read<ClientSubWorldId>();
+    if (!decodedId)
+        return std::unexpected(std::move(decodedId.error()));
+    auto count = ds.read<std::uint32_t>();
+    if (!count)
+        return std::unexpected(std::move(count.error()));
+    List<std::shared_ptr<Packet>> decoded;
+    if (auto buffered = as_ref<DataStreamExternalBuffer>(ds)) {
+        auto available = buffered->get().remaining();
+        if (!available)
+            return std::unexpected(std::move(available.error()));
+        // Every child has at least a type byte. Never allocate from count alone.
+        if (*count > *available)
+            return std::unexpected(
+                StarPacketException("Subworld packet count exceeds remaining bytes"));
+        decoded.reserve(
+            std::min<std::size_t>(*count, *available / sizeof(std::shared_ptr<Packet>)));
+    }
+    for (std::uint32_t i = 0; i < *count; ++i) {
+        auto packetType = ds.read<PacketType>();
+        if (!packetType)
+            return std::unexpected(std::move(packetType.error()));
+        auto packet = create_packet(*packetType);
+        if (!packet)
+            return std::unexpected(std::move(packet.error()));
+        if (auto result = (*packet)->read(ds); !result)
+            return std::unexpected(std::move(result.error()));
+        decoded.push_back(std::move(*packet));
+    }
+    subWorldId = *decodedId;
+    packets = std::move(decoded);
+    return {};
 }
 
 std::expected<void, StarException> ClientSubWorldPackets::write(DataStream& ds) const {
-  if (!std::in_range<std::uint32_t>(packets.size()))
-    return std::unexpected(StarPacketException("Subworld packet count exceeds wire range"));
-  if (auto result = ds.write(sub_world_id); !result)
-    return std::unexpected(std::move(result.error()));
-  if (auto result = ds.write(static_cast<std::uint32_t>(packets.size())); !result)
-    return std::unexpected(std::move(result.error()));
-  for (auto const& packet : packets) {
-    if (auto result = ds.write(packet->type()); !result)
-      return std::unexpected(std::move(result.error()));
-    if (auto result = packet->write(ds); !result)
-      return std::unexpected(std::move(result.error()));
-  }
-  return {};
+    if (!std::in_range<std::uint32_t>(packets.size()))
+        return std::unexpected(StarPacketException("Subworld packet count exceeds wire range"));
+    if (auto result = ds.write(subWorldId); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = ds.write(static_cast<std::uint32_t>(packets.size())); !result)
+        return std::unexpected(std::move(result.error()));
+    for (auto const& packet : packets) {
+        if (auto result = ds.write(packet->type()); !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result = packet->write(ds); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
 ClientSubWorldRequest::ClientSubWorldRequest() = default;
 
-ClientSubWorldRequest::ClientSubWorldRequest(ClientSubWorldId const& sub_world_id, WorldId world_id) : sub_world_id(sub_world_id), world_id(std::move(world_id)) {}
+ClientSubWorldRequest::ClientSubWorldRequest(ClientSubWorldId const& subWorldId, WorldId worldId)
+    : subWorldId(subWorldId),
+      worldId(std::move(worldId)) {}
 
 std::expected<void, StarException> ClientSubWorldRequest::read(DataStream& ds) {
-  return read_packet_fields(ds, sub_world_id, world_id);
+    return read_packet_fields(ds, subWorldId, worldId);
 }
 
 std::expected<void, StarException> ClientSubWorldRequest::write(DataStream& ds) const {
-  return write_packet_fields(ds, sub_world_id, world_id);
+    return write_packet_fields(ds, subWorldId, worldId);
 }
 
 ClientSubWorldReject::ClientSubWorldReject() = default;
 
-ClientSubWorldReject::ClientSubWorldReject(ClientSubWorldId const& sub_world_id) : sub_world_id(sub_world_id) {}
+ClientSubWorldReject::ClientSubWorldReject(ClientSubWorldId const& subWorldId)
+    : subWorldId(subWorldId) {}
 
 std::expected<void, StarException> ClientSubWorldReject::read(DataStream& ds) {
-  return ds.read(sub_world_id);
+    return ds.read(subWorldId);
 }
 
 std::expected<void, StarException> ClientSubWorldReject::write(DataStream& ds) const {
-  return ds.write(sub_world_id);
+    return ds.write(subWorldId);
 }
 
 NotifyWorldLoad::NotifyWorldLoad() = default;
 
-NotifyWorldLoad::NotifyWorldLoad(WorldId world_id) : world_id(std::move(world_id)) {}
+NotifyWorldLoad::NotifyWorldLoad(WorldId worldId) : worldId(std::move(worldId)) {}
 
 std::expected<void, StarException> NotifyWorldLoad::read(DataStream& ds) {
-  return ds.read(world_id);
+    return ds.read(worldId);
 }
 
 std::expected<void, StarException> NotifyWorldLoad::write(DataStream& ds) const {
-  return ds.write(world_id);
+    return ds.write(worldId);
 }
 
 LogMapUpdate::LogMapUpdate() = default;
 
-LogMapUpdate::LogMapUpdate(Map<String,String> map) : map(std::move(map)) {}
+LogMapUpdate::LogMapUpdate(Map<String, String> map) : map(std::move(map)) {}
 
 std::expected<void, StarException> LogMapUpdate::read(DataStream& ds) {
-  return ds.read(map);
+    return ds.read(map);
 }
 
 std::expected<void, StarException> LogMapUpdate::write(DataStream& ds) const {
-  return ds.write(map);
+    return ds.write(map);
 }
 
 UniverseMessage::UniverseMessage() : uuid(unfilled_packet_uuid()) {}
 
-UniverseMessage::UniverseMessage(ConnectionId connection, String message, JsonArray args, Uuid uuid, ConnectionId from_connection)
-  : connection(connection), message(std::move(message)), args(std::move(args)), uuid(uuid), from_connection(from_connection) {}
+UniverseMessage::UniverseMessage(ConnectionId connection, String message, JsonArray args, Uuid uuid,
+                                 ConnectionId fromConnection)
+    : connection(connection),
+      message(std::move(message)),
+      args(std::move(args)),
+      uuid(uuid),
+      fromConnection(fromConnection) {}
 
 std::expected<void, StarException> UniverseMessage::read(DataStream& ds) {
-  return read_packet_fields(ds, connection, message, args, uuid, from_connection);
+    return read_packet_fields(ds, connection, message, args, uuid, fromConnection);
 }
 
 std::expected<void, StarException> UniverseMessage::write(DataStream& ds) const {
-  return write_packet_fields(ds, connection, message, args, uuid, from_connection);
+    return write_packet_fields(ds, connection, message, args, uuid, fromConnection);
 }
 
 std::expected<void, StarException> UniverseMessage::read_json(Json const& json) {
-  {
-    auto result = json.get_uint("connection");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    connection = std::move(*result);
-  }
-  {
-    auto result = json.get_string("message");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    message = std::move(*result);
-  }
-  {
-    auto result = json.get_array("args");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    args = std::move(*result);
-  }
-  auto uuid_string = json.get_string("uuid");
-  if (!uuid_string)
-    return std::unexpected(std::move(uuid_string.error()));
-  auto decoded_uuid = Uuid::from_hex((*uuid_string).utf8());
-  if (!decoded_uuid)
-    return std::unexpected(std::move(decoded_uuid.error()));
-  uuid = std::move(*decoded_uuid);
-  {
-    auto result = json.get_uint("fromConnection");
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    from_connection = std::move(*result);
-  }
-  return {};
+    {
+        auto result = json.get_uint("connection");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        connection = std::move(*result);
+    }
+    {
+        auto result = json.get_string("message");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        message = std::move(*result);
+    }
+    {
+        auto result = json.get_array("args");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        args = std::move(*result);
+    }
+    auto uuidString = json.get_string("uuid");
+    if (!uuidString)
+        return std::unexpected(std::move(uuidString.error()));
+    auto decodedUuid = Uuid::from_hex((*uuidString).utf8());
+    if (!decodedUuid)
+        return std::unexpected(std::move(decodedUuid.error()));
+    uuid = std::move(*decodedUuid);
+    {
+        auto result = json.get_uint("fromConnection");
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        fromConnection = std::move(*result);
+    }
+    return {};
 }
 
 std::expected<Json, StarException> UniverseMessage::write_json() const {
-  return JsonObject{
-    {"connection", connection},
-    {"message", message},
-    {"args", args},
-    {"uuid", uuid.hex()},
-    {"fromConnection", from_connection}
-  };
+    return JsonObject{{"connection", connection},
+                      {"message", message},
+                      {"args", args},
+                      {"uuid", uuid.hex()},
+                      {"fromConnection", fromConnection}};
 }
 
-UniverseMessageResponse::UniverseMessageResponse() : response(std::unexpected(String{})), uuid(unfilled_packet_uuid()) {}
+UniverseMessageResponse::UniverseMessageResponse()
+    : response(std::unexpected(String{})),
+      uuid(unfilled_packet_uuid()) {}
 
 UniverseMessageResponse::UniverseMessageResponse(std::expected<Json, String> response, Uuid uuid)
-    : response(std::move(response)), uuid(uuid) {}
+    : response(std::move(response)),
+      uuid(uuid) {}
 
 std::expected<void, StarException> UniverseMessageResponse::read(DataStream& ds) {
-  if (auto decoded = read_message_response(ds, response); !decoded)
-    return std::unexpected(std::move(decoded.error()));
-  return ds.read(uuid);
+    if (auto decoded = read_message_response(ds, response); !decoded)
+        return std::unexpected(std::move(decoded.error()));
+    return ds.read(uuid);
 }
 
 std::expected<void, StarException> UniverseMessageResponse::write(DataStream& ds) const {
-  if (auto encoded = write_message_response(ds, response); !encoded)
-    return std::unexpected(std::move(encoded.error()));
-  return ds.write(uuid);
+    if (auto encoded = write_message_response(ds, response); !encoded)
+        return std::unexpected(std::move(encoded.error()));
+    return ds.write(uuid);
 }
 
-}
+}  // namespace Star

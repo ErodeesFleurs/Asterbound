@@ -28,13 +28,12 @@ import star.item_bag;
 
 namespace Star {
 
-std::size_t ContainerEntity::containerSize() const {
-  return itemBag()->size();
+std::size_t ContainerEntity::container_size() const {
+    return item_bag()->size();
 }
 
-List<std::shared_ptr<Item>> ContainerEntity::containerItems() const {
-  return itemBag()->items();
+List<std::shared_ptr<Item>> ContainerEntity::container_items() const {
+    return item_bag()->items();
 }
 
-}
-
+}  // namespace Star

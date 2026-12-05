@@ -53,7 +53,6 @@ import star.ordered_set;
 import star.input_event;
 import star.periodic_function;
 
-
 import star.lua_root;
 import star.lua_components;
 import star.lua_actor_movement_component;
@@ -144,8 +143,6 @@ import star.parallax;
 import star.weather_types;
 import star.cellular_light_array;
 import star.cellular_lighting;
-import star.world_render_data;
-import star.material_render_profile;
 import star.animated_part_set;
 import star.networked_animator;
 import star.humanoid;
@@ -160,981 +157,1096 @@ import star.ai_types;
 import star.radio_message_database;
 import star.player;
 
+namespace Star {
+struct MaterialItemTestAccess;
+}
+
 export module star.material_item;
 import star.material_database;
 import star.tile_drawer;
 
-
 export namespace Star {
 
-class MaterialItem : public Item, public FireableItem, public PreviewTileTool, public RenderableItem, public PreviewableItem, public BeamItem {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
-
+class MaterialItem : public Item,
+                     public FireableItem,
+                     public PreviewTileTool,
+                     public RenderableItem,
+                     public PreviewableItem,
+                     public BeamItem {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  MaterialItem(ConstructionKey, Root& root) : Item(root), BeamItem(root) {}
+    MaterialItem(ConstructionKey, Root& root) : Item(root), BeamItem(root) {}
 
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<MaterialItem, Item, FireableItem, PreviewTileTool, RenderableItem, PreviewableItem, BeamItem>(
-      *this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<MaterialItem>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<MaterialItem, Item, FireableItem, PreviewTileTool, RenderableItem,
+                      PreviewableItem, BeamItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<MaterialItem>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<MaterialItem>, StarException> create(Root& root, Json const& config, String const& directory, Json const& settings);
-  ~MaterialItem() override = default;
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<MaterialItem>, StarException>
+    create(Root& root, Json const& config, String const& directory, Json const& settings);
+    ~MaterialItem() override = default;
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
-  [[nodiscard]]
-  std::expected<void, StarException> uninit() override;
-  [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
-  [[nodiscard]]
-  std::expected<void, StarException> render(RenderCallback& render_callback, EntityRenderLayer renderLayer) override;
+    [[nodiscard]]
+    std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
+    [[nodiscard]]
+    std::expected<void, StarException> uninit() override;
+    [[nodiscard]]
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
+                                              HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]]
+    std::expected<void, StarException> render(RenderCallback& renderCallback,
+                                              EntityRenderLayer renderLayer) override;
 
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> preview(std::optional<std::reference_wrapper<TileDrawer>> tile_drawer, std::shared_ptr<Player> const& viewer = {}) const override;
-  [[nodiscard]]
-  std::expected<List<Drawable>, StarException> drop_drawables(std::optional<std::reference_wrapper<TileDrawer>> tile_drawer) const override;
-  [[nodiscard]]
-  std::expected<bool, StarException> beam_can_place() const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException>
+    preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
+            std::shared_ptr<Player> const& viewer = {}) const override;
+    [[nodiscard]]
+    std::expected<List<Drawable>, StarException>
+    drop_drawables(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer) const override;
+    [[nodiscard]]
+    std::expected<bool, StarException> beam_can_place() const override;
 
-  [[nodiscard]]
-  std::expected<void, StarException> fire(FireMode mode, bool shifting, bool edge_triggered) override;
-  [[nodiscard]]
-  std::expected<void, StarException> endFire(FireMode mode, bool shifting) override;
+    [[nodiscard]]
+    std::expected<void, StarException> fire(FireMode mode, bool shifting,
+                                            bool edgeTriggered) override;
+    [[nodiscard]]
+    std::expected<void, StarException> end_fire(FireMode mode, bool shifting) override;
 
-  MaterialId material_id() const;
-  MaterialHue material_hue_shift() const;
+    MaterialId material_id() const;
+    MaterialHue material_hue_shift() const;
 
-  [[nodiscard]]
-  std::expected<bool, StarException> can_place(bool shifting) const;
-  bool multiplace_enabled() const;
+    [[nodiscard]]
+    std::expected<bool, StarException> can_place(bool shifting) const;
+    bool multiplace_enabled() const;
 
-  float& block_radius();
-  float& alt_block_radius();
-  TileCollisionOverride& collision_override();
+    float& block_radius();
+    float& alt_block_radius();
+    TileCollisionOverride& collision_override();
 
-  [[nodiscard]]
-  std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
-  [[nodiscard]]
-  std::expected<std::reference_wrapper<List<Drawable> const>, StarException> generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tile_drawer, Vec2I position = {}) const;
+    [[nodiscard]]
+    std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
+
+    // A successful cache miss invalidates the previously returned borrow.
+    [[nodiscard]]
+    std::expected<std::reference_wrapper<List<Drawable> const>, StarException>
+    generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
+                      Vec2I position = {}) const;
 private:
-  using PlacementHue = std::variant<MaterialHue, std::shared_ptr<WorldTemplate const>>;
+    friend struct ::Star::MaterialItemTestAccess;
 
-  [[nodiscard]]
-  std::expected<std::size_t, StarException> block_swap(float radius, TileLayer layer, std::optional<PlacementHue>& placement_hue);
-  [[nodiscard]]
-  std::expected<void, StarException> updatePropertiesFromPlayer(Player& player);
-  float calc_radius(bool shifting) const;
-  List<Vec2I> const& tile_area(float radius, Vec2F const& position) const;
-  [[nodiscard]]
-  std::expected<void, StarException> prepare_placement_hue(std::optional<PlacementHue>& placement_hue, World const& world) const;
-  [[nodiscard]]
-  std::expected<MaterialHue, StarException> placement_hue_at(PlacementHue const& placement_hue, Vec2I const& position) const;
+    using PlacementHue = std::variant<MaterialHue, std::shared_ptr<WorldTemplate const>>;
 
-  MaterialId m_material;
-  MaterialHue m_material_hue_shift;
+    [[nodiscard]]
+    std::expected<std::size_t, StarException>
+    block_swap_(float radius, TileLayer layer, std::optional<PlacementHue>& placementHue);
+    [[nodiscard]]
+    std::expected<void, StarException> update_properties_from_player_(Player& player);
+    float calc_radius_(bool shifting) const;
+    List<Vec2I> const& tile_area_(float radius, Vec2F const& position) const;
+    [[nodiscard]]
+    std::expected<void, StarException>
+    prepare_placement_hue_(std::optional<PlacementHue>& placementHue, World const& world) const;
+    [[nodiscard]]
+    std::expected<MaterialHue, StarException> placement_hue_at_(PlacementHue const& placementHue,
+                                                                Vec2I const& position) const;
 
-  float m_blockRadius;
-  float m_altBlockRadius;
-  bool m_blockSwap;
-  bool m_shifting;
-  bool m_multiplace;
-  StringList m_placeSounds;
-  std::optional<Vec2F> m_last_aim_position;
-  TileCollisionOverride m_collisionOverride;
+    MaterialId material_;
+    MaterialHue materialHueShift_;
 
-  mutable Vec2F m_lastTileAreaOriginCache;
-  mutable float m_lastTileAreaRadiusCache;
-  mutable List<Vec2I> m_tileAreasCache;
+    float blockRadius_;
+    float altBlockRadius_;
+    bool blockSwap_;
+    bool shifting_;
+    bool multiplace_;
+    StringList placeSounds_;
+    std::optional<Vec2F> lastAimPosition_;
+    TileCollisionOverride collisionOverride_;
 
-  mutable std::optional<List<Drawable>> m_generated_preview_cache;
-  mutable bool m_generated_preview_uses_tile_drawer = false;
+    mutable Vec2I lastTileAreaOriginCache_{};
+    mutable float lastTileAreaRadiusCache_ = 0.0f;
+    mutable List<Vec2I> tileAreasCache_;
+
+    struct GeneratedPreview {
+        // A seed position is only meaningful when drawing a material, not its icon.
+        std::optional<Vec2I> position;
+        List<Drawable> drawables;
+    };
+    mutable std::optional<GeneratedPreview> generatedPreviewCache_;
 };
 
-}
-
+}  // namespace Star
 
 namespace Star {
 
-constexpr int BlockRadiusLimit = 16;
-const String BlockRadiusPropertyKey = "building.blockRadius";
-const String AltBlockRadiusPropertyKey = "building.altBlockRadius";
-const String CollisionOverridePropertyKey = "building.collisionOverride";
-const String BlockSwapPropertyKey = "building.blockSwap";
+constexpr int BLOCK_RADIUS_LIMIT = 16;
+const String BLOCK_RADIUS_PROPERTY_KEY = "building.blockRadius";
+const String ALT_BLOCK_RADIUS_PROPERTY_KEY = "building.altBlockRadius";
+const String COLLISION_OVERRIDE_PROPERTY_KEY = "building.collisionOverride";
+const String BLOCK_SWAP_PROPERTY_KEY = "building.blockSwap";
 
-std::expected<std::shared_ptr<MaterialItem>, StarException> MaterialItem::create(Root& root, Json const& config, String const& directory, Json const& settings) {
-  auto item = std::make_shared<MaterialItem>(ConstructionKey{}, root);
-  auto initialized = item->initialize(config, directory, settings);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto fireable = item->initializeFireable(config);
-  if (!fireable)
-    return std::unexpected(std::move(fireable.error()));
-  auto beam = item->initializeBeam(config);
-  if (!beam)
-    return std::unexpected(std::move(beam.error()));
-  auto material = config.get("materialId").and_then([](Json const& value) -> std::expected<MaterialId, StarException> {
-    return checked_material_value<MaterialId>(value, "materialId");
-  });
-  if (!material)
-    return std::unexpected(std::move(material.error()));
-  item->m_material = *material;
-  auto hue = item->instance_value("materialHueShift", 0)
-    .and_then([](Json const& value) { return value.to_float(); })
-    .and_then(material_hue_from_degrees);
-  if (!hue)
-    return std::unexpected(std::move(hue.error()));
-  item->m_material_hue_shift = *hue;
-  auto database = root.material_database();
-  if (!database)
-    return std::unexpected(std::move(database.error()));
-  if (item->material_hue_shift() != MaterialHue()) {
-    auto drawables = item->icon_drawables();
-    if (!drawables)
-      return std::unexpected(std::move(drawables.error()));
-    for (auto& drawable : *drawables) {
-      if (drawable.is_image()) {
-        auto metadata = root.image_metadata_database();
-        if (!metadata)
-          return std::unexpected(std::move(metadata.error()));
-        auto added = drawable.image_part().add_directives(**metadata, Directives(String(Star::format("?hueshift={}", material_hue_to_degrees(item->m_material_hue_shift)))), false);
-        if (!added)
-          return std::unexpected(std::move(added.error()));
-      }
+std::expected<std::shared_ptr<MaterialItem>, StarException>
+MaterialItem::create(Root& root, Json const& config, String const& directory,
+                     Json const& settings) {
+    auto item = std::make_shared<MaterialItem>(ConstructionKey{}, root);
+    auto initialized = item->initialize(config, directory, settings);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto fireable = item->initialize_fireable(config);
+    if (!fireable)
+        return std::unexpected(std::move(fireable.error()));
+    auto beam = item->initialize_beam(config);
+    if (!beam)
+        return std::unexpected(std::move(beam.error()));
+    auto material =
+        config.get("materialId")
+            .and_then([](Json const& value) -> std::expected<MaterialId, StarException> {
+                return checked_material_value<MaterialId>(value, "materialId");
+            });
+    if (!material)
+        return std::unexpected(std::move(material.error()));
+    item->material_ = *material;
+    auto hue = item->instance_value("materialHueShift", 0)
+                   .and_then([](Json const& value) { return value.to_float(); })
+                   .and_then(material_hue_from_degrees);
+    if (!hue)
+        return std::unexpected(std::move(hue.error()));
+    item->materialHueShift_ = *hue;
+    auto database = root.material_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    if (item->material_hue_shift() != MaterialHue()) {
+        auto drawables = item->icon_drawables();
+        if (!drawables)
+            return std::unexpected(std::move(drawables.error()));
+        for (auto& drawable : *drawables) {
+            if (drawable.is_image()) {
+                auto metadata = root.image_metadata_database();
+                if (!metadata)
+                    return std::unexpected(std::move(metadata.error()));
+                auto added = drawable.image_part()
+                                 .add_directives(**metadata,
+                                                 Directives(String(
+                                                     Star::format("?hueshift={}",
+                                                                  material_hue_to_degrees(
+                                                                      item->materialHueShift_)))),
+                                                 false);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+            }
+        }
+        auto icons = item->set_icon_drawables(std::move(*drawables));
+        if (!icons)
+            return std::unexpected(std::move(icons.error()));
     }
-    auto icons = item->set_icon_drawables(std::move(*drawables));
-    if (!icons)
-      return std::unexpected(std::move(icons.error()));
-  }
-  auto twoHanded = config.get_bool("twoHanded", true);
-  if (!twoHanded)
-    return std::unexpected(std::move(twoHanded.error()));
-  item->set_two_handed(*twoHanded);
-  auto assets = root.assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto defaults = (*assets)->json("/items/defaultParameters.config");
-  if (!defaults)
-    return std::unexpected(std::move(defaults.error()));
-  auto defaultCooldown = defaults->query_float("materialItems.cooldown");
-  if (!defaultCooldown)
-    return std::unexpected(std::move(defaultCooldown.error()));
-  auto cooldown = config.query_float("materialItems.cooldown", *defaultCooldown);
-  if (!cooldown)
-    return std::unexpected(std::move(cooldown.error()));
-  item->setCooldownTime(*cooldown);
-  auto defaultRadius = defaults->get_float("blockRadius");
-  if (!defaultRadius)
-    return std::unexpected(std::move(defaultRadius.error()));
-  auto radius = config.get_float("blockRadius", *defaultRadius);
-  if (!radius)
-    return std::unexpected(std::move(radius.error()));
-  item->m_blockRadius = *radius;
-  auto defaultAlt = defaults->get_float("altBlockRadius");
-  if (!defaultAlt)
-    return std::unexpected(std::move(defaultAlt.error()));
-  auto alt = config.get_float("altBlockRadius", *defaultAlt);
-  if (!alt)
-    return std::unexpected(std::move(alt.error()));
-  item->m_altBlockRadius = *alt;
-  auto overrideName = config.get_string("collisionOverride", "None");
-  if (!overrideName)
-    return std::unexpected(std::move(overrideName.error()));
-  auto collisionOverride = maybe_enum_value<TileCollisionOverrideNames>(*overrideName);
-  if (!collisionOverride)
-    return std::unexpected(std::move(collisionOverride.error()));
-  item->m_collisionOverride = collisionOverride->value_or(TileCollisionOverride::None);
-  item->m_blockSwap = false;
-  auto collision = (*database)->material_collision_kind(item->m_material);
-  if (!collision)
-    return std::unexpected(std::move(collision.error()));
-  auto multiplace = config.get_bool("allowMultiplace", BlockCollisionSet.contains(*collision));
-  if (!multiplace)
-    return std::unexpected(std::move(multiplace.error()));
-  item->m_multiplace = *multiplace;
-  auto sounds = config.get("placeSounds", JsonArray()).and_then(json_to_string_list);
-  if (!sounds)
-    return std::unexpected(std::move(sounds.error()));
-  item->m_placeSounds = std::move(*sounds);
-  if (item->m_placeSounds.empty()) {
-    auto mining = (*database)->mining_sound(item->m_material);
-    if (!mining)
-      return std::unexpected(std::move(mining.error()));
-    if (!mining->empty())
-      item->m_placeSounds.push_back(std::move(*mining));
-    auto step = (*database)->footstep_sound(item->m_material);
-    if (!step)
-      return std::unexpected(std::move(step.error()));
-    if (!step->empty())
-      item->m_placeSounds.push_back(std::move(*step));
-    else if (item->m_placeSounds.empty())
-      item->m_placeSounds.push_back((*database)->default_footstep_sound());
-  }
-  item->m_shifting = false;
-  item->m_lastTileAreaRadiusCache = 0.0f;
-  return item;
+    auto twoHanded = config.get_bool("twoHanded", true);
+    if (!twoHanded)
+        return std::unexpected(std::move(twoHanded.error()));
+    item->set_two_handed(*twoHanded);
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto defaults = (*assets)->json("/items/defaultParameters.config");
+    if (!defaults)
+        return std::unexpected(std::move(defaults.error()));
+    auto defaultCooldown = defaults->query_float("materialItems.cooldown");
+    if (!defaultCooldown)
+        return std::unexpected(std::move(defaultCooldown.error()));
+    auto cooldown = config.query_float("materialItems.cooldown", *defaultCooldown);
+    if (!cooldown)
+        return std::unexpected(std::move(cooldown.error()));
+    item->set_cooldown_time(*cooldown);
+    auto defaultRadius = defaults->get_float("blockRadius");
+    if (!defaultRadius)
+        return std::unexpected(std::move(defaultRadius.error()));
+    auto radius = config.get_float("blockRadius", *defaultRadius);
+    if (!radius)
+        return std::unexpected(std::move(radius.error()));
+    item->blockRadius_ = *radius;
+    auto defaultAlt = defaults->get_float("altBlockRadius");
+    if (!defaultAlt)
+        return std::unexpected(std::move(defaultAlt.error()));
+    auto alt = config.get_float("altBlockRadius", *defaultAlt);
+    if (!alt)
+        return std::unexpected(std::move(alt.error()));
+    item->altBlockRadius_ = *alt;
+    auto overrideName = config.get_string("collisionOverride", "None");
+    if (!overrideName)
+        return std::unexpected(std::move(overrideName.error()));
+    auto collisionOverride = maybe_enum_value<TILE_COLLISION_OVERRIDE_NAMES>(*overrideName);
+    if (!collisionOverride)
+        return std::unexpected(std::move(collisionOverride.error()));
+    item->collisionOverride_ = collisionOverride->value_or(TileCollisionOverride::None);
+    item->blockSwap_ = false;
+    auto collision = (*database)->material_collision_kind(item->material_);
+    if (!collision)
+        return std::unexpected(std::move(collision.error()));
+    auto multiplace = config.get_bool("allowMultiplace", BLOCK_COLLISION_SET.contains(*collision));
+    if (!multiplace)
+        return std::unexpected(std::move(multiplace.error()));
+    item->multiplace_ = *multiplace;
+    auto sounds = config.get("placeSounds", JsonArray()).and_then(json_to_string_list);
+    if (!sounds)
+        return std::unexpected(std::move(sounds.error()));
+    item->placeSounds_ = std::move(*sounds);
+    if (item->placeSounds_.empty()) {
+        auto mining = (*database)->mining_sound(item->material_);
+        if (!mining)
+            return std::unexpected(std::move(mining.error()));
+        if (!mining->empty())
+            item->placeSounds_.push_back(std::move(*mining));
+        auto step = (*database)->footstep_sound(item->material_);
+        if (!step)
+            return std::unexpected(std::move(step.error()));
+        if (!step->empty())
+            item->placeSounds_.push_back(std::move(*step));
+        else if (item->placeSounds_.empty())
+            item->placeSounds_.push_back((*database)->default_footstep_sound());
+    }
+    item->shifting_ = false;
+    return item;
 }
 
 std::expected<std::shared_ptr<Item>, StarException> MaterialItem::clone() const {
-  return std::make_shared<MaterialItem>(*this);
+    return std::make_shared<MaterialItem>(*this);
 }
 
 std::expected<void, StarException> MaterialItem::init(ToolUserEntity& owner, ToolHand hand) {
-  auto fireable = FireableItem::init(owner, hand);
-  if (!fireable)
-    return std::unexpected(std::move(fireable.error()));
-  auto beam = BeamItem::init(owner, hand);
-  if (!beam)
-    return std::unexpected(std::move(beam.error()));
-  auto selectedSound = root().random().sample_value(m_placeSounds);
-  if (!selectedSound)
-    return std::unexpected(std::move(selectedSound.error()));
-  auto sound = owner.add_sound(*selectedSound, 1.0f, 2.0f);
-  if (!sound)
-    return std::unexpected(std::move(sound.error()));
-  if (auto player = as_ref<Player>(owner))
-    return updatePropertiesFromPlayer(player->get());
-  return {};
+    auto fireable = FireableItem::init(owner, hand);
+    if (!fireable)
+        return std::unexpected(std::move(fireable.error()));
+    auto beam = BeamItem::init(owner, hand);
+    if (!beam)
+        return std::unexpected(std::move(beam.error()));
+    auto selectedSound = root().random().sample_value(placeSounds_);
+    if (!selectedSound)
+        return std::unexpected(std::move(selectedSound.error()));
+    auto sound = owner.add_sound(*selectedSound, 1.0f, 2.0f);
+    if (!sound)
+        return std::unexpected(std::move(sound.error()));
+    if (auto player = as_ref<Player>(owner))
+        return update_properties_from_player_(player->get());
+    return {};
 }
 
 std::expected<void, StarException> MaterialItem::uninit() {
-  auto uninitialized = FireableItem::uninit();
-  if (!uninitialized)
-    return std::unexpected(std::move(uninitialized.error()));
-  m_last_aim_position.reset();
-  return {};
+    auto uninitialized = FireableItem::uninit();
+    if (!uninitialized)
+        return std::unexpected(std::move(uninitialized.error()));
+    lastAimPosition_.reset();
+    return {};
 }
 
-std::expected<void, StarException> MaterialItem::update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) {
-  auto fireable = FireableItem::update(dt, fireMode, shifting, moves);
-  if (!fireable)
-    return std::unexpected(std::move(fireable.error()));
-  float radius = calc_radius(shifting);
-  if (radius == 1)
-    setEnd(BeamItem::EndType::Tile);
-  else
-    setEnd(BeamItem::EndType::TileGroup);
-  m_shifting = shifting;
-  auto beam = BeamItem::update(dt, fireMode, shifting, moves);
-  if (!beam)
-    return std::unexpected(std::move(beam.error()));
-
-  auto itemOwner = owner();
-  if (!itemOwner)
-    return std::unexpected(std::move(itemOwner.error()));
-  if (auto player = as_ref<Player>(itemOwner->get())) {
-    if (auto input = itemOwner->get().isMaster() ? player->get().input() : std::nullopt) {
-      if (auto presses = input->get().bind_down("opensb", "materialCollisionCycle")) {
-        auto database = root().material_database();
-        if (!database)
-          return std::unexpected(std::move(database.error()));
-        auto base_kind = (*database)->material_collision_kind(m_material);
-        if (!base_kind)
-          return std::unexpected(std::move(base_kind.error()));
-        for (std::size_t i = 0; i != *presses; ++i) {
-          constexpr auto limit = static_cast<std::uint8_t>(TileCollisionOverride::Block) + 1;
-          while (true) {
-            m_collisionOverride = TileCollisionOverride((static_cast<std::uint8_t>(m_collisionOverride) + 1) % limit);
-            if (collisionKindFromOverride(m_collisionOverride) != *base_kind)
-              break;
-          }
-          auto name = enum_name<TileCollisionOverrideNames>(m_collisionOverride);
-          if (!name)
-            return std::unexpected(std::move(name.error()));
-          auto stored = player->get().set_secret_property(CollisionOverridePropertyKey, *name);
-          if (!stored)
-            return std::unexpected(std::move(stored.error()));
-        }
-        auto pitch = root().random().uniform_float(0.9f, 1.1f);
-        if (!pitch)
-          return std::unexpected(std::move(pitch.error()));
-        auto sound = itemOwner->get().add_sound("/sfx/tools/cyclematcollision.ogg", 1.0f, *pitch);
-        if (!sound)
-          return std::unexpected(std::move(sound.error()));
-      }
-
-      if (auto presses = input->get().bind_down("opensb", "buildingRadiusGrow")) {
-        m_blockRadius = std::min(BlockRadiusLimit, int(m_blockRadius + *presses));
-        auto stored = player->get().set_secret_property(BlockRadiusPropertyKey, m_blockRadius);
-        if (!stored)
-          return std::unexpected(std::move(stored.error()));
-        auto sound = itemOwner->get().add_sound("/sfx/tools/buildradiusgrow.wav", 1.0f, 1.0f + m_blockRadius / BlockRadiusLimit);
-        if (!sound)
-          return std::unexpected(std::move(sound.error()));
-      }
-
-      if (auto presses = input->get().bind_down("opensb", "buildingRadiusShrink")) {
-        m_blockRadius = std::max(1, int(m_blockRadius - *presses));
-        auto stored = player->get().set_secret_property(BlockRadiusPropertyKey, m_blockRadius);
-        if (!stored)
-          return std::unexpected(std::move(stored.error()));
-        auto sound = itemOwner->get().add_sound("/sfx/tools/buildradiusshrink.wav", 1.0f, 1.0f + m_blockRadius / BlockRadiusLimit);
-        if (!sound)
-          return std::unexpected(std::move(sound.error()));
-      }
-
-      if (auto presses = input->get().bind_down("opensb", "blockSwapToggle")) {
-        if (*presses % 2 != 0)
-          m_blockSwap = !m_blockSwap;
-        auto stored = player->get().set_secret_property(BlockSwapPropertyKey, m_blockSwap);
-        if (!stored)
-          return std::unexpected(std::move(stored.error()));
-        auto pitch = root().random().uniform_float(0.9f, 1.1f);
-        if (!pitch)
-          return std::unexpected(std::move(pitch.error()));
-        auto sound = itemOwner->get().add_sound(m_blockSwap ? std::string_view("/sfx/interface/button/click.wav") : std::string_view("/sfx/interface/button/release.wav"), 1.0f, *pitch);
-        if (!sound)
-          return std::unexpected(std::move(sound.error()));
-      }
-    }
+std::expected<void, StarException> MaterialItem::update(float dt, FireMode fireMode, bool shifting,
+                                                        HashSet<MoveControlType> const& moves) {
+    auto fireable = FireableItem::update(dt, fireMode, shifting, moves);
+    if (!fireable)
+        return std::unexpected(std::move(fireable.error()));
+    float radius = calc_radius_(shifting);
+    if (radius == 1)
+        set_end(BeamItem::EndType::Tile);
     else
-      return updatePropertiesFromPlayer(player->get());
-  }
-  return {};
-}
+        set_end(BeamItem::EndType::TileGroup);
+    shifting_ = shifting;
+    auto beam = BeamItem::update(dt, fireMode, shifting, moves);
+    if (!beam)
+        return std::unexpected(std::move(beam.error()));
 
-std::expected<void, StarException> MaterialItem::render(RenderCallback& render_callback, EntityRenderLayer) {
-  if (m_blockSwap || m_collisionOverride != TileCollisionOverride::None) {
     auto itemOwner = owner();
     if (!itemOwner)
-      return std::unexpected(std::move(itemOwner.error()));
-    float pulse = static_cast<float>(
-      std::sin(2 * std::numbers::pi * 4.0
-               * std::chrono::time_point_cast<std::chrono::duration<double>>(std::chrono::steady_clock::now())
-                   .time_since_epoch()
-                   .count()));
-    float pulseA = 0.85 - pulse * 0.15f;
-    float pulseB = 0.85 + pulse * 0.15f;
-    Color color = itemOwner->get().favorite_color().mix(Color::palette_white);
-    float alpha = color.alpha_f();
-    color.set_alpha_f(alpha * pulseA * 0.95f);
-    auto addIndicator = [&](String const& path) -> std::expected<void, StarException> {
-      Vec2F basePosition = Vec2F(0.5f, 0.5f);
-      auto metadata = root().image_metadata_database();
-      if (!metadata)
-        return std::unexpected(std::move(metadata.error()));
-      auto indicator = Drawable::make_image(**metadata, path, 1.0f / tile_pixels, true, basePosition);
-      if (!indicator)
-        return std::unexpected(std::move(indicator.error()));
-      indicator->fullbright = true;
-      indicator->color = color;
-      auto aimPosition = itemOwner->get().aim_position();
-      if (!aimPosition)
-        return std::unexpected(std::move(aimPosition.error()));
-      for (auto const& tile_pos : tile_area(calc_radius(m_shifting), *aimPosition)) {
-        indicator->position = basePosition + Vec2F(tile_pos);
-        auto added = render_callback.add_drawable(*indicator, render_layer_foreground_tile);
-        if (!added)
-          return std::unexpected(std::move(added.error()));
-      }
-      return {};
-    };
+        return std::unexpected(std::move(itemOwner.error()));
+    if (auto player = as_ref<Player>(itemOwner->get())) {
+        if (auto input = itemOwner->get().is_master() ? player->get().input() : std::nullopt) {
+            if (auto presses = input->get().bind_down("opensb", "materialCollisionCycle")) {
+                auto database = root().material_database();
+                if (!database)
+                    return std::unexpected(std::move(database.error()));
+                auto baseKind = (*database)->material_collision_kind(material_);
+                if (!baseKind)
+                    return std::unexpected(std::move(baseKind.error()));
+                for (std::size_t i = 0; i != *presses; ++i) {
+                    constexpr auto LIMIT =
+                        static_cast<std::uint8_t>(TileCollisionOverride::Block) + 1;
+                    while (true) {
+                        collisionOverride_ = TileCollisionOverride(
+                            (static_cast<std::uint8_t>(collisionOverride_) + 1) % LIMIT);
+                        if (collision_kind_from_override(collisionOverride_) != *baseKind)
+                            break;
+                    }
+                    auto name = enum_name<TILE_COLLISION_OVERRIDE_NAMES>(collisionOverride_);
+                    if (!name)
+                        return std::unexpected(std::move(name.error()));
+                    auto stored =
+                        player->get().set_secret_property(COLLISION_OVERRIDE_PROPERTY_KEY, *name);
+                    if (!stored)
+                        return std::unexpected(std::move(stored.error()));
+                }
+                auto pitch = root().random().uniform_float(0.9f, 1.1f);
+                if (!pitch)
+                    return std::unexpected(std::move(pitch.error()));
+                auto sound =
+                    itemOwner->get().add_sound("/sfx/tools/cyclematcollision.ogg", 1.0f, *pitch);
+                if (!sound)
+                    return std::unexpected(std::move(sound.error()));
+            }
 
-    if (m_blockSwap) {
-      auto prev = color;
-      color.hue_shift(0.167f);
-      color.set_alpha_f(alpha * pulseB * 0.95f);
-      auto added = addIndicator("/interface/building/blockswap.png");
-      if (!added)
-        return std::unexpected(std::move(added.error()));
-      color = prev;
+            if (auto presses = input->get().bind_down("opensb", "buildingRadiusGrow")) {
+                blockRadius_ = std::min(BLOCK_RADIUS_LIMIT, int(blockRadius_ + *presses));
+                auto stored =
+                    player->get().set_secret_property(BLOCK_RADIUS_PROPERTY_KEY, blockRadius_);
+                if (!stored)
+                    return std::unexpected(std::move(stored.error()));
+                auto sound = itemOwner->get().add_sound("/sfx/tools/buildradiusgrow.wav", 1.0f,
+                                                        1.0f + blockRadius_ / BLOCK_RADIUS_LIMIT);
+                if (!sound)
+                    return std::unexpected(std::move(sound.error()));
+            }
+
+            if (auto presses = input->get().bind_down("opensb", "buildingRadiusShrink")) {
+                blockRadius_ = std::max(1, int(blockRadius_ - *presses));
+                auto stored =
+                    player->get().set_secret_property(BLOCK_RADIUS_PROPERTY_KEY, blockRadius_);
+                if (!stored)
+                    return std::unexpected(std::move(stored.error()));
+                auto sound = itemOwner->get().add_sound("/sfx/tools/buildradiusshrink.wav", 1.0f,
+                                                        1.0f + blockRadius_ / BLOCK_RADIUS_LIMIT);
+                if (!sound)
+                    return std::unexpected(std::move(sound.error()));
+            }
+
+            if (auto presses = input->get().bind_down("opensb", "blockSwapToggle")) {
+                if (*presses % 2 != 0)
+                    blockSwap_ = !blockSwap_;
+                auto stored =
+                    player->get().set_secret_property(BLOCK_SWAP_PROPERTY_KEY, blockSwap_);
+                if (!stored)
+                    return std::unexpected(std::move(stored.error()));
+                auto pitch = root().random().uniform_float(0.9f, 1.1f);
+                if (!pitch)
+                    return std::unexpected(std::move(pitch.error()));
+                auto sound =
+                    itemOwner->get()
+                        .add_sound(blockSwap_
+                                       ? std::string_view("/sfx/interface/button/click.wav")
+                                       : std::string_view("/sfx/interface/button/release.wav"),
+                                   1.0f, *pitch);
+                if (!sound)
+                    return std::unexpected(std::move(sound.error()));
+            }
+        } else
+            return update_properties_from_player_(player->get());
     }
-
-    if (m_collisionOverride == TileCollisionOverride::Empty)
-      return addIndicator("/interface/building/collisionempty.png");
-    else if (m_collisionOverride == TileCollisionOverride::Platform)
-      return addIndicator("/interface/building/collisionplatform.png");
-    else if (m_collisionOverride == TileCollisionOverride::Block)
-      return addIndicator("/interface/building/collisionblock.png");
-  }
-  return {};
+    return {};
 }
 
-std::expected<List<Drawable>, StarException> MaterialItem::preview(std::optional<std::reference_wrapper<TileDrawer>> tile_drawer, std::shared_ptr<Player> const&) const {
-  return generated_preview(tile_drawer).transform([](std::reference_wrapper<List<Drawable> const> drawables) { return drawables.get(); });
+std::expected<void, StarException> MaterialItem::render(RenderCallback& renderCallback,
+                                                        EntityRenderLayer) {
+    if (blockSwap_ || collisionOverride_ != TileCollisionOverride::None) {
+        auto itemOwner = owner();
+        if (!itemOwner)
+            return std::unexpected(std::move(itemOwner.error()));
+        float pulse =
+            static_cast<float>(std::sin(2 * std::numbers::pi * 4.0 *
+                                        std::chrono::time_point_cast<std::chrono::duration<double>>(
+                                            std::chrono::steady_clock::now())
+                                            .time_since_epoch()
+                                            .count()));
+        float pulseA = 0.85 - pulse * 0.15f;
+        float pulseB = 0.85 + pulse * 0.15f;
+        Color color = itemOwner->get().favorite_color().mix(Color::PALETTE_WHITE);
+        float alpha = color.alpha_f();
+        color.set_alpha_f(alpha * pulseA * 0.95f);
+        auto addIndicator = [&](String const& path) -> std::expected<void, StarException> {
+            Vec2F basePosition = Vec2F(0.5f, 0.5f);
+            auto metadata = root().image_metadata_database();
+            if (!metadata)
+                return std::unexpected(std::move(metadata.error()));
+            auto indicator =
+                Drawable::make_image(**metadata, path, 1.0f / TILE_PIXELS, true, basePosition);
+            if (!indicator)
+                return std::unexpected(std::move(indicator.error()));
+            indicator->fullbright = true;
+            indicator->color = color;
+            auto aimPosition = itemOwner->get().aim_position();
+            if (!aimPosition)
+                return std::unexpected(std::move(aimPosition.error()));
+            for (auto const& tilePos : tile_area_(calc_radius_(shifting_), *aimPosition)) {
+                indicator->position = basePosition + Vec2F(tilePos);
+                auto added = renderCallback.add_drawable(*indicator, RENDER_LAYER_FOREGROUND_TILE);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+            }
+            return {};
+        };
+
+        if (blockSwap_) {
+            auto prev = color;
+            color.hue_shift(0.167f);
+            color.set_alpha_f(alpha * pulseB * 0.95f);
+            auto added = addIndicator("/interface/building/blockswap.png");
+            if (!added)
+                return std::unexpected(std::move(added.error()));
+            color = prev;
+        }
+
+        if (collisionOverride_ == TileCollisionOverride::Empty)
+            return addIndicator("/interface/building/collisionempty.png");
+        else if (collisionOverride_ == TileCollisionOverride::Platform)
+            return addIndicator("/interface/building/collisionplatform.png");
+        else if (collisionOverride_ == TileCollisionOverride::Block)
+            return addIndicator("/interface/building/collisionblock.png");
+    }
+    return {};
 }
 
-std::expected<List<Drawable>, StarException> MaterialItem::drop_drawables(std::optional<std::reference_wrapper<TileDrawer>> tile_drawer) const {
-  return generated_preview(tile_drawer).transform([](std::reference_wrapper<List<Drawable> const> drawables) { return drawables.get(); });
+std::expected<List<Drawable>, StarException>
+MaterialItem::preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
+                      std::shared_ptr<Player> const&) const {
+    return generated_preview(tileDrawer)
+        .transform(
+            [](std::reference_wrapper<List<Drawable> const> drawables) { return drawables.get(); });
+}
+
+std::expected<List<Drawable>, StarException>
+MaterialItem::drop_drawables(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer) const {
+    return generated_preview(tileDrawer)
+        .transform(
+            [](std::reference_wrapper<List<Drawable> const> drawables) { return drawables.get(); });
 }
 
 std::expected<bool, StarException> MaterialItem::beam_can_place() const {
-  return can_place(m_shifting);
+    return can_place(shifting_);
 }
 
-std::expected<void, StarException> MaterialItem::fire(FireMode mode, bool shifting, bool edge_triggered) {
-  if (!initialized() || !ready())
+std::expected<void, StarException> MaterialItem::fire(FireMode mode, bool shifting,
+                                                      bool edgeTriggered) {
+    if (!initialized() || !ready())
+        return {};
+
+    auto layer = (mode == FireMode::Primary || !two_handed() ? TileLayer::Foreground
+                                                             : TileLayer::Background);
+    TileModificationList modifications;
+
+    float radius = calc_radius_(shifting);
+
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    auto clientWorld = as_ref<WorldClient>(itemWorld->get());
+    auto geo = itemWorld->get().geometry();
+    auto aim = itemOwner->get().aim_position();
+    if (!aim)
+        return std::unexpected(std::move(aim.error()));
+    auto aimPosition = *aim;
+
+    if (!lastAimPosition_)
+        lastAimPosition_ = aimPosition;
+
+    unsigned steps = 1;
+    Vec2F diff = {};
+    if (*lastAimPosition_ != aimPosition) {
+        diff = geo.diff(*lastAimPosition_, aimPosition);
+        float magnitude = diff.magnitude();
+        float limit = std::max(4.f, 64.f / radius);
+        if (magnitude > limit) {
+            diff = diff.normalized() * limit;
+            magnitude = limit;
+        }
+
+        steps = static_cast<unsigned>(std::ceil(magnitude * (std::numbers::pi / 2)));
+    }
+
+    CollisionKind collisionKind;
+    if (collisionOverride_ != TileCollisionOverride::None) {
+        collisionKind = collision_kind_from_override(collisionOverride_);
+    } else {
+        auto database = root().material_database();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        auto kind = (*database)->material_collision_kind(material_);
+        if (!kind)
+            return std::unexpected(std::move(kind.error()));
+        collisionKind = *kind;
+    }
+
+    std::size_t total = 0;
+    std::optional<PlacementHue> placementHue;
+
+    if (blockSwap_) {
+        auto range = itemOwner->get().in_tool_range(aimPosition);
+        if (!range)
+            return std::unexpected(std::move(range.error()));
+        if (*range) {
+            auto swapped = block_swap_(radius, layer, placementHue);
+            if (!swapped)
+                return std::unexpected(std::move(swapped.error()));
+            total += *swapped;
+        }
+    }
+
+    for (unsigned i = 0; i != steps; ++i) {
+        auto placementOrigin = aimPosition + diff * (1.0f - (static_cast<float>(i) / steps));
+        auto range = itemOwner->get().in_tool_range(placementOrigin);
+        if (!range)
+            return std::unexpected(std::move(range.error()));
+        if (!*range)
+            continue;
+
+        auto const& positions = tile_area_(radius, placementOrigin);
+        if (!placementHue && !positions.empty()) {
+            auto prepared = prepare_placement_hue_(placementHue, itemWorld->get());
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+        }
+        for (auto const& pos : positions) {
+            auto hue = placement_hue_at_(*placementHue, pos);
+            if (!hue)
+                return std::unexpected(std::move(hue.error()));
+            modifications.emplace_back(pos, PlaceMaterial{.layer = layer,
+                                                          .material = material_id(),
+                                                          .materialHueShift = *hue,
+                                                          .collisionOverride = collisionOverride_});
+        }
+
+        // Make sure not to make any more modifications than we have consumables.
+        if (modifications.size() > count())
+            modifications.resize(count());
+        auto failed =
+            clientWorld
+                ? clientWorld->get().apply_tile_modifications(modifications,
+                                                              collisionKind <=
+                                                                  CollisionKind::Platform,
+                                                              itemOwner->get().entity_id(), *this)
+                : itemWorld->get().apply_tile_modifications(modifications,
+                                                            collisionKind <=
+                                                                CollisionKind::Platform);
+        if (!failed)
+            return std::unexpected(std::move(failed.error()));
+        if (failed->size() < modifications.size()) {
+            std::size_t placed = modifications.size() - failed->size();
+            consume(placed);
+            total += placed;
+        }
+    }
+
+    if (total) {
+        float intensity = std::clamp(std::sqrt(static_cast<float>(total)) / 16, 0.0f, 1.0f);
+        auto soundResult = root().random().sample_value(placeSounds_);
+        if (!soundResult)
+            return std::unexpected(std::move(soundResult.error()));
+        auto sound = std::move(*soundResult);
+        auto pitch = root().random().uniform_float(0.9f, 1.1f);
+        if (!pitch)
+            return std::unexpected(std::move(pitch.error()));
+        auto played = itemOwner->get().add_sound(sound, 1.0f + intensity,
+                                                 (1.125f - intensity * 0.75f) * *pitch);
+        if (!played)
+            return std::unexpected(std::move(played.error()));
+        auto fired = FireableItem::fire(mode, shifting, edgeTriggered);
+        if (!fired)
+            return std::unexpected(std::move(fired.error()));
+    }
+
+    lastAimPosition_ = aimPosition;
     return {};
+}
 
-  auto layer = (mode == FireMode::Primary || !two_handed() ? TileLayer::Foreground : TileLayer::Background);
-  TileModificationList modifications;
+std::expected<void, StarException> MaterialItem::end_fire(FireMode, bool) {
+    lastAimPosition_.reset();
+    return {};
+}
 
-  float radius = calc_radius(shifting);
+std::expected<std::size_t, StarException>
+MaterialItem::block_swap_(float radius, TileLayer layer,
+                          std::optional<PlacementHue>& placementHue) {
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    auto player = as_ref<Player>(itemOwner->get());
+    if (!player)
+        return 0;
 
-  auto item_world = world();
-  if (!item_world)
-    return std::unexpected(std::move(item_world.error()));
-  auto item_owner = owner();
-  if (!item_owner)
-    return std::unexpected(std::move(item_owner.error()));
-  auto geo = item_world->get().geometry();
-  auto aim = item_owner->get().aim_position();
-  if (!aim)
-    return std::unexpected(std::move(aim.error()));
-  auto aim_position = *aim;
+    std::shared_ptr<Item> beamAxePtr = player->get().essential_item(EssentialItem::BeamAxe);
+    if (!beamAxePtr)
+        return 0;
 
-  if (!m_last_aim_position)
-    m_last_aim_position = aim_position;
+    Item& beamAxe = *beamAxePtr;
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
 
-  unsigned steps = 1;
-  Vec2F diff = {};
-  if (*m_last_aim_position != aim_position) {
-    diff = geo.diff(*m_last_aim_position, aim_position);
-    float magnitude = diff.magnitude();
-    float limit = std::max(4.f, 64.f / radius);
-    if (magnitude > limit) {
-      diff = diff.normalized() * limit;
-      magnitude = limit;
+    List<Vec2I> swapPositions;
+    auto aimPosition = itemOwner->get().aim_position();
+    if (!aimPosition)
+        return std::unexpected(std::move(aimPosition.error()));
+    for (auto const& pos : tile_area_(radius, *aimPosition)) {
+        auto connectable = itemWorld->get().is_tile_connectable(pos, layer, true);
+        if (!connectable)
+            return std::unexpected(std::move(connectable.error()));
+        if (!*connectable)
+            continue;
+        if (itemWorld->get().is_tile_protected(pos))
+            continue;
+        if (itemWorld->get().material(pos, layer) == material_id())
+            continue;
+        swapPositions.push_back(pos);
     }
 
-    steps = static_cast<unsigned>(std::ceil(magnitude * (std::numbers::pi / 2)));
-  }
+    if (swapPositions.empty())
+        return 0;
+    if (swapPositions.size() > count())
+        swapPositions.resize(count());
 
-  CollisionKind collision_kind;
-  if (m_collisionOverride != TileCollisionOverride::None) {
-    collision_kind = collisionKindFromOverride(m_collisionOverride);
-  } else {
-    auto database = root().material_database();
-    if (!database)
-      return std::unexpected(std::move(database.error()));
-    auto kind = (*database)->material_collision_kind(m_material);
-    if (!kind)
-      return std::unexpected(std::move(kind.error()));
-    collision_kind = *kind;
-  }
+    TileDamage damage;
+    damage.type = TileDamageType::Beamish;
+    auto defaultDamage = beamAxe.instance_value("primaryAbility.tileDamage", 1.0f);
+    if (!defaultDamage)
+        return std::unexpected(std::move(defaultDamage.error()));
+    auto amount =
+        beamAxe.instance_value("tileDamage", *defaultDamage).and_then([](Json const& value) {
+            return value.to_float();
+        });
+    if (!amount)
+        return std::unexpected(std::move(amount.error()));
+    damage.amount = *amount;
+    auto defaultHarvest = beamAxe.instance_value("primaryAbility.harvestLevel", 1);
+    if (!defaultHarvest)
+        return std::unexpected(std::move(defaultHarvest.error()));
+    auto harvest =
+        beamAxe.instance_value("harvestLevel", *defaultHarvest).and_then([](Json const& value) {
+            return value.to_uint();
+        });
+    if (!harvest)
+        return std::unexpected(std::move(harvest.error()));
+    damage.harvestLevel = *harvest;
 
-  std::size_t total = 0;
-  std::optional<PlacementHue> placement_hue;
+    auto materialDatabase = root().material_database();
+    if (!materialDatabase)
+        return std::unexpected(std::move(materialDatabase.error()));
+    auto canPlaceInLayer = (*materialDatabase)->can_place_in_layer(material_id(), layer);
+    if (!canPlaceInLayer)
+        return std::unexpected(std::move(canPlaceInLayer.error()));
+    if (!*canPlaceInLayer)
+        return 0;
 
-  if (m_blockSwap) {
-    auto range = item_owner->get().in_tool_range(aim_position);
-    if (!range)
-      return std::unexpected(std::move(range.error()));
-    if (*range) {
-      auto swapped = block_swap(radius, layer, placement_hue);
-      if (!swapped)
-        return std::unexpected(std::move(swapped.error()));
-      total += *swapped;
-    }
-  }
-  
-  for (unsigned i = 0; i != steps; ++i) {
-    auto placement_origin = aim_position + diff * (1.0f - (static_cast<float>(i) / steps));
-    auto range = item_owner->get().in_tool_range(placement_origin);
-    if (!range)
-      return std::unexpected(std::move(range.error()));
-    if (!*range)
-      continue;
+    auto clientWorld = as_ref<WorldClient>(itemWorld->get());
+    auto rules = clientWorld ? clientWorld->get().net_compatibility_rules() : NetCompatibilityRules{};
+    bool const canReplace = rules.supports_tile_replacement();
+    bool const serverAppliesDamage = rules.supports_tile_replacement_damage();
 
-    auto const& positions = tile_area(radius, placement_origin);
-    if (!placement_hue && !positions.empty()) {
-      auto prepared = prepare_placement_hue(placement_hue, item_world->get());
-      if (!prepared)
-        return std::unexpected(std::move(prepared.error()));
-    }
-    for (auto const& pos : positions) {
-      auto hue = placement_hue_at(*placement_hue, pos);
-      if (!hue)
-        return std::unexpected(std::move(hue.error()));
-      modifications.emplace_back(pos,
-                                 PlaceMaterial{.layer = layer,
+    TileModificationList toSwap;
+    List<Vec2I> willDamage;
+    for (auto const& pos : swapPositions) {
+        bool damageOnly = !canReplace;
+        if (canReplace) {
+            auto destroys = itemWorld->get().damage_would_destroy(pos, layer, damage);
+            if (!destroys)
+                return std::unexpected(std::move(destroys.error()));
+            damageOnly = !*destroys;
+            if (!damageOnly) {
+                auto const mod = itemWorld->get().mod(pos, layer);
+                if (is_real_mod(mod)) {
+                    auto breaksWithTile = (*materialDatabase)->mod_breaks_with_tile(mod);
+                    if (!breaksWithTile)
+                        return std::unexpected(std::move(breaksWithTile.error()));
+                    damageOnly = !*breaksWithTile;
+                }
+            }
+        }
+        if (damageOnly)
+            willDamage.push_back(pos);
+        if (!canReplace || (!serverAppliesDamage && damageOnly))
+            continue;
+
+        if (!placementHue) {
+            auto prepared = prepare_placement_hue_(placementHue, itemWorld->get());
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+        }
+        auto hue = placement_hue_at_(*placementHue, pos);
+        if (!hue)
+            return std::unexpected(std::move(hue.error()));
+        toSwap.emplace_back(pos, PlaceMaterial{.layer = layer,
                                                .material = material_id(),
                                                .materialHueShift = *hue,
-                                               .collisionOverride = m_collisionOverride});
+                                               .collisionOverride = collisionOverride_});
     }
 
-    // Make sure not to make any more modifications than we have consumables.
-    if (modifications.size() > count())
-      modifications.resize(count());
-    auto failed = item_world->get().applyTileModifications(modifications, collision_kind <= CollisionKind::Platform);
-    if (!failed)
-      return std::unexpected(std::move(failed.error()));
-    if (failed->size() < modifications.size()) {
-      std::size_t placed = modifications.size() - failed->size();
-      consume(placed);
-      total += placed;
+    std::size_t success = 0;
+    if (!toSwap.empty()) {
+        auto failed = clientWorld
+                          ? clientWorld->get().replace_tiles(toSwap, damage, serverAppliesDamage,
+                                                             player->get().entity_id(), *this)
+                          : itemWorld->get().replace_tiles(toSwap, damage, serverAppliesDamage);
+        if (!failed)
+            return std::unexpected(std::move(failed.error()));
+        success = toSwap.size() - failed->size();
+        if (success)
+            consume(success);
     }
-  }
 
-  if (total) {
-    float intensity = std::clamp(std::sqrt(static_cast<float>(total)) / 16, 0.0f, 1.0f);
-    auto sound_result = root().random().sample_value(m_placeSounds);
-    if (!sound_result)
-      return std::unexpected(std::move(sound_result.error()));
-    auto sound = std::move(*sound_result);
-    auto pitch = root().random().uniform_float(0.9f, 1.1f);
-    if (!pitch)
-      return std::unexpected(std::move(pitch.error()));
-    auto played = item_owner->get().add_sound(sound, 1.0f + intensity, (1.125f - intensity * 0.75f) * *pitch);
-    if (!played)
-      return std::unexpected(std::move(played.error()));
-    auto fired = FireableItem::fire(mode, shifting, edge_triggered);
-    if (!fired)
-      return std::unexpected(std::move(fired.error()));
-  }
+    // Before v4 there is no swap request; v4–6 can swap but cannot apply damage.
+    // Neither an explicit rejection nor an unplaced damage-only edit warrants a second hit.
+    if (!serverAppliesDamage && !willDamage.empty()) {
+        auto damaged = itemWorld->get().damage_tiles(willDamage, layer, itemOwner->get().position(),
+                                                     damage, itemOwner->get().entity_id());
+        if (!damaged)
+            return std::unexpected(std::move(damaged.error()));
+    }
 
-  m_last_aim_position = aim_position;
-  return {};
-}
+    if (willDamage.empty())
+        return success;
 
-std::expected<void, StarException> MaterialItem::endFire(FireMode, bool) {
-  m_last_aim_position.reset();
-  return {};
-}
+    auto assets = root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    String blockSound;
 
-std::expected<std::size_t, StarException> MaterialItem::block_swap(float radius, TileLayer layer, std::optional<PlacementHue>& placement_hue) {
-  auto item_owner = owner();
-  if (!item_owner)
-    return std::unexpected(std::move(item_owner.error()));
-  auto player = as_ref<Player>(item_owner->get());
-  if (!player)
-    return 0;
-  
-  std::shared_ptr<Item> beamAxePtr = player->get().essential_item(EssentialItem::BeamAxe);
-  if (!beamAxePtr)
-    return 0;
-  
-  Item& beamAxe = *beamAxePtr;
-  auto item_world = world();
-  if (!item_world)
-    return std::unexpected(std::move(item_world.error()));
-
-  List<Vec2I> swap_positions;
-  auto aim_position = item_owner->get().aim_position();
-  if (!aim_position)
-    return std::unexpected(std::move(aim_position.error()));
-  for (auto const& pos : tile_area(radius, *aim_position)) {
-    auto connectable = item_world->get().isTileConnectable(pos, layer, true);
-    if (!connectable)
-      return std::unexpected(std::move(connectable.error()));
-    if (!*connectable)
-      continue;
-    if (item_world->get().isTileProtected(pos))
-      continue;
-    if (item_world->get().material(pos, layer) == material_id())
-      continue;
-    swap_positions.push_back(pos);
-  }
-
-  if (swap_positions.empty())
-    return 0;
-  if (swap_positions.size() > count())
-    swap_positions.resize(count());
-
-  TileDamage damage;
-  damage.type = TileDamageType::Beamish;
-  auto defaultDamage = beamAxe.instance_value("primaryAbility.tileDamage", 1.0f);
-  if (!defaultDamage)
-    return std::unexpected(std::move(defaultDamage.error()));
-  auto amount = beamAxe.instance_value("tileDamage", *defaultDamage).and_then([](Json const& value) { return value.to_float(); });
-  if (!amount)
-    return std::unexpected(std::move(amount.error()));
-  damage.amount = *amount;
-  auto defaultHarvest = beamAxe.instance_value("primaryAbility.harvestLevel", 1);
-  if (!defaultHarvest)
-    return std::unexpected(std::move(defaultHarvest.error()));
-  auto harvest = beamAxe.instance_value("harvestLevel", *defaultHarvest).and_then([](Json const& value) { return value.to_uint(); });
-  if (!harvest)
-    return std::unexpected(std::move(harvest.error()));
-  damage.harvest_level = *harvest;
-
-  if (!placement_hue && !swap_positions.empty()) {
-    auto prepared = prepare_placement_hue(placement_hue, item_world->get());
-    if (!prepared)
-      return std::unexpected(std::move(prepared.error()));
-  }
-
-  TileModificationList to_swap;
-  List<Vec2I> willDamage;
-  for (auto const& pos : swap_positions) {
-    auto hue = placement_hue_at(*placement_hue, pos);
-    if (!hue)
-      return std::unexpected(std::move(hue.error()));
-    to_swap.emplace_back(pos,
-                         PlaceMaterial{.layer = layer,
-                                       .material = material_id(),
-                                       .materialHueShift = *hue,
-                                       .collisionOverride = m_collisionOverride});
-    auto destroys = item_world->get().damageWouldDestroy(pos, layer, damage);
-    if (!destroys)
-      return std::unexpected(std::move(destroys.error()));
-    if (!*destroys)
-      willDamage.push_back(pos);
-  }
-  
-  std::size_t success = 0;
-  auto failed = item_world->get().replaceTiles(to_swap, damage, true);
-  if (!failed)
-    return std::unexpected(std::move(failed.error()));
-
-  if (failed->size() < to_swap.size()) {
-    success = to_swap.size() - failed->size();
-    consume(success);
-  } else {
-    List<Vec2I> to_damage;
-
-    for (auto const& pair : to_swap)
-      to_damage.push_back(pair.first);
-
-    auto damaged = item_world->get().damageTiles(to_damage, layer, item_owner->get().position(), damage, item_owner->get().entityId());
-    if (!damaged)
-      return std::unexpected(std::move(damaged.error()));
-  }
-
-  if (willDamage.empty())
-    return success;
-
-  auto material_database = root().material_database();
-  if (!material_database)
-    return std::unexpected(std::move(material_database.error()));
-  auto assets = root().assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  String blockSound;
-
-  for (auto pos : willDamage) {
-    auto sound = (*material_database)->mining_sound(item_world->get().material(pos, layer), item_world->get().mod(pos, layer));
-    if (!sound)
-      return std::unexpected(std::move(sound.error()));
-    blockSound = std::move(*sound);
-    if (!blockSound.empty())
-      break;
-  }
-
-  if (blockSound.empty()) {
     for (auto pos : willDamage) {
-      auto sound = (*material_database)->footstep_sound(item_world->get().material(pos, layer), item_world->get().mod(pos, layer));
-      if (!sound)
-        return std::unexpected(std::move(sound.error()));
-      blockSound = std::move(*sound);
-      if (!blockSound.empty()) {
-        auto defaultSound = (*assets)->json("/client.config:defaultFootstepSound").and_then([](Json const& value) { return value.to_string(); });
-        if (!defaultSound)
-          return std::unexpected(std::move(defaultSound.error()));
-        if (blockSound != *defaultSound)
-          break;
-      }
+        auto sound = (*materialDatabase)
+                         ->mining_sound(itemWorld->get().material(pos, layer),
+                                        itemWorld->get().mod(pos, layer));
+        if (!sound)
+            return std::unexpected(std::move(sound.error()));
+        blockSound = std::move(*sound);
+        if (!blockSound.empty())
+            break;
     }
-  }
 
-  auto blockVolume = (*assets)->json("/sfx.config:miningBlockVolume").and_then([](Json const& value) { return value.to_float(); });
-  if (!blockVolume)
-    return std::unexpected(std::move(blockVolume.error()));
-  auto played = item_owner->get().add_sound(blockSound, *blockVolume);
-  if (!played)
-    return std::unexpected(std::move(played.error()));
-  auto strikeSounds = beamAxe.instance_value("strikeSounds");
-  if (!strikeSounds)
-    return std::unexpected(std::move(strikeSounds.error()));
-  if (!strikeSounds->is_null()) {
-    auto sounds = json_to_string_list(*strikeSounds);
-    if (!sounds)
-      return std::unexpected(std::move(sounds.error()));
-    auto soundResult = root().random().sample_value(*sounds);
-    if (!soundResult)
-      return std::unexpected(std::move(soundResult.error()));
-    auto sound = std::move(*soundResult);
-    auto toolVolume = (*assets)->json("/sfx.config:miningToolVolume").and_then([](Json const& value) { return value.to_float(); });
-    if (!toolVolume)
-      return std::unexpected(std::move(toolVolume.error()));
-    auto played = item_owner->get().add_sound(sound, *toolVolume);
+    if (blockSound.empty()) {
+        for (auto pos : willDamage) {
+            auto sound = (*materialDatabase)
+                             ->footstep_sound(itemWorld->get().material(pos, layer),
+                                              itemWorld->get().mod(pos, layer));
+            if (!sound)
+                return std::unexpected(std::move(sound.error()));
+            blockSound = std::move(*sound);
+            if (!blockSound.empty()) {
+                auto defaultSound =
+                    (*assets)
+                        ->json("/client.config:defaultFootstepSound")
+                        .and_then([](Json const& value) { return value.to_string(); });
+                if (!defaultSound)
+                    return std::unexpected(std::move(defaultSound.error()));
+                if (blockSound != *defaultSound)
+                    break;
+            }
+        }
+    }
+
+    auto blockVolume =
+        (*assets)->json("/sfx.config:miningBlockVolume").and_then([](Json const& value) {
+            return value.to_float();
+        });
+    if (!blockVolume)
+        return std::unexpected(std::move(blockVolume.error()));
+    auto played = itemOwner->get().add_sound(blockSound, *blockVolume);
     if (!played)
-      return std::unexpected(std::move(played.error()));
-  }
+        return std::unexpected(std::move(played.error()));
+    auto strikeSounds = beamAxe.instance_value("strikeSounds");
+    if (!strikeSounds)
+        return std::unexpected(std::move(strikeSounds.error()));
+    if (!strikeSounds->is_null()) {
+        auto sounds = json_to_string_list(*strikeSounds);
+        if (!sounds)
+            return std::unexpected(std::move(sounds.error()));
+        auto soundResult = root().random().sample_value(*sounds);
+        if (!soundResult)
+            return std::unexpected(std::move(soundResult.error()));
+        auto sound = std::move(*soundResult);
+        auto toolVolume =
+            (*assets)->json("/sfx.config:miningToolVolume").and_then([](Json const& value) {
+                return value.to_float();
+            });
+        if (!toolVolume)
+            return std::unexpected(std::move(toolVolume.error()));
+        auto played = itemOwner->get().add_sound(sound, *toolVolume);
+        if (!played)
+            return std::unexpected(std::move(played.error()));
+    }
 
-  if (auto item = as_ref<FireableItem>(beamAxe))
-    setFireTimer(item->get().windupTime() + item->get().cooldown_time());
-  
-  return success;
+    if (auto item = as_ref<FireableItem>(beamAxe))
+        set_fire_timer(item->get().windup_time() + item->get().cooldown_time());
+
+    return success;
 }
 
 MaterialId MaterialItem::material_id() const {
-  return m_material;
+    return material_;
 }
 
-std::expected<std::reference_wrapper<List<Drawable> const>, StarException> MaterialItem::generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tile_drawer, Vec2I position) const {
-  if (!m_generated_preview_cache || m_generated_preview_uses_tile_drawer != tile_drawer.has_value()) {
-    if (tile_drawer) {
-      auto locker = tile_drawer->get().lock_render_data();
-      WorldRenderData& render_data = tile_drawer->get().render_data();
-      render_data.geometry = WorldGeometry(3, 3);
-      auto resized = render_data.tiles.set_size({3, 3});
-      if (!resized) return std::unexpected(std::move(resized.error()));
-      render_data.tiles.fill(TileDrawer::default_render_tile);
-      render_data.tile_min_position = { 0, 0 };
-      auto tile = render_data.tiles.at({1, 1});
-      if (!tile)
-        return std::unexpected(std::move(tile.error()));
-      tile->get().foreground = m_material;
-      tile->get().foregroundHueShift = m_material_hue_shift;
-      tile->get().foregroundColorVariant = 0;
+std::expected<std::reference_wrapper<List<Drawable> const>, StarException>
+MaterialItem::generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
+                                Vec2I position) const {
+    auto const previewPosition = tileDrawer ? std::optional(position) : std::nullopt;
+    if (!generatedPreviewCache_ || generatedPreviewCache_->position != previewPosition) {
+        if (tileDrawer) {
+            auto database = root().material_database();
+            if (!database)
+                return std::unexpected(std::move(database.error()));
+            auto collision = (*database)->material_collision_kind(material_);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            bool const isBlock = BLOCK_COLLISION_SET.contains(*collision);
+            auto drawables =
+                tileDrawer->get().material_preview(material_, materialHueShift_, isBlock, position);
+            if (!drawables)
+                return std::unexpected(std::move(drawables.error()));
+            auto metadata = root().image_metadata_database();
+            if (!metadata)
+                return std::unexpected(std::move(metadata.error()));
+            auto boundBox = Drawable::bound_box_all(**metadata, *drawables, true);
+            if (!boundBox)
+                return std::unexpected(std::move(boundBox.error()));
+            if (!boundBox->is_empty())
+                Drawable::translate_all(*drawables, -boundBox->center());
 
-      List<Drawable> drawables;
-      TileDrawer::Drawables tile_drawables;
-      auto database = root().material_database();
-      if (!database)
-        return std::unexpected(std::move(database.error()));
-      auto collision = (*database)->material_collision_kind(m_material);
-      if (!collision)
-        return std::unexpected(std::move(collision.error()));
-      bool is_block = BlockCollisionSet.contains(*collision);
-      TileDrawer::TerrainLayer layer = is_block ? TileDrawer::TerrainLayer::Foreground : TileDrawer::TerrainLayer::Midground;
-      for (int x = 0; x != 3; ++x) {
-        for (int y = 0; y != 3; ++y) {
-          auto produced = tile_drawer->get().produce_terrain_drawables(tile_drawables, layer, {x, y}, render_data, 1.0f / tile_pixels, position - Vec2I(1, 1));
-          if (!produced)
-            return std::unexpected(std::move(produced.error()));
+            generatedPreviewCache_.emplace(previewPosition, std::move(*drawables));
+        } else {
+            auto icons = icon_drawables();
+            if (!icons)
+                return std::unexpected(std::move(icons.error()));
+            generatedPreviewCache_.emplace(previewPosition, std::move(*icons));
         }
-      }
-
-      locker.unlock();
-      for (auto& index : tile_drawables.keys()) {
-        auto taken = tile_drawables.extract_value(index);
-        if (!taken)
-          return std::unexpected(std::move(taken.error()));
-        drawables.append_range(std::move(*taken));
-      }
-      auto metadata = root().image_metadata_database();
-      if (!metadata)
-        return std::unexpected(std::move(metadata.error()));
-      auto bound_box = Drawable::bound_box_all(**metadata, drawables, true);
-      if (!bound_box)
-        return std::unexpected(std::move(bound_box.error()));
-      if (!bound_box->is_empty()) {
-        for (auto& drawable : drawables)
-          drawable.translate(-bound_box->center());
-      }
-
-      m_generated_preview_cache.emplace(std::move(drawables));
     }
-    else {
-      auto icons = icon_drawables();
-      if (!icons)
-        return std::unexpected(std::move(icons.error()));
-      m_generated_preview_cache.emplace(std::move(*icons));
+    return std::cref(generatedPreviewCache_->drawables);
+}
+
+std::expected<void, StarException> MaterialItem::update_properties_from_player_(Player& player) {
+    auto blockRadius = player.get_secret_property(BLOCK_RADIUS_PROPERTY_KEY);
+    if (!blockRadius)
+        return std::unexpected(std::move(blockRadius.error()));
+    if (blockRadius->is_type(Json::Type::Float)) {
+        auto value = blockRadius->to_float();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        blockRadius_ = *value;
     }
-    m_generated_preview_uses_tile_drawer = tile_drawer.has_value();
-  }
-  return std::cref(*m_generated_preview_cache);
+    auto altRadius = player.get_secret_property(ALT_BLOCK_RADIUS_PROPERTY_KEY);
+    if (!altRadius)
+        return std::unexpected(std::move(altRadius.error()));
+    if (altRadius->is_type(Json::Type::Float)) {
+        auto value = altRadius->to_float();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        altBlockRadius_ = *value;
+    }
+    auto collision = player.get_secret_property(COLLISION_OVERRIDE_PROPERTY_KEY);
+    if (!collision)
+        return std::unexpected(std::move(collision.error()));
+    if (collision->is_type(Json::Type::String)) {
+        auto name = collision->to_string();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        auto value = maybe_enum_value<TILE_COLLISION_OVERRIDE_NAMES>(*name);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        collisionOverride_ = value->value_or(TileCollisionOverride::None);
+    }
+    auto blockSwap = player.get_secret_property(BLOCK_SWAP_PROPERTY_KEY);
+    if (!blockSwap)
+        return std::unexpected(std::move(blockSwap.error()));
+    if (blockSwap->is_type(Json::Type::Bool)) {
+        auto value = blockSwap->to_bool();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        blockSwap_ = *value;
+    }
+    return {};
 }
 
-std::expected<void, StarException> MaterialItem::updatePropertiesFromPlayer(Player& player) {
-  auto blockRadius = player.get_secret_property(BlockRadiusPropertyKey);
-  if (!blockRadius)
-    return std::unexpected(std::move(blockRadius.error()));
-  if (blockRadius->is_type(Json::Type::Float)) {
-    auto value = blockRadius->to_float();
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    m_blockRadius = *value;
-  }
-  auto altRadius = player.get_secret_property(AltBlockRadiusPropertyKey);
-  if (!altRadius)
-    return std::unexpected(std::move(altRadius.error()));
-  if (altRadius->is_type(Json::Type::Float)) {
-    auto value = altRadius->to_float();
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    m_altBlockRadius = *value;
-  }
-  auto collision = player.get_secret_property(CollisionOverridePropertyKey);
-  if (!collision)
-    return std::unexpected(std::move(collision.error()));
-  if (collision->is_type(Json::Type::String)) {
-    auto name = collision->to_string();
-    if (!name)
-      return std::unexpected(std::move(name.error()));
-    auto value = maybe_enum_value<TileCollisionOverrideNames>(*name);
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    m_collisionOverride = value->value_or(TileCollisionOverride::None);
-  }
-  auto blockSwap = player.get_secret_property(BlockSwapPropertyKey);
-  if (!blockSwap)
-    return std::unexpected(std::move(blockSwap.error()));
-  if (blockSwap->is_type(Json::Type::Bool)) {
-    auto value = blockSwap->to_bool();
-    if (!value)
-      return std::unexpected(std::move(value.error()));
-    m_blockSwap = *value;
-  }
-  return {};
+float MaterialItem::calc_radius_(bool shifting) const {
+    if (!multiplace_enabled())
+        return 1;
+    else
+        return !shifting ? blockRadius_ : altBlockRadius_;
 }
 
-float MaterialItem::calc_radius(bool shifting) const {
-  if (!multiplace_enabled())
-    return 1;
-  else
-    return !shifting ? m_blockRadius : m_altBlockRadius;
-}
-
-List<Vec2I> const& MaterialItem::tile_area(float radius, Vec2F const& position) const {
-  if (m_lastTileAreaOriginCache != position || m_lastTileAreaRadiusCache != radius) {
-    m_lastTileAreaOriginCache = position;
-    m_lastTileAreaRadiusCache = radius;
-    m_tileAreasCache = tile_area_brush(radius, position, true);
-  }
-  return m_tileAreasCache;
+List<Vec2I> const& MaterialItem::tile_area_(float radius, Vec2F const& position) const {
+    auto origin = square_tile_area_brush_origin(radius, position);
+    if (lastTileAreaOriginCache_ != origin || lastTileAreaRadiusCache_ != radius) {
+        fill_square_tile_area_brush(tileAreasCache_, radius, origin);
+        lastTileAreaOriginCache_ = origin;
+        lastTileAreaRadiusCache_ = radius;
+    }
+    return tileAreasCache_;
 }
 
 MaterialHue MaterialItem::material_hue_shift() const {
-  return m_material_hue_shift;
+    return materialHueShift_;
 }
 
 std::expected<bool, StarException> MaterialItem::can_place(bool shifting) const {
-  if (initialized()) {
-    auto item_owner = owner();
-    if (!item_owner)
-      return std::unexpected(std::move(item_owner.error()));
-    auto item_world = world();
-    if (!item_world)
-      return std::unexpected(std::move(item_world.error()));
-    MaterialId material = material_id();
-    float radius = calc_radius(shifting);
-    auto aim_position = item_owner->get().aim_position();
-    if (!aim_position)
-      return std::unexpected(std::move(aim_position.error()));
-    auto const& positions = tile_area(radius, *aim_position);
-    if (positions.empty())
-      return false;
-    std::optional<PlacementHue> placement_hue;
-    auto prepared = prepare_placement_hue(placement_hue, item_world->get());
-    if (!prepared)
-      return std::unexpected(std::move(prepared.error()));
-    for (auto const& pos : positions) {
-      auto hue = placement_hue_at(*placement_hue, pos);
-      if (!hue)
-        return std::unexpected(std::move(hue.error()));
-      auto foreground = item_world->get().canModifyTile(
-        pos, PlaceMaterial{.layer = TileLayer::Foreground, .material = material, .materialHueShift = *hue}, false);
-      if (!foreground)
-        return std::unexpected(std::move(foreground.error()));
-      if (*foreground)
-        return true;
-      auto background = item_world->get().canModifyTile(
-        pos, PlaceMaterial{.layer = TileLayer::Background, .material = material, .materialHueShift = *hue}, false);
-      if (!background)
-        return std::unexpected(std::move(background.error()));
-      if (*background)
-        return true;
+    if (initialized()) {
+        auto itemOwner = owner();
+        if (!itemOwner)
+            return std::unexpected(std::move(itemOwner.error()));
+        auto itemWorld = world();
+        if (!itemWorld)
+            return std::unexpected(std::move(itemWorld.error()));
+        MaterialId material = material_id();
+        float radius = calc_radius_(shifting);
+        auto aimPosition = itemOwner->get().aim_position();
+        if (!aimPosition)
+            return std::unexpected(std::move(aimPosition.error()));
+        auto const& positions = tile_area_(radius, *aimPosition);
+        if (positions.empty())
+            return false;
+        std::optional<PlacementHue> placementHue;
+        auto prepared = prepare_placement_hue_(placementHue, itemWorld->get());
+        if (!prepared)
+            return std::unexpected(std::move(prepared.error()));
+        for (auto const& pos : positions) {
+            auto hue = placement_hue_at_(*placementHue, pos);
+            if (!hue)
+                return std::unexpected(std::move(hue.error()));
+            auto foreground =
+                itemWorld->get().can_modify_tile(pos,
+                                                 PlaceMaterial{.layer = TileLayer::Foreground,
+                                                               .material = material,
+                                                               .materialHueShift = *hue},
+                                                 false);
+            if (!foreground)
+                return std::unexpected(std::move(foreground.error()));
+            if (*foreground)
+                return true;
+            auto background =
+                itemWorld->get().can_modify_tile(pos,
+                                                 PlaceMaterial{.layer = TileLayer::Background,
+                                                               .material = material,
+                                                               .materialHueShift = *hue},
+                                                 false);
+            if (!background)
+                return std::unexpected(std::move(background.error()));
+            if (*background)
+                return true;
+        }
     }
-  }
-  return false;
+    return false;
 }
 
 bool MaterialItem::multiplace_enabled() const {
-  return m_multiplace && count() > 1;
+    return multiplace_ && count() > 1;
 }
 
 float& MaterialItem::block_radius() {
-  return m_blockRadius;
+    return blockRadius_;
 }
 
 float& MaterialItem::alt_block_radius() {
-  return m_altBlockRadius;
+    return altBlockRadius_;
 }
 
 TileCollisionOverride& MaterialItem::collision_override() {
-  return m_collisionOverride;
+    return collisionOverride_;
 }
 
 std::expected<List<PreviewTile>, StarException> MaterialItem::preview_tiles(bool shifting) const {
-  List<PreviewTile> result;
-  if (initialized()) {
-    auto item_owner = owner();
-    if (!item_owner)
-      return std::unexpected(std::move(item_owner.error()));
-    auto item_world = world();
-    if (!item_world)
-      return std::unexpected(std::move(item_world.error()));
-    Vec3B light = item_owner->get().favorite_color().to_rgb();
-    auto material = material_id();
-    auto color = default_material_color_variant;
-    std::size_t placeable_count = 0;
-    auto aim_position = item_owner->get().aim_position();
-    if (!aim_position)
-      return std::unexpected(std::move(aim_position.error()));
-    auto const& positions = tile_area(calc_radius(shifting), *aim_position);
-    if (positions.empty())
-      return result;
-    std::optional<PlacementHue> placement_hue;
-    auto prepared = prepare_placement_hue(placement_hue, item_world->get());
-    if (!prepared)
-      return std::unexpected(std::move(prepared.error()));
-    for (auto const& pos : positions) {
-      auto hue = placement_hue_at(*placement_hue, pos);
-      if (!hue)
-        return std::unexpected(std::move(hue.error()));
-      if (placeable_count >= count())
-        break;
-      auto foreground = item_world->get().canModifyTile(
-        pos, PlaceMaterial{.layer = TileLayer::Foreground, .material = material, .materialHueShift = *hue}, false);
-      if (!foreground)
-        return std::unexpected(std::move(foreground.error()));
-      if (*foreground) {
-        result.push_back({pos, true, material, *hue, true});
-        ++placeable_count;
-      } else {
-        bool back_placeable = false;
-        if (two_handed()) {
-          auto background = item_world->get().canModifyTile(
-            pos, PlaceMaterial{.layer = TileLayer::Background, .material = material, .materialHueShift = *hue}, false);
-          if (!background)
-            return std::unexpected(std::move(background.error()));
-          back_placeable = *background;
+    List<PreviewTile> result;
+    if (initialized()) {
+        auto itemOwner = owner();
+        if (!itemOwner)
+            return std::unexpected(std::move(itemOwner.error()));
+        auto itemWorld = world();
+        if (!itemWorld)
+            return std::unexpected(std::move(itemWorld.error()));
+        Vec3B light = itemOwner->get().favorite_color().to_rgb();
+        auto material = material_id();
+        auto color = DEFAULT_MATERIAL_COLOR_VARIANT;
+        std::size_t placeableCount = 0;
+        auto aimPosition = itemOwner->get().aim_position();
+        if (!aimPosition)
+            return std::unexpected(std::move(aimPosition.error()));
+        auto const& positions = tile_area_(calc_radius_(shifting), *aimPosition);
+        if (positions.empty())
+            return result;
+        std::optional<PlacementHue> placementHue;
+        auto prepared = prepare_placement_hue_(placementHue, itemWorld->get());
+        if (!prepared)
+            return std::unexpected(std::move(prepared.error()));
+        for (auto const& pos : positions) {
+            auto hue = placement_hue_at_(*placementHue, pos);
+            if (!hue)
+                return std::unexpected(std::move(hue.error()));
+            if (placeableCount >= count())
+                break;
+            auto foreground =
+                itemWorld->get().can_modify_tile(pos,
+                                                 PlaceMaterial{.layer = TileLayer::Foreground,
+                                                               .material = material,
+                                                               .materialHueShift = *hue},
+                                                 false);
+            if (!foreground)
+                return std::unexpected(std::move(foreground.error()));
+            if (*foreground) {
+                result.push_back({pos, true, material, *hue, true});
+                ++placeableCount;
+            } else {
+                bool backPlaceable = false;
+                if (two_handed()) {
+                    auto background =
+                        itemWorld->get().can_modify_tile(pos,
+                                                         PlaceMaterial{.layer =
+                                                                           TileLayer::Background,
+                                                                       .material = material,
+                                                                       .materialHueShift = *hue},
+                                                         false);
+                    if (!background)
+                        return std::unexpected(std::move(background.error()));
+                    backPlaceable = *background;
+                }
+                if (backPlaceable) {
+                    result.push_back({pos, true, material, *hue, true, light, true, color});
+                    ++placeableCount;
+                } else {
+                    result.push_back({pos, true, material, *hue, true});
+                }
+            }
         }
-        if (back_placeable) {
-          result.push_back({pos, true, material, *hue, true, light, true, color});
-          ++placeable_count;
-        } else {
-          result.push_back({pos, true, material, *hue, true});
-        }
-      }
     }
-  }
-  return result;
+    return result;
 }
 
-std::expected<void, StarException> MaterialItem::prepare_placement_hue(std::optional<PlacementHue>& placement_hue, World const& world) const {
-  auto hue = instance_value("materialHueShift");
-  if (!hue)
-    return std::unexpected(std::move(hue.error()));
-  if (!hue->is_null()) {
-    auto explicit_hue = hue->to_float().and_then(material_hue_from_degrees);
-    if (!explicit_hue)
-      return std::unexpected(std::move(explicit_hue.error()));
-    placement_hue.emplace(*explicit_hue);
-  } else if (auto world_client = as_ref<WorldClient>(world)) {
-    placement_hue.emplace(world_client->get().currentTemplate());
-  } else {
-    placement_hue.emplace(material_hue_shift());
-  }
-  return {};
+std::expected<void, StarException>
+MaterialItem::prepare_placement_hue_(std::optional<PlacementHue>& placementHue,
+                                     World const& world) const {
+    auto hue = instance_value("materialHueShift");
+    if (!hue)
+        return std::unexpected(std::move(hue.error()));
+    if (!hue->is_null()) {
+        auto explicitHue = hue->to_float().and_then(material_hue_from_degrees);
+        if (!explicitHue)
+            return std::unexpected(std::move(explicitHue.error()));
+        placementHue.emplace(*explicitHue);
+    } else if (auto worldClient = as_ref<WorldClient>(world)) {
+        placementHue.emplace(worldClient->get().current_template());
+    } else {
+        placementHue.emplace(material_hue_shift());
+    }
+    return {};
 }
 
-std::expected<MaterialHue, StarException> MaterialItem::placement_hue_at(PlacementHue const& placement_hue, Vec2I const& position) const {
-  if (std::holds_alternative<MaterialHue>(placement_hue))
-    return std::get<MaterialHue>(placement_hue);
-  auto const& world_template = *std::get<std::shared_ptr<WorldTemplate const>>(placement_hue);
-  auto biome_index = world_template.blockBiomeIndex(position[0], position[1]);
-  if (!biome_index)
-    return std::unexpected(std::move(biome_index.error()));
-  return world_template.biome_material_hue_shift(*biome_index, m_material);
+std::expected<MaterialHue, StarException>
+MaterialItem::placement_hue_at_(PlacementHue const& placementHue, Vec2I const& position) const {
+    if (std::holds_alternative<MaterialHue>(placementHue))
+        return std::get<MaterialHue>(placementHue);
+    auto const& worldTemplate = *std::get<std::shared_ptr<WorldTemplate const>>(placementHue);
+    auto biomeIndex = worldTemplate.block_biome_index(position[0], position[1]);
+    if (!biomeIndex)
+        return std::unexpected(std::move(biomeIndex.error()));
+    return worldTemplate.biome_material_hue_shift(*biomeIndex, material_);
 }
 
-}
+}  // namespace Star

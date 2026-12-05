@@ -14,18 +14,22 @@ namespace Star {
 
 class StatusEffectItem {
 public:
-  virtual void query_type(TypeQuery& query) const noexcept { query_type_of<StatusEffectItem>(*this, query); }
-  virtual std::string_view dynamic_type_name() const noexcept { return Star::type_name<StatusEffectItem>(); }
+    virtual void query_type(TypeQuery& query) const noexcept {
+        query_type_of<StatusEffectItem>(*this, query);
+    }
+    virtual std::string_view dynamic_type_name() const noexcept {
+        return Star::type_name<StatusEffectItem>();
+    }
 
-  virtual ~StatusEffectItem() = default;
-  [[nodiscard]]
-  virtual std::expected<List<PersistentStatusEffect>, StarException> statusEffects() const = 0;
+    virtual ~StatusEffectItem() = default;
+    [[nodiscard]]
+    virtual std::expected<List<PersistentStatusEffect>, StarException> status_effects() const = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.status_effect_item;
 
 export namespace Star {
-  using ::Star::StatusEffectItem;
+using ::Star::StatusEffectItem;
 }

@@ -27,14 +27,12 @@ import star.random;
 import star.periodic_function;
 import star.ordered_map;
 
-
 import star.animation;
 import star.particle;
 import star.animated_part_set;
 import star.light_source;
 import star.networked_animator;
 import star.humanoid;
-
 
 import star.font_texture_group;
 import star.anchor_types;
@@ -54,64 +52,75 @@ namespace Star {
 class Player;
 
 struct CharCreationExceptionTag {
-  static constexpr std::string_view name() { return "CharCreationException"; }
+    static constexpr std::string_view name() {
+        return "CharCreationException";
+    }
 };
 using CharCreationException = StarError<CharCreationExceptionTag, StarException>;
 
 class CharCreationPane : public Pane {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<CharCreationPane, Pane>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<CharCreationPane>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<CharCreationPane, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<CharCreationPane>();
+    }
 
-  // The callback here is either called with null (when the user hits the
-  // cancel button) or the newly created player (when the user hits the save
-  // button).
-  [[nodiscard]] static std::expected<std::shared_ptr<CharCreationPane>, StarException> create(GuiContext& guiContext, std::function<std::expected<void, StarException>(std::shared_ptr<Player>)> requestCloseFunc);
+    // The callback here is either called with null (when the user hits the
+    // cancel button) or the newly created player (when the user hits the save
+    // button).
+    [[nodiscard]] static std::expected<std::shared_ptr<CharCreationPane>, StarException>
+    create(GuiContext& guiContext,
+           std::function<std::expected<void, StarException>(std::shared_ptr<Player>)>
+               requestCloseFunc);
 
-  [[nodiscard]] std::expected<void, StarException> randomize();
-  [[nodiscard]] std::expected<void, StarException> randomize_name();
+    [[nodiscard]] std::expected<void, StarException> randomize();
+    [[nodiscard]] std::expected<void, StarException> randomize_name();
 
-  [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
-  [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> createTooltip(Vec2I const&) override;
-
+    [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
+    create_tooltip(Vec2I const&) override;
 private:
-  explicit CharCreationPane(GuiContext& guiContext);
-  [[nodiscard]] std::expected<void, StarException> init(std::function<std::expected<void, StarException>(std::shared_ptr<Player>)> requestCloseFunc);
-  [[nodiscard]] std::expected<void, StarException> nameBoxCallback(Widget& object);
+    explicit CharCreationPane(GuiContext& guiContext);
+    [[nodiscard]] std::expected<void, StarException>
+    init_(std::function<std::expected<void, StarException>(std::shared_ptr<Player>)>
+              requestCloseFunc);
+    [[nodiscard]] std::expected<void, StarException> name_box_callback_(Widget& object);
 
-  [[nodiscard]] std::expected<void, StarException> changed();
+    [[nodiscard]] std::expected<void, StarException> changed_();
 
-  [[nodiscard]] std::expected<void, StarException> createPlayer();
+    [[nodiscard]] std::expected<void, StarException> create_player_();
 
-  std::shared_ptr<Player> m_previewPlayer;
+    std::shared_ptr<Player> previewPlayer_;
 
-  StringList m_speciesList;
+    StringList speciesList_;
+    std::vector<std::size_t> speciesOverlayIndices_;
 
-  std::size_t m_speciesChoice;
-  std::size_t m_genderChoice;
-  std::size_t m_modeChoice;
-  std::size_t m_bodyColor;
-  std::size_t m_alty;
-  std::size_t m_hairChoice;
-  std::size_t m_heady;
-  std::size_t m_shirtChoice;
-  std::size_t m_shirtColor;
-  std::size_t m_pantsChoice;
-  std::size_t m_pantsColor;
-  std::size_t m_personality;
+    std::size_t speciesChoice_;
+    std::size_t genderChoice_;
+    bool syncingGenderButton_ = false;
+    std::size_t modeChoice_;
+    std::size_t bodyColor_;
+    std::size_t alty_;
+    std::size_t hairChoice_;
+    std::size_t heady_;
+    std::size_t shirtChoice_;
+    std::size_t shirtColor_;
+    std::size_t pantsChoice_;
+    std::size_t pantsColor_;
+    std::size_t personality_;
 };
 
-}
+}  // namespace Star
 
 export module star.char_creation;
 
 export namespace Star {
-  using ::Star::Player;
-  using ::Star::CharCreationExceptionTag;
-  using ::Star::CharCreationException;
-  using ::Star::CharCreationPane;
-}
+using ::Star::Player;
+using ::Star::CharCreationExceptionTag;
+using ::Star::CharCreationException;
+using ::Star::CharCreationPane;
+}  // namespace Star

@@ -374,7 +374,15 @@ Returns whether the player has completed the specified mission.
 
 #### `void` player.radioMessage(`Json` messageConfig, [`float` delay])
 
-Triggers the specified radio message for the player, either immediately or with the specified delay.
+Queues a catalog message by name or a custom configuration with a `messageId`.
+At each level, the ship's `speciesAiMessage` takes precedence over the player's
+`speciesMessage`. A catalog alias keeps the target's message ID. A delayed
+message retains the selection made when it was queued.
+
+`textSpeed = 0` displays the full text immediately. Scrolling text requires
+a positive `portraitSpeed`; zero is allowed when text is immediate.
+`portraitFrames` must fit a positive native `int`. Speeds and `persistTime`
+must be finite and nonnegative.
 
 ---
 
@@ -435,6 +443,12 @@ Sets whether the player is marked as having completed the intro instance.
 #### `void` player.warp(`String` warpAction, [`String` animation], [`bool` deploy])
 
 Immediately warps the player to the specified warp target, optionally using the specified warp animation and deployment.
+
+For a world destination, use `WorldId` or `WorldId=target`. An unsigned decimal
+integer such as `=123` selects an X coordinate; two integers separated by a
+literal dot, such as `=12.34`, select the position `(12, 34)`. Each coordinate
+must fit a signed 32-bit integer. Other target strings (for example `=12x34`)
+name a unique entity. The dot separates coordinates; it is not a decimal point.
 
 ---
 

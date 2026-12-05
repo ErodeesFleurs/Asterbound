@@ -30,6 +30,30 @@ function player.description() end
 ---@param description string
 function player.setDescription(description) end
 
+--- Set this player's aim position in world coordinates without moving the cursor.
+---@param position Vec2F
+function player.controlAimPosition(position) end
+
+--- Hold walk/shift. False or nil releases it.
+---@param shifting? boolean
+function player.controlShifting(shifting) end
+
+--- Press or release interact. Release before pressing again; nil releases.
+--- A secondary can sit and receive interaction messages, but cannot open UI.
+---@param pressed? boolean
+function player.controlTrigger(pressed) end
+
+--- Press or release primary/alternate fire; nil releases both.
+--- Names are case-insensitive; unknown modes raise an error.
+---@param mode? "primary"|"beginPrimary"|"endPrimary"|"alt"|"beginAlt"|"endAlt"
+function player.controlFire(mode) end
+
+--- Issue an ordinary input to this player; use nil to do nothing.
+--- Movement queued by a generic script is consumed on the next movement update.
+--- Renew movement each tick; held fire, shift and interact have explicit release actions.
+---@param action? "left"|"right"|"up"|"down"|"jump"|"beginTrigger"|"endTrigger"|"beginPrimaryFire"|"endPrimaryFire"|"beginAltFire"|"endAltFire"|"shift"|"unshift"|"special1"|"special2"|"special3"|"dropItem"
+function player.controlAction(action) end
+
 --- Requests a presentation-only movement animation for this simulation frame.
 --- Refresh in generic update with updateDelta=1; nil revokes, last call wins.
 --- Requests expire before the next player update, including postUpdate calls;
@@ -549,6 +573,12 @@ function player.abandonQuest(questId) end
 ---@param kind "preview"|"failed"|"complete"|"offer"
 ---@return QuestDialogView?
 function player.pendingQuestDialog(kind) end
+
+--- Acquires/reuses a lease for the first available kind in a dense 1-based priority array, without acknowledging it.
+--- Omitted kinds are not queried; repeated kinds use their first position.
+---@param priority ("preview"|"failed"|"complete"|"offer")[]
+---@return QuestDialogView?
+function player.nextQuestDialog(priority) end
 
 --- Rejects replaced quests and state cycles; acknowledged ephemeral quests may outlive the map entry.
 ---@param token integer

@@ -39,7 +39,6 @@ import star.logging;
 import star.listener;
 import star.ordered_set;
 
-
 import star.lua_root;
 import star.lua_components;
 import star.lua_actor_movement_component;
@@ -102,7 +101,6 @@ import star.radio_message_database;
 import star.player;
 import star.emote_entity;
 
-
 import star.net_element_basic_fields;
 import star.net_element_float_fields;
 import star.net_element_containers;
@@ -110,99 +108,112 @@ import star.net_element_group;
 
 namespace Star {
 
-class ActiveItem :
-  public Item,
-  public DurabilityItem,
-  public virtual ToolUserItem,
-  public virtual NetElementGroup {
+class ActiveItem : public Item,
+                   public DurabilityItem,
+                   public virtual ToolUserItem,
+                   public virtual NetElementGroup {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ActiveItem, Item, DurabilityItem, ToolUserItem, NetElementGroup>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ActiveItem>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ActiveItem, Item, DurabilityItem, ToolUserItem, NetElementGroup>(*this,
+                                                                                       query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ActiveItem>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ActiveItem>, StarException> create(Root& root, Json const& config, String const& directory, Json const& parameters = JsonObject());
+    [[nodiscard]] static std::expected<std::shared_ptr<ActiveItem>, StarException>
+    create(Root& root, Json const& config, String const& directory,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]] std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
-  [[nodiscard]] std::expected<void, StarException> uninit() override;
+    [[nodiscard]] std::expected<void, StarException> init(ToolUserEntity& owner,
+                                                          ToolHand hand) override;
+    [[nodiscard]] std::expected<void, StarException> uninit() override;
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]] std::expected<void, StarException>
+    update(float dt, FireMode fireMode, bool shifting,
+           HashSet<MoveControlType> const& moves) override;
 
-  [[nodiscard]] std::expected<List<DamageSource>, StarException> damageSources() const override;
-  [[nodiscard]] std::expected<List<PolyF>, StarException> shieldPolys() const override;
+    [[nodiscard]] std::expected<List<DamageSource>, StarException> damage_sources() const override;
+    [[nodiscard]] std::expected<List<PolyF>, StarException> shield_polys() const override;
 
-  [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException> force_regions() const override;
+    [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException>
+    force_regions() const override;
 
-  bool holdingItem() const;
-  std::optional<String> backArmFrame() const;
-  std::optional<String> frontArmFrame() const;
-  bool twoHandedGrip() const;
-  bool recoil() const;
-  bool outsideOfHand() const;
+    bool holding_item() const;
+    std::optional<String> back_arm_frame() const;
+    std::optional<String> front_arm_frame() const;
+    bool two_handed_grip() const;
+    bool recoil() const;
+    bool outside_of_hand() const;
 
-  float armAngle() const;
-  std::optional<Direction> facingDirection() const;
+    float arm_angle() const;
+    std::optional<Direction> facing_direction() const;
 
-  // Hand drawables are in hand-space, everything else is in world space.
-  [[nodiscard]] std::expected<List<Drawable>, StarException> handDrawables(float interpolation = 1.0f) const;
-  [[nodiscard]] std::expected<List<std::pair<Drawable, std::optional<EntityRenderLayer>>>, StarException> entityDrawables() const;
-  [[nodiscard]] std::expected<void, StarException> append_light_sources(List<LightSource>& lights, float interpolation = 1.0f) const;
-  [[nodiscard]] std::expected<List<std::shared_ptr<AudioInstance>>, StarException> pullNewAudios();
-  [[nodiscard]] std::expected<List<Particle>, StarException> pullNewParticles();
+    // Hand drawables are in hand-space, everything else is in world space.
+    [[nodiscard]] std::expected<List<Drawable>, StarException>
+    hand_drawables(float interpolation = 1.0f) const;
+    [[nodiscard]] std::expected<List<std::pair<Drawable, std::optional<EntityRenderLayer>>>,
+                                StarException>
+    entity_drawables() const;
+    [[nodiscard]] std::expected<void, StarException>
+    append_light_sources(List<LightSource>& lights, float interpolation = 1.0f) const;
+    [[nodiscard]] std::expected<List<std::shared_ptr<AudioInstance>>, StarException>
+    pull_new_audios();
+    [[nodiscard]] std::expected<List<Particle>, StarException> pull_new_particles();
 
-  std::optional<String> cursor() const;
+    std::optional<String> cursor() const;
 
-  [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message, JsonArray const& args = {});
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
+                                                        JsonArray const& args = {});
 
-  [[nodiscard]] std::expected<float, StarException> durabilityStatus() override;
-
+    [[nodiscard]] std::expected<float, StarException> durability_status() override;
 private:
-  explicit ActiveItem(Root& root) : Item(root), m_script(root), m_scriptedAnimator(root) {}
-  [[nodiscard]]
-  std::expected<Vec2F, StarException> armPosition(Vec2F const& offset) const;
-  [[nodiscard]]
-  std::expected<Vec2F, StarException> handPosition(Vec2F const& offset) const;
+    explicit ActiveItem(Root& root) : Item(root), script_(root), scriptedAnimator_(root) {}
+    [[nodiscard]]
+    std::expected<Vec2F, StarException> arm_position_(Vec2F const& offset) const;
+    [[nodiscard]]
+    std::expected<Vec2F, StarException> hand_position_(Vec2F const& offset) const;
 
-  [[nodiscard]]
-  std::expected<LuaCallbacks, StarException> makeActiveItemCallbacks();
-  [[nodiscard]]
-  std::expected<LuaCallbacks, StarException> makeScriptedAnimationCallbacks();
+    [[nodiscard]]
+    std::expected<LuaCallbacks, StarException> make_active_item_callbacks_();
+    [[nodiscard]]
+    std::expected<LuaCallbacks, StarException> make_scripted_animation_callbacks_();
 
-  mutable LuaActionScript m_script;
+    mutable LuaActionScript script_;
 
-  std::shared_ptr<NetworkedAnimator> m_itemAnimator;
-  NetworkedAnimator::DynamicTarget m_itemAnimatorDynamicTarget;
+    std::shared_ptr<NetworkedAnimator> itemAnimator_;
+    NetworkedAnimator::DynamicTarget itemAnimatorDynamicTarget_;
 
-  mutable LuaAnimationScript m_scriptedAnimator;
+    mutable LuaAnimationScript scriptedAnimator_;
 
-  HashMap<std::shared_ptr<AudioInstance>, Vec2F> m_activeAudio;
+    HashMap<std::shared_ptr<AudioInstance>, Vec2F> activeAudio_;
 
-  FireMode m_currentFireMode;
-  std::optional<String> m_cursor;
+    FireMode currentFireMode_;
+    std::optional<String> cursor_;
 
-  NetElementBool m_holdingItem;
-  NetElementData<std::optional<String>> m_backArmFrame;
-  NetElementData<std::optional<String>> m_frontArmFrame;
-  NetElementBool m_twoHandedGrip;
-  NetElementBool m_recoil;
-  NetElementBool m_outsideOfHand;
-  NetElementFloat m_armAngle;
-  NetElementData<std::optional<Direction>> m_facingDirection;
-  NetElementData<List<DamageSource>> m_damageSources;
-  NetElementData<List<DamageSource>> m_itemDamageSources;
-  NetElementData<List<PolyF>> m_shieldPolys;
-  NetElementData<List<PolyF>> m_itemShieldPolys;
-  NetElementData<List<PhysicsForceRegion>> m_force_regions;
-  NetElementData<List<PhysicsForceRegion>> m_item_force_regions;
-  NetElementHashMap<String, Json> m_scriptedAnimationParameters;
+    NetElementBool holdingItem_;
+    NetElementData<std::optional<String>> backArmFrame_;
+    NetElementData<std::optional<String>> frontArmFrame_;
+    NetElementBool twoHandedGrip_;
+    NetElementBool recoil_;
+    NetElementBool outsideOfHand_;
+    NetElementFloat armAngle_;
+    NetElementData<std::optional<Direction>> facingDirection_;
+    NetElementData<List<DamageSource>> damageSources_;
+    NetElementData<List<DamageSource>> itemDamageSources_;
+    NetElementData<List<PolyF>> shieldPolys_;
+    NetElementData<List<PolyF>> itemShieldPolys_;
+    NetElementData<List<PhysicsForceRegion>> forceRegions_;
+    NetElementData<List<PhysicsForceRegion>> itemForceRegions_;
+    NetElementHashMap<String, Json> scriptedAnimationParameters_;
 };
 
-}
+}  // namespace Star
 
 export module star.active_item;
 
 export namespace Star {
-  using ::Star::ActiveItem;
+using ::Star::ActiveItem;
 }

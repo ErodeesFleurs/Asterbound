@@ -10,31 +10,39 @@ namespace Star {
 class Root;
 
 struct StagehandDatabaseExceptionTag {
-  static constexpr std::string_view name() { return "StagehandDatabaseException"; }
+    static constexpr std::string_view name() {
+        return "StagehandDatabaseException";
+    }
 };
 using StagehandDatabaseException = StarError<StagehandDatabaseExceptionTag, StarException>;
 
 class Stagehand;
 
 class StagehandDatabase {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<StagehandDatabase>, StarException> create(Root& root);
+    explicit StagehandDatabase(ConstructionKey, Root& root) : root_(root) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<StagehandDatabase>, StarException>
+    create(Root& root);
 
-  [[nodiscard]] std::expected<std::shared_ptr<Stagehand>, StarException> createStagehand(String const& stagehandType, Json const& extraConfig = Json()) const;
-
+    [[nodiscard]] std::expected<std::shared_ptr<Stagehand>, StarException>
+    create_stagehand(String const& stagehandType, Json const& overrides = {}) const;
 private:
-  explicit StagehandDatabase(Root& root) : m_root(root) {}
-  Root& m_root;
-  StringMap<Json> m_stagehandTypes;
+    [[nodiscard]] std::expected<void, StarException> register_type_(Json&& config);
+
+    Root& root_;
+    StringMap<Json> stagehandTypes_;
 };
 
-}
+}  // namespace Star
 
 export module star.stagehand_database;
 
 export namespace Star {
-  using ::Star::StagehandDatabaseExceptionTag;
-  using ::Star::StagehandDatabaseException;
-  using ::Star::Stagehand;
-  using ::Star::StagehandDatabase;
-}
+using ::Star::StagehandDatabaseExceptionTag;
+using ::Star::StagehandDatabaseException;
+using ::Star::Stagehand;
+using ::Star::StagehandDatabase;
+}  // namespace Star

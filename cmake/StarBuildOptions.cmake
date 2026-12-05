@@ -122,6 +122,15 @@ set(star_fast_math_options
   -fno-trapping-math -fno-rounding-math -ffp-contract=fast
   -fcomplex-arithmetic=basic)
 
+# Pixel and texel arithmetic must not inherit approximate reciprocals or
+# reassociation. Leave optimization, math errno and the shared BMI complex
+# arithmetic mode alone. Source options follow the target's release defaults.
+function(star_image_math)
+  set_property(SOURCE ${ARGN} APPEND PROPERTY COMPILE_OPTIONS
+    -fhonor-infinities -fhonor-nans -fsigned-zeros -fno-approx-func
+    -fno-associative-math -fno-reciprocal-math -ffp-contract=off)
+endfunction()
+
 foreach(config RelWithAsserts RelWithDebInfo Release)
   star_default_compile_options(${config} optimization -O3)
   star_default_compile_options(${config} math ${star_fast_math_options})

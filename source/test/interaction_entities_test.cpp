@@ -2,149 +2,535 @@
 
 import std;
 import star.algorithm;
+import star.assets;
+import star.byte_array;
 import star.entity;
+import star.entity_factory;
 import star.file;
+import star.format;
 import star.game_test;
 import star.game_types;
 import star.interaction_types;
 import star.interactive_entity;
 import star.json;
+import star.lounging_entities;
 import star.lua;
 import star.monster;
 import star.monster_database;
+import star.net_compatibility;
 import star.npc;
 import star.npc_database;
 import star.object;
 import star.object_database;
+import star.rect;
 import star.root;
 import star.scripted_entity;
 import star.string;
 import star.list;
 import star.vector;
 import star.vehicle;
+import star.vehicle_database;
 import star.world_server;
 
 using namespace Star;
 
 namespace {
 
-void expect_action(InteractiveEntity& entity, InteractRequest const& request, InteractActionType type, Json data = {}) {
-  auto action = entity.interact(request);
-  ASSERT_TRUE(action) << action.error().what();
-  EXPECT_EQ(action->type, type);
-  EXPECT_EQ(action->data, data);
-  if (type != InteractActionType::None)
-    EXPECT_EQ(action->entity_id, request.target_id);
+std::expected<std::unique_ptr<Root>, StarException>
+make_entity_asset_root(GameTest& fixture, String const& directory,
+                       std::initializer_list<std::pair<String, String>> files) {
+    auto overlay = File::relative_to(directory, "assets");
+    for (auto const& [name, contents] : files) {
+        auto path = File::relative_to(overlay, name);
+        if (auto created = File::create_directories(File::dir_name(path)); !created)
+            return std::unexpected(std::move(created.error()));
+        if (auto written = File::write_file(contents, path); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    auto settings = fixture.root_settings();
+    settings.assetSources.push_back(overlay);
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.runtimeConfigFile = {};
+    settings.logDirectory = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    return Root::create(std::move(settings));
+}
+
+void expect_action(InteractiveEntity& entity, InteractRequest const& request,
+                   InteractActionType type, Json data = {}) {
+    auto action = entity.interact(request);
+    ASSERT_TRUE(action) << action.error().what();
+    EXPECT_EQ(action->type, type);
+    EXPECT_EQ(action->data, data);
+    if (type != InteractActionType::None)
+        EXPECT_EQ(action->entityId, request.targetId);
 }
 
 void expect_actor_script(InteractiveEntity& entity, ScriptedEntity& script, EntityId id) {
-  InteractRequest request{37, {13, 19}, id, {0, 0}};
-  expect_action(entity, request, InteractActionType::None);
-  ASSERT_TRUE(script.eval_script("function interact() return nil end"));
-  expect_action(entity, request, InteractActionType::None);
-  ASSERT_TRUE(script.eval_script("function interact(r) return {'Message', {r.sourceId, r.sourcePosition}} end"));
-  expect_action(entity, request, InteractActionType::Message, JsonArray{37, JsonArray{13, 19}});
+    InteractRequest request{37, {13, 19}, id, {0, 0}};
+    expect_action(entity, request, InteractActionType::None);
+    ASSERT_TRUE(script.eval_script("function interact() return nil end"));
+    expect_action(entity, request, InteractActionType::None);
+    ASSERT_TRUE(script.eval_script(
+        "function interact(r) return {'Message', {r.sourceId, r.sourcePosition}} end"));
+    expect_action(entity, request, InteractActionType::Message, JsonArray{37, JsonArray{13, 19}});
 }
 
-const GameTestRegistration entity_scripts("InteractionEntities", "ObjectNpcAndMonsterFallbacks", [](GameTest& fixture) {
-  auto& root = fixture.root();
-  auto file = File::ephemeral_file(root.random());
-  ASSERT_TRUE(file);
-  auto world = WorldServer::create(root, {128, 128}, std::move(*file));
-  ASSERT_TRUE(world) << world.error().what();
-  auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+const GameTestRegistration
+    ENTITY_SCRIPTS("InteractionEntities", "ObjectNpcAndMonsterFallbacks", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, {128, 128}, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
 
-  auto objects = root.object_database();
-  ASSERT_TRUE(objects);
-  auto object = (*objects)->create_object("stoneteleporter", JsonObject{{"scripts", JsonArray{}},
-      {"interactAction", "ShowPopup"}, {"interactData", "configured"}});
-  ASSERT_TRUE(object) << object.error().what();
-  ASSERT_TRUE((*object)->set_tile_position({126, 53}));
-  ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
-  auto release_object = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
-  InteractRequest request{37, {1, 57}, 1, {0, 0}};
-  expect_action(**object, request, InteractActionType::ShowPopup, "configured");
-  ASSERT_TRUE((*object)->eval_script("function onInteraction() return nil end"));
-  expect_action(**object, request, InteractActionType::None);
-  ASSERT_TRUE((*object)->eval_script("function onInteraction(r) return {'Message', {r.sourceId, r.source}} end"));
-  expect_action(**object, request, InteractActionType::Message, JsonArray{37, JsonArray{3, 4}});
+        auto objects = root.object_database();
+        ASSERT_TRUE(objects);
+        auto object = (*objects)->create_object("stoneteleporter",
+                                                JsonObject{{"scripts", JsonArray{}},
+                                                           {"interactAction", "ShowPopup"},
+                                                           {"interactData", "configured"}});
+        ASSERT_TRUE(object) << object.error().what();
+        ASSERT_TRUE((*object)->set_tile_position({126, 53}));
+        ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
+        auto releaseObject = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
+        InteractRequest request{37, {1, 57}, 1, {0, 0}};
+        expect_action(**object, request, InteractActionType::ShowPopup, "configured");
+        ASSERT_TRUE((*object)->eval_script("function onInteraction() return nil end"));
+        expect_action(**object, request, InteractActionType::None);
+        ASSERT_TRUE((*object)->eval_script(
+            "function onInteraction(r) return {'Message', {r.sourceId, r.source}} end"));
+        expect_action(**object, request, InteractActionType::Message,
+                      JsonArray{37, JsonArray{3, 4}});
 
-  auto npcs = root.npc_database();
-  ASSERT_TRUE(npcs);
-  auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
-  ASSERT_TRUE(villager) << villager.error().what();
-  villager->scripts.clear();
-  auto npc = (*npcs)->create_npc(std::move(*villager));
-  ASSERT_TRUE(npc) << npc.error().what();
-  ASSERT_TRUE((*npc)->init(**world, 2, EntityMode::Master));
-  auto release_npc = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
-  expect_actor_script(**npc, **npc, 2);
+        auto npcs = root.npc_database();
+        ASSERT_TRUE(npcs);
+        auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(villager) << villager.error().what();
+        villager->scripts.clear();
+        auto npc = (*npcs)->create_npc(std::move(*villager));
+        ASSERT_TRUE(npc) << npc.error().what();
+        ASSERT_TRUE((*npc)->init(**world, 2, EntityMode::Master));
+        auto releaseNpc = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
+        expect_actor_script(**npc, **npc, 2);
 
-  auto monsters = root.monster_database();
-  ASSERT_TRUE(monsters);
-  auto poptop = (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
-  ASSERT_TRUE(poptop) << poptop.error().what();
-  auto monster = (*monsters)->create_monster(std::move(*poptop), 1);
-  ASSERT_TRUE(monster) << monster.error().what();
-  ASSERT_TRUE((*monster)->init(**world, 3, EntityMode::Master));
-  auto release_monster = make_scope_exit([&] { EXPECT_TRUE((*monster)->uninit()); });
-  expect_actor_script(**monster, **monster, 3);
-});
+        auto monsters = root.monster_database();
+        ASSERT_TRUE(monsters);
+        auto poptop =
+            (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(poptop) << poptop.error().what();
+        auto monster = (*monsters)->create_monster(std::move(*poptop), 1);
+        ASSERT_TRUE(monster) << monster.error().what();
+        ASSERT_TRUE((*monster)->init(**world, 3, EntityMode::Master));
+        auto releaseMonster = make_scope_exit([&] { EXPECT_TRUE((*monster)->uninit()); });
+        expect_actor_script(**monster, **monster, 3);
+    });
 
-const GameTestRegistration vehicle_seats("InteractionEntities", "VehicleEnabledSeatsAndAnchorOrder", [](GameTest& fixture) {
-  auto& root = fixture.root();
-  auto file = File::ephemeral_file(root.random());
-  ASSERT_TRUE(file);
-  auto world = WorldServer::create(root, {128, 128}, std::move(*file));
-  ASSERT_TRUE(world) << world.error().what();
-  auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-  auto config = Json::parse(R"({
+const GameTestRegistration VEHICLE_SEATS(
+    "InteractionEntities", "VehicleEnabledSeatsAndAnchorOrder", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, {128, 128}, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto config = Json::parse(R"({
     "name":"interaction-seat-test", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
     "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
     "animation":{"animatedParts":{"stateTypes":{},"parts":{"body":{"properties":{"left":[-1,0],"right":[1,0]}}}}}
   })");
-  ASSERT_TRUE(config);
-  auto seat = [](String anchor, bool enabled) -> Json {
-    return JsonObject{{"part", "body"}, {"partAnchor", std::move(anchor)}, {"enabled", enabled}};
-  };
-  InteractRequest request{37, {12, 31}, 1, {20, 20}};
-  auto exercise = [&](JsonObject seats, InteractActionType type, Json data) {
-    auto vehicle = Vehicle::create(root, *config, "/", JsonObject{{"loungePositions", std::move(seats)}});
-    ASSERT_TRUE(vehicle) << vehicle.error().what();
-    (*vehicle)->setPosition({20, 20});
-    ASSERT_TRUE((*vehicle)->init(**world, 1, EntityMode::Master));
-    auto release = make_scope_exit([&] { EXPECT_TRUE((*vehicle)->uninit()); });
-    expect_action(**vehicle, request, type, data);
-    ASSERT_TRUE((*vehicle)->eval_script("function onInteraction() return nil end"));
-    expect_action(**vehicle, request, type, data);
-    ASSERT_TRUE((*vehicle)->eval_script("function onInteraction(r) return {'Message', {r.sourceId,r.sourcePosition,r.interactPosition}} end"));
-    expect_action(**vehicle, request, InteractActionType::Message, JsonArray{37, JsonArray{12, 31}, JsonArray{20, 20}});
-  };
-  exercise({}, InteractActionType::None, {});
-  exercise({{"a", seat("missing", false)}}, InteractActionType::None, {});
-  exercise({{"a", seat("missing", false)}, {"b", seat("missing", false)}}, InteractActionType::None, {});
-  exercise({{"a", seat("missing", false)}, {"b", seat("missing", true)}}, InteractActionType::SitDown, 1);
-  exercise({{"a", seat("left", true)}, {"b", seat("right", true)}}, InteractActionType::SitDown, 0);
-  request.interact_position = {21, 20};
-  auto contested = Vehicle::create(root, *config, "/", JsonObject{{"loungePositions", JsonObject{
-      {"a", seat("left", true)}, {"b", seat("right", true)}, {"c", seat("right", true)}}}});
-  ASSERT_TRUE(contested) << contested.error().what();
-  (*contested)->setPosition({20, 20});
-  ASSERT_TRUE((*contested)->init(**world, 1, EntityMode::Master));
-  auto release = make_scope_exit([&] { EXPECT_TRUE((*contested)->uninit()); });
-  expect_action(**contested, request, InteractActionType::SitDown, 1);
+        ASSERT_TRUE(config);
+        auto seat = [](String anchor, bool enabled) -> Json {
+            return JsonObject{{"part", "body"},
+                              {"partAnchor", std::move(anchor)},
+                              {"enabled", enabled}};
+        };
+        InteractRequest request{37, {12, 31}, 1, {20, 20}};
+        auto exercise = [&](JsonObject seats, InteractActionType type, Json data) {
+            auto vehicle = Vehicle::create(root, *config, "/",
+                                           JsonObject{{"loungePositions", std::move(seats)}});
+            ASSERT_TRUE(vehicle) << vehicle.error().what();
+            (*vehicle)->set_position({20, 20});
+            ASSERT_TRUE((*vehicle)->init(**world, 1, EntityMode::Master));
+            auto release = make_scope_exit([&] { EXPECT_TRUE((*vehicle)->uninit()); });
+            expect_action(**vehicle, request, type, data);
+            ASSERT_TRUE((*vehicle)->eval_script("function onInteraction() return nil end"));
+            expect_action(**vehicle, request, type, data);
+            ASSERT_TRUE(
+                (*vehicle)->eval_script("function onInteraction(r) return {'Message', "
+                                        "{r.sourceId,r.sourcePosition,r.interactPosition}} end"));
+            expect_action(**vehicle, request, InteractActionType::Message,
+                          JsonArray{37, JsonArray{12, 31}, JsonArray{20, 20}});
+        };
+        exercise({}, InteractActionType::None, {});
+        exercise({{"a", seat("missing", false)}}, InteractActionType::None, {});
+        exercise({{"a", seat("missing", false)}, {"b", seat("missing", false)}},
+                 InteractActionType::None, {});
+        exercise({{"a", seat("missing", false)}, {"b", seat("missing", true)}},
+                 InteractActionType::SitDown, 1);
+        exercise({{"a", seat("left", true)}, {"b", seat("right", true)}},
+                 InteractActionType::SitDown, 0);
+        request.interactPosition = {21, 20};
+        auto contested = Vehicle::create(root, *config, "/",
+                                         JsonObject{{"loungePositions",
+                                                     JsonObject{{"a", seat("left", true)},
+                                                                {"b", seat("right", true)},
+                                                                {"c", seat("right", true)}}}});
+        ASSERT_TRUE(contested) << contested.error().what();
+        (*contested)->set_position({20, 20});
+        ASSERT_TRUE((*contested)->init(**world, 1, EntityMode::Master));
+        auto release = make_scope_exit([&] { EXPECT_TRUE((*contested)->uninit()); });
+        expect_action(**contested, request, InteractActionType::SitDown, 1);
 
-  auto broken = Vehicle::create(root, *config, "/", JsonObject{{"loungePositions", JsonObject{
-      {"a", seat("missing-winner", true)}, {"b", seat("missing-candidate", true)}}}});
-  ASSERT_TRUE(broken) << broken.error().what();
-  request.target_id = 2;
-  ASSERT_TRUE((*broken)->init(**world, 2, EntityMode::Master));
-  auto release_broken = make_scope_exit([&] { EXPECT_TRUE((*broken)->uninit()); });
-  auto error = (*broken)->interact(request);
-  ASSERT_FALSE(error);
-  EXPECT_NE(std::string_view(error.error().what()).find("missing-candidate"), std::string_view::npos);
-  ASSERT_TRUE((*broken)->eval_script("function onInteraction() return 'ShowPopup' end"));
-  expect_action(**broken, request, InteractActionType::ShowPopup);
-});
+        auto broken =
+            Vehicle::create(root, *config, "/",
+                            JsonObject{{"loungePositions",
+                                        JsonObject{{"a", seat("missing-winner", true)},
+                                                   {"b", seat("missing-candidate", true)}}}});
+        ASSERT_TRUE(broken) << broken.error().what();
+        request.targetId = 2;
+        ASSERT_TRUE((*broken)->init(**world, 2, EntityMode::Master));
+        auto releaseBroken = make_scope_exit([&] { EXPECT_TRUE((*broken)->uninit()); });
+        auto error = (*broken)->interact(request);
+        ASSERT_FALSE(error);
+        EXPECT_NE(std::string_view(error.error().what()).find("missing-candidate"),
+                  std::string_view::npos);
+        ASSERT_TRUE((*broken)->eval_script("function onInteraction() return 'ShowPopup' end"));
+        expect_action(**broken, request, InteractActionType::ShowPopup);
+    });
 
-}
+const GameTestRegistration VEHICLE_CONTROL(
+    "InteractionEntities", "VehicleControlSnapshotsAreAtomicAndPerSender", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, {128, 128}, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto config = Json::parse(R"({
+    "name":"vehicle-control-test", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
+    "slaveControlHeartbeat":1, "movementSettings":{},
+    "animation":{"animatedParts":{"stateTypes":{},"parts":{"body":{"properties":{"seat":[0,0]}}}}},
+    "loungePositions":{"a":{"part":"body","partAnchor":"seat"},
+                       "b":{"part":"body","partAnchor":"seat"}}
+  })");
+        ASSERT_TRUE(config) << config.error().what();
+        float timeStep = root.timing().time_step();
+        auto vehicle = Vehicle::create(root, *config, "/",
+                                       JsonObject{{"slaveControlTimeout", 2.5f * timeStep}});
+        ASSERT_TRUE(vehicle) << vehicle.error().what();
+        (*vehicle)->set_position({20, 20});
+        ASSERT_TRUE((*vehicle)->init(**world, 1, EntityMode::Master));
+        auto release = make_scope_exit([&] { EXPECT_TRUE((*vehicle)->uninit()); });
+
+        constexpr ConnectionId FIRST = 17;
+        constexpr ConnectionId SECOND = 31;
+        auto expectLua = [&](String const& code, bool expected) {
+            auto value = (*vehicle)->eval_script(code);
+            ASSERT_TRUE(value) << value.error().what();
+            ASSERT_TRUE(*value);
+            EXPECT_EQ(**value, LuaValue(expected)) << code.utf8();
+        };
+
+        // No query or control_on has created either key before the first heartbeat.
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "CoNtRoL_AlL",
+                                                {0, JsonArray{"jUmP", "Walk", "Walk"}}));
+        expectLua("return vehicle.controlHeld('a', 'Jump') and vehicle.shiftingHeld('a')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_on", {0, "Jump"}));
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {1, JsonArray{"Jump"}}));
+        ASSERT_TRUE((*vehicle)->lounge_control(0, LoungeControl::Up));
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{"Right"}}));
+        expectLua("return vehicle.controlHeld('a', 'Right') and vehicle.controlHeld('a', 'Jump') "
+                   "and vehicle.controlHeld('a', 'Up') and not vehicle.shiftingHeld('a')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{}}));
+        expectLua("return not vehicle.controlHeld('a', 'Right') "
+                   "and vehicle.controlHeld('a', 'Jump') and vehicle.controlHeld('b', 'Jump') "
+                   "and vehicle.controlHeld('a', 'Up')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_off", {0, "Jump"}));
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_off", {0, "AltFire"}));
+        expectLua("return vehicle.controlHeld('a', 'Jump') or vehicle.controlHeld('a', 'AltFire')",
+                   false);
+
+        ASSERT_TRUE((*vehicle)->eval_script(
+            "message.setHandler('WireProbe', function(name, isLocal, arg) "
+            "return {name, isLocal, arg} end)"));
+        auto custom = (*vehicle)->receive_message(SERVER_CONNECTION_ID, "WireProbe", {42});
+        ASSERT_TRUE(custom) << custom.error().what();
+        ASSERT_TRUE(*custom && std::holds_alternative<Json>(**custom));
+        EXPECT_EQ(std::get<Json>(**custom), Json(JsonArray{"WireProbe", true, 42}));
+
+        // Two ticks leave half a tick on each sender's lease.
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_on", {0, "Right"}));
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_on", {0, "Down"}));
+        ASSERT_TRUE((*vehicle)->update(timeStep, 0));
+        ASSERT_TRUE((*vehicle)->update(timeStep, 1));
+        expectLua("return vehicle.controlHeld('a', 'Up')", false);
+        EXPECT_FALSE((*vehicle)->receive_message(FIRST, "control_all",
+                                                 {0, JsonArray{"Left", "NotAControl"}}));
+        EXPECT_FALSE((*vehicle)->receive_message(
+            FIRST, "control_all", {0, JsonArray{"Left", Json(std::string("Jump\xff"))}}));
+        EXPECT_FALSE((*vehicle)->receive_message(
+            FIRST, String(std::string("control_all_\xff")), {0, JsonArray{"Left"}}));
+
+        expectLua("return vehicle.controlHeld('a', 'Right') "
+                   "and not vehicle.controlHeld('a', 'Left')", true);
+        ASSERT_TRUE((*vehicle)->receive_message(SECOND, "AiM", {0, 12, 34}));
+        EXPECT_FALSE((*vehicle)->receive_message(FIRST, "aim", {0, 99, "invalid"}));
+        expectLua("local aim = vehicle.aimPosition('a'); return aim[1] == 12 and aim[2] == 34",
+                   true);
+        // The rejected packets did not extend FIRST's lease. SECOND's valid aim did.
+        ASSERT_TRUE((*vehicle)->update(timeStep, 2));
+        expectLua("return not vehicle.controlHeld('a', 'Right') "
+                   "and not vehicle.controlHeld('b', 'Jump') and vehicle.controlHeld('a', 'Down')",
+                   true);
+        ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{"Left"}}));
+        expectLua("return vehicle.controlHeld('a', 'Left') "
+                   "and not vehicle.controlHeld('a', 'Right')", true);
+    });
+
+const GameTestRegistration ENTITY_DISK_REPAIR(
+    "InteractionEntities", "DiskRepairRestoresMonsterNpcAndVehicleState", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_entity_asset_root(fixture, *directory, {
+            {"_metadata", R"({
+    "name":"entity_disk_repair_fixture",
+    "errorHandlers":{
+      "monster":["/entity-disk-repair.lua"],
+      "npc":["/entity-disk-repair.lua"],
+      "vehicle":["/entity-disk-repair.lua"]
+    }
+  })"},
+            {"entity-disk-repair.lua", R"(
+    function error(store, message)
+      assert(message:find("scriptStorage", 1, true), message)
+      local state = store.state or store
+      state.scriptStorage = {repairMarker = "restored"}
+      return store
+    end
+  )"},
+            {"entity-disk-repair.vehicle", R"({
+    "name":"entity-disk-repair-vehicle", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
+    "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
+    "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
+  })"},
+        });
+        ASSERT_TRUE(root) << root.error().what();
+
+        auto removeScriptStorage = [](Json const& state) { return state.erase("scriptStorage"); };
+        auto scriptStorage = [](Json const& state) { return state.get("scriptStorage"); };
+        Json restoredStorage = JsonObject{{"repairMarker", "restored"}};
+
+        auto monsters = (*root)->monster_database();
+        ASSERT_TRUE(monsters) << monsters.error().what();
+        auto poptop =
+            (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
+        ASSERT_TRUE(poptop) << poptop.error().what();
+        auto monster = (*monsters)->create_monster(std::move(*poptop), 1);
+        ASSERT_TRUE(monster) << monster.error().what();
+        Vec2F monsterPosition(17.5f, 27.25f);
+        (*monster)->set_position(monsterPosition);
+        auto monsterStore = (*monster)->disk_store().and_then(removeScriptStorage);
+        ASSERT_TRUE(monsterStore) << monsterStore.error().what();
+        auto restoredMonster = (*monsters)->disk_load_monster(*monsterStore);
+        ASSERT_TRUE(restoredMonster) << restoredMonster.error().what();
+        EXPECT_EQ((*restoredMonster)->type_name(), String("poptop"));
+        EXPECT_EQ((*restoredMonster)->position(), monsterPosition);
+        EXPECT_EQ((*restoredMonster)->disk_store().and_then(scriptStorage), restoredStorage);
+
+        auto npcs = (*root)->npc_database();
+        ASSERT_TRUE(npcs) << npcs.error().what();
+        auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(villager) << villager.error().what();
+        auto npc = (*npcs)->create_npc(std::move(*villager));
+        ASSERT_TRUE(npc) << npc.error().what();
+        Vec2F npcPosition(37.5f, 47.25f);
+        (*npc)->set_position(npcPosition);
+        auto npcStore = (*npc)->disk_store().and_then(removeScriptStorage);
+        ASSERT_TRUE(npcStore) << npcStore.error().what();
+        auto restoredNpc = (*npcs)->disk_load_npc(*npcStore);
+        ASSERT_TRUE(restoredNpc) << restoredNpc.error().what();
+        EXPECT_EQ((*restoredNpc)->npc_type(), String("villager"));
+        EXPECT_EQ((*restoredNpc)->position(), npcPosition);
+        EXPECT_EQ((*restoredNpc)->disk_store().and_then(scriptStorage), restoredStorage);
+
+        auto vehicles = (*root)->vehicle_database();
+        ASSERT_TRUE(vehicles) << vehicles.error().what();
+        auto vehicle = (*vehicles)->create("entity-disk-repair-vehicle", JsonObject{});
+        ASSERT_TRUE(vehicle) << vehicle.error().what();
+        Vec2F vehiclePosition(57.5f, 67.25f);
+        (*vehicle)->set_position(vehiclePosition);
+        auto vehicleStore = (*vehicles)->disk_store(**vehicle);
+        ASSERT_TRUE(vehicleStore) << vehicleStore.error().what();
+        auto brokenState = vehicleStore->get("state").and_then(removeScriptStorage);
+        ASSERT_TRUE(brokenState) << brokenState.error().what();
+        auto brokenVehicle = vehicleStore->set("state", std::move(*brokenState));
+        ASSERT_TRUE(brokenVehicle) << brokenVehicle.error().what();
+        auto restoredVehicle = (*vehicles)->disk_load(*brokenVehicle);
+        ASSERT_TRUE(restoredVehicle) << restoredVehicle.error().what();
+        EXPECT_EQ((*restoredVehicle)->name(), String("entity-disk-repair-vehicle"));
+        EXPECT_EQ((*restoredVehicle)->position(), vehiclePosition);
+        EXPECT_EQ((*restoredVehicle)->disk_store().and_then(scriptStorage), restoredStorage);
+    });
+
+const GameTestRegistration VEHICLE_DUPLICATE(
+    "InteractionEntities", "VehicleCatalogDuplicateReportsSecondScannedAsset", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_entity_asset_root(fixture, *directory, {
+            {"_metadata", R"({"name":"vehicle_duplicate_fixture"})"},
+            {"vehicle-duplicate-probe/a.vehicle", R"({"name":"vehicle-duplicate-probe"})"},
+            {"vehicle-duplicate-probe/b.vehicle", R"({"name":"vehicle-duplicate-probe"})"},
+        });
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto files = (*assets)->scan_extension("vehicle");
+        ASSERT_TRUE(files) << files.error().what();
+        // The extension index, not filename order, determines which declaration is rejected.
+        auto duplicates = files->get() | std::views::filter([](auto const& file) {
+            return file.string() == "/vehicle-duplicate-probe/a.vehicle" ||
+                   file.string() == "/vehicle-duplicate-probe/b.vehicle";
+        });
+        auto first = duplicates.begin();
+        ASSERT_TRUE(first != duplicates.end());
+        auto second = std::next(first);
+        ASSERT_TRUE(second != duplicates.end());
+
+        auto catalog = (*root)->vehicle_database();
+        ASSERT_FALSE(catalog);
+        auto const& diagnostic = *catalog.error().diagnostic_summary();
+        EXPECT_EQ(diagnostic.asset, second->string().utf8()) << catalog.error().what();
+        EXPECT_TRUE(diagnostic.reason.contains("'vehicle-duplicate-probe'"))
+            << catalog.error().what();
+        EXPECT_TRUE(diagnostic.assetProvider.contains("vehicle_duplicate_fixture"))
+            << catalog.error().what();
+    });
+
+const GameTestRegistration VEHICLE_RELATIVE_ASSETS(
+    "InteractionEntities", "VehicleCatalogResolvesRelativeScriptAndAnimation", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_entity_asset_root(fixture, *directory, {
+            {"vehicle-relative-probe/catalog/drive.vehicle", R"({
+    "name":"vehicle-relative-probe", "script":"scripts/drive.lua", "boundBox":[-1,-1,1,1],
+    "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
+    "animation":"anim/drive.animation"
+  })"},
+            {"vehicle-relative-probe/catalog/scripts/drive.lua", R"(
+    function onInteraction()
+      local mount = animator.partPoint("body", "mount")
+      return {"Message", {"relative-script", mount[1], mount[2]}}
+    end
+  )"},
+            {"vehicle-relative-probe/catalog/anim/drive.animation", R"({
+    "animatedParts":{"stateTypes":{},"parts":{"body":{"properties":{"mount":[3,-2]}}}}
+  })"},
+        });
+        ASSERT_TRUE(root) << root.error().what();
+        auto vehicles = (*root)->vehicle_database();
+        ASSERT_TRUE(vehicles) << vehicles.error().what();
+        auto vehicle = (*vehicles)->create("vehicle-relative-probe");
+        ASSERT_TRUE(vehicle) << vehicle.error().what();
+        auto file = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(file) << file.error().what();
+        auto world = WorldServer::create(**root, {128, 128}, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        ASSERT_TRUE((*vehicle)->init(**world, 1, EntityMode::Master));
+        auto release = make_scope_exit([&] { EXPECT_TRUE((*vehicle)->uninit()); });
+        expect_action(**vehicle, {37, {13, 19}, 1, {0, 0}}, InteractActionType::Message,
+                      JsonArray{"relative-script", 3, -2});
+    });
+
+const GameTestRegistration VEHICLE_TYPE_REPAIR(
+    "InteractionEntities", "VehicleDiskRepairSwitchesTypeAfterPartialLoad", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_entity_asset_root(fixture, *directory, {
+            {"_metadata", R"({
+    "name":"vehicle_type_repair_fixture",
+    "errorHandlers":{"vehicle":["/vehicle-type-repair.lua"]}
+  })"},
+            {"vehicle-type-repair.lua", R"(
+    function error(store, message)
+      assert(message:find("scriptStorage", 1, true), message)
+      assert(store.name == "vehicle-before-repair" and store.dynamicConfig.name == "old-shadow")
+      store.name = "vehicle-after-repair"
+      store.dynamicConfig = {name = "new-shadow", interactive = true}
+      store.state.movement.position = {11.5, 22.25}
+      store.state.persistent = false
+      store.state.scriptStorage = {repairMarker = "switched"}
+      return store
+    end
+  )"},
+            {"vehicle-before-repair.vehicle", R"({
+    "name":"vehicle-before-repair", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
+    "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
+    "persistent":true, "interactive":false,
+    "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
+  })"},
+            {"vehicle-after-repair.vehicle", R"({
+    "name":"vehicle-after-repair", "script":"/scripts/util.lua", "boundBox":[-2,-3,4,5],
+    "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
+    "interactive":false, "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
+  })"},
+        });
+        ASSERT_TRUE(root) << root.error().what();
+        auto vehicles = (*root)->vehicle_database();
+        ASSERT_TRUE(vehicles) << vehicles.error().what();
+        auto source = (*vehicles)->create("vehicle-before-repair", JsonObject{{"name", "old-shadow"}});
+        ASSERT_TRUE(source) << source.error().what();
+        (*source)->set_position({57.5f, 67.25f});
+        auto original = (*vehicles)->disk_store(**source);
+        ASSERT_TRUE(original) << original.error().what();
+        // The load applies movement, damage team and persistence before reading scriptStorage.
+        auto state = original->get("state").and_then([](Json const& value) {
+            return value.erase("scriptStorage");
+        });
+        ASSERT_TRUE(state) << state.error().what();
+        auto broken = original->set("state", std::move(*state));
+        ASSERT_TRUE(broken) << broken.error().what();
+
+        auto repaired = (*vehicles)->disk_load(*broken);
+        ASSERT_TRUE(repaired) << repaired.error().what();
+        String const repairedType("vehicle-after-repair");
+        Json const repairedConfig = JsonObject{{"name", "new-shadow"}, {"interactive", true}};
+        auto expectReplacement = [&](Vehicle const& vehicle) {
+            EXPECT_EQ(vehicle.name(), repairedType);
+            EXPECT_EQ(vehicle.meta_bound_box(), RectF(Vec2F(-2, -3), Vec2F(4, 5)));
+            EXPECT_EQ(vehicle.dynamic_config(), repairedConfig);
+            EXPECT_TRUE(vehicle.is_interactive());
+        };
+        expectReplacement(**repaired);
+        EXPECT_EQ((*repaired)->position(), Vec2F(11.5f, 22.25f));
+        EXPECT_FALSE((*repaired)->persistent());
+        auto stored = (*vehicles)->disk_store(**repaired);
+        ASSERT_TRUE(stored) << stored.error().what();
+        EXPECT_EQ(stored->get_string("name"), repairedType);
+        EXPECT_EQ(stored->get("dynamicConfig"), repairedConfig);
+        auto storedState = stored->get("state");
+        ASSERT_TRUE(storedState) << storedState.error().what();
+        EXPECT_EQ(storedState->get("scriptStorage"), Json(JsonObject{{"repairMarker", "switched"}}));
+        auto diskReload = (*vehicles)->disk_load(*stored);
+        ASSERT_TRUE(diskReload) << diskReload.error().what();
+        expectReplacement(**diskReload);
+        EXPECT_EQ((*vehicles)->disk_store(**diskReload), *stored);
+
+        auto factory = (*root)->entity_factory();
+        ASSERT_TRUE(factory) << factory.error().what();
+        NetCompatibilityRules rules;
+        auto network = (*factory)->net_store_entity(*repaired, rules);
+        ASSERT_TRUE(network) << network.error().what();
+        auto netReload = (*vehicles)->net_load(*network, rules);
+        ASSERT_TRUE(netReload) << netReload.error().what();
+        expectReplacement(**netReload);
+    });
+
+}  // namespace

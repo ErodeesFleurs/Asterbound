@@ -2,7 +2,6 @@ module;
 import std;
 import star.format;
 import star.json;
-import star.xx_hash;
 import star.id_map;
 import star.color;
 import star.list;
@@ -29,7 +28,6 @@ import star.set;
 import star.worker_pool;
 
 import star.sector_array_2d;
-
 
 import star.tile_damage;
 import star.plant_database;
@@ -74,81 +72,134 @@ class WorldCamera;
 class Root;
 
 class EnvironmentPainter {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<EnvironmentPainter>, StarException> create(Root& root, std::shared_ptr<Renderer> renderer);
-  EnvironmentPainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer, PerlinF&& ray_perlin);
+    [[nodiscard]] static std::expected<std::shared_ptr<EnvironmentPainter>, StarException>
+    create(Root& root, std::shared_ptr<Renderer> renderer);
+    EnvironmentPainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer,
+                       PerlinF&& rayPerlin);
 
-  void update(float dt);
+    void update(float dt);
 
-  [[nodiscard]] std::expected<void, StarException> renderStars(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
-  [[nodiscard]] std::expected<void, StarException> renderDebrisFields(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
-  [[nodiscard]] std::expected<void, StarException> renderBackOrbiters(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
-  [[nodiscard]] std::expected<void, StarException> renderPlanetHorizon(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
-  [[nodiscard]] std::expected<void, StarException> renderFrontOrbiters(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
-  [[nodiscard]] std::expected<void, StarException> renderSky(Vec2F const& screenSize, SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException>
+    render_stars(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException>
+    render_debris_fields(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException>
+    render_back_orbiters(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException>
+    render_planet_horizon(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException>
+    render_front_orbiters(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException> render_sky(Vec2F const& screenSize,
+                                                                SkyRenderData const& sky);
 
-  [[nodiscard]] std::expected<void, StarException> render_parallax_layers(
-      Vec2F world_position, WorldCamera const& camera, std::span<ParallaxLayerSample const> layers, SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException>
+    render_parallax_layers(Vec2F worldPosition, WorldCamera const& camera,
+                           std::span<ParallaxLayerSample const> layers, SkyRenderData const& sky);
 
-  void cleanup(std::int64_t textureTimeout);
-
+    void cleanup(std::int64_t textureTimeout);
 private:
-  static float const SunriseTime;
-  static float const SunsetTime;
-  static float const SunFadeRate;
-  static float const MaxFade;
-  static float const RayPerlinFrequency;
-  static float const RayPerlinAmplitude;
-  static int const RayCount;
-  static float const RayMinWidth;
-  static float const RayWidthVariance;
-  static float const RayAngleVariance;
-  static float const SunRadius;
-  static float const RayColorDependenceLevel;
-  static float const RayColorDependenceScale;
-  static float const RayUnscaledAlphaVariance;
-  static float const RayMinUnscaledAlpha;
-  static Vec3B const RayColor;
+    static float const SUNRISE_TIME;
+    static float const SUNSET_TIME;
+    static float const SUN_FADE_RATE;
+    static float const MAX_FADE;
+    static float const RAY_PERLIN_FREQUENCY;
+    static float const RAY_PERLIN_AMPLITUDE;
+    static int const RAY_COUNT;
+    static float const RAY_MIN_WIDTH;
+    static float const RAY_WIDTH_VARIANCE;
+    static float const RAY_ANGLE_VARIANCE;
+    static float const SUN_RADIUS;
+    static float const RAY_COLOR_DEPENDENCE_LEVEL;
+    static float const RAY_COLOR_DEPENDENCE_SCALE;
+    static float const RAY_UNSCALED_ALPHA_VARIANCE;
+    static float const RAY_MIN_UNSCALED_ALPHA;
+    static Vec3B const RAY_COLOR;
 
-  struct RayStyle {
-    Vec3B color;
-    float intensity;
-    float sun_scale;
-  };
+    struct RayStyle {
+        Vec3B color;
+        float intensity;
+        float sunScale;
+    };
 
-  [[nodiscard]] std::expected<void, StarException> draw_rays(float pixelRatio, SkyRenderData const& sky, Vec2F start, float length, double time, float alpha);
-  [[nodiscard]] std::expected<void, StarException> draw_ray(float pixelRatio,
-      Vec2F start,
-      float width,
-      float length,
-      float angle,
-      double time,
-      RayStyle const& style,
-      float alpha);
-  [[nodiscard]] std::expected<void, StarException> drawOrbiter(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky, SkyOrbiter const& orbiter);
+    [[nodiscard]] std::expected<void, StarException> draw_rays_(float pixelRatio,
+                                                                SkyRenderData const& sky,
+                                                                Vec2F start, float length,
+                                                                double time, float alpha);
+    [[nodiscard]] std::expected<void, StarException> draw_ray_(float pixelRatio, Vec2F start,
+                                                               float width, float length,
+                                                               float angle, double time,
+                                                               RayStyle const& style, float alpha);
+    void draw_orbiter_quad_(TexturePtr texture, Vec2F position, float scale, float pixelRatio,
+                            float angle, float alpha);
+    [[nodiscard]] std::expected<void, StarException> draw_orbiter_(float pixelRatio,
+                                                                   Vec2F const& screenSize,
+                                                                   SkyRenderData const& sky,
+                                                                   SkyOrbiter const& orbiter);
 
-  std::uint64_t starsHash(SkyRenderData const& sky, Vec2F const& viewSize) const;
-  [[nodiscard]] std::expected<void, StarException> setupStars(SkyRenderData const& sky);
+    using StarPoint =
+        std::pair<std::size_t, float>;  // Texture row offset, initial frame plus twinkle.
+    using DebrisPoint = std::pair<std::size_t, float>;  // Texture option index, angular velocity.
+    using SkyTypeMask =
+        std::bitset<1u << std::numeric_limits<std::underlying_type_t<SkyType>>::digits>;
 
-  Root& m_root;
-  std::shared_ptr<Renderer> m_renderer;
-  std::shared_ptr<AssetTextureGroup> m_textureGroup;
+    struct StarField {
+        std::shared_ptr<SkyRenderDefinition const> definition;
+        bool hyper;
+        std::size_t typeCount;
+        float screenBuffer;
+        float twinkleMin;
+        float twinkleMax;
+        Random2dPointGenerator<StarPoint> generator;
+        List<TexturePtr> textures;
+        bool texturesReady = false;
+    };
 
-  double m_timer;
-  PerlinF m_rayPerlin;
+    struct DebrisOption {
+        AssetPath path;
+        TexturePtr texture;
+    };
 
-  std::uint64_t m_starsHash{};
-  List<TexturePtr> m_starTextures;
-  std::shared_ptr<Random2dPointGenerator<std::pair<std::size_t, float>>> m_starGenerator;
-  List<std::shared_ptr<Random2dPointGenerator<std::pair<String, float>, double>>> m_debrisGenerators;
+    struct DebrisField {
+        Random2dPointGenerator<DebrisPoint, double> generator;
+        Vec2D offsetVelocity;
+        Vec2F angularRange;
+        List<DebrisOption> options;
+        std::optional<float> screenBuffer;
+    };
+
+    struct DebrisCache {
+        std::shared_ptr<SkyRenderDefinition const> definition;
+        std::optional<SkyTypeMask> allowedTypes;
+        JsonArray unparsedFields;
+        List<DebrisField> fields;
+    };
+
+    [[nodiscard]] std::expected<void, StarException> prepare_star_field_(SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException>
+    prepare_debris_cache_(SkyRenderData const& sky);
+    [[nodiscard]] std::expected<void, StarException> prepare_debris_fields_(DebrisCache& cache);
+    [[nodiscard]] std::expected<void, StarException> load_debris_textures_(DebrisField& field);
+
+    Root& root_;
+    std::shared_ptr<Renderer> renderer_;
+    std::shared_ptr<AssetTextureGroup> textureGroup_;
+
+    double timer_;
+    PerlinF rayPerlin_;
+
+    std::optional<StarField> starField_;
+    std::optional<DebrisCache> debrisCache_;
 };
 
-}
+}  // namespace Star
 
 export module star.environment_painter;
 
 export namespace Star {
-  using ::Star::WorldCamera;
-  using ::Star::EnvironmentPainter;
-}
+using ::Star::WorldCamera;
+using ::Star::EnvironmentPainter;
+}  // namespace Star

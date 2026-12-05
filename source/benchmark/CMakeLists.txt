@@ -37,6 +37,7 @@ star_add_core_benchmark(algorithm_benchmarks)
 star_add_core_benchmark(optional_benchmarks)
 star_add_core_benchmark(hash_benchmarks)
 target_sources(hash_benchmarks PRIVATE spatial_hash_benchmarks.cpp)
+target_include_directories(hash_benchmarks SYSTEM PRIVATE ${STAR_XXHASH_INCLUDE_DIRS})
 star_add_core_benchmark(flat_hash_benchmarks)
 star_add_core_benchmark(list_benchmarks)
 star_add_core_benchmark(vector_benchmarks)
@@ -141,17 +142,13 @@ if(STAR_BUILD_GUI)
   add_executable(tile_performance_benchmarks tile_performance.cpp
     $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core> $<TARGET_OBJECTS:star_game>)
   target_sources(tile_performance_benchmarks PRIVATE FILE_SET CXX_MODULES FILES StarFontBenchmarks.cppm)
-  if(STAR_ENABLE_DISCORD_INTEGRATION)
-    target_sources(tile_performance_benchmarks PRIVATE $<TARGET_OBJECTS:star_application>)
-  endif()
   target_include_directories(tile_performance_benchmarks PRIVATE
     ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
     ${STAR_PLATFORM_INCLUDES} ${STAR_GAME_INCLUDES} ${STAR_APPLICATION_INCLUDES}
     ${STAR_RENDERING_INCLUDES} ${STAR_WINDOWING_INCLUDES} ${STAR_FRONTEND_INCLUDES})
   target_link_libraries(tile_performance_benchmarks PRIVATE
     star_performance_benchmark_support star_rendering_modules star_application_modules star_build_config
-    ${STAR_SDL_TARGET} OpenGL::GL
-    $<IF:$<TARGET_EXISTS:GLEW::glew_s>,GLEW::glew_s,GLEW::GLEW>
+    ${STAR_SDL_TARGET} imgui::imgui
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>
     $<LINK_ONLY:star_application_dependencies> $<LINK_ONLY:star_voice_dependencies>)
   set_target_properties(tile_performance_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)

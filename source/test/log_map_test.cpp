@@ -10,51 +10,53 @@ import star.thread;
 using namespace Star;
 
 TEST(LogMapTest, SortedSnapshotsAndFailedDrainsPreserveNewWrites) {
-  LogMap log_map;
-  log_map.set_value("z", "initial");
-  log_map.set_value("a", "retry");
-  auto snapshot = log_map.snapshot();
-  ASSERT_EQ(snapshot.size(), 2u);
-  EXPECT_EQ(snapshot.begin()->first, "a");
-  EXPECT_EQ(snapshot.rbegin()->first, "z");
+    LogMap logMap;
+    logMap.set_value("z", "initial");
+    logMap.set_value("a", "retry");
+    auto snapshot = logMap.snapshot();
+    ASSERT_EQ(snapshot.size(), 2u);
+    EXPECT_EQ(snapshot.begin()->first, "a");
+    EXPECT_EQ(snapshot.rbegin()->first, "z");
 
-  log_map.set_value("z", "before drain");
-  auto drained = log_map.drain();
-  ASSERT_EQ(drained.size(), 2u);
-  EXPECT_EQ(drained.begin()->first, "a");
-  EXPECT_EQ(drained.rbegin()->second, "before drain");
-  EXPECT_EQ(snapshot.value("z"), "initial");
-  EXPECT_TRUE(log_map.snapshot().empty());
+    logMap.set_value("z", "before drain");
+    auto drained = logMap.drain();
+    ASSERT_EQ(drained.size(), 2u);
+    EXPECT_EQ(drained.begin()->first, "a");
+    EXPECT_EQ(drained.rbegin()->second, "before drain");
+    EXPECT_EQ(snapshot.value("z"), "initial");
+    EXPECT_TRUE(logMap.snapshot().empty());
 
-  log_map.set_value("z", "after drain");
-  log_map.set_value("b", "new key");
-  log_map.restore_missing(drained);
-  Map<String, String> expected{{"a", "retry"}, {"b", "new key"}, {"z", "after drain"}};
-  EXPECT_EQ(log_map.drain(), expected);
-  EXPECT_TRUE(log_map.drain().empty());
+    logMap.set_value("z", "after drain");
+    logMap.set_value("b", "new key");
+    logMap.restore_missing(drained);
+    Map<String, String> expected{{"a", "retry"}, {"b", "new key"}, {"z", "after drain"}};
+    EXPECT_EQ(logMap.drain(), expected);
+    EXPECT_TRUE(logMap.drain().empty());
 }
 
 TEST(LogMapTest, ConcurrentWriterAndDrainsAccountForEveryKeyOnce) {
-  LogMap log_map;
-  constexpr unsigned rounds = 256;
-  std::barrier rendezvous(2);
-  auto writer = ThreadFunction<void>::create([&]() -> std::expected<void, StarException> {
-    for (unsigned i = 0; i < rounds; ++i) {
-      rendezvous.arrive_and_wait();
-      log_map.set_value(Star::format("k{}", i), "written");
-    }
-    return {};
-  }, "LogMapWriter");
-  ASSERT_TRUE(writer) << writer.error().what();
+    LogMap logMap;
+    constexpr unsigned ROUNDS = 256;
+    std::barrier rendezvous(2);
+    auto writer = ThreadFunction<void>::create(
+        [&]() -> std::expected<void, StarException> {
+            for (unsigned i = 0; i < ROUNDS; ++i) {
+                rendezvous.arrive_and_wait();
+                logMap.set_value(Star::format("k{}", i), "written");
+            }
+            return {};
+        },
+        "LogMapWriter");
+    ASSERT_TRUE(writer) << writer.error().what();
 
-  Map<String, String> collected;
-  for (unsigned i = 0; i < rounds; ++i) {
-    rendezvous.arrive_and_wait();
-    EXPECT_TRUE(collected.merge(log_map.drain()));
-  }
-  ASSERT_TRUE(writer->finish());
-  EXPECT_TRUE(collected.merge(log_map.drain()));
-  EXPECT_EQ(collected.size(), rounds);
-  for (unsigned i = 0; i < rounds; ++i)
-    EXPECT_EQ(collected.value(Star::format("k{}", i)), "written");
+    Map<String, String> collected;
+    for (unsigned i = 0; i < ROUNDS; ++i) {
+        rendezvous.arrive_and_wait();
+        EXPECT_TRUE(collected.merge(logMap.drain()));
+    }
+    ASSERT_TRUE(writer->finish());
+    EXPECT_TRUE(collected.merge(logMap.drain()));
+    EXPECT_EQ(collected.size(), ROUNDS);
+    for (unsigned i = 0; i < ROUNDS; ++i)
+        EXPECT_EQ(collected.value(Star::format("k{}", i)), "written");
 }

@@ -34,7 +34,6 @@ import star.logging;
 import star.listener;
 import std;
 
-
 import star.item;
 import star.damage_types;
 import star.world_geometry;
@@ -86,258 +85,277 @@ import star.root;
 
 export module star.liquid_item;
 import star.liquids_database;
+import star.world_client;
 
 export namespace Star {
 
 class LiquidItem : public Item, public FireableItem, public PreviewTileTool, public BeamItem {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<LiquidItem, Item, FireableItem, PreviewTileTool, BeamItem>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<LiquidItem>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<LiquidItem, Item, FireableItem, PreviewTileTool, BeamItem>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<LiquidItem>();
+    }
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<LiquidItem>, StarException> create(Root& root, Json const& config, String const& directory, Json const& settings);
-  ~LiquidItem() override = default;
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<LiquidItem>, StarException>
+    create(Root& root, Json const& config, String const& directory, Json const& settings);
+    ~LiquidItem() override = default;
 
-  [[nodiscard]]
-  std::expected<std::shared_ptr<Item>, StarException> clone() const override;
+    [[nodiscard]]
+    std::expected<std::shared_ptr<Item>, StarException> clone() const override;
 
-  [[nodiscard]]
-  std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
-  [[nodiscard]]
-  std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) override;
+    [[nodiscard]]
+    std::expected<void, StarException> init(ToolUserEntity& owner, ToolHand hand) override;
+    [[nodiscard]]
+    std::expected<void, StarException> update(float dt, FireMode fireMode, bool shifting,
+                                              HashSet<MoveControlType> const& moves) override;
 
-  [[nodiscard]]
-  std::expected<bool, StarException> beam_can_place() const override;
+    [[nodiscard]]
+    std::expected<bool, StarException> beam_can_place() const override;
 
-  [[nodiscard]]
-  std::expected<void, StarException> fire(FireMode mode, bool shifting, bool edgeTriggered) override;
+    [[nodiscard]]
+    std::expected<void, StarException> fire(FireMode mode, bool shifting,
+                                            bool edgeTriggered) override;
 
-  LiquidId liquidId() const;
-  float liquidQuantity() const;
+    LiquidId liquid_id() const;
+    float liquid_quantity() const;
 
-  [[nodiscard]]
-  std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
+    [[nodiscard]]
+    std::expected<List<PreviewTile>, StarException> preview_tiles(bool shifting) const override;
 
-  [[nodiscard]]
-  std::expected<bool, StarException> canPlace(bool shifting) const;
-  [[nodiscard]]
-  std::expected<bool, StarException> canPlaceAtTile(Vec2I pos) const;
-  bool multiplaceEnabled() const;
-
+    [[nodiscard]]
+    std::expected<bool, StarException> can_place(bool shifting) const;
+    [[nodiscard]]
+    std::expected<bool, StarException> can_place_at_tile(Vec2I pos) const;
+    bool multiplace_enabled() const;
 private:
-  explicit LiquidItem(Root& root) : Item(root), BeamItem(root) {}
-  LiquidId m_liquidId;
-  float m_quantity;
+    explicit LiquidItem(Root& root) : Item(root), BeamItem(root) {}
+    LiquidId liquidId_;
+    float quantity_;
 
-  float m_blockRadius;
-  float m_altBlockRadius;
-  bool m_shifting;
+    float blockRadius_;
+    float altBlockRadius_;
+    bool shifting_;
 };
 
-}
+}  // namespace Star
 
 namespace Star {
 
-std::expected<std::shared_ptr<LiquidItem>, StarException> LiquidItem::create(Root& root, Json const& config, String const& directory, Json const& settings) {
-  auto item = std::shared_ptr<LiquidItem>(new LiquidItem(root));
-  auto initialized = item->initialize(config, directory, settings);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto fireable = item->initializeFireable(config);
-  if (!fireable)
-    return std::unexpected(std::move(fireable.error()));
-  auto beam = item->initializeBeam(config);
-  if (!beam)
-    return std::unexpected(std::move(beam.error()));
-  auto database = root.liquids_database();
-  if (!database)
-    return std::unexpected(std::move(database.error()));
-  auto liquid = config.get_string("liquid");
-  if (!liquid)
-    return std::unexpected(std::move(liquid.error()));
-  auto id = (*database)->liquid_id(*liquid);
-  if (!id)
-    return std::unexpected(std::move(id.error()));
-  item->m_liquidId = *id;
-  auto twoHanded = config.get_bool("twoHanded", true);
-  if (!twoHanded)
-    return std::unexpected(std::move(twoHanded.error()));
-  item->set_two_handed(*twoHanded);
-  auto assets = root.assets();
-  if (!assets)
-    return std::unexpected(std::move(assets.error()));
-  auto quantity = load_liquid_bucket_size(**assets);
-  if (!quantity)
-    return std::unexpected(std::move(quantity.error()));
-  item->m_quantity = *quantity;
-  auto cooldown = (*assets)->json("/items/defaultParameters.config:liquidItems.cooldown").and_then([](Json const& value) { return value.to_float(); });
-  if (!cooldown)
-    return std::unexpected(std::move(cooldown.error()));
-  item->setCooldownTime(*cooldown);
-  auto radius = (*assets)->json("/items/defaultParameters.config:blockRadius").and_then([](Json const& value) { return value.to_float(); });
-  if (!radius)
-    return std::unexpected(std::move(radius.error()));
-  item->m_blockRadius = *radius;
-  auto altRadius = (*assets)->json("/items/defaultParameters.config:altBlockRadius").and_then([](Json const& value) { return value.to_float(); });
-  if (!altRadius)
-    return std::unexpected(std::move(altRadius.error()));
-  item->m_altBlockRadius = *altRadius;
-  item->m_shifting = false;
-  return item;
+std::expected<std::shared_ptr<LiquidItem>, StarException>
+LiquidItem::create(Root& root, Json const& config, String const& directory, Json const& settings) {
+    auto item = std::shared_ptr<LiquidItem>(new LiquidItem(root));
+    auto initialized = item->initialize(config, directory, settings);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto fireable = item->initialize_fireable(config);
+    if (!fireable)
+        return std::unexpected(std::move(fireable.error()));
+    auto beam = item->initialize_beam(config);
+    if (!beam)
+        return std::unexpected(std::move(beam.error()));
+    auto database = root.liquids_database();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto liquid = config.get_string("liquid");
+    if (!liquid)
+        return std::unexpected(std::move(liquid.error()));
+    auto id = (*database)->liquid_id(*liquid);
+    if (!id)
+        return std::unexpected(std::move(id.error()));
+    item->liquidId_ = *id;
+    auto twoHanded = config.get_bool("twoHanded", true);
+    if (!twoHanded)
+        return std::unexpected(std::move(twoHanded.error()));
+    item->set_two_handed(*twoHanded);
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto quantity = load_liquid_bucket_size(**assets);
+    if (!quantity)
+        return std::unexpected(std::move(quantity.error()));
+    item->quantity_ = *quantity;
+    auto cooldown = (*assets)
+                        ->json("/items/defaultParameters.config:liquidItems.cooldown")
+                        .and_then([](Json const& value) { return value.to_float(); });
+    if (!cooldown)
+        return std::unexpected(std::move(cooldown.error()));
+    item->set_cooldown_time(*cooldown);
+    auto radius = (*assets)
+                      ->json("/items/defaultParameters.config:blockRadius")
+                      .and_then([](Json const& value) { return value.to_float(); });
+    if (!radius)
+        return std::unexpected(std::move(radius.error()));
+    item->blockRadius_ = *radius;
+    auto altRadius = (*assets)
+                         ->json("/items/defaultParameters.config:altBlockRadius")
+                         .and_then([](Json const& value) { return value.to_float(); });
+    if (!altRadius)
+        return std::unexpected(std::move(altRadius.error()));
+    item->altBlockRadius_ = *altRadius;
+    item->shifting_ = false;
+    return item;
 }
 
 std::expected<std::shared_ptr<Item>, StarException> LiquidItem::clone() const {
-  return std::make_shared<LiquidItem>(*this);
+    return std::make_shared<LiquidItem>(*this);
 }
 
 std::expected<void, StarException> LiquidItem::init(ToolUserEntity& owner, ToolHand hand) {
-  auto initialized = FireableItem::init(owner, hand);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  return BeamItem::init(owner, hand);
+    auto initialized = FireableItem::init(owner, hand);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return BeamItem::init(owner, hand);
 }
 
-std::expected<void, StarException> LiquidItem::update(float dt, FireMode fireMode, bool shifting, HashSet<MoveControlType> const& moves) {
-  auto fireable = FireableItem::update(dt, fireMode, shifting, moves);
-  if (!fireable)
-    return std::unexpected(std::move(fireable.error()));
-  if (shifting || !multiplaceEnabled())
-    setEnd(BeamItem::EndType::Tile);
-  else
-    setEnd(BeamItem::EndType::TileGroup);
-  m_shifting = shifting;
-  auto beam = BeamItem::update(dt, fireMode, shifting, moves);
-  if (!beam)
-    return std::unexpected(std::move(beam.error()));
-  return {};
+std::expected<void, StarException> LiquidItem::update(float dt, FireMode fireMode, bool shifting,
+                                                      HashSet<MoveControlType> const& moves) {
+    auto fireable = FireableItem::update(dt, fireMode, shifting, moves);
+    if (!fireable)
+        return std::unexpected(std::move(fireable.error()));
+    if (shifting || !multiplace_enabled())
+        set_end(BeamItem::EndType::Tile);
+    else
+        set_end(BeamItem::EndType::TileGroup);
+    shifting_ = shifting;
+    auto beam = BeamItem::update(dt, fireMode, shifting, moves);
+    if (!beam)
+        return std::unexpected(std::move(beam.error()));
+    return {};
 }
 
 std::expected<bool, StarException> LiquidItem::beam_can_place() const {
-  return canPlace(m_shifting);
+    return can_place(shifting_);
 }
 
-std::expected<void, StarException> LiquidItem::fire(FireMode mode, bool shifting, bool edgeTriggered) {
-  if (!initialized() || !ready())
+std::expected<void, StarException> LiquidItem::fire(FireMode mode, bool shifting,
+                                                    bool edgeTriggered) {
+    if (!initialized() || !ready())
+        return {};
+    auto itemOwner = owner();
+    if (!itemOwner)
+        return std::unexpected(std::move(itemOwner.error()));
+    auto range = itemOwner->get().in_tool_range();
+    if (!range)
+        return std::unexpected(std::move(range.error()));
+    if (!*range)
+        return {};
+    PlaceLiquid placeLiquid{.liquid = liquid_id(), .liquidLevel = liquid_quantity()};
+    TileModificationList modifications;
+    float radius = shifting ? altBlockRadius_ : blockRadius_;
+    if (!multiplace_enabled())
+        radius = 1;
+    auto aimPosition = itemOwner->get().aim_position();
+    if (!aimPosition)
+        return std::unexpected(std::move(aimPosition.error()));
+    for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
+        auto placeable = can_place_at_tile(pos);
+        if (!placeable)
+            return std::unexpected(std::move(placeable.error()));
+        if (*placeable)
+            modifications.push_back({pos, placeLiquid});
+    }
+    // Cap the batch before submitting or consuming.
+    if (modifications.size() > count())
+        modifications.resize(count());
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
+    auto clientWorld = as_ref<WorldClient>(itemWorld->get());
+    auto failed =
+        clientWorld
+            ? clientWorld->get().apply_tile_modifications(modifications, false,
+                                                          itemOwner->get().entity_id(), *this)
+            : itemWorld->get().apply_tile_modifications(modifications, false);
+    if (!failed)
+        return std::unexpected(std::move(failed.error()));
+    if (failed->size() < modifications.size()) {
+        consume(modifications.size() - failed->size());
+        auto fired = FireableItem::fire(mode, shifting, edgeTriggered);
+        if (!fired)
+            return std::unexpected(std::move(fired.error()));
+    }
     return {};
-  auto itemOwner = owner();
-  if (!itemOwner)
-    return std::unexpected(std::move(itemOwner.error()));
-  auto range = itemOwner->get().in_tool_range();
-  if (!range)
-    return std::unexpected(std::move(range.error()));
-  if (!*range)
-    return {};
-  PlaceLiquid placeLiquid{.liquid = liquidId(), .liquidLevel = liquidQuantity()};
-  TileModificationList modifications;
-  float radius = shifting ? m_altBlockRadius : m_blockRadius;
-  if (!multiplaceEnabled())
-    radius = 1;
-  auto aimPosition = itemOwner->get().aim_position();
-  if (!aimPosition)
-    return std::unexpected(std::move(aimPosition.error()));
-  for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
-    auto placeable = canPlaceAtTile(pos);
-    if (!placeable)
-      return std::unexpected(std::move(placeable.error()));
-    if (*placeable)
-      modifications.push_back({pos, placeLiquid});
-  }
-  // Cap the batch before submitting or consuming.
-  if (modifications.size() > count())
-    modifications.resize(count());
-  auto itemWorld = world();
-  if (!itemWorld)
-    return std::unexpected(std::move(itemWorld.error()));
-  auto failed = itemWorld->get().applyTileModifications(modifications, false);
-  if (!failed)
-    return std::unexpected(std::move(failed.error()));
-  if (failed->size() < modifications.size()) {
-    auto fired = FireableItem::fire(mode, shifting, edgeTriggered);
-    if (!fired)
-      return std::unexpected(std::move(fired.error()));
-    consume(modifications.size() - failed->size());
-  }
-  return {};
 }
 
-LiquidId LiquidItem::liquidId() const {
-  return m_liquidId;
+LiquidId LiquidItem::liquid_id() const {
+    return liquidId_;
 }
 
-float LiquidItem::liquidQuantity() const {
-  return m_quantity;
+float LiquidItem::liquid_quantity() const {
+    return quantity_;
 }
 
 std::expected<List<PreviewTile>, StarException> LiquidItem::preview_tiles(bool shifting) const {
-  List<PreviewTile> result;
-  if (initialized()) {
-    auto itemOwner = owner();
-    if (!itemOwner)
-      return std::unexpected(std::move(itemOwner.error()));
-    auto liquid = liquidId();
-    float radius = shifting ? m_altBlockRadius : m_blockRadius;
-    if (!multiplaceEnabled())
-      radius = 1;
-    std::size_t c = 0;
-    auto aimPosition = itemOwner->get().aim_position();
-    if (!aimPosition)
-      return std::unexpected(std::move(aimPosition.error()));
-    for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
-      if (c >= count())
-        break;
-      auto placeable = canPlaceAtTile(pos);
-      if (!placeable)
-        return std::unexpected(std::move(placeable.error()));
-      if (*placeable)
-        c++;
-      result.push_back({pos, liquid});
+    List<PreviewTile> result;
+    if (initialized()) {
+        auto itemOwner = owner();
+        if (!itemOwner)
+            return std::unexpected(std::move(itemOwner.error()));
+        auto liquid = liquid_id();
+        float radius = shifting ? altBlockRadius_ : blockRadius_;
+        if (!multiplace_enabled())
+            radius = 1;
+        std::size_t c = 0;
+        auto aimPosition = itemOwner->get().aim_position();
+        if (!aimPosition)
+            return std::unexpected(std::move(aimPosition.error()));
+        for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
+            if (c >= count())
+                break;
+            auto placeable = can_place_at_tile(pos);
+            if (!placeable)
+                return std::unexpected(std::move(placeable.error()));
+            if (*placeable)
+                c++;
+            result.push_back({pos, liquid});
+        }
     }
-  }
-  return result;
+    return result;
 }
 
-std::expected<bool, StarException> LiquidItem::canPlace(bool shifting) const {
-  if (initialized()) {
-    auto itemOwner = owner();
-    if (!itemOwner)
-      return std::unexpected(std::move(itemOwner.error()));
-    float radius = shifting ? m_altBlockRadius : m_blockRadius;
-    if (!multiplaceEnabled())
-      radius = 1;
-    auto aimPosition = itemOwner->get().aim_position();
-    if (!aimPosition)
-      return std::unexpected(std::move(aimPosition.error()));
-    for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
-      auto placeable = canPlaceAtTile(pos);
-      if (!placeable)
-        return std::unexpected(std::move(placeable.error()));
-      if (*placeable)
-        return true;
+std::expected<bool, StarException> LiquidItem::can_place(bool shifting) const {
+    if (initialized()) {
+        auto itemOwner = owner();
+        if (!itemOwner)
+            return std::unexpected(std::move(itemOwner.error()));
+        float radius = shifting ? altBlockRadius_ : blockRadius_;
+        if (!multiplace_enabled())
+            radius = 1;
+        auto aimPosition = itemOwner->get().aim_position();
+        if (!aimPosition)
+            return std::unexpected(std::move(aimPosition.error()));
+        for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
+            auto placeable = can_place_at_tile(pos);
+            if (!placeable)
+                return std::unexpected(std::move(placeable.error()));
+            if (*placeable)
+                return true;
+        }
     }
-  }
-  return false;
+    return false;
 }
 
-std::expected<bool, StarException> LiquidItem::canPlaceAtTile(Vec2I pos) const {
-  auto itemWorld = world();
-  if (!itemWorld)
-    return std::unexpected(std::move(itemWorld.error()));
-  auto bgTileMaterial = itemWorld->get().material(pos, TileLayer::Background);
-  if (bgTileMaterial != empty_material_id) {
-    auto fgTileMaterial = itemWorld->get().material(pos, TileLayer::Foreground);
-    if (fgTileMaterial == empty_material_id) {
-      auto tileLiquid = itemWorld->get().liquidLevel(pos).liquid;
-      if (tileLiquid == empty_liquid_id || tileLiquid == liquidId())
-        return true;
+std::expected<bool, StarException> LiquidItem::can_place_at_tile(Vec2I pos) const {
+    auto itemWorld = world();
+    if (!itemWorld)
+        return std::unexpected(std::move(itemWorld.error()));
+    auto bgTileMaterial = itemWorld->get().material(pos, TileLayer::Background);
+    if (bgTileMaterial != EMPTY_MATERIAL_ID) {
+        auto fgTileMaterial = itemWorld->get().material(pos, TileLayer::Foreground);
+        if (fgTileMaterial == EMPTY_MATERIAL_ID) {
+            auto tileLiquid = itemWorld->get().liquid_level(pos).liquid;
+            if (tileLiquid == EMPTY_LIQUID_ID || tileLiquid == liquid_id())
+                return true;
+        }
     }
-  }
-  return false;
+    return false;
 }
 
-bool LiquidItem::multiplaceEnabled() const {
-  return (count() > 1);
+bool LiquidItem::multiplace_enabled() const {
+    return (count() > 1);
 }
 
-}
+}  // namespace Star

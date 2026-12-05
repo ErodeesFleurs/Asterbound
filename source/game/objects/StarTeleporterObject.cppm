@@ -29,7 +29,6 @@ import star.directives;
 import star.asset_path;
 import star.ordered_map;
 
-
 import star.uuid;
 import star.celestial_coordinate;
 import star.warping;
@@ -72,49 +71,56 @@ export module star.teleporter_object;
 export namespace Star {
 
 class TeleporterObject : public Object, public WarpTargetEntity {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
-
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  TeleporterObject(ConstructionKey, Root& root);
+    TeleporterObject(ConstructionKey, Root& root);
 
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<TeleporterObject, Object, WarpTargetEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<TeleporterObject>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<TeleporterObject, Object, WarpTargetEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<TeleporterObject>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<TeleporterObject>, StarException> create(Root& rootContext, std::shared_ptr<ObjectConfig const> config, Json const& parameters = JsonObject());
+    [[nodiscard]] static std::expected<std::shared_ptr<TeleporterObject>, StarException>
+    create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
+           Json const& parameters = JsonObject());
 
-  [[nodiscard]] std::expected<Vec2F, StarException> footPosition() const override;
+    [[nodiscard]] std::expected<Vec2F, StarException> foot_position() const override;
 };
 
-}
+}  // namespace Star
 
 namespace Star {
 
 TeleporterObject::TeleporterObject(ConstructionKey, Root& root) : Entity(root), Object(root) {}
 
-std::expected<std::shared_ptr<TeleporterObject>, StarException> TeleporterObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config, Json const& parameters) {
-  auto object = std::make_shared<TeleporterObject>(ConstructionKey{}, rootContext);
-  auto initialized = object->initialize(std::move(config), parameters);
-  if (!initialized)
-    return std::unexpected(std::move(initialized.error()));
-  auto idConfig = object->config_value("uniqueId", Uuid(rootContext.random()).hex());
-  if (!idConfig)
-    return std::unexpected(std::move(idConfig.error()));
-  auto id = idConfig->opt_string();
-  if (!id)
-    return std::unexpected(std::move(id.error()));
-  object->set_unique_id(std::move(*id));
-  return object;
+std::expected<std::shared_ptr<TeleporterObject>, StarException>
+TeleporterObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
+                         Json const& parameters) {
+    auto object = std::make_shared<TeleporterObject>(ConstructionKey{}, rootContext);
+    auto initialized = object->initialize(std::move(config), parameters);
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    auto idConfig = object->config_value("uniqueId", Uuid(rootContext.random()).hex());
+    if (!idConfig)
+        return std::unexpected(std::move(idConfig.error()));
+    auto id = idConfig->opt_string();
+    if (!id)
+        return std::unexpected(std::move(id.error()));
+    object->set_unique_id(std::move(*id));
+    return object;
 }
 
-std::expected<Vec2F, StarException> TeleporterObject::footPosition() const {
-  auto foot = config_value("teleporterFootPosition");
-  if (!foot)
-    return std::unexpected(std::move(foot.error()));
-  if (*foot)
-    return json_to_vec2f(*foot);
-  return Vec2F();
+std::expected<Vec2F, StarException> TeleporterObject::foot_position() const {
+    auto foot = config_value("teleporterFootPosition");
+    if (!foot)
+        return std::unexpected(std::move(foot.error()));
+    if (*foot)
+        return json_to_vec2f(*foot);
+    return Vec2F();
 }
 
-}
+}  // namespace Star

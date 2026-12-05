@@ -4,9 +4,9 @@ module;
 namespace Star {
 
 // A fresh thread writes the still-live faulting thread's native context.
-bool try_write_minidump(DWORD thread_id, EXCEPTION_POINTERS& exception) noexcept;
+bool try_write_minidump(DWORD threadId, EXCEPTION_POINTERS& exception) noexcept;
 
-}
+}  // namespace Star
 
 export module star.windows_dump;
 

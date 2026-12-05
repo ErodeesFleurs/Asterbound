@@ -92,6 +92,14 @@ let
       cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-UBUILD_TESTING" ];
     })
   );
+  # Keep third-party checks on their existing package. Only Asterbound tests
+  # need the engine's no-RTTI/no-exception C++ ABI.
+  asterboundGtest = gtest.overrideAttrs (old: {
+    cmakeFlags = old.cmakeFlags ++ [
+      (lib.cmakeFeature "CMAKE_PROJECT_googletest-distribution_INCLUDE"
+        "${../cmake/dependencies/GTestBuildProfile.cmake}")
+    ];
+  });
   gbenchmark = instrument (
     (pkgs.gbenchmark.override { inherit stdenv gtest; }).overrideAttrs (old: {
       # The structured environment is sourced before LOCALE_ARCHIVE is set.
@@ -176,18 +184,6 @@ let
             --replace-fail 'absl::MutexLock lock(&mutex);' 'absl::MutexLock lock(mutex);'
         '';
       })
-  );
-  libcpr = instrument (
-    (pkgs.libcpr.override {
-      inherit stdenv;
-      staticOnly = true;
-    }).overrideAttrs (old: {
-      # CPR has its own CPR_BUILD_TESTS option and only enables C++.
-      cmakeFlags = (old.cmakeFlags or [ ]) ++ [
-        "-UBUILD_TESTING"
-        "-UCMAKE_C_COMPILER"
-      ];
-    })
   );
   cpptrace = instrument (
     (pkgs.cpptrace.override {
@@ -297,10 +293,10 @@ let
           # LD_LIBRARY_PATH in each downstream moc invocation.
           nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.autoPatchelfHook ];
           buildInputs = lib.subtractLists [ pkgs.libmysqlclient ] (old.buildInputs or [ ]);
-          # Only the Widgets/XCB dependency closure is needed. In particular,
-          # do not propagate unused SQL drivers, QtNetwork's proxy or Vulkan.
+          # Only the raster Widgets/XCB dependency closure is needed. In
+          # particular, do not propagate unused SQL or graphics backends.
           propagatedBuildInputs = with pkgs; [
-            zlib libGL harfbuzz libjpeg libpng pcre2 zstd libb2 md4c
+            zlib harfbuzz libjpeg libpng pcre2 zstd libb2 md4c
             dbus glib fontconfig freetype
             libx11 libxext libxi libxrender libxcb libxkbcommon
             libxcb-util libxcb-image libxcb-keysyms libxcb-render-util
@@ -322,6 +318,9 @@ let
             "-DQT_FEATURE_testlib=OFF"
             "-DQT_FEATURE_xml=OFF"
             "-DQT_FEATURE_vulkan=OFF"
+            "-DINPUT_opengl=no"
+            "-DCMAKE_DISABLE_FIND_PACKAGE_WrapOpenGL=ON"
+            "-DQT_FEATURE_egl=OFF"
           ];
           # Preserve split-output metadata fixups, not upstream's patchelf
           # operations on shared QtGui and the unused MySQL plugin.
@@ -347,11 +346,11 @@ in
     instrument
     mimalloc
     gtest
+    asterboundGtest
     gbenchmark
     abseil-cpp
     icu
     re2
-    libcpr
     cpptrace
     spirv-tools
     glslang

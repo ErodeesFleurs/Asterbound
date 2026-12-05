@@ -25,9 +25,6 @@ import star.audio;
 import star.map;
 import star.lua_components;
 
-
-
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -52,26 +49,28 @@ namespace Star {
 
 class ShadersMenu : public BaseScriptPane {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ShadersMenu, BaseScriptPane>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ShadersMenu>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ShadersMenu, BaseScriptPane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ShadersMenu>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ShadersMenu>, StarException> create(GuiContext& guiContext, Json const& config, std::shared_ptr<UniverseClient> client);
+    [[nodiscard]] static std::expected<std::shared_ptr<ShadersMenu>, StarException>
+    create(GuiContext& guiContext, Json const& config, std::shared_ptr<UniverseClient> client);
 
-  [[nodiscard]] std::expected<void, StarException> show() override;
-  [[nodiscard]] std::expected<void, StarException> displayed() override;
-  [[nodiscard]] std::expected<void, StarException> dismissed() override;
-
+    [[nodiscard]] std::expected<void, StarException> show() override;
+    [[nodiscard]] std::expected<void, StarException> displayed() override;
+    [[nodiscard]] std::expected<void, StarException> dismissed() override;
 private:
-  ShadersMenu(GuiContext& guiContext, std::shared_ptr<UniverseClient> client);
-  std::shared_ptr<UniverseClient> m_client;
+    ShadersMenu(GuiContext& guiContext, std::shared_ptr<UniverseClient> client);
+    std::shared_ptr<UniverseClient> client_;
 };
 
-}
+}  // namespace Star
 
 export module star.shaders_menu;
 
 export namespace Star {
-  using ::Star::ShadersMenu;
+using ::Star::ShadersMenu;
 }

@@ -15,239 +15,300 @@ import star.stat_set;
 import star.stat_collection;
 
 namespace Star {
+namespace {
 
-std::expected<std::shared_ptr<StatCollection>, StarException> StatCollection::create(Json const& config) {
-  auto collection = std::shared_ptr<StatCollection>(new StatCollection());
-  auto stats = config.get_object("stats", {});
-  if (!stats) return std::unexpected(std::move(stats.error()));
-  for (auto const& stat : *stats) {
-    auto baseValue = stat.second.get_float("baseValue", 0.0);
-    if (!baseValue) return std::unexpected(std::move(baseValue.error()));
-    auto added = collection->m_stats.addStat(stat.first, *baseValue);
-    if (!added) return std::unexpected(std::move(added.error()));
-  }
-
-  auto resources = config.get_object("resources", {});
-  if (!resources) return std::unexpected(std::move(resources.error()));
-  for (auto const& resource : *resources) {
-    auto statOrValue = [&resource](String const& statName, String const& valueName) -> std::expected<std::variant<std::monostate, String, float>, StarException> {
-      auto stat = resource.second.opt_string(statName);
-      if (!stat) return std::unexpected(std::move(stat.error()));
-      if (*stat)
-        return std::variant<std::monostate, String, float>(std::move(**stat));
-      auto value = resource.second.opt_float(valueName);
-      if (!value) return std::unexpected(std::move(value.error()));
-      if (*value)
-        return std::variant<std::monostate, String, float>(**value);
-      return std::variant<std::monostate, String, float>{};
-    };
-    auto resourceMax = statOrValue("maxStat", "maxValue");
-    if (!resourceMax) return std::unexpected(std::move(resourceMax.error()));
-    auto resourceDelta = statOrValue("deltaStat", "deltaValue");
-    if (!resourceDelta) return std::unexpected(std::move(resourceDelta.error()));
-    auto added = collection->m_stats.addResource(resource.first, std::move(*resourceMax), std::move(*resourceDelta));
-    if (!added) return std::unexpected(std::move(added.error()));
-    auto initialValue = resource.second.opt_float("initialValue");
-    if (!initialValue) return std::unexpected(std::move(initialValue.error()));
-    if (*initialValue) {
-      auto set = collection->m_stats.setResourceValue(resource.first, **initialValue);
-      if (!set) return std::unexpected(std::move(set.error()));
-      collection->m_defaultResourceValues[resource.first] = AbsoluteResourceValue{**initialValue};
-    } else {
-      auto maximumFraction = resource.second.opt_float("initialPercentage");
-      if (!maximumFraction)
-        return std::unexpected(std::move(maximumFraction.error()));
-      if (*maximumFraction) {
-        auto set = collection->m_stats.setResourcePercentage(resource.first, **maximumFraction);
-        if (!set) return std::unexpected(std::move(set.error()));
-        collection->m_defaultResourceValues[resource.first] = ResourceMaximumFraction{**maximumFraction};
-      } else {
-        auto maximum = collection->m_stats.resourceMax(resource.first);
-        if (!maximum) return std::unexpected(std::move(maximum.error()));
-        if (!std::holds_alternative<std::monostate>(*maximum)) {
-          auto set = collection->m_stats.setResourcePercentage(resource.first, 1.0f);
-          if (!set) return std::unexpected(std::move(set.error()));
-          collection->m_defaultResourceValues[resource.first] = ResourceMaximumFraction{1.0f};
-        } else {
-          auto set = collection->m_stats.setResourceValue(resource.first, 0.0f);
-          if (!set) return std::unexpected(std::move(set.error()));
-          collection->m_defaultResourceValues[resource.first] = AbsoluteResourceValue{0.0f};
-        }
-      }
-    }
-  }
-
-  auto modifiers = collection->add_net_element(collection->m_statModifiersNetState);
-  if (!modifiers) return std::unexpected(std::move(modifiers.error()));
-  // Sort resource names alphabetically to ensure the same order on master and slaves.
-  auto resourceNames = collection->m_stats.resourceNames();
-  std::ranges::sort(resourceNames);
-  for (auto const& resource : resourceNames) {
-    auto& resourceNetState = collection->m_resourceValuesNetStates[resource];
-    auto valueAdded = collection->add_net_element(resourceNetState);
-    if (!valueAdded) return std::unexpected(std::move(valueAdded.error()));
-    auto lockAdded = collection->add_net_element(collection->m_resourceLockedNetStates[resource]);
-    if (!lockAdded) return std::unexpected(std::move(lockAdded.error()));
-  }
-  return collection;
+std::expected<std::optional<std::reference_wrapper<JsonObject const>>, StarException>
+borrow_optional_object(Json const& config, String const& key) {
+    auto field = config.find(key);
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    if (!*field || (*field)->get().is_null())
+        return std::nullopt;
+    auto object = (*field)->get().object_ref();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    return *object;
 }
 
-StringList StatCollection::statNames() const {
-  return m_stats.effectiveStatNames();
+std::expected<StatSet::ResourceStat, StarException>
+read_stat_or_value(Json const& config, String const& statKey, String const& valueKey) {
+    auto stat = config.opt_string(statKey);
+    if (!stat)
+        return std::unexpected(std::move(stat.error()));
+    if (*stat)
+        return std::move(**stat);
+    auto value = config.opt_float(valueKey);
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    if (*value)
+        return **value;
+    return std::monostate{};
+}
+
+}  // namespace
+
+std::expected<std::shared_ptr<StatCollection>, StarException>
+StatCollection::create(Json const& config) {
+    auto collection = std::make_shared<StatCollection>(ConstructionKey{});
+    auto stats = borrow_optional_object(config, "stats");
+    if (!stats)
+        return std::unexpected(std::move(stats.error()));
+    if (*stats) {
+        for (auto const& [statName, statConfig] : (*stats)->get()) {
+            auto baseValue = statConfig.get_float("baseValue", 0.0f);
+            if (!baseValue)
+                return std::unexpected(std::move(baseValue.error()));
+            auto added = collection->stats_.add_stat(statName, *baseValue);
+            if (!added)
+                return std::unexpected(std::move(added.error()));
+        }
+    }
+
+    auto resources = borrow_optional_object(config, "resources");
+    if (!resources)
+        return std::unexpected(std::move(resources.error()));
+    using ResourceBindingRef = std::reference_wrapper<ResourceBindings::value_type>;
+    List<ResourceBindingRef> orderedBindings;
+    if (*resources) {
+        auto const& entries = (*resources)->get();
+        orderedBindings.reserve(entries.size());
+        collection->resourceBindings_.reserve(entries.size());
+        for (auto const& [resourceName, resourceConfig] : entries) {
+            auto maximum = read_stat_or_value(resourceConfig, "maxStat", "maxValue");
+            if (!maximum)
+                return std::unexpected(std::move(maximum.error()));
+            auto delta = read_stat_or_value(resourceConfig, "deltaStat", "deltaValue");
+            if (!delta)
+                return std::unexpected(std::move(delta.error()));
+            bool hasMaximum = !std::holds_alternative<std::monostate>(*maximum);
+            auto added = collection->stats_.add_resource(resourceName, std::move(*maximum),
+                                                         std::move(*delta));
+            if (!added)
+                return std::unexpected(std::move(added.error()));
+            auto initial = read_resource_default_(resourceConfig, hasMaximum);
+            if (!initial)
+                return std::unexpected(std::move(initial.error()));
+            auto applied = collection->apply_resource_default_(resourceName, *initial);
+            if (!applied)
+                return std::unexpected(std::move(applied.error()));
+            auto binding = collection->resourceBindings_.try_emplace(resourceName, *initial).first;
+            orderedBindings.emplace_back(*binding);
+        }
+    }
+
+    auto modifiersAdded = collection->add_net_element(collection->statModifiersNetState_);
+    if (!modifiersAdded)
+        return std::unexpected(std::move(modifiersAdded.error()));
+    // The wire layout is modifier groups, then value and lock for each resource
+    // in name order, independent of the configuration's iteration order.
+    std::ranges::sort(orderedBindings, {},
+                      [](ResourceBindingRef entry) -> String const& { return entry.get().first; });
+    for (auto entry : orderedBindings) {
+        auto& binding = entry.get().second;
+        auto valueAdded = collection->add_net_element(binding.value);
+        if (!valueAdded)
+            return std::unexpected(std::move(valueAdded.error()));
+        auto lockAdded = collection->add_net_element(binding.locked);
+        if (!lockAdded)
+            return std::unexpected(std::move(lockAdded.error()));
+    }
+    return collection;
+}
+
+std::expected<StatCollection::ResourceDefault, StarException>
+StatCollection::read_resource_default_(Json const& config, bool hasMaximum) {
+    auto initialValue = config.opt_float("initialValue");
+    if (!initialValue)
+        return std::unexpected(std::move(initialValue.error()));
+    if (*initialValue)
+        return AbsoluteResourceValue{**initialValue};
+
+    auto initialFraction = config.opt_float("initialPercentage");
+    if (!initialFraction)
+        return std::unexpected(std::move(initialFraction.error()));
+    if (*initialFraction)
+        return ResourceMaximumFraction{**initialFraction};
+    if (hasMaximum)
+        return ResourceMaximumFraction{1.0f};
+    return AbsoluteResourceValue{0.0f};
+}
+
+StringList StatCollection::stat_names() const {
+    return stats_.effective_stat_names();
 }
 
 float StatCollection::stat(String const& statName) const {
-  return m_stats.statEffectiveValue(statName);
+    return stats_.stat_effective_value(statName);
 }
 
-bool StatCollection::statPositive(String const& statName) const {
-  return stat(statName) > 0.0f;
+bool StatCollection::stat_positive(String const& statName) const {
+    return stat(statName) > 0.0f;
 }
 
-StringList StatCollection::resourceNames() const {
-  return m_stats.resourceNames();
+StringList StatCollection::resource_names() const {
+    return stats_.resource_names();
 }
 
-bool StatCollection::isResource(String const& resourceName) const {
-  return m_stats.isResource(resourceName);
+bool StatCollection::is_resource(String const& resourceName) const {
+    return stats_.is_resource(resourceName);
 }
 
 float StatCollection::resource(String const& resourceName) const {
-  return m_stats.resourceValue(resourceName);
+    return stats_.resource_value(resourceName);
 }
 
-bool StatCollection::resourcePositive(String const& resourceName) const {
-  return resource(resourceName) > 0.0f;
+bool StatCollection::resource_positive(String const& resourceName) const {
+    return resource(resourceName) > 0.0f;
 }
 
-std::expected<void, StarException> StatCollection::setResource(String const& resourceName, float value) {
-  auto set = m_stats.setResourceValue(resourceName, value);
-  if (!set) return std::unexpected(std::move(set.error()));
-  return {};
+std::expected<void, StarException> StatCollection::set_resource(String const& resourceName,
+                                                                float value) {
+    return stats_.set_resource_value(resourceName, value).transform([](float) {});
 }
 
-std::expected<void, StarException> StatCollection::modifyResource(String const& resourceName, float amount) {
-  auto modified = m_stats.modifyResourceValue(resourceName, amount);
-  if (!modified) return std::unexpected(std::move(modified.error()));
-  return {};
+std::expected<void, StarException> StatCollection::modify_resource(String const& resourceName,
+                                                                   float amount) {
+    return stats_.modify_resource_value(resourceName, amount).transform([](float) {});
 }
 
-float StatCollection::giveResource(String const& resourceName, float amount) {
-  return m_stats.giveResourceValue(resourceName, amount);
+float StatCollection::give_resource(String const& resourceName, float amount) {
+    return stats_.give_resource_value(resourceName, amount);
 }
 
-std::expected<bool, StarException> StatCollection::consumeResource(String const& resourceName, float amount) {
-  return m_stats.consumeResourceValue(resourceName, amount);
+std::expected<bool, StarException> StatCollection::consume_resource(String const& resourceName,
+                                                                    float amount) {
+    return stats_.consume_resource_value(resourceName, amount);
 }
 
-std::expected<bool, StarException> StatCollection::overConsumeResource(String const& resourceName, float amount) {
-  return m_stats.overConsumeResourceValue(resourceName, amount);
+std::expected<bool, StarException> StatCollection::over_consume_resource(String const& resourceName,
+                                                                         float amount) {
+    return stats_.over_consume_resource_value(resourceName, amount);
 }
 
-std::expected<bool, StarException> StatCollection::resourceLocked(String const& resourceName) const {
-  return m_stats.resourceLocked(resourceName);
+std::expected<bool, StarException>
+StatCollection::resource_locked(String const& resourceName) const {
+    return stats_.resource_locked(resourceName);
 }
 
-std::expected<void, StarException> StatCollection::setResourceLocked(String const& resourceName, bool locked) {
-  return m_stats.setResourceLocked(resourceName, locked);
+std::expected<void, StarException> StatCollection::set_resource_locked(String const& resourceName,
+                                                                       bool locked) {
+    return stats_.set_resource_locked(resourceName, locked);
 }
 
-std::expected<void, StarException> StatCollection::resetResource(String const& resourceName) {
-  auto unlocked = m_stats.setResourceLocked(resourceName, false);
-  if (!unlocked) return std::unexpected(std::move(unlocked.error()));
-  auto defaultValue = m_defaultResourceValues.get(resourceName);
-  if (!defaultValue)
-    return std::unexpected(std::move(defaultValue.error()));
-  return std::visit(
-    [&](auto const& initial) -> std::expected<void, StarException> {
-      if constexpr (std::is_same_v<std::decay_t<decltype(initial)>, AbsoluteResourceValue>)
-        return m_stats.setResourceValue(resourceName, initial.value).transform([](float) {});
-      else
-        return m_stats.setResourcePercentage(resourceName, initial.fraction).transform([](float) {});
-    },
-    defaultValue->get());
+std::expected<void, StarException> StatCollection::reset_resource(String const& resourceName) {
+    if (auto binding = resourceBindings_.find_ref(resourceName))
+        return reset_bound_resource_(resourceName, binding->get());
+    // Report the same missing-resource diagnostic as the other resource setters.
+    return stats_.set_resource_locked(resourceName, false);
 }
 
-std::expected<void, StarException> StatCollection::resetAllResources() {
-  for (auto const& resourceName : m_stats.resourceNames()) {
-    auto reset = resetResource(resourceName);
-    if (!reset) return std::unexpected(std::move(reset.error()));
-  }
-  return {};
+std::expected<void, StarException> StatCollection::reset_all_resources() {
+    for (auto const& [resourceName, binding] : resourceBindings_) {
+        auto reset = reset_bound_resource_(resourceName, binding);
+        if (!reset)
+            return std::unexpected(std::move(reset.error()));
+    }
+    return {};
 }
 
-std::expected<std::optional<float>, StarException> StatCollection::resourceMax(String const& resourceName) const {
-  return m_stats.resourceMaxValue(resourceName);
+std::expected<void, StarException>
+StatCollection::reset_bound_resource_(String const& resourceName, ResourceBinding const& binding) {
+    auto unlocked = stats_.set_resource_locked(resourceName, false);
+    if (!unlocked)
+        return std::unexpected(std::move(unlocked.error()));
+    return apply_resource_default_(resourceName, binding.initial);
 }
 
-std::expected<std::optional<float>, StarException> StatCollection::resourcePercentage(String const& resourceName) const {
-  return m_stats.resourcePercentage(resourceName);
+std::expected<void, StarException>
+StatCollection::apply_resource_default_(String const& resourceName,
+                                        ResourceDefault const& initial) {
+    if (std::holds_alternative<AbsoluteResourceValue>(initial))
+        return set_resource(resourceName, std::get<AbsoluteResourceValue>(initial).value);
+    return stats_
+        .set_resource_percentage(resourceName, std::get<ResourceMaximumFraction>(initial).fraction)
+        .transform([](float) {});
 }
 
-std::expected<float, StarException> StatCollection::setResourcePercentage(String const& resourceName, float resourcePercentage) {
-  return m_stats.setResourcePercentage(resourceName, resourcePercentage);
+std::expected<std::optional<float>, StarException>
+StatCollection::resource_max(String const& resourceName) const {
+    return stats_.resource_max_value(resourceName);
 }
 
-std::expected<float, StarException> StatCollection::modifyResourcePercentage(String const& resourceName, float resourcePercentage) {
-  return m_stats.modifyResourcePercentage(resourceName, resourcePercentage);
+std::expected<std::optional<float>, StarException>
+StatCollection::resource_percentage(String const& resourceName) const {
+    return stats_.resource_percentage(resourceName);
 }
 
-std::expected<StatModifierGroupId, StarException> StatCollection::addStatModifierGroup(List<StatModifier> modifiers) {
-  return m_stats.addStatModifierGroup(std::move(modifiers));
+std::expected<float, StarException>
+StatCollection::set_resource_percentage(String const& resourceName, float resourcePercentage) {
+    return stats_.set_resource_percentage(resourceName, resourcePercentage);
 }
 
-std::expected<void, StarException> StatCollection::setStatModifierGroup(StatModifierGroupId modifierGroupId, List<StatModifier> modifiers) {
-  auto set = m_stats.setStatModifierGroup(modifierGroupId, std::move(modifiers));
-  if (!set) return std::unexpected(std::move(set.error()));
-  return {};
+std::expected<float, StarException>
+StatCollection::modify_resource_percentage(String const& resourceName, float resourcePercentage) {
+    return stats_.modify_resource_percentage(resourceName, resourcePercentage);
 }
 
-void StatCollection::removeStatModifierGroup(StatModifierGroupId modifierGroupId) {
-  m_stats.removeStatModifierGroup(modifierGroupId);
+std::expected<StatModifierGroupId, StarException>
+StatCollection::add_stat_modifier_group(List<StatModifier> modifiers) {
+    auto added = stats_.add_stat_modifier_group(std::move(modifiers));
+    if (added)
+        statModifiersDirty_ = true;
+    return added;
 }
 
-void StatCollection::clearStatModifiers() {
-  m_stats.clearStatModifiers();
+void StatCollection::remove_stat_modifier_group(StatModifierGroupId modifierGroupId) {
+    if (stats_.remove_stat_modifier_group(modifierGroupId))
+        statModifiersDirty_ = true;
 }
 
-void StatCollection::tickMaster(float dt) {
-  m_stats.update(dt);
+void StatCollection::clear_stat_modifiers() {
+    if (!stats_.all_stat_modifier_groups().empty()) {
+        stats_.clear_stat_modifiers();
+        statModifiersDirty_ = true;
+    }
 }
 
-void StatCollection::tickSlave(float) {
-  m_stats.update(0.0f);
+void StatCollection::tick_master(float dt) {
+    stats_.advance_resources(dt);
 }
 
 std::expected<void, StarException> StatCollection::net_elements_need_load(bool) {
-  if (m_statModifiersNetState.pull_updated()) {
-    StatModifierGroupMap all_modifiers;
-    for (auto const& [id, modifiers] : m_statModifiersNetState) {
-      auto added = all_modifiers.try_emplace(id, modifiers);
-      if (!added) return std::unexpected(std::move(added.error()));
+    if (statModifiersNetState_.pull_updated()) {
+        StatModifierGroupMap modifiers;
+        for (auto const& [id, group] : statModifiersNetState_) {
+            auto added = modifiers.try_emplace(id, group);
+            if (!added)
+                return std::unexpected(std::move(added.error()));
+        }
+        stats_.set_all_stat_modifier_groups(std::move(modifiers));
+        statModifiersDirty_ = false;
     }
-    m_stats.setAllStatModifierGroups(std::move(all_modifiers));
-  }
-  for (auto const& pair : m_resourceValuesNetStates) {
-    auto set = m_stats.setResourceValue(pair.first, pair.second.get());
-    if (!set) return std::unexpected(std::move(set.error()));
-  }
-  for (auto& pair : m_resourceLockedNetStates) {
-    auto set = m_stats.setResourceLocked(pair.first, pair.second.get());
-    if (!set) return std::unexpected(std::move(set.error()));
-  }
-  return {};
+    // Applying modifiers can rescale resources. Restore the authoritative value
+    // even when that field was unchanged in the delta.
+    for (auto const& [resourceName, binding] : resourceBindings_) {
+        auto valueSet = stats_.set_resource_value(resourceName, binding.value.get());
+        if (!valueSet)
+            return std::unexpected(std::move(valueSet.error()));
+        auto lockSet = stats_.set_resource_locked(resourceName, binding.locked.get());
+        if (!lockSet)
+            return std::unexpected(std::move(lockSet.error()));
+    }
+    return {};
 }
 
 std::expected<void, StarException> StatCollection::net_elements_need_store() {
-  m_statModifiersNetState.set_contents(m_stats.allStatModifierGroups());
-  for (auto& pair : m_resourceValuesNetStates)
-    pair.second.set(m_stats.resourceValue(pair.first));
-  for (auto& pair : m_resourceLockedNetStates) {
-    auto locked = m_stats.resourceLocked(pair.first);
-    if (!locked) return std::unexpected(std::move(locked.error()));
-    pair.second.set(*locked);
-  }
-  return {};
+    if (statModifiersDirty_) {
+        statModifiersNetState_.set_contents(stats_.all_stat_modifier_groups());
+        statModifiersDirty_ = false;
+    }
+    stats_.for_each_resource([&](String const& resourceName, float value, bool locked) {
+        // Construction adds one binding for every resource; neither set changes afterwards.
+        auto& binding = resourceBindings_.find(resourceName)->second;
+        binding.value.set(value);
+        binding.locked.set(locked);
+    });
+    return {};
 }
 
-}
+}  // namespace Star

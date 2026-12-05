@@ -273,10 +273,15 @@ function root.collection(collectionName) end
 ---@return Collectable[]
 function root.collectables(collectionName) end
 
---- Returns the name of the stat used to calculate elemental resistance for the specified elemental type. ---
----@param elementalType string
+--- Returns the resistance stat of the element assigned to this damage kind.
+---@param damageKind string
 ---@return string
-function root.elementalResistance(elementalType) end
+function root.elementalResistance(damageKind) end
+
+--- Returns the elemental type assigned to a damage kind; an empty kind selects the default.
+---@param damageKind string
+---@return string
+function root.elementalType(damageKind) end
 
 --- Returns the metadata for the specified dungeon definition. ---
 ---@param dungeonName string

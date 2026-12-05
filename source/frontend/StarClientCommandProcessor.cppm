@@ -55,7 +55,7 @@ import star.main_interface_types;
 namespace Star {
 class UniverseClient;
 class Cinematic;
-}
+}  // namespace Star
 
 namespace Star {
 
@@ -63,109 +63,132 @@ class Quest;
 
 class PendingClientCommands {
 public:
-  void push(RpcPromise<Json> promise) { m_pending.push_back(std::move(promise)); }
-  [[nodiscard]] std::expected<void, StarException> poll(StringList& replies);
-
+    void push(RpcPromise<Json> promise) {
+        pending_.push_back(std::move(promise));
+    }
+    [[nodiscard]] std::expected<void, StarException> poll(StringList& replies);
 private:
-  std::vector<RpcPromise<Json>> m_pending;
-  bool m_polling = false;
+    std::vector<RpcPromise<Json>> pending_;
+    bool polling_ = false;
 };
 
 class ClientCommandProcessor;
 template <typename Function>
-concept client_builtin_command = requires(Function function, ClientCommandProcessor& self, String const& arguments) {
-  { (self.*function)(arguments) } -> std::same_as<std::expected<String, StarException>>;
-} || requires(Function function, ClientCommandProcessor& self) {
-  { (self.*function)() } -> std::same_as<std::expected<String, StarException>>;
-};
+concept client_builtin_command =
+    requires(Function function, ClientCommandProcessor& self, String const& arguments) {
+        { (self.*function)(arguments) } -> std::same_as<std::expected<String, StarException>>;
+    } || requires(Function function, ClientCommandProcessor& self) {
+        { (self.*function)() } -> std::same_as<std::expected<String, StarException>>;
+    };
 
 class ClientCommandProcessor {
 public:
-  ClientCommandProcessor(GuiContext& context, std::shared_ptr<UniverseClient> universeClient, std::shared_ptr<Cinematic> cinematicOverlay,
-      MainInterfacePaneManager& paneManager, StringMap<StringList> macroCommands);
-  void detachInterface() { m_paneManager.reset(); }
-
-  [[nodiscard]] std::expected<StringList, StarException> handle_command(String const& command_line);
-  [[nodiscard]] std::expected<void, StarException> poll_replies(StringList& replies) { return m_pending.poll(replies); }
-
-  bool debugDisplayEnabled() const;
-  bool debugHudEnabled() const;
-  bool fixedCameraEnabled() const;
-
-private:
-  [[nodiscard]] std::expected<bool, StarException> adminCommandAllowed() const;
-  [[nodiscard]] std::expected<String, StarException> previewQuestDialog(StringList const& arguments, String const& kind);
-  using MacroPath = std::vector<std::string_view>;
-  [[nodiscard]] std::expected<void, StarException> append_command(String const& command_line, StringList& output, MacroPath& path);
-  [[nodiscard]] std::expected<void, StarException> execute_command(String const& command_line, StringList& output, MacroPath& path);
-
-  [[nodiscard]] std::expected<String, StarException> reload();
-  [[nodiscard]] std::expected<String, StarException> hotReload();
-  [[nodiscard]] std::expected<String, StarException> whoami();
-  [[nodiscard]] std::expected<String, StarException> gravity();
-  [[nodiscard]] std::expected<String, StarException> debug(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> boxes();
-  [[nodiscard]] std::expected<String, StarException> fullbright();
-  [[nodiscard]] std::expected<String, StarException> asyncLighting();
-  [[nodiscard]] std::expected<String, StarException> setGravity(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> resetGravity();
-  [[nodiscard]] std::expected<String, StarException> fixedCamera();
-  [[nodiscard]] std::expected<String, StarException> monochromeLighting();
-  [[nodiscard]] std::expected<String, StarException> radio_message(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> clear_radio_messages();
-  [[nodiscard]] std::expected<String, StarException> clearCinematics();
-  [[nodiscard]] std::expected<String, StarException> startQuest(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> completeQuest(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> failQuest(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> previewNewQuest(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> previewQuestComplete(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> previewQuestFailed(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> clearScannedObjects();
-  [[nodiscard]] std::expected<String, StarException> playTime();
-  [[nodiscard]] std::expected<String, StarException> deathCount();
-  [[nodiscard]] std::expected<String, StarException> cinema(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> suicide();
-  [[nodiscard]] std::expected<String, StarException> naked();
-  [[nodiscard]] std::expected<String, StarException> resetAchievements();
-  [[nodiscard]] std::expected<String, StarException> statistic(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> giveEssentialItem(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> makeTechAvailable(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> enableTech(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> upgradeShip(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> swap(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> respawnInWorld(String const& argumentsString);
-  [[nodiscard]] std::expected<String, StarException> render(String const& imagePath);
-
-  using BuiltinCommand = std::reference_wrapper<std::expected<String, StarException>(ClientCommandProcessor&, String const&)>;
-  template <client_builtin_command auto command>
-  [[nodiscard]] static std::expected<String, StarException> invoke_builtin(ClientCommandProcessor& self, String const& arguments) {
-    if constexpr (std::invocable<decltype(command), ClientCommandProcessor&, String const&>) {
-      return (self.*command)(arguments);
-    } else {
-      return (self.*command)();
+    ClientCommandProcessor(GuiContext& context, std::shared_ptr<UniverseClient> universeClient,
+                           std::shared_ptr<Cinematic> cinematicOverlay,
+                           MainInterfacePaneManager& paneManager,
+                           StringMap<StringList> macroCommands);
+    void detach_interface() {
+        paneManager_.reset();
     }
-  }
-  [[nodiscard]] static std::expected<CaseInsensitiveStringMap<BuiltinCommand>, StarException> makeBuiltinCommands();
-  static const std::expected<CaseInsensitiveStringMap<BuiltinCommand>, StarException> s_builtinCommands;
-  GuiContext& m_context;
 
+    [[nodiscard]] std::expected<StringList, StarException>
+    handle_command(String const& commandLine);
+    [[nodiscard]] std::expected<void, StarException> poll_replies(StringList& replies) {
+        return pending_.poll(replies);
+    }
 
-  std::shared_ptr<UniverseClient> m_universeClient;
-  std::shared_ptr<Cinematic> m_cinematicOverlay;
-  std::optional<std::reference_wrapper<MainInterfacePaneManager>> m_paneManager;
-  StringMap<StringList> const m_macro_commands;
-  PendingClientCommands m_pending;
-  bool m_debugDisplayEnabled = false;
-  bool m_debugHudEnabled = true;
-  bool m_fixedCameraEnabled = false;
+    bool debug_display_enabled() const;
+    bool debug_hud_enabled() const;
+    bool fixed_camera_enabled() const;
+private:
+    [[nodiscard]] std::expected<bool, StarException> admin_command_allowed_() const;
+    [[nodiscard]] std::expected<String, StarException>
+    preview_quest_dialog_(StringList const& arguments, String const& kind);
+    using MacroPath = std::vector<std::string_view>;
+    [[nodiscard]] std::expected<void, StarException>
+    append_command_(String const& commandLine, StringList& output, MacroPath& path);
+    [[nodiscard]] std::expected<void, StarException>
+    execute_command_(String const& commandLine, StringList& output, MacroPath& path);
+
+    [[nodiscard]] std::expected<String, StarException> reload_();
+    [[nodiscard]] std::expected<String, StarException> hot_reload_();
+    [[nodiscard]] std::expected<String, StarException> whoami_();
+    [[nodiscard]] std::expected<String, StarException> gravity_();
+    [[nodiscard]] std::expected<String, StarException> debug_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> boxes_();
+    [[nodiscard]] std::expected<String, StarException> fullbright_();
+    [[nodiscard]] std::expected<String, StarException> async_lighting_();
+    [[nodiscard]] std::expected<String, StarException> set_gravity_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> reset_gravity_();
+    [[nodiscard]] std::expected<String, StarException> fixed_camera_();
+    [[nodiscard]] std::expected<String, StarException> monochrome_lighting_();
+    [[nodiscard]] std::expected<String, StarException>
+    radio_message_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> clear_radio_messages_();
+    [[nodiscard]] std::expected<String, StarException> clear_cinematics_();
+    [[nodiscard]] std::expected<String, StarException> start_quest_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException>
+    complete_quest_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> fail_quest_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException>
+    preview_new_quest_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException>
+    preview_quest_complete_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException>
+    preview_quest_failed_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> clear_scanned_objects_();
+    [[nodiscard]] std::expected<String, StarException> play_time_();
+    [[nodiscard]] std::expected<String, StarException> death_count_();
+    [[nodiscard]] std::expected<String, StarException> cinema_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> suicide_();
+    [[nodiscard]] std::expected<String, StarException> naked_();
+    [[nodiscard]] std::expected<String, StarException> reset_achievements_();
+    [[nodiscard]] std::expected<String, StarException> statistic_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException>
+    give_essential_item_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException>
+    make_tech_available_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> enable_tech_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> upgrade_ship_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> swap_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException>
+    respawn_in_world_(String const& argumentsString);
+    [[nodiscard]] std::expected<String, StarException> render_(String const& imagePath);
+
+    using BuiltinCommand =
+        std::reference_wrapper<std::expected<String, StarException>(ClientCommandProcessor&,
+                                                                    String const&)>;
+    template <client_builtin_command auto command>
+    [[nodiscard]] static std::expected<String, StarException>
+    invoke_builtin_(ClientCommandProcessor& self, String const& arguments) {
+        if constexpr (std::invocable<decltype(command), ClientCommandProcessor&, String const&>) {
+            return (self.*command)(arguments);
+        } else {
+            return (self.*command)();
+        }
+    }
+    [[nodiscard]] static std::expected<CaseInsensitiveStringMap<BuiltinCommand>, StarException>
+    make_builtin_commands_();
+    static const std::expected<CaseInsensitiveStringMap<BuiltinCommand>, StarException>
+        BUILTIN_COMMANDS;
+    GuiContext& context_;
+
+    std::shared_ptr<UniverseClient> universeClient_;
+    std::shared_ptr<Cinematic> cinematicOverlay_;
+    std::optional<std::reference_wrapper<MainInterfacePaneManager>> paneManager_;
+    StringMap<StringList> const macroCommands_;
+    PendingClientCommands pending_;
+    bool debugDisplayEnabled_ = false;
+    bool debugHudEnabled_ = true;
+    bool fixedCameraEnabled_ = false;
 };
 
-}
+}  // namespace Star
 
 export module star.client_command_processor;
 
 export namespace Star {
-  using ::Star::Quest;
-  using ::Star::PendingClientCommands;
-  using ::Star::ClientCommandProcessor;
-}
+using ::Star::Quest;
+using ::Star::PendingClientCommands;
+using ::Star::ClientCommandProcessor;
+}  // namespace Star

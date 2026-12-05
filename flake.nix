@@ -98,7 +98,7 @@
         {
           inherit asterbound;
           default = asterbound;
-          # Headless server: no SDL3/OpenGL/GLEW, no client.
+          # Headless server: no SDL3, Vulkan, or client.
           server = asterbound.override { guiSupport = false; };
           # Steam SDK and Qt tools. Discord requires an explicit override with
           # the distributor's own discordApplicationId.

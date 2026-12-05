@@ -51,118 +51,132 @@ import star.game_timers;
 namespace Star {
 
 enum class PaneLayer {
-  // A special class of window only meant to be used by PaneManager to display
-  // tooltips given by Pane::createTooltip
-  Tooltip,
-  // A special class of window that is displayed above all other windows and
-  // turns off input to other windows and the hud until it is dismissed.
-  ModalWindow,
-  // Window layer for regular windows that are regularly displayed and
-  // dismissed and dragged around.
-  Window,
-  // The bottom GUI layer, for persistent hud elements that are always or almost
-  // always shown.  Not key dismissable.
-  Hud,
-  // Layer for interface elements which are logically part of the world but
-  // handled by GUI panes (such as wires)
-  World,
-  // Behind the regular GUI layers; may be rendered separately before native
-  // overlays by an interface with multiple compositing phases.
-  Background
+    // A special class of window only meant to be used by PaneManager to display
+    // tooltips given by Pane::create_tooltip
+    Tooltip,
+    // A special class of window that is displayed above all other windows and
+    // turns off input to other windows and the hud until it is dismissed.
+    ModalWindow,
+    // Window layer for regular windows that are regularly displayed and
+    // dismissed and dragged around.
+    Window,
+    // The bottom GUI layer, for persistent hud elements that are always or almost
+    // always shown.  Not key dismissable.
+    Hud,
+    // Layer for interface elements which are logically part of the world but
+    // handled by GUI panes (such as wires)
+    World,
+    // Behind the regular GUI layers; may be rendered separately before native
+    // overlays by an interface with multiple compositing phases.
+    Background
 };
-extern std::expected<EnumMap<PaneLayer>, StarException> const PaneLayerNames;
-
+extern std::expected<EnumMap<PaneLayer>, StarException> const PANE_LAYER_NAMES;
 
 // This class handles a set of panes to be drawn as a collective windowing
 // interface.  It is a set of panes on separate distinct layers, where each
 // layer contains a z-ordered list of panes to display.
 class PaneManager {
 public:
-  using DismissCallback = std::function<std::expected<void, StarException>(std::shared_ptr<Pane> const&)>;
+    using DismissCallback =
+        std::function<std::expected<void, StarException>(std::shared_ptr<Pane> const&)>;
 
-  PaneManager(GuiContext& context);
-  [[nodiscard]] static std::expected<std::shared_ptr<PaneManager>, StarException> create(GuiContext& context);
+    PaneManager(GuiContext& context);
+    [[nodiscard]] static std::expected<std::shared_ptr<PaneManager>, StarException>
+    create(GuiContext& context);
 
-  // Display a pane on any given layer.  The pane lifetime in this class is
-  // only during display, once dismissed, the pane is forgotten completely.
-  [[nodiscard]] std::expected<void, StarException> displayPane(PaneLayer paneLayer, std::shared_ptr<Pane> const& pane, DismissCallback onDismiss = {});
+    // Display a pane on any given layer.  The pane lifetime in this class is
+    // only during display, once dismissed, the pane is forgotten completely.
+    [[nodiscard]] std::expected<void, StarException> display_pane(PaneLayer paneLayer,
+                                                                  std::shared_ptr<Pane> const& pane,
+                                                                  DismissCallback onDismiss = {});
 
-  bool isDisplayed(std::shared_ptr<Pane> const& pane) const;
+    bool is_displayed(std::shared_ptr<Pane> const& pane) const;
 
-  // Dismiss a given displayed pane.  Pane must already be displayed.
-  [[nodiscard]] std::expected<void, StarException> dismissPane(std::shared_ptr<Pane> const& pane);
+    // Dismiss a given displayed pane.  Pane must already be displayed.
+    [[nodiscard]] std::expected<void, StarException>
+    dismiss_pane(std::shared_ptr<Pane> const& pane);
 
-  // Dismisses all panes in the given layers.
-  [[nodiscard]] std::expected<void, StarException> dismissAllPanes(Set<PaneLayer> const& paneLayers);
-  [[nodiscard]] std::expected<void, StarException> dismissAllPanes();
+    // Dismisses all panes in the given layers.
+    [[nodiscard]] std::expected<void, StarException>
+    dismiss_all_panes(Set<PaneLayer> const& paneLayers);
+    [[nodiscard]] std::expected<void, StarException> dismiss_all_panes();
 
-  std::shared_ptr<Pane> topPane(Set<PaneLayer> const& paneLayers) const;
-  std::shared_ptr<Pane> topPane() const;
+    std::shared_ptr<Pane> top_pane(Set<PaneLayer> const& paneLayers) const;
+    std::shared_ptr<Pane> top_pane() const;
 
-  // Brign an already displayed pane to the top of its layer.
-  [[nodiscard]] std::expected<void, StarException> bringToTop(std::shared_ptr<Pane> const& pane);
+    // Brign an already displayed pane to the top of its layer.
+    [[nodiscard]] std::expected<void, StarException>
+    bring_to_top(std::shared_ptr<Pane> const& pane);
 
-  // Position a pane adjacent to an anchor pane in a direction where
-  // it will fit on the screen
-  [[nodiscard]] std::expected<void, StarException> bringPaneAdjacent(std::shared_ptr<Pane> const& anchor, std::shared_ptr<Pane> const& adjacent, int gap);
+    // Position a pane adjacent to an anchor pane in a direction where
+    // it will fit on the screen
+    [[nodiscard]] std::expected<void, StarException>
+    bring_pane_adjacent(std::shared_ptr<Pane> const& anchor, std::shared_ptr<Pane> const& adjacent,
+                        int gap);
 
-  std::shared_ptr<Pane> getPaneAt(Set<PaneLayer> const& paneLayers, Vec2I const& position) const;
-  std::shared_ptr<Pane> getPaneAt(Vec2I const& position) const;
-  List<std::shared_ptr<Pane>> getAllPanes();
+    std::shared_ptr<Pane> get_pane_at(Set<PaneLayer> const& paneLayers,
+                                      Vec2I const& position) const;
+    std::shared_ptr<Pane> get_pane_at(Vec2I const& position) const;
+    List<std::shared_ptr<Pane>> get_all_panes();
 
-  void setBackgroundWidget(std::shared_ptr<Widget> bg);
+    void set_background_widget(std::shared_ptr<Widget> bg);
 
-  [[nodiscard]] std::expected<void, StarException> dismissWhere(std::function<std::expected<bool, StarException>(std::shared_ptr<Pane> const&)> func);
+    [[nodiscard]] std::expected<void, StarException> dismiss_where(
+        std::function<std::expected<bool, StarException>(std::shared_ptr<Pane> const&)> func);
 
-  // Returns the pane/widget that has captured the keyboard, if any.
-  [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException> keyboardCapturedPane() const;
-  [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> keyboardCapturedWidget() const;
-  // Returns true if the current widget that has captured the keyboard is
-  // accepting text input.
-  [[nodiscard]] std::expected<bool, StarException> keyboardCapturedForTextInput() const;
-  // Keyboard action candidates in exactly the native dispatch order, including
-  // its captured-pane exclusivity and first-modal barrier.
-  [[nodiscard]] std::expected<List<std::shared_ptr<Pane>>, StarException> inputTargetPanes() const;
+    // Returns the pane/widget that has captured the keyboard, if any.
+    [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
+    keyboard_captured_pane() const;
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
+    keyboard_captured_widget() const;
+    // Returns true if the current widget that has captured the keyboard is
+    // accepting text input.
+    [[nodiscard]] std::expected<bool, StarException> keyboard_captured_for_text_input() const;
+    // Keyboard action candidates in exactly the native dispatch order, including
+    // its captured-pane exclusivity and first-modal barrier.
+    [[nodiscard]] std::expected<List<std::shared_ptr<Pane>>, StarException>
+    input_target_panes() const;
 
-  [[nodiscard]] std::expected<bool, StarException> sendInputEvent(InputEvent const& event);
+    [[nodiscard]] std::expected<bool, StarException> send_input_event(InputEvent const& event);
 
-  [[nodiscard]] std::expected<void, StarException> render();
-  // Draw an inclusive front-to-back layer range, without the background widget.
-  [[nodiscard]] std::expected<void, StarException> renderLayers(PaneLayer front, PaneLayer back);
-  [[nodiscard]] std::expected<void, StarException> update(float dt);
-
+    [[nodiscard]] std::expected<void, StarException> render();
+    // Draw an inclusive front-to-back layer range, without the background widget.
+    [[nodiscard]] std::expected<void, StarException> render_layers(PaneLayer front, PaneLayer back);
+    [[nodiscard]] std::expected<void, StarException> update(float dt);
 protected:
-  [[nodiscard]] std::expected<void, StarException> initializePaneManager();
-
+    [[nodiscard]] std::expected<void, StarException> initialize_pane_manager();
 private:
-  [[nodiscard]] std::expected<Vec2I, StarException> windowSize() const;
-  [[nodiscard]] std::expected<Vec2I, StarException> calculatePaneOffset(std::shared_ptr<Pane> const& pane) const;
-  [[nodiscard]] std::expected<Vec2I, StarException> calculateNewInterfacePosition(std::shared_ptr<Pane> const& pane, float interfaceScaleRatio) const;
-  [[nodiscard]] std::expected<bool, StarException> dismiss(std::shared_ptr<Pane> const& pane);
+    [[nodiscard]] std::expected<Vec2I, StarException> window_size_() const;
+    [[nodiscard]] std::expected<Vec2I, StarException>
+    calculate_pane_offset_(std::shared_ptr<Pane> const& pane) const;
+    [[nodiscard]] std::expected<Vec2I, StarException>
+    calculate_new_interface_position_(std::shared_ptr<Pane> const& pane,
+                                      float interfaceScaleRatio) const;
+    [[nodiscard]] std::expected<bool, StarException> dismiss_(std::shared_ptr<Pane> const& pane);
 
-  GuiContext& m_context;
-  float m_prevInterfaceScale;
+    GuiContext& context_;
+    float prevInterfaceScale_;
 
-  // Map of each pane layer, where the 0th pane is the topmost pane in each layer.
-  Map<PaneLayer, OrderedMap<std::shared_ptr<Pane>, DismissCallback>> m_displayedPanes;
+    // Map of each pane layer, where the 0th pane is the topmost pane in each layer.
+    Map<PaneLayer, OrderedMap<std::shared_ptr<Pane>, DismissCallback>> displayedPanes_;
 
-  std::shared_ptr<Widget> m_backgroundWidget;
+    std::shared_ptr<Widget> backgroundWidget_;
 
-  float m_tooltipMouseoverRadius;
-  Vec2I m_tooltipMouseOffset;
-  GameTimer m_tooltip_show_timer;
-  Vec2I m_tooltipLastMousePos;
-  Vec2I m_tooltipInitialPosition;
-  std::shared_ptr<Pane> m_activeTooltip;
-  std::shared_ptr<Pane> m_tooltipParentPane;
+    float tooltipMouseoverRadius_;
+    Vec2I tooltipMouseOffset_;
+    GameTimer tooltipShowTimer_;
+    Vec2I tooltipLastMousePos_;
+    Vec2I tooltipInitialPosition_;
+    std::shared_ptr<Pane> activeTooltip_;
+    std::shared_ptr<Pane> tooltipParentPane_;
 };
 
-}
+}  // namespace Star
 
 export module star.pane_manager;
 
 export namespace Star {
-  using ::Star::PaneLayer;
-  using ::Star::PaneManager;
-  using ::Star::PaneLayerNames;
-}
+using ::Star::PaneLayer;
+using ::Star::PaneManager;
+using ::Star::PANE_LAYER_NAMES;
+}  // namespace Star

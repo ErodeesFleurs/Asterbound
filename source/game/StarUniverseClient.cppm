@@ -26,10 +26,10 @@ import star.byte_array;
 import star.data_stream_devices;
 
 import std;
-using ZSTD_CCtx = struct ZSTD_CCtx_s;
-using ZSTD_DCtx = struct ZSTD_DCtx_s;
-using ZSTD_DStream = ZSTD_DCtx;
-using ZSTD_CStream = ZSTD_CCtx;
+using ZstdCCtx = struct ZSTD_CCtx_s;
+using ZstdDCtx = struct ZSTD_DCtx_s;
+using ZstdDStream = ZstdDCtx;
+using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
 import star.lua;
@@ -145,206 +145,307 @@ class LuaRoot;
 
 class UniverseClient : public Universe {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<UniverseClient, Universe>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<UniverseClient>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<UniverseClient, Universe>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<UniverseClient>();
+    }
 
-  using ScriptComponent = LuaMessageScript;
+    using ScriptComponent = LuaMessageScript;
 
-  [[nodiscard]] static std::expected<std::shared_ptr<UniverseClient>, StarException> create(Root& root, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Statistics> statistics, String const& customWorldStorageDir);
-  ~UniverseClient() override;
+    [[nodiscard]] static std::expected<std::shared_ptr<UniverseClient>, StarException>
+    create(Root& root, std::shared_ptr<PlayerStorage> playerStorage,
+           std::shared_ptr<Statistics> statistics, String const& customWorldStorageDir);
+    ~UniverseClient() override;
 
-  Root& root() const;
+    Root& root() const;
 
-  [[nodiscard]] std::expected<void, StarException> setMainPlayer(std::shared_ptr<Player> player);
-  std::shared_ptr<Player> mainPlayer() const;
+    [[nodiscard]] std::expected<void, StarException>
+    set_main_player(std::shared_ptr<Player> player);
+    std::shared_ptr<Player> main_player() const;
 
-  // Returns error if connection failed
-  [[nodiscard]] std::expected<std::optional<String>, StarException> connect(UniverseConnection connection, bool allowAssetsMismatch, String const& account = "", String const& password = "", bool const& forceLegacy = false);
-  bool isConnected() const;
-  [[nodiscard]] std::expected<void, StarException> disconnect();
-  std::optional<String> disconnectReason() const;
-  
-  [[nodiscard]] std::expected<unsigned, StarException> connectionVersion();
+    // Returns error if connection failed
+    [[nodiscard]] std::expected<std::optional<String>, StarException>
+    connect(UniverseConnection connection, bool allowAssetsMismatch, String const& account = "",
+            String const& password = "", bool const& forceLegacy = false);
+    bool is_connected() const;
+    [[nodiscard]] std::expected<void, StarException> disconnect();
+    std::optional<String> disconnect_reason() const;
 
-  // WorldClient may be null if the UniverseClient is not connected.
-  std::shared_ptr<WorldClient> worldClient() const;
-  std::shared_ptr<SystemWorldClient> systemWorldClient() const;
+    [[nodiscard]] std::expected<unsigned, StarException> connection_version();
 
-  // Updates internal world client in addition to handling universe level
-  // commands.
-  [[nodiscard]] std::expected<void, StarException> update(float dt);
+    // WorldClient may be null if the UniverseClient is not connected.
+    std::shared_ptr<WorldClient> world_client() const;
+    std::shared_ptr<SystemWorldClient> system_world_client() const;
 
-  std::optional<BeamUpRule> beamUpRule() const;
-  [[nodiscard]] std::expected<bool, StarException> canBeamUp() const;
-  [[nodiscard]] std::expected<bool, StarException> canBeamDown(bool deploy = false) const;
-  [[nodiscard]] std::expected<bool, StarException> canBeamToTeamShip() const;
-  [[nodiscard]] std::expected<bool, StarException> canTeleport() const;
+    // Updates internal world client in addition to handling universe level
+    // commands.
+    [[nodiscard]] std::expected<void, StarException> update(float dt);
 
-  [[nodiscard]] std::expected<void, StarException> warpPlayer(WarpAction const& warpAction, bool animate = true, String const& animationType = "default", bool deploy = false);
-  [[nodiscard]] std::expected<void, StarException> flyShip(Vec3I const& system, SystemLocation const& destination, Json const& settings = {});
+    std::optional<BeamUpRule> beam_up_rule() const;
+    [[nodiscard]] std::expected<bool, StarException> can_beam_up() const;
+    [[nodiscard]] std::expected<bool, StarException> can_beam_down(bool deploy = false) const;
+    [[nodiscard]] std::expected<bool, StarException> can_beam_to_team_ship() const;
+    [[nodiscard]] std::expected<bool, StarException> can_teleport() const;
 
-  std::shared_ptr<CelestialDatabase> celestial_database() override;
+    [[nodiscard]] std::expected<void, StarException>
+    warp_player(WarpAction const& warpAction, bool animate = true,
+                String const& animationType = "default", bool deploy = false);
+    [[nodiscard]] std::expected<void, StarException>
+    fly_ship(Vec3I const& system, SystemLocation const& destination, Json const& settings = {});
 
-  CelestialCoordinate ship_coordinate() const;
+    std::shared_ptr<CelestialDatabase> celestial_database() override;
 
-  bool playerOnOwnShip() const;
-  [[nodiscard]] std::expected<bool, StarException> playerIsOriginal() const;
+    CelestialCoordinate ship_coordinate() const;
 
-  WorldId player_world() const;
-  bool isAdmin() const;
-  // If the player is in a multi person team returns the team uuid, or if the
-  // player is by themselves returns the player uuid.
-  Uuid teamUuid() const;
+    bool player_on_own_ship() const;
+    [[nodiscard]] std::expected<bool, StarException> player_is_original() const;
 
-  std::shared_ptr<WorldTemplate const> currentTemplate() const;
-  std::shared_ptr<Sky const> currentSky() const;
-  bool flying() const;
+    WorldId player_world() const;
+    bool is_admin() const;
+    // If the player is in a multi person team returns the team uuid, or if the
+    // player is by themselves returns the player uuid.
+    Uuid team_uuid() const;
 
-  [[nodiscard]] std::expected<void, StarException> send_chat(String const& text, ChatSendMode send_mode, std::optional<bool> speak = {}, std::optional<JsonObject> data = {});
-  List<ChatReceivedMessage> pull_chat_messages();
+    std::shared_ptr<WorldTemplate const> current_template() const;
+    std::shared_ptr<Sky const> current_sky() const;
+    bool flying() const;
 
-  std::uint16_t players();
-  std::uint16_t maxPlayers();
+    [[nodiscard]] std::expected<void, StarException> send_chat(String const& text,
+                                                               ChatSendMode sendMode,
+                                                               std::optional<bool> speak = {},
+                                                               std::optional<JsonObject> data = {});
+    List<ChatReceivedMessage> pull_chat_messages();
 
-  [[nodiscard]] std::expected<void, StarException> setLuaCallbacks(String const& groupName, LuaCallbacks const& callbacks);
-  [[nodiscard]] std::expected<void, StarException> restartLua();
-  [[nodiscard]] std::expected<void, StarException> startLuaScripts();
-  [[nodiscard]] std::expected<void, StarException> stopLua();
-  std::shared_ptr<LuaRoot> luaRoot();
+    std::uint16_t players();
+    std::uint16_t max_players();
 
-  [[nodiscard]] std::expected<bool, StarException> reloadPlayer(Json const& data, Uuid const& uuid, bool resetInterfaces = false, bool showIndicator = false);
-  [[nodiscard]] std::expected<bool, StarException> switchPlayer(Uuid const& uuid);
-  [[nodiscard]] std::expected<bool, StarException> switchPlayer(std::size_t index);
-  [[nodiscard]] std::expected<bool, StarException> switchPlayer(String const& name);
+    [[nodiscard]] std::expected<void, StarException>
+    set_lua_callbacks(String const& groupName, LuaCallbacks const& callbacks);
+    [[nodiscard]] std::expected<void, StarException> restart_lua();
+    [[nodiscard]] std::expected<void, StarException> start_lua_scripts();
+    [[nodiscard]] std::expected<void, StarException> stop_lua();
+    std::shared_ptr<LuaRoot> lua_root();
 
-  using Callback = std::function<void()>;
-  using ReloadPlayerCallback = std::function<std::expected<void, StarException>(bool)>;
-  ReloadPlayerCallback& playerReloadPreCallback();
-  ReloadPlayerCallback& playerReloadCallback();
+    [[nodiscard]] std::expected<bool, StarException> reload_player(Json const& data,
+                                                                   Uuid const& uuid,
+                                                                   bool resetInterfaces = false,
+                                                                   bool showIndicator = false);
+    [[nodiscard]] std::expected<bool, StarException> switch_player(Uuid const& uuid);
+    [[nodiscard]] std::expected<bool, StarException> switch_player(std::size_t index);
+    [[nodiscard]] std::expected<bool, StarException> switch_player(String const& name);
 
-  std::shared_ptr<Clock const> universeClock() const;
-  std::shared_ptr<JsonRpcInterface> rpc_interface() const;
-  std::shared_ptr<ClientContext> client_context() const;
-  std::shared_ptr<TeamClient> teamClient() const;
-  std::shared_ptr<QuestManager> questManager() const;
-  std::shared_ptr<PlayerStorage> playerStorage() const;
-  std::shared_ptr<Statistics> statistics() const;
+    enum class CharacterOperation { Add, Control, Remove, Replace };
+    [[nodiscard]] std::expected<JsonArray, StarException> characters() const;
+    RpcPromise<Json> request_character(CharacterOperation operation, Uuid uuid,
+                                       std::stop_token lifetime = {});
+    RpcPromise<Json> request_create_character(Json identity, Json properties = {},
+                                              std::optional<StringMap<String>> scriptContexts = {},
+                                              std::stop_token lifetime = {});
+    std::span<std::shared_ptr<Player> const> secondary_players() const noexcept;
 
-  std::shared_ptr<UniverseClient::ScriptComponent> scriptContext(String const& contextName);
-  
-  [[nodiscard]] std::expected<void, StarException> createCustomWorld(String const& name, Json templateData);
-  
-  [[nodiscard]] std::expected<ClientSubWorldId, StarException> createSubWorld();
-  [[nodiscard]] std::expected<void, StarException> setSubWorldWorld(ClientSubWorldId subWorldId, WorldId worldId = WorldId());
-  bool subWorldExistsOnWorld(WorldId worldId) const;
-  [[nodiscard]] std::expected<ClientSubWorldId, StarException> getSubWorldOnWorld(WorldId worldId);
-  [[nodiscard]] std::expected<void, StarException> destroySubWorldOnWorld(WorldId worldId);
+    using Callback = std::function<void()>;
+    using ReloadPlayerCallback = std::function<std::expected<void, StarException>(bool)>;
+    ReloadPlayerCallback& player_reload_pre_callback();
+    ReloadPlayerCallback& player_reload_callback();
 
-  [[nodiscard]] std::expected<RpcPromise<Json>, StarException> sendSubWorldOnWorldMessage(WorldId const& worldId, String const& message, JsonArray const& args = {});
-  [[nodiscard]] std::expected<RpcPromise<Json>, StarException> send_main_world_message(String const& message, JsonArray const& args = {});
+    std::shared_ptr<Clock const> universe_clock() const;
+    std::shared_ptr<JsonRpcInterface> rpc_interface() const;
+    std::shared_ptr<ClientContext> client_context() const;
+    std::shared_ptr<TeamClient> team_client() const;
+    std::shared_ptr<QuestManager> quest_manager() const;
+    std::shared_ptr<PlayerStorage> player_storage() const;
+    std::shared_ptr<Statistics> statistics() const;
 
-  bool paused() const;
-  
-  [[nodiscard]] std::expected<void, StarException> passMessage(Universe::Message&& message) override;
-  [[nodiscard]] std::expected<RpcPromise<Json>, StarException> sendUniverseMessage(ConnectionId const& connectionId, String const& message, JsonArray const& args = {}) override;
-  
-  [[nodiscard]] MessageResponseResult receive_message(String const& message, bool const& local, JsonArray const& args) override;
+    std::shared_ptr<UniverseClient::ScriptComponent> script_context(String const& contextName);
 
+    [[nodiscard]] std::expected<void, StarException> create_custom_world(String const& name,
+                                                                         Json templateData);
+
+    [[nodiscard]] std::expected<ClientSubWorldId, StarException> create_sub_world();
+    [[nodiscard]] std::expected<void, StarException>
+    set_sub_world_world(ClientSubWorldId subWorldId, WorldId worldId = WorldId());
+    bool sub_world_exists_on_world(WorldId worldId) const;
+    [[nodiscard]] std::expected<ClientSubWorldId, StarException>
+    get_sub_world_on_world(WorldId worldId);
+    [[nodiscard]] std::expected<void, StarException> destroy_sub_world_on_world(WorldId worldId);
+
+    [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
+    send_sub_world_on_world_message(WorldId const& worldId, String const& message,
+                                    JsonArray const& args = {});
+    [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
+    send_main_world_message(String const& message, JsonArray const& args = {});
+
+    bool paused() const;
+
+    [[nodiscard]] std::expected<void, StarException>
+    pass_message(Universe::Message&& message) override;
+    [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
+    send_universe_message(ConnectionId const& connectionId, String const& message,
+                          JsonArray const& args = {}) override;
+
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool const& local,
+                                                        JsonArray const& args) override;
 private:
-  explicit UniverseClient(Root& root);
+    explicit UniverseClient(Root& root);
 
-  struct ServerInfo {
-    std::uint16_t players;
-    std::uint16_t maxPlayers;
-  };
+    struct ServerInfo {
+        std::uint16_t players;
+        std::uint16_t maxPlayers;
+    };
 
-  void setPause(bool pause);
+    void set_pause_(bool pause);
 
-  [[nodiscard]] std::expected<void, StarException> handlePackets(List<std::shared_ptr<Packet>> const& packets);
-  [[nodiscard]] std::expected<void, StarException> persist_context_updates(ClientContext& client_context);
-  [[nodiscard]] std::expected<void, StarException> reset();
-  
-  Root& m_root;
+    [[nodiscard]] std::expected<void, StarException>
+    handle_packets_(List<std::shared_ptr<Packet>> const& packets);
+    [[nodiscard]] std::expected<void, StarException>
+    retire_sub_world_(ClientSubWorldId id, bool serverFinished = false);
+    [[nodiscard]] std::expected<void, StarException> handle_sub_world_reject_(ClientSubWorldId id);
+    [[nodiscard]] std::expected<void, StarException>
+    route_sub_world_packets_(ClientSubWorldId id, std::span<std::shared_ptr<Packet> const> packets);
+    void stop_sub_world_admission_();
+    [[nodiscard]] std::expected<void, StarException>
+    persist_context_updates_(ClientContext& clientContext);
+    [[nodiscard]] std::expected<void, StarException> reset_();
+    [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
+    active_character_(Uuid const& uuid) const;
+    [[nodiscard]] std::expected<Json, StarException>
+    character_state_(std::shared_ptr<Player> const& player, bool loaded,
+                     bool includeIdentity = false) const;
+    Json character_state_(std::shared_ptr<Player> const& player, Uuid const& id, bool loaded,
+                          bool includeIdentity) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
+    add_character_(Uuid const& uuid);
+    struct CharacterCreation {
+        Json identity;
+        Json properties;
+        std::optional<StringMap<String>> scriptContexts;
+    };
+    [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
+    create_character_(CharacterCreation creation);
+    [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
+    join_secondary_character_(std::shared_ptr<Player> player);
+    [[nodiscard]] std::expected<void, StarException>
+    remove_character_(std::shared_ptr<Player> const& player, bool replacing = false);
+    [[nodiscard]] std::expected<void, StarException>
+    control_character_(std::shared_ptr<Player> const& player, bool replace);
+    struct CharacterSelection {
+        CharacterOperation operation;
+        Uuid uuid;
+    };
+    using CharacterAction = std::variant<CharacterSelection, CharacterCreation>;
+    RpcPromise<Json> queue_character_request_(CharacterAction action, std::stop_token lifetime);
+    [[nodiscard]] std::expected<Json, StarException>
+    execute_character_request_(CharacterAction action);
+    [[nodiscard]] std::expected<void, StarException> process_character_requests_();
+    [[nodiscard]] std::expected<void, StarException> save_characters_();
 
-  mutable std::recursive_mutex m_mutex;
+    struct CharacterRequest {
+        CharacterAction action;
+        std::stop_token lifetime;
+        std::uint64_t worldGeneration;
+        RpcPromiseKeeper<Json> keeper;
+    };
 
-  std::shared_ptr<PlayerStorage> m_playerStorage;
-  std::shared_ptr<Statistics> m_statistics;
-  std::shared_ptr<Player> m_mainPlayer;
-  
-  String m_customWorldStorageDirectory;
+    Root& root_;
 
-  std::shared_ptr<std::atomic<bool>> m_pause;
-  std::shared_ptr<Clock> m_universeClock;
-  std::shared_ptr<WorldClient> m_worldClient;
-  std::shared_ptr<SystemWorldClient> m_systemWorldClient;
-  std::optional<UniverseConnection> m_connection;
-  std::optional<ServerInfo> m_serverInfo;
+    mutable std::recursive_mutex mutex_;
 
-  std::shared_ptr<CelestialSlaveDatabase> m_celestial_database;
-  std::shared_ptr<ClientContext> m_client_context;
-  std::shared_ptr<ClientContext> m_unsaved_context;
-  std::shared_ptr<TeamClient> m_teamClient;
+    std::shared_ptr<PlayerStorage> playerStorage_;
+    std::shared_ptr<Statistics> statistics_;
+    std::shared_ptr<Player> mainPlayer_;
+    List<std::shared_ptr<Player>> secondaryPlayers_;
+    List<std::shared_ptr<Player>> unsavedCharacters_;
+    List<CharacterRequest> characterRequests_;
+    std::uint64_t characterWorldGeneration_ = 0;
+    bool changingCharacter_ = false;
+    bool retiringSession_ = false;
+    bool warpRequestPending_ = false;
+    bool warpResultReceived_ = false;
+    std::uint64_t warpRequestWorldGeneration_ = 0;
 
-  std::shared_ptr<QuestManager> m_questManager;
+    String customWorldStorageDirectory_;
 
-  WarpAction m_pendingWarp;
-  GameTimer m_warp_delay;
-  std::optional<GameTimer> m_warp_cinema_cancel_timer;
+    std::shared_ptr<std::atomic<bool>> pause_;
+    std::shared_ptr<Clock> universeClock_;
+    std::shared_ptr<WorldClient> worldClient_;
+    std::shared_ptr<SystemWorldClient> systemWorldClient_;
+    std::optional<UniverseConnection> connection_;
+    std::optional<ServerInfo> serverInfo_;
 
-  std::optional<WarpAction> m_warping;
-  bool m_respawnWarped;
-  bool m_respawning;
-  GameTimer m_respawn_timer;
+    std::shared_ptr<CelestialSlaveDatabase> celestialDatabase_;
+    std::shared_ptr<ClientContext> clientContext_;
+    std::shared_ptr<ClientContext> unsavedContext_;
+    std::shared_ptr<TeamClient> teamClient_;
 
-  std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> m_storageTriggerDeadline;
+    WarpAction pendingWarp_;
+    GameTimer warpDelay_;
+    std::optional<GameTimer> warpCinemaCancelTimer_;
 
-  List<ChatReceivedMessage> m_pending_messages;
+    std::optional<WarpAction> warping_;
+    bool respawnWarped_;
+    bool respawning_;
+    GameTimer respawnTimer_;
 
-  std::optional<String> m_disconnectReason;
+    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
+        storageTriggerDeadline_;
 
-  std::shared_ptr<LuaRoot> m_luaRoot;
-  
-  StringMap<std::shared_ptr<UniverseClient::ScriptComponent>> m_scriptContexts;
-  
-  BiMap<ClientSubWorldId, WorldId> m_subWorlds;
-  IdMap<ClientSubWorldId, std::shared_ptr<WorldClientThread>> m_subWorldThreads =
-      decltype(m_subWorldThreads)::with_range<min_client_sub_world_id, max_client_sub_world_id>();
+    List<ChatReceivedMessage> pendingMessages_;
 
-  ReloadPlayerCallback m_playerReloadPreCallback;
-  ReloadPlayerCallback m_playerReloadCallback;
+    std::optional<String> disconnectReason_;
 
-  mutable std::recursive_mutex m_messageMutex;
-  List<Universe::Message> m_universeMessages;
-  
-  HashMap<Uuid, RpcPromiseKeeper<Json>> m_universeMessageResponses;
-  HashMap<Uuid, RpcPromise<Json>> m_universeMessagePromises;
+    std::shared_ptr<LuaRoot> luaRoot_;
+
+    StringMap<std::shared_ptr<UniverseClient::ScriptComponent>> scriptContexts_;
+
+    enum class SubWorldPhase {
+        Reserved,
+        Pending,
+        Started, // The worker opens its mailbox only after applying WorldStart.
+        Closing,
+        AwaitingRetirementAck,
+        LegacyAwaitingStart,
+        LegacyAwaitingStop
+    };
+    struct SubWorldSlot {
+        SubWorldPhase phase = SubWorldPhase::Reserved;
+        std::shared_ptr<WorldClientThread> thread;
+    };
+    BiMap<ClientSubWorldId, WorldId> subWorlds_;
+    IdMap<ClientSubWorldId, SubWorldSlot> subWorldSlots_ =
+        decltype(subWorldSlots_)::with_range<MIN_CLIENT_SUB_WORLD_ID, MAX_CLIENT_SUB_WORLD_ID>();
+
+    ReloadPlayerCallback playerReloadPreCallback_;
+    ReloadPlayerCallback playerReloadCallback_;
+
+    mutable std::recursive_mutex messageMutex_;
+    List<Universe::Message> universeMessages_;
+
+    HashMap<Uuid, RpcPromiseKeeper<Json>> universeMessageResponses_;
+    HashMap<Uuid, RpcPromise<Json>> universeMessagePromises_;
 };
 
-}
-
+}  // namespace Star
 
 export module star.universe_client;
 
 export namespace Star {
-  using ::Star::WorldTemplate;
-  using ::Star::ClientContext;
-  using ::Star::Sky;
-  using ::Star::Packet;
-  using ::Star::WorldClient;
-  using ::Star::SystemWorldClient;
-  using ::Star::Player;
-  using ::Star::PlayerStorage;
-  using ::Star::Statistics;
-  using ::Star::Clock;
-  using ::Star::CelestialSlaveDatabase;
-  using ::Star::CelestialDatabase;
-  using ::Star::JsonRpcInterface;
-  using ::Star::TeamClient;
-  using ::Star::QuestManager;
-  using ::Star::UniverseClient;
-  using ::Star::LuaRoot;
-}
-
+using ::Star::WorldTemplate;
+using ::Star::ClientContext;
+using ::Star::Sky;
+using ::Star::Packet;
+using ::Star::WorldClient;
+using ::Star::SystemWorldClient;
+using ::Star::Player;
+using ::Star::PlayerStorage;
+using ::Star::Statistics;
+using ::Star::Clock;
+using ::Star::CelestialSlaveDatabase;
+using ::Star::CelestialDatabase;
+using ::Star::JsonRpcInterface;
+using ::Star::TeamClient;
+using ::Star::QuestManager;
+using ::Star::UniverseClient;
+using ::Star::LuaRoot;
+}  // namespace Star

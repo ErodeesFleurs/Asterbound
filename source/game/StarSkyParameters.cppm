@@ -21,8 +21,18 @@ class Root;
 
 struct VisitableWorldParameters;
 
+struct SkyBody {
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, SkyBody& body);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, SkyBody const& body);
+
+    List<std::pair<String, float>> layers;
+    Vec2F position;
+};
+
 // This struct is a stripped down version of CelestialParameters that only
-// contains the required inforamtion to generate a sky.  It's constructable
+// contains the required information to generate a sky.  It's constructable
 // from a CelestialParameters or importantly from Json.  This allows places
 // without a coordinate (and therefore without CelestialParameters) to have a
 // valid sky. (Instances, outposts and the like.)
@@ -30,43 +40,55 @@ struct VisitableWorldParameters;
 // derived from the visitableworldparameters without reconstructing all sky
 // parameters, e.g. for terraforming
 struct SkyParameters {
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, SkyParameters& value);
-  friend std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, SkyParameters const& value);
-  SkyParameters();
-  [[nodiscard]] static std::expected<SkyParameters, StarException> create(Root& root, CelestialCoordinate const& coordinate, std::shared_ptr<CelestialDatabase> const& celestial_database);
-  SkyParameters(SkyParameters const& oldSkyParameters, std::shared_ptr<VisitableWorldParameters const> newVisitableParameters);
-  [[nodiscard]] static std::expected<SkyParameters, StarException> create(Json const& config);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator>>(DataStream& ds, SkyParameters& value);
+    friend std::expected<std::reference_wrapper<DataStream>, StarException>
+    operator<<(DataStream& ds, SkyParameters const& value);
+    SkyParameters();
+    [[nodiscard]] static std::expected<SkyParameters, StarException>
+    create(Root& root, CelestialCoordinate const& coordinate,
+           std::shared_ptr<CelestialDatabase> const& celestialDatabase);
+    [[nodiscard]] static std::expected<SkyParameters, StarException>
+    create(Root& root, CelestialCoordinate const& coordinate, CelestialDatabase& celestialDatabase,
+           CelestialParameters const& body);
+    SkyParameters(SkyParameters const& oldSkyParameters,
+                  std::shared_ptr<VisitableWorldParameters const> newVisitableParameters);
+    [[nodiscard]] static std::expected<SkyParameters, StarException> create(Json const& config);
 
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-  [[nodiscard]] std::expected<void, StarException> read(DataStream& ds);
-  [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const;
+    [[nodiscard]] std::expected<void, StarException> read(DataStream& ds);
+    [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const;
 
-  void readVisitableParameters(std::shared_ptr<VisitableWorldParameters const> visitableParameters);
+    void
+    read_visitable_parameters(std::shared_ptr<VisitableWorldParameters const> visitableParameters);
 
-  std::uint64_t seed;
-  std::optional<float> dayLength;
-  std::optional<std::pair<List<std::pair<String, float>>, Vec2F>> nearbyPlanet;
-  List<std::pair<List<std::pair<String, float>>, Vec2F>> nearbyMoons;
-  List<std::pair<String, String>> horizonImages;
-  bool horizonClouds = true;
-  SkyType skyType = SkyType::Barren;
-  Either<SkyColoring, Color> skyColoring;
-  std::optional<float> spaceLevel;
-  std::optional<float> surfaceLevel;
-  String sunType;
-  Json settings;
+    std::uint64_t seed;
+    std::optional<float> dayLength;
+    std::optional<SkyBody> nearbyPlanet;
+    List<SkyBody> nearbyMoons;
+    List<std::pair<String, String>> horizonImages;
+    bool horizonClouds = true;
+    SkyType skyType = SkyType::Barren;
+    Either<SkyColoring, Color> skyColoring;
+    std::optional<float> spaceLevel;
+    std::optional<float> surfaceLevel;
+    String sunType;
+    Json settings;
 };
 
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds, SkyParameters& sky);
-[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds, SkyParameters const& sky);
-}
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator>>(DataStream& ds, SkyParameters& sky);
+[[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
+operator<<(DataStream& ds, SkyParameters const& sky);
+}  // namespace Star
 
 export module star.sky_parameters;
 
 export namespace Star {
-  using ::Star::SkyParameters;
-  using ::Star::CelestialParameters;
-  using ::Star::CelestialDatabase;
-  using ::Star::VisitableWorldParameters;
-}
+using ::Star::SkyBody;
+using ::Star::SkyParameters;
+using ::Star::CelestialParameters;
+using ::Star::CelestialDatabase;
+using ::Star::VisitableWorldParameters;
+}  // namespace Star

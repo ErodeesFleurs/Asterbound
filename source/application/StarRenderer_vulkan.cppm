@@ -18,50 +18,65 @@ namespace Star {
 // CPU command retirement never implies GPU resource retirement.
 class VulkanRenderer final : public NativeRenderer {
 public:
-  static std::expected<std::shared_ptr<VulkanRenderer>, StarException> create(Logger&, SDL_Window&, bool vsync);
-  ~VulkanRenderer() override;
-  std::expected<void, StarException> initializeGui();
-  void newGuiFrame();
-  std::expected<bool, StarException> present(ImDrawData&);
-  std::expected<void, StarException> setVSyncEnabled(bool);
-  void shutdownGui();
+    static std::expected<std::shared_ptr<VulkanRenderer>, StarException>
+    create(Logger&, SDL_Window&, bool vsync);
+    ~VulkanRenderer() override;
+    std::expected<void, StarException> initialize_gui();
+    void new_gui_frame();
+    std::expected<bool, StarException> present(ImDrawData&);
+    // Presents a finished frame and reads the lower-left RGBA8 region of the
+    // game's presentation source, before compositing the ImGui overlay.
+    [[nodiscard]] std::expected<Image, StarException> capture_frame(ImDrawData&, Vec2U);
+    std::expected<void, StarException> set_v_sync_enabled(bool);
+    void shutdown_gui();
 
-  String rendererId() const override;
-  Vec2U screenSize() const override;
-  std::expected<void, StarException> loadConfig(Json const&) override;
-  std::expected<void, StarException> loadEffectConfig(String const&, Json const&, StringMap<String> const&) override;
-  std::expected<void, StarException> setEffectParameter(String const&, RenderEffectParameter const&) override;
-  std::expected<void, StarException> setEffectScriptableParameter(String const&, String const&, RenderEffectParameter const&) override;
-  std::optional<RenderEffectParameter> getEffectScriptableParameter(String const&, String const&) override;
-  std::expected<void, StarException> setEffectTexture(String const&, ImageView const&) override;
-  std::expected<bool, StarException> switchEffectConfig(String const&) override;
-  std::expected<void, StarException> setScissorRect(std::optional<RectI> const&) override;
-  std::optional<RectI> scissorRect() const override;
-  std::expected<TexturePtr, StarException> createTexture(Image const&, TextureAddressing, TextureFiltering) override;
-  void setSizeLimitEnabled(bool) override;
-  void setMultiTexturingEnabled(bool) override;
-  std::expected<void, StarException> setMultiSampling(unsigned) override;
-  std::expected<void, StarException> setMainHDR(bool) override;
-  std::expected<void, StarException> setOutputSettings(RenderOutputSettings const&) override;
-  std::expected<std::shared_ptr<TextureGroup>, StarException> createTextureGroup(TextureGroupSize, TextureFiltering) override;
-  std::expected<std::shared_ptr<RenderBuffer>, StarException> createRenderBuffer() override;
-  List<RenderPrimitive>& immediatePrimitives() override;
-  void render(RenderPrimitive) override;
-  std::expected<void, StarException> appendImmediate(DetachedRenderGeometry const&) override;
-  std::expected<void, StarException> setRenderBuffer(std::shared_ptr<RenderBuffer> const&, DetachedRenderGeometry const&) override;
-  std::expected<void, StarException> renderBuffer(std::shared_ptr<RenderBuffer> const&, Mat3F const&) override;
-  std::expected<void, StarException> flush(Mat3F const& = Mat3F::identity()) override;
-  std::expected<void, StarException> setScreenSize(Vec2U) override;
-  std::expected<void, StarException> startFrame() override;
-  std::expected<void, StarException> finishFrame() override;
+    Vec2U screen_size() const override;
+    std::expected<void, StarException> load_config(Json const&) override;
+    std::expected<void, StarException> load_effect_config(String const&, Json const&,
+                                                          StringMap<String> const&) override;
+    std::expected<void, StarException> set_effect_parameter(String const&,
+                                                            RenderEffectParameter const&) override;
+    std::expected<void, StarException>
+    set_effect_scriptable_parameter(String const&, String const&,
+                                    RenderEffectParameter const&) override;
+    std::optional<RenderEffectParameter> get_effect_scriptable_parameter(String const&,
+                                                                         String const&) override;
+    std::expected<void, StarException> set_effect_texture(String const&, ImageView const&) override;
+    std::expected<bool, StarException> switch_effect_config(String const&) override;
+    std::expected<void, StarException> set_scissor_rect(std::optional<RectI> const&) override;
+    std::optional<RectI> scissor_rect() const override;
+    std::expected<TexturePtr, StarException> create_texture(Image const&, TextureAddressing,
+                                                            TextureFiltering) override;
+    void set_size_limit_enabled(bool) override;
+    void set_multi_texturing_enabled(bool) override;
+    std::expected<void, StarException> set_multi_sampling(unsigned) override;
+    std::expected<void, StarException> set_main_hdr(bool) override;
+    std::expected<void, StarException> set_output_settings(RenderOutputSettings const&) override;
+    std::expected<std::shared_ptr<TextureGroup>, StarException>
+        create_texture_group(TextureGroupSize, TextureFiltering) override;
+    std::expected<std::shared_ptr<RenderBuffer>, StarException> create_render_buffer() override;
+    List<RenderPrimitive>& immediate_primitives() override;
+    void render(RenderPrimitive) override;
+    std::expected<void, StarException> append_immediate(DetachedRenderGeometry const&) override;
+    std::expected<void, StarException> set_render_buffer(std::shared_ptr<RenderBuffer> const&,
+                                                         DetachedRenderGeometry const&) override;
+    std::expected<void, StarException> render_buffer(std::shared_ptr<RenderBuffer> const&,
+                                                     Mat3F const&) override;
+    std::expected<void, StarException> flush(Mat3F const& = Mat3F::identity()) override;
+    std::expected<void, StarException> set_screen_size(Vec2U) override;
+    std::expected<void, StarException> start_frame() override;
+    std::expected<void, StarException> finish_frame() override;
 private:
-  struct State;
-  explicit VulkanRenderer(std::unique_ptr<State>);
-  std::unique_ptr<State> m_state;
+    struct State;
+    struct FrameCapture;
+    std::expected<bool, StarException>
+    present_(ImDrawData&, std::optional<std::reference_wrapper<FrameCapture const>>);
+    explicit VulkanRenderer(std::unique_ptr<State>);
+    std::unique_ptr<State> state_;
 };
-}
+}  // namespace Star
 
 export module star.renderer_vulkan;
 export namespace Star {
-  using ::Star::VulkanRenderer;
+using ::Star::VulkanRenderer;
 }

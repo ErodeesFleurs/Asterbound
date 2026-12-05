@@ -7,7 +7,7 @@ Run commands from the repository root unless a step changes directories.
 - [Requirements](#requirements)
 - [Linux without Nix](#linux-without-nix)
 - [Nix on Linux](#nix-on-linux)
-- [Renderer selection](#renderer-selection)
+- [Graphics requirements](#graphics-requirements)
 - [Runtime paths and data import](#runtime-paths-and-data-import)
 - [Native CMake presets](#native-cmake-presets)
 - [Packaging and version metadata](#packaging-and-version-metadata)
@@ -21,20 +21,41 @@ Run commands from the repository root unless a step changes directories.
 | Component | Requirement |
 |---|---|
 | Language | C++23 with named modules and `import std` |
-| Compiler | [xclang 23.1.5.2](https://github.com/clice-io/xclang/releases/tag/23.1.5.2), LLVM 23.1.5, bundled libc++ |
+| Compiler | [xclang 23.1.6.2](https://github.com/clice-io/xclang/releases/tag/23.1.6.2), LLVM 23.1.6, bundled libc++ |
 | Build tools | CMake 3.28+, Ninja 1.11+ |
 | Dependencies | Nix, or vcpkg with this repository's overlay ports/triplets |
 | Game assets | `packed.pak` from an owned Starbound installation; never redistributed |
 
 GCC, Apple Clang and MSVC builds are unsupported. Windows uses MinGW. Dependencies must use the same C++ runtime; all configurations use static mimalloc with `MI_OVERRIDE=OFF` and must not mix allocator heaps.
 
-Desktop GUI builds include both OpenGL and Vulkan. Vulkan needs headers/loader
-version 1.3 or later, shaderc's C compiler API, SDL's Vulkan window support, and
-ImGui 1.92.8's Vulkan backend. Nix and the native vcpkg presets provide these
-dependencies; the GUI manifest feature explicitly enables `sdl3[vulkan]`.
+Engine PNG reads and writes use libspng 0.7.4 or newer. The pinned vcpkg
+manifest supplies the `SPNG` CMake package, including `spng::spng_static` for
+Windows; no libspng DLL is needed. Nix supplies the `spng` pkg-config module.
+Qt's PNG support still uses its own libpng dependency.
+
+Ogg audio uses the existing Vorbis decoder. CMake links the vcpkg target
+`Vorbis::vorbisfile`, or the `vorbisfile` pkg-config module on Nix; the provider
+supplies Ogg and the low-level Vorbis headers. Both dependency sets pin xxHash
+0.8.3. A manual build needs its development headers and CMake config, not the
+runtime library: the engine uses the inline implementation.
+Client voice uses `Opus::opus` or the `opus` pkg-config module. SHA-256 and
+Ed25519 use libsodium 1.0.21 or newer, discovered via vcpkg's
+`unofficial-sodium::sodium` target or the versioned `libsodium` pkg-config check.
+
+`BUILD_TESTING=ON` selects the vcpkg `tests` feature and requires a static
+GoogleTest 1.17.0 built with the same xclang and libc++ as the test executables.
+Both providers use [GTestBuildProfile.cmake](../cmake/dependencies/GTestBuildProfile.cmake)
+to select C++23 and disable exceptions and RTTI. The Nix development shell
+provides that build. `BUILD_TESTING=OFF` does not require GoogleTest.
+
+Desktop GUI builds use Vulkan. They need headers/loader
+version 1.3 or later, Vulkan Memory Allocator (VMA) 3.3 or newer, shaderc's C
+compiler API, SDL's Vulkan window support, and ImGui 1.92.8's Vulkan backend.
+VMA is compiled into the renderer; it has no separate runtime library. Nix and
+the native vcpkg presets provide these dependencies through the GUI feature.
 Installing the Vulkan loader alone does not enable Vulkan in an SDL build.
 When updating an existing Windows installation, replace the rebuilt `SDL3.dll`
-alongside the executable. `-DSTAR_BUILD_GUI=OFF` keeps Vulkan/shaderc out of a
+alongside the executable. `-DSTAR_BUILD_GUI=OFF` keeps Vulkan, VMA and shaderc out of a
 headless build's dependency selection. Nix also rebuilds shaderc, glslang and
 SPIRV-Tools with the same private xclang/libc++ closure as the engine; do not
 substitute a distro shaderc or C++ archive linked against libstdc++.
@@ -46,9 +67,12 @@ missing-field initializer diagnostics.
 Optimized profiles retain fast scalar arithmetic through explicit Clang options
 rather than a conflicting `-ffast-math` umbrella. macOS providers share full
 complex arithmetic mode even with caller-selected math flags or Debug builds.
-Color's HSV interpolation and hue divisions retain
-local precise, noncontracting rounding so instrumentation cannot change their
-half-byte regression results; other arithmetic remains optimized.
+Image and color processing, light maps, and CPU raster preparation use
+`star_image_math(...)` in their owning CMake directory: ordinary optimized
+arithmetic without approximate division/functions, reassociation or implicit
+multiply-add contraction. Register new pixel kernels there, including module
+interfaces that define a kernel. This policy does not change the simulation
+build flags, GPU feature requirements, or on-disk pixel formats.
 
 Lua is fetched from the official [`lua/lua`](https://github.com/lua/lua) GitHub repository at the Lua 5.5.1 commit pinned by the [source URL and archive hash](../cmake/dependencies/lua.json), then receives the [project patch](../cmake/patches/lua-openstarbound.patch). Git is required unless using Nix or supplying prepatched Lua sources. Both CMake and Nix use the same lock and patch; prepatched source overrides must expose `lua.h` and the C sources directly at their root.
 
@@ -67,11 +91,10 @@ On Ubuntu 24.04, install the bootstrap tools and native libraries used by the
 ```sh
 sudo apt-get update
 sudo apt-get install -y build-essential git curl zip unzip tar python3 cmake ninja-build \
-  libc6-dev pkgconf libxmu-dev libgl-dev libglu1-mesa-dev libasound2-dev libpulse-dev \
+  libc6-dev pkgconf libasound2-dev libpulse-dev \
   libaudio-dev libjack-dev libsndio-dev libx11-dev libxext-dev \
   libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
-  libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev \
-  libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev libpipewire-0.3-dev \
+  libxkbcommon-dev libdbus-1-dev libibus-1.0-dev libudev-dev libpipewire-0.3-dev \
   libwayland-dev libdecor-0-dev liburing-dev '^libxcb.*-dev' libx11-xcb-dev \
   libxrender-dev libxkbcommon-x11-dev autoconf autoconf-archive automake \
   libtool libltdl-dev patchelf tarlz
@@ -165,8 +188,9 @@ cpptrace demonstration executables are excluded from the default build; its
 integration and unit tests remain enabled.
 Known unsupported Nix-hook CMake variables are omitted before configuration;
 unsetting them with `-U` still leaves CMake's unused-command-line warning.
-The fixed-registry vcpkg overlays likewise omit obsolete CPR sanitizer-probe and
-SDL console variables, plus PCRE2's unused MSVC runtime option for our GNU ABI.
+HTTP requests use libcurl directly, including its IDN support for host approval.
+The fixed-registry vcpkg overlays omit obsolete SDL console variables and
+PCRE2's unused MSVC runtime option for our GNU ABI.
 They retain the registry's versions, source hashes and other build/install steps.
 Vulkan Loader's X11/Wayland/DirectFB WSI options are omitted on Windows and Apple
 targets, whose platform backends do not consume those CMake options.
@@ -234,25 +258,14 @@ Inspect platform binaries for accidental dynamic Qt or another C++ runtime.
 Windows/macOS need native validation in addition to Linux smoke checks.
 Static Qt distribution obligations are described in [OPENSOURCE.md](OPENSOURCE.md).
 
-## Renderer selection
+## Graphics requirements
 
-Vulkan is the default. Override the renderer at startup:
-
-```sh
-./dist/asterbound
-./dist/asterbound -renderer opengl
-# Nix launcher example; CLI selection takes precedence over the environment.
-ASTERBOUND_RENDERER=opengl ./result/bin/asterbound
-```
-
-If `-renderer` is absent, `ASTERBOUND_RENDERER` selects `opengl` or `vulkan`;
-when neither is provided, the renderer is `vulkan`. An unknown renderer or a
-Vulkan initialization failure produces an error rather than silently switching
-APIs. Selecting OpenGL does not require a working Vulkan device/driver. Vulkan
-requires a Vulkan 1.3-capable driver with dynamic rendering; installing the loader
-alone does not supply a GPU driver. On macOS this also requires an appropriate
-Vulkan implementation such as MoltenVK; native macOS runtime support must be
-checked on the target system.
+Start `asterbound` without a renderer selector. The client uses Vulkan only;
+remove `-renderer` from existing launch commands. There is no OpenGL fallback.
+The client requires a Vulkan 1.3-capable driver with dynamic rendering; the
+loader alone is not a driver. On Linux use SDL's X11 or Wayland window driver,
+not direct KMSDRM. On macOS the standalone package requires an external Vulkan
+loader and a compatible implementation such as MoltenVK.
 
 ### Output color and HDR10
 
@@ -268,8 +281,7 @@ the menu; an explicit unsupported HDR10 request never silently selects SDR.
 | `hdrPaperWhite` | `203` | Diffuse reference white and UI brightness, finite `80` to `500` nits |
 | `hdrPeakLuminance` | `1000` | Output peak, finite and at least paper white, at most `10000` nits |
 
-SDR linear-scene and HDR10 output require Vulkan; OpenGL accepts only legacy
-output. HDR10 additionally requires the window surface to advertise an HDR10
+HDR10 additionally requires the window surface to advertise an HDR10
 ST2084 10-bit format and colorspace. Enable HDR in the operating system/display
 configuration where supported; the game does not change desktop color modes.
 Software-GPU validation does not establish physical monitor HDR support.
@@ -282,24 +294,18 @@ require floating-point scene storage regardless of that legacy checkbox.
 
 ### Effect shader variants
 
-Vulkan uses explicit shader variants, not automatic translation of arbitrary
-OpenGL GLSL. Effect configurations retain `effectShaders` for OpenGL and supply
-`effectShadersVulkan` for Vulkan, using Vulkan GLSL and its explicit descriptor
-bindings. The selected asset sources are compiled to SPIR-V at runtime through
-shaderc, including reloads. A shader-changing Mod must provide a matching Vulkan
-variant; legacy OpenGL-only shaders are not a Vulkan compatibility guarantee and
-missing variants should be diagnosed rather than replaced with unrelated effects.
-Use `-renderer opengl` for Mods that have not supplied Vulkan variants.
+`effectShadersVulkan` is the only executable shader map. The client compiles
+its vertex and fragment sources to SPIR-V through shaderc at startup and on
+asset reload. Existing Vulkan variants keep their names, paths and bindings.
+OpenGL-only effects must be ported; there is no automatic translation.
 
-Bundled variants can carry a `vulkanLegacySourceGuard` object mapping each shader
-stage to the 16-digit lowercase hexadecimal FNV-1a-64 hash of its final OpenGL
-`effectShaders` source, with CRLF line endings treated as LF. All other bytes
-remain significant. Shader files are checked out with LF on all platforms to
-keep Windows asset packs stable; the runtime also accepts CRLF in external or
-generated sources. This detects Mods that replace an OpenGL stage while
-leaving an unrelated bundled Vulkan variant selected. When changing a guarded
-shader, supply the corresponding Vulkan variant and update the guard to match
-the final legacy source; do not bypass it to accept a stale variant.
+The bundled world and interface effects retain `effectShaders` paths **only
+as migration metadata**. The files at those retired paths are not shipped.
+If a mod supplies one of them (or inline source), `vulkanLegacySourceGuard`
+checks its final source against the recorded FNV-1a-64 fingerprint, treating
+CRLF as LF. A mismatch identifies the effect and stage instead of silently
+using a stale Vulkan shader. A dual-format mod that changes a guarded stage
+must supply its matching Vulkan variant and update the guard.
 
 Vulkan variant sources use GLSL 450. The engine supplies uniform and sampler
 declarations from the effect configuration; variant sources must not redeclare
@@ -324,7 +330,11 @@ The launcher creates a writable runtime under `$XDG_DATA_HOME/asterbound`, falli
 
 The launcher writes `<runtime>/sbinit.config`. An explicit `-bootconfig` bypasses this generated path configuration. The engine accepts single-dash long options, such as `-version`, `-help` and `-bootconfig`; old `OPENSTARBOUND_*` environment variables are not aliases.
 
+Use `-runtimeconfig <path>` to override the runtime configuration file for this launch. The path is relative to `storageDirectory`, not the working directory or the location of `sbinit.config`. If omitted, the executable keeps its usual default (normally `starbound.config` for the client).
+
 The boot setting `logFileSizeLimit` limits each active log to 33554432 bytes (32 MiB) by default; `0` disables size-based rotation. Rotation happens before a record would exceed the limit, except that a single oversized record is kept whole and rotated before the following record. Startup and size-based rotation share the same `logFileBackups` backup set (default 10). Backups use `logDirectory` when configured, or `<storageDirectory>/logs` otherwise; setting `logFileBackups` to `0` discards old contents on rotation.
+
+`workerPoolSize`, `referenceImagePixelBudget` (both under `assetsSettings`), `logFileBackups` and `logFileSizeLimit` require nonnegative whole numbers that fit their target types. Zero is valid; fractional counts are rejected, not rounded. `assetTimeToLive`, `referenceImageTimeToLive` and `audioDecompressLimit` accept fractional seconds within the finite `float` range. Omitting `assetDirectories` or `assetSources` means an empty list; an explicit `null` is not a list.
 
 ### Import OpenStarbound data
 
@@ -411,6 +421,9 @@ A product-version change alone does not require a wire or asset-version change. 
 Each product component is decimal, in `0..65535`, without leading zeros except
 for `0` itself. `STAR_SOURCE_IDENTIFIER` overrides the Git revision; an archive
 without either reports `unknown`. The source ID is display metadata, not a wire version.
+In a checkout, an incremental build tracks the active Git revision, including
+linked worktrees and packed refs. `STAR_ARCHITECTURE` overrides the target
+architecture; otherwise cross-builds report the toolchain target, not the host.
 
 Edit `assetVersion` only in `version.json`, then synchronize both checked-in `_metadata` files:
 
@@ -450,7 +463,25 @@ Self-update is opt-in at **packaging time**. The first installation must already
    go -C scripts/updater run ./cmd/release sign /secure/release.pem /absolute/path/to/Asterbound-update-linux-amd64.zip
    ```
 
-5. Attach every ZIP **and** its `.zip.sig`, with the original filenames, to the draft GitHub Release tagged `v<version>`. Publish as stable/latest only after all files are available. A missing asset, bad signature, incompatible version or wrong platform must not trigger installation. To rotate keys, ship the next helper with the new public key in a transition payload signed by the old key; clients that miss the transition need a trusted manual reinstall.
+5. Publish with the [manual release workflow](../.github/workflows/release.yml). The workflow verifies the five signatures with `ASTERBOUND_UPDATE_PUBLIC_KEY`; it never receives the private key. A key rotation still requires a transition payload signed by the old key. Clients that miss that transition need a trusted manual reinstall.
+
+#### Run a stable release
+
+Commit the intended versions and synchronized metadata to `main` first. Wait for a successful **Build** on that exact commit (push, or manual with **all** platforms enabled). Copy the numeric run ID from its Actions URL. **Publish release** publishes that build as-is: it does not bump versions or rebuild. If `main` moves before dispatch, use a full Build and signatures for the new head.
+
+On a connected machine, `gh run download RUN_ID --pattern 'Update-*' --dir update-artifacts` retrieves the four wrappers from that Build and extracts the five ZIPs. Check the source commit before taking the ZIPs to the offline signer in steps 3–4. Return **only the five `.zip.sig` files** to a directory called `signatures/` on the connected machine. Convert them to the single public JSON input:
+
+```sh
+python3 -c 'import json,pathlib; print(json.dumps({f.stem: f.read_bytes().hex() for f in pathlib.Path("signatures").glob("*.zip.sig")}))' > signatures.json
+```
+
+In **Actions → Publish release → Run workflow**, select `main`, enter the four-part product version (no `v`), the Build run ID and the contents of `signatures.json`. Or, from the repository, for example:
+
+```sh
+gh workflow run release.yml --ref main -f version=0.1.5.2 -f build_run_id=123456789 -F signatures=@signatures.json
+```
+
+The job checks the build and artifact digests, verifies all signatures, uploads the distributions, update ZIPs, signatures and `SHA256SUMS` to a draft, then publishes it as **Latest** only after the complete remote inventory matches. A failed upload leaves the release unpublished. Use **Re-run failed jobs** on the same workflow run to resume its matching draft with the original commit and signatures. Do not upload, delete or replace draft assets concurrently. No PAT or signing secret is needed in Actions.
 
 **Interrupted update:** If `.asterbound-update` remains in the installation root, do not delete it blindly or run another updater. Stop any running client, server and updater for that installation. Inspect `plan.json` and `old/`; preserve the backup until all runtime files are from the same release. If recovery is uncertain, extract a verified client distribution into a fresh directory and import user data separately.
 
@@ -458,7 +489,7 @@ Self-update is opt-in at **packaging time**. The first installation must already
 
 The native [Build workflow](../.github/workflows/build.yml) retains Windows x64, Linux x86_64/ARM64 and macOS ARM64 coverage and all development/client/server/installer artifacts. Asset-free tests run before distribution compression. Fast source checks have a 10-minute deadline; native and sanitizer jobs have 120-minute deadlines. New push/PR runs cancel superseded runs for the same event and branch; manual dispatches remain independent. Branch names containing `/` are supported.
 
-The shared [native build action](../.github/actions/native-build/action.yml) pins CMake 3.29.2, Ninja 1.13.2, xclang 23.1.5.2 and immutable third-party Action revisions. Lua download/hash/patch preflight runs before expensive dependency configuration and exports the same prepatched source tree to the engine.
+The shared [native build action](../.github/actions/native-build/action.yml) pins CMake 3.29.2, Ninja 1.13.2, xclang 23.1.6.2 and immutable third-party Action revisions. Lua download/hash/patch preflight runs before expensive dependency configuration and exports the same prepatched source tree to the engine.
 
 The GitHub Lua source tree does not ship the release-only `lua.hpp` wrapper. C++ implementation, module-global-fragment and test consumers include the official `lua.h`, `lualib.h` and `lauxlib.h` under `extern "C"` directly. Download/patch preflight is not a substitute for compiling the actual `star.lua` consumers and running `core_tests`.
 
@@ -519,10 +550,14 @@ A local two-executable ThinLTO fixture also compared link concurrency. These wal
 | Discord | [Game SDK 3.2.1](https://dl-game-sdk.discordapp.net/3.2.1/discord_game_sdk.zip), with local portability fixes | Disabled; requires your own application registration |
 
 Valve's [official SDK download](https://partner.steamgames.com/doc/sdk) requires a Steamworks account; the mirror normalizes text line endings. All three desktop platforms use matching headers/libraries. Steam statistics use the preloaded cache; SDK 1.61 removed `RequestCurrentStats`.
+Enable an SDK only when its build headers and matching native library are
+available. A disabled integration does not require its SDK to configure.
 
 Keep Steam running and use an account owning Starbound. The Nix client launcher defaults `SteamAppId` to Starbound's `211820` without overriding a nonempty supplied value or changing the working directory. Do not invent a new Steam ID for a product rename.
 
 ### Enabling Discord
+
+Official CI clients enable Discord on Windows x64, Linux x86_64 and macOS ARM64 using the repository Actions **variable** `DISCORD_APPLICATION_ID`. Forks can set this public application ID to their own registration or leave it unset to build without Discord. Linux ARM64 has no matching Game SDK and remains disabled. Local preset and Nix defaults are unchanged.
 
 Append both options to the native `cmake --preset` configure command, replacing
 the ID with your registered application ID:

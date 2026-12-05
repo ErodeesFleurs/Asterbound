@@ -12,42 +12,41 @@ namespace Star {
 // resolution is deferred; this value has no diagnostic or rendering cache.
 class NativeStack {
 public:
-  static NativeStack capture();
-  void append_to(TextBuffer& output) const;
-
+    static NativeStack capture();
+    void append_to(TextBuffer& output) const;
 private:
 #ifdef STAR_USE_CPPTRACE
-  explicit NativeStack(cpptrace::object_trace&& trace) : m_trace(std::move(trace)) {}
-  cpptrace::object_trace m_trace;
+    explicit NativeStack(cpptrace::object_trace&& trace) : trace_(std::move(trace)) {}
+    cpptrace::object_trace trace_;
 #else
-  static constexpr std::size_t stack_limit = 256;
+    static constexpr std::size_t STACK_LIMIT = 256;
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-  struct Module {
-    std::uintptr_t base;
-    std::uint32_t image_size;
-    std::uint32_t timestamp;
-    std::wstring path;
+    struct Module {
+        std::uintptr_t base;
+        std::uint32_t imageSize;
+        std::uint32_t timestamp;
+        std::wstring path;
 
-    bool operator==(Module const&) const = default;
-  };
-  static Module describe_module(std::uintptr_t base);
-  std::vector<Module> m_modules;
-  struct Frame {
-    std::uintptr_t address;
-    std::size_t module;
-  };
+        bool operator==(Module const&) const = default;
+    };
+    static Module describe_module_(std::uintptr_t base);
+    std::vector<Module> modules_;
+    struct Frame {
+        std::uintptr_t address;
+        std::size_t module;
+    };
 #else
-  struct Frame {
-    std::uintptr_t address;
-    std::string module;
-    std::uintptr_t base = 0;
-  };
+    struct Frame {
+        std::uintptr_t address;
+        std::string module;
+        std::uintptr_t base = 0;
+    };
 #endif
-  std::vector<Frame> m_frames;
+    std::vector<Frame> frames_;
 #endif
 };
 
-}
+}  // namespace Star
 
 export module star.native_stack;
 

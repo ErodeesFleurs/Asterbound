@@ -106,90 +106,70 @@ class Root;
 
 class UniverseClient;
 
-// Runs a WorldThreadedClient in a separate thread.
+// Owns the simulation loop of one headless client subworld.
 class WorldClientThread : public Thread {
 public:
-  struct Message {
-    String message;
-    JsonArray args;
-    RpcPromiseKeeper<Json> promise;
-  };
+    struct Message {
+        String message;
+        JsonArray args;
+        RpcPromiseKeeper<Json> promise;
+    };
+    struct Output {
+        List<std::shared_ptr<Packet>> packets;
+        bool finished = false;
+    };
 
-  using WorldClientAction = std::function<std::expected<void, StarException>(WorldClientThread&, WorldClient&)>;
+    [[nodiscard]]
+    static std::expected<std::shared_ptr<WorldClientThread>, StarException>
+    create(Root& root, ClientSubWorldId subWorldId, UniverseClient& universe,
+           std::shared_ptr<std::atomic<bool> const> pause);
+    ~WorldClientThread() override;
 
-  [[nodiscard]]
-  static std::expected<std::shared_ptr<WorldClientThread>, StarException> create(Root& root, ClientSubWorldId subWorldId, UniverseClient& universe);
-  ~WorldClientThread() override;
+    [[nodiscard]]
+    std::expected<void, StarException> start();
+    void request_stop();
+    [[nodiscard]]
+    std::expected<void, StarException> close();
+    void push_incoming_packets(std::span<std::shared_ptr<Packet> const> packets);
+    Output pull_output();
 
-  ClientSubWorldId subWorldId() const;
-
-  [[nodiscard]]
-  std::expected<void, StarException> start();
-  // Signals the WorldClientThread to stop and then joins it.
-  [[nodiscard]]
-  std::expected<void, StarException> stop();
-  void setPause(std::shared_ptr<const std::atomic<bool>> pause);
-
-  // A world failure has been logged and stopped the client thread.
-  bool errorOccurred();
-  bool shouldExpire();
-
-  // Clients that have caused an error with incoming packets are removed from
-  // the world and no further packets are handled from them.  They are still
-  // added to this WorldClientThread, and must be removed and the final
-  // outgoing packets should be sent to them.
-
-  void pushIncomingPackets(List<std::shared_ptr<Packet>> packets);
-  List<std::shared_ptr<Packet>> pullOutgoingPackets();
-
-  // Executes an action under the world lock; returns its failure to the caller.
-  [[nodiscard]]
-  std::expected<void, StarException> executeAction(WorldClientAction action);
-
-  // If a callback is set here, then this is called after every world update,
-  // also in a thread safe context.
-  void setUpdateAction(WorldClientAction updateAction);
-
-  // 
-  void passMessage(Message&& message);
-  [[nodiscard]]
-  std::expected<void, StarException> clearMessages();
-
+    [[nodiscard]]
+    std::expected<void, StarException> pass_message(Message&& message);
 protected:
-  [[nodiscard]]
-  std::expected<void, StarException> run() override;
-
+    [[nodiscard]]
+    std::expected<void, StarException> run() override;
 private:
-  WorldClientThread(ClientSubWorldId subWorldId, std::shared_ptr<WorldClient> worldClient);
-  [[nodiscard]]
-  std::expected<void, StarException> update();
-  [[nodiscard]]
-  std::expected<void, StarException> runLoop(std::stop_token stopToken);
+    WorldClientThread(ClientSubWorldId subWorldId, std::shared_ptr<WorldClient> worldClient,
+                      std::shared_ptr<std::atomic<bool> const> pause);
+    [[nodiscard]]
+    std::expected<void, StarException> clear_messages_();
+    [[nodiscard]]
+    std::expected<bool, StarException> update_(float dt, std::stop_token const& stopToken);
+    [[nodiscard]]
+    std::expected<void, StarException> run_loop_(std::stop_token stopToken);
 
-  mutable std::recursive_mutex m_mutex;
+    std::shared_ptr<WorldClient> worldClient_;
+    ClientSubWorldId subWorldId_;
 
-  std::shared_ptr<WorldClient> m_worldClient;
-  ClientSubWorldId m_subWorldId;
-  WorldClientAction m_updateAction;
+    std::mutex queueMutex_;
+    List<std::shared_ptr<Packet>> incomingPacketQueue_;
+    Output output_;
 
-  mutable std::recursive_mutex m_queueMutex;
-  List<std::shared_ptr<Packet>> m_incomingPacketQueue;
-  List<std::shared_ptr<Packet>> m_outgoingPacketQueue;
+    std::recursive_mutex messageMutex_;
+    List<Message> messages_;
+    std::condition_variable_any stopWake_;
 
-  mutable std::recursive_mutex m_messageMutex;
-  List<Message> m_messages;
-
-  std::stop_source m_stopSource;
-  std::shared_ptr<const std::atomic<bool>> m_pause;
-  mutable std::atomic<bool> m_errorOccurred;
-  mutable std::atomic<bool> m_shouldExpire;
+    std::stop_source stopSource_;
+    std::shared_ptr<std::atomic<bool> const> pause_;
+    std::optional<StarException> workerError_;  // Read by the owner only after join.
+    bool closed_ = false;
 };
 
-}
+}  // namespace Star
 
 export module star.world_client_thread;
 
 export namespace Star {
-  using ::Star::WorldClientThread;
-  using ::Star::UniverseClient;
-}
+using ::Star::WorldClientThread;
+using ::Star::UniverseClient;
+}  // namespace Star

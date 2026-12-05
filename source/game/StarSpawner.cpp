@@ -1,106 +1,28 @@
 import star.json;
-import star.json_extra;
 import star.random;
-import star.periodic;
-import star.id_map;
-import star.ordered_map;
-import star.lru_cache;
-import star.thread;
-import star.time;
-import star.ttl_cache;
 import star.poly;
 import star.game_types;
 import star.list;
 import star.bi_map;
-import star.data_stream;
-import star.casting;
-import star.rpc_promise;
-import star.strong_typedef;
 import star.vector;
 import star.rect;
-import star.a_star;
-import star.ordered_set;
-import star.audio;
 import star.map;
-import star.set;
 import star.color;
 import star.string;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.periodic_function;
-import star.io_device;
-import star.ref_ptr;
-import star.listener;
+import star.math_common;
+import star.small_vector;
 import std;
 import star.format;
-import star.lua;
 import star.weighted_pool;
 import star.logging;
 
 import star.world_geometry;
 import star.collision_block;
-import star.uuid;
-import star.item_descriptor;
-import star.drawable;
-import star.animation;
-import star.particle;
-import star.animated_part_set;
-import star.mixer;
-import star.light_source;
-import star.networked_animator;
-import star.humanoid;
-import star.damage_types;
-import star.status_types;
-import star.damage;
+import star.liquid_types;
 import star.entity;
-import star.interaction_types;
-import star.tile_damage;
-import star.interactive_entity;
-import star.tile_entity;
-import star.tile_modification;
-import star.lua_root;
-import star.force_regions;
-import star.world;
-import star.physics_entity;
-import star.anchorable_entity;
-import star.mobile_entity;
-import star.actor_entity;
-import star.tool_user_entity;
-import star.lounging_entities;
-import star.chat_action;
-import star.chatty_entity;
-import star.emote_entity;
-import star.portrait_entity;
-import star.damage_bar_entity;
-import star.nametag_entity;
-import star.inspectable_entity;
-import star.inventory_types;
-import star.movement_controller;
-import star.platformer_astar_types;
-import star.game_timers;
-import star.actor_movement_controller;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.ai_types;
-import star.entity_rendering_types;
-import star.entity_rendering;
-import star.player_types;
-import star.lua_components;
-import star.lua_actor_movement_component;
-import star.lua_animation_component;
-import star.radio_message_database;
-import star.player;
-import star.asset_source;
 import star.assets;
 
-import star.configuration;
 import star.root;
-import star.aggressive_entity;
-import star.scripted_entity;
-import star.effect_emitter;
 import star.monster;
 
 import star.spawn_type_database;
@@ -111,455 +33,764 @@ import star.static_random;
 import star.algorithm;
 namespace Star {
 
+// Only failed cells retain this state between calls. References into a spawn
+// type or its profile remain valid because the corresponding owners are pinned.
+struct Spawner::SpawnCellProgress {
+    std::optional<SpawnParameters> parameters;
+    std::shared_ptr<SpawnTypeDatabase const> types;
+    std::shared_ptr<SpawnProfile const> profile;
+    StringSet::const_iterator nextType{};
+    std::optional<std::uint64_t> groupSeed;
+    std::optional<int> membersRemaining;
+    std::optional<std::reference_wrapper<String const>> monsterType;
+    std::optional<MonsterVariant> variant;
+    bool variantHasLandingParameters = false;
+    bool placementStarted = false;
+    List<Vec2F> tryPositions;
+    std::size_t tryPositionIndex = 0;
+    std::optional<Vec2F> position;
+    std::optional<float> level;
+    std::optional<std::shared_ptr<SpawnProfile const>> landingProfile;
+};
+
+Spawner::Spawner(ConstructionKey, Root& root, SpawnerSettings settings, bool active)
+    : root_(root),
+      settings_(settings),
+      active_(active) {}
+
+Spawner::~Spawner() = default;
+
 std::expected<std::shared_ptr<Spawner>, StarException> Spawner::create(Root& root) {
-  auto result = std::shared_ptr<Spawner>(new Spawner(root));
-  auto assets = root.assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json("/spawning.config");
-  if (!config) return std::unexpected(std::move(config.error()));
-  {
-    auto value = config->get_uint("spawnCellSize");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellSize = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellMinimumEmptyTiles");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellMinimumEmptyTiles = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellMinimumLiquidTiles");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellMinimumLiquidTiles = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellMinimumNearSurfaceTiles");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellMinimumNearSurfaceTiles = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellMinimumNearCeilingTiles");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellMinimumNearCeilingTiles = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellMinimumAirTiles");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellMinimumAirTiles = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellMinimumExposedTiles");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellMinimumExposedTiles = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellNearSurfaceDistance");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellNearSurfaceDistance = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("spawnCellNearCeilingDistance");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellNearCeilingDistance = std::move(*value);
-  }
-  {
-    auto value = config->get_float("minimumDayLevel");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_minimumDayLevel = std::move(*value);
-  }
-  {
-    auto value = config->get_float("minimumLiquidLevel");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_minimumLiquidLevel = std::move(*value);
-  }
-  {
-    auto value = config->get_float("spawnCheckResolution");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCheckResolution = std::move(*value);
-  }
-  {
-    auto value = config->get_int("spawnSurfaceCheckDistance");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnSurfaceCheckDistance = std::move(*value);
-  }
-  {
-    auto value = config->get_int("spawnCeilingCheckDistance");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCeilingCheckDistance = std::move(*value);
-  }
-  {
-    auto value = config->get_float("spawnProhibitedCheckPadding");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnProhibitedCheckPadding = std::move(*value);
-  }
-  {
-    auto value = config->get_float("spawnCellLifetime");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_spawnCellLifetime = std::move(*value);
-  }
-  {
-    auto value = config->get_uint("windowActivationBorder");
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_windowActivationBorder = std::move(*value);
-  }
-  {
-    auto value = config->get_bool("defaultActive", true);
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_active = std::move(*value);
-  }
-  {
-    auto value = config->get_bool("debug", false);
-    if (!value) return std::unexpected(std::move(value.error()));
-    result->m_debug = std::move(*value);
-  }
-  return result;
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/spawning.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    SpawnerSettings settings{};
+    using Count = std::pair<std::string_view, std::reference_wrapper<unsigned>>;
+    for (auto const& [key, target] : std::initializer_list<
+             Count>{{"spawnCellSize", settings.spawnCellSize},
+                    {"spawnCellMinimumEmptyTiles", settings.spawnCellMinimumEmptyTiles},
+                    {"spawnCellMinimumLiquidTiles", settings.spawnCellMinimumLiquidTiles},
+                    {"spawnCellMinimumNearSurfaceTiles", settings.spawnCellMinimumNearSurfaceTiles},
+                    {"spawnCellMinimumNearCeilingTiles", settings.spawnCellMinimumNearCeilingTiles},
+                    {"spawnCellMinimumAirTiles", settings.spawnCellMinimumAirTiles},
+                    {"spawnCellMinimumExposedTiles", settings.spawnCellMinimumExposedTiles},
+                    {"spawnCellNearSurfaceDistance", settings.spawnCellNearSurfaceDistance},
+                    {"spawnCellNearCeilingDistance", settings.spawnCellNearCeilingDistance},
+                    {"windowActivationBorder", settings.windowActivationBorder}}) {
+        auto value = config->get_uint(String(key));
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (!std::in_range<unsigned>(*value))
+            return std::unexpected(
+                StarException::format("/spawning.config: {} exceeds unsigned range", key));
+        target.get() = static_cast<unsigned>(*value);
+    }
+    if (!settings.spawnCellSize || !std::in_range<int>(settings.spawnCellSize))
+        return std::unexpected(
+            StarException("/spawning.config: spawnCellSize must be a positive tile distance"));
+
+    using Distance = std::pair<std::string_view, std::reference_wrapper<int>>;
+    for (auto const& [key, target] :
+         std::initializer_list<Distance>{{"spawnSurfaceCheckDistance",
+                                          settings.spawnSurfaceCheckDistance},
+                                         {"spawnCeilingCheckDistance",
+                                          settings.spawnCeilingCheckDistance}}) {
+        auto value = config->get_int(String(key));
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (*value < 0 || !std::in_range<int>(*value))
+            return std::unexpected(
+                StarException::format("/spawning.config: {} is not a nonnegative tile distance",
+                                      key));
+        target.get() = static_cast<int>(*value);
+    }
+    using Scalar = std::pair<std::string_view, std::reference_wrapper<float>>;
+    for (auto const& [key, target] :
+         std::initializer_list<Scalar>{{"minimumDayLevel", settings.minimumDayLevel},
+                                       {"minimumLiquidLevel", settings.minimumLiquidLevel},
+                                       {"spawnCheckResolution", settings.spawnCheckResolution},
+                                       {"spawnProhibitedCheckPadding",
+                                        settings.spawnProhibitedCheckPadding},
+                                       {"spawnCellLifetime", settings.spawnCellLifetime}}) {
+        auto value = config->get_double(String(key));
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (!is_finite(*value) || std::abs(*value) > std::numeric_limits<float>::max())
+            return std::unexpected(
+                StarException::format("/spawning.config: {} is not a finite float", key));
+        target.get() = static_cast<float>(*value);
+    }
+    if (settings.spawnCheckResolution <= 0)
+        return std::unexpected(
+            StarException("/spawning.config: spawnCheckResolution must be positive"));
+    if (settings.spawnProhibitedCheckPadding < 0)
+        return std::unexpected(
+            StarException("/spawning.config: spawnProhibitedCheckPadding must be nonnegative"));
+    if (settings.spawnCellLifetime < 0)
+        return std::unexpected(
+            StarException("/spawning.config: spawnCellLifetime must be nonnegative"));
+    auto active = config->get_bool("defaultActive", true);
+    if (!active)
+        return std::unexpected(std::move(active.error()));
+    auto debug = config->get_bool("debug", false);
+    if (!debug)
+        return std::unexpected(std::move(debug.error()));
+    settings.debug = *debug;
+    return std::make_shared<Spawner>(ConstructionKey{}, root, settings, *active);
 }
 
 void Spawner::init(std::shared_ptr<SpawnerFacade> facade) {
-  m_facade = std::move(facade);
+    facade_ = std::move(facade);
 }
 
 std::expected<void, StarException> Spawner::uninit() {
-  for (auto entityId : m_spawnedEntities) {
-    auto despawned = m_facade->despawnEntity(entityId);
-    if (!despawned) return std::unexpected(std::move(despawned.error()));
-  }
-  m_facade.reset();
-  return {};
+    for (auto it = spawnedEntities_.begin(); it != spawnedEntities_.end();) {
+        if (auto entity = it->second.lock(); entity && entity == facade_->get_entity(it->first)) {
+            auto despawned = facade_->despawn_entity(it->first);
+            if (!despawned)
+                return std::unexpected(std::move(despawned.error()));
+        }
+        it = spawnedEntities_.erase(it);
+    }
+    activeSpawnCells_.clear();
+    pendingSpawnCells_.clear();
+    spawnCandidates_ = {};
+    debugSpawnInfo_.clear();
+    facade_.reset();
+    return {};
 }
 
 bool Spawner::active() const {
-  return m_active;
+    return active_;
 }
 
-void Spawner::setActive(bool active) {
-  m_active = active;
+void Spawner::set_active(bool active) {
+    active_ = active;
 }
 
-std::expected<void, StarException> Spawner::activateRegion(RectF region) {
-  auto cells = cellIndexesForRange(region);
-  if (!cells) return std::unexpected(std::move(cells.error()));
-  for (auto const& cell : *cells) {
-    if (m_facade) {
-      auto ready = m_facade->signalRegion(cellRegion(cell));
-      if (!ready) return std::unexpected(std::move(ready.error()));
-      if (*ready) {
-        if (m_active && !m_activeSpawnCells.contains(cell)) {
-          auto spawned = spawnInCell(cell);
-          if (!spawned) return std::unexpected(std::move(spawned.error()));
+std::expected<void, StarException> Spawner::activate_region(RectF region) {
+    return visit_region_(region, false);
+}
+
+std::expected<void, StarException> Spawner::activate_empty_region(RectF region) {
+    return visit_region_(region, true);
+}
+
+std::expected<void, StarException> Spawner::visit_region_(RectF const& region, bool empty) {
+    if (!facade_ || region.is_null())
+        return {};
+    auto ranges = facade_->geometry().split_rect(region);
+    if (!ranges)
+        return std::unexpected(std::move(ranges.error()));
+    auto const size = settings_.spawnCellSize;
+    auto const scale = 1.0f / size;
+    for (auto const& range : *ranges) {
+        auto scaled = range.scaled(scale);
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            auto lo = scaled.min()[axis];
+            auto hi = scaled.max()[axis];
+            if (!is_finite(lo) || !is_finite(hi) || lo < -0x1p31f || hi >= 0x1p31f)
+                return std::unexpected(StarException("Spawn cell range exceeds tile coordinates"));
         }
-        m_activeSpawnCells[cell] = m_spawnCellLifetime;
-      }
+        auto indexes = RectI::integral(scaled);
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            if (!std::in_range<int>(std::int64_t(indexes.min()[axis]) * size) ||
+                !std::in_range<int>(std::int64_t(indexes.max()[axis]) * size))
+                return std::unexpected(StarException("Spawn cell extent exceeds tile coordinates"));
+        }
+        for (int x = indexes.x_min(); x < indexes.x_max(); ++x) {
+            for (int y = indexes.y_min(); y < indexes.y_max(); ++y) {
+                Vec2I const cell{x, y};
+                if (empty) {
+                    activeSpawnCells_[cell] = settings_.spawnCellLifetime;
+                    if (!pendingSpawnCells_.empty())
+                        pendingSpawnCells_.erase(cell);
+                    continue;
+                }
+                auto ready = facade_->signal_region(cell_region_(cell));
+                if (!ready)
+                    return std::unexpected(std::move(ready.error()));
+                if (!*ready)
+                    continue;
+                auto [lease, fresh] =
+                    activeSpawnCells_.try_emplace(cell, settings_.spawnCellLifetime);
+                lease->second = settings_.spawnCellLifetime;
+                if (active_ &&
+                    (fresh || (!pendingSpawnCells_.empty() && pendingSpawnCells_.contains(cell)))) {
+                    auto spawned = spawn_in_cell_(cell);
+                    if (!spawned)
+                        return std::unexpected(std::move(spawned.error()));
+                }
+            }
+        }
     }
-  }
-  return {};
-}
-
-std::expected<void, StarException> Spawner::activateEmptyRegion(RectF region) {
-  auto cells = cellIndexesForRange(region);
-  if (!cells) return std::unexpected(std::move(cells.error()));
-  for (auto const& cell : *cells) m_activeSpawnCells[cell] = m_spawnCellLifetime;
-  return {};
+    return {};
 }
 
 std::expected<void, StarException> Spawner::update(float dt) {
-  if (!m_facade) return {};
-  for (auto const& window : m_facade->clientWindows()) {
-    if (window != RectF()) {
-      auto activated = activateRegion(window.padded(m_windowActivationBorder));
-      if (!activated) return std::unexpected(std::move(activated.error()));
-    }
-  }
-  Star::erase_if(m_activeSpawnCells, [dt](auto&& p) { return (p.second -= dt) < 0.0f; });
-  for (auto it = m_spawnedEntities.begin(); it != m_spawnedEntities.end();) {
-    auto entity = m_facade->getEntity(*it);
-    if (!entity) it = m_spawnedEntities.erase(it);
-    else if (!m_activeSpawnCells.contains(cellIndexForPosition(entity->position()))) {
-      auto despawned = m_facade->despawnEntity(entity->entityId());
-      if (!despawned) return std::unexpected(std::move(despawned.error()));
-      it = m_spawnedEntities.erase(it);
-    } else ++it;
-  }
-  if (m_active && m_debug) return debugShowSpawnCells();
-  return {};
-}
-
-Vec2I Spawner::cellIndexForPosition(Vec2F const& position) const {
-  return Vec2I::floor(position / m_spawnCellSize);
-}
-
-std::expected<List<Vec2I>, StarException> Spawner::cellIndexesForRange(RectF const& range) const {
-  List<Vec2I> cellIndexes;
-  auto ranges = m_facade->geometry().split_rect(range);
-  if (!ranges) return std::unexpected(std::move(ranges.error()));
-  for (auto const& srange : *ranges) {
-    auto indexes = RectI::integral(RectF(srange).scaled(1.0f / m_spawnCellSize));
-    for (int x = indexes.x_min(); x < indexes.x_max(); ++x) {
-      for (int y = indexes.y_min(); y < indexes.y_max(); ++y)
-        cellIndexes.push_back({x, y});
-    }
-  }
-
-  return cellIndexes;
-}
-
-RectF Spawner::cellRegion(Vec2I const& cellIndex) const {
-  return RectF::with_size(Vec2F(cellIndex) * m_spawnCellSize, Vec2F::filled(m_spawnCellSize));
-}
-
-std::expected<std::optional<SpawnParameters>, StarException> Spawner::spawnParametersForCell(Vec2I const& cellIndex) const {
-  unsigned emptyCount = 0;
-  unsigned nearSurfaceCount = 0;
-  unsigned nearCeilingCount = 0;
-  unsigned airCount = 0;
-  unsigned liquidCount = 0;
-  unsigned exposedCount = 0;
-
-  auto region = RectI::with_size(cellIndex * m_spawnCellSize, Vec2I::filled(m_spawnCellSize));
-  for (int x = region.x_min(); x < region.x_max(); ++x) {
-    for (int y = region.y_min(); y < region.y_max(); ++y) {
-      // Only empty blocks count towards spawn totals
-      auto collision = m_facade->collision({x, y});
-      if (!collision) return std::unexpected(std::move(collision.error()));
-      if (*collision == CollisionKind::None) {
-        ++emptyCount;
-
-        if (m_facade->liquidLevel({x, y}).level > m_minimumLiquidLevel)
-          ++liquidCount;
-
-        auto backgroundEmpty = m_facade->isBackgroundEmpty({x, y});
-        if (!backgroundEmpty) return std::unexpected(std::move(backgroundEmpty.error()));
-        if (*backgroundEmpty) ++exposedCount;
-
-        // The empty block will will either count as an air block, a
-        // "near-surface" block, or a "near-ceiling" block.  It will count as a
-        // near-surface block if it is within the NearSurfaceDistance of a
-        // CollsionKind::Block or CollisionKind::Platform block. If it is not a
-        // near-surface block, it will count as a near-ceiling block if it is
-        // within the NearCeilingDistance of a CollisionKind::Block.
-        bool nearSurface = false;
-        for (unsigned sd = 1; sd <= m_spawnCellNearSurfaceDistance; ++sd) {
-          auto collision = m_facade->collision({x, y - sd});
-          if (!collision) return std::unexpected(std::move(collision.error()));
-          if (BlockCollisionSet.contains(*collision) || *collision == CollisionKind::Platform) {
-            nearSurface = true;
-            break;
-          }
+    if (!facade_)
+        return {};
+    auto windows = facade_->client_windows();
+    for (auto const& window : windows) {
+        if (window != RectF()) {
+            auto activated = activate_region(window.padded(settings_.windowActivationBorder));
+            if (!activated)
+                return std::unexpected(std::move(activated.error()));
         }
-
-        bool nearCeiling = false;
-        if (!nearSurface) {
-          for (unsigned cd = 1; cd <= m_spawnCellNearCeilingDistance; ++cd) {
-            auto collision = m_facade->collision({x, y + cd});
-            if (!collision) return std::unexpected(std::move(collision.error()));
-            if (BlockCollisionSet.contains(*collision)) {
-              nearCeiling = true;
-              break;
+    }
+    for (auto it = activeSpawnCells_.begin(); it != activeSpawnCells_.end();) {
+        if ((it->second -= dt) < 0.0f) {
+            if (!pendingSpawnCells_.empty())
+                pendingSpawnCells_.erase(it->first);
+            if (settings_.debug)
+                debugSpawnInfo_.erase(it->first);
+            it = activeSpawnCells_.erase(it);
+        } else
+            ++it;
+    }
+    for (auto it = spawnedEntities_.begin(); it != spawnedEntities_.end();) {
+        auto entity = it->second.lock();
+        if (entity && entity == facade_->get_entity(it->first)) {
+            if (activeSpawnCells_.contains(
+                    Vec2I::floor(entity->position() / settings_.spawnCellSize))) {
+                ++it;
+                continue;
             }
-          }
+            auto despawned = facade_->despawn_entity(it->first);
+            if (!despawned)
+                return std::unexpected(std::move(despawned.error()));
+        }
+        it = spawnedEntities_.erase(it);
+    }
+    if (active_ && settings_.debug)
+        return debug_show_spawn_cells_(windows);
+    return {};
+}
+
+RectF Spawner::cell_region_(Vec2I const& cellIndex) const {
+    auto size = settings_.spawnCellSize;
+    return RectF::with_size(Vec2F(cellIndex) * size, Vec2F::filled(size));
+}
+
+std::expected<std::optional<SpawnParameters>, StarException>
+Spawner::spawn_parameters_for_cell_(Vec2I const& cellIndex) const {
+    std::uint64_t emptyCount = 0;
+    std::uint64_t nearSurfaceCount = 0;
+    std::uint64_t nearCeilingCount = 0;
+    std::uint64_t airCount = 0;
+    std::uint64_t liquidCount = 0;
+    std::uint64_t exposedCount = 0;
+
+    std::int64_t const cellSize = settings_.spawnCellSize;
+    std::int64_t const xMin = cellIndex[0] * cellSize;
+    std::int64_t const yMin = cellIndex[1] * cellSize;
+    std::int64_t const xMax = xMin + cellSize;
+    std::int64_t const yMax = yMin + cellSize;
+    constexpr auto TILE_MIN = std::numeric_limits<int>::min();
+    constexpr auto TILE_MAX = std::numeric_limits<int>::max();
+    if (xMin < TILE_MIN || yMin < TILE_MIN || xMax > TILE_MAX || yMax > TILE_MAX)
+        return std::unexpected(
+            StarException("spawnCellSize places a spawn cell outside the tile coordinate range"));
+
+    SmallVector<CollisionKind, 16> fromCellBottom;
+    SmallVector<CollisionKind, 16> belowCell;
+    for (int x = static_cast<int>(xMin); x < xMax; ++x) {
+        fromCellBottom.clear();
+        belowCell.clear();
+        auto collisionAt = [&](std::int64_t y) -> std::expected<CollisionKind, StarException> {
+            // The scan extends by one row at a time in each direction from y_min.
+            // Cache only rows actually reached; a short-circuited probe must not read tiles.
+            bool const below = y < yMin;
+            auto& column = below ? belowCell : fromCellBottom;
+            auto const offset = below ? yMin - y - 1 : y - yMin;
+            if (offset < static_cast<std::int64_t>(column.size()))
+                return column[static_cast<std::size_t>(offset)];
+
+            // SpawnerFacade's world adapter applies its existing y + 1 offset.
+            if (y < TILE_MIN)
+                return std::unexpected(StarException(
+                    "spawnCellNearSurfaceDistance probes outside the tile coordinate range"));
+            if (y >= TILE_MAX)
+                return std::unexpected(StarException(
+                    "spawnCellNearCeilingDistance probes outside the tile coordinate range"));
+            auto collision = facade_->collision({x, static_cast<int>(y)});
+            if (collision)
+                column.push_back(*collision);
+            return collision;
+        };
+        for (int y = static_cast<int>(yMin); y < yMax; ++y) {
+            auto collision = collisionAt(y);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            if (*collision != CollisionKind::None)
+                continue;
+
+            ++emptyCount;
+            if (facade_->liquid_level({x, y}).level > settings_.minimumLiquidLevel)
+                ++liquidCount;
+            auto backgroundEmpty = facade_->is_background_empty({x, y});
+            if (!backgroundEmpty)
+                return std::unexpected(std::move(backgroundEmpty.error()));
+            if (*backgroundEmpty)
+                ++exposedCount;
+
+            // Ground wins over ceilings, and platforms count only as ground.
+            bool nearSurface = false;
+            for (std::int64_t distance = 1; distance <= settings_.spawnCellNearSurfaceDistance;
+                 ++distance) {
+                auto ground = collisionAt(y - distance);
+                if (!ground)
+                    return std::unexpected(std::move(ground.error()));
+                if (BLOCK_COLLISION_SET.contains(*ground) || *ground == CollisionKind::Platform) {
+                    nearSurface = true;
+                    break;
+                }
+            }
+            if (nearSurface) {
+                ++nearSurfaceCount;
+                continue;
+            }
+
+            bool nearCeiling = false;
+            for (std::int64_t distance = 1; distance <= settings_.spawnCellNearCeilingDistance;
+                 ++distance) {
+                auto ceiling = collisionAt(y + distance);
+                if (!ceiling)
+                    return std::unexpected(std::move(ceiling.error()));
+                if (BLOCK_COLLISION_SET.contains(*ceiling)) {
+                    nearCeiling = true;
+                    break;
+                }
+            }
+            if (nearCeiling)
+                ++nearCeilingCount;
+            else
+                ++airCount;
+        }
+    }
+
+    using Area = SpawnParameters::Area;
+    SpawnParameters::AreaMask spawnAreas;
+    if (liquidCount > settings_.spawnCellMinimumLiquidTiles)
+        spawnAreas.insert(Area::Liquid);
+    if (nearSurfaceCount > settings_.spawnCellMinimumNearSurfaceTiles)
+        spawnAreas.insert(Area::Surface);
+    if (nearCeilingCount > settings_.spawnCellMinimumNearCeilingTiles)
+        spawnAreas.insert(Area::Ceiling);
+    if (airCount > settings_.spawnCellMinimumAirTiles)
+        spawnAreas.insert(Area::Air);
+    if (emptyCount < settings_.spawnCellMinimumEmptyTiles)
+        spawnAreas.insert(Area::Solid);
+
+    if (spawnAreas.empty())
+        return std::nullopt;
+
+    auto const spawnRegion = exposedCount >= settings_.spawnCellMinimumExposedTiles
+                                 ? SpawnParameters::Region::Exposed
+                                 : SpawnParameters::Region::Enclosed;
+    auto const spawnTime = facade_->day_level() >= settings_.minimumDayLevel
+                               ? SpawnParameters::Time::Day
+                               : SpawnParameters::Time::Night;
+    return SpawnParameters(spawnAreas, spawnRegion, spawnTime);
+}
+
+namespace {
+
+bool spawn_tile_coordinate(float coordinate, int lowerBound, int upperBound) {
+    return static_cast<double>(coordinate) >= lowerBound &&
+           static_cast<double>(coordinate) <= upperBound;
+}
+
+bool spawn_tile_bounds(RectF const& bounds, int margin = 0) {
+    int const lowerBound = std::numeric_limits<int>::min() + margin;
+    int const upperBound = std::numeric_limits<int>::max() - margin;
+    return spawn_tile_coordinate(bounds.x_min(), lowerBound, upperBound) &&
+           spawn_tile_coordinate(bounds.y_min(), lowerBound, upperBound) &&
+           spawn_tile_coordinate(bounds.x_max(), lowerBound, upperBound) &&
+           spawn_tile_coordinate(bounds.y_max(), lowerBound, upperBound);
+}
+
+// Bound the position scratch (~8 MiB) before allocating it or shuffling.
+constexpr std::size_t MAX_SPAWN_CANDIDATES = 1'048'576;
+
+std::expected<std::size_t, StarException> spawn_axis_size(float first, float last, float step,
+                                                          std::size_t limit) {
+    std::size_t count = 0;
+    for (float coordinate = first; coordinate <= last; ++count) {
+        if (count == limit)
+            return std::unexpected(
+                StarException("spawnCheckResolution produces too many candidates in a spawn cell"));
+        float const next = coordinate + step;
+        if (!(next > coordinate))
+            return std::unexpected(StarException(
+                "spawnCheckResolution is too small to advance across the spawn cell"));
+        coordinate = next;
+    }
+    return count;
+}
+
+}  // namespace
+
+std::expected<std::optional<Vec2F>, StarException>
+Spawner::adjust_spawn_region_(RectF const& spawnRegion, RectF const& boundBox,
+                              SpawnParameters const& spawnParameters, List<Vec2F>& tryPositions,
+                              std::size_t& tryPositionIndex) const {
+    if (tryPositions.empty()) {
+        auto const finite =
+            classify_finite(spawnRegion.x_min(), spawnRegion.y_min(), spawnRegion.x_max(),
+                            spawnRegion.y_max(), boundBox.x_min(), boundBox.y_min(),
+                            boundBox.x_max(), boundBox.y_max());
+        if (!std::ranges::all_of(finite, std::identity{}) || !spawn_tile_bounds(spawnRegion) ||
+            spawnRegion.x_min() >= spawnRegion.x_max() ||
+            spawnRegion.y_min() >= spawnRegion.y_max())
+            return std::unexpected(
+                StarException("Spawn region or monster bounding box is not representable"));
+
+        float const step = settings_.spawnCheckResolution;
+        auto const limit = std::min(MAX_SPAWN_CANDIDATES, tryPositions.max_size());
+        auto width = spawn_axis_size(spawnRegion.x_min(), spawnRegion.x_max(), step, limit);
+        if (!width)
+            return std::unexpected(std::move(width.error()));
+        auto height =
+            spawn_axis_size(spawnRegion.y_min(), spawnRegion.y_max(), step, limit / *width);
+        if (!height)
+            return std::unexpected(std::move(height.error()));
+
+        tryPositions.reserve(*width * *height);
+        // Preserve inclusive, repeated float steps and x-major order before shuffling.
+        float x = spawnRegion.x_min();
+        float y = spawnRegion.y_min();
+        for (std::size_t row = 0; row < *height; ++row, y += step)
+            tryPositions.emplace_back(x, y);
+        for (std::size_t column = 1; column < *width; ++column) {
+            x += step;
+            for (std::size_t row = 0; row < *height; ++row)
+                tryPositions.emplace_back(x, tryPositions[row][1]);
+        }
+        root_.random().shuffle(tryPositions);
+    }
+
+    using Area = SpawnParameters::Area;
+    auto checkPosition = [&](Vec2F const& position) -> std::expected<bool, StarException> {
+        RectF const region = boundBox.translated(position);
+        // The world collision scan pads the integral bounds by another tile.
+        if (!spawn_tile_bounds(region, 1))
+            return std::unexpected(
+                StarException("Monster spawn bounds are outside the tile coordinate range"));
+
+        auto free = facade_->is_free_space(region);
+        if (!free)
+            return std::unexpected(std::move(free.error()));
+        if (!*free && !spawnParameters.areas.contains(Area::Solid))
+            return false;
+
+        Vec2F center;
+        bool liquid = false;
+        if (*free) {
+            center = region.center();
+            liquid =
+                facade_->liquid_level(Vec2I::floor(center)).level >= settings_.minimumLiquidLevel;
+            if (liquid && !spawnParameters.areas.contains(Area::Liquid))
+                return false;
         }
 
-        if (nearSurface)
-          ++nearSurfaceCount;
-        else if (nearCeiling)
-          ++nearCeilingCount;
-        else
-          ++airCount;
-      }
-    }
-  }
+        // Solid and liquid matches must pass the same padded prohibition as dry ones.
+        auto const padded = region.padded(settings_.spawnProhibitedCheckPadding);
+        if (!spawn_tile_bounds(padded))
+            return std::unexpected(StarException(
+                "spawnProhibitedCheckPadding puts spawn bounds outside the tile coordinate range"));
+        auto prohibited = facade_->spawning_prohibited(padded);
+        if (!prohibited)
+            return std::unexpected(std::move(prohibited.error()));
+        if (*prohibited)
+            return false;
+        if (!*free || liquid || spawnParameters.areas.contains(Area::Air))
+            return true;
 
-  Set<SpawnParameters::Area> spawnAreas;
-  if (liquidCount > m_spawnCellMinimumLiquidTiles)
-    spawnAreas.add(SpawnParameters::Area::Liquid);
-  if (nearSurfaceCount > m_spawnCellMinimumNearSurfaceTiles)
-    spawnAreas.add(SpawnParameters::Area::Surface);
-  if (nearCeilingCount > m_spawnCellMinimumNearCeilingTiles)
-    spawnAreas.add(SpawnParameters::Area::Ceiling);
-  if (airCount > m_spawnCellMinimumAirTiles)
-    spawnAreas.add(SpawnParameters::Area::Air);
-  if (emptyCount < m_spawnCellMinimumEmptyTiles)
-    spawnAreas.add(SpawnParameters::Area::Solid);
-
-  if (spawnAreas.empty())
-    return std::optional<SpawnParameters>();
-
-  SpawnParameters::Region spawnRegion = SpawnParameters::Region::Enclosed;
-  if (exposedCount >= m_spawnCellMinimumExposedTiles)
-    spawnRegion = SpawnParameters::Region::Exposed;
-
-  SpawnParameters::Time spawnTime = SpawnParameters::Time::Night;
-  if (m_facade->dayLevel() >= m_minimumDayLevel)
-    spawnTime = SpawnParameters::Time::Day;
-
-  return SpawnParameters(spawnAreas, spawnRegion, spawnTime);
-}
-
-std::expected<std::optional<Vec2F>, StarException> Spawner::adjustSpawnRegion(RectF const& spawnRegion, RectF const& boundBox, SpawnParameters const& spawnParameters) const {
-  auto checkPosition = [&self = *this, &boundBox, &spawnParameters](Vec2F const& position) -> std::expected<bool, StarException> {
-    RectF region = RectF(boundBox).translated(position);
-
-    auto free = self.m_facade->isFreeSpace(region);
-    if (!free) return std::unexpected(std::move(free.error()));
-    if (!*free) return spawnParameters.areas.contains(SpawnParameters::Area::Solid);
-
-    if (self.m_facade->liquidLevel(Vec2I::floor(region.center())).level >= self.m_minimumLiquidLevel)
-      return spawnParameters.areas.contains(SpawnParameters::Area::Liquid);
-
-    auto prohibited = self.m_facade->spawningProhibited(region.padded(self.m_spawnProhibitedCheckPadding));
-    if (!prohibited) return std::unexpected(std::move(prohibited.error()));
-    if (*prohibited) return false;
-
-    if (spawnParameters.areas.contains(SpawnParameters::Area::Air))
-      return true;
-
-    if (spawnParameters.areas.contains(SpawnParameters::Area::Surface)) {
-      Vec2F startCheck = {region.center()[0], region.y_min()};
-      for (int sd = 0; sd <= self.m_spawnSurfaceCheckDistance; ++sd) {
-        auto collision = self.m_facade->collision(Vec2I::floor(startCheck - Vec2F(0, sd)));
-        if (!collision) return std::unexpected(std::move(collision.error()));
-        if (BlockCollisionSet.contains(*collision) || *collision == CollisionKind::Platform)
-          return true;
-      }
-
-    } else if (spawnParameters.areas.contains(SpawnParameters::Area::Ceiling)) {
-      Vec2F startCheck = {region.center()[0], region.y_max()};
-      for (int cd = 0; cd <= self.m_spawnCeilingCheckDistance; ++cd) {
-        auto collision = self.m_facade->collision(Vec2I::floor(startCheck + Vec2F(0, cd)));
-        if (!collision) return std::unexpected(std::move(collision.error()));
-        if (BlockCollisionSet.contains(*collision))
-          return true;
-      }
-    }
-
-    return false;
-  };
-
-  List<Vec2F> tryPositions;
-  for (float x = spawnRegion.x_min(); x <= spawnRegion.x_max(); x += m_spawnCheckResolution) {
-    for (float y = spawnRegion.y_min(); y <= spawnRegion.y_max(); y += m_spawnCheckResolution)
-      tryPositions.push_back({x, y});
-  }
-
-  this->root().random().shuffle(tryPositions);
-  for (auto const& p : tryPositions) {
-    auto valid = checkPosition(p);
-    if (!valid) return std::unexpected(std::move(valid.error()));
-    if (*valid) return p;
-  }
-
-  return std::optional<Vec2F>();
-}
-
-std::expected<void, StarException> Spawner::spawnInCell(Vec2I const& cell) {
-  auto cellParameters = spawnParametersForCell(cell);
-  if (!cellParameters) return std::unexpected(std::move(cellParameters.error()));
-  if (!*cellParameters) return {};
-  if (m_debug) m_debugSpawnInfo[cell] = SpawnCellDebugInfo{**cellParameters, 0, 0};
-  auto monsters = root().monster_database();
-  if (!monsters) return std::unexpected(std::move(monsters.error()));
-  auto types = root().spawnTypeDatabase();
-  if (!types) return std::unexpected(std::move(types.error()));
-  RectF region = cellRegion(cell);
-  auto profile = m_facade->spawnProfile(region.center());
-  if (!profile) return std::unexpected(std::move(profile.error()));
-  for (auto const& name : profile->spawnTypes) {
-    auto type = (*types)->spawnType(name);
-    if (!type) return std::unexpected(std::move(type.error()));
-    if (!type->spawnParameters.compatible(**cellParameters)) continue;
-    if (root().random().uniform_float() < type->spawnChance) {
-      std::uint64_t seed = static_random_u64(type->seedMix, m_facade->spawnSeed());
-      auto groupSize = root().random().uniform_int(type->groupSize[0], type->groupSize[1]);
-      if (!groupSize) return std::unexpected(std::move(groupSize.error()));
-      for (int i = 0; i < *groupSize; ++i) {
-        String monster_type;
-        if (std::holds_alternative<WeightedPool<String>>(type->monsterType))
-          monster_type = std::get<WeightedPool<String>>(type->monsterType).select(root().random());
-        else
-          monster_type = std::get<String>(type->monsterType);
-        auto variant = (*monsters)->monster_variant(monster_type, seed, type->monsterParameters);
-        if (!variant) return std::unexpected(std::move(variant.error()));
-        if (!variant->movement_settings.standing_poly)
-          return std::unexpected(MonsterException("Monster has no standing polygon"));
-        auto box = variant->movement_settings.standing_poly->bounding_box();
-        if (m_debug) m_debugSpawnInfo[cell].spawnAttempts++;
-        auto position = adjustSpawnRegion(region, box, type->spawnParameters);
-        if (!position) return std::unexpected(std::move(position.error()));
-        if (*position) {
-          auto threat = m_facade->threatLevel();
-          if (!threat) return std::unexpected(std::move(threat.error()));
-          float level = *threat;
-          if (m_facade->dayLevel() >= m_minimumDayLevel) {
-            auto adjustment = root().random().uniform_float(type->dayLevelAdjustment[0], type->dayLevelAdjustment[1]);
-            if (!adjustment) return std::unexpected(std::move(adjustment.error()));
-            level += *adjustment;
-          } else {
-            auto adjustment = root().random().uniform_float(type->nightLevelAdjustment[0], type->nightLevelAdjustment[1]);
-            if (!adjustment) return std::unexpected(std::move(adjustment.error()));
-            level += *adjustment;
-          }
-          auto profile = m_facade->spawnProfile(**position);
-          if (!profile) return std::unexpected(std::move(profile.error()));
-          auto entity = (*monsters)->create_monster(std::move(*variant), level, profile->monsterParameters);
-          if (!entity) return std::unexpected(std::move(entity.error()));
-          (*entity)->setPosition(**position);
-          (*entity)->setKeepAlive(true);
-          auto id = m_facade->spawnEntity(*entity);
-          if (!id) return std::unexpected(std::move(id.error()));
-          if (*id != null_entity_id) m_spawnedEntities.add(*id);
-          if (m_debug) m_debugSpawnInfo[cell].spawns++;
+        auto boundaryMatches = [&](float startY, int limit,
+                                   bool surface) -> std::expected<bool, StarException> {
+            int const x = static_cast<int>(std::floor(center[0]));
+            for (std::int64_t distance = 0; distance <= limit; ++distance) {
+                float const shift = static_cast<float>(distance);
+                float const y = surface ? startY - shift : startY + shift;
+                if (!spawn_tile_coordinate(y, std::numeric_limits<int>::min(),
+                                           std::numeric_limits<int>::max() - 1))
+                    return std::unexpected(StarException(
+                        surface
+                            ? "spawnSurfaceCheckDistance probes outside the tile coordinate range"
+                            : "spawnCeilingCheckDistance probes outside the tile coordinate "
+                              "range"));
+                auto collision = facade_->collision({x, static_cast<int>(std::floor(y))});
+                if (!collision)
+                    return std::unexpected(std::move(collision.error()));
+                if (BLOCK_COLLISION_SET.contains(*collision) ||
+                    (surface && *collision == CollisionKind::Platform))
+                    return true;
+            }
+            return false;
+        };
+        if (spawnParameters.areas.contains(Area::Surface)) {
+            auto surface =
+                boundaryMatches(region.y_min(), settings_.spawnSurfaceCheckDistance, true);
+            if (!surface || *surface)
+                return surface;
         }
-      }
+        if (spawnParameters.areas.contains(Area::Ceiling))
+            return boundaryMatches(region.y_max(), settings_.spawnCeilingCheckDistance, false);
+        return false;
+    };
+
+    for (; tryPositionIndex < tryPositions.size(); ++tryPositionIndex) {
+        auto const& position = tryPositions[tryPositionIndex];
+        auto valid = checkPosition(position);
+        if (!valid)
+            return std::unexpected(std::move(valid.error()));
+        if (*valid)
+            return position;
     }
-  }
-  return {};
+
+    return std::nullopt;
 }
 
-std::expected<void, StarException> Spawner::debugShowSpawnCells() {
-  Star::erase_if(m_debugSpawnInfo, [&cells = m_activeSpawnCells](auto&& p) { return !cells.contains(p.first); });
-  auto visible = [&facade = *m_facade](RectF const& region) -> std::expected<bool, StarException> {
-    for (auto const& window : facade.clientWindows()) {
-      auto intersects = facade.geometry().rect_intersects_rect(window, region);
-      if (!intersects) return std::unexpected(std::move(intersects.error()));
-      if (*intersects) return true;
+std::expected<void, StarException> Spawner::spawn_in_cell_(Vec2I const& cell) {
+    // Keep progress local during callbacks, and allocate a checkpoint only on failure.
+    auto pending = pendingSpawnCells_.try_extract_value(cell);
+    SpawnCellProgress initialProgress;
+    auto& progress = pending ? **pending : initialProgress;
+    auto resumed = resume_spawn_in_cell_(cell, progress);
+    if (!resumed) {
+        if (!pending)
+            pending.emplace(std::make_unique<SpawnCellProgress>(std::move(initialProgress)));
+        pendingSpawnCells_.try_emplace(cell, std::move(*pending));
     }
-    return false;
-  };
-  for (auto const& info : m_debugSpawnInfo) {
-    RectF region = cellRegion(info.first);
-    auto isVisible = visible(region);
-    if (!isVisible) return std::unexpected(std::move(isVisible.error()));
-    if (*isVisible) {
-      root().spatialLogger().log_poly("world", PolyF(region), {128, 0, 0, 255});
-      StringList areas;
-      if (!SpawnParameters::AreaNames) return std::unexpected(SpawnParameters::AreaNames.error());
-      for (auto area : info.second.spawnParameters.areas) {
-        auto name = SpawnParameters::AreaNames->get_right(area);
-        if (!name) return std::unexpected(std::move(name.error()));
-        auto shortName = name->get().slice(0, 3);
-        if (!shortName) return std::unexpected(std::move(shortName.error()));
-        areas.push_back(std::move(*shortName));
-      }
-      root().spatialLogger().log_text("world", Star::format("Areas: {}", areas.join(", ")),
-                                      region.min() + Vec2F(0.5, 2.5), {255, 255, 255, 255});
-      if (!SpawnParameters::RegionNames) return std::unexpected(SpawnParameters::RegionNames.error());
-      auto regionName = SpawnParameters::RegionNames->get_right(info.second.spawnParameters.region);
-      if (!regionName) return std::unexpected(std::move(regionName.error()));
-      root().spatialLogger().log_text("world", Star::format("Region: {}", regionName->get()),
-                                      region.min() + Vec2F(0.5, 1.5), {255, 255, 255, 255});
-      if (!SpawnParameters::TimeNames) return std::unexpected(SpawnParameters::TimeNames.error());
-      auto timeName = SpawnParameters::TimeNames->get_right(info.second.spawnParameters.time);
-      if (!timeName) return std::unexpected(std::move(timeName.error()));
-      root().spatialLogger().log_text("world", Star::format("Time: {}", timeName->get()),
-                                      region.min() + Vec2F(0.5, 0.5), {255, 255, 255, 255});
-      if (info.second.spawnAttempts > 0)
-        root().spatialLogger().log_text(
-          "world", Star::format("Spawns: {} / {}", info.second.spawns, info.second.spawnAttempts),
-          region.min() + Vec2F(0.5, 3.5),
-          (info.second.spawnAttempts > info.second.spawns) ? Color::palette_red.to_rgba() : Color::palette_green.to_rgba());
-    }
-  }
-  return {};
+    return resumed;
 }
 
+std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& cell,
+                                                                  SpawnCellProgress& progress) {
+    if (!progress.parameters) {
+        auto parameters = spawn_parameters_for_cell_(cell);
+        if (!parameters)
+            return std::unexpected(std::move(parameters.error()));
+        if (!*parameters)
+            return {};
+        progress.parameters = std::move(**parameters);
+        if (settings_.debug)
+            debugSpawnInfo_[cell] = SpawnCellDebugInfo{*progress.parameters, 0, 0};
+    }
+    auto monsters = root_.monster_database();
+    if (!monsters)
+        return std::unexpected(std::move(monsters.error()));
+    if (!progress.types) {
+        auto types = root_.spawn_type_database();
+        if (!types)
+            return std::unexpected(std::move(types.error()));
+        progress.types = std::move(*types);
+    }
+
+    RectF region = cell_region_(cell);
+    if (!progress.profile) {
+        auto profile = facade_->spawn_profile(region.center());
+        if (!profile)
+            return std::unexpected(std::move(profile.error()));
+        if (!*profile)
+            return {};
+        progress.profile = std::move(*profile);
+        progress.nextType = progress.profile->spawnTypes.begin();
+    }
+
+    auto completeMember = [&progress] {
+        progress.monsterType.reset();
+        progress.variant.reset();
+        progress.position.reset();
+        progress.level.reset();
+        progress.landingProfile.reset();
+        progress.placementStarted = false;
+        --*progress.membersRemaining;
+    };
+
+    auto& random = root_.random();
+    auto endType = progress.profile->spawnTypes.end();
+    while (progress.nextType != endType) {
+        auto result = progress.types->spawn_type(*progress.nextType);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        auto const& type = result->get();
+        if (!progress.groupSeed) {
+            if (!type.spawnParameters.compatible(*progress.parameters) ||
+                !(random.uniform_float() < type.spawnChance)) {
+                ++progress.nextType;
+                continue;
+            }
+            progress.groupSeed = static_random_u64(type.seedMix, facade_->spawn_seed());
+        }
+        if (!progress.membersRemaining) {
+            auto groupSize = random.uniform_int(type.groupSize[0], type.groupSize[1]);
+            if (!groupSize)
+                return std::unexpected(std::move(groupSize.error()));
+            progress.membersRemaining = static_cast<int>(*groupSize);
+        }
+
+        while (*progress.membersRemaining > 0) {
+            if (!progress.monsterType) {
+                if (std::holds_alternative<WeightedPool<String>>(type.monsterType)) {
+                    auto const& pool = std::get<WeightedPool<String>>(type.monsterType);
+                    progress.monsterType =
+                        std::cref(pool.items()[pool.select_index(random)].second);
+                } else {
+                    progress.monsterType = std::cref(std::get<String>(type.monsterType));
+                }
+            }
+            if (!progress.variant) {
+                auto variant =
+                    (*monsters)->monster_variant(progress.monsterType->get(), *progress.groupSeed,
+                                                 type.monsterParameters);
+                if (!variant)
+                    return std::unexpected(std::move(variant.error()));
+                progress.variant.emplace(std::move(*variant));
+            }
+            if (!progress.position) {
+                auto const& standingPoly = progress.variant->movementSettings.standingPoly;
+                if (!standingPoly)
+                    return std::unexpected(MonsterException("Monster has no standing polygon"));
+                if (!progress.placementStarted) {
+                    if (settings_.debug)
+                        ++debugSpawnInfo_[cell].spawnAttempts;
+                    progress.placementStarted = true;
+                }
+
+                bool resumingPlacement = !progress.tryPositions.empty();
+                auto& candidates = resumingPlacement ? progress.tryPositions : spawnCandidates_;
+                auto position =
+                    adjust_spawn_region_(region, standingPoly->bounding_box(), type.spawnParameters,
+                                         candidates, progress.tryPositionIndex);
+                if (!position) {
+                    if (!resumingPlacement && !candidates.empty())
+                        std::swap(progress.tryPositions, spawnCandidates_);
+                    return std::unexpected(std::move(position.error()));
+                }
+                candidates.clear();
+                if (resumingPlacement && candidates.capacity() > spawnCandidates_.capacity())
+                    std::swap(progress.tryPositions, spawnCandidates_);
+                progress.tryPositionIndex = 0;
+                if (!*position) {
+                    completeMember();
+                    continue;
+                }
+                progress.position = **position;
+            }
+            if (!progress.level) {
+                auto threat = facade_->threat_level();
+                if (!threat)
+                    return std::unexpected(std::move(threat.error()));
+                auto const& adjustmentRange = facade_->day_level() >= settings_.minimumDayLevel
+                                                  ? type.dayLevelAdjustment
+                                                  : type.nightLevelAdjustment;
+                auto adjustment = random.uniform_float(adjustmentRange[0], adjustmentRange[1]);
+                if (!adjustment)
+                    return std::unexpected(std::move(adjustment.error()));
+                progress.level = *threat + *adjustment;
+            }
+            if (!progress.landingProfile) {
+                auto profile = facade_->spawn_profile(*progress.position);
+                if (!profile)
+                    return std::unexpected(std::move(profile.error()));
+                progress.landingProfile.emplace(std::move(*profile));
+            }
+
+            auto const& landingProfile = *progress.landingProfile;
+            auto entity =
+                (*monsters)->create_monster(std::move(*progress.variant), *progress.level,
+                                            landingProfile && !progress.variantHasLandingParameters
+                                                ? landingProfile->monsterParameters
+                                                : Json{});
+            progress.variant.reset();
+            progress.variantHasLandingParameters = false;
+            if (!entity)
+                return std::unexpected(std::move(entity.error()));
+            (*entity)->set_position(*progress.position);
+            (*entity)->set_keep_alive(true);
+
+            auto published = facade_->spawn_entity(*entity);
+            auto id = published ? *published : (*entity)->entity_id();
+            if (!published && (id == NULL_ENTITY_ID || facade_->get_entity(id) != *entity)) {
+                // Registration may have run init and rollback callbacks. Rebuild rather than
+                // re-init that object, but retain its finalized variant without another cache draw.
+                progress.variant.emplace((*entity)->monster_variant());
+                progress.variantHasLandingParameters = true;
+                return std::unexpected(std::move(published.error()));
+            }
+            if (id != NULL_ENTITY_ID) {
+                spawnedEntities_[id] = *entity;
+                if (settings_.debug)
+                    ++debugSpawnInfo_[cell].spawns;
+            }
+            completeMember();
+            if (!published)
+                return std::unexpected(std::move(published.error()));
+        }
+        progress.groupSeed.reset();
+        progress.membersRemaining.reset();
+        ++progress.nextType;
+    }
+    return {};
 }
+
+std::expected<void, StarException> Spawner::debug_show_spawn_cells_(List<RectF> const& windows) {
+    auto geometry = facade_->geometry();
+    auto visible = [&](RectF const& region) -> std::expected<bool, StarException> {
+        for (auto const& window : windows) {
+            auto intersects = geometry.rect_intersects_rect(window, region);
+            if (!intersects)
+                return std::unexpected(std::move(intersects.error()));
+            if (*intersects)
+                return true;
+        }
+        return false;
+    };
+    for (auto const& [cell, info] : debugSpawnInfo_) {
+        RectF region = cell_region_(cell);
+        auto isVisible = visible(region);
+        if (!isVisible)
+            return std::unexpected(std::move(isVisible.error()));
+        if (*isVisible) {
+            auto& logger = root_.spatial_logger();
+            logger.log_poly("world", PolyF(region), {128, 0, 0, 255});
+            String areas("Areas: ");
+            bool firstArea = true;
+            for (auto const& [area, name] : SpawnParameters::AREA_NAMES) {
+                if (!info.spawnParameters.areas.contains(area))
+                    continue;
+                if (!firstArea)
+                    areas += ", ";
+                areas += name.substr(0, 3);
+                firstArea = false;
+            }
+            logger.log_text("world", std::move(areas), region.min() + Vec2F(0.5, 2.5),
+                            {255, 255, 255, 255});
+            auto regionName = enum_name<SpawnParameters::REGION_NAMES>(info.spawnParameters.region);
+            if (!regionName)
+                return std::unexpected(std::move(regionName.error()));
+            logger.log_text("world", Star::format("Region: {}", *regionName),
+                            region.min() + Vec2F(0.5, 1.5), {255, 255, 255, 255});
+            auto timeName = enum_name<SpawnParameters::TIME_NAMES>(info.spawnParameters.time);
+            if (!timeName)
+                return std::unexpected(std::move(timeName.error()));
+            logger.log_text("world", Star::format("Time: {}", *timeName),
+                            region.min() + Vec2F(0.5, 0.5), {255, 255, 255, 255});
+            if (info.spawnAttempts > 0)
+                logger.log_text("world",
+                                Star::format("Spawns: {} / {}", info.spawns, info.spawnAttempts),
+                                region.min() + Vec2F(0.5, 3.5),
+                                (info.spawnAttempts > info.spawns)
+                                    ? Color::PALETTE_RED.to_rgba()
+                                    : Color::PALETTE_GREEN.to_rgba());
+        }
+    }
+    return {};
+}
+
+}  // namespace Star

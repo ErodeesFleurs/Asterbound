@@ -14,6 +14,7 @@
 /source/vcpkg_installed/
 enc_temp_folder/
 .cache/
+/scratch/
 /attic/user/
 /attic/chucklefish/
 /attic/debug/

@@ -33,10 +33,10 @@ import star.ordered_set;
 import star.byte_array;
 import star.data_stream_devices;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.net_compatibility;
 import star.id_map;
@@ -49,8 +49,6 @@ import star.lru_cache;
 import star.btree_database;
 import star.rpc_promise;
 import star.image;
-
-
 
 import star.application;
 import star.statistics_service;
@@ -79,7 +77,6 @@ import star.widget;
 import star.pane;
 import star.widget_parsing;
 import star.gui_reader;
-
 
 import star.base_script_pane;
 import star.host_address;
@@ -153,33 +150,35 @@ import star.universe;
 // TODO: make this more thread safe
 import star.universe_client;
 
-
 import star.shaders_menu;
 
 namespace Star {
 
 ShadersMenu::ShadersMenu(GuiContext& guiContext, std::shared_ptr<UniverseClient> client)
-  : BaseScriptPane(guiContext), m_client(std::move(client)) {}
+    : BaseScriptPane(guiContext),
+      client_(std::move(client)) {}
 
-std::expected<std::shared_ptr<ShadersMenu>, StarException> ShadersMenu::create(GuiContext& guiContext, Json const& config, std::shared_ptr<UniverseClient> client) {
-  auto menu = std::shared_ptr<ShadersMenu>(new ShadersMenu(guiContext, std::move(client)));
-  if (auto result = menu->init(config); !result)
-    return std::unexpected(std::move(result.error()));
-  return menu;
+std::expected<std::shared_ptr<ShadersMenu>, StarException>
+ShadersMenu::create(GuiContext& guiContext, Json const& config,
+                    std::shared_ptr<UniverseClient> client) {
+    auto menu = std::shared_ptr<ShadersMenu>(new ShadersMenu(guiContext, std::move(client)));
+    if (auto result = menu->init(config); !result)
+        return std::unexpected(std::move(result.error()));
+    return menu;
 }
 
 std::expected<void, StarException> ShadersMenu::show() {
-  return BaseScriptPane::show();
+    return BaseScriptPane::show();
 }
 
 std::expected<void, StarException> ShadersMenu::displayed() {
-  if (auto result = m_script.set_lua_root(m_client->luaRoot()); !result)
-    return std::unexpected(std::move(result.error()));
-  return BaseScriptPane::displayed();
+    if (auto result = script.set_lua_root(client_->lua_root()); !result)
+        return std::unexpected(std::move(result.error()));
+    return BaseScriptPane::displayed();
 }
 
 std::expected<void, StarException> ShadersMenu::dismissed() {
-  return BaseScriptPane::dismissed();
+    return BaseScriptPane::dismissed();
 }
 
-}
+}  // namespace Star

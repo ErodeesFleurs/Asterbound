@@ -16,52 +16,59 @@ namespace Star {
 class Root;
 
 struct PlaceDungeonFlagAction {
-  String dungeonId;
-  String targetInstance;
-  Vec2I targetPosition;
+    String dungeonId;
+    String targetInstance;
+    Vec2I targetPosition;
 };
-
-using UniverseFlagAction = std::variant<std::monostate, PlaceDungeonFlagAction>;
-
-[[nodiscard]] std::expected<UniverseFlagAction, StarException> parseUniverseFlagAction(Json const& json);
 
 class UniverseSettings {
+    using ActionCatalog = StringMap<List<PlaceDungeonFlagAction>>;
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<UniverseSettings>, StarException> create(Root& root);
-  [[nodiscard]] static std::expected<std::shared_ptr<UniverseSettings>, StarException> create(Root& root, Json const& json);
+    struct Stored {
+        Uuid uuid;
+        StringSet flags;
+    };
 
-  Json toJson() const;
+    [[nodiscard]] static std::expected<Stored, StarException> decode(Json const& json);
+    [[nodiscard]] static std::expected<std::shared_ptr<UniverseSettings>, StarException>
+    create(Root& root);
+    [[nodiscard]] static std::expected<std::shared_ptr<UniverseSettings>, StarException>
+    create(Root& root, Stored stored);
+    UniverseSettings(ConstructionKey, Root& root, Stored stored,
+                     std::shared_ptr<ActionCatalog const> catalog);
+    // A standalone world under construction shares definitions, not live flags or its UUID.
+    std::shared_ptr<UniverseSettings> create_isolated() const;
 
-  Uuid uuid() const;
-  StringSet flags() const;
-  [[nodiscard]] std::expected<void, StarException> setFlag(String const& flag);
-  std::optional<List<UniverseFlagAction>> pullPendingFlagActions();
-  List<UniverseFlagAction> currentFlagActions() const;
-  List<UniverseFlagAction> currentFlagActionsForInstanceWorld(String const& instanceName) const;
-  void resetFlags();
+    Json to_json() const;
 
+    Uuid uuid() const;
+    StringSet flags() const;
+    bool has_flag(String const& flag) const;
+    [[nodiscard]] std::expected<void, StarException> set_flag(String const& flag);
+    List<PlaceDungeonFlagAction> pull_pending_flag_actions();
+    List<PlaceDungeonFlagAction>
+    current_flag_actions_for_instance_world(String const& instanceName) const;
+    void reset_flags();
 private:
-  explicit UniverseSettings(Root& root);
-  [[nodiscard]] std::expected<void, StarException> loadFlagActions();
+    Root& root_;
 
-  Root& m_root;
+    mutable std::mutex lock_;
 
-  mutable std::mutex m_lock;
+    Uuid const uuid_;
+    StringSet flags_;
 
-  Uuid m_uuid;
-  StringSet m_flags;
-
-  StringMap<List<UniverseFlagAction>> m_flagActions;
-  List<UniverseFlagAction> m_pendingFlagActions;
+    std::shared_ptr<ActionCatalog const> const catalog_;
+    List<PlaceDungeonFlagAction> pendingFlagActions_;
 };
 
-}
+}  // namespace Star
 
 export module star.universe_settings;
 
 export namespace Star {
-  using ::Star::PlaceDungeonFlagAction;
-  using ::Star::UniverseFlagAction;
-  using ::Star::parseUniverseFlagAction;
-  using ::Star::UniverseSettings;
-}
+using ::Star::PlaceDungeonFlagAction;
+using ::Star::UniverseSettings;
+}  // namespace Star

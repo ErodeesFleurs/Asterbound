@@ -9,36 +9,42 @@ namespace Star {
 
 class StatisticsService {
 public:
-  virtual ~StatisticsService() = default;
+    virtual ~StatisticsService() = default;
 
-  virtual bool initialized() const = 0;
-  virtual std::optional<StarException> error() const = 0;
+    virtual bool initialized() const = 0;
+    virtual std::optional<StarException> error() const = 0;
 
-  // The functions below aren't valid unless initialized() returns true and
-  // error() is empty.
+    // refresh() can be called to establish or recover readiness. Use the
+    // remaining operations only when initialized() is true and error() is empty.
+    [[nodiscard]] virtual std::expected<void, StarException> refresh() = 0;
 
-  // setStat should return false for stats or types that aren't known by the
-  // service, without reporting an error.
-  // By sending all stats to the StatisticsService, we can configure collection
-  // of new stats entirely on the service, without any modifications to the game.
-  [[nodiscard]] virtual std::expected<bool, StarException> setStat(String const& name, String const& type, Json const& value) = 0;
-  virtual Json getStat(String const& name, String const& type, Json def = {}) const = 0;
+    // False means the service did not accept this name, type, or value.
+    // This does not invalidate the local statistic. An unexpected result reports
+    // an operation error instead.
+    [[nodiscard]] virtual std::expected<bool, StarException>
+    set_stat(String const& name, String const& type, Json const& value) = 0;
+    // Return fallback when the service has no readable stat of the requested type.
+    virtual Json get_stat(String const& name, String const& type, Json fallback = {}) const = 0;
 
-  // reportEvent should return false if the service doesn't handle this event.
-  virtual bool reportEvent(String const& name, Json const& fields) = 0;
+    // False means the service did not handle the event.
+    virtual bool report_event(String const& name, Json const& fields) = 0;
 
-  [[nodiscard]] virtual std::expected<bool, StarException> unlockAchievement(String const& name) = 0;
-  virtual StringSet achievementsUnlocked() const = 0;
+    // True means the service accepted the unlock, not that it stored it remotely.
+    [[nodiscard]] virtual std::expected<bool, StarException>
+    unlock_achievement(String const& name) = 0;
+    virtual StringSet achievements_unlocked() const = 0;
 
-  [[nodiscard]] virtual std::expected<void, StarException> refresh() = 0;
-  [[nodiscard]] virtual std::expected<void, StarException> flush() = 0;
-  virtual bool reset() = 0;
+    // Success means the service accepted the flush request. A backend may report
+    // remote completion or rejection later.
+    [[nodiscard]] virtual std::expected<void, StarException> flush() = 0;
+    // True means the service accepted the reset, not that it stored it remotely.
+    virtual bool reset() = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.statistics_service;
 
 export namespace Star {
-  using ::Star::StatisticsService;
+using ::Star::StatisticsService;
 }

@@ -27,26 +27,29 @@ namespace Star {
 
 class DrawablePainter {
 public:
-  DrawablePainter(std::shared_ptr<Renderer> renderer, std::shared_ptr<AssetTextureGroup> texture_group);
+    DrawablePainter(std::shared_ptr<Renderer> renderer,
+                    std::shared_ptr<AssetTextureGroup> textureGroup);
 
-  [[nodiscard]] std::expected<void, StarException> draw_drawable(Drawable const& drawable);
-  // Project a borrowed drawable without copying its asset or directive payload.
-  [[nodiscard]] std::expected<void, StarException> draw_drawable_projected(Drawable const& drawable, Vec2F position, float scale, float line_width_scale);
-  // World lines scale their endpoints in tile units but their strokes in pixels.
-  void draw_projected_line(Drawable::LinePart const& part, Color const& color, bool fullbright, Vec2F position,
-      float scale, float line_width_scale, std::optional<std::reference_wrapper<RectF const>> viewport);
+    [[nodiscard]] std::expected<void, StarException> draw_drawable(Drawable const& drawable);
+    // Project a borrowed drawable without copying its asset or directive payload.
+    [[nodiscard]] std::expected<void, StarException>
+    draw_drawable_projected(Drawable const& drawable, Vec2F position, float scale,
+                            float lineWidthScale);
+    // World lines scale their endpoints in tile units but their strokes in pixels.
+    void draw_projected_line(Drawable::LinePart const& part, Color const& color, bool fullbright,
+                             Vec2F position, float scale, float lineWidthScale,
+                             std::optional<std::reference_wrapper<RectF const>> viewport);
 
-  void cleanup(std::int64_t texture_timeout);
-
+    void cleanup(std::int64_t textureTimeout);
 private:
-  std::shared_ptr<Renderer> m_renderer;
-  std::shared_ptr<AssetTextureGroup> m_texture_group;
+    std::shared_ptr<Renderer> renderer_;
+    std::shared_ptr<AssetTextureGroup> textureGroup_;
 };
 
-}
+}  // namespace Star
 
 export module star.drawable_painter;
 
 export namespace Star {
-  using ::Star::DrawablePainter;
+using ::Star::DrawablePainter;
 }

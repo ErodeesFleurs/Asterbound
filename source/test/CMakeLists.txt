@@ -1,10 +1,9 @@
-# All test executables use the same compiler/runtime/profile and GoogleTest
-# configuration. Keep executable-specific wrappers and standalone providers out
-# of this implementation target; no test main or Root provider is shared.
-add_library(star_test_gtest STATIC gtest/gtest-all.cc)
-target_include_directories(star_test_gtest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(star_test_gtest PRIVATE star_build_config)
-set_target_properties(star_test_gtest PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+find_package(GTest 1.17 CONFIG REQUIRED GLOBAL)
+get_target_property(gtest_library_type GTest::gtest TYPE)
+if(NOT gtest_library_type STREQUAL "STATIC_LIBRARY")
+  message(FATAL_ERROR
+    "Asterbound tests need a static GTest::gtest built with the engine's xclang/libc++ profile.")
+endif()
 
 set (star_core_tests_SOURCES
       core_tests_main.cpp
@@ -14,6 +13,7 @@ set (star_core_tests_SOURCES
       array_test.cpp
       asset_path_test.cpp
       audio_test.cpp
+      bi_map_test.cpp
       block_allocator_test.cpp
       blocks_along_line_test.cpp
       btree_database_test.cpp
@@ -26,11 +26,14 @@ set (star_core_tests_SOURCES
       dynamic_lib_test.cpp
       encode_test.cpp
       exception_test.cpp
+      file_native_test.cpp
       file_test.cpp
       font_bitmap_test.cpp
+      gtest_compatibility_test.cpp
       hash_test.cpp
       hash_append_test.cpp
       host_address_test.cpp
+      id_map_test.cpp
       image_directive_pipeline_test.cpp
       image_processing_test.cpp
       image_scaling_test.cpp
@@ -89,6 +92,7 @@ set (star_core_tests_SOURCES
 add_executable (core_tests
   $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core>
   ${star_core_tests_SOURCES})
+target_sources(core_tests PRIVATE FILE_SET CXX_MODULES FILES StarTestVectorComparison.cppm)
 if(UNIX)
   target_sources(core_tests PRIVATE signal_handler_test.cpp)
 elseif(WIN32)
@@ -100,19 +104,28 @@ set_property(SOURCE font_bitmap_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
   "STAR_BUNDLED_FONTS=\"${PROJECT_SOURCE_DIR}/../assets/asterbound\"")
 set_property(SOURCE audio_test.cpp APPEND PROPERTY COMPILE_DEFINITIONS
   "STAR_TEST_STEREO_OGG=\"${PROJECT_SOURCE_DIR}/../assets/asterbound/sfx/interface/voice_on.ogg\"")
-target_include_directories(core_tests SYSTEM PRIVATE ${FREETYPE_INCLUDE_DIRS})
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_dependencies(core_tests btree_repacker)
   target_sources(core_tests PRIVATE btree_repacker_test.cpp)
-  target_compile_definitions (core_tests PRIVATE STAR_TEST_WRAP_WRITE=1 STAR_TEST_WRAP_READ=1)
-  target_link_options (core_tests PRIVATE "LINKER:--wrap=write" "LINKER:--wrap=read")
+
+  add_executable(core_io_fault_tests core_tests_main.cpp core_io_fault_test.cpp)
+  target_link_libraries(core_io_fault_tests PRIVATE
+    GTest::gtest star_build_config star_modules star_core star_extern)
+  target_link_options(core_io_fault_tests PRIVATE "LINKER:--wrap=read" "LINKER:--wrap=write")
+  set_target_properties(core_io_fault_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
+  add_test(NAME core_io_fault_tests COMMAND core_io_fault_tests)
+  set_tests_properties(core_io_fault_tests PROPERTIES LABELS "NoAssets")
 endif ()
 if (STAR_ENABLE_STEAM_INTEGRATION)
   target_sources (core_tests PRIVATE steam_dispatch_test.cpp)
-  target_include_directories (core_tests SYSTEM PRIVATE ${STEAM_API_INCLUDE_DIR})
-  target_link_libraries (core_tests PRIVATE star_steam_dispatch_modules)
+  # Build the real dispatch against the in-process fixture, not DLL imports.
+  target_sources (core_tests PRIVATE FILE_SET steam_dispatch TYPE CXX_MODULES
+    BASE_DIRS ${PROJECT_SOURCE_DIR}/application
+    FILES ${PROJECT_SOURCE_DIR}/application/StarSteamDispatch.cppm)
+  set_property(SOURCE ${PROJECT_SOURCE_DIR}/application/StarSteamDispatch.cppm
+    APPEND PROPERTY COMPILE_DEFINITIONS STEAM_API_EXPORTS)
+  target_link_libraries (core_tests PRIVATE SteamApi::Headers)
 endif ()
-# Test sources include the vendored GoogleTest headers from this directory.
 target_include_directories (core_tests PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
@@ -124,7 +137,8 @@ target_include_directories (core_tests PRIVATE
 # The star libraries are referenced by their objects, which carries no usage
 # requirements, so the module target has to be linked in explicitly wherever a
 # source imports it.
-target_link_libraries (core_tests PRIVATE star_test_gtest star_base_modules star_build_config star_vorbis_dependencies star_lua zlib-ng::zlib
+target_link_libraries (core_tests PRIVATE GTest::gtest star_base_modules star_build_config star_vorbis_dependencies star_lua zlib-ng::zlib
+  Freetype::Freetype
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 set_target_properties (core_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test (NAME core_tests WORKING_DIRECTORY $<TARGET_FILE_DIR:core_tests> COMMAND core_tests)
@@ -141,7 +155,7 @@ target_include_directories(fixed_scheduler_tests PRIVATE
   ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
   ${STAR_PLATFORM_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(fixed_scheduler_tests PRIVATE
-  star_test_gtest star_base_modules star_build_config star_vorbis_dependencies star_lua
+  GTest::gtest star_base_modules star_build_config star_vorbis_dependencies star_lua
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 set_target_properties(fixed_scheduler_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test(NAME fixed_scheduler_tests
@@ -149,8 +163,8 @@ add_test(NAME fixed_scheduler_tests
   COMMAND fixed_scheduler_tests)
 set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS "NoAssets")
 
-# Native pixels and Vulkan synchronization validation, without installed assets.
-# Windows are forbidden unless DISPLAY is explicitly opted in by the runner.
+# Vulkan pixel readback and synchronization validation, without installed assets.
+# Run only on an isolated display explicitly leased by the test launcher.
 if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(renderer_regression_tests
     $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core> $<TARGET_OBJECTS:star_game>
@@ -162,14 +176,14 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(renderer_regression_tests PRIVATE
     "STAR_BUNDLED_FONTS=\"${PROJECT_SOURCE_DIR}/../assets/asterbound\"")
   target_link_libraries(renderer_regression_tests PRIVATE
-    star_test_gtest star_base_modules star_rendering_modules star_application_modules star_build_config
+    GTest::gtest star_base_modules star_rendering_modules star_application_modules star_build_config
     star_vorbis_dependencies star_lua
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>
     star_application_dependencies)
   target_link_options(renderer_regression_tests PRIVATE
     "LINKER:--wrap=vkCreateInstance" "LINKER:--wrap=vkDestroyInstance"
     "LINKER:--wrap=vkCreateDevice" "LINKER:--wrap=vkDestroyDevice"
-    "LINKER:--wrap=vkCmdBlitImage")
+    "LINKER:--wrap=vkAllocateMemory" "LINKER:--wrap=vkCmdBlitImage")
   set_target_properties(renderer_regression_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test(NAME renderer_regression_tests
     WORKING_DIRECTORY $<TARGET_FILE_DIR:renderer_regression_tests>
@@ -184,7 +198,6 @@ if (STAR_BUILD_GUI AND STAR_ENABLE_DISCORD_INTEGRATION)
   # C-ABI fixture instead. Do not link the production PC module providers here.
   add_executable (discord_lobby_tests
     $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core>
-    $<TARGET_OBJECTS:star_application>
     core_tests_main.cpp discord_lobby_test.cpp
     ${PROJECT_SOURCE_DIR}/application/StarP2PNetworkingService_pc.cpp
     ${PROJECT_SOURCE_DIR}/application/StarPlatformServices_pc.cpp)
@@ -195,18 +208,15 @@ if (STAR_BUILD_GUI AND STAR_ENABLE_DISCORD_INTEGRATION)
     ${PROJECT_SOURCE_DIR}/application/StarPlatformServices_pc.cppm)
   target_include_directories (discord_lobby_tests PRIVATE
     ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
-    ${STAR_PLATFORM_INCLUDES} ${PROJECT_SOURCE_DIR}/application
+    ${STAR_PLATFORM_INCLUDES}
     ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries (discord_lobby_tests PRIVATE
-    star_test_gtest star_base_modules star_platform_modules star_build_config
+    GTest::gtest star_base_modules star_platform_modules star_build_config
+    star_discord_sdk_wrapper DiscordApi::Headers
     star_vorbis_dependencies star_lua
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
-  # Apply to the whole executable, including all three module interfaces.
-  if (MSVC)
-    target_compile_options (discord_lobby_tests PRIVATE /USTAR_ENABLE_STEAM_INTEGRATION)
-  else ()
-    target_compile_options (discord_lobby_tests PRIVATE -USTAR_ENABLE_STEAM_INTEGRATION)
-  endif ()
+  target_compile_definitions (discord_lobby_tests PRIVATE STAR_ENABLE_DISCORD_INTEGRATION
+    "STAR_DISCORD_APPLICATION_ID=${STAR_DISCORD_APPLICATION_ID}ULL")
   set_target_properties (discord_lobby_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test (NAME discord_lobby_tests
     WORKING_DIRECTORY $<TARGET_FILE_DIR:discord_lobby_tests>
@@ -256,6 +266,7 @@ set (star_game_tests_SOURCES
       celestial_cache_test.cpp
       celestial_persistence_test.cpp
       celestial_value_test.cpp
+      character_session_test.cpp
       chat_routing_test.cpp
       chat_wire_test.cpp
       context_client_test.cpp
@@ -284,11 +295,19 @@ set (star_game_tests_SOURCES
       physics_object_test.cpp
       platformer_astar_test.cpp
       player_storage_test.cpp
+      quest_descriptor_test.cpp
+      quest_manager_test.cpp
+      root_loader_test.cpp
       root_test.cpp
       server_test.cpp
       spawn_test.cpp
+      spawn_type_database_test.cpp
+      spawner_test.cpp
       sky_presentation_test.cpp
+      sky_render_data_test.cpp
+      songbook_test.cpp
       species_test.cpp
+      stagehand_test.cpp
       stat_test.cpp
       tile_array_test.cpp
       team_client_test.cpp
@@ -311,7 +330,7 @@ target_include_directories (game_tests PRIVATE
     ${STAR_GAME_INCLUDES}
     ${CMAKE_CURRENT_SOURCE_DIR}
   )
-target_link_libraries (game_tests PRIVATE star_test_gtest star_base_modules star_server_modules star_game_modules star_build_config
+target_link_libraries (game_tests PRIVATE GTest::gtest star_base_modules star_server_modules star_game_modules star_build_config
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions (game_tests PRIVATE STAR_TEST_WRAP_PTHREAD_CREATE=1)
@@ -320,8 +339,7 @@ endif ()
 set_target_properties (game_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 star_add_asset_test(game_tests)
 
-# These packet/connection cases use real loopback sockets but only need Root's
-# logger. Keep their storage separate from asset tests and installed game data.
+# These cases exercise real loopback sockets and only need Root's logger.
 set(tcp_test_dir "${CMAKE_CURRENT_BINARY_DIR}/tcp_loopback")
 file(GENERATE OUTPUT "${tcp_test_dir}/sbinit.config"
   CONTENT "{ \"storageDirectory\": \"storage\", \"includeUGC\": false }\n")
@@ -352,15 +370,12 @@ if(STAR_BUILD_GUI)
     ${STAR_RENDERING_INCLUDES} ${STAR_WINDOWING_INCLUDES} ${STAR_FRONTEND_INCLUDES}
     ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(frontend_tests PRIVATE
-    star_test_gtest star_base_modules star_frontend_modules star_application_modules star_build_config
+    GTest::gtest star_base_modules star_frontend_modules star_application_modules star_build_config
     $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>
     $<LINK_ONLY:star_application_dependencies> $<LINK_ONLY:star_voice_dependencies>)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(frontend_tests PRIVATE ${STAR_SDL_TARGET})
     target_link_options(frontend_tests PRIVATE "LINKER:--wrap=SDL_ShowSimpleMessageBox")
-    if(TARGET star_application)
-      target_sources(frontend_tests PRIVATE $<TARGET_OBJECTS:star_application>)
-    endif()
   endif()
   set_target_properties(frontend_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   star_add_asset_test(frontend_tests)

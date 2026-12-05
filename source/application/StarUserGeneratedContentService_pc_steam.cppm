@@ -29,28 +29,29 @@ namespace Star {
 
 class SteamUserGeneratedContentService final : public UserGeneratedContentService {
 public:
-  SteamUserGeneratedContentService(std::shared_ptr<PcPlatformServicesState> state);
+    SteamUserGeneratedContentService(std::shared_ptr<PcPlatformServicesState> state);
 
-  StringList subscribedContentIds() const override;
-  [[nodiscard]] std::expected<std::optional<String>, StarException> contentDownloadDirectory(String const& contentId) const override;
-  [[nodiscard]] std::expected<UserGeneratedContentService::UGCState, StarException> triggerContentDownload() override;
-
+    StringList subscribed_content_ids() const override;
+    [[nodiscard]] std::expected<std::optional<String>, StarException>
+    content_download_directory(String const& contentId) const override;
+    [[nodiscard]] std::expected<UserGeneratedContentService::UGCState, StarException>
+    trigger_content_download() override;
 private:
-  std::expected<void, StarException> onDownloadResult(DownloadItemResult_t& result);
+    std::expected<void, StarException> on_download_result_(DownloadItemResult_t& result);
 
-  std::shared_ptr<PcPlatformServicesState> m_state;
-  SteamCallback<SteamUserGeneratedContentService, DownloadItemResult_t> m_callbackDownloadResult;
+    std::shared_ptr<PcPlatformServicesState> state_;
+    SteamCallback<SteamUserGeneratedContentService, DownloadItemResult_t> callbackDownloadResult_;
 
-  HashMap<PublishedFileId_t, bool> m_currentDownloadState;
-  std::optional<StarException> m_downloadError;
+    HashMap<PublishedFileId_t, bool> currentDownloadState_;
+    std::optional<StarException> downloadError_;
 
-  bool m_checkedUGC;
+    bool checkedUgc_;
 };
 
-}
+}  // namespace Star
 
 export module star.user_generated_content_service_pc_steam;
 
 export namespace Star {
-  using ::Star::SteamUserGeneratedContentService;
+using ::Star::SteamUserGeneratedContentService;
 }

@@ -54,42 +54,43 @@ import star.stack_widget;
 
 namespace Star {
 
-std::expected<void, StarException> StackWidget::showPage(std::size_t page) {
-  if (page >= m_members.size())
-    return std::unexpected(GuiException("Stack page index out of range"));
-  if (m_shownPage) {
-    auto hidden = m_shownPage->hide();
-    if (!hidden)
-      return std::unexpected(std::move(hidden.error()));
-  }
-  m_shownPage = m_members[page];
-  if (m_shownPage)
-    return m_shownPage->show();
-  return {};
+std::expected<void, StarException> StackWidget::show_page(std::size_t page) {
+    if (page >= members.size())
+        return std::unexpected(GuiException("Stack page index out of range"));
+    if (shownPage_) {
+        auto hidden = shownPage_->hide();
+        if (!hidden)
+            return std::unexpected(std::move(hidden.error()));
+    }
+    shownPage_ = members[page];
+    if (shownPage_)
+        return shownPage_->show();
+    return {};
 }
 
-std::expected<void, StarException> StackWidget::showPage(String const& name) {
-  auto page = m_memberHash.find_ref(name);
-  if (!page)
-    return std::unexpected(GuiException::format("Unknown stack page: {}", name));
-  if (m_shownPage) {
-    auto hidden = m_shownPage->hide();
-    if (!hidden)
-      return std::unexpected(std::move(hidden.error()));
-  }
-  m_shownPage = page->get();
-  if (m_shownPage)
-    return m_shownPage->show();
-  return {};
+std::expected<void, StarException> StackWidget::show_page(String const& name) {
+    auto page = memberHash.find_ref(name);
+    if (!page)
+        return std::unexpected(GuiException::format("Unknown stack page: {}", name));
+    if (shownPage_) {
+        auto hidden = shownPage_->hide();
+        if (!hidden)
+            return std::unexpected(std::move(hidden.error()));
+    }
+    shownPage_ = page->get();
+    if (shownPage_)
+        return shownPage_->show();
+    return {};
 }
 
-std::expected<void, StarException> StackWidget::addChild(String const& name, std::shared_ptr<Widget> member) {
-  auto added = Widget::addChild(name, member);
-  if (!added)
-    return std::unexpected(std::move(added.error()));
-  if (m_members.size() != 1)
-    return member->hide();
-  return showPage(0);
+std::expected<void, StarException> StackWidget::add_child(String const& name,
+                                                          std::shared_ptr<Widget> member) {
+    auto added = Widget::add_child(name, member);
+    if (!added)
+        return std::unexpected(std::move(added.error()));
+    if (members.size() != 1)
+        return member->hide();
+    return show_page(0);
 }
 
-}
+}  // namespace Star

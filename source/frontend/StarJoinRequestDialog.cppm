@@ -25,7 +25,6 @@ import star.audio;
 import star.map;
 import star.rpc_promise;
 
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -45,31 +44,35 @@ enum class P2PJoinRequestReply;
 
 class JoinRequestDialog : public Pane {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<JoinRequestDialog, Pane>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<JoinRequestDialog>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<JoinRequestDialog, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<JoinRequestDialog>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<JoinRequestDialog>, StarException> create(GuiContext& guiContext);
+    [[nodiscard]] static std::expected<std::shared_ptr<JoinRequestDialog>, StarException>
+    create(GuiContext& guiContext);
 
-  ~JoinRequestDialog() override = default;
+    ~JoinRequestDialog() override = default;
 
-  [[nodiscard]] std::expected<void, StarException> displayRequest(String const& userName, std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback);
+    [[nodiscard]] std::expected<void, StarException> display_request(
+        String const& userName,
+        std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback);
 
-  [[nodiscard]] std::expected<void, StarException> dismissed() override;
-
+    [[nodiscard]] std::expected<void, StarException> dismissed() override;
 private:
-  explicit JoinRequestDialog(GuiContext& guiContext);
-  [[nodiscard]] std::expected<void, StarException> reply(P2PJoinRequestReply reply);
+    explicit JoinRequestDialog(GuiContext& guiContext);
+    [[nodiscard]] std::expected<void, StarException> reply_(P2PJoinRequestReply reply);
 
-  std::function<std::expected<void, StarException>(P2PJoinRequestReply)> m_callback;
-  bool m_confirmed;
+    std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback_;
+    bool confirmed_;
 };
 
-}
+}  // namespace Star
 
 export module star.join_request_dialog;
 
 export namespace Star {
-  using ::Star::JoinRequestDialog;
+using ::Star::JoinRequestDialog;
 }

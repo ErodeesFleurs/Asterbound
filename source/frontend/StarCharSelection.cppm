@@ -24,7 +24,6 @@ import star.set;
 import star.audio;
 import star.map;
 
-
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -38,54 +37,89 @@ import star.gui_context;
 import star.widget;
 import star.pane;
 import star.uuid;
+import star.player_storage;
 
 namespace Star {
 
-class PlayerStorage;
+class LargeCharPlateWidget;
 class Player;
 
 class CharSelectionPane : public Pane {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<CharSelectionPane, Pane>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<CharSelectionPane>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<CharSelectionPane, Pane>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<CharSelectionPane>();
+    }
 
-  using CreateCharCallback = std::function<std::expected<void, StarException>()>;
-  using SelectCharacterCallback = std::function<std::expected<void, StarException>(std::shared_ptr<Player> const&)>;
-  using DeleteCharacterCallback = std::function<std::expected<void, StarException>(Uuid)>;
+    using CreateCharCallback = std::function<std::expected<void, StarException>()>;
+    using SelectCharacterCallback =
+        std::function<std::expected<void, StarException>(std::shared_ptr<Player> const&)>;
+    using DeleteCharacterCallback = std::function<std::expected<void, StarException>(Uuid)>;
 
-  [[nodiscard]] static std::expected<std::shared_ptr<CharSelectionPane>, StarException> create(GuiContext& guiContext, std::shared_ptr<PlayerStorage> playerStorage, CreateCharCallback createCallback,
-      SelectCharacterCallback selectCallback, DeleteCharacterCallback deleteCallback);
+    [[nodiscard]] static std::expected<std::shared_ptr<CharSelectionPane>, StarException>
+    create(GuiContext& guiContext, std::shared_ptr<PlayerStorage> playerStorage,
+           CreateCharCallback createCallback, SelectCharacterCallback selectCallback,
+           DeleteCharacterCallback deleteCallback);
+    CharSelectionPane(ConstructionKey, GuiContext& guiContext,
+                      std::shared_ptr<PlayerStorage> playerStorage,
+                      CreateCharCallback createCallback, SelectCharacterCallback selectCallback,
+                      DeleteCharacterCallback deleteCallback);
 
-  [[nodiscard]] std::expected<bool, StarException> sendEvent(InputEvent const& event) override;
-  [[nodiscard]] std::expected<void, StarException> show() override;
-  [[nodiscard]] std::expected<void, StarException> updateCharacterPlates();
-  [[nodiscard]] std::expected<void, StarException> setReadOnly(bool readOnly);
-
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> show() override;
+    [[nodiscard]] std::expected<void, StarException> hide() override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt) override;
+    [[nodiscard]] std::expected<void, StarException> update_character_plates();
+    [[nodiscard]] std::expected<void, StarException> set_read_only(bool readOnly);
 private:
-  CharSelectionPane(GuiContext& guiContext, std::shared_ptr<PlayerStorage> playerStorage, CreateCharCallback createCallback,
-      SelectCharacterCallback selectCallback, DeleteCharacterCallback deleteCallback);
-  [[nodiscard]] std::expected<void, StarException> init();
-  [[nodiscard]] std::expected<void, StarException> shiftCharacters(int movement);
-  [[nodiscard]] std::expected<void, StarException> selectCharacter(unsigned buttonIndex);
+    using Snapshot = PlayerStorage::StoredPlayerSnapshot;
 
-  std::shared_ptr<PlayerStorage> m_playerStorage;
-  unsigned m_downScroll;
-  String m_search;
-  List<Uuid> m_filteredList;
-  bool m_readOnly = false;
+    struct Preview {
+        Uuid uuid;
+        Snapshot snapshot;
+        std::shared_ptr<Player> player;
+    };
 
-  CreateCharCallback m_createCallback;
-  SelectCharacterCallback m_selectCallback;
-  DeleteCharacterCallback m_deleteCallback;
+    struct Plate {
+        std::shared_ptr<LargeCharPlateWidget> widget;
+        std::optional<Preview> preview;
+        bool bound = false;
+        bool deleteEnabled = false;
+    };
+
+    [[nodiscard]] std::expected<void, StarException> init_();
+    [[nodiscard]] std::expected<void, StarException> shift_characters_(int movement);
+    [[nodiscard]] std::expected<void, StarException> select_character_(std::size_t buttonIndex);
+    [[nodiscard]] std::expected<void, StarException> delete_character_(std::size_t buttonIndex,
+                                                                       Widget const& button);
+    [[nodiscard]] std::expected<void, StarException> refresh_plates_();
+    void clear_previews_();
+    void update_delete_button_(std::size_t buttonIndex);
+
+    std::shared_ptr<PlayerStorage> playerStorage_;
+    std::array<Plate, 4> plates_;
+    std::size_t downScroll_ = 0;
+    std::size_t lastScroll_ = 0;
+    String search_;
+    bool readOnly_ = false;
+
+    CreateCharCallback createCallback_;
+    SelectCharacterCallback selectCallback_;
+    DeleteCharacterCallback deleteCallback_;
+    std::shared_ptr<TrackerListener> reloadTracker_;
+    ListenerSubscription reloadSubscription_;
 };
-}
+}  // namespace Star
 
 export module star.char_selection;
 
 export namespace Star {
-  using ::Star::PlayerStorage;
-  using ::Star::Player;
-  using ::Star::CharSelectionPane;
-}
+using ::Star::PlayerStorage;
+using ::Star::Player;
+using ::Star::CharSelectionPane;
+}  // namespace Star

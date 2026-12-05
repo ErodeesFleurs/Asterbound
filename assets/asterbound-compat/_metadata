@@ -2,7 +2,7 @@
   "author" : "OpenStarbound contributors",
   "name" : "asterbound_compat",
   "friendlyName" : "Asterbound Mod Compatibility",
-  "version" : "0.1.4.1",
+  "version" : "0.1.5.3",
   "requires" : ["base", "asterbound_base"],
   "includes" : [
     "SChinese", "Arcana", "advanced_teleporter_interface",
@@ -55,7 +55,8 @@
     "RUS_FU", "RUS_Starbound_MrHimera", "Traducao_PTBR", "ak_crew",
     "mechdetailedstats", "open_ui", "pat_throwablenpcs", "Русификатор SBT сообщества",
     "xs_crumex", "Cyberpunk 77 UI and HUD", "Floran's_ArcanaAddon",
-    "Futara's Dragon Race", "Gokento's Hedgehog Race Mod", "Inventory Interface Redone", "ArcanaXBk3k"
+    "Futara's Dragon Race", "Gokento's Hedgehog Race Mod", "Inventory Interface Redone", "ArcanaXBk3k",
+    "NpcSpawnerPlus", "Stalagmitefixes"
   ],
   "scripts" : {
     "onLoad" : [

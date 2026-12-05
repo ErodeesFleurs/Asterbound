@@ -14,7 +14,6 @@ import star.bi_map;
 import star.list;
 import star.rpc_promise;
 
-
 import star.damage_types;
 import star.world_geometry;
 import star.status_types;
@@ -44,47 +43,57 @@ class ItemBag;
 // All container methods may be called on both master and slave entities.
 class ContainerEntity : public virtual TileEntity {
 public:
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ContainerEntity, TileEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ContainerEntity>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ContainerEntity, TileEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ContainerEntity>();
+    }
 
-  std::size_t containerSize() const;
-  List<std::shared_ptr<Item>> containerItems() const;
+    std::size_t container_size() const;
+    List<std::shared_ptr<Item>> container_items() const;
 
-  [[nodiscard]] virtual std::expected<Json, StarException> containerGuiConfig() const = 0;
-  [[nodiscard]] virtual std::expected<String, StarException> containerDescription() const = 0;
-  [[nodiscard]] virtual std::expected<String, StarException> containerSubTitle() const = 0;
-  [[nodiscard]] virtual std::expected<ItemDescriptor, StarException> iconItem() const = 0;
+    [[nodiscard]] virtual std::expected<Json, StarException> container_gui_config() const = 0;
+    [[nodiscard]] virtual std::expected<String, StarException> container_description() const = 0;
+    [[nodiscard]] virtual std::expected<String, StarException> container_sub_title() const = 0;
+    [[nodiscard]] virtual std::expected<ItemDescriptor, StarException> icon_item() const = 0;
 
-  virtual std::shared_ptr<ItemBag const> itemBag() const = 0;
+    virtual std::shared_ptr<ItemBag const> item_bag() const = 0;
 
-  [[nodiscard]] virtual std::expected<void, StarException> containerOpen() = 0;
-  [[nodiscard]] virtual std::expected<void, StarException> containerClose() = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> container_open() = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> container_close() = 0;
 
-  [[nodiscard]] virtual std::expected<void, StarException> start_crafting() = 0;
-  [[nodiscard]] virtual std::expected<void, StarException> stop_crafting() = 0;
-  virtual bool is_crafting() const = 0;
-  virtual float crafting_progress() const = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> start_crafting() = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> stop_crafting() = 0;
+    virtual bool is_crafting() const = 0;
+    virtual float crafting_progress() const = 0;
 
-  [[nodiscard]] virtual std::expected<void, StarException> burnContainerContents() = 0;
+    [[nodiscard]] virtual std::expected<void, StarException> burn_container_contents() = 0;
 
-  [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> addItems(std::shared_ptr<Item> const& items) = 0;
-  [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> putItems(std::size_t slot, std::shared_ptr<Item> const& items) = 0;
-  [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> takeItems(std::size_t slot, std::size_t count = npos) = 0;
-  [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> swapItems(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine = true) = 0;
-  [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> applyAugment(std::size_t slot, std::shared_ptr<Item> const& augment) = 0;
-  [[nodiscard]] virtual std::expected<RpcPromise<bool>, StarException> consumeItems(ItemDescriptor const& descriptor) = 0;
-  [[nodiscard]] virtual std::expected<RpcPromise<bool>, StarException> consumeItems(std::size_t slot, std::size_t count) = 0;
-  [[nodiscard]] virtual std::expected<RpcPromise<List<std::shared_ptr<Item>>>, StarException> clearContainer() = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    add_items(std::shared_ptr<Item> const& items) = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    put_items(std::size_t slot, std::shared_ptr<Item> const& items) = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    take_items(std::size_t slot, std::size_t count = npos) = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    swap_items(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine = true) = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    apply_augment(std::size_t slot, std::shared_ptr<Item> const& augment) = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<bool>, StarException>
+    consume_items(ItemDescriptor const& descriptor) = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<bool>, StarException>
+    consume_items(std::size_t slot, std::size_t count) = 0;
+    [[nodiscard]] virtual std::expected<RpcPromise<List<std::shared_ptr<Item>>>, StarException>
+    clear_container() = 0;
 };
 
-}
+}  // namespace Star
 
 export module star.container_entity;
 
 export namespace Star {
-  using ::Star::Item;
-  using ::Star::ItemBag;
-  using ::Star::ContainerEntity;
-}
+using ::Star::Item;
+using ::Star::ItemBag;
+using ::Star::ContainerEntity;
+}  // namespace Star

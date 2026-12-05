@@ -5,50 +5,88 @@ import star.version;
 
 namespace Star {
 
-inline constexpr VersionNumber open_protocol_version = 18;
+inline constexpr VersionNumber OPEN_PROTOCOL_VERSION = 18;
+inline constexpr char STATUS_EFFECT_NAMES_CAPABILITY[] = "asterboundStatusEffectNames";
+inline constexpr char SUB_WORLD_RETIREMENT_CAPABILITY[] = "asterboundSubWorldRetirement";
 
-inline constexpr VersionNumber any_version = 0xFFFFFFFF;
-inline constexpr VersionNumber legacy_version = 0;
+inline constexpr VersionNumber ANY_VERSION = 0xFFFFFFFF;
+inline constexpr VersionNumber LEGACY_VERSION = 0;
 
 class NetCompatibilityRules {
 public:
-  constexpr NetCompatibilityRules() = default;
-  NetCompatibilityRules(std::uint64_t, bool = false) = delete;
-  constexpr NetCompatibilityRules(VersionNumber version, bool admin = false)
-    : m_version(version), m_admin(admin) {}
+    constexpr NetCompatibilityRules() = default;
+    NetCompatibilityRules(std::uint64_t, bool = false) = delete;
+    constexpr NetCompatibilityRules(VersionNumber version, bool admin = false)
+        : version_(version),
+          admin_(admin) {}
 
-  constexpr VersionNumber version() const { return m_version; }
-  constexpr bool is_admin() const { return m_admin; }
-  constexpr bool is_legacy() const { return m_version == legacy_version; }
+    constexpr VersionNumber version() const {
+        return version_;
+    }
+    constexpr bool is_admin() const {
+        return admin_;
+    }
+    constexpr bool is_legacy() const {
+        return version_ == LEGACY_VERSION;
+    }
+    constexpr bool supports_tile_replacement() const {
+        return version_ >= 4;
+    }
+    constexpr bool supports_tile_replacement_damage() const {
+        return version_ >= 7;
+    }
+    constexpr bool supports_status_effect_names() const {
+        return statusEffectNames_;
+    }
+    constexpr bool supports_sub_world_retirement() const {
+        return subWorldRetirement_;
+    }
 
-  bool operator==(NetCompatibilityRules const&) const = default;
+    constexpr NetCompatibilityRules with_status_effect_names(bool enabled) const {
+        auto rules = *this;
+        rules.statusEffectNames_ = enabled && !is_legacy();
+        return rules;
+    }
 
+    constexpr NetCompatibilityRules with_sub_world_retirement(bool enabled) const {
+        auto rules = *this;
+        rules.subWorldRetirement_ = enabled && version_ >= 16;
+        return rules;
+    }
+
+    bool operator==(NetCompatibilityRules const&) const = default;
 private:
-  VersionNumber m_version = open_protocol_version;
-  bool m_admin = false;
+    VersionNumber version_ = OPEN_PROTOCOL_VERSION;
+    bool admin_ = false;
+    bool subWorldRetirement_ = false;
+    bool statusEffectNames_ = false;
 };
 
 template <>
 struct ValueHash<NetCompatibilityRules> {
-  std::size_t operator()(NetCompatibilityRules const& rules) const {
-    return (static_cast<std::size_t>(rules.version()) << 1) | rules.is_admin();
-  }
+    std::size_t operator()(NetCompatibilityRules const& rules) const {
+        return (static_cast<std::size_t>(rules.version()) << 3) |
+               (static_cast<std::size_t>(rules.is_admin()) << 2) |
+               (static_cast<std::size_t>(rules.supports_status_effect_names()) << 1) |
+               rules.supports_sub_world_retirement();
+    }
 };
 
-}
+}  // namespace Star
 
 export module star.net_compatibility;
 
 export namespace Star {
-  template <>
-  struct ValueHash<NetCompatibilityRules>;
+template <>
+struct ValueHash<NetCompatibilityRules>;
 }
-
 
 export namespace Star {
-  using ::Star::open_protocol_version;
-  using ::Star::any_version;
-  using ::Star::legacy_version;
-  using ::Star::NetCompatibilityRules;
-  using ::Star::ValueHash;
-}
+using ::Star::OPEN_PROTOCOL_VERSION;
+using ::Star::STATUS_EFFECT_NAMES_CAPABILITY;
+using ::Star::SUB_WORLD_RETIREMENT_CAPABILITY;
+using ::Star::ANY_VERSION;
+using ::Star::LEGACY_VERSION;
+using ::Star::NetCompatibilityRules;
+using ::Star::ValueHash;
+}  // namespace Star

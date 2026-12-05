@@ -3,42 +3,36 @@ import std;
 import star.format;
 import star.unique_function;
 
-
 namespace Star {
 
 class Listener {
 public:
-  virtual ~Listener();
-  [[nodiscard]] virtual std::expected<void, StarException> trigger() = 0;
+    virtual ~Listener();
+    [[nodiscard]] virtual std::expected<void, StarException> trigger() = 0;
 };
 
 class CallbackListener : public Listener {
-  using Callback = UniqueFunction<std::expected<void, StarException>()>;
-
+    using Callback = UniqueFunction<std::expected<void, StarException>()>;
 public:
-  template <typename Function>
+    template <typename Function>
     requires std::constructible_from<Callback, Function&&>
-  explicit CallbackListener(Function&& callback) : m_callback(std::forward<Function>(callback)) {}
+    explicit CallbackListener(Function&& callback) : callback_(std::forward<Function>(callback)) {}
 
-  // An empty std::function is invocable by type, but has no target.
-  explicit CallbackListener(std::function<std::expected<void, StarException>()> callback);
-
+    // An empty std::function is invocable by type, but has no target.
+    explicit CallbackListener(std::function<std::expected<void, StarException>()> callback);
 protected:
-  [[nodiscard]] std::expected<void, StarException> trigger() override;
-
+    [[nodiscard]] std::expected<void, StarException> trigger() override;
 private:
-  Callback m_callback;
+    Callback callback_;
 };
 
 class TrackerListener : public Listener {
 public:
-  [[nodiscard]] bool consume() noexcept;
-
+    [[nodiscard]] bool consume() noexcept;
 protected:
-  [[nodiscard]] std::expected<void, StarException> trigger() override;
-
+    [[nodiscard]] std::expected<void, StarException> trigger() override;
 private:
-  std::atomic<bool> m_triggered{false};
+    std::atomic<bool> triggered_{false};
 };
 
 struct ListenerRegistration;
@@ -48,57 +42,62 @@ struct ListenerRegistration;
 // Duplicate registrations share cancellation, identified by shared owner identity.
 class ListenerSubscription {
 public:
-  ListenerSubscription() = default;
-  ListenerSubscription(ListenerSubscription const&) = delete;
-  ListenerSubscription& operator=(ListenerSubscription const&) = delete;
-  ListenerSubscription(ListenerSubscription&& other) noexcept;
-  ListenerSubscription& operator=(ListenerSubscription&& other) noexcept;
-  ~ListenerSubscription();
+    ListenerSubscription() = default;
+    ListenerSubscription(ListenerSubscription const&) = delete;
+    ListenerSubscription& operator=(ListenerSubscription const&) = delete;
+    ListenerSubscription(ListenerSubscription&& other) noexcept;
+    ListenerSubscription& operator=(ListenerSubscription&& other) noexcept;
+    ~ListenerSubscription();
 
-  void disconnect();
-
+    void disconnect();
 private:
-  friend class ListenerGroup;
-  explicit ListenerSubscription(std::shared_ptr<ListenerRegistration> registration);
-  std::shared_ptr<ListenerRegistration> m_registration;
+    friend class ListenerGroup;
+    explicit ListenerSubscription(std::shared_ptr<ListenerRegistration> registration);
+    std::shared_ptr<ListenerRegistration> registration_;
 };
 
 class ListenerGroup {
 public:
-  ~ListenerGroup();
-  [[nodiscard]] ListenerSubscription subscribe(std::weak_ptr<Listener> listener);
-  void prune();
-  void clear();
+    ~ListenerGroup();
+    [[nodiscard]] ListenerSubscription subscribe(std::weak_ptr<Listener> listener);
+    void prune();
+    void clear();
 
-  [[nodiscard]] std::expected<void, StarException> trigger();
-
+    [[nodiscard]] std::expected<void, StarException> trigger();
 private:
-  // Registry access never invokes callbacks. Dispatch is serial within a group,
-  // but permits a callback to trigger that same group recursively.
-  std::mutex m_mutex;
-  std::recursive_mutex m_dispatch_mutex;
-  // An inactive registration may still be running when its owner re-subscribes.
-  std::multimap<std::weak_ptr<Listener>, std::shared_ptr<ListenerRegistration>,
-      std::owner_less<std::weak_ptr<Listener>>> m_listeners;
+    using Snapshot = std::vector<std::shared_ptr<ListenerRegistration>>;
+
+    void invalidate_snapshot_locked_();
+
+    // Registry access never invokes callbacks. Dispatch is serial within a group,
+    // but permits a callback to trigger that same group recursively.
+    std::mutex mutex_;
+    std::recursive_mutex dispatchMutex_;
+    // An inactive registration may still be running when its owner re-subscribes.
+    std::multimap<std::weak_ptr<Listener>, std::shared_ptr<ListenerRegistration>,
+                  std::owner_less<std::weak_ptr<Listener>>>
+        listeners_;
+    std::shared_ptr<Snapshot const> snapshot_;
+    bool cacheNextSnapshot_ = false;
 };
 
 inline bool TrackerListener::consume() noexcept {
-  return m_triggered.load() && m_triggered.exchange(false);
+    return triggered_.load() && triggered_.exchange(false);
 }
 
 [[nodiscard]] inline std::expected<void, StarException> TrackerListener::trigger() {
-  m_triggered = true;
-  return {};
+    triggered_ = true;
+    return {};
 }
 
-}
+}  // namespace Star
 
 export module star.listener;
 
 export namespace Star {
-  using ::Star::Listener;
-  using ::Star::CallbackListener;
-  using ::Star::TrackerListener;
-  using ::Star::ListenerSubscription;
-  using ::Star::ListenerGroup;
-}
+using ::Star::Listener;
+using ::Star::CallbackListener;
+using ::Star::TrackerListener;
+using ::Star::ListenerSubscription;
+using ::Star::ListenerGroup;
+}  // namespace Star

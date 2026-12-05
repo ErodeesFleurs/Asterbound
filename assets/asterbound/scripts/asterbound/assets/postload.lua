@@ -41,25 +41,16 @@ if fossilMetadata and fossilMetadata.name == "base" then
   end
 end
 
--- Revert cursor frames if a mod replaced cursors.png with a SD version again
--- Otherwise, scale down our HD cursors
-if assets.image("/cursors/cursors.png"):size()[1] == 64 then
-  local path = "/cursors/asterbound/revert.cursor.patch"
-  assets.add(path, '{"scale":null}')
-  assets.patch("/cursors/inspect.cursor", path)
-  assets.patch("/cursors/link.cursor", path)
-  assets.patch("/cursors/pointer.cursor", path)
-  path = "/cursors/asterbound/revert.frames.patch"
+-- Restore vanilla frame geometry when an SD cursor pack replaces our atlas.
+local cursorAtlas = "/cursors/cursors.png"
+local cursorWidth = assets.image(cursorAtlas):size()[1]
+if cursorWidth == 64 then
+  local path = "/cursors/asterbound/revert.frames.patch"
   assets.add(path, '{"frameGrid":{"size":[16,16]}}')
   assets.patch("/cursors/cursors.frames", path)
-else
-  local cursors = assets.json("/cursors/cursors.frames:frameGrid.names")
-  ---@cast cursors string[][]
-  local path = "/cursors/%s.cursor.patch"
-  for i = 1, #cursors do
-    for j = 1, #cursors[i] do
-      assets.add(string.format(path, cursors[i][j]), '{"scale":1}')
-    end
+elseif cursorWidth == 128 and assets.sourceMetadata(assets.origin(cursorAtlas)).name == "asterbound_base" then
+  for _, name in ipairs({"pointer", "inspect", "link"}) do
+    assets.patch("/cursors/" .. name .. ".cursor", "/cursors/asterbound/hdcursor.patch.lua")
   end
 end
 

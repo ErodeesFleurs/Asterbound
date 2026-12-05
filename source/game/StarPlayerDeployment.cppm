@@ -1,86 +1,62 @@
 module;
-import star.format;
 import std;
-import star.string;
+import star.format;
 import star.json;
-import star.json_extra;
-import star.id_map;
-import star.casting;
-import star.vector;
-import star.data_stream;
-import star.game_types;
-import star.message_types;
-import star.strong_typedef;
-import star.bi_map;
-import star.list;
-import star.rpc_promise;
-
-import star.lua_components;
 import star.lua_animation_component;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.tile_damage;
-import star.interaction_types;
-import star.item_descriptor;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.collision_block;
-import star.tile_entity;
-import star.tile_modification;
-import star.lua_root;
-import star.force_regions;
-import star.world;
+import star.message_types;
+import star.string;
+import star.vector;
 
 namespace Star {
 
 class Root;
 class Player;
-
+class World;
+class DeploymentConfig;
 class RenderCallback;
 
 class PlayerDeployment {
 public:
-  PlayerDeployment(Root& root, Json const& config);
+    // The shared PlayerConfig that owns config must outlive this component.
+    PlayerDeployment(Root& root, DeploymentConfig const& config);
 
-  [[nodiscard]] std::expected<void, StarException> diskLoad(Json const& diskStore);
-  [[nodiscard]] std::expected<Json, StarException> diskStore() const;
+    [[nodiscard]] std::expected<void, StarException> disk_load(Json const& diskStore);
+    [[nodiscard]] std::expected<Json, StarException> disk_store() const;
 
-  [[nodiscard]] std::expected<bool, StarException> canDeploy();
-  void setDeploying(bool deploying);
-  bool isDeploying() const;
-  bool isDeployed() const;
+    [[nodiscard]] std::expected<bool, StarException> can_deploy();
+    void set_deploying(bool deploying);
+    bool is_deploying() const;
+    bool is_deployed() const;
 
-  [[nodiscard]] std::expected<void, StarException> init(Player& player, World& world);
-  [[nodiscard]] std::expected<void, StarException> uninit();
+    [[nodiscard]] std::expected<void, StarException> init(Player& player, World& world);
+    [[nodiscard]] std::expected<void, StarException> uninit();
 
-  [[nodiscard]] std::expected<void, StarException> teleportOut();
-  [[nodiscard]] MessageResponseResult receive_message(String const& message, bool local_message, JsonArray const& args = {});
-  [[nodiscard]] std::expected<void, StarException> update(float dt);
+    [[nodiscard]] std::expected<void, StarException> teleport_out();
+    [[nodiscard]] MessageResponseResult receive_message(String const& message, bool localMessage,
+                                                        JsonArray const& args = {});
+    [[nodiscard]] std::expected<void, StarException> update(float dt);
 
-  [[nodiscard]] std::expected<void, StarException> collectRenderEvents(RenderCallback& render_callback, Vec2F const& position);
+    [[nodiscard]] std::expected<void, StarException>
+    collect_render_events(RenderCallback& renderCallback, Vec2F const& position);
 
-  [[nodiscard]] std::expected<void, StarException> render(RenderCallback& render_callback, Vec2F const& position);
+    [[nodiscard]] std::expected<void, StarException> render(RenderCallback& renderCallback,
+                                                            Vec2F const& position);
 
-  [[nodiscard]] std::expected<void, StarException> render_light_sources(RenderCallback& render_callback);
+    [[nodiscard]] std::expected<void, StarException>
+    render_light_sources(RenderCallback& renderCallback);
 private:
-  Root& m_root;
-  Json m_config;
+    DeploymentConfig const& config_;
 
-  bool m_deploying;
-  bool m_deployed;
-  LuaDeploymentScript m_scriptComponent;
+    bool deploying_ = false;
+    bool deployed_ = false;
+    LuaDeploymentScript scriptComponent_;
 };
 
-}
+}  // namespace Star
 
 export module star.player_deployment;
 
 export namespace Star {
 using ::Star::RenderCallback;
 using ::Star::PlayerDeployment;
-}
+}  // namespace Star

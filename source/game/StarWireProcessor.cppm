@@ -19,32 +19,26 @@ class WorldStorage;
 // together.
 class WireProcessor : public WireCoordinator {
 public:
-  WireProcessor(std::shared_ptr<WorldStorage> worldStorage);
+    WireProcessor(std::shared_ptr<WorldStorage> worldStorage);
 
-  [[nodiscard]] std::expected<void, StarException> process();
+    [[nodiscard]] std::expected<void, StarException> process();
 
-  [[nodiscard]] std::expected<bool, StarException> read_input_connection(WireConnection const& connection) override;
-
+    [[nodiscard]] std::expected<bool, StarException>
+    read_input_connection(WireConnection const& connection) override;
 private:
-  struct WireEntityState {
-    std::reference_wrapper<WireEntity> wireEntity;
-    List<bool> outputStates;
-    bool networkLoaded;
-  };
+    struct WireEntityState {
+        std::reference_wrapper<WireEntity> wireEntity;
+        List<bool> outputStates;
+        bool networkLoaded;
+    };
 
-  // Add the given WireEntity to the working entities set, populating inbound /
-  // outbound nodes and states.
-  [[nodiscard]] std::expected<void, StarException> populateWorking(WireEntity& wireEntity);
-  // Scans a wire network, starting at an entity at the given position, while
-  // also loading any unloaded entries in the network and marking each entry as
-  // now having been 'networkLoaded'.
-  [[nodiscard]] std::expected<void, StarException> loadNetwork(Vec2I tilePosition);
+    struct Scan;
 
-  std::shared_ptr<WorldStorage> m_worldStorage;
-  StableHashMap<Vec2I, WireEntityState> m_workingWireEntities;
+    std::shared_ptr<WorldStorage> worldStorage_;
+    StableHashMap<Vec2I, WireEntityState> workingWireEntities_;
 };
 
-}
+}  // namespace Star
 
 export module star.wire_processor;
 
@@ -58,4 +52,4 @@ using ::Star::WireNode;
 using ::Star::WireConnection;
 using ::Star::WireCoordinator;
 using ::Star::WireConnector;
-}
+}  // namespace Star

@@ -10,50 +10,47 @@ namespace Star {
 
 class PlayerLog {
 public:
-  PlayerLog();
-  [[nodiscard]] static std::expected<PlayerLog, StarException> create(Json const& json);
+    [[nodiscard]] static std::expected<PlayerLog, StarException> create(Json const& json);
 
-  Json toJson() const;
+    Json to_json() const;
 
-  int deathCount() const;
-  void addDeathCount(int deaths);
+    std::int64_t death_count() const;
+    void record_death();
 
-  double playTime() const;
-  void addPlayTime(double elapsedTime);
+    double play_time() const;
+    void add_play_time(double elapsedTime);
 
-  bool introComplete() const;
-  void setIntroComplete(bool complete);
+    bool intro_complete() const;
+    void set_intro_complete(bool complete);
 
-  StringSet scannedObjects() const;
-  bool addScannedObject(String const& objectName);
-  void removeScannedObject(String const& objectName);
-  void clearScannedObjects();
+    bool has_scanned_object(String const& name) const;
+    StringList scanned_object_names() const;
+    bool add_scanned_object(String const& name);
+    void remove_scanned_object(String const& name);
+    void clear_scanned_objects();
 
-  bool has_radio_message(String const& message_name) const;
-  bool add_radio_message(String const& message_name);
-  void clear_radio_messages();
+    bool has_radio_message(String const& messageName) const;
+    void add_radio_message(String const& messageName);
+    void clear_radio_messages();
 
-  StringSet cinematics() const;
-  bool addCinematic(String const& cinematic);
-  void clearCinematics();
+    bool has_cinematic(String const& name) const;
+    void add_cinematic(String const& name);
+    void clear_cinematics();
 
-  StringList collections() const;
-  StringSet collectables(String const& collection) const;
-  bool has_collectable(String const& collection, String const& id) const;
-  bool add_collectable(String const& collection, String const& collectable);
-  void clear_collectables(String const& collection);
-
+    StringList collectables(String const& collection) const;
+    bool has_collectable(String const& collection, String const& id) const;
+    bool add_collectable(String const& collection, String const& collectable);
 private:
-  int m_deathCount;
-  double m_playTime;
-  bool m_introComplete;
-  StringSet m_scannedObjects;
-  StringSet m_radio_messages;
-  StringSet m_cinematics;
-  StringMap<StringSet> m_collections;
+    std::int64_t deathCount_ = 0;
+    double playTime_ = 0;
+    bool introComplete_ = false;
+    StringSet scannedObjects_;
+    StringSet radioMessages_;
+    StringSet cinematics_;
+    StringMap<StringSet> collections_;
 };
 
-}
+}  // namespace Star
 
 export module star.player_log;
 

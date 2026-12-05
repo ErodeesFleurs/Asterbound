@@ -22,77 +22,122 @@ namespace Star {
 // Extension of StatSet that can easily be set up from config, and is network
 // capable.
 class StatCollection : public NetElementSyncGroup {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  [[nodiscard]] static std::expected<std::shared_ptr<StatCollection>, StarException> create(Json const& config);
+    explicit StatCollection(ConstructionKey) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<StatCollection>, StarException>
+    create(Json const& config);
 
-  StringList statNames() const;
-  float stat(String const& statName) const;
-  // Returns true if the stat is strictly greater than zero
-  bool statPositive(String const& statName) const;
+    StringList stat_names() const;
+    float stat(String const& statName) const;
+    // Returns true if the stat is strictly greater than zero
+    bool stat_positive(String const& statName) const;
 
-  StringList resourceNames() const;
-  bool isResource(String const& resourceName) const;
-  float resource(String const& resourceName) const;
-  // Returns true if the resource is strictly greater than zero
-  bool resourcePositive(String const& resourceName) const;
+    StringList resource_names() const;
+    bool is_resource(String const& resourceName) const;
+    float resource(String const& resourceName) const;
+    // Returns true if the resource is strictly greater than zero
+    bool resource_positive(String const& resourceName) const;
 
-  [[nodiscard]] std::expected<void, StarException> setResource(String const& resourceName, float value);
-  [[nodiscard]] std::expected<void, StarException> modifyResource(String const& resourceName, float amount);
+    // The callback receives each resource's borrowed name, value, and lock.
+    template <typename Callback>
+    requires std::invocable<Callback&, String const&, float, bool>
+    void for_each_resource(Callback&& callback) const {
+        stats_.for_each_resource(std::forward<Callback>(callback));
+    }
 
-  float giveResource(String const& resourceName, float amount);
+    [[nodiscard]] std::expected<void, StarException> set_resource(String const& resourceName,
+                                                                  float value);
+    [[nodiscard]] std::expected<void, StarException> modify_resource(String const& resourceName,
+                                                                     float amount);
 
-  [[nodiscard]] std::expected<bool, StarException> consumeResource(String const& resourceName, float amount);
-  [[nodiscard]] std::expected<bool, StarException> overConsumeResource(String const& resourceName, float amount);
+    float give_resource(String const& resourceName, float amount);
 
-  [[nodiscard]] std::expected<bool, StarException> resourceLocked(String const& resourceName) const;
-  [[nodiscard]] std::expected<void, StarException> setResourceLocked(String const& resourceName, bool locked);
+    [[nodiscard]] std::expected<bool, StarException> consume_resource(String const& resourceName,
+                                                                      float amount);
+    [[nodiscard]] std::expected<bool, StarException>
+    over_consume_resource(String const& resourceName, float amount);
 
-  // Resetting a resource also clears any locked states
-  [[nodiscard]] std::expected<void, StarException> resetResource(String const& resourceName);
-  [[nodiscard]] std::expected<void, StarException> resetAllResources();
+    [[nodiscard]] std::expected<bool, StarException>
+    resource_locked(String const& resourceName) const;
+    [[nodiscard]] std::expected<void, StarException> set_resource_locked(String const& resourceName,
+                                                                         bool locked);
 
-  [[nodiscard]] std::expected<std::optional<float>, StarException> resourceMax(String const& resourceName) const;
-  [[nodiscard]] std::expected<std::optional<float>, StarException> resourcePercentage(String const& resourceName) const;
-  [[nodiscard]] std::expected<float, StarException> setResourcePercentage(String const& resourceName, float resourcePercentage);
-  [[nodiscard]] std::expected<float, StarException> modifyResourcePercentage(String const& resourceName, float resourcePercentage);
+    // Resetting a resource also clears any locked states
+    [[nodiscard]] std::expected<void, StarException> reset_resource(String const& resourceName);
+    [[nodiscard]] std::expected<void, StarException> reset_all_resources();
 
-  [[nodiscard]] std::expected<StatModifierGroupId, StarException> addStatModifierGroup(List<StatModifier> modifiers = {});
-  [[nodiscard]] std::expected<void, StarException> setStatModifierGroup(StatModifierGroupId modifierGroupId, List<StatModifier> modifiers);
-  void removeStatModifierGroup(StatModifierGroupId modifierGroupId);
-  void clearStatModifiers();
+    [[nodiscard]] std::expected<std::optional<float>, StarException>
+    resource_max(String const& resourceName) const;
+    [[nodiscard]] std::expected<std::optional<float>, StarException>
+    resource_percentage(String const& resourceName) const;
+    [[nodiscard]] std::expected<float, StarException>
+    set_resource_percentage(String const& resourceName, float resourcePercentage);
+    [[nodiscard]] std::expected<float, StarException>
+    modify_resource_percentage(String const& resourceName, float resourcePercentage);
 
-  void tickMaster(float dt);
-  void tickSlave(float dt);
+    [[nodiscard]] std::expected<StatModifierGroupId, StarException>
+    add_stat_modifier_group(List<StatModifier> modifiers = {});
+    template <stat_modifier_list Modifiers = List<StatModifier>>
+    [[nodiscard]] std::expected<void, StarException>
+    set_stat_modifier_group(StatModifierGroupId groupId, Modifiers&& modifiers) {
+        auto changed = stats_.set_stat_modifier_group(groupId, std::forward<Modifiers>(modifiers));
+        if (!changed)
+            return std::unexpected(std::move(changed.error()));
+        if (*changed)
+            statModifiersDirty_ = true;
+        return {};
+    }
+    void remove_stat_modifier_group(StatModifierGroupId modifierGroupId);
+    void clear_stat_modifiers();
 
+    void tick_master(float dt);
 private:
-  struct AbsoluteResourceValue {
-    float value;
-  };
+    struct AbsoluteResourceValue {
+        float value;
+    };
 
-  struct ResourceMaximumFraction {
-    float fraction;
-  };
+    struct ResourceMaximumFraction {
+        float fraction;
+    };
 
-  StatCollection() = default;
-  [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
-  [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
+    // Keep the unclamped configured default; only the current value and lock
+    // are registered with the network group.
+    using ResourceDefault = std::variant<AbsoluteResourceValue, ResourceMaximumFraction>;
 
-  StatSet m_stats;
-  // Config-only reset defaults: initialValue is absolute; initialPercentage is
-  // a fraction of the current maximum (1.0 means full), not a 0..100 percentage.
-  // Keep the configured, unclamped amount. Only actual values and locks are
-  // stored on disk or sent over the network, never these alternatives.
-  StringMap<std::variant<AbsoluteResourceValue, ResourceMaximumFraction>> m_defaultResourceValues;
+    struct ResourceBinding {
+        explicit ResourceBinding(ResourceDefault const& initial) : initial(initial) {}
 
-  NetElementMap<StatModifierGroupId, List<StatModifier>> m_statModifiersNetState;
-  StableStringMap<NetElementFloat> m_resourceValuesNetStates;
-  StableStringMap<NetElementBool> m_resourceLockedNetStates;
+        ResourceDefault initial;
+        NetElementFloat value;
+        NetElementBool locked;
+    };
+
+    using ResourceBindings = StableStringMap<ResourceBinding>;
+
+    static std::expected<ResourceDefault, StarException> read_resource_default_(Json const& config,
+                                                                                bool hasMaximum);
+    std::expected<void, StarException> apply_resource_default_(String const& resourceName,
+                                                               ResourceDefault const& initial);
+    std::expected<void, StarException> reset_bound_resource_(String const& resourceName,
+                                                             ResourceBinding const& binding);
+
+    [[nodiscard]] std::expected<void, StarException> net_elements_need_load(bool full) override;
+    [[nodiscard]] std::expected<void, StarException> net_elements_need_store() override;
+
+    StatSet stats_;
+    NetElementMap<StatModifierGroupId, List<StatModifier>> statModifiersNetState_;
+    // Clearing this marks the mirror current, not any peer's send version.
+    bool statModifiersDirty_ = false;
+    ResourceBindings resourceBindings_;
 };
 
-}
+}  // namespace Star
 
 export module star.stat_collection;
 
 export namespace Star {
-  using ::Star::StatCollection;
+using ::Star::StatCollection;
 }

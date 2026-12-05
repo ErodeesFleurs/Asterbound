@@ -5,8 +5,6 @@ import star.string;
 import star.map;
 import star.format;
 import star.json;
-import star.bi_map;
-import star.game_types;
 
 import star.tech_database;
 
@@ -15,7 +13,9 @@ namespace Star {
 class Root;
 
 struct PlayerTechExceptionTag {
-  static constexpr std::string_view name() { return "PlayerTechException"; }
+    static constexpr std::string_view name() {
+        return "PlayerTechException";
+    }
 };
 using PlayerTechException = StarError<PlayerTechExceptionTag, StarException>;
 
@@ -23,36 +23,33 @@ using PlayerTechException = StarError<PlayerTechExceptionTag, StarException>;
 // enabled, enabled but not equipped, or equipped.
 class PlayerTech {
 public:
-  PlayerTech(Root& root);
-  [[nodiscard]] static std::expected<std::shared_ptr<PlayerTech>, StarException> create(Root& root, Json const& json);
+    [[nodiscard]] static std::expected<PlayerTech, StarException> create(Root& root,
+                                                                         Json const& json);
 
-  [[nodiscard]] std::expected<Json, StarException> toJson() const;
+    [[nodiscard]] std::expected<Json, StarException> to_json() const;
 
-  bool isAvailable(String const& techModule) const;
-  void makeAvailable(String const& techModule);
-  void makeUnavailable(String const& techModule);
+    void make_available(String const& techName);
+    void make_unavailable(String const& techName);
+    [[nodiscard]] std::expected<void, StarException> enable(String const& techName);
+    [[nodiscard]] std::expected<void, StarException> equip(Root& root, String const& techName);
+    void unequip(String const& techName);
 
-  bool isEnabled(String const& techModule) const;
-  [[nodiscard]] std::expected<void, StarException> enable(String const& techModule);
-  void disable(String const& techModule);
-
-  bool isEquipped(String const& techModule) const;
-  [[nodiscard]] std::expected<void, StarException> equip(String const& techModule);
-  void unequip(String const& techModule);
-
-  StringSet const& availableTechs() const;
-  StringSet const& enabledTechs() const;
-  HashMap<TechType, String> const& equipped_techs() const;
-  StringList techModules() const;
-
+    StringSet const& available_techs() const&;
+    StringSet const& available_techs() const&& = delete;
+    StringSet const& enabled_techs() const&;
+    StringSet const& enabled_techs() const&& = delete;
+    std::optional<std::reference_wrapper<String const>> equipped_tech(TechType type) const&;
+    std::optional<std::reference_wrapper<String const>>
+    equipped_tech(TechType type) const&& = delete;
+    HashMap<TechType, String> const& equipped_techs() const&;
+    HashMap<TechType, String> const& equipped_techs() const&& = delete;
 private:
-  Root& m_root;
-  StringSet m_availableTechs;
-  StringSet m_enabledTechs;
-  HashMap<TechType, String> m_equipped_techs;
+    StringSet availableTechs_;
+    StringSet enabledTechs_;
+    HashMap<TechType, String> equippedTechs_;
 };
 
-}
+}  // namespace Star
 
 export module star.player_tech;
 
@@ -60,4 +57,4 @@ export namespace Star {
 using ::Star::PlayerTech;
 using ::Star::PlayerTechExceptionTag;
 using ::Star::PlayerTechException;
-}
+}  // namespace Star

@@ -62,499 +62,510 @@ import star.flow_layout;
 import star.algorithm;
 namespace Star {
 
-Widget::Widget(GuiContext& context) : m_context(context) {
-  m_visible = true;
-  m_focus = false;
-  m_doScissor = true;
-  m_container = false;
-  m_mouseTransparent = false;
+Widget::Widget(GuiContext& context) : widgetContext(context) {
+    visible = true;
+    focused = false;
+    doScissor = true;
+    container = false;
+    mouseTransparent = false;
 }
 
 Widget::~Widget() {
-  removeAllChildren();
+    remove_all_children();
 }
 
 std::expected<void, StarException> Widget::update(float dt) {
-  for (auto& widget : m_members) {
-    auto result = widget->update(dt);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-  }
-  return {};
+    for (auto& widget : members) {
+        auto result = widget->update(dt);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
 GuiContext& Widget::context() const {
-  return m_context;
+    return widgetContext;
 }
 
 std::expected<void, StarException> Widget::render(RectI const& region) {
-  if (!m_visible)
-    return {};
+    if (!visible)
+        return {};
 
-  auto drawRegion = setupDrawRegion(region);
-  if (!drawRegion)
-    return std::unexpected(std::move(drawRegion.error()));
-  if (!*drawRegion)
-    return {};
+    auto drawRegion = setup_draw_region(region);
+    if (!drawRegion)
+        return std::unexpected(std::move(drawRegion.error()));
+    if (!*drawRegion)
+        return {};
 
-  auto rendered = renderImpl();
-  if (!rendered)
-    return std::unexpected(std::move(rendered.error()));
-  return drawChildren();
+    auto rendered = render_impl();
+    if (!rendered)
+        return std::unexpected(std::move(rendered.error()));
+    return draw_children();
 }
 
-std::expected<void, StarException> Widget::renderImpl() { return {}; }
+std::expected<void, StarException> Widget::render_impl() {
+    return {};
+}
 
-std::expected<void, StarException> Widget::drawChildren() {
-  for (auto const& child : m_members) {
-    auto result = child->render(m_drawingArea);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-  }
-  return {};
+std::expected<void, StarException> Widget::draw_children() {
+    for (auto const& child : members) {
+        auto result = child->render(drawingArea);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    return {};
 }
 
 Vec2I Widget::position() const {
-  return m_position + m_drawingOffset;
+    return localPosition + drawingOffset;
 }
 
-Vec2I Widget::relativePosition() const {
-  return m_position;
+Vec2I Widget::relative_position() const {
+    return localPosition;
 }
 
-std::expected<bool, StarException> Widget::setupDrawRegion(RectI const& region) {
-  RectI scissorRect;
-  if (m_doScissor) {
-    scissorRect = getScissorRect();
-  } else {
-    scissorRect = noScissor();
-  }
-  m_drawingArea = scissorRect.limited(region);
-  if (m_drawingArea.is_empty())
-    return false;
+std::expected<bool, StarException> Widget::setup_draw_region(RectI const& region) {
+    RectI scissorRect;
+    if (doScissor) {
+        scissorRect = get_scissor_rect();
+    } else {
+        scissorRect = no_scissor();
+    }
+    drawingArea = scissorRect.limited(region);
+    if (drawingArea.is_empty())
+        return false;
 
-  auto scissor = m_context.setInterfaceScissorRect(m_drawingArea);
-  if (!scissor)
-    return std::unexpected(std::move(scissor.error()));
-  return true;
+    auto scissor = widgetContext.set_interface_scissor_rect(drawingArea);
+    if (!scissor)
+        return std::unexpected(std::move(scissor.error()));
+    return true;
 }
 
-Vec2I Widget::drawingOffset() const {
-  return m_drawingOffset;
+Vec2I Widget::drawing_offset() const {
+    return drawingOffset;
 }
 
-void Widget::setDrawingOffset(Vec2I const& offset) {
-  m_drawingOffset = offset;
+void Widget::set_drawing_offset(Vec2I const& offset) {
+    drawingOffset = offset;
 }
 
-RectI Widget::getScissorRect() const {
-  return screenBoundRect();
+RectI Widget::get_scissor_rect() const {
+    return screen_bound_rect();
 }
 
-RectI Widget::noScissor() const {
-  return RectI::inf();
+RectI Widget::no_scissor() const {
+    return RectI::inf();
 }
 
-void Widget::disableScissoring() {
-  m_doScissor = false;
+void Widget::disable_scissoring() {
+    doScissor = false;
 }
 
-void Widget::enableScissoring() {
-  m_doScissor = true;
+void Widget::enable_scissoring() {
+    doScissor = true;
 }
 
-void Widget::setPosition(Vec2I const& position) {
-  m_position = position;
+void Widget::set_position(Vec2I const& position) {
+    localPosition = position;
 }
 
 Vec2I Widget::size() const {
-  return m_size;
+    return widgetSize;
 }
 
-void Widget::setSize(Vec2I const& size) {
-  m_size = size;
+void Widget::set_size(Vec2I const& size) {
+    widgetSize = size;
 }
 
-RectI Widget::relativeBoundRect() const {
-  return RectI::with_size(relativePosition(), size());
+RectI Widget::relative_bound_rect() const {
+    return RectI::with_size(relative_position(), size());
 }
 
-RectI Widget::screenBoundRect() const {
-  return relativeBoundRect().translated(screenPosition() - relativePosition());
+RectI Widget::screen_bound_rect() const {
+    return relative_bound_rect().translated(screen_position() - relative_position());
 }
 
-void Widget::determineSizeFromChildren() {
-  Vec2I max;
+void Widget::determine_size_from_children() {
+    Vec2I max;
 
-  for (auto& child : m_members) {
-    Vec2I childMax = child->position() + child->size();
-    max = max.piecewise_max(childMax);
-  }
-
-  setSize(max);
-}
-
-void Widget::markAsContainer() {
-  m_container = true;
-}
-
-std::expected<std::shared_ptr<Widget>, StarException> Widget::keyboardCapturer() const {
-  if (active()) {
-    for (auto const& member : m_members) {
-      auto mode = member->keyboardCaptureMode();
-      if (!mode)
-        return std::unexpected(std::move(mode.error()));
-      if (*mode != KeyboardCaptureMode::None)
-        return member;
-      auto capturer = member->keyboardCapturer();
-      if (!capturer)
-        return std::unexpected(std::move(capturer.error()));
-      if (*capturer)
-        return capturer;
+    for (auto& child : members) {
+        Vec2I childMax = child->position() + child->size();
+        max = max.piecewise_max(childMax);
     }
-  }
-  return std::shared_ptr<Widget>{};
+
+    set_size(max);
 }
 
-std::expected<KeyboardCaptureMode, StarException> Widget::keyboardCaptureMode() const {
-  return KeyboardCaptureMode::None;
+void Widget::mark_as_container() {
+    container = true;
 }
 
-std::expected<std::optional<std::pair<RectI, int>>, StarException> Widget::keyboardCaptureArea() const {
-  return {};
+std::expected<std::shared_ptr<Widget>, StarException> Widget::keyboard_capturer() const {
+    if (active()) {
+        for (auto const& member : members) {
+            auto mode = member->keyboard_capture_mode();
+            if (!mode)
+                return std::unexpected(std::move(mode.error()));
+            if (*mode != KeyboardCaptureMode::None)
+                return member;
+            auto capturer = member->keyboard_capturer();
+            if (!capturer)
+                return std::unexpected(std::move(capturer.error()));
+            if (*capturer)
+                return capturer;
+        }
+    }
+    return std::shared_ptr<Widget>{};
 }
 
-void Widget::setData(Json const& data) {
-  m_data = data;
+std::expected<KeyboardCaptureMode, StarException> Widget::keyboard_capture_mode() const {
+    return KeyboardCaptureMode::None;
+}
+
+std::expected<std::optional<std::pair<RectI, int>>, StarException>
+Widget::keyboard_capture_area() const {
+    return {};
+}
+
+void Widget::set_data(Json const& data) {
+    widgetData = data;
 }
 
 Json const& Widget::data() {
-  return m_data;
+    return widgetData;
 }
 
-Vec2I Widget::screenPosition() const {
-  if (m_parent) {
-    return m_parent->get().screenPosition() + position();
-  } else {
-    return position();
-  }
+Vec2I Widget::screen_position() const {
+    if (parentWidget) {
+        return parentWidget->get().screen_position() + position();
+    } else {
+        return position();
+    }
 }
 
-bool Widget::inMember(Vec2I const& position) const {
-  if (!m_visible)
+bool Widget::in_member(Vec2I const& position) const {
+    if (!visible)
+        return false;
+
+    if (mouseTransparent)
+        return false;
+
+    if (!drawingArea.is_null() && !drawingArea.contains(Vec2I::floor(position)))
+        return false;
+
+    if (container) {
+        for (auto child : members)
+            if (child->in_member(position))
+                return true;
+    } else {
+        return screen_bound_rect().contains(position);
+    }
+
     return false;
-
-  if (m_mouseTransparent)
-    return false;
-
-  if (!m_drawingArea.is_null() && !m_drawingArea.contains(Vec2I::floor(position)))
-    return false;
-
-  if (m_container) {
-    for (auto child : m_members)
-      if (child->inMember(position))
-        return true;
-  } else {
-    return screenBoundRect().contains(position);
-  }
-
-  return false;
 }
 
-std::expected<bool, StarException> Widget::sendEvent(InputEvent const& event) {
-  if (!m_visible)
+std::expected<bool, StarException> Widget::send_event(InputEvent const& event) {
+    if (!visible)
+        return false;
+
+    for (auto const& child : std::views::reverse(members)) {
+        auto handled = child->send_event(event);
+        if (!handled)
+            return std::unexpected(std::move(handled.error()));
+        if (*handled)
+            return true;
+    }
+
     return false;
-
-  for (auto const& child : std::views::reverse(m_members)) {
-    auto handled = child->sendEvent(event);
-    if (!handled)
-      return std::unexpected(std::move(handled.error()));
-    if (*handled)
-      return true;
-  }
-
-  return false;
 }
 
-std::expected<void, StarException> Widget::mouseOver() { return {}; }
-
-std::expected<void, StarException> Widget::mouseOut() { return {}; }
-
-std::expected<void, StarException> Widget::mouseReturnStillDown() { return {}; }
-
-void Widget::setMouseTransparent(bool transparent) {
-  m_mouseTransparent = transparent;
+std::expected<void, StarException> Widget::mouse_over() {
+    return {};
 }
 
-bool Widget::mouseTransparent() {
-  return m_mouseTransparent;
+std::expected<void, StarException> Widget::mouse_out() {
+    return {};
+}
+
+std::expected<void, StarException> Widget::mouse_return_still_down() {
+    return {};
+}
+
+void Widget::set_mouse_transparent(bool transparent) {
+    mouseTransparent = transparent;
+}
+
+bool Widget::mouse_transparent() {
+    return mouseTransparent;
 }
 
 std::optional<std::reference_wrapper<Widget>> Widget::parent() const {
-  return m_parent;
+    return parentWidget;
 }
 
-void Widget::setParent(std::optional<std::reference_wrapper<Widget>> parent) {
-  m_parent = parent;
+void Widget::set_parent(std::optional<std::reference_wrapper<Widget>> parent) {
+    parentWidget = parent;
 }
 
 std::expected<void, StarException> Widget::show() {
-  m_visible = true;
-  return {};
+    visible = true;
+    return {};
 }
 
 std::expected<void, StarException> Widget::hide() {
-  m_visible = false;
-  return {};
+    visible = false;
+    return {};
 }
 
 bool Widget::visibility() const {
-  return m_visible;
+    return visible;
 }
 
-std::expected<void, StarException> Widget::toggleVisibility() {
-  m_visible = !m_visible;
-  return {};
+std::expected<void, StarException> Widget::toggle_visibility() {
+    visible = !visible;
+    return {};
 }
 
-std::expected<void, StarException> Widget::setVisibility(bool visibility) {
-  return visibility ? show() : hide();
+std::expected<void, StarException> Widget::set_visibility(bool visibility) {
+    return visibility ? show() : hide();
 }
 
 bool Widget::active() const {
-  return m_visible;
+    return visible;
 }
 
 bool Widget::interactive() const {
-  return true;
+    return true;
 }
 
-std::expected<bool, StarException> Widget::hasFocus() const {
-  return m_focus;
+std::expected<bool, StarException> Widget::has_focus() const {
+    return focused;
 }
 
 std::expected<void, StarException> Widget::focus() {
-  if (auto w = window()) {
-    auto result = w->get().setFocus(*this);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-  }
-  m_focus = true;
-  return {};
+    if (auto w = window()) {
+        auto result = w->get().set_focus(*this);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
+    focused = true;
+    return {};
 }
 
 std::expected<void, StarException> Widget::blur() {
-  m_focus = false;
-  if (auto w = window())
-    w->get().removeFocus(*this);
-  return {};
+    focused = false;
+    if (auto w = window())
+        w->get().remove_focus(*this);
+    return {};
 }
 
-std::expected<unsigned, StarException> Widget::windowHeight() const {
-  return context().windowHeight();
+std::expected<unsigned, StarException> Widget::window_height() const {
+    return context().window_height();
 }
 
-std::expected<unsigned, StarException> Widget::windowWidth() const {
-  return context().windowWidth();
+std::expected<unsigned, StarException> Widget::window_width() const {
+    return context().window_width();
 }
 
-std::expected<Vec2I, StarException> Widget::windowSize() const {
-  auto size = context().windowSize();
-  if (!size)
-    return std::unexpected(std::move(size.error()));
-  return Vec2I(*size);
+std::expected<Vec2I, StarException> Widget::window_size() const {
+    auto size = context().window_size();
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    return Vec2I(*size);
 }
 
 std::optional<std::reference_wrapper<Pane>> Widget::window() {
-  if (m_parent)
-    return m_parent->get().window();
-  return std::nullopt;
+    if (parentWidget)
+        return parentWidget->get().window();
+    return std::nullopt;
 }
 
 std::optional<std::reference_wrapper<Pane const>> Widget::window() const {
-  if (m_parent)
-    return std::as_const(m_parent->get()).window();
-  return std::nullopt;
+    if (parentWidget)
+        return std::as_const(parentWidget->get()).window();
+    return std::nullopt;
 }
 
-std::expected<void, StarException> Widget::addChild(String const& name, std::shared_ptr<Widget> member) {
-  if (auto previous = member->parent())
-    previous->get().removeChild(*member);
-  member->setName(name);
-  m_members.push_back(member);
-  m_memberHash[member->name()] = member;
-  member->setParent(std::ref(*this));
-  return {};
+std::expected<void, StarException> Widget::add_child(String const& name,
+                                                     std::shared_ptr<Widget> member) {
+    if (auto previous = member->parent())
+        previous->get().remove_child(*member);
+    member->set_name(name);
+    members.push_back(member);
+    memberHash[member->name()] = member;
+    member->set_parent(std::ref(*this));
+    return {};
 }
 
-std::expected<void, StarException> Widget::addChildAt(String const& name, std::shared_ptr<Widget> member, std::size_t at) {
-  if (at > m_members.size())
-    return std::unexpected(GuiException("Attempted to insert item after the end of the list."));
-  if (auto previous = member->parent()) {
-    if (std::addressof(previous->get()) == this) {
-      for (std::size_t i = 0; i < at; ++i) {
-        if (m_members[i] == member) {
-          --at;
-          break;
+std::expected<void, StarException>
+Widget::add_child_at(String const& name, std::shared_ptr<Widget> member, std::size_t at) {
+    if (at > members.size())
+        return std::unexpected(GuiException("Attempted to insert item after the end of the list."));
+    if (auto previous = member->parent()) {
+        if (std::addressof(previous->get()) == this) {
+            for (std::size_t i = 0; i < at; ++i) {
+                if (members[i] == member) {
+                    --at;
+                    break;
+                }
+            }
         }
-      }
+        previous->get().remove_child(*member);
     }
-    previous->get().removeChild(*member);
-  }
 
-  m_members.insert(m_members.begin() + at, member);
-  m_memberHash[name] = member;
-  member->setName(name);
-  member->setParent(std::ref(*this));
-  return {};
+    members.insert(members.begin() + at, member);
+    memberHash[name] = member;
+    member->set_name(name);
+    member->set_parent(std::ref(*this));
+    return {};
 }
 
-bool Widget::removeChild(Widget& member) {
-  for (auto child = m_members.begin(); child != m_members.end(); ++child) {
-    if (std::addressof(**child) == std::addressof(member)) {
-      m_memberHash.erase(member.name());
-      (*child)->setParent(std::nullopt);
-      m_members.erase(child);
-      return true;
-    } else {
-      if ((*child)->removeChild(member))
-        return true;
+bool Widget::remove_child(Widget& member) {
+    for (auto child = members.begin(); child != members.end(); ++child) {
+        if (std::addressof(**child) == std::addressof(member)) {
+            memberHash.erase(member.name());
+            (*child)->set_parent(std::nullopt);
+            members.erase(child);
+            return true;
+        } else {
+            if ((*child)->remove_child(member))
+                return true;
+        }
     }
-  }
 
-  return false;
-}
-
-bool Widget::removeChild(String const& name) {
-  m_memberHash.erase(name);
-  for (auto child = m_members.begin(); child != m_members.end(); ++child) {
-    auto ptr = *child;
-    if (ptr->name() == name) {
-      m_members.erase(child);
-      ptr->setParent(std::nullopt);
-      return true;
-    }
-  }
-
-  return false;
-}
-
-bool Widget::removeChildAt(std::size_t at) {
-  if (at >= m_members.size())
     return false;
-
-  m_memberHash.erase(m_members[at]->name());
-
-  m_members[at]->setParent(std::nullopt);
-  m_members.erase(m_members.begin() + at);
-  return true;
 }
 
-void Widget::removeAllChildren() {
-  for (auto child : m_members)
-    child->setParent(std::nullopt);
-
-  m_members.clear();
-  m_memberHash.clear();
-}
-
-std::expected<bool, StarException> Widget::containsChild(String const& name) {
-  auto child = fetchChild(name);
-  if (!child)
-    return std::unexpected(std::move(child.error()));
-  return static_cast<bool>(*child);
-}
-
-std::expected<std::shared_ptr<Widget>, StarException> Widget::fetchChild(String const& name) {
-  auto dotted = name.contains(".");
-  if (!dotted)
-    return std::unexpected(std::move(dotted.error()));
-  if (*dotted) {
-    auto nameList = name.split(".", 1);
-    if (!nameList)
-      return std::unexpected(std::move(nameList.error()));
-    if (auto child = m_memberHash.value((*nameList)[0], {}))
-      return child->fetchChild((*nameList)[1]);
-  } else {
-    if (auto child = m_memberHash.value(name, {}))
-      return child;
-  }
-  return std::shared_ptr<Widget>{};
-}
-
-std::expected<std::shared_ptr<Widget>, StarException> Widget::findChild(String const& name) {
-  auto found = fetchChild(name);
-  if (!found)
-    return std::unexpected(std::move(found.error()));
-  if (*found)
-    return found;
-  for (auto const& child : m_members) {
-    auto nested = child->findChild(name);
-    if (!nested)
-      return std::unexpected(std::move(nested.error()));
-    if (*nested)
-      return nested;
-  }
-  return std::shared_ptr<Widget>{};
-}
-
-std::shared_ptr<Widget> Widget::childPtr(Widget const& child) const {
-  for (auto const& m : m_members) {
-    if (std::addressof(*m) == std::addressof(child))
-      return m;
-    if (auto c = m->childPtr(child))
-      return c;
-  }
-  return {};
-}
-
-std::shared_ptr<Widget> Widget::getChildAt(Vec2I const& pos) {
-  for (auto child : std::views::reverse(m_members)) {
-    if (child->inMember(pos)) {
-      auto res = child->getChildAt(pos);
-      if (res) {
-        return res;
-      }
-      return child;
+bool Widget::remove_child(String const& name) {
+    memberHash.erase(name);
+    for (auto child = members.begin(); child != members.end(); ++child) {
+        auto ptr = *child;
+        if (ptr->name() == name) {
+            members.erase(child);
+            ptr->set_parent(std::nullopt);
+            return true;
+        }
     }
-  }
 
-  return {};
+    return false;
 }
 
-std::size_t Widget::numChildren() const {
-  return m_members.size();
+bool Widget::remove_child_at(std::size_t at) {
+    if (at >= members.size())
+        return false;
+
+    memberHash.erase(members[at]->name());
+
+    members[at]->set_parent(std::nullopt);
+    members.erase(members.begin() + at);
+    return true;
 }
 
-std::expected<std::shared_ptr<Widget>, StarException> Widget::getChildNum(std::size_t num) const {
-  if (num >= m_members.size())
-    return std::unexpected(GuiException::format("Widget child index {} is out of range", num));
-  return m_members[num];
+void Widget::remove_all_children() {
+    for (auto child : members)
+        child->set_parent(std::nullopt);
+
+    members.clear();
+    memberHash.clear();
+}
+
+std::expected<bool, StarException> Widget::contains_child(String const& name) {
+    auto child = fetch_child(name);
+    if (!child)
+        return std::unexpected(std::move(child.error()));
+    return static_cast<bool>(*child);
+}
+
+std::expected<std::shared_ptr<Widget>, StarException> Widget::fetch_child(String const& name) {
+    auto dotted = name.contains(".");
+    if (!dotted)
+        return std::unexpected(std::move(dotted.error()));
+    if (*dotted) {
+        auto nameList = name.split(".", 1);
+        if (!nameList)
+            return std::unexpected(std::move(nameList.error()));
+        if (auto child = memberHash.value((*nameList)[0], {}))
+            return child->fetch_child((*nameList)[1]);
+    } else {
+        if (auto child = memberHash.value(name, {}))
+            return child;
+    }
+    return std::shared_ptr<Widget>{};
+}
+
+std::expected<std::shared_ptr<Widget>, StarException> Widget::find_child(String const& name) {
+    auto found = fetch_child(name);
+    if (!found)
+        return std::unexpected(std::move(found.error()));
+    if (*found)
+        return found;
+    for (auto const& child : members) {
+        auto nested = child->find_child(name);
+        if (!nested)
+            return std::unexpected(std::move(nested.error()));
+        if (*nested)
+            return nested;
+    }
+    return std::shared_ptr<Widget>{};
+}
+
+std::shared_ptr<Widget> Widget::child_ptr(Widget const& child) const {
+    for (auto const& m : members) {
+        if (std::addressof(*m) == std::addressof(child))
+            return m;
+        if (auto c = m->child_ptr(child))
+            return c;
+    }
+    return {};
+}
+
+std::shared_ptr<Widget> Widget::get_child_at(Vec2I const& pos) {
+    for (auto child : std::views::reverse(members)) {
+        if (child->in_member(pos)) {
+            auto res = child->get_child_at(pos);
+            if (res) {
+                return res;
+            }
+            return child;
+        }
+    }
+
+    return {};
+}
+
+std::size_t Widget::num_children() const {
+    return members.size();
+}
+
+std::expected<std::shared_ptr<Widget>, StarException> Widget::get_child_num(std::size_t num) const {
+    if (num >= members.size())
+        return std::unexpected(GuiException::format("Widget child index {} is out of range", num));
+    return members[num];
 }
 
 String const& Widget::name() const {
-  return m_name;
+    return widgetName;
 }
 
-void Widget::setName(String const& name) {
-  m_name = name;
+void Widget::set_name(String const& name) {
+    widgetName = name;
 }
 
-String Widget::fullName() const {
-  if (m_parent) {
-    return m_parent->get().fullName() + "." + name();
-  }
+String Widget::full_name() const {
+    if (parentWidget) {
+        return parentWidget->get().full_name() + "." + name();
+    }
 
-  return name();
+    return name();
 }
 
-String Widget::toStringImpl(int indentLevel) const {
-  auto leader = String(" ") * indentLevel;
-  String childrenString;
-  for (auto const& child : m_members) {
-    childrenString.append(child->toStringImpl(indentLevel + 4));
-  }
-  String output = Star::format(R"OUTPUT({}{} : {{
+String Widget::to_string_impl(int indentLevel) const {
+    auto leader = String(" ") * indentLevel;
+    String childrenString;
+    for (auto const& child : members) {
+        childrenString.append(child->to_string_impl(indentLevel + 4));
+    }
+    String output = Star::format(R"OUTPUT({}{} : {{
 {}  address : {},
 {}  visible : {},
 {}  position : {},
@@ -564,39 +575,28 @@ String Widget::toStringImpl(int indentLevel) const {
 {}  }}
 {}}}
 )OUTPUT",
-      leader,
-      m_name,
-      leader,
-      static_cast<void const*>(this),
-      leader,
-      m_visible ? "true" : "false",
-      leader,
-      m_position,
-      leader,
-      m_size,
-      leader,
-      childrenString,
-      leader,
-      leader);
+                                 leader, widgetName, leader, static_cast<void const*>(this), leader,
+                                 visible ? "true" : "false", leader, localPosition, leader,
+                                 widgetSize, leader, childrenString, leader, leader);
 
-  return output;
+    return output;
 }
 
-std::expected<bool, StarException> Widget::setLabel(String const& name, String const& value) {
-  auto child = fetchChild(name);
-  if (!child)
-    return std::unexpected(std::move(child.error()));
-  if (auto label = as<LabelWidget>(*child)) {
-    auto result = label->setText(value);
-    if (!result)
-      return std::unexpected(std::move(result.error()));
-    return true;
-  }
-  return false;
+std::expected<bool, StarException> Widget::set_label(String const& name, String const& value) {
+    auto child = fetch_child(name);
+    if (!child)
+        return std::unexpected(std::move(child.error()));
+    if (auto label = as<LabelWidget>(*child)) {
+        auto result = label->set_text(value);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        return true;
+    }
+    return false;
 }
 
 void write_text(TextBuffer& buffer, Widget const& widget) {
-  append_text(buffer, widget.toStringImpl(0));
+    append_text(buffer, widget.to_string_impl(0));
 }
 
-}
+}  // namespace Star

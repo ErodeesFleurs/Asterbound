@@ -45,10 +45,10 @@ import star.logging;
 import star.ordered_set;
 import star.data_stream_devices;
 
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-typedef ZSTD_DCtx ZSTD_DStream;
-typedef ZSTD_CCtx ZSTD_CStream;
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef struct ZSTD_DCtx_s ZSTD_DCtx;  // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_DCtx ZSTD_DStream;        // NOLINT(readability-identifier-naming): zstd C API.
+typedef ZSTD_CCtx ZSTD_CStream;        // NOLINT(readability-identifier-naming): zstd C API.
 import star.zstd_compression;
 import star.net_compatibility;
 import star.worker_pool;
@@ -170,10 +170,7 @@ import star.label_widget;
 
 import star.uuid;
 
-
 import star.char_selection;
-
-
 
 import star.char_creation;
 import star.text_box_widget;
@@ -184,13 +181,9 @@ import star.configuration;
 
 import star.registered_pane_manager;
 
-
 import star.main_interface_types;
 
-
 import star.options_menu;
-
-
 
 import star.mods_menu;
 import star.tile_damage;
@@ -214,7 +207,6 @@ import star.world_render_data;
 import star.environment_painter;
 import star.sky_parameters;
 
-
 import star.celestial_database;
 
 import star.player_storage;
@@ -223,931 +215,1201 @@ import star.sky;
 namespace Star {
 namespace {
 
-StringList titleTracks(Json const& music, String const& phase) {
-  StringList result;
-  auto group = music.find(phase);
-  if (!group || !*group)
+StringList title_tracks(Json const& music, String const& phase) {
+    StringList result;
+    auto group = music.find(phase);
+    if (!group || !*group)
+        return result;
+    auto config = (*group)->get().find("tracks");
+    if (!config || !*config) {
+        if (!config)
+            EmergencyLog::warn("Ignoring invalid {} title playlist: {}", phase,
+                               config.error().what());
+        return result;
+    }
+    auto tracks = (*config)->get().array_ptr();
+    if (!tracks) {
+        EmergencyLog::warn("Ignoring invalid {} title playlist: {}", phase, tracks.error().what());
+        return result;
+    }
+    result.reserve((*tracks)->size());
+    for (auto const& value : **tracks) {
+        if (auto path = value.string_ptr())
+            result.push_back(AssetPath::relative_to("/", **path));
+        else
+            EmergencyLog::warn("Skipping invalid track in {} title playlist: {}", phase,
+                               path.error().what());
+    }
     return result;
-  auto config = (*group)->get().find("tracks");
-  if (!config || !*config) {
-    if (!config)
-      EmergencyLog::warn("Ignoring invalid {} title playlist: {}", phase, config.error().what());
-    return result;
-  }
-  auto tracks = (*config)->get().array_ptr();
-  if (!tracks) {
-    EmergencyLog::warn("Ignoring invalid {} title playlist: {}", phase, tracks.error().what());
-    return result;
-  }
-  result.reserve((*tracks)->size());
-  for (auto const& value : **tracks) {
-    if (auto path = value.string_ptr())
-      result.push_back(AssetPath::relative_to("/", **path));
-    else
-      EmergencyLog::warn("Skipping invalid track in {} title playlist: {}", phase, path.error().what());
-  }
-  return result;
 }
 
-}
+}  // namespace
 
-TitleScreen::TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer)
-  : m_guiContext(context), m_titleState(TitleState::Quit), m_playerStorage(std::move(playerStorage)),
-    m_skipMultiPlayerConnection(false), m_forceLegacy(false), m_mixer(std::move(mixer)),
-    m_music_track_manager(context.root()) {}
+TitleScreen::TitleScreen(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage,
+                         std::shared_ptr<Mixer> mixer)
+    : guiContext_(context),
+      titleState_(TitleState::Quit),
+      playerStorage_(std::move(playerStorage)),
+      skipMultiPlayerConnection_(false),
+      forceLegacy_(false),
+      mixer_(std::move(mixer)),
+      musicTrackManager_(context.root()) {}
 
 TitleScreen::~TitleScreen() {
-  if (auto r = close(); !r)
-    EmergencyLog::error("Error closing title screen: {}", Star::output_exception(ExceptionDiagnostic(r.error()), true));
+    if (auto r = close(); !r)
+        EmergencyLog::error("Error closing title screen: {}",
+                            Star::output_exception(ExceptionDiagnostic(r.error()), true));
 }
 
 std::expected<void, StarException> TitleScreen::close() {
-  if (m_updateState == StandaloneUpdateState::Preparing) {
-    if (auto const& controller = m_guiContext.applicationController())
-      controller->cancelStandaloneUpdate();
-    m_updateState = StandaloneUpdateState::Unsupported;
-  }
-  if (auto menu = m_optionsMenu.lock())
-    menu->detachInterface();
-  m_optionsMenu.reset();
-  std::optional<StarException> error;
-  if (m_scriptComponent) {
-    if (auto r = recover_lua_script_error(m_scriptComponent->uninit()); !r)
-      error = std::move(r.error());
-    m_scriptComponent.reset();
-  }
-  if (m_celestial_database) {
-    if (auto r = m_celestial_database->close(); !r) {
-      if (error)
-        error = StarException(Star::format("Title celestial cleanup failed: {}",
-            Star::print_exception(ExceptionDiagnostic(r.error()), true)), ExceptionDiagnostic(*error));
-      else
-        error = std::move(r.error());
+    if (updateState_ == StandaloneUpdateState::Preparing) {
+        if (auto const& controller = guiContext_.application_controller())
+            controller->cancel_standalone_update();
+        updateState_ = StandaloneUpdateState::Unsupported;
     }
-    m_celestial_database.reset();
-  }
-  if (error)
-    return std::unexpected(std::move(*error));
-  return {};
+    if (auto menu = optionsMenu_.lock())
+        menu->detach_interface();
+    optionsMenu_.reset();
+    std::optional<StarException> error;
+    if (scriptComponent_) {
+        if (auto r = recover_lua_script_error(scriptComponent_->uninit()); !r)
+            error = std::move(r.error());
+        scriptComponent_.reset();
+    }
+    if (celestialDatabase_) {
+        if (auto r = celestialDatabase_->close(); !r) {
+            if (error)
+                error =
+                    StarException(Star::format("Title celestial cleanup failed: {}",
+                                               Star::print_exception(ExceptionDiagnostic(r.error()),
+                                                                     true)),
+                                  ExceptionDiagnostic(*error));
+            else
+                error = std::move(r.error());
+        }
+        celestialDatabase_.reset();
+    }
+    if (error)
+        return std::unexpected(std::move(*error));
+    return {};
 }
 
-std::expected<std::shared_ptr<TitleScreen>, StarException> TitleScreen::create(GuiContext& context,
-    std::shared_ptr<PlayerStorage> playerStorage, std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client) {
-  auto screen = std::shared_ptr<TitleScreen>(new TitleScreen(context, std::move(playerStorage), std::move(mixer)));
-  auto initialized = screen->initialize(std::move(client));
-  if (!initialized) {
-    auto closed = screen->close();
-    if (!closed)
-      return std::unexpected(StarException(Star::format("Title initialization cleanup failed: {}",
-          Star::print_exception(ExceptionDiagnostic(closed.error()), true)), ExceptionDiagnostic(initialized.error())));
-    return std::unexpected(std::move(initialized.error()));
-  }
-  return screen;
+std::expected<std::shared_ptr<TitleScreen>, StarException>
+TitleScreen::create(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage,
+                    std::shared_ptr<Mixer> mixer, std::shared_ptr<UniverseClient> client) {
+    auto screen = std::shared_ptr<TitleScreen>(
+        new TitleScreen(context, std::move(playerStorage), std::move(mixer)));
+    auto initialized = screen->initialize_(std::move(client));
+    if (!initialized) {
+        auto closed = screen->close();
+        if (!closed)
+            return std::unexpected(
+                StarException(Star::format("Title initialization cleanup failed: {}",
+                                           Star::print_exception(ExceptionDiagnostic(
+                                                                     closed.error()),
+                                                                 true)),
+                              ExceptionDiagnostic(initialized.error())));
+        return std::unexpected(std::move(initialized.error()));
+    }
+    return screen;
 }
 
-std::expected<void, StarException> TitleScreen::initialize(std::shared_ptr<UniverseClient> client) {
-  auto manager = TitlePaneManager::create(m_guiContext);
-  if (!manager)
-    return std::unexpected(std::move(manager.error()));
-  m_paneManager = std::move(*manager);
-  auto cursor = InterfaceCursor::create(m_guiContext);
-  if (!cursor)
-    return std::unexpected(std::move(cursor.error()));
-  m_cursor = std::move(*cursor);
-  auto database = CelestialMasterDatabase::create(m_guiContext.root());
-  if (!database)
-    return std::unexpected(std::move(database.error()));
-  m_celestial_database = std::move(*database);
-  auto randomWorld = m_celestial_database->find_random_world(10, 50,
-      [this](CelestialCoordinate const& coordinate) -> std::expected<bool, StarException> {
-        auto parameters = m_celestial_database->parameters(coordinate);
-        if (!parameters)
-          return std::unexpected(std::move(parameters.error()));
-        if (!*parameters)
-          return std::unexpected(StarException("Title world has no celestial parameters"));
-        return is<TerrestrialWorldParameters>((**parameters).visitable_parameters());
-      });
-  if (!randomWorld)
-    return std::unexpected(std::move(randomWorld.error()));
-  if (!*randomWorld)
-    return std::unexpected(StarException("Could not find a terrestrial world for the title screen"));
-  auto name = m_celestial_database->name(**randomWorld);
-  if (!name)
-    return std::unexpected(std::move(name.error()));
-  if (*name) {
-    if (auto r = m_guiContext.root().logger().info("Title world is {} @ CelestialWorld:{}", Text::strip_escape_codes(**name), **randomWorld); !r)
-      return std::unexpected(std::move(r.error()));
-  }
-  auto skyParameters = SkyParameters::create(m_guiContext.root(), **randomWorld, m_celestial_database);
-  if (!skyParameters)
-    return std::unexpected(std::move(skyParameters.error()));
-  auto sky = Sky::create(m_guiContext.root(), *skyParameters, true);
-  if (!sky)
-    return std::unexpected(std::move(sky.error()));
-  m_skyBackdrop = std::move(*sky);
-  if (auto r = initMainMenu(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = initCharSelectionMenu(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = initCharCreationMenu(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = initMultiPlayerMenu(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = initOptionsMenu(std::move(client)); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = initModsMenu(); !r) return std::unexpected(std::move(r.error()));
-  auto configuration = m_guiContext.root().configuration();
-  if (!configuration) return std::unexpected(std::move(configuration.error()));
-  auto automatic = (*configuration)->get("checkForUpdates", true).and_then([](Json const& value) { return value.to_bool(); });
-  if (!automatic)
-    EmergencyLog::warn("Not checking for updates automatically: invalid checkForUpdates: {}", automatic.error().what());
-  else if (*automatic && m_updateButton)
-    m_releaseCheck.start();
-  refreshUpdateButton();
-  return resetState();
+std::expected<void, StarException>
+TitleScreen::initialize_(std::shared_ptr<UniverseClient> client) {
+    auto manager = TitlePaneManager::create(guiContext_);
+    if (!manager)
+        return std::unexpected(std::move(manager.error()));
+    paneManager_ = std::move(*manager);
+    auto cursor = InterfaceCursor::create(guiContext_);
+    if (!cursor)
+        return std::unexpected(std::move(cursor.error()));
+    cursor_ = std::move(*cursor);
+    auto database = CelestialMasterDatabase::create(guiContext_.root());
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    celestialDatabase_ = std::move(*database);
+    auto randomWorld =
+        celestialDatabase_
+            ->find_random_world(10, 50,
+                                [this](CelestialCoordinate const& coordinate)
+                                    -> std::expected<bool, StarException> {
+                                    auto parameters = celestialDatabase_->parameters(coordinate);
+                                    if (!parameters)
+                                        return std::unexpected(std::move(parameters.error()));
+                                    if (!*parameters)
+                                        return std::unexpected(StarException(
+                                            "Title world has no celestial parameters"));
+                                    return is<TerrestrialWorldParameters>(
+                                        (**parameters).visitable_parameters());
+                                });
+    if (!randomWorld)
+        return std::unexpected(std::move(randomWorld.error()));
+    if (!*randomWorld)
+        return std::unexpected(
+            StarException("Could not find a terrestrial world for the title screen"));
+    auto name = celestialDatabase_->name(**randomWorld);
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    if (*name) {
+        if (auto r =
+                guiContext_.root().logger().info("Title world is {} @ CelestialWorld:{}",
+                                                 text::strip_escape_codes(**name), **randomWorld);
+            !r)
+            return std::unexpected(std::move(r.error()));
+    }
+    auto skyParameters =
+        SkyParameters::create(guiContext_.root(), **randomWorld, celestialDatabase_);
+    if (!skyParameters)
+        return std::unexpected(std::move(skyParameters.error()));
+    auto sky = Sky::create(guiContext_.root(), *skyParameters, true);
+    if (!sky)
+        return std::unexpected(std::move(sky.error()));
+    skyBackdrop_ = std::move(*sky);
+    if (auto r = init_main_menu_(); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = init_char_selection_menu_(); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = init_char_creation_menu_(); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = init_multi_player_menu_(); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = init_options_menu_(std::move(client)); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = init_mods_menu_(); !r)
+        return std::unexpected(std::move(r.error()));
+    auto configuration = guiContext_.root().configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    auto automatic = (*configuration)->get("checkForUpdates", true).and_then([](Json const& value) {
+        return value.to_bool();
+    });
+    if (!automatic)
+        EmergencyLog::warn("Not checking for updates automatically: invalid checkForUpdates: {}",
+                           automatic.error().what());
+    else if (*automatic && updateButton_)
+        releaseCheck_.start();
+    refresh_update_button_();
+    return reset_state();
 }
 
-std::expected<void, StarException> TitleScreen::renderInit(std::shared_ptr<Renderer> renderer) {
-  auto painter = EnvironmentPainter::create(m_guiContext.root(), renderer);
-  if (!painter)
-    return std::unexpected(std::move(painter.error()));
-  m_environmentPainter = std::move(*painter);
-  m_renderer = std::move(renderer);
-  return {};
+std::expected<void, StarException> TitleScreen::render_init(std::shared_ptr<Renderer> renderer) {
+    auto painter = EnvironmentPainter::create(guiContext_.root(), renderer);
+    if (!painter)
+        return std::unexpected(std::move(painter.error()));
+    environmentPainter_ = std::move(*painter);
+    renderer_ = std::move(renderer);
+    return {};
 }
 
 std::expected<void, StarException> TitleScreen::render(float interpolation) {
-  float pixelRatio = m_guiContext.interfaceScale();
-  auto windowSize = m_guiContext.windowSize();
-  if (!windowSize)
-    return std::unexpected(std::move(windowSize.error()));
-  Vec2F screenSize(*windowSize);
-  auto skyRenderData = m_skyBackdrop->renderData(interpolation);
-  if (!skyRenderData)
-    return std::unexpected(std::move(skyRenderData.error()));
-  float pixelRatioBasis = screenSize[1] / 1080.0f;
-  float starAndDebrisRatio = std::lerp(pixelRatioBasis * 2.0f, pixelRatio, 0.0625f);
-  float orbiterAndPlanetRatio = std::lerp(pixelRatioBasis * 3.0f, pixelRatio, 0.125f);
-  if (auto r = m_environmentPainter->renderStars(starAndDebrisRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderDebrisFields(starAndDebrisRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderBackOrbiters(orbiterAndPlanetRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderPlanetHorizon(orbiterAndPlanetRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderSky(screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_environmentPainter->renderFrontOrbiters(orbiterAndPlanetRatio, screenSize, *skyRenderData); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_renderer->flush(); !r) return std::unexpected(std::move(r.error()));
-  m_renderer->render(renderFlatRect(RectF(0, 0, screenSize[0], screenSize[1]), m_skyBackdropDarken, 0.0f));
-  if (auto r = m_renderer->flush(); !r) return std::unexpected(std::move(r.error()));
-  auto interfaceSize = m_guiContext.windowInterfaceSize();
-  if (!interfaceSize)
-    return std::unexpected(std::move(interfaceSize.error()));
-  auto canvas = m_backgroundMenu->findChild("canvas");
-  if (!canvas) return std::unexpected(std::move(canvas.error()));
-  if (*canvas) {
-    (*canvas)->setPosition(Vec2I());
-    (*canvas)->setSize(Vec2I(*interfaceSize));
-  }
-  if (auto r = recover_lua_script_error(m_scriptComponent->invoke("render", JsonObject{{"interfaceScale", interfaceScale()}})); !r)
-    return std::unexpected(std::move(r.error()));
-  if (auto r = m_renderer->flush(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_backgroundMenu->render(RectI(Vec2I(), Vec2I(*interfaceSize))); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_paneManager->render(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = renderCursor(); !r) return std::unexpected(std::move(r.error()));
-  return m_renderer->flush();
+    float pixelRatio = guiContext_.interface_scale();
+    auto windowSize = guiContext_.window_size();
+    if (!windowSize)
+        return std::unexpected(std::move(windowSize.error()));
+    Vec2F screenSize(*windowSize);
+    auto skyRenderData = skyBackdrop_->render_data(interpolation);
+    float pixelRatioBasis = screenSize[1] / 1080.0f;
+    float starAndDebrisRatio = std::lerp(pixelRatioBasis * 2.0f, pixelRatio, 0.0625f);
+    float orbiterAndPlanetRatio = std::lerp(pixelRatioBasis * 3.0f, pixelRatio, 0.125f);
+    if (auto r = environmentPainter_->render_stars(starAndDebrisRatio, screenSize, skyRenderData);
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = environmentPainter_->render_debris_fields(starAndDebrisRatio, screenSize,
+                                                           skyRenderData);
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = environmentPainter_->render_back_orbiters(orbiterAndPlanetRatio, screenSize,
+                                                           skyRenderData);
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = environmentPainter_->render_planet_horizon(orbiterAndPlanetRatio, screenSize,
+                                                            skyRenderData);
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = environmentPainter_->render_sky(screenSize, skyRenderData); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = environmentPainter_->render_front_orbiters(orbiterAndPlanetRatio, screenSize,
+                                                            skyRenderData);
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = renderer_->flush(); !r)
+        return std::unexpected(std::move(r.error()));
+    renderer_->render(
+        render_flat_rect(RectF(0, 0, screenSize[0], screenSize[1]), skyBackdropDarken_, 0.0f));
+    if (auto r = renderer_->flush(); !r)
+        return std::unexpected(std::move(r.error()));
+    auto interfaceSize = guiContext_.window_interface_size();
+    if (!interfaceSize)
+        return std::unexpected(std::move(interfaceSize.error()));
+    auto canvas = backgroundMenu_->find_child("canvas");
+    if (!canvas)
+        return std::unexpected(std::move(canvas.error()));
+    if (*canvas) {
+        (*canvas)->set_position(Vec2I());
+        (*canvas)->set_size(Vec2I(*interfaceSize));
+    }
+    if (auto r = recover_lua_script_error(
+            scriptComponent_->invoke("render", JsonObject{{"interfaceScale", interface_scale_()}}));
+        !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = renderer_->flush(); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = backgroundMenu_->render(RectI(Vec2I(), Vec2I(*interfaceSize))); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = paneManager_->render(); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = render_cursor_(); !r)
+        return std::unexpected(std::move(r.error()));
+    return renderer_->flush();
 }
 
-std::expected<bool, StarException> TitleScreen::handleInputEvent(InputEvent const& event) {
-  if (std::holds_alternative<MouseMoveEvent>(event))
-    m_cursorScreenPos = Vec2I(std::get<MouseMoveEvent>(event).mouse_position);
-  if (std::holds_alternative<KeyDownEvent>(event) && m_guiContext.actions(event).contains(InterfaceAction::TitleBack)) {
-    if (m_paneManager->topPane({PaneLayer::ModalWindow}))
-      return m_paneManager->sendInputEvent(event);
-    if (auto r = back(); !r) return std::unexpected(std::move(r.error()));
-    return true;
-  }
-  return m_paneManager->sendInputEvent(event);
+std::expected<bool, StarException> TitleScreen::handle_input_event(InputEvent const& event) {
+    if (std::holds_alternative<MouseMoveEvent>(event))
+        cursorScreenPos_ = Vec2I(std::get<MouseMoveEvent>(event).mousePosition);
+    if (std::holds_alternative<KeyDownEvent>(event) &&
+        guiContext_.actions(event).contains(InterfaceAction::TitleBack)) {
+        if (paneManager_->top_pane({PaneLayer::ModalWindow}))
+            return paneManager_->send_input_event(event);
+        if (auto r = back_(); !r)
+            return std::unexpected(std::move(r.error()));
+        return true;
+    }
+    return paneManager_->send_input_event(event);
 }
 
 std::expected<void, StarException> TitleScreen::update(float dt) {
-  if (auto r = m_cursor->update(dt); !r) return std::unexpected(std::move(r.error()));
-  auto const& controller = m_guiContext.applicationController();
-  if (m_releaseCheck.poll() || (m_updateButton && m_releaseCheck.state() == ReleaseCheck::State::Available && controller
-      && m_updateState != controller->standaloneUpdateState()))
-    refreshUpdateButton();
-  auto size = m_guiContext.windowSize();
-  if (!size) return std::unexpected(std::move(size.error()));
-  Vec2I viewport(Vec2F(*size) / m_guiContext.interfaceScale());
-  for (auto const& p : m_rightAnchoredButtons)
-    p.first->setPosition(Vec2I(viewport[0], 0) + p.second);
-  if (m_titleState == TitleState::Main && m_updateButton) {
-    if (auto r = positionUpdateButton(viewport); !r)
-      discardUpdateButton(r.error());
-  }
-  m_mainMenu->determineSizeFromChildren();
-  m_backgroundMenu->determineSizeFromChildren();
-  m_skyBackdrop->beginUpdate();
-  if (auto r = m_skyBackdrop->update(dt); !r) return std::unexpected(std::move(r.error()));
-  m_environmentPainter->update(dt);
-  if (auto r = m_backgroundMenu->update(dt); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_paneManager->update(dt); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = recover_lua_script_error(m_scriptComponent->update(dt)); !r) return std::unexpected(std::move(r.error()));
-  if (!finishedState() && (!m_dayMusic.empty() || !m_nightMusic.empty())) {
-    auto& tracks = m_skyBackdrop->isDayTime() ? m_dayMusic : m_nightMusic;
-    std::size_t failed = npos;
-    auto sample = m_music_track_manager.update_tracks(tracks, 0, std::ref(failed));
-    if (!sample && failed != npos) {
-      // Copy before erasing: the same path may be weighted or used in both playlists.
-      auto path = tracks[failed];
-      EmergencyLog::warn("Skipping title music '{}': {}", path, sample.error().what());
-      for (auto* playlist : {&m_dayMusic, &m_nightMusic})
-        playlist->erase(std::remove(playlist->begin(), playlist->end(), path), playlist->end());
-      return {};
+    if (auto r = cursor_->update(dt); !r)
+        return std::unexpected(std::move(r.error()));
+    auto const& controller = guiContext_.application_controller();
+    if (releaseCheck_.poll() ||
+        (updateButton_ && releaseCheck_.state() == ReleaseCheck::State::Available && controller &&
+         updateState_ != controller->standalone_update_state()))
+        refresh_update_button_();
+    auto size = guiContext_.window_size();
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    Vec2I viewport(Vec2F(*size) / guiContext_.interface_scale());
+    for (auto const& p : rightAnchoredButtons_)
+        p.first->set_position(Vec2I(viewport[0], 0) + p.second);
+    if (titleState_ == TitleState::Main && updateButton_) {
+        if (auto r = position_update_button_(viewport); !r)
+            discard_update_button_(r.error());
     }
-    if (sample && !*sample)
-      return {};
-    auto played = [&]() -> std::expected<void, StarException> {
-      if (!sample)
-        return std::unexpected(std::move(sample.error()));
-      (*sample)->set_mixer_group(MixerGroup::Music);
-      return m_mixer->play(*sample);
-    }();
-    if (played) {
-      m_current_music_track = std::move(*sample);
-    } else {
-      EmergencyLog::warn("Disabling title music: {}", played.error().what());
-      m_music_track_manager.cancel_all();
-      m_current_music_track.reset();
-      m_dayMusic.clear();
-      m_nightMusic.clear();
+    mainMenu_->determine_size_from_children();
+    backgroundMenu_->determine_size_from_children();
+    skyBackdrop_->begin_update();
+    if (auto r = skyBackdrop_->update(dt); !r)
+        return std::unexpected(std::move(r.error()));
+    environmentPainter_->update(dt);
+    if (auto r = backgroundMenu_->update(dt); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = paneManager_->update(dt); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = recover_lua_script_error(scriptComponent_->update(dt)); !r)
+        return std::unexpected(std::move(r.error()));
+    if (!finished_state() && (!dayMusic_.empty() || !nightMusic_.empty())) {
+        auto& tracks = skyBackdrop_->is_day_time() ? dayMusic_ : nightMusic_;
+        std::size_t failed = npos;
+        auto sample = musicTrackManager_.update_tracks(tracks, 0, std::ref(failed));
+        if (!sample && failed != npos) {
+            // Copy before erasing: the same path may be weighted or used in both playlists.
+            auto path = tracks[failed];
+            EmergencyLog::warn("Skipping title music '{}': {}", path, sample.error().what());
+            for (auto* playlist : {&dayMusic_, &nightMusic_})
+                playlist->erase(std::remove(playlist->begin(), playlist->end(), path),
+                                playlist->end());
+            return {};
+        }
+        if (sample && !*sample)
+            return {};
+        auto played = [&]() -> std::expected<void, StarException> {
+            if (!sample)
+                return std::unexpected(std::move(sample.error()));
+            (*sample)->set_mixer_group(MixerGroup::Music);
+            return mixer_->play(*sample);
+        }();
+        if (played) {
+            currentMusicTrack_ = std::move(*sample);
+        } else {
+            EmergencyLog::warn("Disabling title music: {}", played.error().what());
+            musicTrackManager_.cancel_all();
+            currentMusicTrack_.reset();
+            dayMusic_.clear();
+            nightMusic_.clear();
+        }
     }
-  }
-  return {};
-}
-
-std::expected<bool, StarException> TitleScreen::textInputActive() const {
-  return m_paneManager->keyboardCapturedForTextInput();
-}
-
-TitleScreen::TitlePaneManager& TitleScreen::paneManager() {
-  return *m_paneManager;
-}
-
-TitleState TitleScreen::currentState() const {
-  return m_titleState;
-}
-
-bool TitleScreen::finishedState() const {
-  switch (m_titleState) {
-    case TitleState::StartSinglePlayer:
-    case TitleState::StartMultiPlayer:
-    case TitleState::Quit:
-      return true;
-    default:
-      return false;
-  }
-}
-
-std::expected<void, StarException> TitleScreen::resetState() {
-  if (auto r = switchState(TitleState::Main); !r) return std::unexpected(std::move(r.error()));
-  if (m_current_music_track)
-    m_current_music_track->set_volume(1.0f, 4.0f);
-  return {};
-}
-
-std::expected<void, StarException> TitleScreen::goToMultiPlayerSelectCharacter(bool skipConnection) {
-  m_skipMultiPlayerConnection = skipConnection;
-  return switchState(TitleState::MultiPlayerSelectCharacter);
-}
-
-std::expected<void, StarException> TitleScreen::showConnectionError(String const& field, String const& message) {
-  if (auto shown = switchState(TitleState::MultiPlayerConnect); !shown)
-    return shown;
-  auto labelled = m_multiPlayerMenu->setLabel("connectionError", message);
-  if (!labelled)
-    return std::unexpected(std::move(labelled.error()));
-  auto widget = m_multiPlayerMenu->fetchChild<TextBoxWidget>(field);
-  if (!widget)
-    return std::unexpected(std::move(widget.error()));
-  if (!*widget)
     return {};
-  return (*widget)->focus();
+}
+
+std::expected<bool, StarException> TitleScreen::text_input_active() const {
+    return paneManager_->keyboard_captured_for_text_input();
+}
+
+TitleScreen::TitlePaneManager& TitleScreen::pane_manager() {
+    return *paneManager_;
+}
+
+TitleState TitleScreen::current_state() const {
+    return titleState_;
+}
+
+bool TitleScreen::finished_state() const {
+    switch (titleState_) {
+        case TitleState::StartSinglePlayer:
+        case TitleState::StartMultiPlayer:
+        case TitleState::Quit:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::expected<void, StarException> TitleScreen::reset_state() {
+    if (auto r = switch_state_(TitleState::Main); !r)
+        return std::unexpected(std::move(r.error()));
+    if (currentMusicTrack_)
+        currentMusicTrack_->set_volume(1.0f, 4.0f);
+    return {};
+}
+
+std::expected<void, StarException>
+TitleScreen::go_to_multi_player_select_character(bool skipConnection) {
+    skipMultiPlayerConnection_ = skipConnection;
+    return switch_state_(TitleState::MultiPlayerSelectCharacter);
+}
+
+std::expected<void, StarException> TitleScreen::show_connection_error(String const& field,
+                                                                      String const& message) {
+    if (auto shown = switch_state_(TitleState::MultiPlayerConnect); !shown)
+        return shown;
+    auto labelled = multiPlayerMenu_->set_label("connectionError", message);
+    if (!labelled)
+        return std::unexpected(std::move(labelled.error()));
+    auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>(field);
+    if (!widget)
+        return std::unexpected(std::move(widget.error()));
+    if (!*widget)
+        return {};
+    return (*widget)->focus();
 }
 
 void TitleScreen::stop_music() {
-  if (m_current_music_track)
-    m_current_music_track->stop(8.0f);
+    if (currentMusicTrack_)
+        currentMusicTrack_->stop(8.0f);
 }
 
-std::shared_ptr<Player> TitleScreen::currentlySelectedPlayer() const {
-  return m_mainAppPlayer;
+std::shared_ptr<Player> TitleScreen::currently_selected_player() const {
+    return mainAppPlayer_;
 }
 
-String TitleScreen::multiPlayerAddress() const {
-  return m_connectionAddress;
+String TitleScreen::multi_player_address() const {
+    return connectionAddress_;
 }
 
-std::expected<void, StarException> TitleScreen::setMultiPlayerAddress(String address) {
-  auto widget = m_multiPlayerMenu->fetchChild<TextBoxWidget>("address");
-  if (!widget) return std::unexpected(std::move(widget.error()));
-  auto r = (*widget)->setText(address);
-  if (!r) return std::unexpected(std::move(r.error()));
-  m_connectionAddress = std::move(address);
-  return {};
-}
-
-String TitleScreen::multiPlayerPort() const {
-  return m_connectionPort;
-}
-
-std::expected<void, StarException> TitleScreen::setMultiPlayerPort(String port) {
-  auto widget = m_multiPlayerMenu->fetchChild<TextBoxWidget>("port");
-  if (!widget) return std::unexpected(std::move(widget.error()));
-  auto r = (*widget)->setText(port);
-  if (!r) return std::unexpected(std::move(r.error()));
-  m_connectionPort = std::move(port);
-  return {};
-}
-
-String TitleScreen::multiPlayerAccount() const {
-  return m_account;
-}
-
-std::expected<void, StarException> TitleScreen::setMultiPlayerAccount(String account) {
-  auto widget = m_multiPlayerMenu->fetchChild<TextBoxWidget>("account");
-  if (!widget) return std::unexpected(std::move(widget.error()));
-  auto r = (*widget)->setText(account);
-  if (!r) return std::unexpected(std::move(r.error()));
-  m_account = std::move(account);
-  return {};
-}
-
-String TitleScreen::multiPlayerPassword() const {
-  return m_password;
-}
-
-std::expected<void, StarException> TitleScreen::setMultiPlayerPassword(String password) {
-  auto widget = m_multiPlayerMenu->fetchChild<TextBoxWidget>("password");
-  if (!widget) return std::unexpected(std::move(widget.error()));
-  auto r = (*widget)->setText(password);
-  if (!r) return std::unexpected(std::move(r.error()));
-  m_password = std::move(password);
-  return {};
-}
-
-bool TitleScreen::multiPlayerForceLegacy() const {
-  return m_forceLegacy;
-}
-
-std::expected<void, StarException> TitleScreen::setMultiPlayerForceLegacy(bool const& forceLegacy) {
-  auto widget = m_multiPlayerMenu->fetchChild<ButtonWidget>("legacyCheckbox");
-  if (!widget) return std::unexpected(std::move(widget.error()));
-  (*widget)->setChecked(forceLegacy);
-  m_forceLegacy = forceLegacy;
-  return {};
-}
-
-std::expected<void, StarException> TitleScreen::initMainMenu() {
-  auto mainMenu = Pane::create(m_guiContext);
-  if (!mainMenu) return std::unexpected(std::move(mainMenu.error()));
-  m_mainMenu = std::move(*mainMenu);
-  auto backMenu = Pane::create(m_guiContext);
-  if (!backMenu) return std::unexpected(std::move(backMenu.error()));
-  auto assets = m_guiContext.root().assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json("/interface/windowconfig/title.config");
-  if (!config) return std::unexpected(std::move(config.error()));
-  auto darken = config->get("skyBackdropDarken").and_then([](Json const& value) { return json_to_color(value); });
-  if (darken)
-    m_skyBackdropDarken = darken->to_rgba();
-  else
-    EmergencyLog::warn("Ignoring title skyBackdropDarken: {}", darken.error().what());
-  auto music = config->get("music");
-  if (music && music->is_type(Json::Type::Object)) {
-    m_dayMusic = titleTracks(*music, "day");
-    m_nightMusic = titleTracks(*music, "night");
-  } else {
-    EmergencyLog::warn("Ignoring title music: expected a playlist object");
-  }
-  StringMap<WidgetCallbackFunc> buttonCallbacks;
-  buttonCallbacks["singleplayer"] = [this](Widget&) { return switchState(TitleState::SinglePlayerSelectCharacter); };
-  buttonCallbacks["multiplayer"] = [this](Widget&) { return switchState(TitleState::MultiPlayerSelectCharacter); };
-  buttonCallbacks["options"] = [this](Widget&) { return switchState(TitleState::Options); };
-  buttonCallbacks["quit"] = [this](Widget&) { return switchState(TitleState::Quit); };
-  buttonCallbacks["back"] = [this](Widget&) { return back(); };
-  buttonCallbacks["mods"] = [this](Widget&) { return switchState(TitleState::Mods); };
-  auto buttons = config->get_array("mainMenuButtons");
-  if (!buttons) return std::unexpected(std::move(buttons.error()));
-  for (auto const& buttonConfig : *buttons) {
-    auto key = buttonConfig.get_string("key");
-    if (!key) return std::unexpected(std::move(key.error()));
-    auto image = buttonConfig.get_string("button");
-    if (!image) return std::unexpected(std::move(image.error()));
-    auto hover = buttonConfig.get_string("hover");
-    if (!hover) return std::unexpected(std::move(hover.error()));
-    auto offsetConfig = buttonConfig.get("offset");
-    if (!offsetConfig) return std::unexpected(std::move(offsetConfig.error()));
-    auto offset = json_to_vec2i(*offsetConfig);
-    if (!offset) return std::unexpected(std::move(offset.error()));
-    auto callback = buttonCallbacks.get(*key);
-    if (!callback) return std::unexpected(std::move(callback.error()));
-    auto rightAnchored = buttonConfig.get_bool("rightAnchored", false);
-    if (!rightAnchored) return std::unexpected(std::move(rightAnchored.error()));
-    auto button = ButtonWidget::create(m_guiContext, callback->get(), *image, *hover, "", "");
-    if (!button) return std::unexpected(std::move(button.error()));
-    if (*key == "mods")
-      m_modsButton = *button;
-    (*button)->setPosition(*offset);
-    if (*rightAnchored)
-      m_rightAnchoredButtons.push_back({*button, *offset});
-    if (auto r = (*key == "back" ? *backMenu : m_mainMenu)->addChild(*key, *button); !r)
-      return std::unexpected(std::move(r.error()));
-  }
-  GuiReader reader(m_guiContext);
-  reader.registerCallback("updates", [this](Widget&) -> std::expected<void, StarException> {
-    if (m_releaseCheck.state() == ReleaseCheck::State::Available) {
-      auto const& controller = m_guiContext.applicationController();
-      if (controller && controller->standaloneUpdateState() != StandaloneUpdateState::Unsupported) {
-        controller->startStandaloneUpdate(m_releaseCheck.latest_version());
-        refreshUpdateButton();
-        return {};
-      }
-      refreshUpdateButton(!controller || !controller->openReleasePage());
-      return {};
-    }
-    if (m_releaseCheck.state() != ReleaseCheck::State::Checking)
-      m_releaseCheck.start();
-    refreshUpdateButton();
+std::expected<void, StarException> TitleScreen::set_multi_player_address(String address) {
+    auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("address");
+    if (!widget)
+        return std::unexpected(std::move(widget.error()));
+    auto r = (*widget)->set_text(address);
+    if (!r)
+        return std::unexpected(std::move(r.error()));
+    connectionAddress_ = std::move(address);
     return {};
-  });
-  auto updateLayout = (*assets)->json("/interface/title/updatebutton.config");
-  auto update = [&]() -> std::expected<void, StarException> {
-    if (!updateLayout)
-      return std::unexpected(std::move(updateLayout.error()));
-    // Build off-menu so that even a partially constructed optional layout cannot
-    // cover the main menu's input targets on failure.
-    auto staging = Pane::create(m_guiContext);
-    if (!staging) return std::unexpected(std::move(staging.error()));
-    if (auto r = reader.construct(*updateLayout, **staging); !r) return r;
-    auto button = (*staging)->requireChild<ButtonWidget>("updates");
-    if (!button) return std::unexpected(std::move(button.error()));
-    while ((*staging)->numChildren()) {
-      auto child = (*staging)->getChildNum(0);
-      if (!child) return std::unexpected(std::move(child.error()));
-      if (auto r = m_mainMenu->addChild((*child)->name(), *child); !r) return r;
-    }
-    m_updateButton = std::move(*button);
+}
+
+String TitleScreen::multi_player_port() const {
+    return connectionPort_;
+}
+
+std::expected<void, StarException> TitleScreen::set_multi_player_port(String port) {
+    auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("port");
+    if (!widget)
+        return std::unexpected(std::move(widget.error()));
+    auto r = (*widget)->set_text(port);
+    if (!r)
+        return std::unexpected(std::move(r.error()));
+    connectionPort_ = std::move(port);
     return {};
-  }();
-  if (!update)
-    discardUpdateButton(update.error());
-  m_mainMenu->setAnchor(PaneAnchor::BottomLeft);
-  m_mainMenu->lockPosition();
-  (*backMenu)->determineSizeFromChildren();
-  (*backMenu)->setAnchor(PaneAnchor::BottomLeft);
-  (*backMenu)->lockPosition();
-  auto background = Pane::create(m_guiContext);
-  if (!background) return std::unexpected(std::move(background.error()));
-  m_backgroundMenu = std::move(*background);
-  m_backgroundMenu->setAnchor(PaneAnchor::BottomLeft);
-  m_backgroundMenu->lockPosition();
-  auto canvas = CanvasWidget::create(m_guiContext);
-  if (!canvas) return std::unexpected(std::move(canvas.error()));
-  if (auto r = m_backgroundMenu->addChild("canvas", *canvas); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_backgroundMenu->show(); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_paneManager->registerPane("mainMenu", PaneLayer::Hud, m_mainMenu); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_paneManager->registerPane("backMenu", PaneLayer::Hud, *backMenu); !r) return std::unexpected(std::move(r.error()));
-  m_scriptComponent = std::make_shared<ScriptComponent>(m_guiContext.root());
-  auto luaRoot = LuaRoot::create(m_guiContext.root());
-  if (!luaRoot) return std::unexpected(std::move(luaRoot.error()));
-  if (auto r = m_scriptComponent->set_lua_root(*luaRoot); !r) return std::unexpected(std::move(r.error()));
-  auto backgroundCallbacks = LuaBindings::makeWidgetCallbacks(m_guiContext, *m_backgroundMenu);
-  if (!backgroundCallbacks) return std::unexpected(std::move(backgroundCallbacks.error()));
-  if (auto r = m_scriptComponent->add_callbacks("background", std::move(*backgroundCallbacks)); !r) return std::unexpected(std::move(r.error()));
-  auto widgetCallbacks = LuaBindings::makeWidgetCallbacks(m_guiContext, *m_mainMenu);
-  if (!widgetCallbacks) return std::unexpected(std::move(widgetCallbacks.error()));
-  if (auto r = m_scriptComponent->add_callbacks("widget", std::move(*widgetCallbacks)); !r) return std::unexpected(std::move(r.error()));
-  auto scriptConfig = config->get_array("scripts", JsonArray());
-  if (!scriptConfig) return std::unexpected(std::move(scriptConfig.error()));
-  auto scripts = json_to_string_list(*scriptConfig);
-  if (!scripts) return std::unexpected(std::move(scripts.error()));
-  if (auto r = m_scriptComponent->set_scripts(std::move(*scripts)); !r) return std::unexpected(std::move(r.error()));
-  auto initialized = recover_lua_script_error(m_scriptComponent->init());
-  if (!initialized) return std::unexpected(std::move(initialized.error()));
-  return {};
 }
 
-void TitleScreen::discardUpdateButton(StarException const& error) {
-  EmergencyLog::warn("Ignoring update button: {}", error.what());
-  if (m_updateButton) {
-    // A caption can fail inside this button's own input callback.
-    m_updateButton->setEnabled(false);
-    if (auto hidden = m_updateButton->hide(); !hidden)
-      EmergencyLog::warn("Could not hide update button: {}", hidden.error().what());
-    m_updateButton.reset();
-  }
+String TitleScreen::multi_player_account() const {
+    return account_;
 }
 
-void TitleScreen::refreshUpdateButton(bool openFailed) {
-  if (!m_updateButton)
-    return;
-  String key;
-  auto state = m_releaseCheck.state();
-  bool enabled = true;
-  switch (state) {
-    case ReleaseCheck::State::Idle: key = "idle"; break;
-    case ReleaseCheck::State::Checking: key = "checking"; enabled = false; break;
-    case ReleaseCheck::State::Current: key = "current"; break;
-    case ReleaseCheck::State::Available: {
-      auto const& controller = m_guiContext.applicationController();
-      m_updateState = controller ? controller->standaloneUpdateState() : StandaloneUpdateState::Unsupported;
-      switch (m_updateState) {
-        case StandaloneUpdateState::Unsupported: key = openFailed ? String("openFailed") : String("releasePage"); break;
-        case StandaloneUpdateState::Ready: key = "available"; break;
-        case StandaloneUpdateState::Preparing: key = "preparing"; enabled = false; break;
-        case StandaloneUpdateState::Cancelling: key = "cancelling"; enabled = false; break;
-        case StandaloneUpdateState::Failed: key = "installFailed"; break;
-        case StandaloneUpdateState::Restarting: key = "restarting"; enabled = false; break;
-      }
-      break;
+std::expected<void, StarException> TitleScreen::set_multi_player_account(String account) {
+    auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("account");
+    if (!widget)
+        return std::unexpected(std::move(widget.error()));
+    auto r = (*widget)->set_text(account);
+    if (!r)
+        return std::unexpected(std::move(r.error()));
+    account_ = std::move(account);
+    return {};
+}
+
+String TitleScreen::multi_player_password() const {
+    return password_;
+}
+
+std::expected<void, StarException> TitleScreen::set_multi_player_password(String password) {
+    auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("password");
+    if (!widget)
+        return std::unexpected(std::move(widget.error()));
+    auto r = (*widget)->set_text(password);
+    if (!r)
+        return std::unexpected(std::move(r.error()));
+    password_ = std::move(password);
+    return {};
+}
+
+bool TitleScreen::multi_player_force_legacy() const {
+    return forceLegacy_;
+}
+
+std::expected<void, StarException>
+TitleScreen::set_multi_player_force_legacy(bool const& forceLegacy) {
+    auto widget = multiPlayerMenu_->fetch_child<ButtonWidget>("legacyCheckbox");
+    if (!widget)
+        return std::unexpected(std::move(widget.error()));
+    (*widget)->set_checked(forceLegacy);
+    forceLegacy_ = forceLegacy;
+    return {};
+}
+
+std::expected<void, StarException> TitleScreen::init_main_menu_() {
+    auto mainMenu = Pane::create(guiContext_);
+    if (!mainMenu)
+        return std::unexpected(std::move(mainMenu.error()));
+    mainMenu_ = std::move(*mainMenu);
+    auto backMenu = Pane::create(guiContext_);
+    if (!backMenu)
+        return std::unexpected(std::move(backMenu.error()));
+    auto assets = guiContext_.root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/interface/windowconfig/title.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto darken = config->get("skyBackdropDarken").and_then([](Json const& value) {
+        return json_to_color(value);
+    });
+    if (darken)
+        skyBackdropDarken_ = darken->to_rgba();
+    else
+        EmergencyLog::warn("Ignoring title skyBackdropDarken: {}", darken.error().what());
+    auto music = config->get("music");
+    if (music && music->is_type(Json::Type::Object)) {
+        dayMusic_ = title_tracks(*music, "day");
+        nightMusic_ = title_tracks(*music, "night");
+    } else {
+        EmergencyLog::warn("Ignoring title music: expected a playlist object");
     }
-    case ReleaseCheck::State::Failed: key = "failed"; break;
-  }
-  auto caption = m_updateButton->data().get_string(key);
-  if (!caption) return discardUpdateButton(caption.error());
-  if (state == ReleaseCheck::State::Available && !openFailed) {
-    caption = caption->replace("<version>", m_releaseCheck.latest_version());
-    if (!caption) return discardUpdateButton(caption.error());
-  }
-  m_updateButton->setText(*caption);
-  m_updateButton->setEnabled(enabled);
-}
-
-std::expected<void, StarException> TitleScreen::positionUpdateButton(Vec2I const& viewport) {
-  constexpr int gap = 2;
-  auto size = m_updateButton->size();
-  // A layout without Mods gets the same bottom-right margin as a standalone button.
-  Vec2I anchor(viewport[0], gap);
-  Vec2I anchorSize(0, size[1]);
-  if (m_modsButton && m_modsButton->visibility() && m_modsButton->parent()) {
-    anchor = m_modsButton->position();
-    anchorSize = m_modsButton->size();
-  }
-  int middle = anchor[1] + (anchorSize[1] - size[1]) / 2;
-  int right = viewport[0] - size[0] - gap;
-  int top = viewport[1] - size[1] - gap;
-  auto screen = RectI::with_size(Vec2I(), viewport);
-  for (Vec2I pos : {Vec2I(anchor[0] - size[0] - gap, middle),
-           Vec2I(anchor[0] + anchorSize[0] + gap, middle),
-           Vec2I(std::clamp(anchor[0], 0, std::max(0, right)), anchor[1] + anchorSize[1] + gap),
-           Vec2I(std::clamp(anchor[0], 0, std::max(0, right)), anchor[1] - size[1] - gap),
-           Vec2I(right, gap), Vec2I(right, top), Vec2I(gap, top)}) {
-    auto bounds = RectI::with_size(pos, size);
-    if (!screen.contains(bounds))
-      continue;
-    bool occupied = false;
-    for (std::size_t i = 0, n = m_mainMenu->numChildren(); i < n; ++i) {
-      auto child = m_mainMenu->getChildNum(i);
-      if (!child) return std::unexpected(std::move(child.error()));
-      if (*child != m_updateButton && (*child)->visibility() &&
-          bounds.intersects(RectI::with_size((*child)->position(), (*child)->size()), false)) {
-        occupied = true;
-        break;
-      }
-    }
-    if (!occupied) {
-      m_updateButton->setPosition(pos);
-      if (!m_updateButton->visibility())
-        return m_updateButton->show();
-      return {};
-    }
-  }
-  if (m_updateButton->visibility())
-    return m_updateButton->hide();
-  return {};
-}
-
-std::expected<void, StarException> TitleScreen::initCharSelectionMenu() {
-  auto deleteDialog = Pane::create(m_guiContext);
-  if (!deleteDialog) return std::unexpected(std::move(deleteDialog.error()));
-  GuiReader reader(m_guiContext);
-  reader.registerCallback("delete", [dialog = *deleteDialog](Widget&) -> std::expected<void, StarException> { dialog->dismiss(); return {}; });
-  reader.registerCallback("cancel", [dialog = *deleteDialog](Widget&) -> std::expected<void, StarException> { dialog->dismiss(); return {}; });
-  auto assets = m_guiContext.root().assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  auto config = (*assets)->json("/interface/windowconfig/deletedialog.config");
-  if (!config) return std::unexpected(std::move(config.error()));
-  if (auto r = reader.construct(*config, **deleteDialog); !r) return std::unexpected(std::move(r.error()));
-  auto charSelectionMenu = CharSelectionPane::create(m_guiContext, m_playerStorage,
-      [this]() -> std::expected<void, StarException> {
-        if (m_titleState == TitleState::SinglePlayerSelectCharacter)
-          return switchState(TitleState::SinglePlayerCreateCharacter);
-        if (m_titleState == TitleState::MultiPlayerSelectCharacter)
-          return switchState(TitleState::MultiPlayerCreateCharacter);
-        return {};
-      }, [this](std::shared_ptr<Player> mainPlayer) -> std::expected<void, StarException> {
-        m_mainAppPlayer = std::move(mainPlayer);
-        auto uuid = m_mainAppPlayer->uuid();
-        if (!uuid) return std::unexpected(std::move(uuid.error()));
-        if (auto r = m_playerStorage->moveToFront(*uuid); !r) return std::unexpected(std::move(r.error()));
-        if (m_titleState == TitleState::SinglePlayerSelectCharacter)
-          return switchState(TitleState::StartSinglePlayer);
-        if (m_titleState == TitleState::MultiPlayerSelectCharacter)
-          return switchState(m_skipMultiPlayerConnection ? TitleState::StartMultiPlayer : TitleState::MultiPlayerConnect);
-        return {};
-      }, [this](Uuid playerUuid) -> std::expected<void, StarException> {
-        auto dialog = m_paneManager->registeredPane("deleteDialog");
-        if (!dialog) return std::unexpected(std::move(dialog.error()));
-        auto button = (*dialog)->fetchChild<ButtonWidget>("delete");
-        if (!button) return std::unexpected(std::move(button.error()));
-        (*button)->setCallback([this, playerUuid, dialog = *dialog](Widget&) -> std::expected<void, StarException> {
-          if (auto r = m_playerStorage->deletePlayer(playerUuid); !r) return std::unexpected(std::move(r.error()));
-          dialog->dismiss();
-          return {};
-        });
-        auto r = m_paneManager->displayRegisteredPane("deleteDialog");
-        if (!r) return std::unexpected(std::move(r.error()));
-        return {};
-      });
-  if (!charSelectionMenu) return std::unexpected(std::move(charSelectionMenu.error()));
-  (*charSelectionMenu)->setAnchor(PaneAnchor::Center);
-  (*charSelectionMenu)->lockPosition();
-  if (auto r = m_paneManager->registerPane("deleteDialog", PaneLayer::ModalWindow, *deleteDialog,
-      [menu = *charSelectionMenu](std::shared_ptr<Pane> const&) { return menu->updateCharacterPlates(); }); !r)
-    return std::unexpected(std::move(r.error()));
-  return m_paneManager->registerPane("charSelectionMenu", PaneLayer::Hud, *charSelectionMenu);
-}
-
-std::expected<void, StarException> TitleScreen::initCharCreationMenu() {
-  auto menu = CharCreationPane::create(m_guiContext, [this](std::shared_ptr<Player> newPlayer) -> std::expected<void, StarException> {
-    if (newPlayer) {
-      m_mainAppPlayer = std::move(newPlayer);
-      if (auto r = m_playerStorage->savePlayer(m_mainAppPlayer); !r) return std::unexpected(std::move(r.error()));
-      auto uuid = m_mainAppPlayer->uuid();
-      if (!uuid) return std::unexpected(std::move(uuid.error()));
-      if (auto r = m_playerStorage->moveToFront(*uuid); !r) return std::unexpected(std::move(r.error()));
-    }
-    return back();
-  });
-  if (!menu) return std::unexpected(std::move(menu.error()));
-  (*menu)->setAnchor(PaneAnchor::Center);
-  (*menu)->lockPosition();
-  return m_paneManager->registerPane("charCreationMenu", PaneLayer::Hud, *menu);
-}
-
-
-std::expected<void, StarException> TitleScreen::populateServerList(ListWidget& list) {
-  if (!m_serverList.is_null()) {
-    if (auto r = list.clear(); !r) return std::unexpected(std::move(r.error()));
-    auto servers = m_serverList.iterate_array();
-    if (!servers) return std::unexpected(std::move(servers.error()));
-    for (auto const& server : *servers) {
-      auto item = list.addItem();
-      if (!item) return std::unexpected(std::move(item.error()));
-      auto addressLabel = (*item)->fetchChild<LabelWidget>("address");
-      if (!addressLabel) return std::unexpected(std::move(addressLabel.error()));
-      auto address = server.get_string("address");
-      if (!address) return std::unexpected(std::move(address.error()));
-      if (auto r = (*addressLabel)->setText(*address); !r) return std::unexpected(std::move(r.error()));
-      auto accountLabel = (*item)->fetchChild<LabelWidget>("account");
-      if (!accountLabel) return std::unexpected(std::move(accountLabel.error()));
-      auto accountConfig = server.get("account", "");
-      if (!accountConfig) return std::unexpected(std::move(accountConfig.error()));
-      auto account = accountConfig->to_string();
-      if (!account) return std::unexpected(std::move(account.error()));
-      if (auto r = (*accountLabel)->setText(*account); !r) return std::unexpected(std::move(r.error()));
-      (*item)->setData(server);
-    }
-  }
-  return {};
-}
-
-std::expected<void, StarException> TitleScreen::initMultiPlayerMenu() {
-  auto multiplayer = Pane::create(m_guiContext);
-  if (!multiplayer) return std::unexpected(std::move(multiplayer.error()));
-  m_multiPlayerMenu = std::move(*multiplayer);
-  auto serverSelect = Pane::create(m_guiContext);
-  if (!serverSelect) return std::unexpected(std::move(serverSelect.error()));
-  m_serverSelectPane = std::move(*serverSelect);
-  GuiReader readerConnect(m_guiContext);
-  GuiReader readerServer(m_guiContext);
-  auto configuration = m_guiContext.root().configuration();
-  if (!configuration) return std::unexpected(std::move(configuration.error()));
-  auto servers = (*configuration)->get("serverList");
-  if (!servers) return std::unexpected(std::move(servers.error()));
-  m_serverList = std::move(*servers);
-  if (!m_serverList.is_type(Json::Type::Array))
-    m_serverList = JsonArray();
-  auto assets = m_guiContext.root().assets();
-  if (!assets) return std::unexpected(std::move(assets.error()));
-  readerServer.registerCallback("saveServer", [this](Widget&) -> std::expected<void, StarException> {
-    Json serverData = JsonObject{
-      {"address", multiPlayerAddress()}, {"account", multiPlayerAccount()},
-      {"port", multiPlayerPort()}, {"forceLegacy", multiPlayerForceLegacy()}
+    StringMap<WidgetCallbackFunc> buttonCallbacks;
+    buttonCallbacks["singleplayer"] = [this](Widget&) {
+        return switch_state_(TitleState::SinglePlayerSelectCharacter);
     };
-    auto list = m_serverSelectPane->fetchChild<ListWidget>("serverSelectArea.serverList");
-    if (!list) return std::unexpected(std::move(list.error()));
-    auto pos = (*list)->selectedItem();
-    auto updated = pos != npos ? m_serverList.set(pos, serverData) : m_serverList.insert(0, serverData);
-    if (!updated) return std::unexpected(std::move(updated.error()));
-    m_serverList = std::move(*updated);
-    if (auto r = populateServerList(**list); !r) return std::unexpected(std::move(r.error()));
-    auto configuration = m_guiContext.root().configuration();
-    if (!configuration) return std::unexpected(std::move(configuration.error()));
-    return (*configuration)->set("serverList", m_serverList);
-  });
-  auto serverConfig = (*assets)->json("/interface/windowconfig/serverselect.config");
-  if (!serverConfig) return std::unexpected(std::move(serverConfig.error()));
-  if (auto r = readerServer.construct(*serverConfig, *m_serverSelectPane); !r) return std::unexpected(std::move(r.error()));
-  auto serverList = m_serverSelectPane->fetchChild<ListWidget>("serverSelectArea.serverList");
-  if (!serverList) return std::unexpected(std::move(serverList.error()));
-  (*serverList)->registerMemberCallback("delete", [this, list = *serverList](Widget&) -> std::expected<void, StarException> {
-    if (auto pos = list->selectedItem(); pos != npos) {
-      auto updated = m_serverList.erase(pos);
-      if (!updated) return std::unexpected(std::move(updated.error()));
-      m_serverList = std::move(*updated);
+    buttonCallbacks["multiplayer"] = [this](Widget&) {
+        return switch_state_(TitleState::MultiPlayerSelectCharacter);
+    };
+    buttonCallbacks["options"] = [this](Widget&) { return switch_state_(TitleState::Options); };
+    buttonCallbacks["quit"] = [this](Widget&) { return switch_state_(TitleState::Quit); };
+    buttonCallbacks["back"] = [this](Widget&) { return back_(); };
+    buttonCallbacks["mods"] = [this](Widget&) { return switch_state_(TitleState::Mods); };
+    auto buttons = config->get_array("mainMenuButtons");
+    if (!buttons)
+        return std::unexpected(std::move(buttons.error()));
+    for (auto const& buttonConfig : *buttons) {
+        auto key = buttonConfig.get_string("key");
+        if (!key)
+            return std::unexpected(std::move(key.error()));
+        auto image = buttonConfig.get_string("button");
+        if (!image)
+            return std::unexpected(std::move(image.error()));
+        auto hover = buttonConfig.get_string("hover");
+        if (!hover)
+            return std::unexpected(std::move(hover.error()));
+        auto offsetConfig = buttonConfig.get("offset");
+        if (!offsetConfig)
+            return std::unexpected(std::move(offsetConfig.error()));
+        auto offset = json_to_vec2i(*offsetConfig);
+        if (!offset)
+            return std::unexpected(std::move(offset.error()));
+        auto callback = buttonCallbacks.get(*key);
+        if (!callback)
+            return std::unexpected(std::move(callback.error()));
+        auto rightAnchored = buttonConfig.get_bool("rightAnchored", false);
+        if (!rightAnchored)
+            return std::unexpected(std::move(rightAnchored.error()));
+        auto button = ButtonWidget::create(guiContext_, callback->get(), *image, *hover, "", "");
+        if (!button)
+            return std::unexpected(std::move(button.error()));
+        if (*key == "mods")
+            modsButton_ = *button;
+        (*button)->set_position(*offset);
+        if (*rightAnchored)
+            rightAnchoredButtons_.push_back({*button, *offset});
+        if (auto r = (*key == "back" ? *backMenu : mainMenu_)->add_child(*key, *button); !r)
+            return std::unexpected(std::move(r.error()));
     }
-    if (auto r = populateServerList(*list); !r) return std::unexpected(std::move(r.error()));
-    auto configuration = m_guiContext.root().configuration();
-    if (!configuration) return std::unexpected(std::move(configuration.error()));
-    return (*configuration)->set("serverList", m_serverList);
-  });
-  (*serverList)->setCallback([this, list = *serverList](Widget&) -> std::expected<void, StarException> {
-    if (auto selected = list->selectedWidget()) {
-      auto deleteButton = selected->findChild<ButtonWidget>("delete");
-      if (!deleteButton) return std::unexpected(std::move(deleteButton.error()));
-      if (*deleteButton && (*deleteButton)->isHovered())
+    GuiReader reader(guiContext_);
+    reader.register_callback("updates", [this](Widget&) -> std::expected<void, StarException> {
+        if (releaseCheck_.state() == ReleaseCheck::State::Available) {
+            auto const& controller = guiContext_.application_controller();
+            if (controller &&
+                controller->standalone_update_state() != StandaloneUpdateState::Unsupported) {
+                controller->start_standalone_update(releaseCheck_.latest_version());
+                refresh_update_button_();
+                return {};
+            }
+            refresh_update_button_(!controller || !controller->open_release_page());
+            return {};
+        }
+        if (releaseCheck_.state() != ReleaseCheck::State::Checking)
+            releaseCheck_.start();
+        refresh_update_button_();
         return {};
-      auto const& data = selected->data();
-      auto address = data.get_string("address", "");
-      if (!address) return std::unexpected(std::move(address.error()));
-      if (auto r = setMultiPlayerAddress(std::move(*address)); !r) return std::unexpected(std::move(r.error()));
-      auto port = data.get_string("port", "");
-      if (!port) return std::unexpected(std::move(port.error()));
-      if (auto r = setMultiPlayerPort(std::move(*port)); !r) return std::unexpected(std::move(r.error()));
-      auto account = data.get_string("account", "");
-      if (!account) return std::unexpected(std::move(account.error()));
-      if (auto r = setMultiPlayerAccount(std::move(*account)); !r) return std::unexpected(std::move(r.error()));
-      auto password = data.get_string("password", "");
-      if (!password) return std::unexpected(std::move(password.error()));
-      if (auto r = setMultiPlayerPassword(std::move(*password)); !r) return std::unexpected(std::move(r.error()));
-      auto legacy = data.get_bool("forceLegacy", false);
-      if (!legacy) return std::unexpected(std::move(legacy.error()));
-      if (auto r = setMultiPlayerForceLegacy(*legacy); !r) return std::unexpected(std::move(r.error()));
-      auto passwordWidget = m_multiPlayerMenu->fetchChild("password");
-      if (!passwordWidget) return std::unexpected(std::move(passwordWidget.error()));
-      if (*passwordWidget)
-        return (*passwordWidget)->focus();
+    });
+    auto updateLayout = (*assets)->json("/interface/title/updatebutton.config");
+    auto update = [&]() -> std::expected<void, StarException> {
+        if (!updateLayout)
+            return std::unexpected(std::move(updateLayout.error()));
+        // Build off-menu so that even a partially constructed optional layout cannot
+        // cover the main menu's input targets on failure.
+        auto staging = Pane::create(guiContext_);
+        if (!staging)
+            return std::unexpected(std::move(staging.error()));
+        if (auto r = reader.construct(*updateLayout, **staging); !r)
+            return r;
+        auto button = (*staging)->require_child<ButtonWidget>("updates");
+        if (!button)
+            return std::unexpected(std::move(button.error()));
+        while ((*staging)->num_children()) {
+            auto child = (*staging)->get_child_num(0);
+            if (!child)
+                return std::unexpected(std::move(child.error()));
+            if (auto r = mainMenu_->add_child((*child)->name(), *child); !r)
+                return r;
+        }
+        updateButton_ = std::move(*button);
+        return {};
+    }();
+    if (!update)
+        discard_update_button_(update.error());
+    mainMenu_->set_anchor(PaneAnchor::BottomLeft);
+    mainMenu_->lock_position();
+    (*backMenu)->determine_size_from_children();
+    (*backMenu)->set_anchor(PaneAnchor::BottomLeft);
+    (*backMenu)->lock_position();
+    auto background = Pane::create(guiContext_);
+    if (!background)
+        return std::unexpected(std::move(background.error()));
+    backgroundMenu_ = std::move(*background);
+    backgroundMenu_->set_anchor(PaneAnchor::BottomLeft);
+    backgroundMenu_->lock_position();
+    auto canvas = CanvasWidget::create(guiContext_);
+    if (!canvas)
+        return std::unexpected(std::move(canvas.error()));
+    if (auto r = backgroundMenu_->add_child("canvas", *canvas); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = backgroundMenu_->show(); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = paneManager_->register_pane("mainMenu", PaneLayer::Hud, mainMenu_); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = paneManager_->register_pane("backMenu", PaneLayer::Hud, *backMenu); !r)
+        return std::unexpected(std::move(r.error()));
+    scriptComponent_ = std::make_shared<ScriptComponent>(guiContext_.root());
+    auto luaRoot = LuaRoot::create(guiContext_.root());
+    if (!luaRoot)
+        return std::unexpected(std::move(luaRoot.error()));
+    if (auto r = scriptComponent_->set_lua_root(*luaRoot); !r)
+        return std::unexpected(std::move(r.error()));
+    auto backgroundCallbacks = lua_bindings::make_widget_callbacks(guiContext_, *backgroundMenu_);
+    if (!backgroundCallbacks)
+        return std::unexpected(std::move(backgroundCallbacks.error()));
+    if (auto r = scriptComponent_->add_callbacks("background", std::move(*backgroundCallbacks)); !r)
+        return std::unexpected(std::move(r.error()));
+    auto widgetCallbacks = lua_bindings::make_widget_callbacks(guiContext_, *mainMenu_);
+    if (!widgetCallbacks)
+        return std::unexpected(std::move(widgetCallbacks.error()));
+    if (auto r = scriptComponent_->add_callbacks("widget", std::move(*widgetCallbacks)); !r)
+        return std::unexpected(std::move(r.error()));
+    auto scriptConfig = config->get_array("scripts", JsonArray());
+    if (!scriptConfig)
+        return std::unexpected(std::move(scriptConfig.error()));
+    auto scripts = json_to_string_list(*scriptConfig);
+    if (!scripts)
+        return std::unexpected(std::move(scripts.error()));
+    if (auto r = scriptComponent_->set_scripts(std::move(*scripts)); !r)
+        return std::unexpected(std::move(r.error()));
+    auto initialized = recover_lua_script_error(scriptComponent_->init());
+    if (!initialized)
+        return std::unexpected(std::move(initialized.error()));
+    return {};
+}
+
+void TitleScreen::discard_update_button_(StarException const& error) {
+    EmergencyLog::warn("Ignoring update button: {}", error.what());
+    if (updateButton_) {
+        // A caption can fail inside this button's own input callback.
+        updateButton_->set_enabled(false);
+        if (auto hidden = updateButton_->hide(); !hidden)
+            EmergencyLog::warn("Could not hide update button: {}", hidden.error().what());
+        updateButton_.reset();
+    }
+}
+
+void TitleScreen::refresh_update_button_(bool openFailed) {
+    if (!updateButton_)
+        return;
+    String key;
+    auto state = releaseCheck_.state();
+    bool enabled = true;
+    switch (state) {
+        case ReleaseCheck::State::Idle:
+            key = "idle";
+            break;
+        case ReleaseCheck::State::Checking:
+            key = "checking";
+            enabled = false;
+            break;
+        case ReleaseCheck::State::Current:
+            key = "current";
+            break;
+        case ReleaseCheck::State::Available:
+            {
+                auto const& controller = guiContext_.application_controller();
+                updateState_ = controller ? controller->standalone_update_state()
+                                          : StandaloneUpdateState::Unsupported;
+                switch (updateState_) {
+                    case StandaloneUpdateState::Unsupported:
+                        key = openFailed ? String("openFailed") : String("releasePage");
+                        break;
+                    case StandaloneUpdateState::Ready:
+                        key = "available";
+                        break;
+                    case StandaloneUpdateState::Preparing:
+                        key = "preparing";
+                        enabled = false;
+                        break;
+                    case StandaloneUpdateState::Cancelling:
+                        key = "cancelling";
+                        enabled = false;
+                        break;
+                    case StandaloneUpdateState::Failed:
+                        key = "installFailed";
+                        break;
+                    case StandaloneUpdateState::Restarting:
+                        key = "restarting";
+                        enabled = false;
+                        break;
+                }
+                break;
+            }
+        case ReleaseCheck::State::Failed:
+            key = "failed";
+            break;
+    }
+    auto caption = updateButton_->data().get_string(key);
+    if (!caption)
+        return discard_update_button_(caption.error());
+    if (state == ReleaseCheck::State::Available && !openFailed) {
+        caption = caption->replace("<version>", releaseCheck_.latest_version());
+        if (!caption)
+            return discard_update_button_(caption.error());
+    }
+    updateButton_->set_text(*caption);
+    updateButton_->set_enabled(enabled);
+}
+
+std::expected<void, StarException> TitleScreen::position_update_button_(Vec2I const& viewport) {
+    constexpr int GAP = 2;
+    auto size = updateButton_->size();
+    // A layout without Mods gets the same bottom-right margin as a standalone button.
+    Vec2I anchor(viewport[0], GAP);
+    Vec2I anchorSize(0, size[1]);
+    if (modsButton_ && modsButton_->visibility() && modsButton_->parent()) {
+        anchor = modsButton_->position();
+        anchorSize = modsButton_->size();
+    }
+    int middle = anchor[1] + (anchorSize[1] - size[1]) / 2;
+    int right = viewport[0] - size[0] - GAP;
+    int top = viewport[1] - size[1] - GAP;
+    auto screen = RectI::with_size(Vec2I(), viewport);
+    for (Vec2I pos :
+         {Vec2I(anchor[0] - size[0] - GAP, middle), Vec2I(anchor[0] + anchorSize[0] + GAP, middle),
+          Vec2I(std::clamp(anchor[0], 0, std::max(0, right)), anchor[1] + anchorSize[1] + GAP),
+          Vec2I(std::clamp(anchor[0], 0, std::max(0, right)), anchor[1] - size[1] - GAP),
+          Vec2I(right, GAP), Vec2I(right, top), Vec2I(GAP, top)}) {
+        auto bounds = RectI::with_size(pos, size);
+        if (!screen.contains(bounds))
+            continue;
+        bool occupied = false;
+        for (std::size_t i = 0, n = mainMenu_->num_children(); i < n; ++i) {
+            auto child = mainMenu_->get_child_num(i);
+            if (!child)
+                return std::unexpected(std::move(child.error()));
+            if (*child != updateButton_ && (*child)->visibility() &&
+                bounds.intersects(RectI::with_size((*child)->position(), (*child)->size()),
+                                  false)) {
+                occupied = true;
+                break;
+            }
+        }
+        if (!occupied) {
+            updateButton_->set_position(pos);
+            if (!updateButton_->visibility())
+                return updateButton_->show();
+            return {};
+        }
+    }
+    if (updateButton_->visibility())
+        return updateButton_->hide();
+    return {};
+}
+
+std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
+    auto deleteDialog = Pane::create(guiContext_);
+    if (!deleteDialog)
+        return std::unexpected(std::move(deleteDialog.error()));
+    GuiReader reader(guiContext_);
+    reader.register_callback("delete",
+                             [dialog =
+                                  *deleteDialog](Widget&) -> std::expected<void, StarException> {
+                                 dialog->dismiss();
+                                 return {};
+                             });
+    reader.register_callback("cancel",
+                             [dialog =
+                                  *deleteDialog](Widget&) -> std::expected<void, StarException> {
+                                 dialog->dismiss();
+                                 return {};
+                             });
+    auto assets = guiContext_.root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/interface/windowconfig/deletedialog.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    if (auto r = reader.construct(*config, **deleteDialog); !r)
+        return std::unexpected(std::move(r.error()));
+    auto charSelectionMenu = CharSelectionPane::create(
+        guiContext_, playerStorage_,
+        [this]() -> std::expected<void, StarException> {
+            if (titleState_ == TitleState::SinglePlayerSelectCharacter)
+                return switch_state_(TitleState::SinglePlayerCreateCharacter);
+            if (titleState_ == TitleState::MultiPlayerSelectCharacter)
+                return switch_state_(TitleState::MultiPlayerCreateCharacter);
+            return {};
+        },
+        [this](std::shared_ptr<Player> mainPlayer) -> std::expected<void, StarException> {
+            mainAppPlayer_ = std::move(mainPlayer);
+            auto uuid = mainAppPlayer_->uuid();
+            if (!uuid)
+                return std::unexpected(std::move(uuid.error()));
+            if (auto r = playerStorage_->move_to_front(*uuid); !r)
+                return std::unexpected(std::move(r.error()));
+            if (titleState_ == TitleState::SinglePlayerSelectCharacter)
+                return switch_state_(TitleState::StartSinglePlayer);
+            if (titleState_ == TitleState::MultiPlayerSelectCharacter)
+                return switch_state_(skipMultiPlayerConnection_ ? TitleState::StartMultiPlayer
+                                                                : TitleState::MultiPlayerConnect);
+            return {};
+        },
+        [this](Uuid playerUuid) -> std::expected<void, StarException> {
+            auto dialog = paneManager_->registered_pane("deleteDialog");
+            if (!dialog)
+                return std::unexpected(std::move(dialog.error()));
+            auto button = (*dialog)->fetch_child<ButtonWidget>("delete");
+            if (!button)
+                return std::unexpected(std::move(button.error()));
+            (*button)->set_callback([this, playerUuid, dialog = *dialog](
+                                        Widget&) -> std::expected<void, StarException> {
+                if (auto r = playerStorage_->delete_player(playerUuid); !r)
+                    return std::unexpected(std::move(r.error()));
+                dialog->dismiss();
+                return {};
+            });
+            auto r = paneManager_->display_registered_pane("deleteDialog");
+            if (!r)
+                return std::unexpected(std::move(r.error()));
+            return {};
+        });
+    if (!charSelectionMenu)
+        return std::unexpected(std::move(charSelectionMenu.error()));
+    (*charSelectionMenu)->set_anchor(PaneAnchor::Center);
+    (*charSelectionMenu)->lock_position();
+    if (auto r =
+            paneManager_->register_pane("deleteDialog", PaneLayer::ModalWindow, *deleteDialog,
+                                        [menu = *charSelectionMenu](std::shared_ptr<Pane> const&) {
+                                            return menu->update_character_plates();
+                                        });
+        !r)
+        return std::unexpected(std::move(r.error()));
+    return paneManager_->register_pane("charSelectionMenu", PaneLayer::Hud, *charSelectionMenu);
+}
+
+std::expected<void, StarException> TitleScreen::init_char_creation_menu_() {
+    auto menu =
+        CharCreationPane::create(guiContext_,
+                                 [this](std::shared_ptr<Player> newPlayer)
+                                     -> std::expected<void, StarException> {
+                                     if (newPlayer) {
+                                         mainAppPlayer_ = std::move(newPlayer);
+                                         if (auto r = playerStorage_->save_player(*mainAppPlayer_);
+                                             !r)
+                                             return std::unexpected(std::move(r.error()));
+                                         auto uuid = mainAppPlayer_->uuid();
+                                         if (!uuid)
+                                             return std::unexpected(std::move(uuid.error()));
+                                         if (auto r = playerStorage_->move_to_front(*uuid); !r)
+                                             return std::unexpected(std::move(r.error()));
+                                     }
+                                     return back_();
+                                 });
+    if (!menu)
+        return std::unexpected(std::move(menu.error()));
+    (*menu)->set_anchor(PaneAnchor::Center);
+    (*menu)->lock_position();
+    return paneManager_->register_pane("charCreationMenu", PaneLayer::Hud, *menu);
+}
+
+std::expected<void, StarException> TitleScreen::populate_server_list_(ListWidget& list) {
+    if (!serverList_.is_null()) {
+        if (auto r = list.clear(); !r)
+            return std::unexpected(std::move(r.error()));
+        auto servers = serverList_.iterate_array();
+        if (!servers)
+            return std::unexpected(std::move(servers.error()));
+        for (auto const& server : *servers) {
+            auto item = list.add_item();
+            if (!item)
+                return std::unexpected(std::move(item.error()));
+            auto addressLabel = (*item)->fetch_child<LabelWidget>("address");
+            if (!addressLabel)
+                return std::unexpected(std::move(addressLabel.error()));
+            auto address = server.get_string("address");
+            if (!address)
+                return std::unexpected(std::move(address.error()));
+            if (auto r = (*addressLabel)->set_text(*address); !r)
+                return std::unexpected(std::move(r.error()));
+            auto accountLabel = (*item)->fetch_child<LabelWidget>("account");
+            if (!accountLabel)
+                return std::unexpected(std::move(accountLabel.error()));
+            auto accountConfig = server.get("account", "");
+            if (!accountConfig)
+                return std::unexpected(std::move(accountConfig.error()));
+            auto account = accountConfig->to_string();
+            if (!account)
+                return std::unexpected(std::move(account.error()));
+            if (auto r = (*accountLabel)->set_text(*account); !r)
+                return std::unexpected(std::move(r.error()));
+            (*item)->set_data(server);
+        }
     }
     return {};
-  });
-  readerConnect.registerCallback("address", [this](Widget& obj) -> std::expected<void, StarException> {
-    auto widget = convert_ref<TextBoxWidget>(obj);
-    if (!widget)
-      return std::unexpected(std::move(widget.error()));
-    auto text = widget->get().getText().trim();
-    if (!text)
-      return std::unexpected(std::move(text.error()));
-    m_connectionAddress = std::move(*text);
-    auto save = m_serverSelectPane->fetchChild<ButtonWidget>("save");
-    if (!save)
-      return std::unexpected(std::move(save.error()));
-    auto length = m_connectionAddress.length();
-    if (!length)
-      return std::unexpected(std::move(length.error()));
-    return (*save)->setVisibility(*length > 0);
-  });
-  readerConnect.registerCallback("port", [this](Widget& obj) -> std::expected<void, StarException> {
-    auto widget = convert_ref<TextBoxWidget>(obj);
-    if (!widget)
-      return std::unexpected(std::move(widget.error()));
-    auto text = widget->get().getText().trim();
-    if (!text)
-      return std::unexpected(std::move(text.error()));
-    m_connectionPort = std::move(*text);
-    return {};
-  });
-  readerConnect.registerCallback("account", [this](Widget& obj) -> std::expected<void, StarException> {
-    auto widget = convert_ref<TextBoxWidget>(obj);
-    if (!widget)
-      return std::unexpected(std::move(widget.error()));
-    auto text = widget->get().getText().trim();
-    if (!text)
-      return std::unexpected(std::move(text.error()));
-    m_account = std::move(*text);
-    return {};
-  });
-  readerConnect.registerCallback("password", [this](Widget& obj) -> std::expected<void, StarException> {
-    auto widget = convert_ref<TextBoxWidget>(obj);
-    if (!widget)
-      return std::unexpected(std::move(widget.error()));
-    auto text = widget->get().getText().trim();
-    if (!text)
-      return std::unexpected(std::move(text.error()));
-    m_password = std::move(*text);
-    return {};
-  });
-  readerConnect.registerCallback("legacyCheckbox", [this](Widget& obj) -> std::expected<void, StarException> {
-    auto widget = convert_ref<ButtonWidget>(obj);
-    if (!widget)
-      return std::unexpected(std::move(widget.error()));
-    m_forceLegacy = widget->get().isChecked();
-    return {};
-  });
-  readerConnect.registerCallback("connect", [this](Widget&) { return switchState(TitleState::StartMultiPlayer); });
-  auto connectConfig = (*assets)->json("/interface/windowconfig/multiplayer.config");
-  if (!connectConfig) return std::unexpected(std::move(connectConfig.error()));
-  if (auto r = readerConnect.construct(*connectConfig, *m_multiPlayerMenu); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = populateServerList(**serverList); !r) return std::unexpected(std::move(r.error()));
-  if (auto r = m_paneManager->registerPane("multiplayerMenu", PaneLayer::Hud, m_multiPlayerMenu); !r) return std::unexpected(std::move(r.error()));
-  return m_paneManager->registerPane("serverSelect", PaneLayer::Hud, m_serverSelectPane,
-      [list = *serverList](std::shared_ptr<Pane> const&) { return list->clearSelected(); });
 }
 
-std::expected<void, StarException> TitleScreen::initOptionsMenu(std::shared_ptr<UniverseClient> client) {
-  auto menu = OptionsMenu::create(m_guiContext, *m_paneManager, std::move(client));
-  if (!menu) return std::unexpected(std::move(menu.error()));
-  m_optionsMenu = *menu;
-  (*menu)->setAnchor(PaneAnchor::Center);
-  (*menu)->lockPosition();
-  return m_paneManager->registerPane("optionsMenu", PaneLayer::Hud, *menu,
-      [this](std::shared_ptr<Pane> const&) { return back(); });
+std::expected<void, StarException> TitleScreen::init_multi_player_menu_() {
+    auto multiplayer = Pane::create(guiContext_);
+    if (!multiplayer)
+        return std::unexpected(std::move(multiplayer.error()));
+    multiPlayerMenu_ = std::move(*multiplayer);
+    auto serverSelect = Pane::create(guiContext_);
+    if (!serverSelect)
+        return std::unexpected(std::move(serverSelect.error()));
+    serverSelectPane_ = std::move(*serverSelect);
+    GuiReader readerConnect(guiContext_);
+    GuiReader readerServer(guiContext_);
+    auto configuration = guiContext_.root().configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    auto servers = (*configuration)->get("serverList");
+    if (!servers)
+        return std::unexpected(std::move(servers.error()));
+    serverList_ = std::move(*servers);
+    if (!serverList_.is_type(Json::Type::Array))
+        serverList_ = JsonArray();
+    auto assets = guiContext_.root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    readerServer
+        .register_callback("saveServer", [this](Widget&) -> std::expected<void, StarException> {
+            Json serverData = JsonObject{{"address", multi_player_address()},
+                                         {"account", multi_player_account()},
+                                         {"port", multi_player_port()},
+                                         {"forceLegacy", multi_player_force_legacy()}};
+            auto list = serverSelectPane_->fetch_child<ListWidget>("serverSelectArea.serverList");
+            if (!list)
+                return std::unexpected(std::move(list.error()));
+            auto pos = (*list)->selected_item();
+            auto updated =
+                pos != npos ? serverList_.set(pos, serverData) : serverList_.insert(0, serverData);
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+            serverList_ = std::move(*updated);
+            if (auto r = populate_server_list_(**list); !r)
+                return std::unexpected(std::move(r.error()));
+            auto configuration = guiContext_.root().configuration();
+            if (!configuration)
+                return std::unexpected(std::move(configuration.error()));
+            return (*configuration)->set("serverList", serverList_);
+        });
+    auto serverConfig = (*assets)->json("/interface/windowconfig/serverselect.config");
+    if (!serverConfig)
+        return std::unexpected(std::move(serverConfig.error()));
+    if (auto r = readerServer.construct(*serverConfig, *serverSelectPane_); !r)
+        return std::unexpected(std::move(r.error()));
+    auto serverList = serverSelectPane_->fetch_child<ListWidget>("serverSelectArea.serverList");
+    if (!serverList)
+        return std::unexpected(std::move(serverList.error()));
+    (*serverList)
+        ->register_member_callback("delete",
+                                   [this, list = *serverList](
+                                       Widget&) -> std::expected<void, StarException> {
+                                       if (auto pos = list->selected_item(); pos != npos) {
+                                           auto updated = serverList_.erase(pos);
+                                           if (!updated)
+                                               return std::unexpected(std::move(updated.error()));
+                                           serverList_ = std::move(*updated);
+                                       }
+                                       if (auto r = populate_server_list_(*list); !r)
+                                           return std::unexpected(std::move(r.error()));
+                                       auto configuration = guiContext_.root().configuration();
+                                       if (!configuration)
+                                           return std::unexpected(std::move(configuration.error()));
+                                       return (*configuration)->set("serverList", serverList_);
+                                   });
+    (*serverList)
+        ->set_callback([this, list = *serverList](Widget&) -> std::expected<void, StarException> {
+            if (auto selected = list->selected_widget()) {
+                auto deleteButton = selected->find_child<ButtonWidget>("delete");
+                if (!deleteButton)
+                    return std::unexpected(std::move(deleteButton.error()));
+                if (*deleteButton && (*deleteButton)->is_hovered())
+                    return {};
+                auto const& data = selected->data();
+                auto address = data.get_string("address", "");
+                if (!address)
+                    return std::unexpected(std::move(address.error()));
+                if (auto r = set_multi_player_address(std::move(*address)); !r)
+                    return std::unexpected(std::move(r.error()));
+                auto port = data.get_string("port", "");
+                if (!port)
+                    return std::unexpected(std::move(port.error()));
+                if (auto r = set_multi_player_port(std::move(*port)); !r)
+                    return std::unexpected(std::move(r.error()));
+                auto account = data.get_string("account", "");
+                if (!account)
+                    return std::unexpected(std::move(account.error()));
+                if (auto r = set_multi_player_account(std::move(*account)); !r)
+                    return std::unexpected(std::move(r.error()));
+                auto password = data.get_string("password", "");
+                if (!password)
+                    return std::unexpected(std::move(password.error()));
+                if (auto r = set_multi_player_password(std::move(*password)); !r)
+                    return std::unexpected(std::move(r.error()));
+                auto legacy = data.get_bool("forceLegacy", false);
+                if (!legacy)
+                    return std::unexpected(std::move(legacy.error()));
+                if (auto r = set_multi_player_force_legacy(*legacy); !r)
+                    return std::unexpected(std::move(r.error()));
+                auto passwordWidget = multiPlayerMenu_->fetch_child("password");
+                if (!passwordWidget)
+                    return std::unexpected(std::move(passwordWidget.error()));
+                if (*passwordWidget)
+                    return (*passwordWidget)->focus();
+            }
+            return {};
+        });
+    readerConnect.register_callback("address",
+                                    [this](Widget& obj) -> std::expected<void, StarException> {
+                                        auto widget = convert_ref<TextBoxWidget>(obj);
+                                        if (!widget)
+                                            return std::unexpected(std::move(widget.error()));
+                                        auto text = widget->get().get_text().trim();
+                                        if (!text)
+                                            return std::unexpected(std::move(text.error()));
+                                        connectionAddress_ = std::move(*text);
+                                        auto save =
+                                            serverSelectPane_->fetch_child<ButtonWidget>("save");
+                                        if (!save)
+                                            return std::unexpected(std::move(save.error()));
+                                        auto length = connectionAddress_.length();
+                                        if (!length)
+                                            return std::unexpected(std::move(length.error()));
+                                        return (*save)->set_visibility(*length > 0);
+                                    });
+    readerConnect.register_callback("port",
+                                    [this](Widget& obj) -> std::expected<void, StarException> {
+                                        auto widget = convert_ref<TextBoxWidget>(obj);
+                                        if (!widget)
+                                            return std::unexpected(std::move(widget.error()));
+                                        auto text = widget->get().get_text().trim();
+                                        if (!text)
+                                            return std::unexpected(std::move(text.error()));
+                                        connectionPort_ = std::move(*text);
+                                        return {};
+                                    });
+    readerConnect.register_callback("account",
+                                    [this](Widget& obj) -> std::expected<void, StarException> {
+                                        auto widget = convert_ref<TextBoxWidget>(obj);
+                                        if (!widget)
+                                            return std::unexpected(std::move(widget.error()));
+                                        auto text = widget->get().get_text().trim();
+                                        if (!text)
+                                            return std::unexpected(std::move(text.error()));
+                                        account_ = std::move(*text);
+                                        return {};
+                                    });
+    readerConnect.register_callback("password",
+                                    [this](Widget& obj) -> std::expected<void, StarException> {
+                                        auto widget = convert_ref<TextBoxWidget>(obj);
+                                        if (!widget)
+                                            return std::unexpected(std::move(widget.error()));
+                                        auto text = widget->get().get_text().trim();
+                                        if (!text)
+                                            return std::unexpected(std::move(text.error()));
+                                        password_ = std::move(*text);
+                                        return {};
+                                    });
+    readerConnect.register_callback("legacyCheckbox",
+                                    [this](Widget& obj) -> std::expected<void, StarException> {
+                                        auto widget = convert_ref<ButtonWidget>(obj);
+                                        if (!widget)
+                                            return std::unexpected(std::move(widget.error()));
+                                        forceLegacy_ = widget->get().is_checked();
+                                        return {};
+                                    });
+    readerConnect.register_callback("connect", [this](Widget&) {
+        return switch_state_(TitleState::StartMultiPlayer);
+    });
+    auto connectConfig = (*assets)->json("/interface/windowconfig/multiplayer.config");
+    if (!connectConfig)
+        return std::unexpected(std::move(connectConfig.error()));
+    if (auto r = readerConnect.construct(*connectConfig, *multiPlayerMenu_); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = populate_server_list_(**serverList); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = paneManager_->register_pane("multiplayerMenu", PaneLayer::Hud, multiPlayerMenu_);
+        !r)
+        return std::unexpected(std::move(r.error()));
+    return paneManager_->register_pane("serverSelect", PaneLayer::Hud, serverSelectPane_,
+                                       [list = *serverList](std::shared_ptr<Pane> const&) {
+                                           return list->clear_selected();
+                                       });
 }
 
-std::expected<void, StarException> TitleScreen::initModsMenu() {
-  auto menu = ModsMenu::create(m_guiContext);
-  if (!menu) return std::unexpected(std::move(menu.error()));
-  (*menu)->setAnchor(PaneAnchor::Center);
-  (*menu)->lockPosition();
-  return m_paneManager->registerPane("modsMenu", PaneLayer::Hud, *menu,
-      [this](std::shared_ptr<Pane> const&) { return back(); });
+std::expected<void, StarException>
+TitleScreen::init_options_menu_(std::shared_ptr<UniverseClient> client) {
+    auto menu = OptionsMenu::create(guiContext_, *paneManager_, std::move(client));
+    if (!menu)
+        return std::unexpected(std::move(menu.error()));
+    optionsMenu_ = *menu;
+    (*menu)->set_anchor(PaneAnchor::Center);
+    (*menu)->lock_position();
+    return paneManager_->register_pane("optionsMenu", PaneLayer::Hud, *menu,
+                                       [this](std::shared_ptr<Pane> const&) { return back_(); });
 }
 
-std::expected<void, StarException> TitleScreen::switchState(TitleState titleState) {
-  if (m_titleState == titleState)
-    return {};
-  if (auto r = m_paneManager->dismissAllPanes(); !r) return std::unexpected(std::move(r.error()));
-  m_titleState = titleState;
-  // Entering another menu or quitting withdraws consent to restart. The
-  // helper receives EOF, not COMMIT, while the client stays interactive.
-  if (titleState != TitleState::Main && m_updateState == StandaloneUpdateState::Preparing)
-    if (auto const& controller = m_guiContext.applicationController())
-      controller->cancelStandaloneUpdate();
-  // Leaving the multiplayer menus forgets the skipped connection screen.
-  if (m_titleState < TitleState::MultiPlayerSelectCharacter || m_titleState > TitleState::MultiPlayerConnect)
-    m_skipMultiPlayerConnection = false;
-  if (titleState == TitleState::Main) {
-    if (auto r = m_paneManager->displayRegisteredPane("mainMenu"); !r) return std::unexpected(std::move(r.error()));
-  } else {
-    if (auto r = m_paneManager->displayRegisteredPane("backMenu"); !r) return std::unexpected(std::move(r.error()));
-    if (titleState == TitleState::Options) {
-      if (auto r = m_paneManager->displayRegisteredPane("optionsMenu"); !r) return std::unexpected(std::move(r.error()));
-    } else if (titleState == TitleState::Mods) {
-      if (auto r = m_paneManager->displayRegisteredPane("modsMenu"); !r) return std::unexpected(std::move(r.error()));
-    } else if (titleState == TitleState::SinglePlayerSelectCharacter || titleState == TitleState::MultiPlayerSelectCharacter) {
-      if (auto r = m_paneManager->displayRegisteredPane("charSelectionMenu"); !r) return std::unexpected(std::move(r.error()));
-    } else if (titleState == TitleState::SinglePlayerCreateCharacter || titleState == TitleState::MultiPlayerCreateCharacter) {
-      if (auto r = m_paneManager->displayRegisteredPane("charCreationMenu"); !r) return std::unexpected(std::move(r.error()));
-    } else if (titleState == TitleState::MultiPlayerConnect) {
-      if (auto cleared = m_multiPlayerMenu->setLabel("connectionError", ""); !cleared)
-        return std::unexpected(std::move(cleared.error()));
-      if (auto r = m_paneManager->displayRegisteredPane("multiplayerMenu"); !r) return std::unexpected(std::move(r.error()));
-      if (auto r = m_paneManager->displayRegisteredPane("serverSelect"); !r) return std::unexpected(std::move(r.error()));
-      auto addressWidget = m_multiPlayerMenu->fetchChild("address");
-      if (!addressWidget) return std::unexpected(std::move(addressWidget.error()));
-      if (*addressWidget) {
-        if (auto r = (*addressWidget)->focus(); !r) return std::unexpected(std::move(r.error()));
-      }
+std::expected<void, StarException> TitleScreen::init_mods_menu_() {
+    auto menu = ModsMenu::create(guiContext_);
+    if (!menu)
+        return std::unexpected(std::move(menu.error()));
+    (*menu)->set_anchor(PaneAnchor::Center);
+    (*menu)->lock_position();
+    return paneManager_->register_pane("modsMenu", PaneLayer::Hud, *menu,
+                                       [this](std::shared_ptr<Pane> const&) { return back_(); });
+}
+
+std::expected<void, StarException> TitleScreen::switch_state_(TitleState titleState) {
+    if (titleState_ == titleState)
+        return {};
+    if (auto r = paneManager_->dismiss_all_panes(); !r)
+        return std::unexpected(std::move(r.error()));
+    titleState_ = titleState;
+    // Entering another menu or quitting withdraws consent to restart. The
+    // helper receives EOF, not COMMIT, while the client stays interactive.
+    if (titleState != TitleState::Main && updateState_ == StandaloneUpdateState::Preparing)
+        if (auto const& controller = guiContext_.application_controller())
+            controller->cancel_standalone_update();
+    // Leaving the multiplayer menus forgets the skipped connection screen.
+    if (titleState_ < TitleState::MultiPlayerSelectCharacter ||
+        titleState_ > TitleState::MultiPlayerConnect)
+        skipMultiPlayerConnection_ = false;
+    if (titleState == TitleState::Main) {
+        if (auto r = paneManager_->display_registered_pane("mainMenu"); !r)
+            return std::unexpected(std::move(r.error()));
+    } else {
+        if (auto r = paneManager_->display_registered_pane("backMenu"); !r)
+            return std::unexpected(std::move(r.error()));
+        if (titleState == TitleState::Options) {
+            if (auto r = paneManager_->display_registered_pane("optionsMenu"); !r)
+                return std::unexpected(std::move(r.error()));
+        } else if (titleState == TitleState::Mods) {
+            if (auto r = paneManager_->display_registered_pane("modsMenu"); !r)
+                return std::unexpected(std::move(r.error()));
+        } else if (titleState == TitleState::SinglePlayerSelectCharacter ||
+                   titleState == TitleState::MultiPlayerSelectCharacter) {
+            if (auto r = paneManager_->display_registered_pane("charSelectionMenu"); !r)
+                return std::unexpected(std::move(r.error()));
+        } else if (titleState == TitleState::SinglePlayerCreateCharacter ||
+                   titleState == TitleState::MultiPlayerCreateCharacter) {
+            if (auto r = paneManager_->display_registered_pane("charCreationMenu"); !r)
+                return std::unexpected(std::move(r.error()));
+        } else if (titleState == TitleState::MultiPlayerConnect) {
+            if (auto cleared = multiPlayerMenu_->set_label("connectionError", ""); !cleared)
+                return std::unexpected(std::move(cleared.error()));
+            if (auto r = paneManager_->display_registered_pane("multiplayerMenu"); !r)
+                return std::unexpected(std::move(r.error()));
+            if (auto r = paneManager_->display_registered_pane("serverSelect"); !r)
+                return std::unexpected(std::move(r.error()));
+            auto addressWidget = multiPlayerMenu_->fetch_child("address");
+            if (!addressWidget)
+                return std::unexpected(std::move(addressWidget.error()));
+            if (*addressWidget) {
+                if (auto r = (*addressWidget)->focus(); !r)
+                    return std::unexpected(std::move(r.error()));
+            }
+        }
     }
-  }
-  if (titleState == TitleState::Quit)
-    m_music_track_manager.cancel_all();
-  return {};
+    if (titleState == TitleState::Quit)
+        musicTrackManager_.cancel_all();
+    return {};
 }
 
-std::expected<void, StarException> TitleScreen::back() {
-  if (m_titleState == TitleState::Options || m_titleState == TitleState::Mods ||
-      m_titleState == TitleState::SinglePlayerSelectCharacter || m_titleState == TitleState::MultiPlayerSelectCharacter)
-    return switchState(TitleState::Main);
-  if (m_titleState == TitleState::SinglePlayerCreateCharacter)
-    return switchState(TitleState::SinglePlayerSelectCharacter);
-  if (m_titleState == TitleState::MultiPlayerCreateCharacter || m_titleState == TitleState::MultiPlayerConnect)
-    return switchState(TitleState::MultiPlayerSelectCharacter);
-  return {};
+std::expected<void, StarException> TitleScreen::back_() {
+    if (titleState_ == TitleState::Options || titleState_ == TitleState::Mods ||
+        titleState_ == TitleState::SinglePlayerSelectCharacter ||
+        titleState_ == TitleState::MultiPlayerSelectCharacter)
+        return switch_state_(TitleState::Main);
+    if (titleState_ == TitleState::SinglePlayerCreateCharacter)
+        return switch_state_(TitleState::SinglePlayerSelectCharacter);
+    if (titleState_ == TitleState::MultiPlayerCreateCharacter ||
+        titleState_ == TitleState::MultiPlayerConnect)
+        return switch_state_(TitleState::MultiPlayerSelectCharacter);
+    return {};
 }
 
-std::expected<void, StarException> TitleScreen::renderCursor() {
-  Vec2I cursorPos = m_cursorScreenPos;
-  Vec2I cursorSize = m_cursor->size();
-  Vec2I cursorOffset = m_cursor->offset();
-  float cursorScale = m_cursor->scale(interfaceScale());
-  auto drawable = m_cursor->drawable();
-  if (!drawable) return std::unexpected(std::move(drawable.error()));
-  cursorPos[0] -= cursorOffset[0] * cursorScale;
-  cursorPos[1] -= (cursorSize[1] - cursorOffset[1]) * cursorScale;
-  auto hardwareCursor = m_guiContext.trySetCursor(*drawable, cursorOffset, cursorScale);
-  if (!hardwareCursor) return std::unexpected(std::move(hardwareCursor.error()));
-  if (!*hardwareCursor)
-    return m_guiContext.drawDrawable(*drawable, Vec2F(cursorPos), cursorScale);
-  return {};
+std::expected<void, StarException> TitleScreen::render_cursor_() {
+    Vec2F cursorPos(cursorScreenPos_);
+    Vec2I cursorSize = cursor_->size();
+    Vec2I cursorOffset = cursor_->offset();
+    float cursorScale = cursor_->scale(interface_scale_());
+    auto drawable = cursor_->drawable();
+    if (!drawable)
+        return std::unexpected(std::move(drawable.error()));
+    cursorPos[0] -= cursorOffset[0] * cursorScale;
+    cursorPos[1] -= (cursorSize[1] - cursorOffset[1]) * cursorScale;
+    auto hardwareCursor = guiContext_.try_set_cursor(*drawable, cursorOffset, cursorScale);
+    if (!hardwareCursor)
+        return std::unexpected(std::move(hardwareCursor.error()));
+    if (!*hardwareCursor)
+        return guiContext_.draw_drawable(*drawable, cursorPos, cursorScale);
+    return {};
 }
 
-float TitleScreen::interfaceScale() const {
-  return m_guiContext.interfaceScale();
+float TitleScreen::interface_scale_() const {
+    return guiContext_.interface_scale();
 }
 
-
-}
+}  // namespace Star

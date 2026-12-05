@@ -36,9 +36,9 @@ The standalone interpreter/compiler and upstream build files are not built.
 
 [libsodium](https://libsodium.org/)
 ---------------------------------
-Ed25519 signing and verification use the system or vcpkg libsodium library
-(1.0.21 or newer, including its corrected main-subgroup validation).
-The former bundled Curve25519/Ed25519 implementation is no longer used.
+SHA-256 hashing and Ed25519 signing and verification use the system or vcpkg
+libsodium library (1.0.21 or newer, including its corrected Ed25519
+main-subgroup validation).
 
 > ISC License
 >
@@ -56,6 +56,41 @@ The former bundled Curve25519/Ed25519 implementation is no longer used.
 > WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 > ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 > OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+[GoogleTest](https://github.com/google/googletest)
+------------------------------------------------
+Only the test executables link GoogleTest, using the external static package
+from vcpkg or Nix. The packaged BSD 3-Clause license is reproduced here for
+redistributions that include those executables.
+
+> Copyright 2008, Google Inc.
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions are
+> met:
+>
+> * Redistributions of source code must retain the above copyright
+>   notice, this list of conditions and the following disclaimer.
+> * Redistributions in binary form must reproduce the above
+>   copyright notice, this list of conditions and the following disclaimer
+>   in the documentation and/or other materials provided with the
+>   distribution.
+> * Neither the name of Google Inc. nor the names of its
+>   contributors may be used to endorse or promote products derived from
+>   this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+> "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+> LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+> A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+> OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+> SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+> LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+> DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+> THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+> (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+> OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 [SDL - Simple DirectMedia Layer](https://www.libsdl.org/)
 --------------------------------------------
@@ -78,8 +113,76 @@ The former bundled Curve25519/Ed25519 implementation is no longer used.
 > 	 misrepresented as being the original software.
 > 3. This notice may not be removed or altered from any source distribution.
 
+[libspng](https://libspng.org/)
+------------------------------
+The engine uses libspng for PNG decoding and encoding. Its libpng-derived
+optimizations are covered by the PNG Reference Library License version 2 below.
+
+> BSD 2-Clause License
+>
+> Copyright (c) 2018-2023, Randy <randy408@protonmail.com>
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions are met:
+>
+> * Redistributions of source code must retain the above copyright notice, this
+>   list of conditions and the following disclaimer.
+>
+> * Redistributions in binary form must reproduce the above copyright notice,
+>   this list of conditions and the following disclaimer in the documentation
+>   and/or other materials provided with the distribution.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+> AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+> IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+> DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+> FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+> DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+> SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+> CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+> OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+> OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 [libpng PNG reference library](https://www.libpng.org/)
 ------------------------------------------
+Qt and other dependencies that use libpng retain it independently of the engine.
+
+> PNG Reference Library License version 2
+>
+> * Copyright (c) 1995-2026 The PNG Reference Library Authors.
+> * Copyright (c) 2018-2026 Cosmin Truta.
+> * Copyright (c) 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson.
+> * Copyright (c) 1996-1997 Andreas Dilger.
+> * Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+>
+> The software is supplied "as is", without warranty of any kind,
+> express or implied, including, without limitation, the warranties
+> of merchantability, fitness for a particular purpose, title, and
+> non-infringement.  In no event shall the Copyright owners, or
+> anyone distributing the software, be liable for any damages or
+> other liability, whether in contract, tort or otherwise, arising
+> from, out of, or in connection with the software, or the use or
+> other dealings in the software, even if advised of the possibility
+> of such damage.
+>
+> Permission is hereby granted to use, copy, modify, and distribute
+> this software, or portions hereof, for any purpose, without fee,
+> subject to the following restrictions:
+>
+> 1. The origin of this software must not be misrepresented; you
+>    must not claim that you wrote the original software.  If you
+>    use this software in a product, an acknowledgment in the product
+>    documentation would be appreciated, but is not required.
+>
+> 2. Altered source versions must be plainly marked as such, and must
+>    not be misrepresented as being the original software.
+>
+> 3. This Copyright notice may not be removed or altered from any
+>    source or altered source distribution.
+
+Historical PNG Reference Library License version 1:
+
 > COPYRIGHT NOTICE, DISCLAIMER, and LICENSE:
 >
 > If you modify libpng you may insert additional notices immediately following
@@ -250,63 +353,34 @@ The former bundled Curve25519/Ed25519 implementation is no longer used.
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
-[The xxHash algorithm implementation by Yann Collet](https://github.com/Cyan4973/xxHash)
+[xxHash 0.8.3 by Yann Collet](https://github.com/Cyan4973/xxHash/tree/v0.8.3)
 --------------------------------------------------------------------------------
-> Copyright (c) 2012-2014, Yann Collet
-> All rights reserved.
->
-> Redistribution and use in source and binary forms, with or without modification,
-> are permitted provided that the following conditions are met:
->
-> * Redistributions of source code must retain the above copyright notice, this
->   list of conditions and the following disclaimer.
->
-> * Redistributions in binary form must reproduce the above copyright notice, this
->   list of conditions and the following disclaimer in the documentation and/or
->   other materials provided with the distribution.
->
-> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-> ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-> WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-> DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
-> ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-> (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-> LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-> ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-> (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-> SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+The engine compiles the BSD-2-Clause `xxhash.h` inline. It does not link
+`libxxhash` or ship the separately licensed `xxhsum` program.
 
-[The OpenGL Extension Wrangler Library](https://glew.sourceforge.net/)
--------------------------------------------------------------
-> The OpenGL Extension Wrangler Library
-> Copyright (C) 2008-2015, Nigel Stewart <nigels[]users sourceforge net>
-> Copyright (C) 2002-2008, Milan Ikits <milan ikits[]ieee org>
-> Copyright (C) 2002-2008, Marcelo E. Magallon <mmagallo[]debian org>
-> Copyright (C) 2002, Lev Povalahev
-> All rights reserved.
+> Copyright (C) 2012-2023 Yann Collet
 >
 > Redistribution and use in source and binary forms, with or without
-> modification, are permitted provided that the following conditions are met:
+> modification, are permitted provided that the following conditions are
+> met:
 >
-> * Redistributions of source code must retain the above copyright notice,
->   this list of conditions and the following disclaimer.
-> * Redistributions in binary form must reproduce the above copyright notice,
->   this list of conditions and the following disclaimer in the documentation
->   and/or other materials provided with the distribution.
-> * The name of the author may be used to endorse or promote products
->   derived from this software without specific prior written permission.
+> * Redistributions of source code must retain the above copyright
+>   notice, this list of conditions and the following disclaimer.
+> * Redistributions in binary form must reproduce the above copyright
+>   notice, this list of conditions and the following disclaimer in the
+>   documentation and/or other materials provided with the distribution.
 >
-> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-> AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-> IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-> ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
-> LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-> CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
-> SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-> INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-> CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-> ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
-> THE POSSIBILITY OF SUCH DAMAGE.
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+> "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+> LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+> A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+> OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+> SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+> LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+> DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+> THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+> (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+> OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Open Source Software used by the Qt Maintenance Tools
 ==================================================
@@ -507,6 +581,30 @@ The glslang license includes its additional third-party notices.
 Project-specific Nix changes make shaderc use installed static glslang and
 SPIRV-Tools targets and exclude imported archives from its archive combiner.
 These build-system changes do not change the upstream licenses.
+
+[Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT)
+------------------------------------------------------------------------------------------------
+> Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved. (v3.3.0)
+>
+> Copyright (c) 2017-2026 Advanced Micro Devices, Inc. All rights reserved. (v3.4.0)
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
 
 Vulkan loader, shaderc and SPIRV-Tools (Apache-2.0)
 ---------------------------------------------------

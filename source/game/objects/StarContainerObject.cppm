@@ -74,115 +74,140 @@ namespace Star {
 class Root;
 
 class ContainerObject : public Object, public virtual ContainerEntity {
-  struct ConstructionKey { explicit ConstructionKey() = default; };
-
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-  ContainerObject(ConstructionKey, Root& root);
+    ContainerObject(ConstructionKey, Root& root);
 
-  void query_type(TypeQuery& query) const noexcept override {
-    query_type_of<ContainerObject, Object, ContainerEntity>(*this, query);
-  }
-  std::string_view dynamic_type_name() const noexcept override { return Star::type_name<ContainerObject>(); }
+    void query_type(TypeQuery& query) const noexcept override {
+        query_type_of<ContainerObject, Object, ContainerEntity>(*this, query);
+    }
+    std::string_view dynamic_type_name() const noexcept override {
+        return Star::type_name<ContainerObject>();
+    }
 
-  [[nodiscard]] static std::expected<std::shared_ptr<ContainerObject>, StarException> create(Root& rootContext, std::shared_ptr<ObjectConfig const> config, Json const& parameters);
+    [[nodiscard]] static std::expected<std::shared_ptr<ContainerObject>, StarException>
+    create(Root& rootContext, std::shared_ptr<ObjectConfig const> config, Json const& parameters);
 
-  [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId, EntityMode mode) override;
+    [[nodiscard]] std::expected<void, StarException> init(World& world, EntityId entityId,
+                                                          EntityMode mode) override;
 
-  [[nodiscard]] std::expected<void, StarException> update(float dt, std::uint64_t currentStep) override;
-  [[nodiscard]] std::expected<void, StarException> collect_render_events(RenderCallback& render_callback) override;
+    [[nodiscard]] std::expected<void, StarException> update(float dt,
+                                                            std::uint64_t currentStep) override;
+    [[nodiscard]] std::expected<void, StarException>
+    collect_render_events(RenderCallback& renderCallback) override;
 
-  [[nodiscard]] std::expected<void, StarException> destroy(std::optional<std::reference_wrapper<RenderCallback>> render_callback) override;
-  [[nodiscard]] std::expected<InteractAction, StarException> interact(InteractRequest const& request) override;
+    [[nodiscard]] std::expected<void, StarException>
+    destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) override;
+    [[nodiscard]] std::expected<InteractAction, StarException>
+    interact(InteractRequest const& request) override;
 
-  [[nodiscard]] MessageResponseResult receive_message(ConnectionId sending_connection, String const& message, JsonArray const& args) override;
+    [[nodiscard]] MessageResponseResult receive_message(ConnectionId sendingConnection,
+                                                        String const& message,
+                                                        JsonArray const& args) override;
 
-  [[nodiscard]] std::expected<Json, StarException> containerGuiConfig() const override;
-  [[nodiscard]] std::expected<String, StarException> containerDescription() const override;
-  [[nodiscard]] std::expected<String, StarException> containerSubTitle() const override;
-  [[nodiscard]] std::expected<ItemDescriptor, StarException> iconItem() const override;
+    [[nodiscard]] std::expected<Json, StarException> container_gui_config() const override;
+    [[nodiscard]] std::expected<String, StarException> container_description() const override;
+    [[nodiscard]] std::expected<String, StarException> container_sub_title() const override;
+    [[nodiscard]] std::expected<ItemDescriptor, StarException> icon_item() const override;
 
-  std::shared_ptr<ItemBag const> itemBag() const override;
+    std::shared_ptr<ItemBag const> item_bag() const override;
 
-  [[nodiscard]] std::expected<void, StarException> containerOpen() override;
-  [[nodiscard]] std::expected<void, StarException> containerClose() override;
+    [[nodiscard]] std::expected<void, StarException> container_open() override;
+    [[nodiscard]] std::expected<void, StarException> container_close() override;
 
-  [[nodiscard]] std::expected<void, StarException> start_crafting() override;
-  [[nodiscard]] std::expected<void, StarException> stop_crafting() override;
-  bool is_crafting() const override;
-  float crafting_progress() const override;
+    [[nodiscard]] std::expected<void, StarException> start_crafting() override;
+    [[nodiscard]] std::expected<void, StarException> stop_crafting() override;
+    bool is_crafting() const override;
+    float crafting_progress() const override;
 
-  [[nodiscard]] std::expected<void, StarException> burnContainerContents() override;
+    [[nodiscard]] std::expected<void, StarException> burn_container_contents() override;
 
-  [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> addItems(std::shared_ptr<Item> const& items) override;
-  [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> putItems(std::size_t slot, std::shared_ptr<Item> const& items) override;
-  [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> takeItems(std::size_t slot, std::size_t count = npos) override;
-  [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> swapItems(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine = true) override;
-  [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException> applyAugment(std::size_t slot, std::shared_ptr<Item> const& augment) override;
-  [[nodiscard]] std::expected<RpcPromise<bool>, StarException> consumeItems(ItemDescriptor const& descriptor) override;
-  [[nodiscard]] std::expected<RpcPromise<bool>, StarException> consumeItems(std::size_t slot, std::size_t count) override;
-  [[nodiscard]] std::expected<RpcPromise<List<std::shared_ptr<Item>>>, StarException> clearContainer() override;
-
+    [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    add_items(std::shared_ptr<Item> const& items) override;
+    [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    put_items(std::size_t slot, std::shared_ptr<Item> const& items) override;
+    [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    take_items(std::size_t slot, std::size_t count = npos) override;
+    [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    swap_items(std::size_t slot, std::shared_ptr<Item> const& items,
+               bool tryCombine = true) override;
+    [[nodiscard]] std::expected<RpcPromise<std::shared_ptr<Item>>, StarException>
+    apply_augment(std::size_t slot, std::shared_ptr<Item> const& augment) override;
+    [[nodiscard]] std::expected<RpcPromise<bool>, StarException>
+    consume_items(ItemDescriptor const& descriptor) override;
+    [[nodiscard]] std::expected<RpcPromise<bool>, StarException>
+    consume_items(std::size_t slot, std::size_t count) override;
+    [[nodiscard]] std::expected<RpcPromise<List<std::shared_ptr<Item>>>, StarException>
+    clear_container() override;
 protected:
-  [[nodiscard]] std::expected<void, StarException> get_net_states(bool initial) override;
-  [[nodiscard]] std::expected<void, StarException> set_net_states() override;
+    [[nodiscard]] std::expected<void, StarException> get_net_states(bool initial) override;
+    [[nodiscard]] std::expected<void, StarException> set_net_states() override;
 
-  [[nodiscard]] std::expected<void, StarException> read_stored_data(Json const& diskStore) override;
-  [[nodiscard]] std::expected<Json, StarException> write_stored_data() const override;
-
+    [[nodiscard]] std::expected<void, StarException>
+    read_stored_data(Json const& diskStore) override;
+    [[nodiscard]] std::expected<Json, StarException> write_stored_data() const override;
 private:
-  using ContainerCallback = std::function<void(ContainerObject&)>;
+    using ContainerCallback = std::function<void(ContainerObject&)>;
 
-  enum class CraftResolution { Idle, Resolving, Cancelled };
+    enum class CraftResolution { Idle, Resolving, Cancelled };
 
-  [[nodiscard]] std::expected<ItemRecipe, StarException> recipe_for_materials();
-  [[nodiscard]] std::expected<void, StarException> tick_crafting(float dt);
-  bool output_slot_accepts(ItemDescriptor const& output) const;
+    [[nodiscard]] std::expected<ItemRecipe, StarException> recipe_for_materials_();
+    [[nodiscard]] std::expected<void, StarException> tick_crafting_(float dt);
+    bool output_slot_accepts_(ItemDescriptor const& output) const;
 
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> doAddItems(std::shared_ptr<Item> const& items);
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> doPutItems(std::size_t slot, std::shared_ptr<Item> const& items);
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> doTakeItems(std::size_t slot, std::size_t count = npos);
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> doSwapItems(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine = true);
-  [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> doApplyAugment(std::size_t slot, std::shared_ptr<Item> const& augment);
-  [[nodiscard]] std::expected<bool, StarException> doConsumeItems(ItemDescriptor const& descriptor);
-  [[nodiscard]] std::expected<bool, StarException> doConsumeItems(std::size_t slot, std::size_t count);
-  [[nodiscard]] std::expected<List<std::shared_ptr<Item>>, StarException> doClearContainer();
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    do_add_items_(std::shared_ptr<Item> const& items);
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    do_put_items_(std::size_t slot, std::shared_ptr<Item> const& items);
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    do_take_items_(std::size_t slot, std::size_t count = npos);
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    do_swap_items_(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine = true);
+    [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
+    do_apply_augment_(std::size_t slot, std::shared_ptr<Item> const& augment);
+    [[nodiscard]] std::expected<bool, StarException>
+    do_consume_items_(ItemDescriptor const& descriptor);
+    [[nodiscard]] std::expected<bool, StarException> do_consume_items_(std::size_t slot,
+                                                                       std::size_t count);
+    [[nodiscard]] std::expected<List<std::shared_ptr<Item>>, StarException> do_clear_container_();
 
+    void items_updated_();
 
-  void itemsUpdated();
+    NetElementInt opened_;
 
-  NetElementInt m_opened;
+    NetElementBool crafting_;
+    NetElementFloat craftingProgress_;
 
-  NetElementBool m_crafting;
-  NetElementFloat m_crafting_progress;
+    std::shared_ptr<ItemBag> items_;
+    NetElementBytes itemsNetState_;
 
-  std::shared_ptr<ItemBag> m_items;
-  NetElementBytes m_itemsNetState;
+    // master only
 
-  // master only
+    bool initialized_;
+    int count_;
+    int currentState_;
+    std::int64_t animationFrameCooldown_;
+    std::int64_t autoCloseCooldown_;
 
-  bool m_initialized;
-  int m_count;
-  int m_currentState;
-  std::int64_t m_animationFrameCooldown;
-  std::int64_t m_autoCloseCooldown;
+    ItemRecipe goalRecipe_;
+    CraftResolution craftResolution_ = CraftResolution::Idle;
 
-  ItemRecipe m_goal_recipe;
-  CraftResolution m_craft_resolution = CraftResolution::Idle;
+    bool itemsUpdated_;
+    bool runUpdatedCallback_;
 
-  bool m_itemsUpdated;
-  bool m_runUpdatedCallback;
+    ContainerCallback containerCallback_;
 
-  ContainerCallback m_containerCallback;
+    EpochTimer ageItemsTimer_;
 
-  EpochTimer m_age_items_timer;
-
-  List<std::shared_ptr<Item>> m_lostItems;
+    List<std::shared_ptr<Item>> lostItems_;
 };
 
-}
+}  // namespace Star
 
 export module star.container_object;
 
 export namespace Star {
-  using ::Star::ContainerObject;
+using ::Star::ContainerObject;
 }

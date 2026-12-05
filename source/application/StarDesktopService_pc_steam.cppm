@@ -16,25 +16,23 @@ import star.p2p_networking_service;
 import star.user_generated_content_service;
 import star.desktop_service;
 
-
 import star.platform_services_pc;
 
 namespace Star {
 
 class SteamDesktopService final : public DesktopService {
 public:
-  SteamDesktopService(std::shared_ptr<PcPlatformServicesState> state);
+    SteamDesktopService(std::shared_ptr<PcPlatformServicesState> state);
 
-  void openUrl(String const& url) override;
-
+    void open_url(String const& url) override;
 private:
-  std::shared_ptr<PcPlatformServicesState> m_state;
+    std::shared_ptr<PcPlatformServicesState> state_;
 };
 
-}
+}  // namespace Star
 
 export module star.desktop_service_pc_steam;
 
 export namespace Star {
-  using ::Star::SteamDesktopService;
+using ::Star::SteamDesktopService;
 }
