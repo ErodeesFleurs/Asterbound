@@ -19,7 +19,7 @@ public:
   TcpSocket(ConstructionKey, NetworkMode network_mode, std::shared_ptr<SocketImpl> impl);
 
   [[nodiscard]] static std::expected<std::shared_ptr<TcpSocket>, StarException> connect_to(HostAddressWithPort const& address);
-  [[nodiscard]] static std::expected<std::shared_ptr<TcpSocket>, StarException> listen(Logger& logger, HostAddressWithPort const& address);
+  [[nodiscard]] static std::expected<std::unique_ptr<TcpSocket>, StarException> listen(Logger& logger, HostAddressWithPort const& address);
 
   [[nodiscard]] std::expected<std::shared_ptr<TcpSocket>, StarException> accept(Logger& logger);
 
@@ -45,7 +45,7 @@ class TcpServer {
 public:
   using AcceptCallback = std::function<std::expected<void, StarException>(std::shared_ptr<TcpSocket> socket)>;
 
-  TcpServer(ConstructionKey, Logger& logger, std::shared_ptr<TcpSocket> socket);
+  TcpServer(ConstructionKey, Logger& logger, std::unique_ptr<TcpSocket> socket);
   [[nodiscard]] static std::expected<std::unique_ptr<TcpServer>, StarException> create(Logger& logger, HostAddressWithPort const& address);
   [[nodiscard]] static std::expected<std::unique_ptr<TcpServer>, StarException> create(Logger& logger, std::uint16_t port);
   ~TcpServer();
@@ -69,7 +69,7 @@ private:
 
   AcceptCallback m_callback;
   ThreadFunction<void> m_callback_thread;
-  std::shared_ptr<TcpSocket> m_listen_socket;
+  std::unique_ptr<TcpSocket> m_listen_socket;
 };
 
 }

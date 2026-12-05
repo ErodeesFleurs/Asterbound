@@ -28,7 +28,7 @@ class UdpSocket : public Socket {
 
 public:
   UdpSocket(ConstructionKey, NetworkMode network_mode);
-  [[nodiscard]] static std::expected<std::shared_ptr<UdpSocket>, StarException> create(NetworkMode network_mode);
+  [[nodiscard]] static std::expected<std::unique_ptr<UdpSocket>, StarException> create(NetworkMode network_mode);
 
   [[nodiscard]] std::expected<std::size_t, StarException> receive(std::optional<std::reference_wrapper<HostAddressWithPort>> address, std::span<char> data);
   [[nodiscard]] std::expected<std::size_t, StarException> send(HostAddressWithPort const& address, std::span<char const> data);
@@ -38,7 +38,9 @@ class UdpServer {
   struct ConstructionKey { explicit ConstructionKey() = default; };
 
 public:
-  UdpServer(ConstructionKey, std::shared_ptr<UdpSocket> socket);
+  UdpServer(ConstructionKey, std::unique_ptr<UdpSocket> socket);
+  UdpServer(UdpServer const&) = delete;
+  UdpServer& operator=(UdpServer const&) = delete;
   [[nodiscard]] static std::expected<std::unique_ptr<UdpServer>, StarException> create(Logger& logger, HostAddressWithPort const& address);
   ~UdpServer();
 
@@ -49,7 +51,7 @@ public:
   [[nodiscard]] std::expected<std::size_t, StarException> send(HostAddressWithPort const& address, std::span<char const> data);
 
 private:
-  std::shared_ptr<UdpSocket> const m_listen_socket;
+  std::unique_ptr<UdpSocket> const m_listen_socket;
 };
 
 }
@@ -58,8 +60,8 @@ namespace Star {
 
 UdpSocket::UdpSocket(ConstructionKey, NetworkMode network_mode) : Socket(network_mode) {}
 
-[[nodiscard]] std::expected<std::shared_ptr<UdpSocket>, StarException> UdpSocket::create(NetworkMode network_mode) {
-  auto socket = std::make_shared<UdpSocket>(ConstructionKey{}, network_mode);
+[[nodiscard]] std::expected<std::unique_ptr<UdpSocket>, StarException> UdpSocket::create(NetworkMode network_mode) {
+  auto socket = std::make_unique<UdpSocket>(ConstructionKey{}, network_mode);
   if (auto status = socket->initialize(SocketType::Udp); !status)
     return std::unexpected(std::move(status.error()));
   return socket;
@@ -115,7 +117,7 @@ UdpSocket::UdpSocket(ConstructionKey, NetworkMode network_mode) : Socket(network
   return sent;
 }
 
-UdpServer::UdpServer(ConstructionKey, std::shared_ptr<UdpSocket> socket) : m_listen_socket(std::move(socket)) {}
+UdpServer::UdpServer(ConstructionKey, std::unique_ptr<UdpSocket> socket) : m_listen_socket(std::move(socket)) {}
 
 [[nodiscard]] std::expected<std::unique_ptr<UdpServer>, StarException> UdpServer::create(Logger& logger, HostAddressWithPort const& address) {
   auto socket = UdpSocket::create(address.address().mode());

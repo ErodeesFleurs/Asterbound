@@ -31,8 +31,8 @@ std::expected<std::shared_ptr<TcpSocket>, StarException> TcpSocket::connect_to(H
   return socket;
 }
 
-std::expected<std::shared_ptr<TcpSocket>, StarException> TcpSocket::listen(Logger& logger, HostAddressWithPort const& address) {
-  auto socket = std::make_shared<TcpSocket>(ConstructionKey{}, address.address().mode());
+std::expected<std::unique_ptr<TcpSocket>, StarException> TcpSocket::listen(Logger& logger, HostAddressWithPort const& address) {
+  auto socket = std::make_unique<TcpSocket>(ConstructionKey{}, address.address().mode());
   if (auto status = socket->initialize(SocketType::Tcp); !status)
     return std::unexpected(std::move(status.error()));
   if (auto status = socket->bind(logger, address); !status)
@@ -192,7 +192,7 @@ std::expected<void, StarException> TcpSocket::connect(HostAddressWithPort const&
   return {};
 }
 
-TcpServer::TcpServer(ConstructionKey, Logger& logger, std::shared_ptr<TcpSocket> socket)
+TcpServer::TcpServer(ConstructionKey, Logger& logger, std::unique_ptr<TcpSocket> socket)
   : m_logger(logger), m_listen_socket(std::move(socket)) {}
 
 std::expected<std::unique_ptr<TcpServer>, StarException> TcpServer::create(Logger& logger, HostAddressWithPort const& address) {

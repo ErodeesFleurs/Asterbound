@@ -284,26 +284,28 @@ TEST(HostAddressWithPort, UdpLoopbackReturnsReplyAddress) {
 }
 
 TEST(SocketPoll, ReportsClosedAndReadyDescriptors) {
-  auto closed = UdpSocket::create(NetworkMode::IPv4);
-  ASSERT_TRUE(closed);
-  (*closed)->close();
-  SocketPollQuery query{{*closed, {true, false}}};
+  auto closed_socket = UdpSocket::create(NetworkMode::IPv4);
+  ASSERT_TRUE(closed_socket);
+  std::shared_ptr<Socket> closed{std::move(*closed_socket)};
+  closed->close();
+  SocketPollQuery query{{closed, {true, false}}};
   auto result = Socket::poll(query, 0);
   ASSERT_TRUE(result && *result);
-  auto const& closed_event = (**result)[*closed];
+  auto const& closed_event = (**result)[closed];
   EXPECT_TRUE(closed_event.exception);
   EXPECT_FALSE(closed_event.readable);
   EXPECT_FALSE(closed_event.writable);
 
   Logger logger;
-  auto ready = UdpSocket::create(NetworkMode::IPv4);
-  ASSERT_TRUE(ready);
-  ASSERT_TRUE((*ready)->bind(logger, {HostAddress::localhost(), 0}));
-  query.emplace(*ready, SocketPollQueryEntry{false, true});
+  auto ready_socket = UdpSocket::create(NetworkMode::IPv4);
+  ASSERT_TRUE(ready_socket);
+  std::shared_ptr<Socket> ready{std::move(*ready_socket)};
+  ASSERT_TRUE(ready->bind(logger, {HostAddress::localhost(), 0}));
+  query.emplace(ready, SocketPollQueryEntry{false, true});
   result = Socket::poll(query, 1000);
   ASSERT_TRUE(result && *result);
-  EXPECT_TRUE((**result)[*closed].exception);
-  EXPECT_TRUE((**result)[*ready].writable);
+  EXPECT_TRUE((**result)[closed].exception);
+  EXPECT_TRUE((**result)[ready].writable);
 }
 
 }
