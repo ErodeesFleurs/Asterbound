@@ -666,17 +666,16 @@ static std::array<std::uint32_t, 6> pose_key(AnimatedPartSet::AffinePose const& 
 }
 
 static std::expected<AnimatedPartSet::Sample::TransformEndpoints, StarException> transform_endpoints(
-    AnimatedPartSet::AffinePose const& base, AnimatedPartSet::ActivePartInformation const& part, bool sampled, bool use_transforms) {
+    AnimatedPartSet::AffinePose const& base, AnimatedPartSet::ActivePartInformation const& part, bool use_transforms) {
   AnimatedPartSet::Sample::TransformEndpoints result{base, base, std::nullopt};
-  // A sampled base historically passes through a matrix decomposition before applying actions.
-  if (sampled)
-    result.current.set_animation_affine_transform(base.animation_affine_transform());
+  // A sample starts from the same affine components as the logical pose.
+  // Decomposing the unchanged base matrix can perturb even an identity scale.
   if (!use_transforms)
     return result;
   auto transforms = part.properties.find_ref("transforms");
   if (!transforms)
     return result;
-  auto matrix = result.current.animation_affine_transform();
+  auto matrix = base.animation_affine_transform();
   auto current = apply_transforms(matrix, transforms->get(), part.properties);
   if (!current) return std::unexpected(std::move(current.error()));
   result.current.set_animation_affine_transform(*current);
@@ -774,7 +773,7 @@ std::expected<void, StarException> AnimatedPartSet::freshen_active_part(Part con
   } else {
     if (cache)
       cache->get().properties_valid = false;
-    auto endpoints = transform_endpoints(base, active, sample.has_value() && !logical_reset, version() > 0);
+    auto endpoints = transform_endpoints(base, active, version() > 0);
     if (!endpoints) return std::unexpected(std::move(endpoints.error()));
     apply_endpoints(active, *endpoints, progress);
     // A retained parts() reference can mutate any definition between prepares.

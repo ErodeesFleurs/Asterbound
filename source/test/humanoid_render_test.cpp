@@ -1657,7 +1657,7 @@ const GameTestRegistration animator_anchor_cycles(
     auto& animator = **made;
     auto check_position = [&](std::expected<Mat3F, StarException> const& transform, Vec2F expected, std::string_view context) {
       if (fixture.check(bool(transform), context))
-        fixture.check(transform->transform_point(Vec2F{}) == expected, "correct anchored position");
+        EXPECT_EQ(transform->transform_point(Vec2F{}), expected) << context;
     };
     {
       std::optional<NetworkedAnimator::Sample> shared;
@@ -2064,9 +2064,10 @@ const GameTestRegistration animator_drawable_cache(
         GameTest::check(AssetPath::join(image.image) == path + (centered ? "?flipx" : "?flipy"),
             "part and state literal directives survive independently");
         Vec2F const low = centered ? -extent / 2.f : Vec2F{};
-        GameTest::check(image.transformation.transform_point(Vec2F{}) + sprite.position == low
-            && image.transformation.transform_point(Vec2F(*size)) + sprite.position == low + extent,
-            "both image vertices use the active state's centering");
+        EXPECT_EQ(image.transformation.transform_point(Vec2F{}) + sprite.position, low)
+            << "lower image vertex, centered=" << centered << ", center first=" << center_first;
+        EXPECT_EQ(image.transformation.transform_point(Vec2F(*size)) + sprite.position, low + extent)
+            << "upper image vertex, centered=" << centered << ", center first=" << center_first;
       }
       if (!GameTest::check(bool(sample.set_local_state("pose", "tagged")), "switch to a directive using the frame tag")) return;
       for (bool remove_local : {false, true}) {
