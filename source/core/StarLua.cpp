@@ -1111,38 +1111,43 @@ void LuaEngine::count_hook(lua_State* state, lua_Debug* ar) {
     while (lua_getstack(state, stack_level + 1, ar) == 1)
       stack_level++;
 
-    std::shared_ptr<LuaProfileEntry> parent_entry = nullptr;
+    std::optional<std::reference_wrapper<LuaProfileEntry>> parentEntry;
     while (true) {
       // Get the 'n' name info and 'S' source info
       if (lua_getinfo(state, "nS", ar) == 0)
         break;
 
-      auto key = std::make_tuple(String(ar->short_src), (unsigned)ar->linedefined);
-      auto& entry_map = parent_entry ? parent_entry->calls : self.m_profile_entries;
-      if (!entry_map.contains(key)) {
-        auto e = std::make_shared<LuaProfileEntry>();
-        e->source = std::string_view(ar->short_src);
-        e->source_line = ar->linedefined;
-        entry_map.set(key, e);
-      }
-      auto entry = entry_map.find(key)->second;
+      auto key = std::make_tuple(String(ar->short_src), static_cast<unsigned>(ar->linedefined));
+      auto find_entry = [&](auto& entries, auto makeOwner) -> LuaProfileEntry& {
+        auto [position, inserted] = entries.try_emplace(std::move(key));
+        auto& owner = position->second;
+        if (inserted) {
+          owner = makeOwner();
+          owner->source = std::get<0>(position->first);
+          owner->source_line = std::get<1>(position->first);
+        }
+        return *owner;
+      };
+      auto& entry = parentEntry
+          ? find_entry(parentEntry->get().calls, [] { return std::make_shared<LuaProfileEntry>(); })
+          : find_entry(self.m_profile_entries, [] { return std::make_unique<LuaProfileEntry>(); });
 
       // metadata
-      if (!entry->name && ar->name)
-        entry->name = String(std::string_view(ar->name));
-      if (!entry->name_scope && String() != std::string_view(ar->namewhat))
-        entry->name_scope = String(std::string_view(ar->namewhat));
+      if (!entry.name && ar->name)
+        entry.name = String(std::string_view(ar->name));
+      if (!entry.name_scope && String() != std::string_view(ar->namewhat))
+        entry.name_scope = String(std::string_view(ar->namewhat));
 
       // Only add time to the self time for the function we are actually
       // in, not parent functions
       if (stack_level == 0) {
-        entry->total_time += 1;
-        entry->self_time += 1;
+        entry.total_time += 1;
+        entry.self_time += 1;
       } else {
-        entry->total_time += 1;
+        entry.total_time += 1;
       }
 
-      parent_entry = entry;
+      parentEntry = std::ref(entry);
       if (lua_getstack(state, --stack_level, ar) == 0)
         break;
     }

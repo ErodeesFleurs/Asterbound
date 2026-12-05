@@ -912,7 +912,7 @@ private:
   unsigned m_recursion_level;
   unsigned m_recursion_limit;
   std::string m_warning_message;
-  HashMap<std::tuple<String, unsigned>, std::shared_ptr<LuaProfileEntry>> m_profile_entries;
+  HashMap<std::tuple<String, unsigned>, std::unique_ptr<LuaProfileEntry>> m_profile_entries;
   lua_Debug m_debug_info;
 };
 
