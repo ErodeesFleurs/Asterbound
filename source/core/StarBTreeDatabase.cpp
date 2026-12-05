@@ -462,7 +462,7 @@ namespace Star {
         return true;
       }
 
-      [[nodiscard]] std::expected<bool, StarException> operator()(std::shared_ptr<LeafNode> const& leaf) {
+      [[nodiscard]] std::expected<bool, StarException> operator()(BTreeImpl::Leaf const& leaf) {
         auto tail_blocks = parent.leaf_tail_blocks(leaf->self);
         if (!tail_blocks) return std::unexpected(std::move(tail_blocks.error()));
         leaf_block_count += 1 + (*tail_blocks).size();
@@ -883,13 +883,13 @@ namespace Star {
   }
 
   auto BTreeDatabase::BTreeImpl::create_leaf() -> Leaf {
-    auto leaf = std::make_shared<LeafNode>();
+    auto leaf = std::make_unique<LeafNode>();
     leaf->self = invalid_block_index;
     return leaf;
   }
 
   [[nodiscard]] auto BTreeDatabase::BTreeImpl::load_leaf(Pointer pointer) -> std::expected<Leaf, StarException> {
-    auto leaf = std::make_shared<LeafNode>();
+    auto leaf = std::make_unique<LeafNode>();
     leaf->self = pointer;
 
     BlockIndex current_leaf_block = leaf->self;
@@ -983,7 +983,7 @@ namespace Star {
   }
 
   bool BTreeDatabase::BTreeImpl::leaf_needs_shift(Leaf const& l) {
-    return parent.leaf_size(l) < parent.m_block_size / 2;
+    return l->encoded_size < parent.m_block_size / 2;
   }
 
   bool BTreeDatabase::BTreeImpl::leaf_shift(Leaf& left, Leaf& right) {
@@ -995,8 +995,8 @@ namespace Star {
     if (right->size() == 0)
     return true;
 
-    std::uint32_t left_size = parent.leaf_size(left);
-    std::uint32_t right_size = parent.leaf_size(right);
+    std::uint32_t left_size = left->encoded_size;
+    std::uint32_t right_size = right->encoded_size;
     if (left_size + right_size < parent.m_block_size) {
       left->shift_left(*right, right->size());
       return true;
@@ -1037,7 +1037,7 @@ namespace Star {
     if (boundary == 0)
     boundary = 1;
 
-    auto right = std::make_shared<LeafNode>();
+    auto right = std::make_unique<LeafNode>();
     right->self = invalid_block_index;
     leaf->split(*right, boundary);
     return right;
@@ -1333,10 +1333,6 @@ namespace Star {
         return std::unexpected(std::move(written.error()));
     }
     return update_block(block_index, buffer.take_data());
-  }
-
-  std::uint32_t BTreeDatabase::leaf_size(std::shared_ptr<LeafNode> const& leaf) const {
-    return leaf->encoded_size;
   }
 
   std::uint32_t BTreeDatabase::max_index_pointers() const {
@@ -1698,14 +1694,15 @@ namespace Star {
             auto loaded_leaf = storage.load_leaf(index_pointer);
             if (!loaded_leaf) return std::unexpected(std::move(loaded_leaf.error()));
             auto leaf = std::move(*loaded_leaf);
-            if (auto deleted_leaf = storage.delete_leaf(leaf); !deleted_leaf)
-              return std::unexpected(std::move(deleted_leaf.error()));
+            for (auto block : tail_blocks)
+              free_block(block);
+            free_block(index_pointer);
 
             leaf->self = invalid_block_index;
-            auto stored_leaf = storage.store_leaf(leaf);
+            auto stored_leaf = storage.store_leaf(std::move(leaf));
             if (!stored_leaf) return std::unexpected(std::move(stored_leaf.error()));
-            index->update_pointer(i, (*stored_leaf));
-            auto new_tail_blocks = leaf_tail_blocks(leaf->self);
+            index->update_pointer(i, *stored_leaf);
+            auto new_tail_blocks = leaf_tail_blocks(*stored_leaf);
             if (!new_tail_blocks) return std::unexpected(std::move(new_tail_blocks.error()));
             tail_blocks = std::move(*new_tail_blocks);
             needs_store = true;

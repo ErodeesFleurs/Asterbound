@@ -202,7 +202,7 @@ private:
     using Pointer = BlockIndex;
 
     using Index = std::shared_ptr<IndexNode>;
-    using Leaf = std::shared_ptr<LeafNode>;
+    using Leaf = std::unique_ptr<LeafNode>;
 
     explicit BTreeImpl(BTreeDatabase& database) : parent(database) {}
 
@@ -258,7 +258,6 @@ private:
   [[nodiscard]] std::expected<FreeIndexBlock, StarException> read_free_index_block(BlockIndex block_index);
   [[nodiscard]] std::expected<void, StarException> write_free_index_block(BlockIndex block_index, FreeIndexBlock const& index_block);
 
-  std::uint32_t leaf_size(std::shared_ptr<LeafNode> const& leaf) const;
   std::uint32_t max_index_pointers() const;
 
   std::uint32_t data_size(ByteArray const& d) const;

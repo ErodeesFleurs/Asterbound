@@ -64,7 +64,7 @@ namespace Star {
       && std::copy_constructible<typename Storage::Data>
       && std::copyable<typename Storage::Pointer>
       && std::copyable<typename Storage::Index>
-      && std::copyable<typename Storage::Leaf>
+      && std::movable<typename Storage::Leaf>
       && (!std::same_as<typename Storage::Index, typename Storage::Leaf>);
 
   // Callbacks are borrowed and invoked as lvalues, including mutable visitors.
@@ -843,22 +843,11 @@ namespace Star {
         info.state = LeafNeedsUpdate;
       } else {
 
-        Leaf left_leaf;
-        Leaf right_leaf;
-
-        if (left == i) {
-
-          left_leaf = lower_leaf;
-          auto loaded_right_leaf = m_storage.load_leaf(m_storage.index_pointer(index_node, right));
-          if (!loaded_right_leaf) return std::unexpected(std::move(loaded_right_leaf.error()));
-          right_leaf = std::move(*loaded_right_leaf);
-        } else {
-
-          auto loaded_left_leaf = m_storage.load_leaf(m_storage.index_pointer(index_node, left));
-          if (!loaded_left_leaf) return std::unexpected(std::move(loaded_left_leaf.error()));
-          left_leaf = std::move(*loaded_left_leaf);
-          right_leaf = lower_leaf;
-        }
+        bool lower_is_left = left == i;
+        auto sibling = m_storage.load_leaf(m_storage.index_pointer(index_node, lower_is_left ? right : left));
+        if (!sibling) return std::unexpected(std::move(sibling.error()));
+        Leaf& left_leaf = lower_is_left ? lower_leaf : *sibling;
+        Leaf& right_leaf = lower_is_left ? *sibling : lower_leaf;
 
         if (!m_storage.leaf_shift(left_leaf, right_leaf)) {
 
