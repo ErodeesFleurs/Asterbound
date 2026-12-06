@@ -90,6 +90,7 @@ import star.warping;
 import star.world_geometry;
 import star.wiring;
 import star.quest_descriptor;
+import star.player_log;
 import star.interactive_entity;
 import star.tile_entity;
 import star.inspectable_entity;
@@ -1432,6 +1433,8 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         auto player = client.main_player();
         ASSERT_TRUE(client.disconnect());
         ASSERT_TRUE(waitUntil([&] { return server.number_of_clients() == 0; }, false));
+        // The observed session needs a live main world, not a freshly generated intro mission.
+        player->log().set_intro_complete(true);
         ASSERT_TRUE(client.set_main_player(std::move(player)));
         auto pair = LocalPacketSocket::open_pair();
         ASSERT_TRUE(server.add_client(UniverseConnection(std::move(pair.first))));
@@ -1486,8 +1489,11 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         auto hook = script->context()->get<LuaFunction>("onClientSubWorldRejectPacket");
         ASSERT_TRUE(hook) << hook.error().what();
 
-        ASSERT_TRUE(
-            waitUntil([&] { return client.is_connected() && client.world_client()->in_world(); }));
+        ASSERT_TRUE(waitUntil([&] {
+            return client.is_connected() && client.world_client()->in_world();
+        })) << "connected="
+            << client.is_connected()
+            << ", disconnect reason=" << client.disconnect_reason().value_or("<none>").utf8();
         std::weak_ptr<WorldClient> const mainWorld = client.world_client();
         auto const connectionId = client.client_context()->connection_id();
         auto isFinished = [](RpcPromise<Json> const& promise) {
