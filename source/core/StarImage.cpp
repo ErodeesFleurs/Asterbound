@@ -21,11 +21,6 @@ struct PngStream {
     std::optional<StarException> ioError{};
     std::string_view prefix{};
 
-    PngStream(Logger& logger, IODevice& device, int flags)
-        : logger(logger),
-          device(device),
-          ctx(spng_ctx_new(flags)) {}
-
     StarException failure(int code) {
         if (ioError)
             return std::move(*ioError);
@@ -66,7 +61,8 @@ struct PngStream {
         return SPNG_OK;
     }
 
-    int open(spng_rw_fn* transfer) {
+    int open(int flags, spng_rw_fn& transfer) {
+        ctx.reset(spng_ctx_new(flags));
         if (!ctx)
             return SPNG_EMEM;
         // Keep the previous codec's per-axis user limits.
@@ -89,7 +85,7 @@ struct PngStream {
                 ImageException(Star::format("File {} is not a png image!", *name)));
         }
         prefix = PNG_SIGNATURE;
-        if (int error = open(read))
+        if (int error = open(0, read))
             return std::unexpected(failure(error));
         if (int error = spng_set_chunk_limits(ctx.get(), 8'000'000, 64'000'000))
             return std::unexpected(failure(error));
@@ -233,15 +229,15 @@ std::expected<bool, StarException> Image::is_png(IODevice& device) {
 }
 
 std::expected<Image, StarException> Image::read_png(Logger& logger, IODevice& device) {
-    PngStream stream(logger, device, 0);
+    PngStream stream{logger, device, {}};
     auto metadata = stream.read_metadata();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto [size, format] = *metadata;
-    auto ctx = stream.ctx.get();
+    auto const& ctx = stream.ctx;
     auto output = format == PixelFormat::RGB24 ? SPNG_FMT_RGB8 : SPNG_FMT_RGBA8;
-    int code =
-        spng_decode_image(ctx, nullptr, 0, output, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
+    int code = spng_decode_image(ctx.get(), nullptr, 0, output,
+                                 SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
     if (code)
         return std::unexpected(stream.failure(code));
     Image image = for_overwrite(size, format);
@@ -250,9 +246,9 @@ std::expected<Image, StarException> Image::read_png(Logger& logger, IODevice& de
     // Adam7 revisits rows across passes. Decode directly into their final,
     // bottom-up storage without a second image or a row-pointer table.
     spng_row_info row;
-    while ((code = spng_get_row_info(ctx, &row)) == SPNG_OK) {
+    while ((code = spng_get_row_info(ctx.get(), &row)) == SPNG_OK) {
         auto dest = pixels.subspan(std::size_t(size[1] - 1 - row.row_num) * stride, stride);
-        code = spng_decode_row(ctx, dest.data(), dest.size());
+        code = spng_decode_row(ctx.get(), dest.data(), dest.size());
         if (code)
             break;
     }
@@ -260,14 +256,14 @@ std::expected<Image, StarException> Image::read_png(Logger& logger, IODevice& de
         return std::unexpected(stream.failure(code));
     // End-of-image means the pixels are complete, not that the last IDAT CRC
     // has been checked. Finish the PNG before publishing the decoded image.
-    if (int error = spng_decode_chunks(ctx))
+    if (int error = spng_decode_chunks(ctx.get()))
         return std::unexpected(stream.failure(error));
     return image;
 }
 
 std::expected<std::tuple<Vec2U, PixelFormat>, StarException>
 Image::read_png_metadata(Logger& logger, IODevice& device) {
-    PngStream stream(logger, device, 0);
+    PngStream stream{logger, device, {}};
     return stream.read_metadata();
 }
 
@@ -628,8 +624,8 @@ Image Image::convert(PixelFormat format) const {
 std::expected<void, StarException> Image::write_png(Logger& logger, IODevice& device) const {
     if (empty())
         return std::unexpected(ImageException("Cannot write an empty PNG image"));
-    PngStream stream(logger, device, SPNG_CTX_ENCODER);
-    if (int error = stream.open(PngStream::write))
+    PngStream stream{logger, device, {}};
+    if (int error = stream.open(SPNG_CTX_ENCODER, PngStream::write))
         return std::unexpected(stream.failure(error));
     bool rgb = bytes_per_pixel() == 3;
     spng_ihdr header{};
@@ -637,17 +633,17 @@ std::expected<void, StarException> Image::write_png(Logger& logger, IODevice& de
     header.height = height_;
     header.bit_depth = 8;
     header.color_type = rgb ? SPNG_COLOR_TYPE_TRUECOLOR : SPNG_COLOR_TYPE_TRUECOLOR_ALPHA;
-    auto ctx = stream.ctx.get();
-    if (int error = spng_set_ihdr(ctx, &header))
+    auto const& ctx = stream.ctx;
+    if (int error = spng_set_ihdr(ctx.get(), &header))
         return std::unexpected(stream.failure(error));
-    if (int error = spng_encode_image(ctx, nullptr, 0, SPNG_FMT_PNG,
+    if (int error = spng_encode_image(ctx.get(), nullptr, 0, SPNG_FMT_PNG,
                                       SPNG_ENCODE_PROGRESSIVE | SPNG_ENCODE_FINALIZE))
         return std::unexpected(stream.failure(error));
     auto pixels = span();
     std::size_t stride = std::size_t(width_) * (rgb ? 3 : 4);
     for (unsigned y = height_; y != 0; --y) {
         auto row = pixels.subspan((y - 1) * stride, stride);
-        int code = spng_encode_row(ctx, row.data(), row.size());
+        int code = spng_encode_row(ctx.get(), row.data(), row.size());
         if (code != (y == 1 ? SPNG_EOI : SPNG_OK))
             return std::unexpected(stream.failure(code));
     }

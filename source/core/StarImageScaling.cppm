@@ -200,7 +200,7 @@ static std::expected<Image, StarException> nearest_window(Image const& srcImage,
 
     auto sampleWindow = [&](auto nearest) {
         auto destImage = Image::for_overwrite(destSize, srcImage.pixel_format());
-        std::vector<std::size_t> columns(destSize[0]);
+        auto columns = std::make_unique_for_overwrite<std::size_t[]>(destSize[0]);
         for (unsigned x = 0; x < destSize[0]; ++x)
             columns[x] = std::size_t(nearest(0, offset[0] + x)) * bpp;
 
@@ -213,8 +213,9 @@ static std::expected<Image, StarException> nearest_window(Image const& srcImage,
             auto destinationRow =
                 destination.subspan(std::size_t(y) * destinationStride, destinationStride);
             auto output = destinationRow.begin();
-            for (auto column : columns)
-                output = std::ranges::copy_n(std::next(sourceRow.begin(), column), bpp, output).out;
+            for (unsigned x = 0; x < destSize[0]; ++x)
+                output =
+                    std::ranges::copy_n(std::next(sourceRow.begin(), columns[x]), bpp, output).out;
         }
         return destImage;
     };
@@ -360,7 +361,7 @@ static Image interpolate_byte_window(Image const& srcImage, Vec2U const& destSiz
                                      MakeSamples makeSamples, Interpolate interpolate) {
     auto destImage = Image::for_overwrite(destSize, srcImage.pixel_format());
     using Samples = decltype(makeSamples(0, 0, bpp));
-    std::vector<Samples> columns(destSize[0]);
+    auto columns = std::make_unique_for_overwrite<Samples[]>(destSize[0]);
     for (unsigned x = 0; x < destSize[0]; ++x)
         columns[x] = makeSamples(0, x, bpp);
 
@@ -375,7 +376,8 @@ static Image interpolate_byte_window(Image const& srcImage, Vec2U const& destSiz
             rows[tap] = source.subspan(row.indices[tap], sourceStride);
         auto output = destination.subspan(std::size_t(y) * destinationStride, destinationStride);
         auto destinationPixel = output.begin();
-        for (auto const& column : columns) {
+        for (unsigned x = 0; x < destSize[0]; ++x) {
+            auto const& column = columns[x];
             auto pixel = interpolate(column, row, [&](std::size_t sx, std::size_t sy) {
                 auto p = std::next(rows[sy].begin(), column.indices[sx]);
                 return Vector<Channel, 4>(p[0], p[1], p[2],
