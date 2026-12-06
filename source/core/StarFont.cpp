@@ -28,10 +28,8 @@ struct FontLibrary::Context {
 std::expected<FontLibrary, StarException> FontLibrary::create() {
     FontLibrary result;
     result.context_ = std::make_shared<Context>();
-    FT_Library library{};
-    if (FT_Init_FreeType(&library))
+    if (FT_Init_FreeType(std::out_ptr(result.context_->library)))
         return std::unexpected(FontException("Could not initialize FreeType library."));
-    result.context_->library.reset(library);
     return result;
 }
 FontLibrary::~FontLibrary() = default;
@@ -51,15 +49,16 @@ Font::open_face_(std::shared_ptr<FontLibrary::Context> context,
     if (!std::in_range<FT_Long>(bytes->size()))
         return std::unexpected(FontException("Font buffer is too large for FreeType"));
 
-    FT_Face face{};
+    Face face{nullptr, FaceDeleter{std::move(context), std::move(bytes)}};
+    auto const& backing = face.get_deleter();
     {
-        std::lock_guard lock(context->mutex);
-        if (FT_New_Memory_Face(context->library.get(),
-                               reinterpret_cast<FT_Byte const*>(bytes->span().data()),
-                               static_cast<FT_Long>(bytes->size()), 0, &face))
+        std::lock_guard lock(backing.context->mutex);
+        if (FT_New_Memory_Face(backing.context->library.get(),
+                               reinterpret_cast<FT_Byte const*>(backing.bytes->span().data()),
+                               static_cast<FT_Long>(backing.bytes->size()), 0, std::out_ptr(face)))
             return std::unexpected(FontException("Could not load font from buffer"));
     }
-    return Face(face, FaceDeleter{std::move(context), std::move(bytes)});
+    return face;
 }
 
 std::expected<std::shared_ptr<Font>, StarException>

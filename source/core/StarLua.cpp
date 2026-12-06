@@ -685,7 +685,7 @@ LuaConverter<JsonArray>::to(LuaStackValue v) {
 }
 
 std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
-    LuaEnginePtr self(*new LuaEngine);
+    auto self = make_ref<LuaEngine>(ConstructionKey{});
 
     self->state_.reset(lua_newstate(reallocate_lua_storage, nullptr, luaL_makeseed(nullptr)));
 

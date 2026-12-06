@@ -668,6 +668,9 @@ struct LuaProfileEntry {
 // global environments and cannot affect each other.  Individual LuaEngines /
 // LuaContexts are not thread safe, use one LuaEngine per thread.
 class LuaEngine : public RefCounter {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<LuaEngine, RefCounter>(*this, query);
@@ -679,6 +682,7 @@ public:
     // functions that can affect the real world disabled.
     [[nodiscard]] static std::expected<LuaEnginePtr, StarException> create(bool safe = true);
 
+    explicit LuaEngine(ConstructionKey) {}
     ~LuaEngine() override;
 
     // Optional host capability. Core-only engines leave image resolution unset.
@@ -869,8 +873,6 @@ private:
     friend class LuaContext;
     friend std::expected<void, StarException>
     lua_detail::insert_json_metatable(LuaEngine& engine, LuaTable const& table, Json::Type type);
-
-    LuaEngine() = default;
 
     // Recover the required engine capability from Lua's native extraspace.
     static LuaEngine& lua_engine_(lua_State& state);

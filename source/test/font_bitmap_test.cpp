@@ -28,13 +28,10 @@ void check_border(Image const& image, Vec4B color) {
 // hinter differences between supported library versions aren't regressions.
 void check_real_glyph(String const& path, String::Char ch, bool colored, std::uint8_t threshold) {
 #pragma float_control(precise, on)
-    FT_Library rawLibrary{};
-    ASSERT_EQ(FT_Init_FreeType(&rawLibrary), 0);
-    std::unique_ptr<FT_LibraryRec_, decltype(&FT_Done_FreeType)> library(rawLibrary,
-                                                                         FT_Done_FreeType);
-    FT_Face rawFace{};
-    ASSERT_EQ(FT_New_Face(library.get(), path.utf8().c_str(), 0, &rawFace), 0);
-    std::unique_ptr<FT_FaceRec, decltype(&FT_Done_Face)> face(rawFace, FT_Done_Face);
+    std::unique_ptr<FT_LibraryRec_, decltype(&FT_Done_FreeType)> library{nullptr, FT_Done_FreeType};
+    ASSERT_EQ(FT_Init_FreeType(std::out_ptr(library)), 0);
+    std::unique_ptr<FT_FaceRec, decltype(&FT_Done_Face)> face{nullptr, FT_Done_Face};
+    ASSERT_EQ(FT_New_Face(library.get(), path.utf8().c_str(), 0, std::out_ptr(face)), 0);
     constexpr unsigned SIZE = 25;
     ASSERT_EQ(FT_Set_Pixel_Sizes(face.get(), SIZE, 0), 0);
     ASSERT_NE(FT_Get_Char_Index(face.get(), ch), 0u);

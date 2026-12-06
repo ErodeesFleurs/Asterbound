@@ -224,7 +224,15 @@ RefPtr<CastResultT<Target, Source>> as(RefPtr<Source>&& owner) noexcept {
 template <intrusive_value T, typename... Args>
 requires intrusive_constructible<T, Args...>
 RefPtr<T> make_ref(Args&&... args) {
-    return RefPtr<T>(*new T(std::forward<Args>(args)...));
+    if constexpr (std::is_destructible_v<T>) {
+        auto owner = std::make_unique<T>(std::forward<Args>(args)...);
+        RefPtr<T> retained{*owner};
+        (void)owner.release();
+        return retained;
+    } else {
+        // Only the intrusive release hook has access to destruction.
+        return RefPtr<T>(*new T(std::forward<Args>(args)...));
+    }
 }
 
 template <intrusive_value T>
