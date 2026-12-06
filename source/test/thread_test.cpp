@@ -281,6 +281,27 @@ void exercise_handle_retirement(bool replace) {
     }
     EXPECT_EQ(releases, 1u);
 }
+
+void exercise_destructor_replacement() {
+    bool replacementReleased = false;
+    {
+        ThreadFunction<int> replacement;
+        ThreadFunction<int> task;
+        auto incoming = Thread::invoke("replacement", [cleanup = make_scope_exit([&] {
+                                                           EXPECT_TRUE(task.name().empty());
+                                                           EXPECT_FALSE(task.finish());
+                                                           replacementReleased = true;
+                                                       })]() -> IntResult { return 22; });
+        ASSERT_TRUE(incoming);
+        replacement = std::move(*incoming);
+        auto outgoing = Thread::invoke("outgoing", [cleanup = make_scope_exit([&] {
+                                                        task = std::move(replacement);
+                                                    })]() -> IntResult { return 11; });
+        ASSERT_TRUE(outgoing);
+        task = std::move(*outgoing);
+    }
+    EXPECT_TRUE(replacementReleased);
+}
 #endif
 }  // namespace
 
@@ -323,6 +344,11 @@ TEST(Thread, RetiringCaptureSeesReplacementOrWithdrawnResult) {
                     exercise_handle_retirement(true);
                 }),
                 testing::ExitedWithCode(0), "");
+}
+
+TEST(Thread, DestructionRetiresTaskInstalledByCapture) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(run_bounded(exercise_destructor_replacement), testing::ExitedWithCode(0), "");
 }
 #endif
 

@@ -131,10 +131,12 @@ public:
     [[nodiscard]] static std::expected<ThreadFunction, StarException> create(Function&& function,
                                                                              String const& name);
 
-    // The native entry also owns the task. Withdraw this owner's access before
-    // joining and running capture destructors that may reenter this handle.
+    // Withdraw both fields before joining: capture destruction can install a new task.
     ~ThreadFunction() {
-        result_.reset();
+        do {
+            auto result = std::move(result_);
+            auto native = std::move(function_);  // Joins before result releases the borrowed task.
+        } while (result_ || function_);
     }
     ThreadFunction& operator=(ThreadFunction&& other) {
         if (this != std::addressof(other)) {
@@ -161,6 +163,7 @@ public:
     }
 private:
     struct ResultState {
+        virtual ~ResultState() = default;
         // The wrapper also permits values such as std::nullopt_t.
         struct Value {
             explicit Value(Return&& result) : value(std::move(result)) {}
@@ -171,18 +174,17 @@ private:
 
     static std::expected<ThreadFunction, StarException>
     attach_(std::expected<ThreadFunction<void>, StarException>&& native,
-            std::shared_ptr<ResultState> result) {
+            std::unique_ptr<ResultState> result) {
         if (!native)
             return std::unexpected(std::move(native.error()));
         return ThreadFunction(std::move(*native), std::move(result));
     }
 
-    ThreadFunction(ThreadFunction<void>&& native, std::shared_ptr<ResultState>&& result)
+    ThreadFunction(ThreadFunction<void>&& native, std::unique_ptr<ResultState>&& result)
         : result_(std::move(result)),
           function_(std::move(native)) {}
 
-    // Keep the (withdrawn) result member alive during native destruction.
-    std::shared_ptr<ResultState> result_;
+    std::unique_ptr<ResultState> result_;
     ThreadFunction<void> function_;
 };
 
@@ -253,22 +255,20 @@ ThreadFunction<Return>::create(Function&& function, String const& name) {
                 return create(nullptr, name);
         }
 
-        // One allocation for the concrete target and value; only its owner crosses
-        // the erased native boundary. Neither is released on the worker.
-        struct Task : ResultState {
+        // The native entry borrows the single allocation for the target and its result.
+        struct Task final : ResultState {
             explicit Task(Function&& target) : function(std::forward<Function>(target)) {}
-            std::decay_t<Function> function;
-        };
-        auto task = std::make_shared<Task>(std::forward<Function>(function));
-        auto native = ThreadFunction<void>::create(
-            [task] -> std::expected<void, StarException> {
-                auto value = std::invoke(task->function);
+            std::expected<void, StarException> operator()() {
+                auto value = std::invoke(function);
                 if (!value)
                     return std::unexpected(std::move(value.error()));
-                task->stored.emplace(std::move(*value));
+                this->stored.emplace(std::move(*value));
                 return {};
-            },
-            name);
+            }
+            std::decay_t<Function> function;
+        };
+        auto task = std::make_unique<Task>(std::forward<Function>(function));
+        auto native = ThreadFunction<void>::create(std::ref(*task), name);
         return attach_(std::move(native), std::move(task));
     }
 }
