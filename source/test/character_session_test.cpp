@@ -1048,7 +1048,9 @@ const GameTestRegistration
         auto beforeAlternate = alternate->has_count_of_item(*pickup, true);
 
         EntityId dropId = NULL_ENTITY_ID;
-        auto dropPosition = main->position() + Vec2F(16, 0);
+        // Hold collection, not the server clock, while the in-range drop replicates.
+        ASSERT_TRUE(world->prepare_main_player_handoff());
+        auto dropPosition = main->position();
         auto spawned =
             universe.server()
                 ->execute_for_client(client->client_context()->connection_id(),
@@ -1069,23 +1071,24 @@ const GameTestRegistration
         ASSERT_EQ(spawned, true);
 
         std::shared_ptr<ItemDrop> visible;
-        auto ready =
-            update_until(universe, "the authoritative drop available outside pickup radius", [&] {
-                visible = as<ItemDrop>(world->entity(dropId));
-                return visible && visible->pickup_available();
-            });
+        auto ready = update_until(universe, "the authoritative drop available at the player", [&] {
+            visible = as<ItemDrop>(world->entity(dropId));
+            return visible && visible->pickup_available();
+        });
         ASSERT_TRUE(ready) << ready.error().what();
         ASSERT_EQ(main->has_count_of_item(*pickup, true), beforeMain);
-        auto feet = main->feet_offset();
-        ASSERT_TRUE(feet) << feet.error().what();
-        ASSERT_TRUE(main->move_to(visible->position() + *feet));
+        world->cancel_main_player_handoff();
 
-        // The local tick queues pickup before processing the control request. The
-        // real server cannot have replied before that tick's receive phase.
+        // Stage a real pickup in the world without pumping the connection. No grant
+        // can arrive before the next universe tick sends this request.
+        auto collected = world->update(0.016f);
+        ASSERT_TRUE(collected) << collected.error().what();
+        ASSERT_FALSE(visible->pickup_available());
+        ASSERT_TRUE(world->main_player_handoff_pending());
+        ASSERT_EQ(main->has_count_of_item(*pickup, true), beforeMain);
         auto control = client->request_character(Operation::Control, *alternateId);
         auto requested = universe.update();
         ASSERT_TRUE(requested) << requested.error().what();
-        ASSERT_FALSE(visible->pickup_available());
         EXPECT_EQ(control.status(), RpcPromiseStatus::Pending);
         EXPECT_EQ(client->main_player(), main);
 
