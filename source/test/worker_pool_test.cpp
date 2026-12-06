@@ -282,17 +282,17 @@ void exercise_capture_cleanup(WorkPath path) {
     EXPECT_FALSE(pool.is_worker_thread());
     EXPECT_EQ(pool.can_parallelize(), workers != 0);
     auto task = pool.add_work(
-        [&, cleanup = make_scope_exit([&] {
-                EXPECT_EQ(std::this_thread::get_id() != submitter, path == WorkPath::Worker);
-                // Submission takes the queue mutex even if the pool's queries are lock-free.
-                // The sole worker cannot have started this new job while still in cleanup.
-                auto nested =
-                    pool.add_work([]() -> std::expected<void, StarException> { return {}; });
-                EXPECT_EQ(nested.done(), path != WorkPath::Worker);
-                expect_job_context(pool, workers);
-                destroyed.count_down();
-            })]() -> std::expected<void, StarException> {
-            ++calls;
+        [&, payload = std::array<int, 1024>{1},
+         cleanup = make_scope_exit([&] {
+             EXPECT_EQ(std::this_thread::get_id() != submitter, path == WorkPath::Worker);
+             // Submission takes the queue mutex even if the pool's queries are lock-free.
+             // The sole worker cannot have started this new job while still in cleanup.
+             auto nested = pool.add_work([]() -> std::expected<void, StarException> { return {}; });
+             EXPECT_EQ(nested.done(), path != WorkPath::Worker);
+             expect_job_context(pool, workers);
+             destroyed.count_down();
+         })]() -> std::expected<void, StarException> {
+            calls += payload.front();
             expect_job_context(pool, workers);
             return {};
         });

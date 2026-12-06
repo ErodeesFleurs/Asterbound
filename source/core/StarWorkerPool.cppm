@@ -201,12 +201,21 @@ private:
 template <typename ResultType, std::derived_from<worker_pool_detail::CompletionState> State,
           worker_task_for<ResultType> Callable>
 std::shared_ptr<State> WorkerPool::submit_(Callable&& callable) {
-    // One allocation owns the result, synchronization, and concrete callable.
-    // Only the shared owner moves in the queue, never user-defined objects.
+    using Task = std::decay_t<Callable>;
+    // Bound dead inline storage retained by completed handles to one completion header.
+    using Storage =
+        std::conditional_t<(sizeof(Task) <= sizeof(worker_pool_detail::CompletionState)),
+                           std::optional<Task>, std::unique_ptr<Task>>;
     struct Submission : State {
-        explicit Submission(Callable&& value)
-            : task(std::in_place, std::forward<Callable>(value)) {}
-        std::optional<std::decay_t<Callable>> task;
+        explicit Submission(Callable&& value) : task(store_(std::forward<Callable>(value))) {}
+        Storage task;
+    private:
+        static Storage store_(Callable&& value) {
+            if constexpr (std::same_as<Storage, std::optional<Task>>)
+                return Storage(std::in_place, std::forward<Callable>(value));
+            else
+                return std::make_unique<Task>(std::forward<Callable>(value));
+        }
     };
     auto state = std::make_shared<Submission>(std::forward<Callable>(callable));
     queue_work_([state](std::optional<StarException> cancelled) {

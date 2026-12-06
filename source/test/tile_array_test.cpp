@@ -1373,6 +1373,68 @@ const GameTestRegistration
         EXPECT_TRUE(grid.loaded_sectors().empty());
     });
 
+TEST(SectorArrayPages, PartialPagesSurviveMovesAndLastSectorRemoval) {
+    IntGrid grid(19, 17);
+    Vec2S const edge{18, 16}, sibling{17, 16}, far{18, 0};
+    grid.load_sector(edge, std::make_unique<IntGrid::Array>(11));
+    grid.load_sector(edge, std::make_unique<IntGrid::Array>(13));
+    grid.load_sector(sibling, std::make_unique<IntGrid::Array>(17));
+    grid.load_sector(far, std::make_unique<IntGrid::Array>(7));
+    auto borrow = grid.get(37, 33);
+    ASSERT_TRUE(borrow);
+    IntGrid moved(std::move(grid));
+    EXPECT_FALSE(grid.sector_valid(edge));
+    IntGrid destination(1, 1);
+    destination.load_sector({0, 0}, std::make_unique<IntGrid::Array>(23));
+    destination = std::move(moved);
+    EXPECT_EQ(moved.loaded_sector_count(), 0u);
+    EXPECT_FALSE(moved.get(37, 33));
+    EXPECT_EQ(destination.loaded_sector_count(), 3u);
+    EXPECT_FALSE(destination.is_sector_loaded({0, 0}));
+    EXPECT_FALSE(destination.sector_valid({19, 16}));
+    EXPECT_FALSE(destination.sector_valid({18, 17}));
+    destination.discard_sector(sibling);
+    auto first = destination.take_sector(far);
+    ASSERT_TRUE(first);
+    EXPECT_EQ((*first)(0, 0), 7);
+    borrow->get() = 29;
+    auto last = destination.take_sector(edge);
+    ASSERT_TRUE(last);
+    EXPECT_EQ((*last)(1, 1), 29);
+    EXPECT_TRUE(destination.loaded_sectors().empty());
+    destination.load_sector(sibling, std::move(last));
+    EXPECT_FALSE(destination.sector(edge));
+    auto restored = destination.get(35, 33);
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(restored->get(), 29);
+}
+
+TEST(SectorArrayPages, VisitsClippedColumnsAcrossAbsentPages) {
+    IntGrid grid(19, 17);
+    grid.load_sector({18, 0}, std::make_unique<IntGrid::Array>(7));
+    grid.load_sector({18, 16}, std::make_unique<IntGrid::Array>(13));
+    using Sample = std::array<int, 3>;  // Starting row, clipped length, value (0 if absent).
+    std::vector<Sample> visits;
+    auto visit = [&](std::size_t x, std::size_t y, std::optional<std::span<int const>> column,
+                     std::size_t count) -> std::expected<bool, StarException> {
+        EXPECT_EQ(x, 37u);
+        if (column)
+            EXPECT_EQ(column->size(), count);
+        visits.push_back({int(y), int(count), column ? column->front() : 0});
+        return true;
+    };
+    auto const& reader = grid;
+    ASSERT_EQ(reader.eval_columns(37, 1, 1, 32, visit), true);
+    EXPECT_EQ(visits, (std::vector<Sample>{{1, 1, 7}, {32, 1, 13}}));
+    visits.clear();
+    ASSERT_EQ(reader.eval_columns(37, 1, 1, 32, visit, true), true);
+    std::vector<Sample> expected{{1, 1, 7}};
+    for (int y = 2; y < 32; y += 2)
+        expected.push_back({y, 2, 0});
+    expected.push_back({32, 1, 13});
+    EXPECT_EQ(visits, expected);
+}
+
 const GameTestRegistration
     SECTOR_ELEMENT_CONTRACTS("TileSectorArrayTest", "SectorElementContracts", [](GameTest&) {
         AssignOnlyTile fill;

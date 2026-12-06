@@ -32,7 +32,7 @@ concept sector_column_visitor = requires(Function& function) {
     } -> std::same_as<std::expected<bool, StarException>>;
 };
 
-// Dense slots provide coordinate lookup. Only loaded blocks own elements.
+// Pages and their sector blocks are allocated only where sectors are loaded.
 template <typename ElementT, std::size_t sectorSize>
 requires valid_sector_size<sectorSize>
 class SectorArray2D {
@@ -74,26 +74,41 @@ public:
         init(sectorsWide, sectorsHigh);
     }
 
+    SectorArray2D(SectorArray2D&& other)
+        : sectorExtent_(std::exchange(other.sectorExtent_, Vec2S{})),
+          pages_(std::move(other.pages_)),
+          loadedSectors_(std::move(other.loadedSectors_)) {}
+    SectorArray2D& operator=(SectorArray2D&& other) {
+        sectorExtent_ = std::exchange(other.sectorExtent_, Vec2S{});
+        pages_ = std::move(other.pages_);
+        loadedSectors_ = std::move(other.loadedSectors_);
+        return *this;
+    }
+
     void init(std::size_t sectorsWide, std::size_t sectorsHigh) {
         constexpr auto MAX_SECTORS = std::numeric_limits<std::size_t>::max() / sectorSize;
         if (sectorsWide > MAX_SECTORS || sectorsHigh > MAX_SECTORS)
             Star::fatal_error("SectorArray2D element extent overflows", false);
-        sectors_.clear();
-        auto resized = sectors_.set_size(sectorsWide, sectorsHigh);
+        if (sectorsWide && sectorsHigh > std::numeric_limits<std::size_t>::max() / sectorsWide)
+            Star::fatal_error("SectorArray2D sector extent product overflows", false);
+        pages_.clear();
+        auto pageCount = [](std::size_t n) { return n / PAGE_SIDE + (n % PAGE_SIDE != 0); };
+        auto resized = pages_.set_size(pageCount(sectorsWide), pageCount(sectorsHigh));
         if (!resized)
             Star::fatal_error(resized.error().what(), false);
+        sectorExtent_ = {sectorsWide, sectorsHigh};
         loadedSectors_.clear();
     }
 
     std::size_t width() const {
-        return sectors_.extent(0) * sectorSize;
+        return sectorExtent_[0] * sectorSize;
     }
     std::size_t height() const {
-        return sectors_.extent(1) * sectorSize;
+        return sectorExtent_[1] * sectorSize;
     }
 
     bool sector_valid(Sector const& id) const {
-        return id[0] < sectors_.extent(0) && id[1] < sectors_.extent(1);
+        return id[0] < sectorExtent_[0] && id[1] < sectorExtent_[1];
     }
 
     static Sector sector_for(std::size_t x, std::size_t y) {
@@ -119,7 +134,7 @@ public:
     }
 
     bool is_sector_loaded(Sector const& id) const {
-        return sector_valid(id) && sectors_(id[0], id[1]);
+        return sector(id).has_value();
     }
 
     // Owning snapshot: safe to iterate while unloading sectors.
@@ -148,8 +163,10 @@ public:
             std::conditional_t<std::is_const_v<std::remove_reference_t<Self>>, Array const, Array>;
         using Borrow = std::optional<std::reference_wrapper<Block>>;
         if (self.sector_valid(id)) {
-            if (auto const& slot = self.sectors_(id[0], id[1]))
-                return Borrow(*slot);
+            if (auto const& page = self.pages_(id[0] / PAGE_SIDE, id[1] / PAGE_SIDE)) {
+                if (auto const& slot = page->slots[slot_index_(id[0], id[1])])
+                    return Borrow(*slot);
+            }
         }
         return Borrow{};
     }
@@ -240,7 +257,15 @@ public:
                                        evalEmpty);
     }
 private:
-    using SectorArray = MultiArray<std::unique_ptr<Array>, 2>;
+    static constexpr std::size_t PAGE_SIDE = 8;
+    struct SectorPage {
+        std::array<std::unique_ptr<Array>, PAGE_SIDE * PAGE_SIDE> slots;
+        std::size_t occupied = 0;
+    };
+
+    static constexpr std::size_t slot_index_(std::size_t sectorX, std::size_t sectorY) {
+        return (sectorX % PAGE_SIDE) * PAGE_SIDE + sectorY % PAGE_SIDE;
+    }
 
     template <typename Self, typename Function>
     requires(std::same_as<std::remove_const_t<Self>, SectorArray2D> &&
@@ -261,34 +286,46 @@ private:
             auto const xOrigin = sectorX * sectorSize;
             auto const firstX = std::max(minX, xOrigin) - xOrigin;
             auto const endX = std::min(maxX - xOrigin, sectorSize);
-            for (auto sectorY = range->min[1]; sectorY != range->max[1]; ++sectorY) {
-                auto const& array = self.sectors_(sectorX, sectorY);
-                if (!array && !evalEmpty)
+            for (auto sectorY = range->min[1]; sectorY != range->max[1];) {
+                auto const& page = self.pages_(sectorX / PAGE_SIDE, sectorY / PAGE_SIDE);
+                auto const pageEnd =
+                    sectorY + std::min(range->max[1] - sectorY, PAGE_SIDE - sectorY % PAGE_SIDE);
+                if (!page && !evalEmpty) {
+                    sectorY = pageEnd;
                     continue;
-
-                auto const yOrigin = sectorY * sectorSize;
-                auto const firstY = std::max(minY, yOrigin) - yOrigin;
-                auto const endY = std::min(maxY - yOrigin, sectorSize);
-                auto const count = endY - firstY;
-                using Column = std::optional<std::span<VisitElement<Self>>>;
-                auto visitColumns = [&](std::invocable<std::size_t&> auto&& columnAt)
-                    -> std::expected<bool, StarException> {
-                    for (auto x = firstX; x != endX; ++x) {
-                        auto result = std::invoke(function, xOrigin + x, yOrigin + firstY,
-                                                  columnAt(x), std::size_t(count));
-                        if (!result || !*result)
-                            return result;
+                }
+                for (; sectorY != pageEnd; ++sectorY) {
+                    using Column = std::optional<std::span<VisitElement<Self>>>;
+                    Column elements;
+                    if (page) {
+                        if (auto const& block = page->slots[slot_index_(sectorX, sectorY)])
+                            elements.emplace(block->elements);
                     }
-                    return true;
-                };
-                // Choose loaded/unloaded once per sector, outside the hot column loop.
-                auto result = array ? visitColumns([&](std::size_t x) -> Column {
-                    return std::span<VisitElement<Self>>(array->elements)
-                        .subspan(x * sectorSize + firstY, count);
-                })
-                                    : visitColumns([](std::size_t) -> Column { return {}; });
-                if (!result || !*result)
-                    return result;
+                    if (!elements && !evalEmpty)
+                        continue;
+
+                    auto const yOrigin = sectorY * sectorSize;
+                    auto const firstY = std::max(minY, yOrigin) - yOrigin;
+                    auto const endY = std::min(maxY - yOrigin, sectorSize);
+                    auto const count = endY - firstY;
+                    auto visitColumns = [&](std::invocable<std::size_t&> auto&& columnAt)
+                        -> std::expected<bool, StarException> {
+                        for (auto x = firstX; x != endX; ++x) {
+                            auto result = std::invoke(function, xOrigin + x, yOrigin + firstY,
+                                                      columnAt(x), std::size_t(count));
+                            if (!result || !*result)
+                                return result;
+                        }
+                        return true;
+                    };
+                    // Choose loaded/unloaded once per sector, outside the hot column loop.
+                    auto result = elements ? visitColumns([&](std::size_t x) -> Column {
+                        return elements->subspan(x * sectorSize + firstY, count);
+                    })
+                                           : visitColumns([](std::size_t) -> Column { return {}; });
+                    if (!result || !*result)
+                        return result;
+                }
             }
             return true;
         };
@@ -326,15 +363,29 @@ private:
     // A slot is indexed exactly when occupied. Replacing an occupied slot
     // does not touch the sparse index.
     std::unique_ptr<Array> exchange_sector_(Sector const& id, std::unique_ptr<Array> replacement) {
-        auto& slot = sectors_(id[0], id[1]);
-        if (replacement && !slot)
+        if constexpr (Star::DEBUG_ENABLED)
+            Star::star_assert_failed(sector_valid(id));
+        auto& page = pages_(id[0] / PAGE_SIDE, id[1] / PAGE_SIDE);
+        if (!page) {
+            if (!replacement)
+                return {};
+            page = std::make_unique<SectorPage>();
+        }
+        auto& slot = page->slots[slot_index_(id[0], id[1])];
+        auto previous = std::exchange(slot, std::move(replacement));
+        if (slot && !previous) {
+            ++page->occupied;
             loadedSectors_.add(id);
-        else if (!replacement && slot)
+        } else if (!slot && previous) {
             loadedSectors_.remove(id);
-        return std::exchange(slot, std::move(replacement));
+            if (--page->occupied == 0)
+                page.reset();
+        }
+        return previous;
     }
 
-    SectorArray sectors_;
+    Vec2S sectorExtent_{};
+    MultiArray<std::unique_ptr<SectorPage>, 2> pages_;
     HashSet<Sector> loadedSectors_;
 };
 

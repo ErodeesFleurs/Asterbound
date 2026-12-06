@@ -46,10 +46,16 @@ void exercise_block_reuse() {
         EXPECT_EQ(reinterpret_cast<std::uintptr_t>(allocation.get()) % alignof(T), 0u);
         values.push_back(std::move(allocation));
     }
-    for (std::size_t i = 1; i < count; i += 2)
+    std::unordered_set<std::uintptr_t> holes;
+    for (std::size_t i = 1; i < count; i += 2) {
+        holes.insert(reinterpret_cast<std::uintptr_t>(values[i].get()));
         values[i].reset();
+    }
     for (std::size_t i = 1; i < count; i += 2) {
         Owner allocation(Traits::allocate(allocator, 1), release);
+        // With every block initially filled, refill must consume the existing holes.
+        if (count % blockSize == 0)
+            EXPECT_EQ(holes.erase(reinterpret_cast<std::uintptr_t>(allocation.get())), 1u);
         Traits::construct(allocator, allocation.get(), T{static_cast<unsigned char>(i)});
         values[i].reset(allocation.release());
     }

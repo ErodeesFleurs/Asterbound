@@ -74,13 +74,13 @@ public:
             return std::allocator<value_type>{}.allocate(count);
 
         auto& data = get_data_();
-        if (!data.available)
-            find_available_(data);
+        if (data.available.empty())
+            add_block_(data);
 
-        auto& selected = data.available->get();
+        auto& selected = data.available.back().get();
         auto index = selected.allocate();
         if (selected.full())
-            data.available.reset();
+            data.available.pop_back();
         return reinterpret_cast<value_type*>(std::addressof(selected.at(index)));
     }
 
@@ -108,12 +108,19 @@ public:
                       reinterpret_cast<std::uintptr_t>(std::addressof(owner.at(0)));
         if constexpr (DEBUG_ENABLED)
             star_assert_failed(offset < sizeof(owner.slots) && offset % sizeof(Slot) == 0);
+        if (owner.full()) {
+            owner.availableIndex = data.available.size();
+            data.available.push_back(std::ref(owner));
+        }
         owner.deallocate(static_cast<IndexType>(offset / sizeof(Slot)));
 
-        if (!data.available)
-            data.available = std::ref(owner);
-        else if (owner.empty() && std::addressof(data.available->get()) != std::addressof(owner))
+        if (owner.empty() && data.available.size() > 1) {
+            auto index = owner.availableIndex;
+            data.available[index] = data.available.back();
+            data.available[index].get().availableIndex = index;
+            data.available.pop_back();
             data.blocks.erase(position);
+        }
     }
 
     template <allocator_value U>
@@ -183,24 +190,22 @@ private:
         std::array<Slot, blockSize> slots;
         IndexType firstFree = NULL_INDEX;
         IndexType allocated = 0;
+        // Valid only while the block is non-full.
+        size_type availableIndex = 0;
     };
 
     struct PoolData : block_allocator_detail::PoolBase {
         std::vector<std::unique_ptr<Block>> blocks;
-        std::optional<std::reference_wrapper<Block>> available;
+        std::vector<std::reference_wrapper<Block>> available;
     };
     using FamilyType =
         std::unordered_map<TypeKey, std::unique_ptr<block_allocator_detail::PoolBase>,
                            TypeKey::Hash>;
 
-    [[gnu::noinline]] void find_available_(PoolData& data) {
-        auto found = std::ranges::find_if(data.blocks, [](std::unique_ptr<Block> const& owner) {
-            return !owner->full();
-        });
-        if (found != data.blocks.end()) {
-            data.available = std::ref(**found);
-            return;
-        }
+    [[gnu::noinline]] void add_block_(PoolData& data) {
+        // Any owned block may become available during deallocation, which must not allocate.
+        if (data.available.capacity() == data.blocks.size())
+            data.available.reserve(std::max(size_type{1}, data.blocks.size() * 2));
         auto owner = std::make_unique_for_overwrite<Block>();
         auto& added = *owner;
         auto position =
@@ -212,7 +217,7 @@ private:
                                                                      incoming.get().at(0)));
                              });
         data.blocks.insert(position, std::move(owner));
-        data.available = std::ref(added);
+        data.available.push_back(std::ref(added));
     }
 
     PoolData& get_data_() {
