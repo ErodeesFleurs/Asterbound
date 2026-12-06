@@ -346,6 +346,8 @@ file(GENERATE OUTPUT "${tcp_test_dir}/sbinit.config"
 string(JOIN ":" tcp_test_filter
   UniverseConnections.TcpPartialDrainPreservesWireAndAppendOrder
   UniverseConnections.TcpCompressedTailPrecedesNewPlainFrames
+  UniverseConnections.TcpEnablingCompressionUsesOnlyUnsentPlainTail
+  UniverseConnections.TcpDrainCommitsPrefixBeforeNativeReset
   UniverseConnections.TcpCloseWakesNativeReadinessWithoutHoldingConnectionLock
   UniverseConnections.TcpCloseInterruptsBlockingReceive
   UniverseConnections.TcpShutdownWakesEveryNativeReadinessWaiter

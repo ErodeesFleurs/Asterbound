@@ -219,6 +219,40 @@ public:
 private:
     friend struct SocketTestAccess;
 
+    [[nodiscard]] std::expected<void, StarException> prepare_write_();
+    [[nodiscard]] std::expected<bool, StarException>
+    finish_write_(std::size_t compressedConsumed, std::size_t plainConsumed,
+                  std::expected<void, StarException> written);
+
+    // A send consumes its returned prefix; zero means no more room this turn.
+    [[nodiscard]] std::expected<bool, StarException> write_data_(auto&& send) {
+        if (!is_open())
+            return false;
+        auto drain = [&](ByteArray const& buffer, std::size_t& consumed,
+                         bool compressed) -> std::expected<void, StarException> {
+            while (consumed < buffer.size()) {
+                auto written = send(*socket_, buffer.span().subspan(consumed));
+                if (!written)
+                    return std::unexpected(std::move(written.error()));
+                if (*written == 0)
+                    break;
+                consumed += *written;
+                if (compressed)
+                    outgoingStats_.mix(*written);
+            }
+            return {};
+        };
+        std::size_t compressedConsumed = 0;
+        std::size_t plainConsumed = 0;
+        auto written = prepare_write_();
+        if (written)
+            written = drain(compressedOutputBuffer_, compressedConsumed, true);
+        // Even after a mode change, no plain byte may overtake the compressed tail.
+        if (written && compressedConsumed == compressedOutputBuffer_.size())
+            written = drain(outputBuffer_, plainConsumed, false);
+        return finish_write_(compressedConsumed, plainConsumed, std::move(written));
+    }
+
     Logger& logger_;
     std::unique_ptr<TcpSocket> socket_;
 

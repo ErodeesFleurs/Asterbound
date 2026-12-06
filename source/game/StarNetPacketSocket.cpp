@@ -466,42 +466,23 @@ bool TcpPacketSocket::sent_packets_pending() const {
 }
 
 std::expected<bool, StarException> TcpPacketSocket::write_data() {
-    if (!is_open())
-        return false;
-    bool dataSent = false;
-    std::size_t compressedConsumed = 0;
-    std::size_t plainConsumed = 0;
-    auto write = [&]() -> std::expected<void, StarException> {
-        if (compression_stream_enabled() && !outputBuffer_.empty()) {
-            auto compressed = compressionStream->compress(outputBuffer_, compressedOutputBuffer_);
-            if (!compressed)
-                return std::unexpected(std::move(compressed.error()));
-            outputBuffer_.clear();
-        }
-        // Drain any previously compressed tail even after a mode change.
-        while (compressedConsumed < compressedOutputBuffer_.size()) {
-            auto written =
-                socket_->send(compressedOutputBuffer_.span().subspan(compressedConsumed));
-            if (!written)
-                return std::unexpected(std::move(written.error()));
-            if (*written == 0)
-                return {};
-            dataSent = true;
-            compressedConsumed += *written;
-            outgoingStats_.mix(*written);
-        }
-        while (plainConsumed < outputBuffer_.size()) {
-            auto written = socket_->send(outputBuffer_.span().subspan(plainConsumed));
-            if (!written)
-                return std::unexpected(std::move(written.error()));
-            if (*written == 0)
-                break;
-            dataSent = true;
-            plainConsumed += *written;
-        }
-        return {};
-    };
-    auto written = write();
+    return write_data_(
+        [](TcpSocket& socket, std::span<char const> bytes) { return socket.send(bytes); });
+}
+
+std::expected<void, StarException> TcpPacketSocket::prepare_write_() {
+    if (compression_stream_enabled() && !outputBuffer_.empty()) {
+        auto compressed = compressionStream->compress(outputBuffer_, compressedOutputBuffer_);
+        if (!compressed)
+            return std::unexpected(std::move(compressed.error()));
+        outputBuffer_.clear();
+    }
+    return {};
+}
+
+std::expected<bool, StarException>
+TcpPacketSocket::finish_write_(std::size_t compressedConsumed, std::size_t plainConsumed,
+                               std::expected<void, StarException> written) {
     // Commit successful sends even when a later send stops or fails. Compact
     // each queue only once per drain, never after every partial native write.
     if (compressedConsumed)
@@ -524,7 +505,7 @@ std::expected<bool, StarException> TcpPacketSocket::write_data() {
             return std::unexpected(std::move(written.error()));
         }
     }
-    return dataSent;
+    return compressedConsumed != 0 || plainConsumed != 0;
 }
 
 std::expected<bool, StarException> TcpPacketSocket::read_data() {

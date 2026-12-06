@@ -370,6 +370,18 @@ struct SocketTestAccess {
     static std::span<char const> pending_compressed(TcpPacketSocket const& socket) {
         return socket.compressedOutputBuffer_.span();
     }
+    static auto write_prefix(TcpPacketSocket& socket, std::size_t budget) {
+        return socket.write_data_(
+            [&](TcpSocket& native,
+                std::span<char const> bytes) -> std::expected<std::size_t, StarException> {
+                if (budget == 0)
+                    return 0;
+                auto sent = native.send(bytes.first(std::min(bytes.size(), budget)));
+                if (sent)
+                    budget -= *sent;
+                return sent;
+            });
+    }
     static void hold_outgoing_stats_window(TcpPacketSocket& socket) {
         socket.outgoingStats_.calculationWindow_ = std::chrono::duration<float>::max();
     }
@@ -380,10 +392,33 @@ struct SocketTestAccess {
         socket.outgoingStats_.calculationWindow_ = {};
         return socket.outgoingStats_.stats();
     }
-    [[nodiscard]] static std::expected<void, StarException> reset_on_close(Socket& socket) {
-        std::shared_lock locker(socket.mutex);
+    // Force a successful, bounded first send and let the peer reset the real
+    // connection before the second send in this same drain.
+    static auto write_across_reset(TcpPacketSocket& socket) {
+        bool prefixSent = false;
+        return socket.write_data_(
+            [&](TcpSocket& native,
+                std::span<char const> bytes) -> std::expected<std::size_t, StarException> {
+                if (!prefixSent) {
+                    auto sent = native.send(bytes.first(1));
+                    prefixSent = sent && *sent != 0;
+                    return sent;
+                }
+                auto ready = native.wait_for_data(false, std::chrono::steady_clock::now() +
+                                                             std::chrono::seconds(2));
+                if (!ready)
+                    return std::unexpected(std::move(ready.error()));
+                return native.send(bytes);
+            });
+    }
+    [[nodiscard]] static std::expected<void, StarException> reset_peer(Socket& peer) {
+        std::unique_lock lock(peer.mutex);
         linger reset{1, 0};
-        return socket.impl->set_option(SOL_SOCKET, SO_LINGER, reset);
+        auto option = peer.impl->set_option(SOL_SOCKET, SO_LINGER, reset);
+        if (!option)
+            return option;
+        peer.do_close();  // A graceful shutdown here could send a FIN instead.
+        return {};
     }
 };
 }  // namespace Star
@@ -2030,11 +2065,10 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_PARTIAL_DRAIN_PRESERVES_WIRE
         auto pair = connection_test_tcp_pair(fixture.root().logger());
         ASSERT_TRUE(pair) << pair.error().what();
         auto [outgoing, incoming] = std::move(*pair);
-        ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
         ASSERT_TRUE(incoming->set_non_blocking(true));
         auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
         ASSERT_TRUE(transport) << transport.error().what();
-        auto parameters = std::make_shared<WorldParametersUpdatePacket>(ByteArray(4 << 20, 'p'));
+        auto parameters = std::make_shared<WorldParametersUpdatePacket>(ByteArray(8192, 'p'));
         parameters->set_compression_mode(PacketCompressionMode::Disabled);
         DataStreamBuffer payload;
         ASSERT_TRUE(parameters->write(payload));
@@ -2043,7 +2077,7 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_PARTIAL_DRAIN_PRESERVES_WIRE
         ASSERT_TRUE(expected.write_vlq_i(payload.size()));
         ASSERT_TRUE(expected.write_data(payload.span()));
         ASSERT_TRUE((*transport)->send_packets({parameters}));
-        ASSERT_EQ((*transport)->write_data(), true);
+        ASSERT_EQ(SocketTestAccess::write_prefix(**transport, 128), true);
         ASSERT_TRUE((*transport)->sent_packets_pending());
         auto pending = SocketTestAccess::pending_plain(**transport);
         ASSERT_LT(pending.size(), expected.size());
@@ -2105,12 +2139,11 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_COMPRESSED_TAIL_PRECEDES_NEW
         auto pair = connection_test_tcp_pair(fixture.root().logger());
         ASSERT_TRUE(pair) << pair.error().what();
         auto [outgoing, incoming] = std::move(*pair);
-        ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
         ASSERT_TRUE(incoming->set_non_blocking(true));
         auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
         ASSERT_TRUE(transport) << transport.error().what();
         (*transport)->set_compression_stream_enabled(true);
-        ByteArray bytes(4 << 20, 0);
+        ByteArray bytes(8192, 0);
         std::uint32_t state = 0x12345678;
         for (auto& byte : bytes) {
             state ^= state << 13;
@@ -2127,7 +2160,7 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_COMPRESSED_TAIL_PRECEDES_NEW
         ASSERT_TRUE(encoded) << encoded.error().what();
         ByteArray expected = std::move(*encoded);
         auto compressedSize = expected.size();
-        ASSERT_EQ((*transport)->write_data(), true);
+        ASSERT_EQ(SocketTestAccess::write_prefix(**transport, 128), true);
         ASSERT_TRUE((*transport)->sent_packets_pending());
         ASSERT_FALSE(SocketTestAccess::pending_compressed(**transport).empty());
         EXPECT_TRUE(SocketTestAccess::pending_plain(**transport).empty());
@@ -2171,16 +2204,14 @@ const GameTestRegistration
             auto pair = connection_test_tcp_pair(fixture.root().logger());
             ASSERT_TRUE(pair) << pair.error().what();
             auto [outgoing, incoming] = std::move(*pair);
-            ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
             ASSERT_TRUE(incoming->set_non_blocking(true));
             auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
             ASSERT_TRUE(transport) << transport.error().what();
-            auto parameters =
-                std::make_shared<WorldParametersUpdatePacket>(ByteArray(4 << 20, 'p'));
+            auto parameters = std::make_shared<WorldParametersUpdatePacket>(ByteArray(8192, 'p'));
             parameters->set_compression_mode(PacketCompressionMode::Disabled);
             ASSERT_TRUE((*transport)->send_packets({parameters}));
             ByteArray original(SocketTestAccess::pending_plain(**transport));
-            ASSERT_EQ((*transport)->write_data(), true);
+            ASSERT_EQ(SocketTestAccess::write_prefix(**transport, 128), true);
             auto pending = SocketTestAccess::pending_plain(**transport);
             ASSERT_FALSE(pending.empty());
             ASSERT_LT(pending.size(), original.size());
@@ -2225,17 +2256,11 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_DRAIN_COMMITS_PREFIX_BEFORE_
             auto pair = connection_test_tcp_pair(fixture.root().logger());
             ASSERT_TRUE(pair) << pair.error().what();
             auto [outgoing, incoming] = std::move(*pair);
-            ASSERT_TRUE(SocketTestAccess::set_buffer_size(*outgoing, SO_SNDBUF, 16384));
-            ASSERT_TRUE(SocketTestAccess::reset_on_close(*incoming));
-            // A blocking native send returns its successful prefix on peer reset; the
-            // next send in the same drain sees the real transport error.
-            auto& nativeSender = *outgoing;
+            ASSERT_TRUE(incoming->set_timeout(2000));
             auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(outgoing));
             ASSERT_TRUE(transport) << transport.error().what();
-            ASSERT_TRUE(nativeSender.set_non_blocking(false));
-            ASSERT_TRUE(nativeSender.set_timeout(500));
             (*transport)->set_compression_stream_enabled(compressed);
-            ByteArray bytes(8 << 20, 0);
+            ByteArray bytes(8192, 0);
             std::uint32_t state = 0x12345678;
             for (auto& byte : bytes) {
                 state ^= state << 13;
@@ -2254,8 +2279,8 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_DRAIN_COMMITS_PREFIX_BEFORE_
                 ASSERT_TRUE(encoded) << encoded.error().what();
                 expected = std::move(*encoded);
             }
-            auto drain =
-                ConnectionTestAsync<bool>::create([&] { return (*transport)->write_data(); });
+            auto drain = ConnectionTestAsync<bool>::create(
+                [&] { return SocketTestAccess::write_across_reset(**transport); });
             ASSERT_TRUE(drain) << drain.error().what();
             auto cleanup = make_scope_exit([&] {
                 incoming->close();
@@ -2266,7 +2291,7 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_DRAIN_COMMITS_PREFIX_BEFORE_
             std::array<char, 1> prefix;
             ASSERT_EQ(incoming->receive(prefix), 1u);
             EXPECT_EQ(prefix[0], expected[0]);
-            incoming->close();
+            ASSERT_TRUE(SocketTestAccess::reset_peer(*incoming));
             EXPECT_EQ((*drain)->wait_for(std::chrono::milliseconds(500)),
                       std::future_status::ready);
             auto written = (*drain)->get();
@@ -2276,7 +2301,7 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_DRAIN_COMMITS_PREFIX_BEFORE_
             auto pending = compressed ? SocketTestAccess::pending_compressed(**transport)
                                       : SocketTestAccess::pending_plain(**transport);
             ASSERT_FALSE(pending.empty());
-            ASSERT_LT(pending.size(), expected.size());
+            ASSERT_EQ(pending.size(), expected.size() - 1);
             EXPECT_TRUE(std::ranges::equal(pending, expected.span().last(pending.size())));
             EXPECT_TRUE((*transport)->sent_packets_pending());
         }

@@ -62,7 +62,7 @@ namespace Star {
 
 [[nodiscard]] inline bool is_interrupted(int error) noexcept {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    return error == WSAEINTR;
+    return error == WSAEINTR || error == WSA_OPERATION_ABORTED;
 #else
     return error == EINTR;
 #endif

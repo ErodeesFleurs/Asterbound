@@ -1,5 +1,6 @@
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
 #include <winsock2.h>
+#include <windows.h>
 #else
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -350,6 +351,10 @@ void Socket::do_shutdown() {
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
         impl->signal_waiters();
         ::shutdown(impl->socketDesc, SD_BOTH);
+        // SD_BOTH rejects subsequent sends/receives but need not interrupt an
+        // already pending Winsock request. Cancel those on the still-owned handle;
+        // close() waits for their callers to leave before releasing the descriptor.
+        ::CancelIoEx(reinterpret_cast<HANDLE>(impl->socketDesc), nullptr);
 #else
         ::shutdown(impl->socketDesc, SHUT_RDWR);
 #endif
