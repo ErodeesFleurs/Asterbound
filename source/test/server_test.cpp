@@ -1741,7 +1741,10 @@ const GameTestRegistration SWAP_MATERIAL_ITEM_PROTOCOL(
         auto& root = fixture.root();
         auto universe = TestUniverse::create(root, {100, 100});
         ASSERT_TRUE(universe) << universe.error().what();
-        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto close = make_scope_exit([&] {
+            auto result = (*universe)->close();
+            EXPECT_TRUE(result) << result.error().what();
+        });
         auto player = (*universe)->client()->main_player();
         player->log().set_intro_complete(true);
         ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
