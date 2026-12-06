@@ -13,6 +13,7 @@ import star.data_stream_extra;
 import star.interpolation;
 import star.net_compatibility;
 import star.net_element;
+import star.net_change_history;
 import star.net_element_basic_fields;
 import star.net_element_float_fields;
 import star.net_element_containers;
@@ -30,6 +31,79 @@ static_assert(!std::is_copy_constructible_v<NetElementTop<NetElementFloat>>);
 static_assert(!std::is_move_constructible_v<NetElementTop<NetElementFloat>>);
 static_assert(!std::is_copy_assignable_v<NetElementTop<NetElementFloat>>);
 static_assert(!std::is_move_assignable_v<NetElementTop<NetElementFloat>>);
+
+namespace {
+template <typename Map>
+concept CanGetNetValue = requires(Map&& map) { std::forward<Map>(map).get(7); };
+template <typename Map>
+concept CanFindNetValue = requires(Map&& map) { std::forward<Map>(map).find_ref(7); };
+template <typename Map>
+concept CanBorrowNetMap = requires(Map&& map) { std::forward<Map>(map).base_map(); };
+
+template <typename Map>
+constexpr bool SAFE_NET_BORROWS =
+    CanGetNetValue<Map&> && CanGetNetValue<Map const&> && !CanGetNetValue<Map> &&
+    !CanGetNetValue<Map const> && CanFindNetValue<Map&> && CanFindNetValue<Map const&> &&
+    !CanFindNetValue<Map> && !CanFindNetValue<Map const> && CanBorrowNetMap<Map&> &&
+    CanBorrowNetMap<Map const&> && !CanBorrowNetMap<Map> && !CanBorrowNetMap<Map const>;
+
+static_assert(SAFE_NET_BORROWS<NetElementMap<int, int>>);
+static_assert(SAFE_NET_BORROWS<NetElementHashMap<int, int>>);
+}  // namespace
+
+TEST(NetElements, HistoryRetainsBoundaryAtMaximumUnsignedVersion) {
+    Star::detail::NetChangeHistory<int> history;
+    constexpr auto MAX = std::numeric_limits<std::uint64_t>::max();
+    history.append(MAX - 101, 1);
+    history.append(MAX - 100, 2);
+    history.append(MAX - 100, 3);
+    history.append(MAX, 4);
+    EXPECT_EQ(history.floor(), MAX - 100);
+    EXPECT_TRUE(std::ranges::equal(history.suffix(MAX - 100), std::array{2, 3, 4}));
+    EXPECT_TRUE(std::ranges::equal(history.suffix(MAX - 99), std::array{4}));
+}
+
+TEST(NetElements, MapRetainsBoundaryThenFallsBackToFullFrame) {
+    NetElementVersion version;
+    NetElementMap<std::uint8_t, std::uint8_t> map;
+    map.init_net_version(std::cref(version));
+    auto first = version.increment();
+    map.set(1, 2);
+    map.set(1, 3);
+    for (int i = 0; i < 100; ++i)
+        version.increment();
+    map.set(1, 4);
+    DataStreamBuffer retained;
+    ASSERT_EQ(map.write_net_delta(retained, first), true);
+    EXPECT_TRUE(std::ranges::equal(retained.span(),
+                                   std::array<char, 13>{2, 0, 1, 2, 2, 0, 1, 3, 2, 0, 1, 4, 0}));
+    version.increment();
+    map.set(1, 5);
+    DataStreamBuffer expired;
+    ASSERT_EQ(map.write_net_delta(expired, first), true);
+    EXPECT_TRUE(std::ranges::equal(expired.span(), std::array<char, 6>{1, 1, 0, 1, 5, 0}));
+}
+
+TEST(NetElements, DynamicGroupFailedRemoveDeltaKeepsOnlyCompleteChanges) {
+    NetElementDynamicGroup<NetElementGroup> sender;
+    sender.remove_net_element(1);
+    sender.remove_net_element(2);
+    DataStreamBuffer wire;
+    ASSERT_EQ(sender.write_net_delta(wire, 0), true);
+    constexpr std::array<char, 14> EXPECTED{0, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 2, 0};
+    ASSERT_TRUE(std::ranges::equal(wire.span(), EXPECTED));
+    for (std::size_t size = 0; size < EXPECTED.size(); ++size) {
+        NetElementDynamicGroup<NetElementGroup> receiver;
+        ASSERT_EQ(receiver.add_net_element(std::make_shared<NetElementGroup>()), 1u);
+        ASSERT_EQ(receiver.add_net_element(std::make_shared<NetElementGroup>()), 2u);
+        DataStreamBuffer prefix;
+        ASSERT_TRUE(prefix.write_data(wire.span().first(size)));
+        ASSERT_TRUE(prefix.seek(0));
+        EXPECT_FALSE(receiver.read_net_delta(prefix));
+        EXPECT_EQ(receiver.get_net_element(1).has_value(), size < 7);
+        EXPECT_EQ(receiver.get_net_element(2).has_value(), size < 13);
+    }
+}
 
 TEST(NetElements, FilteredFloatDeltaLeavesValueAndCursorUntouched) {
     NetElementFloat field;

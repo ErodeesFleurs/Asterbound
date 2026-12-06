@@ -49,6 +49,7 @@ target_sources (star_modules PUBLIC FILE_SET CXX_MODULES
           StarJsonParser.cppm StarJsonBuilder.cppm StarFormattedJson.cppm
           StarRpcPromise.cppm StarJsonRpc.cppm
           StarNetElement.cppm StarNetElementBasicFields.cppm
+          StarNetChangeHistory.cppm
           StarNetElementContainers.cppm StarNetElementDynamicGroup.cppm
           StarNetElementFloatFields.cppm
           StarNetElementGroup.cppm StarNetElementSignal.cppm

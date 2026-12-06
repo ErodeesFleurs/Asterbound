@@ -687,7 +687,7 @@ PaneManager::calculate_new_interface_position_(std::shared_ptr<Pane> const& pane
 std::expected<bool, StarException> PaneManager::dismiss_(std::shared_ptr<Pane> const& pane) {
     bool dismissed = false;
     for (auto& layerPair : displayedPanes_) {
-        if (auto panePair = layerPair.second.try_extract_value(pane)) {
+        if (auto panePair = layerPair.second.try_extract_entry(pane)) {
             dismissed = true;
             auto hidden = panePair->first->dismissed();
             if (!hidden)

@@ -12,6 +12,7 @@ import star.data_stream_extra;
 import star.data_stream_devices;
 
 import star.net_element;
+import star.net_change_history;
 
 import star.math_common;
 import star.algorithm;
@@ -155,10 +156,6 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     blank_net_delta(float interpolationTime = 0.0f) override;
 private:
-    // If a delta is written from further back than this many versions, the delta
-    // will fall back to a full serialization of the entire state.
-    static std::int64_t const MAX_CHANGE_DATA_VERSIONS = 100;
-
     using Reset = std::monostate;
     struct Remove {
         ElementId id;
@@ -198,8 +195,7 @@ private:
 
     ElementMap idMap_ = ElementMap::template with_range<1, std::numeric_limits<ElementId>::max()>();
 
-    Deque<std::pair<std::uint64_t, ElementChange>> changeData_;
-    std::uint64_t changeDataLastVersion_ = 0;
+    detail::NetChangeHistory<ElementChange> changeData_;
 
     mutable DataStreamBuffer buffer_;
     mutable HashSet<ElementId> receivedDeltaIds_;
@@ -325,8 +321,7 @@ template <dynamic_net_element Element>
 void NetElementDynamicGroup<Element>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
     netVersion_ = version;
-    changeData_.clear();
-    changeDataLastVersion_ = 0;
+    changeData_.reset();
 
     add_change_data_(Reset{});
     for (auto& pair : idMap_) {
@@ -415,8 +410,7 @@ template <dynamic_net_element Element>
 NetElementDynamicGroup<Element>::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
-    changeData_.clear();
-    changeDataLastVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    changeData_.reset(netVersion_ ? netVersion_->get().current() : 0);
     idMap_.clear();
     add_change_data_(Reset{});
     auto count = ds.read_vlq_u();
@@ -450,7 +444,7 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
             buffer.clear();
         }
     } clear{buffer_};
-    if (fromVersion < changeDataLastVersion_) {
+    if (fromVersion < changeData_.floor()) {
         {
             auto result = ds.write<bool>(true);
             if (!result)
@@ -479,9 +473,7 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
             return {};
         };
 
-        for (auto const& [version, change] : changeData_) {
-            if (version < fromVersion)
-                continue;
+        for (auto const& change : changeData_.suffix(fromVersion)) {
             if (std::holds_alternative<Add>(change)) {
                 auto element = idMap_.find_ref(std::get<Add>(change).id);
                 if (!element)
@@ -614,19 +606,7 @@ NetElementDynamicGroup<Element>::blank_net_delta(float interpolationTime) {
 
 template <dynamic_net_element Element>
 void NetElementDynamicGroup<Element>::add_change_data_(ElementChange change) {
-    std::uint64_t currentVersion = netVersion_ ? netVersion_->get().current() : 0;
-    if constexpr (Star::DEBUG_ENABLED) {
-        Star::star_assert_failed(
-            (changeData_.empty() || changeData_.back().first <= currentVersion));
-    }
-
-    changeData_.push_back({currentVersion, std::move(change)});
-
-    changeDataLastVersion_ =
-        std::max<std::int64_t>(static_cast<std::int64_t>(currentVersion) - MAX_CHANGE_DATA_VERSIONS,
-                               0);
-    while (!changeData_.empty() && changeData_.front().first < changeDataLastVersion_)
-        changeData_.pop_front();
+    changeData_.append(netVersion_ ? netVersion_->get().current() : 0, std::move(change));
 }
 
 template <dynamic_net_element Element>

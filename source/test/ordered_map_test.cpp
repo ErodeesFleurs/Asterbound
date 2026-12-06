@@ -13,6 +13,47 @@ import star.unicode;
 
 using namespace Star;
 
+namespace {
+template <typename Owner>
+consteval bool checked_borrows_match_lifetime() {
+    constexpr bool lvalue = std::is_lvalue_reference_v<Owner>;
+    return (requires(Owner&& map) { std::forward<Owner>(map).get(1); } == lvalue) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).find_ref(1); } == lvalue) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).key_at(0); } == lvalue) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).value_at(0); } == lvalue) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).first(); } == lvalue) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).first_key(); } == lvalue) &&
+           (requires(Owner&& map) { std::forward<Owner>(map).first_value(); } == lvalue);
+}
+
+using BorrowMap = OrderedMap<int, int>;
+static_assert(checked_borrows_match_lifetime<BorrowMap&>());
+static_assert(checked_borrows_match_lifetime<BorrowMap const&>());
+static_assert(checked_borrows_match_lifetime<BorrowMap>());
+static_assert(checked_borrows_match_lifetime<BorrowMap const>());
+
+template <typename T>
+struct PropagatingAllocator : std::allocator<T> {
+    using is_always_equal = std::false_type;
+    using propagate_on_container_move_assignment = std::true_type;
+    template <typename U>
+    struct rebind {
+        using other = PropagatingAllocator<U>;
+    };
+
+    int owner = 0;
+    PropagatingAllocator() = default;
+    explicit PropagatingAllocator(int owner) : owner(owner) {}
+    template <typename U>
+    PropagatingAllocator(PropagatingAllocator<U> const& other) : owner(other.owner) {}
+
+    template <typename U>
+    bool operator==(PropagatingAllocator<U> const& other) const {
+        return owner == other.owner;
+    }
+};
+}  // namespace
+
 TEST(OrderedMap, Insert) {
     OrderedMap<int, int> map;
     map.insert({3, 3});
@@ -245,6 +286,104 @@ TEST(OrderedMap, TryEmplaceDoesNotConsumeDuplicateArguments) {
     check.template operator()<OrderedHashMap<int, std::unique_ptr<int>>>();
 }
 
+TEST(OrderedMap, MovesTransferNodesAndLeaveReusableSources) {
+    auto check = []<typename Map>() {
+        static_assert(!std::is_copy_constructible_v<Map>);
+        Map source;
+        auto node = source.try_emplace(8, std::make_unique<int>(80)).first;
+        source.try_emplace(2, std::make_unique<int>(20));
+        Map moved(std::move(source));
+        EXPECT_TRUE(source.empty());
+        ASSERT_TRUE(source.try_emplace(8, std::make_unique<int>(81)).second);
+        EXPECT_EQ(moved.find(8), node);
+        Map assigned;
+        assigned.try_emplace(7, std::make_unique<int>(70));
+        assigned = std::move(moved);
+        EXPECT_TRUE(moved.empty());
+        ASSERT_TRUE(moved.try_emplace(2, std::make_unique<int>(21)).second);
+        EXPECT_FALSE(assigned.contains(7));
+        ASSERT_EQ(assigned.find(8), node);
+        EXPECT_EQ(*node->second, 80);
+        EXPECT_EQ(assigned.keys(), (List<int>{8, 2}));
+        ASSERT_TRUE(assigned.move_to_front(2));
+        EXPECT_EQ(assigned.index_of(8), 1u);
+    };
+    check.template operator()<OrderedMap<int, std::unique_ptr<int>>>();
+    check.template operator()<OrderedHashMap<int, std::unique_ptr<int>>>();
+}
+
+TEST(OrderedMap, NonpropagatingMovesSpliceOrRebuildWithDestinationAllocator) {
+    using Value = std::unique_ptr<int>;
+    using Alloc = std::pmr::polymorphic_allocator<std::pair<int const, Value>>;
+    auto check = []<typename Map>() {
+        std::pmr::monotonic_buffer_resource left, right;
+        Map source{Alloc(&left)};
+        auto node = source.try_emplace(4, std::make_unique<int>(40)).first;
+        source.try_emplace(2, std::make_unique<int>(20));
+        Map compatible(std::move(source), Alloc(&left));
+        EXPECT_TRUE(source.empty());
+        EXPECT_EQ(compatible.find(4), node);
+        Map same{Alloc(&left)};
+        same = std::move(compatible);
+        EXPECT_EQ(same.find(4), node);
+        EXPECT_TRUE(compatible.empty());
+
+        Map rebuilt(std::move(same), Alloc(&right));
+        EXPECT_TRUE(same.empty());
+        EXPECT_EQ(rebuilt.get_allocator(), Alloc(&right));
+        ASSERT_TRUE(same.try_emplace(4, std::make_unique<int>(41)).second);
+        ASSERT_TRUE(rebuilt.move_to_back(4));
+        ASSERT_EQ(rebuilt.keys(), (List<int>{2, 4}));
+        Map assigned{Alloc(&left)};
+        assigned.try_emplace(9, std::make_unique<int>(90));
+        assigned = std::move(rebuilt);
+        EXPECT_EQ(assigned.get_allocator(), Alloc(&left));
+        EXPECT_TRUE(rebuilt.empty());
+        ASSERT_TRUE(rebuilt.try_emplace(2, std::make_unique<int>(22)).second);
+        EXPECT_FALSE(assigned.contains(9));
+        EXPECT_EQ(assigned.keys(), (List<int>{2, 4}));
+        EXPECT_EQ(assigned.index_of(4), 1u);
+        auto value = assigned.try_extract_value(2);
+        ASSERT_TRUE(value && *value);
+        EXPECT_EQ(**value, 20);
+        auto last = assigned.find_ref(4);
+        ASSERT_TRUE(last && last->get());
+        EXPECT_EQ(*last->get(), 40);
+    };
+    check.template operator()<OrderedMap<int, Value, std::less<int>, Alloc>>();
+    check.template
+    operator()<OrderedHashMap<int, Value, std::hash<int>, std::equal_to<int>, Alloc>>();
+}
+
+TEST(OrderedMap, PropagatingMoveReplacesAllocatorAndRetainsNodes) {
+    using Value = std::unique_ptr<int>;
+    using Alloc = PropagatingAllocator<std::pair<int const, Value>>;
+    auto check = []<typename Map>() {
+        Map source{Alloc(1)};
+        auto node = source.try_emplace(4, std::make_unique<int>(40)).first;
+        Map destination{Alloc(2)};
+        destination.try_emplace(7, std::make_unique<int>(70));
+        destination = std::move(source);
+        EXPECT_EQ(destination.get_allocator().owner, 1);
+        EXPECT_FALSE(destination.contains(7));
+        EXPECT_TRUE(source.empty());
+        ASSERT_TRUE(source.try_emplace(4, std::make_unique<int>(41)).second);
+        ASSERT_EQ(destination.find(4), node);
+        EXPECT_EQ(*node->second, 40);
+    };
+    check.template operator()<OrderedMap<int, Value, std::less<int>, Alloc>>();
+    check.template
+    operator()<OrderedHashMap<int, Value, std::hash<int>, std::equal_to<int>, Alloc>>();
+}
+
+TEST(OrderedMap, OptionalValueExtractionDoesNotCopyKey) {
+    OrderedMap<std::unique_ptr<int>, int> map;
+    auto node = map.try_emplace(std::make_unique<int>(7), 70).first;
+    EXPECT_EQ(map.try_extract_value(node->first), 70);
+    EXPECT_TRUE(map.empty());
+    EXPECT_FALSE(map.try_extract_value(std::make_unique<int>(7)));
+}
+
 TEST(OrderedMap, TryEmplaceConstructsImmovableMappedValuesInPlace) {
     struct Immovable {
         explicit Immovable(int initial) : value(initial) {}
@@ -285,12 +424,12 @@ TEST(OrderedMap, MoveOnlyInsertionSetAndExtractionPreserveOrder) {
         ASSERT_TRUE(taken);
         ASSERT_TRUE(*taken);
         EXPECT_EQ(**taken, 200);
-        auto pair = map.try_extract_value(3);
+        auto pair = map.try_extract_entry(3);
         ASSERT_TRUE(pair);
         EXPECT_EQ(pair->first, 3);
         ASSERT_TRUE(pair->second);
         EXPECT_EQ(*pair->second, 30);
-        EXPECT_FALSE(map.try_extract_value(3));
+        EXPECT_FALSE(map.try_extract_entry(3));
         auto first = map.extract_front();
         ASSERT_TRUE(first);
         EXPECT_EQ(first->first, 0);
@@ -320,10 +459,10 @@ TEST(OrderedMap, FirstExtractionHandlesEmptyAndSingleEntry) {
         ASSERT_FALSE(empty);
         EXPECT_TRUE(empty.error().template is<MapException>());
         map.try_emplace(8, std::make_unique<int>(80));
-        auto pair = map.try_extract_value(8);
-        ASSERT_TRUE(pair);
-        EXPECT_EQ(pair->first, 8);
-        EXPECT_EQ(*pair->second, 80);
+        auto value = map.try_extract_value(8);
+        ASSERT_TRUE(value && *value);
+        EXPECT_EQ(**value, 80);
+        EXPECT_FALSE(map.try_extract_value(8));
         EXPECT_TRUE(map.empty());
         EXPECT_EQ(map.find(8), map.end());
         map.try_emplace(9, std::make_unique<int>(90));
