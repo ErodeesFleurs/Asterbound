@@ -1794,6 +1794,10 @@ const GameTestRegistration SWAP_MATERIAL_ITEM_PROTOCOL(
         ASSERT_EQ(player->in_tool_range(center_of_tile(pos)), true);
         world->get_outgoing_packets();
 
+        // Shutdown drains real server packets using the negotiated protocol.
+        auto const negotiatedRules = world->client_state().net_compatibility_rules();
+        auto restoreRules = make_scope_exit(
+            [&] { world->client_state().set_net_compatibility_rules(negotiatedRules); });
         for (std::uint32_t version : {3, 4, 6, 7}) {
             SCOPED_TRACE(version);
             world->client_state().set_net_compatibility_rules(NetCompatibilityRules{version});
