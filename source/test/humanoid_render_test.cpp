@@ -4090,6 +4090,8 @@ const GameTestRegistration ANIMATOR_SOUND_RETRY(
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.assetsSettings.missingAudio.reset();
+        // The expected stream mirrors every sound draw; maintenance must not reseed it.
+        settings.mixRandomEntropy = false;
         settings.storageDirectory = File::relative_to(*directory, "storage");
         settings.runtimeConfigFile = {};
         settings.logDirectory = {};
@@ -4131,22 +4133,24 @@ const GameTestRegistration ANIMATOR_SOUND_RETRY(
         random.seed(SEED);
         RandomService expected(SEED);
         StringList pool{"base.wav", "long.wav"};
-        auto matches = [](std::shared_ptr<AudioInstance> const& audio, String const& selected) {
-            auto total = audio->total_time();
-            return total &&
-                   std::abs(*total - (selected == "base.wav" ? 64.0 : 128.0) / 8000) < 1e-8;
+        auto checkDuration = [](AudioInstance const& audio, String const& selected) {
+            auto total = audio.total_time();
+            ASSERT_TRUE(total) << total.error().what();
+            EXPECT_NEAR(*total, (selected == "base.wav" ? 64.0 : 128.0) / 8000, 1e-8)
+                << selected.utf8();
         };
         auto persistent = expected.sample_value(pool);
         auto immediate = expected.sample_value(pool);
         if (!GameTest::check(persistent && immediate && tick(), "start both state sounds"))
             return;
         auto first = target.pull_new_audios();
-        if (!GameTest::check(first.size() == 2 && first[0]->loops() == -1 &&
-                                 first[1]->loops() == 0 && first[0]->range_multiplier() == 2 &&
-                                 first[1]->range_multiplier() == 3 &&
-                                 matches(first[0], *persistent) && matches(first[1], *immediate),
-                             "persistent then immediate publish the selected relative files"))
-            return;
+        ASSERT_EQ(first.size(), 2u);
+        EXPECT_EQ(first[0]->loops(), -1);
+        EXPECT_EQ(first[1]->loops(), 0);
+        EXPECT_EQ(first[0]->range_multiplier(), 2);
+        EXPECT_EQ(first[1]->range_multiplier(), 3);
+        checkDuration(*first[0], *persistent);
+        checkDuration(*first[1], *immediate);
         GameTest::check(random.next_u64() == expected.next_u64(),
                         "initial sound selection uses the original RNG stream");
         auto stablePersistent = expected.sample_value(pool);
