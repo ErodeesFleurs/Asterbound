@@ -2131,6 +2131,26 @@ TEST(NetElements, ConsumedSignalRetainsPayloadForOtherCursors) {
     }
 }
 
+TEST(NetElements, SignalCursorTracksEvictionAndReset) {
+    NetElementSignal<int> disabled(0);
+    disabled.send(1);
+    EXPECT_TRUE(disabled.receive().empty());
+    DataStreamBuffer wire;
+    EXPECT_EQ(disabled.write_net_delta(wire, 0), false);
+
+    NetElementSignal<int> signals(2);
+    for (int i : {1, 2, 3})
+        signals.send(i);
+    EXPECT_EQ(signals.receive(), List<int>({2, 3}));
+    signals.send(4);
+    EXPECT_EQ(signals.receive(), List<int>({4}));
+    signals.send(5);
+    signals.init_net_version();
+    EXPECT_TRUE(signals.receive().empty());
+    signals.send(6);
+    EXPECT_EQ(signals.receive(), List<int>({6}));
+}
+
 TEST(NetElements, NetElementSignal) {
     NetElementSignal<int> masterSignal1;
     NetElementSignal<int> masterSignal2;

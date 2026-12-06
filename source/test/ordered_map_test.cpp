@@ -501,6 +501,17 @@ struct VoidCacheProducer {
     void operator()(int const&) const;
 };
 
+// Valid LRU storage can expose ordered snapshots without offering const iteration.
+template <typename Map>
+struct MutableIterationOnlyMap : Map {
+    auto begin() {
+        return Map::begin();
+    }
+    auto end() {
+        return Map::end();
+    }
+};
+
 static_assert(cache_producer<StatefulCacheProducer, int, int>);
 static_assert(cache_producer<StatefulCacheProducer&, int, int>);
 static_assert(!cache_producer<WrongCacheProducer, int, int>);
@@ -667,9 +678,35 @@ TEST(LruCache, MoveOnlyValuesAndProducersRetainOwnershipOnHits) {
         ASSERT_TRUE(third->get());
         EXPECT_EQ(*third->get(), 30);
         EXPECT_EQ(cache.keys(), (List<int>{1, 3}));
+        auto snapshot = std::as_const(cache).project_values(
+            [](std::unique_ptr<int> const& owner) -> int const& { return *owner; });
+        cache.clear();
+        EXPECT_EQ(snapshot, (List<int>{100, 30}));
     };
     check.template operator()<LruCache<int, std::unique_ptr<int>>>();
     check.template operator()<HashLruCache<int, std::unique_ptr<int>>>();
+}
+
+TEST(TtlCache, ValuesSnapshotOwnsPayloadsInCurrentRecencyOrder) {
+    auto check = []<typename Cache>() {
+        RandomService random(123);
+        Cache cache(random, std::chrono::hours(1), std::chrono::milliseconds(0), 3, false);
+        ASSERT_TRUE(cache.insert_or_assign(5, "five"));
+        ASSERT_TRUE(cache.insert_or_assign(2, "two"));
+        ASSERT_TRUE(cache.insert_or_assign(7, "two"));
+        ASSERT_TRUE(cache.get(5, [](int const&) { return std::string{"miss"}; }));
+        auto snapshot = std::as_const(cache).values();
+        ASSERT_TRUE(cache.get(8, [](int const&) { return std::string{"eight"}; }));
+        EXPECT_FALSE(std::as_const(cache).find_ref(2));
+        EXPECT_EQ(cache.keys(), (List<int>{7, 5, 8}));
+        cache.clear();
+        EXPECT_EQ(snapshot, (List<std::string>{"two", "two", "five"}));
+    };
+    check.template operator()<TtlCache<int, std::string>>();
+    check.template operator()<HashTtlCache<int, std::string>>();
+    using Stamp = std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
+    using Map = MutableIterationOnlyMap<OrderedMap<int, std::pair<Stamp, std::string>>>;
+    check.template operator()<TtlCacheBase<LruCacheBase<Map>>>();
 }
 
 TEST(TtlCache, MoveOnlyProducerAndOptionalRefreshFilters) {

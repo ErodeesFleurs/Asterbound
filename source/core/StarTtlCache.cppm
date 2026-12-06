@@ -62,12 +62,23 @@ concept ttl_key_snapshot =
         { storage.keys() } -> std::same_as<List<typename Storage::key_type>>;
     };
 
+inline constexpr auto TTL_ENTRY_VALUE = [](auto const& entry) -> auto const& {
+    return entry.second;
+};
+
+template <typename Storage>
+concept ttl_projected_value_snapshot = requires(Storage const& storage) {
+    {
+        storage.project_values(TTL_ENTRY_VALUE)
+    } -> std::same_as<List<typename Storage::mapped_type::second_type>>;
+};
+
 template <typename Storage>
 concept ttl_value_snapshot =
     ttl_storage<Storage> && std::is_copy_constructible_v<typename Storage::mapped_type> &&
-    requires(Storage const& storage) {
+    (ttl_projected_value_snapshot<Storage> || requires(Storage const& storage) {
         { storage.values() } -> std::same_as<List<typename Storage::mapped_type>>;
-    };
+    });
 
 template <typename Storage>
 concept ttl_assignable_storage =
@@ -139,6 +150,7 @@ public:
 private:
     using EntryType = typename LruCacheType::mapped_type;
 
+    [[nodiscard]] std::expected<TtlTimestamp, StarException> sample_timestamp_();
     void track_timestamp_(TtlTimestamp timestamp);
 
     template <typename Filter>
@@ -251,10 +263,17 @@ template <ttl_storage LruCacheType>
 auto TtlCacheBase<LruCacheType>::values() const -> List<mapped_type>
 requires ttl_value_snapshot<LruCacheType>
 {
-    List<mapped_type> values;
-    for (auto& entry : cache_.values())
-        values.push_back(std::move(entry.second));
-    return values;
+    if constexpr (ttl_projected_value_snapshot<LruCacheType>) {
+        return cache_.project_values(TTL_ENTRY_VALUE);
+    } else {
+        // Custom stores may expose only an owning entry snapshot.
+        auto entries = cache_.values();
+        List<mapped_type> snapshot;
+        snapshot.reserve(entries.size());
+        for (auto& entry : entries)
+            snapshot.emplace_back(std::move(entry.second));
+        return snapshot;
+    }
 }
 
 template <ttl_storage LruCacheType>
@@ -267,14 +286,10 @@ template <ttl_storage LruCacheType>
     -> std::expected<std::optional<std::reference_wrapper<mapped_type>>, StarException> {
     if (auto entry = cache_.find_ref(key)) {
         if (ttlUpdateEnabled_) {
-            auto smear = random_.get().uniform_int(-static_cast<int>(timeSmear_.count()),
-                                                   static_cast<int>(timeSmear_.count()));
-            if (!smear)
-                return std::unexpected(std::move(smear.error()));
-            entry->get().first =
-                std::chrono::time_point_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() + std::chrono::microseconds(500)) +
-                std::chrono::milliseconds(*smear);
+            auto timestamp = sample_timestamp_();
+            if (!timestamp)
+                return std::unexpected(std::move(timestamp.error()));
+            entry->get().first = *timestamp;
         }
         track_timestamp_(entry->get().first);
         return std::optional{std::reference_wrapper<mapped_type>(entry->get().second)};
@@ -295,15 +310,11 @@ template <ttl_storage LruCacheType>
 TtlCacheBase<LruCacheType>::insert_or_assign(key_type const& key, mapped_type value)
 requires ttl_assignable_storage<LruCacheType>
 {
-    auto smear = random_.get().uniform_int(-static_cast<int>(timeSmear_.count()),
-                                           static_cast<int>(timeSmear_.count()));
-    if (!smear)
-        return std::unexpected(std::move(smear.error()));
-    auto timestamp = std::chrono::time_point_cast<std::chrono::milliseconds>(
-                         std::chrono::steady_clock::now() + std::chrono::microseconds(500)) +
-                     std::chrono::milliseconds(*smear);
-    cache_.insert_or_assign(key, EntryType(timestamp, std::move(value)));
-    track_timestamp_(timestamp);
+    auto timestamp = sample_timestamp_();
+    if (!timestamp)
+        return std::unexpected(std::move(timestamp.error()));
+    cache_.insert_or_assign(key, EntryType(*timestamp, std::move(value)));
+    track_timestamp_(*timestamp);
     return {};
 }
 
@@ -351,16 +362,13 @@ requires cache_producer<Producer, typename LruCacheType::key_type,
         return std::unexpected(std::move(result.error()));
     auto& entry = result->get();
     if (entry.first == TtlTimestamp{} || ttlUpdateEnabled_) {
-        auto smear = random_.get().uniform_int(-static_cast<int>(timeSmear_.count()),
-                                               static_cast<int>(timeSmear_.count()));
-        if (!smear) {
+        auto timestamp = sample_timestamp_();
+        if (!timestamp) {
             // A miss has already inserted the zero timestamp, even on this error.
             track_timestamp_(entry.first);
-            return std::unexpected(std::move(smear.error()));
+            return std::unexpected(std::move(timestamp.error()));
         }
-        entry.first = std::chrono::time_point_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() + std::chrono::microseconds(500)) +
-                      std::chrono::milliseconds(*smear);
+        entry.first = *timestamp;
     }
     track_timestamp_(entry.first);
     return std::reference_wrapper<mapped_type>(entry.second);
@@ -370,6 +378,17 @@ template <ttl_storage LruCacheType>
 void TtlCacheBase<LruCacheType>::clear() {
     cache_.clear();
     earliestTimestamp_.reset();
+}
+
+template <ttl_storage LruCacheType>
+std::expected<TtlTimestamp, StarException> TtlCacheBase<LruCacheType>::sample_timestamp_() {
+    auto smear = random_.get().uniform_int(-static_cast<int>(timeSmear_.count()),
+                                           static_cast<int>(timeSmear_.count()));
+    if (!smear)
+        return std::unexpected(std::move(smear.error()));
+    return std::chrono::time_point_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() + std::chrono::microseconds(500)) +
+           std::chrono::milliseconds(*smear);
 }
 
 template <ttl_storage LruCacheType>

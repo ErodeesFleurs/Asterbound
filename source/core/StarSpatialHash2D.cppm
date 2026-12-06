@@ -608,10 +608,74 @@ private:
                 std::invoke(function, cell);
     }
 
+    // The side strips own the corners. Strict bounds keep the neighboring
+    // cell representable even when the closed intersection touches an IntT limit.
+    template <typename Function>
+    requires std::invocable<Function&, Sector const&>
+    static void each_outside_(SectorRange const& range, SectorRange const& common,
+                              Function&& function) {
+        if (range.x_min() < common.x_min())
+            each_cell_(SectorRange(range.x_min(), range.y_min(), common.x_min() - 1, range.y_max()),
+                       function);
+        if (common.x_max() < range.x_max())
+            each_cell_(SectorRange(common.x_max() + 1, range.y_min(), range.x_max(), range.y_max()),
+                       function);
+        if (range.y_min() < common.y_min())
+            each_cell_(SectorRange(common.x_min(), range.y_min(), common.x_max(),
+                                   common.y_min() - 1),
+                       function);
+        if (common.y_max() < range.y_max())
+            each_cell_(SectorRange(common.x_min(), common.y_max() + 1, common.x_max(),
+                                   range.y_max()),
+                       function);
+    }
+
     void change_coverage_(Entry const& entry, Coverage const& old, Coverage const& next) {
-        if (std::holds_alternative<SectorRange>(old) && std::holds_alternative<SectorRange>(next) &&
-            std::get<SectorRange>(old) == std::get<SectorRange>(next))
+        auto removeCell = [&](Sector const& cell) {
+            auto bucket = sectors_.find(cell);
+            if (bucket->second.size() == 1)
+                sectors_.erase(bucket);
+            else
+                bucket->second.remove(std::cref(entry));
+        };
+        auto addCell = [&](Sector const& cell) { sectors_[cell].add(std::cref(entry)); };
+
+        if (std::holds_alternative<SectorRange>(old) && std::holds_alternative<SectorRange>(next)) {
+            auto const& from = std::get<SectorRange>(old);
+            auto const& to = std::get<SectorRange>(next);
+            if (from == to)
+                return;
+            auto common = from.overlap(to);
+            if (common.is_negative()) {
+                each_cell_(from, removeCell);
+                each_cell_(to, addCell);
+            } else {
+                each_outside_(from, common, removeCell);
+                each_outside_(to, common, addCell);
+            }
             return;
+        }
+        if (std::holds_alternative<Cells>(old) && std::holds_alternative<Cells>(next)) {
+            auto const& from = std::get<Cells>(old);
+            auto const& to = std::get<Cells>(next);
+            auto i = from.begin(), j = to.begin();
+            while (i != from.end() && j != to.end()) {
+                if (*i < *j)
+                    removeCell(*i++);
+                else if (*j < *i)
+                    addCell(*j++);
+                else {
+                    ++i;
+                    ++j;
+                }
+            }
+            for (; i != from.end(); ++i)
+                removeCell(*i);
+            for (; j != to.end(); ++j)
+                addCell(*j);
+            return;
+        }
+
         bool wasOversized = std::holds_alternative<Oversized>(old);
         bool isOversized = std::holds_alternative<Oversized>(next);
         if (wasOversized != isOversized) {
@@ -621,17 +685,12 @@ private:
                 oversized_.remove(std::cref(entry));
         }
         each_indexed_cell_(old, [&](Sector const& cell) {
-            if (!covers_(next, cell)) {
-                auto bucket = sectors_.find(cell);
-                if (bucket->second.size() == 1)
-                    sectors_.erase(bucket);
-                else
-                    bucket->second.remove(std::cref(entry));
-            }
+            if (!covers_(next, cell))
+                removeCell(cell);
         });
         each_indexed_cell_(next, [&](Sector const& cell) {
             if (!covers_(old, cell))
-                sectors_[cell].add(std::cref(entry));
+                addCell(cell);
         });
     }
 

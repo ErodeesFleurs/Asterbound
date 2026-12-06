@@ -46,10 +46,10 @@ private:
     struct SignalEntry {
         std::uint64_t version;
         Signal signal;
-        bool received;
     };
 
     std::size_t maxSignalQueue_;
+    std::size_t unreadCount_ = 0;
     std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_ = std::nullopt;
     bool netInterpolationEnabled_ = false;
     Deque<SignalEntry> signals_;
@@ -66,6 +66,7 @@ void NetElementSignal<Signal>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
     netVersion_ = version;
     signals_.clear();
+    unreadCount_ = 0;
 }
 
 template <typename Signal>
@@ -172,20 +173,22 @@ NetElementSignal<Signal>::read_net_delta(DataStream& ds, float interpolationTime
 
 template <typename Signal>
 void NetElementSignal<Signal>::send(Signal signal) {
-    signals_.emplace_back(netVersion_ ? netVersion_->get().current() : 0, std::move(signal), false);
-    while (signals_.size() > maxSignalQueue_)
+    if (maxSignalQueue_ == 0)
+        return;
+    signals_.emplace_back(netVersion_ ? netVersion_->get().current() : 0, std::move(signal));
+    if (signals_.size() > maxSignalQueue_)
         signals_.pop_front();
+    unreadCount_ = std::min(unreadCount_ + 1, signals_.size());
 }
 
 template <typename Signal>
 List<Signal> NetElementSignal<Signal>::receive() {
     List<Signal> received;
-    for (auto& p : signals_) {
-        if (!p.received) {
-            received.push_back(p.signal);
-            p.received = true;
-        }
-    }
+    auto count = std::min(unreadCount_, signals_.size());
+    received.reserve(count);
+    for (auto i = signals_.size() - count; i < signals_.size(); ++i)
+        received.push_back(signals_[i].signal);
+    unreadCount_ = 0;
     return received;
 }
 

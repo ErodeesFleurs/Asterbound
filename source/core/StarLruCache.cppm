@@ -101,6 +101,20 @@ public:
         return map_.values();
     }
 
+    template <typename Projection, typename Result = std::remove_cvref_t<
+                                       std::invoke_result_t<Projection&, mapped_type const&>>>
+    requires std::ranges::input_range<Storage const> && std::constructible_from<Result, Result> &&
+             requires(Projection& project, std::ranges::range_reference_t<Storage const> entry) {
+                 Result(std::invoke(project, std::as_const(entry.second)));
+             }
+    auto project_values(Projection&& project) const {
+        List<Result> snapshot;
+        snapshot.reserve(size());
+        for (auto const& entry : map_)
+            snapshot.emplace_back(std::invoke(project, std::as_const(entry.second)));
+        return snapshot;
+    }
+
     // A mutable lookup touches MRU; const lookup only observes the entry.
     std::optional<std::reference_wrapper<mapped_type>> find_ref(key_type const& key) {
         auto position = map_.find(key);

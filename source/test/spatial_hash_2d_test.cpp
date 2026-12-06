@@ -90,6 +90,76 @@ TEST(SpatialHash2DTest, ClosedRectanglesMatchBruteForceAcrossSectorEdges) {
     EXPECT_EQ(std::ranges::count(*both, 7), 1);
 }
 
+TEST(SpatialHash2DTest, RepeatedCoverageChangesMatchBruteForceAndPreserveSharedBuckets) {
+    auto grid = SpatialHash2D<int, int, int>::create(1);
+    ASSERT_TRUE(grid);
+    RectI const fixed(-3, -3, 2, 2);
+    ASSERT_TRUE(grid->set(1, fixed, 1));
+    ASSERT_TRUE(grid->set(2, fixed, 2));
+
+    auto check = [&](std::vector<RectI> const& moving) {
+        for (int x = -7; x <= 6; ++x) {
+            for (int y = -6; y <= 6; ++y) {
+                SCOPED_TRACE(Star::format("point {}, {}", x, y));
+                RectI point(x, y, x, y);
+                std::vector<int> expected;
+                if (fixed.intersects(point))
+                    expected.push_back(1);
+                if (std::ranges::any_of(moving,
+                                        [&](RectI const& r) { return r.intersects(point); }))
+                    expected.push_back(2);
+                auto hits = grid->query_values(point);
+                ASSERT_TRUE(hits) << hits.error().what();
+                std::ranges::sort(*hits);
+                EXPECT_TRUE(std::ranges::equal(*hits, expected));
+            }
+        }
+    };
+    std::vector<std::vector<RectI>> const steps{{{-5, -4, 1, 1}},
+                                                {{-4, -3, 2, 2}},
+                                                {{-3, -2, 3, 3}},
+                                                {{-2, -1, 2, 2}},
+                                                {{-5, -4, 4,
+                                                  4}},  // Shrink then expand on all four sides.
+                                                {{4, -2, 5, 2}},
+                                                {{5, 2, 6, 3}},
+                                                {{-7, -6, -5, -5}},  // Edge, corner, disjoint.
+                                                {{-5, -3, -3, 0}, {1, 1, 4, 3}},
+                                                {{2, 0, 5, 2}, {-4, -2, -2, 1}, {-4, -2, -2, 1}},
+                                                {{-5, -3, -3, 0}, {-4, -2, -2, 1}},
+                                                {{-3, -2, 2, 2}}};
+    for (auto const& step : steps) {
+        SCOPED_TRACE(
+            Star::format("first bounds {}, {}", step.front().x_min(), step.front().y_min()));
+        ASSERT_TRUE(grid->set(2, step));
+        check(step);
+    }
+    EXPECT_EQ(grid->remove(2), std::optional<int>(2));
+    check({});
+}
+
+TEST(SpatialHash2DTest, ClosedRangeUpdatesAtSectorCoordinateLimits) {
+    auto grid = SpatialHash2D<int, int, int>::create(1);
+    ASSERT_TRUE(grid);
+    constexpr int LOW = std::numeric_limits<int>::min(), HIGH = std::numeric_limits<int>::max();
+    for (auto const& bounds :
+         {RectI(LOW, HIGH - 3, LOW + 3, HIGH), RectI(LOW, HIGH - 2, LOW + 2, HIGH),
+          RectI(LOW + 2, HIGH - 3, LOW + 3, HIGH - 1), RectI(HIGH - 2, LOW, HIGH, LOW + 2),
+          RectI(HIGH, LOW, HIGH, LOW), RectI(HIGH - 3, LOW, HIGH, LOW + 3)}) {
+        ASSERT_TRUE(grid->set(0, bounds, 0));
+        // Probe each bucket directly, never forming an end coordinate beyond HIGH.
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                for (Vec2I point : {Vec2I(LOW + i, HIGH - j), Vec2I(HIGH - i, LOW + j)}) {
+                    auto hits = grid->query_values(RectI(point, point));
+                    ASSERT_TRUE(hits) << hits.error().what();
+                    EXPECT_EQ(hits->size(), bounds.contains(point) ? 1u : 0u);
+                }
+            }
+        }
+    }
+}
+
 TEST(SpatialHash2DTest, InvalidGeometryAndReindexLeaveBothIndexesAndValueIntact) {
     using NarrowGrid = SpatialHash2D<int, float, int, std::int8_t>;
     auto runtimeFloat = [](std::uint32_t bits) {
