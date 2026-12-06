@@ -164,7 +164,7 @@ template <finite_classifiable Float>
 Perlin<Float>::Perlin(Parameters const& parameters, std::uint64_t seed)
     : parameters_(parameters),
       seed_(parameters.type_ == PerlinType::Uninitialized ? 0 : seed),
-      tables_(parameters.type_ == PerlinType::Uninitialized ? nullptr : make_tables_(seed)) {}
+      tables_(parameters.octaves_ ? make_tables_(seed) : nullptr) {}
 
 template <finite_classifiable Float>
 auto Perlin<Float>::make_parameters(PerlinType type, double const& octaves, double const& frequency,

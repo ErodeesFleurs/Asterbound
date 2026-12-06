@@ -359,8 +359,10 @@ void Image::reallocate_(Vec2U size, PixelFormat format, bool initialize) {
     if (bytes == 0) {
         data_.reset();
     } else {
-        if (bytes != size_bytes())
+        if (bytes != size_bytes()) {
+            data_.reset();
             data_ = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
+        }
         if (initialize)
             std::ranges::fill(std::span(data_.get(), bytes), 0);
     }

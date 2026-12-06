@@ -206,3 +206,23 @@ TEST(PerlinTest, ZeroOctavesKeepModeSpecificOutput) {
         }
     }
 }
+
+TEST(PerlinTest, FractionalZeroOctavesPreserveSeedAcrossAssignment) {
+    auto zero = PerlinD::create(PerlinType::Billow, 0.5, 1, 2, 3, 0, 0, 19);
+    auto sampled = PerlinD::create(PerlinType::Perlin, 1, 1, 1, 0, 1, 1, 7);
+    ASSERT_TRUE(zero);
+    ASSERT_TRUE(sampled);
+    PerlinD assigned = *sampled;
+    assigned = *zero;
+    auto encoded = assigned.to_json();
+    ASSERT_TRUE(encoded);
+    auto seed = encoded->get_uint("seed");
+    ASSERT_TRUE(seed);
+    EXPECT_EQ(*seed, 19u);
+    EXPECT_EQ(assigned.octaves(), 0u);
+    auto value = assigned.get(0.25);
+    ASSERT_TRUE(value);
+    EXPECT_EQ(*value, 4.0);
+    assigned = *sampled;
+    expect_same_samples(assigned, *sampled);
+}

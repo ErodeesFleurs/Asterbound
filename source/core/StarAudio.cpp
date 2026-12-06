@@ -749,6 +749,7 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
         std::size_t grownCapacity =
             workingCapacity_ > MAX_CAPACITY / 2 ? MAX_CAPACITY : workingCapacity_ * 2;
         std::size_t capacity = std::max<std::size_t>(sourceBufferSize, grownCapacity);
+        workingBuffer_.reset();
         workingBuffer_ = std::make_unique_for_overwrite<std::int16_t[]>(capacity);
         workingCapacity_ = capacity;
     }
