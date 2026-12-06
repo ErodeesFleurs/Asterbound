@@ -422,28 +422,73 @@ TEST(HostAddressWithPort, UdpServerLoopback) {
 }
 
 TEST(SocketPoll, ReportsClosedAndReadyDescriptors) {
-    auto closedSocket = UdpSocket::create(NetworkMode::IPv4);
-    ASSERT_TRUE(closedSocket);
-    std::shared_ptr<Socket> closed{std::move(*closedSocket)};
-    closed->close();
-    SocketPollQuery query{{closed, {true, false}}};
-    auto result = Socket::poll(query, 0);
-    ASSERT_TRUE(result && *result);
-    auto const& closedEvent = (**result)[closed];
-    EXPECT_TRUE(closedEvent.exception);
-    EXPECT_FALSE(closedEvent.readable);
-    EXPECT_FALSE(closedEvent.writable);
+    std::vector<SocketPollEvent> events;
+    {
+        Logger logger;
+        auto closed = UdpSocket::create(NetworkMode::IPv4);
+        auto ready = UdpSocket::create(NetworkMode::IPv4);
+        auto idle = UdpSocket::create(NetworkMode::IPv4);
+        ASSERT_TRUE(closed);
+        ASSERT_TRUE(ready);
+        ASSERT_TRUE(idle);
+        (*closed)->close();
+        ASSERT_TRUE((*ready)->bind(logger, {HostAddress::localhost(), 0}));
+        ASSERT_TRUE((*idle)->bind(logger, {HostAddress::localhost(), 0}));
+
+        std::array requests{SocketPollRequest{**ready, false, true},
+                            SocketPollRequest{**idle, true, false},
+                            SocketPollRequest{**closed, true, false}};
+        auto closedOnly = Socket::poll(std::span{requests}.last(1), 0);
+        ASSERT_TRUE(closedOnly && *closedOnly);
+        ASSERT_EQ((**closedOnly).size(), 1u);
+        EXPECT_TRUE((**closedOnly)[0].exception);
+
+        auto closedAndIdle = Socket::poll(std::span{requests}.last(2), 1000);
+        ASSERT_TRUE(closedAndIdle && *closedAndIdle);
+        ASSERT_EQ((**closedAndIdle).size(), 2u);
+        EXPECT_FALSE((**closedAndIdle)[0].readable);
+        EXPECT_TRUE((**closedAndIdle)[1].exception);
+
+        auto polled = Socket::poll(requests, 1000);
+        ASSERT_TRUE(polled && *polled);
+        events = std::move(**polled);
+    }
+    // No socket (or request) needs to survive to interpret these positions.
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_FALSE(events[0].readable);
+    EXPECT_TRUE(events[0].writable);
+    EXPECT_FALSE(events[0].exception);
+    EXPECT_FALSE(events[1].readable);
+    EXPECT_FALSE(events[1].writable);
+    EXPECT_FALSE(events[1].exception);
+    EXPECT_FALSE(events[2].readable);
+    EXPECT_FALSE(events[2].writable);
+    EXPECT_TRUE(events[2].exception);
+}
+
+TEST(SocketPoll, RejectsDuplicateSocketWithDifferentRequests) {
+    auto socket = UdpSocket::create(NetworkMode::IPv4);
+    ASSERT_TRUE(socket);
+    std::array requests{SocketPollRequest{**socket, true, false},
+                        SocketPollRequest{**socket, false, true}};
+    auto polled = Socket::poll(requests, 0);
+    ASSERT_FALSE(polled);
+    EXPECT_TRUE(polled.error().is<NetworkException>());
+}
+
+TEST(SocketPoll, EmptyAndTimedOutRequestsHaveNoEvents) {
+    auto empty = Socket::poll({}, 1000);
+    ASSERT_TRUE(empty);
+    EXPECT_FALSE(*empty);
 
     Logger logger;
-    auto readySocket = UdpSocket::create(NetworkMode::IPv4);
-    ASSERT_TRUE(readySocket);
-    std::shared_ptr<Socket> ready{std::move(*readySocket)};
-    ASSERT_TRUE(ready->bind(logger, {HostAddress::localhost(), 0}));
-    query.emplace(ready, SocketPollQueryEntry{false, true});
-    result = Socket::poll(query, 1000);
-    ASSERT_TRUE(result && *result);
-    EXPECT_TRUE((**result)[closed].exception);
-    EXPECT_TRUE((**result)[ready].writable);
+    auto idle = UdpSocket::create(NetworkMode::IPv4);
+    ASSERT_TRUE(idle);
+    ASSERT_TRUE((*idle)->bind(logger, {HostAddress::localhost(), 0}));
+    std::array requests{SocketPollRequest{**idle, true, false}};
+    auto timeout = Socket::poll(requests, 5);
+    ASSERT_TRUE(timeout);
+    EXPECT_FALSE(*timeout);
 }
 
 }  // namespace

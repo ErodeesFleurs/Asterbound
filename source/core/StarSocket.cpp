@@ -20,6 +20,8 @@ import star.net_impl;
 namespace Star {
 namespace {
 
+std::atomic<std::uint64_t> gNextPollOrder{};
+
 timeval to_timeval(unsigned milliseconds) {
     return {static_cast<decltype(timeval::tv_sec)>(milliseconds / 1000),
             static_cast<decltype(timeval::tv_usec)>((milliseconds % 1000) * 1000)};
@@ -36,38 +38,53 @@ int remaining_wait_ms(std::chrono::steady_clock::time_point deadline) {
 
 }  // namespace
 
-std::expected<std::optional<SocketPollResult>, StarException>
-Socket::poll(SocketPollQuery const& query, unsigned timeout) {
-    if (query.empty())
+std::expected<std::optional<std::vector<SocketPollEvent>>, StarException>
+Socket::poll(std::span<SocketPollRequest const> requests, unsigned timeout) {
+    if (requests.empty())
         return std::nullopt;
 
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout);
-    std::vector<std::shared_lock<ReadersWriterMutex>> locks;
-    locks.reserve(query.size());
-    SocketPollResult result;
-    for (auto const& [socket, events] : query) {
-        locks.emplace_back(socket->mutex);
-        if (!socket->is_open())
-            result[socket] = {false, false, true};
+    struct PollLock {
+        std::uint64_t order;
+        std::shared_lock<ReadersWriterMutex> guard;
+    };
+    std::vector<PollLock> locks;
+    locks.reserve(requests.size());
+    for (auto const& request : requests) {
+        Socket& socket = request.socket;
+        locks.emplace_back(socket.pollOrder_, std::shared_lock(socket.mutex, std::defer_lock));
     }
-    if (result.size() == query.size())
-        return std::optional<SocketPollResult>{std::move(result)};
-    if (!result.empty())
+    // A queued writer can block even a second shared acquisition. Reject duplicate
+    // sockets before locking, and acquire overlapping polls' locks in the same order.
+    std::ranges::sort(locks, {}, &PollLock::order);
+    if (std::ranges::adjacent_find(locks, {}, &PollLock::order) != locks.end())
+        return std::unexpected(NetworkException("Duplicate socket in poll request"));
+    for (auto& lock : locks)
+        lock.guard.lock();
+
+    auto openCount = static_cast<std::size_t>(
+        std::ranges::count_if(requests, &Socket::is_open, &SocketPollRequest::socket));
+    if (openCount == 0)
+        return std::vector(requests.size(), SocketPollEvent{.exception = true});
+    bool anyClosed = openCount < requests.size();
+    if (anyClosed)
         deadline = std::chrono::steady_clock::now();
 
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-    if (query.size() - result.size() > FD_SETSIZE)
+    if (openCount > FD_SETSIZE)
         return std::unexpected(NetworkException("Too many sockets for select"));
     fd_set reads, writes, exceptions;
 #else
     std::vector<pollfd> descriptors;
-    descriptors.reserve(query.size());
-    for (auto const& [socket, events] : query) {
-        short mask = (events.readable ? POLLIN : 0) | (events.writable ? POLLOUT : 0);
-        descriptors.push_back({socket->is_open() ? socket->impl->socketDesc : -1, mask, 0});
+    descriptors.reserve(requests.size());
+    for (auto const& request : requests) {
+        Socket& socket = request.socket;
+        short mask = (request.readable ? POLLIN : 0) | (request.writable ? POLLOUT : 0);
+        descriptors.push_back({socket.is_open() ? socket.impl->socketDesc : -1, mask, 0});
     }
 #endif
 
+    int ready;
     while (true) {
         int waitMs = remaining_wait_ms(deadline);
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
@@ -75,20 +92,21 @@ Socket::poll(SocketPollQuery const& query, unsigned timeout) {
         FD_ZERO(&reads);
         FD_ZERO(&writes);
         FD_ZERO(&exceptions);
-        for (auto const& [socket, events] : query) {
-            if (!socket->is_open())
+        for (auto const& request : requests) {
+            Socket& socket = request.socket;
+            if (!socket.is_open())
                 continue;
-            auto fd = socket->impl->socketDesc;
-            if (events.readable)
+            auto fd = socket.impl->socketDesc;
+            if (request.readable)
                 FD_SET(fd, &reads);
-            if (events.writable)
+            if (request.writable)
                 FD_SET(fd, &writes);
             FD_SET(fd, &exceptions);
         }
         auto time = to_timeval(static_cast<unsigned>(waitMs));
-        int ready = ::select(0, &reads, &writes, &exceptions, &time);
+        ready = ::select(0, &reads, &writes, &exceptions, &time);
 #else
-        int ready = ::poll(descriptors.data(), descriptors.size(), waitMs);
+        ready = ::poll(descriptors.data(), descriptors.size(), waitMs);
 #endif
         if (ready > 0)
             break;
@@ -98,32 +116,39 @@ Socket::poll(SocketPollQuery const& query, unsigned timeout) {
                 return std::unexpected(NetworkException::format("Error polling sockets: {}",
                                                                 socket_error_message(error)));
         }
-        if (std::chrono::steady_clock::now() >= deadline)
-            return result.empty() ? std::optional<SocketPollResult>{}
-                                  : std::optional<SocketPollResult>{std::move(result)};
+        if (std::chrono::steady_clock::now() >= deadline) {
+            if (!anyClosed)
+                return std::nullopt;
+            break;
+        }
     }
 
-    for (auto [index, entry] : std::views::enumerate(query)) {
-        auto const& socket = entry.first;
-        if (!socket->is_open())
+    std::vector<SocketPollEvent> result(requests.size());
+    for (std::size_t index = 0; index < requests.size(); ++index) {
+        Socket& socket = requests[index].socket;
+        auto& events = result[index];
+        if (!socket.is_open()) {
+            events.exception = true;
             continue;
-        auto& events = result[socket];
+        }
+        if (ready <= 0)
+            continue;
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-        auto fd = socket->impl->socketDesc;
+        auto fd = socket.impl->socketDesc;
         events.readable = FD_ISSET(fd, &reads);
         events.writable = FD_ISSET(fd, &writes);
         events.exception = FD_ISSET(fd, &exceptions);
         if (events.exception)
 #else
-        auto flags = descriptors[static_cast<std::size_t>(index)].revents;
+        auto flags = descriptors[index].revents;
         events.readable = flags & POLLIN;
         events.writable = flags & POLLOUT;
         events.exception = flags & (POLLHUP | POLLNVAL | POLLERR);
         if (flags & POLLHUP)
 #endif
-            socket->do_shutdown();
+            socket.do_shutdown();
     }
-    return std::optional<SocketPollResult>{std::move(result)};
+    return result;
 }
 
 std::expected<void, StarException>
@@ -305,9 +330,7 @@ void Socket::close() {
     do_close();
 }
 
-Socket::Socket(NetworkMode networkMode)
-    : networkMode(networkMode),
-      socketMode(SocketMode::Closed) {}
+Socket::Socket(NetworkMode networkMode) : Socket(networkMode, {}, SocketMode::Closed) {}
 
 std::expected<void, StarException> Socket::initialize(SocketType type) {
     impl = std::make_shared<SocketImpl>();
@@ -325,7 +348,8 @@ std::expected<void, StarException> Socket::initialize(SocketType type) {
 Socket::Socket(NetworkMode networkMode, std::shared_ptr<SocketImpl> impl, SocketMode socketMode)
     : networkMode(networkMode),
       impl(std::move(impl)),
-      socketMode(socketMode) {}
+      socketMode(socketMode),
+      pollOrder_(gNextPollOrder.fetch_add(1, std::memory_order_relaxed)) {}
 
 std::expected<void, StarException> Socket::configure() {
     if (auto status = set_timeout(60000); !status)

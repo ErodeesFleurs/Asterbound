@@ -1,6 +1,5 @@
 module;
 import std;
-import star.map;
 import star.format;
 import star.string;
 import star.host_address;
@@ -23,34 +22,26 @@ struct SocketImpl;
 
 enum class SocketMode { Closed, Shutdown, Bound, Connected };
 
-struct SocketPollQueryEntry {
-    // Query whether the tcp socket is readable
-    bool readable;
-    // Query whether the tcp socket is writable
-    bool writable;
+struct SocketPollRequest {
+    std::reference_wrapper<Socket> socket;
+    bool readable{};
+    bool writable{};
 };
 
-struct SocketPollResultEntry {
-    // The tcp socket can be read without blocking
-    bool readable;
-    // The tcp socket can be written without blocking
-    bool writable;
-    // The tcp socket has had an error condition, or it has been closed.
-    bool exception;
+struct SocketPollEvent {
+    bool readable{};
+    bool writable{};
+    bool exception{};
 };
-
-using SocketPollQuery = Map<std::shared_ptr<Socket>, SocketPollQueryEntry>;
-using SocketPollResult = Map<std::shared_ptr<Socket>, SocketPollResultEntry>;
 
 class Socket {
 public:
-    // Waits for sockets that are readable, writable, or have pending error
-    // conditions within the given timeout.  Returns result if any sockets are
-    // ready for I/O or have had error events occur on them within the timeout,
-    // nothing otherwise.  If socket hangup occurs during this call, this will
-    // automatically shut down the socket.
-    [[nodiscard]] static std::expected<std::optional<SocketPollResult>, StarException>
-    poll(SocketPollQuery const& query, unsigned timeout);
+    // Borrow distinct sockets for this call. Events correspond to input positions,
+    // including empty events for unready sockets. An empty query or timeout returns
+    // nullopt. Closed sockets report an exception without waiting; hangup shuts
+    // down the socket.
+    [[nodiscard]] static std::expected<std::optional<std::vector<SocketPollEvent>>, StarException>
+    poll(std::span<SocketPollRequest const> requests, unsigned timeout);
 
     // Wait for native read/write readiness or shutdown until a steady deadline.
     // Retains the native handle without holding mutex, so close can shut down and wake it.
@@ -102,6 +93,8 @@ protected:
     std::shared_ptr<SocketImpl> impl;
     std::atomic<SocketMode> socketMode;
     HostAddressWithPort localAddress;
+private:
+    std::uint64_t const pollOrder_;
 };
 
 }  // namespace Star
@@ -112,10 +105,8 @@ export namespace Star {
 using ::Star::SocketClosedExceptionTag;
 using ::Star::SocketClosedException;
 using ::Star::SocketMode;
-using ::Star::SocketPollQueryEntry;
-using ::Star::SocketPollResultEntry;
-using ::Star::SocketPollQuery;
-using ::Star::SocketPollResult;
+using ::Star::SocketPollRequest;
+using ::Star::SocketPollEvent;
 using ::Star::SocketImpl;
 using ::Star::Socket;
 }  // namespace Star
