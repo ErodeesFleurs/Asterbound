@@ -127,11 +127,11 @@ std::expected<CurlHeaders, StarException> make_curl_headers(StringMap<String> co
             line += ';';  // curl's spelling for sending an explicitly empty field.
         else
             line.append(": ").append(value);
-        auto node = curl_slist_append(nullptr, line.c_str());
+        CurlHeaders node{curl_slist_append(nullptr, line.c_str())};
         if (!node)
             return std::unexpected(StarException("Could not allocate HTTP headers"));
         node->next = list.release();
-        list.reset(node);
+        list = std::move(node);
     }
     return list;
 }

@@ -95,17 +95,6 @@ private:
     Printer const printer_;
 };
 
-template <typename Printer>
-requires exception_printer<std::remove_cvref_t<Printer>> &&
-         std::constructible_from<std::remove_cvref_t<Printer>, Printer>
-std::shared_ptr<ExceptionPayload const>
-make_exception_payload(Printer&& printer, ExceptionMatcher& matcher,
-                       std::shared_ptr<ExceptionSummary const> summary) {
-    return std::make_shared<
-        PrintedExceptionPayload<std::remove_cvref_t<Printer>> const>(std::forward<Printer>(printer),
-                                                                     matcher, std::move(summary));
-}
-
 enum class ExceptionSummaryKind {
     Native,
     ScriptRuntime,
@@ -231,51 +220,20 @@ protected:
         : StarException(type, std::move(message), true, matcher, std::move(cause.payload_)) {}
 private:
     using PayloadHandle = std::shared_ptr<ExceptionPayload const>;
-    struct CapturedOriginStack;
-
-    static void append_native_error_(TextBuffer& buffer, std::string_view type,
-                                     std::string_view message, bool fullStacktrace,
-                                     std::shared_ptr<CapturedOriginStack const> const& stack) {
-        buffer.push_back('(');
-        buffer.append(type);
-        buffer.push_back(')');
-        if (!message.empty()) {
-            buffer.push_back(' ');
-            buffer.append(message);
-        }
-        if (fullStacktrace && stack) {
-            buffer.push_back('\n');
-            buffer.append(rendered_origin_stack_(*stack));
-        }
+    template <typename Printer>
+    requires exception_printer<std::remove_cvref_t<Printer>> &&
+             std::constructible_from<std::remove_cvref_t<Printer>, Printer>
+    static PayloadHandle make_payload_(Printer&& printer, ExceptionMatcher& matcher,
+                                       std::shared_ptr<ExceptionSummary const> summary) {
+        return std::make_shared<
+            PrintedExceptionPayload<std::remove_cvref_t<Printer>> const>(std::forward<Printer>(
+                                                                             printer),
+                                                                         matcher,
+                                                                         std::move(summary));
     }
 
     StarException(std::string_view type, std::string&& message, bool genStackTrace,
-                  ExceptionMatcher& matcher, PayloadHandle cause) noexcept {
-        auto stack = genStackTrace ? capture_origin_stack_() : nullptr;
-        if (!cause) {
-            auto summary =
-                std::make_shared<ExceptionSummary const>(ExceptionSummaryKind::Native,
-                                                         std::string(type), std::move(message));
-            payload_ = make_exception_payload(
-                [stack = std::move(stack)](TextBuffer& buffer, bool fullStacktrace,
-                                           ExceptionSummary const& origin) {
-                    append_native_error_(buffer, origin.category, origin.reason, fullStacktrace,
-                                         stack);
-                },
-                matcher, std::move(summary));
-            return;
-        }
-        auto summary = cause->summary;
-        payload_ = make_exception_payload(
-            [type = std::string(type), message = std::move(message), stack = std::move(stack),
-             cause = std::move(cause)](TextBuffer& buffer, bool fullStacktrace,
-                                       ExceptionSummary const&) {
-                append_native_error_(buffer, type, message, fullStacktrace, stack);
-                buffer.append("\nCaused by: ");
-                cause->emit(buffer, fullStacktrace);
-            },
-            matcher, std::move(summary));
-    }
+                  ExceptionMatcher& matcher, PayloadHandle cause) noexcept;
 
     static StarException make_summary_(PayloadHandle source, ExceptionSummary&& summary) {
         auto& matcher = source->matcher;
@@ -316,15 +274,12 @@ private:
             matcher, std::move(summary));
     }
 
-    static std::shared_ptr<CapturedOriginStack const> capture_origin_stack_();
-    static std::string const& rendered_origin_stack_(CapturedOriginStack const& stack);
     template <typename Printer>
     requires exception_printer<std::remove_cvref_t<Printer>> &&
              std::constructible_from<std::remove_cvref_t<Printer>, Printer>
     StarException(Printer&& printer, ExceptionMatcher& matcher,
                   std::shared_ptr<ExceptionSummary const> summary) noexcept
-        : payload_(make_exception_payload(std::forward<Printer>(printer), matcher,
-                                          std::move(summary))) {}
+        : payload_(make_payload_(std::forward<Printer>(printer), matcher, std::move(summary))) {}
     PayloadHandle payload_;
 };
 

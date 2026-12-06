@@ -10,26 +10,67 @@ import star.version;
 
 namespace Star {
 
-struct StarException::CapturedOriginStack {
+namespace {
+struct CapturedOriginStack {
     explicit CapturedOriginStack(NativeStack&& frames) : frames(std::move(frames)) {}
+
+    std::string const& render() const {
+        std::call_once(renderOnce, [this] {
+            TextBuffer output;
+            frames.append_to(output);
+            rendered = std::move(output).str();
+        });
+        return rendered;
+    }
 
     NativeStack frames;
     mutable std::once_flag renderOnce;
     mutable std::string rendered;
 };
 
-std::shared_ptr<StarException::CapturedOriginStack const> StarException::capture_origin_stack_() {
-    // Capture outside make_shared: allocation machinery is not part of the origin.
-    return std::make_shared<CapturedOriginStack const>(NativeStack::capture());
+void append_native_error(TextBuffer& buffer, std::string_view type, std::string_view message,
+                         bool fullStacktrace,
+                         std::unique_ptr<CapturedOriginStack const> const& stack) {
+    buffer.push_back('(');
+    buffer.append(type);
+    buffer.push_back(')');
+    if (!message.empty()) {
+        buffer.push_back(' ');
+        buffer.append(message);
+    }
+    if (fullStacktrace && stack) {
+        buffer.push_back('\n');
+        buffer.append(stack->render());
+    }
 }
+}  // namespace
 
-std::string const& StarException::rendered_origin_stack_(CapturedOriginStack const& stack) {
-    std::call_once(stack.renderOnce, [&stack] {
-        TextBuffer output;
-        stack.frames.append_to(output);
-        stack.rendered = std::move(output).str();
-    });
-    return stack.rendered;
+StarException::StarException(std::string_view type, std::string&& message, bool genStackTrace,
+                             decltype(matches_error_type)& matcher, PayloadHandle cause) noexcept {
+    auto stack = genStackTrace ? std::make_unique<CapturedOriginStack const>(NativeStack::capture())
+                               : std::unique_ptr<CapturedOriginStack const>{};
+    if (!cause) {
+        auto summary =
+            std::make_shared<ExceptionSummary const>(ExceptionSummaryKind::Native,
+                                                     std::string(type), std::move(message));
+        payload_ = make_payload_(
+            [stack = std::move(stack)](TextBuffer& buffer, bool fullStacktrace,
+                                       ExceptionSummary const& origin) {
+                append_native_error(buffer, origin.category, origin.reason, fullStacktrace, stack);
+            },
+            matcher, std::move(summary));
+        return;
+    }
+    auto summary = cause->summary;
+    payload_ = make_payload_(
+        [type = std::string(type), message = std::move(message), stack = std::move(stack),
+         cause = std::move(cause)](TextBuffer& buffer, bool fullStacktrace,
+                                   ExceptionSummary const&) {
+            append_native_error(buffer, type, message, fullStacktrace, stack);
+            buffer.append("\nCaused by: ");
+            cause->emit(buffer, fullStacktrace);
+        },
+        matcher, std::move(summary));
 }
 
 OutputProxy output_exception(ExceptionDiagnostic const& diagnostic, bool fullStacktrace) {
