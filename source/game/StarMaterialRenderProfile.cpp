@@ -270,6 +270,40 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
         return std::unexpected(std::move(light.error()));
     profile_.radiantLight = Color::rgb(*light).to_rgb_f();
 
+    // Parse optional optical properties
+    auto opticalNode = spec.find("opticalProperties");
+    if (!opticalNode)
+        return std::unexpected(std::move(opticalNode.error()));
+    if (*opticalNode && !(*opticalNode)->get().is_null()) {
+        auto const& optConfig = (*opticalNode)->get();
+        MaterialRenderProfile::OpticalProperties optical;
+
+        auto absorption = optConfig.get("absorption");
+        if (!absorption)
+            return std::unexpected(std::move(absorption.error()));
+        auto absVec = json_to_vec3f(*absorption);
+        if (!absVec)
+            return std::unexpected(std::move(absVec.error()));
+        optical.absorption = *absVec;
+
+        auto reflectivity = optConfig.get_double("reflectivity", 0.5);
+        if (!reflectivity)
+            return std::unexpected(std::move(reflectivity.error()));
+        optical.reflectivity = static_cast<float>(*reflectivity);
+
+        auto specularity = optConfig.get_double("specularity", 0.25);
+        if (!specularity)
+            return std::unexpected(std::move(specularity.error()));
+        optical.specularity = static_cast<float>(*specularity);
+
+        auto chromatic = optConfig.get_bool("chromaticTransmission", false);
+        if (!chromatic)
+            return std::unexpected(std::move(chromatic.error()));
+        optical.chromaticTransmission = *chromatic;
+
+        profile_.opticalProperties = std::move(optical);
+    }
+
     auto representative = spec.get_string("representativePiece");
     if (!representative)
         return std::unexpected(std::move(representative.error()));

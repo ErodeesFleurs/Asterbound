@@ -1,0 +1,14 @@
+{
+  "renderParameters": {
+    "opticalProperties": {
+      "absorption": [
+        0.46,
+        0.17,
+        0.11
+      ],
+      "reflectivity": 0.66,
+      "specularity": 0.8,
+      "chromaticTransmission": true
+    }
+  }
+}

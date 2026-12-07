@@ -129,6 +129,16 @@ struct MaterialRenderProfile {
     std::uint32_t zLevel = 0;
     Vec3F radiantLight;
 
+    // Optional optical properties for enhanced lighting effects.
+    // When absent, materials use legacy lighting behavior.
+    struct OpticalProperties {
+        Vec3F absorption;                    // Beer-Lambert attenuation per tile [R,G,B]
+        float reflectivity = 0.5f;           // Diffuse bounce intensity [0..1]
+        float specularity = 0.25f;           // Specular highlight strength [0..1]
+        bool chromaticTransmission = false;  // Hue/paint filters transmitted light
+    };
+    std::optional<OpticalProperties> opticalProperties;
+
     // These views borrow the profile; indices are local to this compiled graph.
     [[nodiscard]] std::span<MaterialRenderMatch const> main_matches() const {
         return std::span(compiledMatches_).subspan(mainMatchRange_.begin, mainMatchRange_.size);
