@@ -117,29 +117,9 @@ WorldTemplate::create(Root& root, CelestialCoordinate const& celestialCoordinate
         return std::unexpected(std::move(sky.error()));
     result->skyParameters_ = std::move(*sky);
     result->seed_ = result->celestialParameters_->seed();
-    result->geometry_ = WorldGeometry(result->worldParameters_->worldSize);
-    if (auto parameters = as<TerrestrialWorldParameters>(result->worldParameters_)) {
-        auto layout = WorldLayout::build_terrestrial_layout(root, *parameters, result->seed_);
-        if (!layout)
-            return std::unexpected(std::move(layout.error()));
-        result->layout_ = std::make_shared<WorldLayout>(std::move(*layout));
-    } else if (auto parameters = as<AsteroidsWorldParameters>(result->worldParameters_)) {
-        auto layout = WorldLayout::build_asteroids_layout(root, *parameters, result->seed_);
-        if (!layout)
-            return std::unexpected(std::move(layout.error()));
-        result->layout_ = std::make_shared<WorldLayout>(std::move(*layout));
-    } else if (auto parameters = as<FloatingDungeonWorldParameters>(result->worldParameters_)) {
-        auto layout = WorldLayout::build_floating_dungeon_layout(root, *parameters, result->seed_);
-        if (!layout)
-            return std::unexpected(std::move(layout.error()));
-        result->layout_ = std::make_shared<WorldLayout>(std::move(*layout));
-    }
-    auto name = result->determine_world_name_();
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    auto weather = result->set_world_parameters(std::move(result->worldParameters_));
-    if (!weather)
-        return std::unexpected(std::move(weather.error()));
+    auto generated = result->finish_generation_();
+    if (!generated)
+        return std::unexpected(std::move(generated.error()));
     return result;
 }
 
@@ -157,30 +137,40 @@ WorldTemplate::create(Root& root,
     result->worldParameters_ = worldParameters;
     result->skyParameters_ = skyParameters;
     result->seed_ = seed;
-    result->geometry_ = WorldGeometry(worldParameters->worldSize);
-    if (auto parameters = as<TerrestrialWorldParameters>(worldParameters)) {
-        auto layout = WorldLayout::build_terrestrial_layout(root, *parameters, seed);
+    auto generated = result->finish_generation_();
+    if (!generated)
+        return std::unexpected(std::move(generated.error()));
+    return result;
+}
+
+std::expected<void, StarException> WorldTemplate::finish_generation_() {
+    geometry_ = WorldGeometry(worldParameters_->worldSize);
+
+    auto setLayout = [this](std::expected<WorldLayout, StarException>&& layout)
+        -> std::expected<void, StarException> {
         if (!layout)
             return std::unexpected(std::move(layout.error()));
-        result->layout_ = std::make_shared<WorldLayout>(std::move(*layout));
-    } else if (auto parameters = as<AsteroidsWorldParameters>(worldParameters)) {
-        auto layout = WorldLayout::build_asteroids_layout(root, *parameters, seed);
-        if (!layout)
-            return std::unexpected(std::move(layout.error()));
-        result->layout_ = std::make_shared<WorldLayout>(std::move(*layout));
-    } else if (auto parameters = as<FloatingDungeonWorldParameters>(worldParameters)) {
-        auto layout = WorldLayout::build_floating_dungeon_layout(root, *parameters, seed);
-        if (!layout)
-            return std::unexpected(std::move(layout.error()));
-        result->layout_ = std::make_shared<WorldLayout>(std::move(*layout));
+        layout_ = std::make_shared<WorldLayout>(std::move(*layout));
+        return {};
+    };
+    auto const& parameters = *worldParameters_;
+    auto& root = get_root_();
+    std::expected<void, StarException> built;
+    if (auto terrestrial = as_ref<TerrestrialWorldParameters>(parameters)) {
+        built = setLayout(WorldLayout::build_terrestrial_layout(root, terrestrial->get(), seed_));
+    } else if (auto asteroids = as_ref<AsteroidsWorldParameters>(parameters)) {
+        built = setLayout(WorldLayout::build_asteroids_layout(root, asteroids->get(), seed_));
+    } else if (auto floatingDungeon = as_ref<FloatingDungeonWorldParameters>(parameters)) {
+        built = setLayout(
+            WorldLayout::build_floating_dungeon_layout(root, floatingDungeon->get(), seed_));
     }
-    auto name = result->determine_world_name_();
+    if (!built)
+        return std::unexpected(std::move(built.error()));
+
+    auto name = determine_world_name_();
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto weather = result->set_world_parameters(std::move(result->worldParameters_));
-    if (!weather)
-        return std::unexpected(std::move(weather.error()));
-    return result;
+    return set_world_parameters(std::move(worldParameters_));
 }
 
 std::expected<std::shared_ptr<WorldTemplate>, StarException>
@@ -245,9 +235,7 @@ WorldTemplate::create(Root& root, Json const& store) {
         auto solid = config.get_bool("solid");
         if (!solid)
             return std::unexpected(std::move(solid.error()));
-        auto bounds = region->bounding_box();
-        result->customTerrainRegions_.push_back(
-            {.region = std::move(*region), .regionBounds = bounds, .solid = *solid});
+        result->append_custom_terrain_region_(std::move(*region), *solid);
     }
     auto name = result->determine_world_name_();
     if (!name)
@@ -370,7 +358,7 @@ std::expected<std::optional<Vec2I>, StarException>
 WorldTemplate::find_sensible_player_start() const {
     if (!layout_)
         return {};
-    auto playerStartSearchRegions = layout_->player_start_search_regions();
+    auto const& playerStartSearchRegions = layout_->player_start_search_regions();
     if (playerStartSearchRegions.empty())
         return {};
     auto tries = templateConfig_.get_int("playerStartSearchTries");
@@ -413,17 +401,19 @@ WorldTemplate::find_sensible_player_start() const {
 }
 
 void WorldTemplate::add_custom_terrain_region(PolyF poly) {
-    auto bounds = poly.bounding_box();
-    customTerrainRegions_.push_back(
-        {.region = std::move(poly), .regionBounds = bounds, .solid = true});
+    append_custom_terrain_region_(std::move(poly), true);
     blockCache_.clear();
 }
 
 void WorldTemplate::add_custom_space_region(PolyF poly) {
-    auto bounds = poly.bounding_box();
-    customTerrainRegions_.push_back(
-        {.region = std::move(poly), .regionBounds = bounds, .solid = false});
+    append_custom_terrain_region_(std::move(poly), false);
     blockCache_.clear();
+}
+
+void WorldTemplate::append_custom_terrain_region_(PolyF&& poly, bool solid) {
+    auto paddedBounds = poly.bounding_box().padded(customTerrainBlendSize_);
+    customTerrainRegions_.push_back(
+        {.region = std::move(poly), .paddedBounds = paddedBounds, .solid = solid});
 }
 
 void WorldTemplate::clear_custom_terrains() {
@@ -434,6 +424,8 @@ void WorldTemplate::clear_custom_terrains() {
 std::expected<List<RectI>, StarException>
 WorldTemplate::preview_add_biome_region(Vec2I const& position, int width) {
     if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_)) {
+        if (!layout_)
+            return std::unexpected(StarException("Cannot add a biome region without a layout"));
         auto regionRects = layout_->preview_add_biome_region(position, width);
         if (!regionRects)
             return std::unexpected(std::move(regionRects.error()));
@@ -452,6 +444,8 @@ WorldTemplate::preview_add_biome_region(Vec2I const& position, int width) {
 std::expected<List<RectI>, StarException>
 WorldTemplate::preview_expand_biome_region(Vec2I const& position, int newWidth) {
     if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_)) {
+        if (!layout_)
+            return std::unexpected(StarException("Cannot expand a biome region without a layout"));
         auto regionRects = layout_->preview_expand_biome_region(position, newWidth);
         if (!regionRects)
             return std::unexpected(std::move(regionRects.error()));
@@ -472,6 +466,8 @@ std::expected<void, StarException> WorldTemplate::add_biome_region(Vec2I const& 
                                                                    String const& subBlockSelector,
                                                                    int width) {
     if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_)) {
+        if (!layout_)
+            return std::unexpected(StarException("Cannot add a biome region without a layout"));
         auto added = layout_->add_biome_region(*terrestrialParameters, seed_, position, biomeName,
                                                subBlockSelector, width);
         if (!added)
@@ -485,6 +481,8 @@ std::expected<void, StarException> WorldTemplate::add_biome_region(Vec2I const& 
 std::expected<void, StarException> WorldTemplate::expand_biome_region(Vec2I const& position,
                                                                       int newWidth) {
     if (as<TerrestrialWorldParameters>(worldParameters_)) {
+        if (!layout_)
+            return std::unexpected(StarException("Cannot expand a biome region without a layout"));
         auto expanded = layout_->expand_biome_region(position, newWidth);
         if (!expanded)
             return std::unexpected(std::move(expanded.error()));
@@ -587,12 +585,13 @@ class BlockWeightingSamples {
     Sample block_;
     Sample transition_;
     std::array<WorldLayout::RegionWeightings, 3> samples_;
-
 public:
     BlockWeightingSamples(WorldLayout const& layout, Vec2I flatPos, Vec2I blockPos,
                           Vec2I blendedPos, int blendNoiseOffset)
         : block_(blendedPos == flatPos ? Flat : Blended),
-          transition_(blockPos == flatPos ? Flat : blockPos == blendedPos ? block_ : Displaced),
+          transition_(blockPos == flatPos      ? Flat
+                      : blockPos == blendedPos ? block_
+                                               : Displaced),
           samples_{layout.get_weighting(flatPos[0], flatPos[1]),
                    block_ == Blended ? layout.get_weighting(blendedPos[0], blendedPos[1])
                                      : WorldLayout::RegionWeightings{},
@@ -624,8 +623,9 @@ public:
             blendedPos = Vec2I(blockPos[0] + blendNoiseOffset, blockPos[1]);
         }
 
-        return std::expected<BlockWeightingSamples, StarException>(
-            std::in_place, layout, flatPos, blockPos, blendedPos, blendNoiseOffset);
+        return std::expected<BlockWeightingSamples, StarException>(std::in_place, layout, flatPos,
+                                                                   blockPos, blendedPos,
+                                                                   blendNoiseOffset);
     }
 
     WorldLayout::RegionWeightings const& flat() const {
@@ -641,6 +641,70 @@ public:
     Vec2I blockPos;
     int blendNoiseOffset;
 };
+
+std::expected<float, StarException> sample_terrain_selector(WorldLayout const& layout,
+                                                           TerrainSelectorIndex index,
+                                                           int x, int y) {
+    auto selector = layout.get_terrain_selector(index);
+    if (!selector)
+        return std::unexpected(std::move(selector.error()));
+    return selector->get()->get(x, y);
+}
+
+std::expected<std::optional<std::size_t>, StarException>
+first_positive_selector(WorldLayout const& layout, List<TerrainSelectorIndex> const& indexes,
+                        std::size_t candidateCount, int x, int y) {
+    // Match biome entries in order. A missing index matters only if we reach its entry.
+    for (std::size_t i = 0; i < candidateCount; ++i) {
+        auto index = indexes.at(i);
+        if (!index)
+            return std::unexpected(std::move(index.error()));
+        auto value = sample_terrain_selector(layout, index->get(), x, y);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (*value > 0.0f)
+            return i;
+    }
+    return std::nullopt;
+}
+
+std::expected<void, StarException>
+select_block_materials(WorldTemplate::BlockInfo& info, WorldLayout const& layout,
+                       Biome const& biome, WorldLayout::RegionWeighting const& weighting,
+                       BlockWeightingSamples const& samples) {
+    auto material = biome.mainBlock;
+    auto const& indexes = weighting.region.get().subBlockSelectorIndexes;
+    if (!indexes.empty() && !biome.subBlocks.empty()) {
+        auto selected = first_positive_selector(layout, indexes, biome.subBlocks.size(),
+                                                weighting.xValue - samples.blendNoiseOffset,
+                                                samples.blockPos[1]);
+        if (!selected)
+            return std::unexpected(std::move(selected.error()));
+        if (*selected)
+            material = biome.subBlocks[**selected];
+    }
+
+    if (!info.foregroundCave) {
+        info.foreground = material;
+        info.background = material;
+    } else if (!info.backgroundCave) {
+        info.background = material;
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+select_block_ore(ModId& mod, WorldLayout const& layout, Biome const& biome,
+                 List<TerrainSelectorIndex> const& indexes, int x, int y) {
+    if (indexes.empty())
+        return {};
+    auto selected = first_positive_selector(layout, indexes, biome.ores.size(), x, y);
+    if (!selected)
+        return std::unexpected(std::move(selected.error()));
+    if (*selected)
+        mod = biome.ores[**selected].first;
+    return {};
+}
 
 }  // namespace
 
@@ -661,44 +725,17 @@ WorldTemplate::block_biome_info(int x, int y) const {
     auto transition = samples->transition().first();
     if (!transition)
         return std::unexpected(std::move(transition.error()));
-    auto threshold = templateConfig_.get_float("biomeTransitionThreshold", 0);
-    if (!threshold)
-        return std::unexpected(std::move(threshold.error()));
-    blockInfo.biomeTransition = transition->get().weight < *threshold;
+    if (!biomeTransitionThreshold_)
+        return std::unexpected(biomeTransitionThreshold_.error());
+    blockInfo.biomeTransition = transition->get().weight < *biomeTransitionThreshold_;
     auto biomeResult = biome(blockInfo.blockBiomeIndex);
     if (!biomeResult)
         return std::unexpected(std::move(biomeResult.error()));
     if (auto const& blockBiome = *biomeResult) {
-        if (!blockInfo.foregroundCave) {
-            blockInfo.foreground = blockBiome->mainBlock;
-            blockInfo.background = blockInfo.foreground;
-        } else if (!blockInfo.backgroundCave) {
-            blockInfo.background = blockBiome->mainBlock;
-        }
-        if (!primaryBlockWeighting.region.get().subBlockSelectorIndexes.empty()) {
-            for (std::size_t i = 0; i < blockBiome->subBlocks.size(); ++i) {
-                auto index = primaryBlockWeighting.region.get().subBlockSelectorIndexes.at(i);
-                if (!index)
-                    return std::unexpected(std::move(index.error()));
-                auto selector = layout_->get_terrain_selector(index->get());
-                if (!selector)
-                    return std::unexpected(std::move(selector.error()));
-                auto value = selector->get()->get(
-                    primaryBlockWeighting.xValue - samples->blendNoiseOffset,
-                    samples->blockPos[1]);
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                if (*value > 0.0f) {
-                    if (!blockInfo.foregroundCave) {
-                        blockInfo.foreground = blockBiome->subBlocks[i];
-                        blockInfo.background = blockInfo.foreground;
-                    } else if (!blockInfo.backgroundCave) {
-                        blockInfo.background = blockBiome->subBlocks[i];
-                    }
-                    break;
-                }
-            }
-        }
+        auto selected = select_block_materials(blockInfo, *layout_, *blockBiome,
+                                               primaryBlockWeighting, *samples);
+        if (!selected)
+            return std::unexpected(std::move(selected.error()));
     }
     return blockInfo;
 }
@@ -1080,6 +1117,9 @@ std::expected<void, StarException> WorldTemplate::initialize_() {
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
     blockCache_.set_capacity(*cacheSize);
+    biomeTransitionThreshold_ = templateConfig_.get_float("biomeTransitionThreshold", 0);
+    surfaceCaveAttenuationDist_ = templateConfig_.get_float("surfaceCaveAttenuationDist", 0);
+    surfaceCaveAttenuationFactor_ = templateConfig_.get_float("surfaceCaveAttenuationFactor", 1);
     geometry_ = Vec2U(2048, 2048);
     seed_ = this->get_root_().random().next_u64();
     return {};
@@ -1225,8 +1265,7 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
     float totalWeight = 0.0f;
 
     for (auto const& region : customTerrainRegions_) {
-        auto contains = geometry_.rect_contains(region.regionBounds.padded(customTerrainBlendSize_),
-                                                Vec2F(x, y));
+        auto contains = geometry_.rect_contains(region.paddedBounds, Vec2F(x, y));
         if (!contains)
             return std::unexpected(std::move(contains.error()));
         if (!*contains)
@@ -1256,257 +1295,136 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
 
 std::expected<WorldTemplate::BlockInfo, StarException>
 WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
-    auto cached =
-        blockCache_
-            .get(Vector<std::uint32_t, 2>(x, y),
-                 [&worldTemplate = *this, x,
-                  y](Vector<std::uint32_t, 2>) -> std::expected<BlockInfo, StarException> {
-                     BlockInfo blockInfo;
+    if (!layout_)
+        return BlockInfo{};
 
-                     if (!worldTemplate.layout_)
-                         return blockInfo;
-
-                     auto samples = BlockWeightingSamples::sample(*worldTemplate.layout_, x, y,
-                                                                  worldTemplate.geometry_.size());
-                     if (!samples)
-                         return std::unexpected(std::move(samples.error()));
-                     auto const& flatWeighting = samples->flat();
-                     auto const& blockWeighting = samples->block();
-                     if (flatWeighting.empty() || blockWeighting.empty())
-                         return blockInfo;
-
-                     auto const& primaryFlatWeighting = flatWeighting[0];
-                     auto const& primaryBlockWeighting = blockWeighting[0];
-
-                     blockInfo.blockBiomeIndex = primaryBlockWeighting.region.get().blockBiomeIndex;
-                     blockInfo.environmentBiomeIndex =
-                         primaryFlatWeighting.region.get().environmentBiomeIndex;
-
-                     auto transition = samples->transition().first();
-                     if (!transition)
-                         return std::unexpected(std::move(transition.error()));
-                     auto threshold =
-                         worldTemplate.templateConfig_.get_float("biomeTransitionThreshold", 0);
-                     if (!threshold)
-                         return std::unexpected(std::move(threshold.error()));
-                     blockInfo.biomeTransition = transition->get().weight < *threshold;
-
-                     float terrainSelect = 0.0f;
-                     float foregroundCaveSelect = 0.0f;
-                     float backgroundCaveSelect = 0.0f;
-
-                     // Terrain weighting uses the flat weighting, and weights each selector
-                     // to blend among them.
-                     for (auto const& weighting : flatWeighting) {
-                         if (weighting.region.get().terrainSelectorIndex !=
-                             NULL_TERRAIN_SELECTOR_INDEX) {
-                             auto terrainSelectorResult =
-                                 worldTemplate.layout_->get_terrain_selector(
-                                     weighting.region.get().terrainSelectorIndex);
-                             if (!terrainSelectorResult)
-                                 return std::unexpected(std::move(terrainSelectorResult.error()));
-                             auto const& terrainSelector = terrainSelectorResult->get();
-                             auto terrainSelectorValue = terrainSelector->get(weighting.xValue, y);
-                             if (!terrainSelectorValue)
-                                 return std::unexpected(std::move(terrainSelectorValue.error()));
-                             float select = *terrainSelectorValue * weighting.weight;
-                             terrainSelect += select;
-                         }
-                     }
-
-                     // This is a bit of a cheat. Since customTerrainWeighting is always flat,
-                     // there are some odd effects that come from linearly interpolating from
-                     // the generally non-flat terrain sources to flat regions of space.  By
-                     // using an interpolator that has an exaggerated S curve between the
-                     // points, this hides some of these effects.
-                     auto ctweighting = worldTemplate.custom_terrain_weighting_(x, y);
-                     if (!ctweighting)
-                         return std::unexpected(std::move(ctweighting.error()));
-                     terrainSelect =
-                         quintic2(ctweighting->second, terrainSelect, ctweighting->first);
-
-                     if (terrainSelect > 0.0f) {
-                         blockInfo.terrain = true;
-
-                         for (auto const& weighting : flatWeighting) {
-                             if (weighting.region.get().foregroundCaveSelectorIndex !=
-                                 NULL_TERRAIN_SELECTOR_INDEX) {
-                                 auto foregroundCaveSelectorResult =
-                                     worldTemplate.layout_->get_terrain_selector(
-                                         weighting.region.get().foregroundCaveSelectorIndex);
-                                 if (!foregroundCaveSelectorResult)
-                                     return std::unexpected(
-                                         std::move(foregroundCaveSelectorResult.error()));
-                                 auto const& foregroundCaveSelector =
-                                     foregroundCaveSelectorResult->get();
-                                 auto foregroundCaveSelectorValue =
-                                     foregroundCaveSelector->get(weighting.xValue, y);
-                                 if (!foregroundCaveSelectorValue)
-                                     return std::unexpected(
-                                         std::move(foregroundCaveSelectorValue.error()));
-                                 foregroundCaveSelect +=
-                                     *foregroundCaveSelectorValue * weighting.weight;
-                             }
-
-                             if (weighting.region.get().backgroundCaveSelectorIndex !=
-                                 NULL_TERRAIN_SELECTOR_INDEX) {
-                                 auto backgroundCaveSelectorResult =
-                                     worldTemplate.layout_->get_terrain_selector(
-                                         weighting.region.get().backgroundCaveSelectorIndex);
-                                 if (!backgroundCaveSelectorResult)
-                                     return std::unexpected(
-                                         std::move(backgroundCaveSelectorResult.error()));
-                                 auto const& backgroundCaveSelector =
-                                     backgroundCaveSelectorResult->get();
-                                 auto backgroundCaveSelectorValue =
-                                     backgroundCaveSelector->get(weighting.xValue, y);
-                                 if (!backgroundCaveSelectorValue)
-                                     return std::unexpected(
-                                         std::move(backgroundCaveSelectorValue.error()));
-                                 backgroundCaveSelect +=
-                                     *backgroundCaveSelectorValue * weighting.weight;
-                             }
-                         }
-
-                         auto surfaceCaveAttenuationDistResult =
-                             worldTemplate.templateConfig_.get_float("surfaceCaveAttenuationDist",
-                                                                     0);
-                         if (!surfaceCaveAttenuationDistResult)
-                             return std::unexpected(
-                                 std::move(surfaceCaveAttenuationDistResult.error()));
-                         auto surfaceCaveAttenuationDist = *surfaceCaveAttenuationDistResult;
-                         if (terrainSelect < surfaceCaveAttenuationDist) {
-                             auto surfaceCaveAttenuationFactorResult =
-                                 worldTemplate.templateConfig_
-                                     .get_float("surfaceCaveAttenuationFactor", 1);
-                             if (!surfaceCaveAttenuationFactorResult)
-                                 return std::unexpected(
-                                     std::move(surfaceCaveAttenuationFactorResult.error()));
-                             auto surfaceCaveAttenuationFactor =
-                                 *surfaceCaveAttenuationFactorResult;
-                             foregroundCaveSelect -= (surfaceCaveAttenuationDist - terrainSelect) *
-                                                     surfaceCaveAttenuationFactor;
-                             backgroundCaveSelect -= (surfaceCaveAttenuationDist - terrainSelect) *
-                                                     surfaceCaveAttenuationFactor;
-                         }
-                     }
-
-                     blockInfo.foregroundCave = foregroundCaveSelect > 0.0f;
-                     blockInfo.backgroundCave = backgroundCaveSelect > 0.0f;
-
-                     auto const& regionLiquids = primaryFlatWeighting.region.get().regionLiquids;
-                     blockInfo.caveLiquid = regionLiquids.caveLiquid;
-                     blockInfo.caveLiquidSeedDensity = regionLiquids.caveLiquidSeedDensity;
-                     blockInfo.oceanLiquid = regionLiquids.oceanLiquid;
-                     blockInfo.oceanLiquidLevel = regionLiquids.oceanLiquidLevel;
-                     blockInfo.encloseLiquids = regionLiquids.encloseLiquids;
-                     blockInfo.fillMicrodungeons = regionLiquids.fillMicrodungeons;
-
-                     if (!blockInfo.terrain && blockInfo.encloseLiquids &&
-                         static_cast<int>(y) < blockInfo.oceanLiquidLevel) {
-                         blockInfo.terrain = true;
-                         blockInfo.foregroundCave = true;
-                     }
-
-                     if (blockInfo.terrain) {
-                         auto biomeResult = worldTemplate.biome(blockInfo.blockBiomeIndex);
-                         if (!biomeResult)
-                             return std::unexpected(std::move(biomeResult.error()));
-                         if (auto const& blockBiome = *biomeResult) {
-                             if (!blockInfo.foregroundCave) {
-                                 blockInfo.foreground = blockBiome->mainBlock;
-                                 blockInfo.background = blockInfo.foreground;
-                             } else if (!blockInfo.backgroundCave) {
-                                 blockInfo.background = blockBiome->mainBlock;
-                             }
-
-                             // subBlock, foregroundOre, and backgroundOre selectors can be empty
-                             // if they are not enabled, otherwise they will always have the
-                             // correct count
-
-                             if (!primaryBlockWeighting.region.get()
-                                      .subBlockSelectorIndexes.empty()) {
-                                 for (std::size_t i = 0; i < blockBiome->subBlocks.size(); ++i) {
-                                     auto index = primaryBlockWeighting.region.get()
-                                                      .subBlockSelectorIndexes.at(i);
-                                     if (!index)
-                                         return std::unexpected(std::move(index.error()));
-                                     auto selectorResult =
-                                         worldTemplate.layout_->get_terrain_selector(index->get());
-                                     if (!selectorResult)
-                                         return std::unexpected(std::move(selectorResult.error()));
-                                     auto const& selector = selectorResult->get();
-                                     auto select = selector->get(primaryBlockWeighting.xValue -
-                                                                     samples->blendNoiseOffset,
-                                                                 samples->blockPos[1]);
-                                     if (!select)
-                                         return std::unexpected(std::move(select.error()));
-                                     if (*select > 0.0f) {
-                                         if (!blockInfo.foregroundCave) {
-                                             blockInfo.foreground = blockBiome->subBlocks[i];
-                                             blockInfo.background = blockInfo.foreground;
-                                         } else if (!blockInfo.backgroundCave) {
-                                             blockInfo.background = blockBiome->subBlocks[i];
-                                         }
-
-                                         break;
-                                     }
-                                 }
-                             }
-
-                             if (!blockInfo.foregroundCave &&
-                                 !primaryBlockWeighting.region.get()
-                                      .foregroundOreSelectorIndexes.empty()) {
-                                 for (std::size_t i = 0; i < blockBiome->ores.size(); ++i) {
-                                     auto index = primaryBlockWeighting.region.get()
-                                                      .foregroundOreSelectorIndexes.at(i);
-                                     if (!index)
-                                         return std::unexpected(std::move(index.error()));
-                                     auto selectorResult =
-                                         worldTemplate.layout_->get_terrain_selector(index->get());
-                                     if (!selectorResult)
-                                         return std::unexpected(std::move(selectorResult.error()));
-                                     auto const& selector = selectorResult->get();
-                                     auto select = selector->get(x, y);
-                                     if (!select)
-                                         return std::unexpected(std::move(select.error()));
-                                     if (*select > 0.0f) {
-                                         blockInfo.foregroundMod = blockBiome->ores[i].first;
-                                         break;
-                                     }
-                                 }
-                             }
-
-                             if (!blockInfo.backgroundCave &&
-                                 !primaryBlockWeighting.region.get()
-                                      .backgroundOreSelectorIndexes.empty()) {
-                                 for (std::size_t i = 0; i < blockBiome->ores.size(); ++i) {
-                                     auto index = primaryBlockWeighting.region.get()
-                                                      .backgroundOreSelectorIndexes.at(i);
-                                     if (!index)
-                                         return std::unexpected(std::move(index.error()));
-                                     auto selectorResult =
-                                         worldTemplate.layout_->get_terrain_selector(index->get());
-                                     if (!selectorResult)
-                                         return std::unexpected(std::move(selectorResult.error()));
-                                     auto const& selector = selectorResult->get();
-                                     auto select = selector->get(x, y);
-                                     if (!select)
-                                         return std::unexpected(std::move(select.error()));
-                                     if (*select > 0.0f) {
-                                         blockInfo.backgroundMod = blockBiome->ores[i].first;
-                                         break;
-                                     }
-                                 }
-                             }
-                         }
-                     }
-
-                     return blockInfo;
-                 });
+    auto cached = blockCache_.get(Vector<std::uint32_t, 2>(x, y), [this, x, y](auto const&) {
+        return sample_block_info_(*layout_, x, y);
+    });
     if (!cached)
         return std::unexpected(std::move(cached.error()));
     return cached->get();
+}
+
+std::expected<WorldTemplate::BlockInfo, StarException>
+WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, std::uint32_t y) const {
+    BlockInfo blockInfo;
+    auto samples = BlockWeightingSamples::sample(layout, x, y, geometry_.size());
+    if (!samples)
+        return std::unexpected(std::move(samples.error()));
+    auto const& flatWeighting = samples->flat();
+    auto const& blockWeighting = samples->block();
+    if (flatWeighting.empty() || blockWeighting.empty())
+        return blockInfo;
+
+    auto const& primaryFlatWeighting = flatWeighting[0];
+    auto const& primaryBlockWeighting = blockWeighting[0];
+    auto const& blockRegion = primaryBlockWeighting.region.get();
+    blockInfo.blockBiomeIndex = blockRegion.blockBiomeIndex;
+    blockInfo.environmentBiomeIndex = primaryFlatWeighting.region.get().environmentBiomeIndex;
+
+    auto transition = samples->transition().first();
+    if (!transition)
+        return std::unexpected(std::move(transition.error()));
+    if (!biomeTransitionThreshold_)
+        return std::unexpected(biomeTransitionThreshold_.error());
+    blockInfo.biomeTransition = transition->get().weight < *biomeTransitionThreshold_;
+
+    float terrainSelect = 0.0f;
+    float foregroundCaveSelect = 0.0f;
+    float backgroundCaveSelect = 0.0f;
+
+    // Terrain uses the flat weighting and blends the weighted selectors.
+    for (auto const& weighting : flatWeighting) {
+        auto index = weighting.region.get().terrainSelectorIndex;
+        if (index != NULL_TERRAIN_SELECTOR_INDEX) {
+            auto value = sample_terrain_selector(layout, index, weighting.xValue, y);
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            float select = *value * weighting.weight;
+            terrainSelect += select;
+        }
+    }
+
+    // An exaggerated S curve hides artifacts when blending irregular terrain into flat space.
+    auto customWeighting = custom_terrain_weighting_(x, y);
+    if (!customWeighting)
+        return std::unexpected(std::move(customWeighting.error()));
+    terrainSelect = quintic2(customWeighting->second, terrainSelect, customWeighting->first);
+
+    if (terrainSelect > 0.0f) {
+        blockInfo.terrain = true;
+        for (auto const& weighting : flatWeighting) {
+            auto const& region = weighting.region.get();
+            if (region.foregroundCaveSelectorIndex != NULL_TERRAIN_SELECTOR_INDEX) {
+                auto value = sample_terrain_selector(layout, region.foregroundCaveSelectorIndex,
+                                                     weighting.xValue, y);
+                if (!value)
+                    return std::unexpected(std::move(value.error()));
+                foregroundCaveSelect += *value * weighting.weight;
+            }
+            if (region.backgroundCaveSelectorIndex != NULL_TERRAIN_SELECTOR_INDEX) {
+                auto value = sample_terrain_selector(layout, region.backgroundCaveSelectorIndex,
+                                                     weighting.xValue, y);
+                if (!value)
+                    return std::unexpected(std::move(value.error()));
+                backgroundCaveSelect += *value * weighting.weight;
+            }
+        }
+
+        if (!surfaceCaveAttenuationDist_)
+            return std::unexpected(surfaceCaveAttenuationDist_.error());
+        if (terrainSelect < *surfaceCaveAttenuationDist_) {
+            if (!surfaceCaveAttenuationFactor_)
+                return std::unexpected(surfaceCaveAttenuationFactor_.error());
+            foregroundCaveSelect -=
+                (*surfaceCaveAttenuationDist_ - terrainSelect) * *surfaceCaveAttenuationFactor_;
+            backgroundCaveSelect -=
+                (*surfaceCaveAttenuationDist_ - terrainSelect) * *surfaceCaveAttenuationFactor_;
+        }
+    }
+
+    blockInfo.foregroundCave = foregroundCaveSelect > 0.0f;
+    blockInfo.backgroundCave = backgroundCaveSelect > 0.0f;
+
+    auto const& regionLiquids = primaryFlatWeighting.region.get().regionLiquids;
+    blockInfo.caveLiquid = regionLiquids.caveLiquid;
+    blockInfo.caveLiquidSeedDensity = regionLiquids.caveLiquidSeedDensity;
+    blockInfo.oceanLiquid = regionLiquids.oceanLiquid;
+    blockInfo.oceanLiquidLevel = regionLiquids.oceanLiquidLevel;
+    blockInfo.encloseLiquids = regionLiquids.encloseLiquids;
+    blockInfo.fillMicrodungeons = regionLiquids.fillMicrodungeons;
+
+    if (!blockInfo.terrain && blockInfo.encloseLiquids &&
+        static_cast<int>(y) < blockInfo.oceanLiquidLevel) {
+        blockInfo.terrain = true;
+        blockInfo.foregroundCave = true;
+    }
+
+    if (blockInfo.terrain) {
+        auto biomeResult = biome(blockInfo.blockBiomeIndex);
+        if (!biomeResult)
+            return std::unexpected(std::move(biomeResult.error()));
+        if (auto const& blockBiome = *biomeResult) {
+            auto selected = select_block_materials(blockInfo, layout, *blockBiome,
+                                                   primaryBlockWeighting, *samples);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            if (!blockInfo.foregroundCave) {
+                auto ore = select_block_ore(blockInfo.foregroundMod, layout, *blockBiome,
+                                            blockRegion.foregroundOreSelectorIndexes, x, y);
+                if (!ore)
+                    return std::unexpected(std::move(ore.error()));
+            }
+            if (!blockInfo.backgroundCave) {
+                auto ore = select_block_ore(blockInfo.backgroundMod, layout, *blockBiome,
+                                            blockRegion.backgroundOreSelectorIndexes, x, y);
+                if (!ore)
+                    return std::unexpected(std::move(ore.error()));
+            }
+        }
+    }
+    return blockInfo;
 }
 
 Json WorldTemplate::BlockInfo::to_json() const {

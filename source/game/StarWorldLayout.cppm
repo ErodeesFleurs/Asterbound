@@ -129,7 +129,8 @@ public:
     std::optional<BlockNoise> const& block_noise() const;
     std::optional<PerlinF> const& blend_noise() const;
 
-    List<RectI> player_start_search_regions() const;
+    List<RectI> const& player_start_search_regions() const&;
+    List<RectI> const& player_start_search_regions() const&& = delete;
 
     [[nodiscard]] std::expected<std::reference_wrapper<std::shared_ptr<Biome const> const>,
                                 StarException>

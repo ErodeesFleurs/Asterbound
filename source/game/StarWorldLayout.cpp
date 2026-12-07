@@ -721,7 +721,7 @@ std::optional<PerlinF> const& WorldLayout::blend_noise() const {
     return blendNoise_;
 }
 
-List<RectI> WorldLayout::player_start_search_regions() const {
+List<RectI> const& WorldLayout::player_start_search_regions() const& {
     return playerStartSearchRegions_;
 }
 

@@ -366,17 +366,20 @@ private:
 
     struct CustomTerrainRegion {
         PolyF region;
-        RectF regionBounds;
+        RectF paddedBounds;
         bool solid;
     };
 
     WorldTemplate(Root& root);
 
     [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> finish_generation_();
     [[nodiscard]] std::expected<WorldParametersUpdate, StarException>
     prepare_world_parameters_(std::shared_ptr<VisitableWorldParameters const> parameters) const;
     void commit_world_parameters_(WorldParametersUpdate&& update);
     [[nodiscard]] std::expected<void, StarException> determine_world_name_();
+
+    void append_custom_terrain_region_(PolyF&& poly, bool solid);
 
     [[nodiscard]] std::expected<std::pair<float, float>, StarException>
     custom_terrain_weighting_(int x, int y) const;
@@ -384,10 +387,16 @@ private:
     // Calculates block info and adds to cache
     [[nodiscard]] std::expected<BlockInfo, StarException> get_block_info_(std::uint32_t x,
                                                                           std::uint32_t y) const;
+    [[nodiscard]] std::expected<BlockInfo, StarException>
+    sample_block_info_(WorldLayout const& layout, std::uint32_t x, std::uint32_t y) const;
 
     Json templateConfig_;
     float customTerrainBlendSize_;
     float customTerrainBlendWeight_;
+    // Decode once, but report malformed fields only when their sampling branches use them.
+    std::expected<float, StarException> biomeTransitionThreshold_;
+    std::expected<float, StarException> surfaceCaveAttenuationDist_;
+    std::expected<float, StarException> surfaceCaveAttenuationFactor_;
 
     std::optional<CelestialParameters> celestialParameters_;
     std::shared_ptr<VisitableWorldParameters const> worldParameters_;

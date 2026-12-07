@@ -356,20 +356,19 @@ Json plant_felling_piece(Vec2F const& offset, int segment, bool structural) {
 
 std::expected<std::shared_ptr<Plant>, StarException>
 create_felling_plant(Root& root, Vec2I const& origin, bool ceiling, JsonArray pieces) {
-    return Plant::create(root, JsonObject{{"tilePosition", json_from_vec2i(origin)},
-                                          {"ceiling", ceiling},
-                                          {"descriptions",
-                                           JsonObject{{"description", "Felling probe"}}},
-                                          {"ephemeral", false},
-                                          {"stemDropConfig", JsonObject{}},
-                                          {"foliageDropConfig", JsonObject{}},
-                                          {"saplingDropConfig", Json()},
-                                          {"tileDamageParameters",
-                                           JsonObject{{"damageFactors",
-                                                       JsonObject{{"plantish", 1}}},
-                                                      {"damageRecovery", 0}}},
-                                          {"fallsWhenDead", true},
-                                          {"pieces", std::move(pieces)}});
+    return Plant::create(root,
+                         JsonObject{{"tilePosition", json_from_vec2i(origin)},
+                                    {"ceiling", ceiling},
+                                    {"descriptions", JsonObject{{"description", "Felling probe"}}},
+                                    {"ephemeral", false},
+                                    {"stemDropConfig", JsonObject{}},
+                                    {"foliageDropConfig", JsonObject{}},
+                                    {"saplingDropConfig", Json()},
+                                    {"tileDamageParameters",
+                                     JsonObject{{"damageFactors", JsonObject{{"plantish", 1}}},
+                                                {"damageRecovery", 0}}},
+                                    {"fallsWhenDead", true},
+                                    {"pieces", std::move(pieces)}});
 }
 
 TileDamage blockish_hit(TileDamageParameters const& parameters, float fraction) {
@@ -381,11 +380,12 @@ TileDamage blockish_hit(TileDamageParameters const& parameters, float fraction) 
 
 TEST(TileEditWire, ReplacementKeepsPlacementTagAndVersionedDamageFlag) {
     constexpr std::array<char, 25> BYTES{
-        1, 0, 0, 0, 2, 0, 0, 0, 3, // One edit at (2, 3).
-        1, 4, 0x12, 0x34, 1, 0,    // Material, foreground block override, explicit zero hue.
-        3, 0x3f, '\x80', 0, 0, 0, 0, 0, 5, 1 // Beamish, amount, harvest, v7 applyDamage.
+        1, 0,    0,      0,    2, 0, 0, 0, 3,  // One edit at (2, 3).
+        1, 4,    0x12,   0x34, 1, 0,  // Material, foreground block override, explicit zero hue.
+        3, 0x3f, '\x80', 0,    0, 0, 0, 0, 5, 1  // Beamish, amount, harvest, v7 applyDamage.
     };
-    PlaceMaterial material{TileLayer::Foreground, 0x1234, MaterialHue{0}, TileCollisionOverride::Block};
+    PlaceMaterial material{TileLayer::Foreground, 0x1234, MaterialHue{0},
+                           TileCollisionOverride::Block};
     ReplaceTileListPacket packet({{{2, 3}, material}}, {TileDamageType::Beamish, 1.0f, 5}, true);
     ReplaceTileListPacket decoded;
     for (unsigned version : {7, 6, 4}) {
@@ -525,8 +525,9 @@ const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
                 {"value": [47, 53, 59], "object": "woodenchair"}
             ]
         })JSON";
-        ASSERT_TRUE(File::write_file(std::span(CONFIG.data(), CONFIG.size()),
-                                     File::relative_to(overlay, "central-structure-probe.structure")));
+        ASSERT_TRUE(
+            File::write_file(std::span(CONFIG.data(), CONFIG.size()),
+                             File::relative_to(overlay, "central-structure-probe.structure")));
 
         auto root = plant_test_root(fixture, *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
@@ -804,31 +805,33 @@ const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
         ASSERT_TRUE(addedC && *addedC);
         ASSERT_TRUE((*world)->add_entity(probe));
         worker.set_pause(std::make_shared<std::atomic<bool>>(true));
-        worker.set_update_action([&, ticks = 0u](WorldServerThread&, WorldServer&) mutable
-                                     -> std::expected<void, StarException> {
-            if (++ticks <= 3) {
-                publishedTick.release();
-                if (!resumeTick.try_acquire_for(5s))
-                    return std::unexpected(StarException("packet queue tick was not released"));
-            }
-            return {};
-        });
+        worker.set_update_action(
+            [&, ticks = 0u](WorldServerThread&,
+                            WorldServer&) mutable -> std::expected<void, StarException> {
+                if (++ticks <= 3) {
+                    publishedTick.release();
+                    if (!resumeTick.try_acquire_for(5s))
+                        return std::unexpected(StarException("packet queue tick was not released"));
+                }
+                return {};
+            });
 
         auto ping = [](std::int64_t time) { return std::make_shared<PingPacket>(time); };
         auto const ack = std::make_shared<WorldStartAcknowledgePacket>();
         auto const requestId = Uuid(fixture.root().random());
         worker.push_incoming_packet(A, ack);
         worker.push_incoming_packets(B, {ack, ping(20)});
-        worker.push_incoming_packets(
-            A, {ping(10), std::make_shared<EntityMessagePacket>(
-                              probe->entity_id(), "gate", JsonArray{}, requestId)});
+        worker.push_incoming_packets(A, {ping(10),
+                                         std::make_shared<EntityMessagePacket>(probe->entity_id(),
+                                                                               "gate", JsonArray{},
+                                                                               requestId)});
         worker.push_incoming_packet(C, ack);
         worker.push_incoming_packet(A, ping(11));
         worker.push_incoming_packets(C, {ping(30)});
         ASSERT_TRUE(worker.start());
 
         ASSERT_TRUE(probe->entered.try_acquire_for(5s));
-        worker.push_incoming_packet(A, ping(12));  // A's batch has already been taken.
+        worker.push_incoming_packet(A, ping(12));               // A's batch has already been taken.
         worker.push_incoming_packets(B, {ping(21), ping(22)});  // B's has not.
         probe->resume.release();
         ASSERT_TRUE(publishedTick.try_acquire_for(5s));
@@ -857,10 +860,11 @@ const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
 
         // Leave B's earlier publication undrained so its final group must
         // follow that backlog even though B will no longer be in the world.
-        worker.push_incoming_packets(
-            B, {ping(23), std::make_shared<EntityMessagePacket>(
-                              probe->entity_id(), "fail", JsonArray{}, requestId),
-                ping(99)});
+        worker.push_incoming_packets(B, {ping(23),
+                                         std::make_shared<EntityMessagePacket>(probe->entity_id(),
+                                                                               "fail", JsonArray{},
+                                                                               requestId),
+                                         ping(99)});
         testing::TestPartResultArray errors;
         bool secondPublished;
         {
@@ -929,8 +933,9 @@ const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
         constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
         auto joined = world.add_client(CLIENT, SpawnTargetPosition(Vec2F(1024, 1024)), true);
         ASSERT_TRUE(joined && *joined);
-        ASSERT_TRUE(world.handle_incoming_packets(
-            CLIENT, {std::make_shared<WorldStartAcknowledgePacket>()}));
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
         ASSERT_TRUE(world.generate_region(RectI::with_size({1023, 1023}, {6, 4})));
 
         auto materials = fixture.root().material_database();
@@ -941,7 +946,8 @@ const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
         while (is_real_material(missing) && (*materials)->is_valid_material_id(missing))
             ++missing;
         ASSERT_TRUE(is_real_material(missing));
-        Vec2I const prefix{1024, 1024}, invalid{1025, 1024}, suffix{1026, 1024}, occupied{1027, 1024};
+        Vec2I const prefix{1024, 1024}, invalid{1025, 1024}, suffix{1026, 1024},
+            occupied{1027, 1024};
         for (auto pos : {prefix, invalid, suffix, occupied}) {
             auto tile = world.modify_server_tile(pos);
             ASSERT_TRUE(tile && *tile);
@@ -951,9 +957,12 @@ const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
         }
         PlaceMaterial const valid{TileLayer::Background, *dirt, 17};
         PlaceMaterial const unknown{TileLayer::Background, missing, 23};
-        auto request = std::make_shared<ModifyTileListPacket>(
-            TileModificationList{{prefix, valid}, {invalid, unknown}, {suffix, valid}, {occupied, valid}},
-            true);
+        auto request =
+            std::make_shared<ModifyTileListPacket>(TileModificationList{{prefix, valid},
+                                                                        {invalid, unknown},
+                                                                        {suffix, valid},
+                                                                        {occupied, valid}},
+                                                   true);
         ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {request}));
         EXPECT_EQ(world.material(prefix, TileLayer::Background), *dirt);
         EXPECT_EQ(world.material(suffix, TileLayer::Background), *dirt);
@@ -1111,14 +1120,20 @@ const GameTestRegistration APPLY_TILE_EDITS_RETRY_CHAIN(
             tile.foreground = tile.background = EMPTY_MATERIAL_ID;
         }
 
-        PlaceMaterial const earth{.layer = TileLayer::Background, .material = *dirt,
+        PlaceMaterial const earth{.layer = TileLayer::Background,
+                                  .material = *dirt,
                                   .materialHueShift = MaterialHue{13}};
-        PlaceMaterial const rock{.layer = TileLayer::Background, .material = *stone,
+        PlaceMaterial const rock{.layer = TileLayer::Background,
+                                 .material = *stone,
                                  .materialHueShift = MaterialHue{17}};
-        auto failures =
-            world.apply_tile_modifications({{tip, earth}, {middle, earth}, {far, earth},
-                                            {unsupported, earth}, {near, earth}, {middle, rock},
-                                            {trailing, std::monostate{}}}, true);
+        auto failures = world.apply_tile_modifications({{tip, earth},
+                                                        {middle, earth},
+                                                        {far, earth},
+                                                        {unsupported, earth},
+                                                        {near, earth},
+                                                        {middle, rock},
+                                                        {trailing, std::monostate{}}},
+                                                       true);
         ASSERT_TRUE(failures) << failures.error().what();
         ASSERT_EQ(failures->size(), 3u);
         EXPECT_EQ((*failures)[0].first, middle);
@@ -1183,20 +1198,23 @@ const GameTestRegistration APPLY_TILE_EDITS_COLOR(
         (*state)->set_window(RectI(1016, 1016, 1032, 1032));
         auto delta = (*state)->write_delta();
         ASSERT_TRUE(delta) << delta.error().what();
-        auto added = world.add_client(OBSERVER, SpawnTargetPosition(Vec2F(tinted)), true, false,
-                                      rules);
+        auto added =
+            world.add_client(OBSERVER, SpawnTargetPosition(Vec2F(tinted)), true, false, rules);
         ASSERT_TRUE(added && *added);
-        ASSERT_TRUE(world.handle_incoming_packets(
-            OBSERVER, {std::make_shared<WorldStartAcknowledgePacket>(),
-                       std::make_shared<WorldClientStateUpdatePacket>(std::move(*delta))}));
+        ASSERT_TRUE(world.handle_incoming_packets(OBSERVER,
+                                                  {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                   std::make_shared<WorldClientStateUpdatePacket>(
+                                                       std::move(*delta))}));
         ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, OBSERVER, Vec2F(tinted)));
         ASSERT_TRUE(world.get_outgoing_packets(OBSERVER));
 
         constexpr MaterialColorVariant VARIANT = 1;
         PlaceMaterialColor const foreground{.layer = TileLayer::Foreground, .color = VARIANT};
         PlaceMaterialColor const background{.layer = TileLayer::Background, .color = VARIANT};
-        auto failures = world.apply_tile_modifications(
-            {{tinted, foreground}, {colorable, background}, {plain, foreground}}, true);
+        auto failures = world.apply_tile_modifications({{tinted, foreground},
+                                                        {colorable, background},
+                                                        {plain, foreground}},
+                                                       true);
         ASSERT_TRUE(failures) << failures.error().what();
         ASSERT_EQ(failures->size(), 1u);
         EXPECT_EQ(failures->front().first, plain);
@@ -1245,9 +1263,11 @@ const GameTestRegistration TILE_SECTOR_SNAPSHOT_BYTES(
         constexpr ConnectionId SECOND = FIRST + 1;
         Vec2I const position(EDGE + 3, EDGE + 1);
         NetCompatibilityRules const current(OPEN_PROTOCOL_VERSION), legacy(4u);
-        ASSERT_EQ(world.add_client(FIRST, SpawnTargetPosition(Vec2F(position)), true, false, current),
+        ASSERT_EQ(world.add_client(FIRST, SpawnTargetPosition(Vec2F(position)), true, false,
+                                   current),
                   true);
-        ASSERT_EQ(world.add_client(SECOND, SpawnTargetPosition(Vec2F(position)), true, false, legacy),
+        ASSERT_EQ(world.add_client(SECOND, SpawnTargetPosition(Vec2F(position)), true, false,
+                                   legacy),
                   true);
 
         TileArrayUpdatePacket expected;
@@ -1287,11 +1307,14 @@ const GameTestRegistration TILE_SECTOR_SNAPSHOT_BYTES(
             (*state)->set_window(RectI::with_size(expected.min, {5, 3}));
             auto stateDelta = (*state)->write_delta();
             ASSERT_TRUE(stateDelta) << stateDelta.error().what();
-            ASSERT_TRUE(world.handle_incoming_packets(
-                observer, {std::make_shared<WorldStartAcknowledgePacket>(),
-                           std::make_shared<WorldClientStateUpdatePacket>(std::move(*stateDelta))}));
+            ASSERT_TRUE(
+                world.handle_incoming_packets(observer,
+                                              {std::make_shared<WorldStartAcknowledgePacket>(),
+                                               std::make_shared<WorldClientStateUpdatePacket>(
+                                                   std::move(*stateDelta))}));
         }
-        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, {FIRST, SECOND}, Vec2F(position)));
+        ASSERT_TRUE(
+            WorldServerTestAccess::snapshot_region(world, {FIRST, SECOND}, Vec2F(position)));
         auto findSnapshot = [&](List<std::shared_ptr<Packet>> const& packets) {
             for (auto const& packet : packets) {
                 if (auto snapshot = as<TileArrayUpdatePacket>(packet);
@@ -1467,8 +1490,7 @@ const GameTestRegistration TILE_DELTA_RECIPIENTS(
     });
 
 const GameTestRegistration APPLY_TILE_EDITS_LIQUID(
-    "WorldServerTileEdits", "AcceptsSubByteChangesAndReportsLiquidRefusals",
-    [](GameTest& fixture) {
+    "WorldServerTileEdits", "AcceptsSubByteChangesAndReportsLiquidRefusals", [](GameTest& fixture) {
         auto created = create_scheduling_world(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
@@ -1480,8 +1502,7 @@ const GameTestRegistration APPLY_TILE_EDITS_LIQUID(
         auto lava = liquids->liquid_id("lava");
         ASSERT_TRUE(water) << water.error().what();
         ASSERT_TRUE(lava) << lava.error().what();
-        Vec2I const open{1024, 1024}, source{1025, 1024}, blocked{1026, 1024},
-            missing{1027, -1};
+        Vec2I const open{1024, 1024}, source{1025, 1024}, blocked{1026, 1024}, missing{1027, -1};
         world.modify_server_tile(open).value().value().get().foreground = EMPTY_MATERIAL_ID;
         ASSERT_TRUE(world.set_liquid(open, *water, 0.25f, 0.75f));
         auto const before = world.get_server_tile(open).value().get().liquid.net_update();
@@ -1498,7 +1519,8 @@ const GameTestRegistration APPLY_TILE_EDITS_LIQUID(
                                                         {open, PlaceLiquid{*water, DELTA}},
                                                         {blocked, PlaceLiquid{*water, 0.25f}},
                                                         {source, PlaceLiquid{*water, 0.125f}},
-                                                        {missing, PlaceLiquid{*water, 0.25f}}}, true);
+                                                        {missing, PlaceLiquid{*water, 0.25f}}},
+                                                       true);
         ASSERT_TRUE(failures) << failures.error().what();
         ASSERT_EQ(failures->size(), 3u);
         EXPECT_EQ((*failures)[0].first, source);
@@ -1571,9 +1593,8 @@ const GameTestRegistration FOREGROUND_TILE_DAMAGE_BATCH(
         EXPECT_EQ(world.damage_tiles({{-1, 1024}}, TileLayer::Foreground, source, hit),
                   TileDamageResult::Protected);
         // The protected tile sorts after the normal ones, but must not mask a normal hit.
-        auto result =
-            world.damage_tiles({{2048, 1024}, {-2, 1024}, east, protectedPos, west, east},
-                               TileLayer::Foreground, source, hit);
+        auto result = world.damage_tiles({{2048, 1024}, {-2, 1024}, east, protectedPos, west, east},
+                                         TileLayer::Foreground, source, hit);
         ASSERT_TRUE(result) << result.error().what();
         EXPECT_EQ(*result, TileDamageResult::Normal);
         for (auto const& pos : {east, west}) {
@@ -1610,9 +1631,9 @@ const GameTestRegistration ROOTED_TILE_DAMAGE_BATCH(
         (*supportTile)->get().foreground = *dirt;
         (*supportTile)->get().update_collision(CollisionKind::Block);
 
-        auto plant = create_felling_plant(
-            **root, origin, false,
-            {plant_felling_piece({0, 0}, 0, true), plant_felling_piece({-1, 2}, 1, true)});
+        auto plant = create_felling_plant(**root, origin, false,
+                                          {plant_felling_piece({0, 0}, 0, true),
+                                           plant_felling_piece({-1, 2}, 1, true)});
         ASSERT_TRUE(plant) << plant.error().what();
         ASSERT_TRUE(world.add_entity(*plant));
         ASSERT_EQ((*supportTile)->get().rootSource, origin);
@@ -1642,7 +1663,7 @@ const GameTestRegistration ROOTED_TILE_DAMAGE_BATCH(
         EXPECT_EQ((*plant)->should_destroy(), true);
         EXPECT_EQ((*supportTile)->get().foreground, *dirt);
         EXPECT_TRUE((*supportTile)->get().foregroundDamage.healthy());
-        EXPECT_EQ(world.entity_ids().size(), 3u); // Plant and two native PlantDrops.
+        EXPECT_EQ(world.entity_ids().size(), 3u);  // Plant and two native PlantDrops.
     });
 
 const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
@@ -1654,8 +1675,9 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         world.set_spawning_enabled(false);
         JsonObject timing{{"blockDamageUpdate", JsonArray{1, 0}}};
-        for (std::string_view name : {"wiringUpdate", "liquidUpdate", "fallingBlocksUpdate",
-                                      "worldStorageTick", "worldStorageGenerate", "environmentUpdate"})
+        for (std::string_view name :
+             {"wiringUpdate", "liquidUpdate", "fallingBlocksUpdate", "worldStorageTick",
+              "worldStorageGenerate", "environmentUpdate"})
             timing[name] = JsonArray{64, 0};
         WorldServerTestAccess::set_configuration(world, JsonObject{{"high", std::move(timing)}});
         ASSERT_TRUE(world.set_fidelity(WorldServerFidelity::High));
@@ -1705,9 +1727,9 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
         EXPECT_EQ(before.foreground, *dirt);
         EXPECT_EQ(before.background, *stone);
 
-        float const dt = std::min(1.0f / 60.0f,
-                                  0.125f / std::max(front->get().recovery_fraction(1.0f),
-                                                    back->get().recovery_fraction(1.0f)));
+        float const dt =
+            std::min(1.0f / 60.0f, 0.125f / std::max(front->get().recovery_fraction(1.0f),
+                                                     back->get().recovery_fraction(1.0f)));
         auto updated = world.update(dt);
         ASSERT_TRUE(updated) << updated.error().what();
         auto const& repaired = world.get_server_tile(recovering).value().get();
@@ -1726,7 +1748,7 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
         EXPECT_EQ(after.dungeonId, DESTROYED_BLOCK_DUNGEON_ID);
         auto ids = world.entity_ids();
         ASSERT_EQ(ids.size(), 2u);
-        std::sort(ids.begin(), ids.end()); // Drop IDs are assigned in publication order.
+        std::sort(ids.begin(), ids.end());  // Drop IDs are assigned in publication order.
         auto frontDrop = as<ItemDrop>(world.entity(ids[0]));
         auto backDrop = as<ItemDrop>(world.entity(ids[1]));
         ASSERT_TRUE(frontDrop && frontDrop->item() && backDrop && backDrop->item());
@@ -1760,9 +1782,9 @@ const GameTestRegistration SWAP_MIXED_LAYER_DAMAGE(
         }
         PlaceMaterial const foreground{TileLayer::Foreground, *stone, 37};
         PlaceMaterial const background{TileLayer::Background, *stone, 73};
-        TileModificationList const edits{{east, background}, {{2048, 1024}, foreground},
+        TileModificationList const edits{{east, background},       {{2048, 1024}, foreground},
                                          {{-1, 1024}, background}, {east, foreground},
-                                         {east, background}, {west, foreground}};
+                                         {east, background},       {west, foreground}};
         auto unplaced = world.replace_tiles(edits, hit, true);
         ASSERT_TRUE(unplaced) << unplaced.error().what();
         ASSERT_EQ(unplaced->size(), edits.size());
@@ -1803,9 +1825,9 @@ const GameTestRegistration SWAP_ROOTED_GROUP_DAMAGE(
         auto& rootTile = world.modify_server_tile(support).value().value().get();
         rootTile.foreground = *dirt;
         rootTile.update_collision(CollisionKind::Block);
-        auto plant = create_felling_plant(
-            **root, origin, false,
-            {plant_felling_piece({0, 0}, 0, true), plant_felling_piece({-1, 2}, 1, true)});
+        auto plant = create_felling_plant(**root, origin, false,
+                                          {plant_felling_piece({0, 0}, 0, true),
+                                           plant_felling_piece({-1, 2}, 1, true)});
         ASSERT_TRUE(plant) << plant.error().what();
         ASSERT_TRUE(world.add_entity(*plant));
         ASSERT_EQ(rootTile.rootSource, origin);
@@ -1814,8 +1836,10 @@ const GameTestRegistration SWAP_ROOTED_GROUP_DAMAGE(
         tipTile.update_collision(CollisionKind::Block);
 
         PlaceMaterial const placement{TileLayer::Foreground, *stone, 0};
-        TileModificationList const edits{{{2047, 1026}, placement}, {support, placement},
-                                         {{2048, 1023}, placement}, {tip, placement}};
+        TileModificationList const edits{{{2047, 1026}, placement},
+                                         {support, placement},
+                                         {{2048, 1023}, placement},
+                                         {tip, placement}};
         TileDamage const half{TileDamageType::Plantish, 0.5f};
         TileDamage const quarter{TileDamageType::Plantish, 0.25f};
         for (auto const& pos : {support, tip})
@@ -1825,7 +1849,7 @@ const GameTestRegistration SWAP_ROOTED_GROUP_DAMAGE(
         auto unplaced = world.replace_tiles(edits, half, true);
         ASSERT_TRUE(unplaced) << unplaced.error().what();
         EXPECT_EQ(unplaced->size(), edits.size());
-        EXPECT_EQ((*plant)->pieces().size(), 2u); // A per-tile hit would already fell it.
+        EXPECT_EQ((*plant)->pieces().size(), 2u);  // A per-tile hit would already fell it.
         auto last = world.replace_tiles(edits, quarter, true);
         ASSERT_TRUE(last) << last.error().what();
         EXPECT_EQ(last->size(), edits.size());
@@ -1872,14 +1896,14 @@ const GameTestRegistration SWAP_PLACEMENT_PREFLIGHT(
         EXPECT_TRUE(world.entity_ids().empty());
 
         for (int x = -3; x <= 3; ++x) {
-            auto& floor =
-                world.modify_server_tile(occupied + Vec2I(x, -1)).value().value().get();
+            auto& floor = world.modify_server_tile(occupied + Vec2I(x, -1)).value().value().get();
             floor.foreground = *dirt;
             floor.update_collision(CollisionKind::Block);
         }
         auto chair = std::make_shared<BreakCountingChair>(root);
-        ASSERT_TRUE(chair->initialize(root.object_database().value()->get_config("woodenchair").value(),
-                                      JsonObject{}));
+        ASSERT_TRUE(
+            chair->initialize(root.object_database().value()->get_config("woodenchair").value(),
+                              JsonObject{}));
         ASSERT_TRUE(chair->set_tile_position(occupied));
         ASSERT_TRUE(world.add_entity(chair));
         auto& blocked = world.modify_server_tile(occupied).value().value().get();
@@ -1911,8 +1935,8 @@ const GameTestRegistration SWAP_PLACEMENT_PREFLIGHT(
 namespace {
 constexpr std::string_view SWAP_MOD_NAME = "tile-swap-test-ore";
 
-std::expected<std::unique_ptr<Root>, StarException>
-tile_swap_test_root(GameTest& fixture, String const& directory) {
+std::expected<std::unique_ptr<Root>, StarException> tile_swap_test_root(GameTest& fixture,
+                                                                        String const& directory) {
     auto materials = fixture.root().material_database();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
@@ -1925,11 +1949,14 @@ tile_swap_test_root(GameTest& fixture, String const& directory) {
     auto overlay = File::relative_to(directory, "assets");
     if (auto created = File::create_directories(overlay); !created)
         return std::unexpected(std::move(created.error()));
-    Json const config = JsonObject{
-        {"modId", id}, {"modName", String(SWAP_MOD_NAME)}, {"breaksWithTile", false},
-        {"itemDrop", "copperore"},
-        {"damageTable", JsonObject{{"damageFactors", JsonObject{{"blockish", 1}}},
-                                  {"damageRecovery", 0}, {"totalHealth", 1}}}};
+    Json const config =
+        JsonObject{{"modId", id},
+                   {"modName", String(SWAP_MOD_NAME)},
+                   {"breaksWithTile", false},
+                   {"itemDrop", "copperore"},
+                   {"damageTable", JsonObject{{"damageFactors", JsonObject{{"blockish", 1}}},
+                                              {"damageRecovery", 0},
+                                              {"totalHealth", 1}}}};
     auto text = config.print_json();
     if (!text)
         return std::unexpected(std::move(text.error()));
@@ -1955,8 +1982,9 @@ const GameTestRegistration SWAP_SEPARATE_MODS(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         world.set_spawning_enabled(false);
         JsonObject timing{{"blockDamageUpdate", JsonArray{1, 0}}};
-        for (std::string_view name : {"wiringUpdate", "liquidUpdate", "fallingBlocksUpdate",
-                                      "worldStorageTick", "worldStorageGenerate", "environmentUpdate"})
+        for (std::string_view name :
+             {"wiringUpdate", "liquidUpdate", "fallingBlocksUpdate", "worldStorageTick",
+              "worldStorageGenerate", "environmentUpdate"})
             timing[name] = JsonArray{64, 0};
         WorldServerTestAccess::set_configuration(world, JsonObject{{"high", std::move(timing)}});
         ASSERT_TRUE(world.set_fidelity(WorldServerFidelity::High));
@@ -2374,9 +2402,10 @@ const GameTestRegistration SECTOR_UNIQUE_INDEX(
         auto objects = root.object_database();
         ASSERT_TRUE(objects) << objects.error().what();
         auto add = [&](WorldStorage& storage, Vec2I position, String const& id) {
-            auto chair = (*objects)->create_for_placement(
-                **world, "woodenchair", position, Direction::Left,
-                JsonObject{{"keepAlive", false}, {"scripts", JsonArray{}}});
+            auto chair =
+                (*objects)->create_for_placement(**world, "woodenchair", position, Direction::Left,
+                                                 JsonObject{{"keepAlive", false},
+                                                            {"scripts", JsonArray{}}});
             ASSERT_TRUE(chair) << chair.error().what();
             ASSERT_TRUE(*chair);
             (*chair)->set_unique_id(id);
@@ -3357,7 +3386,8 @@ constexpr char SAVED_UNIVERSE_UUID[] = "0123456789abcdef0123456789abcdef";
 constexpr double SAVED_UNIVERSE_TIME = 30000;
 
 std::expected<std::unique_ptr<Root>, StarException>
-universe_settings_test_root(GameTest& fixture, String const& directory, String const& overlay = {}) {
+universe_settings_test_root(GameTest& fixture, String const& directory,
+                            String const& overlay = {}) {
     auto settings = fixture.root_settings();
     if (!overlay.empty())
         settings.assetSources.push_back(overlay);
@@ -3378,15 +3408,16 @@ universe_settings_test_root(GameTest& fixture, String const& directory, String c
     return root;
 }
 
-std::expected<void, StarException>
-write_universe_settings_test_save(Root& root, String const& path, Json savedTime) {
+std::expected<void, StarException> write_universe_settings_test_save(Root& root, String const& path,
+                                                                     Json savedTime) {
     auto database = root.versioning_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto settings = (*database)->make_current_versioned_json(
-        "UniverseSettings",
-        JsonObject{{"uuid", SAVED_UNIVERSE_UUID}, {"flags", JsonArray{"settingsProbe"}},
-                   {"time", std::move(savedTime)}});
+    auto settings =
+        (*database)->make_current_versioned_json("UniverseSettings",
+                                                 JsonObject{{"uuid", SAVED_UNIVERSE_UUID},
+                                                            {"flags", JsonArray{"settingsProbe"}},
+                                                            {"time", std::move(savedTime)}});
     if (!settings)
         return std::unexpected(std::move(settings.error()));
     return VersionedJson::write_file(*settings, path);
@@ -3409,8 +3440,8 @@ const GameTestRegistration FLAG_CATALOG_PRESERVES_SAVED_SETTINGS(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto validOverlay = File::relative_to(*directory, "valid-assets");
         ASSERT_TRUE(File::create_directory(validOverlay));
-        ASSERT_TRUE(File::write_file(
-            String(R"([
+        ASSERT_TRUE(
+            File::write_file(String(R"([
                 {"op":"add","path":"/settingsProbe","value":{"actions":[
                     {"type":"placeDungeon","targetInstance":"settingsProbeWorld",
                      "dungeonId":"settingsProbeDungeon","targetPosition":[7,11]}
@@ -3430,15 +3461,15 @@ const GameTestRegistration FLAG_CATALOG_PRESERVES_SAVED_SETTINGS(
 
         auto invalidOverlay = File::relative_to(*directory, "invalid-assets");
         ASSERT_TRUE(File::create_directory(invalidOverlay));
-        ASSERT_TRUE(File::write_file(
-            String(R"([
+        ASSERT_TRUE(
+            File::write_file(String(R"([
                 {"op":"add","path":"/invalidSettingsProbe","value":{"actions":[
                     {"type":"invalidSettingsAction"}
                 ]}}
             ])"),
-            File::relative_to(invalidOverlay, "universeflags.config.patch")));
+                             File::relative_to(invalidOverlay, "universeflags.config.patch")));
         auto badRoot = universe_settings_test_root(fixture, File::relative_to(*directory, "bad"),
-                                                  invalidOverlay);
+                                                   invalidOverlay);
         ASSERT_TRUE(badRoot) << badRoot.error().what();
         auto failed = UniverseServer::create(**badRoot, universe);
         ASSERT_FALSE(failed);
@@ -4234,6 +4265,10 @@ const GameTestRegistration LAYOUT_ADD_REGION(
         ASSERT_TRUE(worldTemplate);
         auto configured = (*worldTemplate)->set_world_parameters(parameters);
         ASSERT_TRUE(configured) << configured.error().what();
+        EXPECT_FALSE((*worldTemplate)->preview_add_biome_region({32, 64}, 9));
+        EXPECT_FALSE((*worldTemplate)->preview_expand_biome_region({32, 64}, 9));
+        EXPECT_FALSE((*worldTemplate)->add_biome_region({32, 64}, "garden", "largeClumps", 9));
+        EXPECT_FALSE((*worldTemplate)->expand_biome_region({32, 64}, 9));
         (*worldTemplate)->set_world_layout(*oneColumn);
         EXPECT_TRUE((*worldTemplate)->in_surface_layer({-128, 64}));
         EXPECT_FALSE((*worldTemplate)->in_surface_layer({128, 63}));

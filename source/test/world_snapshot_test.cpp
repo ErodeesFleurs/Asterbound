@@ -1311,13 +1311,15 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
         auto sand = (*materials)->material_id("sand");
-        ASSERT_TRUE(dirt && stone && sand);
+        auto copper = (*materials)->mod_id("copper");
+        ASSERT_TRUE(dirt && stone && sand && copper);
 
         Biome leftBiome;
         leftBiome.mainBlock = *dirt;
         Biome rightBiome;
         rightBiome.mainBlock = *stone;
         rightBiome.subBlocks.push_back(*sand);
+        rightBiome.ores.push_back({*copper, 1.0f});
         auto leftStore = leftBiome.to_json();
         auto rightStore = rightBiome.to_json();
         ASSERT_TRUE(leftStore && rightStore);
@@ -1329,18 +1331,22 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
         auto left = region.to_json();
         region.blockBiomeIndex = region.environmentBiomeIndex = 2;
         region.subBlockSelectorIndexes.push_back(2);
+        region.foregroundOreSelectorIndexes.push_back(3);
+        region.backgroundOreSelectorIndexes.push_back(3);
         auto right = region.to_json();
         auto store = weighting_layout_store(size, 8, {weighting_layer(1, {left, right}, {16})},
             {*leftStore, *rightStore},
             {weighting_selector(size, "constant", {{"value", 1000}}),
              weighting_selector(size, "rotate",
                  {{"rotation", std::numbers::pi_v<float> / 2},
-                  {"source", JsonObject{{"type", "flatSurface"}}}}, 2)});
+                  {"source", JsonObject{{"type", "flatSurface"}}}}, 2),
+             weighting_selector(size, "flatSurface", {}, 7)});
         auto noise = [](float bias) -> Json {
             return JsonObject{{"type", "perlin"}, {"seed", 42}, {"amplitude", 0}, {"bias", bias}};
         };
-        auto blockNoise = [&](Json horizontal) -> Json {
-            return JsonObject{{"horizontalNoise", std::move(horizontal)}, {"verticalNoise", noise(0)},
+        auto blockNoise = [&](Json horizontal, float vertical = 0) -> Json {
+            return JsonObject{{"horizontalNoise", std::move(horizontal)},
+                              {"verticalNoise", noise(vertical)},
                               {"xNoise", noise(0)}, {"yNoise", noise(0)}};
         };
         auto assets = root.assets();
@@ -1362,7 +1368,8 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
         for (auto const& sample : std::array{
                  Case{{}, {}, 1, *dirt, 1.0f},
                  Case{{}, noise(7), 1, *dirt, 1.0f}, // No block noise: all three positions coincide.
-                 Case{blockNoise(noise(7)), noise(0.75f), 2, *stone, 0.875f},
+                 // The ore selector remains positive at y=6 even when the block sample is at y=9.
+                 Case{blockNoise(noise(7), 3), noise(0.75f), 2, *stone, 0.875f},
                  Case{blockNoise(noise(0)), noise(7), 2, *sand, 1.0f},
                  Case{blockNoise(noise(7)), noise(-7), 1, *dirt, 0.875f},
                  Case{blockNoise(noise(4)), noise(4), 2, *sand, 0.5f},
@@ -1380,6 +1387,11 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
                 EXPECT_EQ(info->background, sample.material);
                 EXPECT_EQ(info->biomeTransition, sample.transitionWeight < *threshold);
             }
+            auto block = (*world)->block_info(12, 6);
+            ASSERT_TRUE(block) << block.error().what();
+            auto expectedOre = sample.blockBiome == 2 ? *copper : NO_MOD_ID;
+            EXPECT_EQ(block->foregroundMod, expectedOre);
+            EXPECT_EQ(block->backgroundMod, expectedOre);
         }
 
         Json invalid = JsonObject{{"type", "uninitialized"}, {"seed", 0}};
@@ -1394,6 +1406,204 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
                 ASSERT_FALSE(info);
                 EXPECT_TRUE(info.error().is<PerlinException>());
             }
+        }
+        store["layers"] = JsonArray{};
+        store["blockNoise"] = Json{};
+        store["blendNoise"] = invalid;
+        auto emptyLayout = WorldLayout::create(root, store);
+        ASSERT_TRUE(emptyLayout) << emptyLayout.error().what();
+        (*world)->set_world_layout(std::move(*emptyLayout));
+        for (auto const& info : {(*world)->block_info(12, 6), (*world)->block_biome_info(12, 6)}) {
+            ASSERT_FALSE(info);
+            EXPECT_TRUE(info.error().is<PerlinException>());
+        }
+    });
+
+const GameTestRegistration BLOCK_SAMPLING_CONFIG_BRANCHES(
+    "WorldTemplate", "SamplingConfigErrorsFollowOriginalBranches", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto patchPath = File::relative_to(overlay, "world_template.config.patch");
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logFile.reset();
+        settings.includeUGC = false;
+
+        Vec2U const size{20, 16};
+        WorldRegion region;
+        region.regionLiquids = {};
+        region.terrainSelectorIndex = 1;
+        auto air = region.to_json();
+        region.regionLiquids.encloseLiquids = true;
+        region.regionLiquids.oceanLiquidLevel = 4;
+        auto lake = region.to_json();
+        region.regionLiquids = {};
+        region.terrainSelectorIndex = 2;
+        auto weak = region.to_json();
+        region.terrainSelectorIndex = 3;
+        auto equal = region.to_json();
+        region.foregroundCaveSelectorIndex = 4;
+        auto brokenCave = region.to_json();
+        auto layoutStore = weighting_layout_store(
+            size, 0, {weighting_layer(2, {air, lake, weak, equal, brokenCave}, {4, 8, 12, 16})},
+            {}, {weighting_selector(size, "constant", {{"value", -1}}),
+                 weighting_selector(size, "constant", {{"value", 1}}),
+                 weighting_selector(size, "constant", {{"value", 2}}),
+                 weighting_selector(size, "perlin",
+                                  {{"function", "uninitialized"}, {"octaves", 1},
+                                   {"freq", 1}, {"amp", 1}})});
+
+        constexpr std::array fields{"/biomeTransitionThreshold", "/surfaceCaveAttenuationDist",
+                                    "/surfaceCaveAttenuationFactor"};
+        constexpr std::array validValues{0, 2, 1};
+        for (std::size_t invalid = 0; invalid < fields.size(); ++invalid) {
+            SCOPED_TRACE(fields[invalid]);
+            JsonArray operations;
+            for (std::size_t field = 0; field < fields.size(); ++field) {
+                operations.push_back(JsonObject{
+                    {"op", "add"}, {"path", String(std::string_view(fields[field]))},
+                    {"value", field == invalid ? Json(false) : Json(validValues[field])}});
+            }
+            auto encoded = Json(std::move(operations)).repr();
+            ASSERT_TRUE(encoded) << encoded.error().what();
+            ASSERT_TRUE(File::write_file(*encoded, patchPath));
+            auto root = Root::create(settings);
+            ASSERT_TRUE(root) << root.error().what();
+            auto world = WorldTemplate::create(**root, size);
+            ASSERT_TRUE(world) << world.error().what();
+
+            auto const defaultInfo = WorldTemplate::BlockInfo{}.to_json();
+            for (auto const& info : {(*world)->block_info(1, 3), (*world)->block_biome_info(1, 3)}) {
+                ASSERT_TRUE(info) << info.error().what();
+                EXPECT_EQ(info->to_json(), defaultInfo);
+            }
+            auto layout = WorldLayout::create(**root, layoutStore);
+            ASSERT_TRUE(layout) << layout.error().what();
+            (*world)->set_world_layout(std::move(*layout));
+            for (auto const& info : {(*world)->block_info(1, 0), (*world)->block_biome_info(1, 0)}) {
+                ASSERT_TRUE(info) << info.error().what();
+                EXPECT_EQ(info->to_json(), defaultInfo);
+            }
+
+            auto airInfo = (*world)->block_info(1, 3);
+            auto lakeInfo = (*world)->block_info(5, 3);
+            auto weakInfo = (*world)->block_info(9, 3);
+            auto equalInfo = (*world)->block_info(13, 3);
+            auto brokenInfo = (*world)->block_info(17, 3);
+            auto biomeInfo = (*world)->block_biome_info(9, 3);
+            if (invalid == 0) {
+                for (auto const& info :
+                     {airInfo, lakeInfo, weakInfo, equalInfo, brokenInfo, biomeInfo}) {
+                    ASSERT_FALSE(info);
+                    EXPECT_TRUE(info.error().is<JsonException>());
+                }
+            } else {
+                ASSERT_TRUE(airInfo) << airInfo.error().what();
+                EXPECT_FALSE(airInfo->terrain);
+                ASSERT_TRUE(lakeInfo) << lakeInfo.error().what();
+                EXPECT_TRUE(lakeInfo->terrain);
+                EXPECT_TRUE(lakeInfo->foregroundCave);
+                ASSERT_TRUE(biomeInfo) << biomeInfo.error().what();
+                ASSERT_FALSE(weakInfo);
+                EXPECT_TRUE(weakInfo.error().is<JsonException>());
+                if (invalid == 1) {
+                    ASSERT_FALSE(equalInfo);
+                    EXPECT_TRUE(equalInfo.error().is<JsonException>());
+                } else {
+                    ASSERT_TRUE(equalInfo) << equalInfo.error().what();
+                    EXPECT_TRUE(equalInfo->terrain);
+                }
+                ASSERT_FALSE(brokenInfo);
+                EXPECT_TRUE(brokenInfo.error().is<PerlinException>());
+            }
+
+            (*world)->set_world_layout({});
+            auto noLayout = (*world)->block_info(9, 3);
+            ASSERT_TRUE(noLayout) << noLayout.error().what();
+            EXPECT_EQ(noLayout->to_json(), defaultInfo);
+        }
+    });
+
+const GameTestRegistration BLOCK_SELECTOR_BRANCHES(
+    "WorldTemplate", "SelectorsStopAtFirstPositiveAndRespectCaves", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        Vec2U const size{20, 16};
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto sand = (*materials)->material_id("sand");
+        auto copper = (*materials)->mod_id("copper");
+        ASSERT_TRUE(dirt && sand && copper);
+        Biome biome;
+        biome.mainBlock = *dirt;
+        biome.subBlocks = {*dirt, *sand};
+        biome.ores = {{*copper, 1.0f}, {NO_MOD_ID, 1.0f}};
+        auto storedBiome = biome.to_json();
+        ASSERT_TRUE(storedBiome) << storedBiome.error().what();
+
+        WorldRegion region;
+        region.regionLiquids = {};
+        region.terrainSelectorIndex = 1;
+        region.blockBiomeIndex = 1;
+        region.subBlockSelectorIndexes = {2, 1};
+        region.foregroundOreSelectorIndexes = {1};
+        region.backgroundOreSelectorIndexes = {1, 0};
+        auto solid = region.to_json();
+        region.foregroundCaveSelectorIndex = 1;
+        region.foregroundOreSelectorIndexes = {0};
+        auto foregroundCave = region.to_json();
+        region.backgroundCaveSelectorIndex = 1;
+        region.backgroundOreSelectorIndexes = {0};
+        auto bothCaves = region.to_json();
+        region.subBlockSelectorIndexes = {0};
+        auto brokenCaveMaterial = region.to_json();
+        region.subBlockSelectorIndexes = {2};
+        auto missingSubBlockSelector = region.to_json();
+
+        auto layout = WorldLayout::create(
+            root, weighting_layout_store(
+                size, 0,
+                {weighting_layer(0, {solid, foregroundCave, bothCaves, brokenCaveMaterial,
+                                     missingSubBlockSelector}, {4, 8, 12, 16})},
+                {*storedBiome}, {weighting_selector(size, "constant", {{"value", 1000}}),
+                                 weighting_selector(size, "constant", {{"value", 0}})}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(world) << world.error().what();
+        (*world)->set_world_layout(std::move(*layout));
+
+        auto solidBlock = (*world)->block_info(1, 6);
+        ASSERT_TRUE(solidBlock) << solidBlock.error().what();
+        EXPECT_EQ(solidBlock->foreground, *sand);
+        EXPECT_EQ(solidBlock->background, *sand);
+        EXPECT_EQ(solidBlock->foregroundMod, *copper);
+        EXPECT_EQ(solidBlock->backgroundMod, *copper);
+        auto caveBlock = (*world)->block_info(5, 6);
+        ASSERT_TRUE(caveBlock) << caveBlock.error().what();
+        EXPECT_TRUE(caveBlock->foregroundCave);
+        EXPECT_FALSE(caveBlock->backgroundCave);
+        EXPECT_EQ(caveBlock->foreground, EMPTY_MATERIAL_ID);
+        EXPECT_EQ(caveBlock->foregroundMod, NO_MOD_ID);
+        EXPECT_EQ(caveBlock->background, *sand);
+        EXPECT_EQ(caveBlock->backgroundMod, *copper);
+        auto both = (*world)->block_info(9, 6);
+        ASSERT_TRUE(both) << both.error().what();
+        EXPECT_TRUE(both->foregroundCave);
+        EXPECT_TRUE(both->backgroundCave);
+        EXPECT_EQ(both->background, EMPTY_MATERIAL_ID);
+        EXPECT_EQ(both->backgroundMod, NO_MOD_ID);
+        for (auto const& info : {(*world)->block_info(13, 6), (*world)->block_biome_info(13, 6)}) {
+            ASSERT_FALSE(info);
+            EXPECT_TRUE(info.error().what().contains("TerrainSelectorIndex"));
+        }
+        for (auto const& info : {(*world)->block_info(17, 6), (*world)->block_biome_info(17, 6)}) {
+            ASSERT_FALSE(info);
+            EXPECT_TRUE(info.error().is<OutOfRangeException>());
         }
     });
 
