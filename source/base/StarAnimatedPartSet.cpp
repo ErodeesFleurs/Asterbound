@@ -215,8 +215,7 @@ std::expected<void, StarException> AnimatedPartSet::set_state_type_enabled(Strin
         return std::unexpected(std::move(stateType.error()));
     if (stateType->get().enabled != enabled) {
         stateType->get().enabled = enabled;
-        for (auto&& pair : parts_)
-            pair.second.activePartDirty = true;
+        invalidate_logical_parts_();
     }
     return {};
 }
@@ -236,8 +235,7 @@ AnimatedPartSet::set_enabled_state_types(StringList const& names) {
             return std::unexpected(std::move(stateType.error()));
         stateType->get().enabled = true;
     }
-    for (auto&& pair : parts_)
-        pair.second.activePartDirty = true;
+    invalidate_logical_parts_();
     return {};
 }
 
@@ -264,6 +262,11 @@ bool AnimatedPartSet::sample_prepared_(Sample const& sample) const {
            sample.parts.size() == parts_.size();
 }
 
+void AnimatedPartSet::invalidate_logical_parts_() {
+    for (auto&& [name, part] : parts_)
+        part.activePartDirty = true;
+}
+
 void AnimatedPartSet::invalidate_sample_parts_(Sample& sample) {
     if (++sample.partGeneration == 0) {
         for (auto& part : sample.parts)
@@ -273,13 +276,16 @@ void AnimatedPartSet::invalidate_sample_parts_(Sample& sample) {
 }
 
 void AnimatedPartSet::prepare_sample(Sample& sample, float interpolation) const {
-    sample.ownerId = sampleIdentity_.value;
     sample.interpolation = std::clamp(interpolation, 0.f, 1.f);
     sample.states.resize(stateTypes_.size());
-    sample.parts.resize(parts_.size());
-    invalidate_sample_parts_(sample);
     bool sameConfiguration = !sample.logicalReset && sample.configuration == sampleConfiguration_ &&
                              sample.animatorVersion == animatorVersion_;
+    bool samePartLayout = !mutablePartsExposed_ && sameConfiguration &&
+                          sample.ownerId == sampleIdentity_.value &&
+                          sample.parts.size() == parts_.size();
+    sample.parts.resize(parts_.size());
+    invalidate_sample_parts_(sample);
+    sample.ownerId = sampleIdentity_.value;
     sample.logicalReset = false;
     sample.configuration = sampleConfiguration_;
     sample.animatorVersion = animatorVersion_;
@@ -290,6 +296,9 @@ void AnimatedPartSet::prepare_sample(Sample& sample, float interpolation) const 
         if (!sameConfiguration)
             cache.propertyState.reset();
     }
+    // Immutable parts keep their assigned presentation indices for this owner.
+    if (samePartLayout)
+        return;
     std::size_t index = 0;
     for (auto const& entry : parts_) {
         if (mutablePartsExposed_)
@@ -351,8 +360,7 @@ std::expected<bool, StarException> AnimatedPartSet::set_active_state(String cons
         stateType.activeState.reverse = reverse;
         stateType.activeStateReference = state->get();
         stateType.activeStateDirty = true;
-        for (auto&& pair : parts_)
-            pair.second.activePartDirty = true;
+        invalidate_logical_parts_();
         return true;
     }
     return false;
@@ -365,8 +373,7 @@ std::expected<void, StarException> AnimatedPartSet::restart_state(String const& 
     stateType->get().activeState.timer = 0.0f;
     stateType->get().previousTimer = stateType->get().timerAdvance = 0;
     stateType->get().activeStateDirty = true;
-    for (auto&& pair : parts_)
-        pair.second.activePartDirty = true;
+    invalidate_logical_parts_();
     return {};
 }
 
@@ -495,6 +502,16 @@ std::expected<bool, StarException> AnimatedPartSet::set_active_state_index(Strin
 }
 
 std::expected<void, StarException> AnimatedPartSet::update(float dt) {
+    // Only transitions can fail. Check them before touching timers or logical caches.
+    for (auto const& [name, type] : stateTypes_) {
+        auto const& state = *type.activeStateReference;
+        if (state.animationMode == Transition && type.activeState.timer + dt > state.cycle) {
+            auto next = type.states.get(state.transitionState);
+            if (!next)
+                return std::unexpected(std::move(next.error()));
+        }
+    }
+
     for (auto& pair : stateTypes_) {
         auto& stateType = pair.second;
         auto const& state = *stateType.activeStateReference;
@@ -508,12 +525,10 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
             } else if (state.animationMode == Loop) {
                 stateType.activeState.timer = std::fmod(stateType.activeState.timer, state.cycle);
             } else if (state.animationMode == Transition) {
-                auto next = stateType.states.get(state.transitionState);
-                if (!next)
-                    return std::unexpected(std::move(next.error()));
+                auto next = stateType.states.find(state.transitionState);
                 stateType.activeState.stateName = state.transitionState;
                 stateType.activeState.timer = 0.0f;
-                stateType.activeStateReference = next->get();
+                stateType.activeStateReference = next->second;
                 stateType.previousTimer = stateType.timerAdvance = 0;
             }
         }
@@ -521,28 +536,42 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
         stateType.activeStateDirty = true;
     }
 
-    for (auto&& pair : parts_)
-        pair.second.activePartDirty = true;
+    invalidate_logical_parts_();
     return {};
 }
 
-static std::expected<void, StarException>
-finish_cursor(AnimatedPartSet::StateType const& type, String& name, float& timer,
-              std::shared_ptr<AnimatedPartSet::State const>& definition) {
+struct FinishedAnimationCursor {
+    std::reference_wrapper<String const> name;
+    std::reference_wrapper<std::shared_ptr<AnimatedPartSet::State const> const> definition;
+    float timer;
+};
+
+static std::expected<FinishedAnimationCursor, StarException>
+finish_cursor(AnimatedPartSet::StateType const& type) {
+    FinishedAnimationCursor cursor{std::cref(type.activeState.stateName),
+                                   std::cref(type.activeStateReference), type.activeState.timer};
     auto remaining = type.states.size();
-    while (definition->animationMode == AnimatedPartSet::Transition) {
+    while (cursor.definition.get()->animationMode == AnimatedPartSet::Transition) {
         if (remaining-- == 0)
             return std::unexpected(AnimatedPartSetException("Cyclic animation transition"));
-        auto next = type.states.get(definition->transitionState);
+        auto const& name = cursor.definition.get()->transitionState;
+        auto next = type.states.get(name);
         if (!next)
             return std::unexpected(std::move(next.error()));
-        name = definition->transitionState;
-        timer = 0;
-        definition = next->get();
+        cursor = {std::cref(name), *next, 0};
     }
-    if (definition->animationMode == AnimatedPartSet::End)
-        timer = definition->cycle;
-    return {};
+    if (cursor.definition.get()->animationMode == AnimatedPartSet::End)
+        cursor.timer = cursor.definition.get()->cycle;
+    return cursor;
+}
+
+static void publish_finished_cursor(AnimatedPartSet::StateType& type,
+                                    FinishedAnimationCursor const& cursor) {
+    type.activeState.stateName = cursor.name.get();
+    type.activeStateReference = cursor.definition.get();
+    type.activeState.timer = type.previousTimer = cursor.timer;
+    type.timerAdvance = 0;
+    type.activeStateDirty = true;
 }
 
 std::expected<void, StarException> AnimatedPartSet::stage_finished_states_(Sample& sample) const {
@@ -551,17 +580,16 @@ std::expected<void, StarException> AnimatedPartSet::stage_finished_states_(Sampl
     for (auto& part : sample.parts)
         part.propertiesValid = false;
     for (auto const& [name, type] : stateTypes_) {
+        auto finished = finish_cursor(type);
+        if (!finished)
+            return std::unexpected(std::move(finished.error()));
         auto& cache = sample.states[type.presentationIndex];
         cache.state.stateTypeName = name;
-        cache.state.stateName = type.activeState.stateName;
+        cache.state.stateName = finished->name.get();
         cache.state.reverse = type.activeState.reverse;
-        cache.state.timer = type.activeState.timer;
-        cache.overrideState = type.activeStateReference;
+        cache.state.timer = finished->timer;
+        cache.overrideState = finished->definition.get();
         cache.initialized = true;
-        auto finished =
-            finish_cursor(type, cache.state.stateName, cache.state.timer, cache.overrideState);
-        if (!finished)
-            return finished;
     }
     return {};
 }
@@ -569,30 +597,28 @@ std::expected<void, StarException> AnimatedPartSet::stage_finished_states_(Sampl
 void AnimatedPartSet::commit_finished_states_(Sample const& sample) {
     for (auto& [name, type] : stateTypes_) {
         auto const& cache = sample.states[type.presentationIndex];
-        type.activeState.stateName = cache.state.stateName;
         type.activeState.reverse = cache.state.reverse;
-        type.activeState.timer = type.previousTimer = cache.state.timer;
-        type.timerAdvance = 0;
-        type.activeStateReference = cache.overrideState;
-        type.activeStateDirty = true;
+        publish_finished_cursor(type, {std::cref(cache.state.stateName),
+                                       std::cref(cache.overrideState), cache.state.timer});
     }
-    for (auto&& entry : parts_)
-        entry.second.activePartDirty = true;
+    invalidate_logical_parts_();
 }
 
 std::expected<void, StarException> AnimatedPartSet::finish_animations() {
-    for (auto& [name, type] : stateTypes_) {
-        auto finished = finish_cursor(type, type.activeState.stateName, type.activeState.timer,
-                                      type.activeStateReference);
+    std::vector<FinishedAnimationCursor> cursors;
+    cursors.reserve(stateTypes_.size());
+    for (auto const& [name, type] : stateTypes_) {
+        auto finished = finish_cursor(type);
         if (!finished)
-            return finished;
-        type.previousTimer = type.activeState.timer;
-        type.timerAdvance = 0;
-        type.activeStateDirty = true;
+            return std::unexpected(std::move(finished.error()));
+        cursors.push_back(*finished);
     }
 
-    for (auto&& pair : parts_)
-        pair.second.activePartDirty = true;
+    auto cursor = cursors.begin();
+    for (auto& [name, type] : stateTypes_)
+        publish_finished_cursor(type, *cursor++);
+
+    invalidate_logical_parts_();
     return {};
 }
 
@@ -692,22 +718,22 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
                                                          : last;
     }
 
-    if (!cache || cache->get().propertyState != definition ||
-        cache->get().propertyFrame != active.frame ||
-        cache->get().propertyNextFrame != active.nextFrame) {
-        if (cache)
-            cache->get().propertyState.reset();
+    auto& propertyState = cache ? cache->get().propertyState : stateType.propertyState;
+    auto& propertyFrame = cache ? cache->get().propertyFrame : stateType.propertyFrame;
+    auto& propertyNextFrame =
+        cache ? cache->get().propertyNextFrame : stateType.propertyNextFrame;
+    if (propertyState != definition || propertyFrame != active.frame ||
+        propertyNextFrame != active.nextFrame) {
+        propertyState.reset();
         auto result =
             compose_frame_properties(active.properties, active.nextProperties,
                                      stateType.stateTypeProperties, state.stateProperties,
                                      state.stateFrameProperties, active.frame, active.nextFrame);
         if (!result)
             return result;
-        if (cache) {
-            cache->get().propertyState = definition;
-            cache->get().propertyFrame = active.frame;
-            cache->get().propertyNextFrame = active.nextFrame;
-        }
+        propertyState = definition;
+        propertyFrame = active.frame;
+        propertyNextFrame = active.nextFrame;
     }
     dirty = false;
     return {};

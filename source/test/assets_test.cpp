@@ -2982,20 +2982,154 @@ const GameTestRegistration
         EXPECT_FALSE(*overlay);
     });
 
-const GameTestRegistration ASSETS_ANIMATION_TRANSITION_RING(
-    "AssetsTest", "AnimationFinishRejectsTransitionRing", [](GameTest&) {
-        auto config = Json::parse(R"({"stateTypes":{"movement":{"default":"start","states":{
-    "start":{"mode":"transition","transition":"a"},"a":{"mode":"transition","transition":"b"},
-    "b":{"mode":"transition","transition":"a"},"done":{"mode":"end"}
-  }}}})");
-        ASSERT_TRUE(config);
-        auto set = AnimatedPartSet::create(*config, 1);
+static std::expected<AnimatedPartSet, StarException> animation_cursor_fixture() {
+    auto config = Json::parse(R"({
+      "stateTypes": {
+        "movement": {
+          "priority": 2, "default": "start",
+          "states": {
+            "start": {"mode": "transition", "transition": "stop", "frames": 4,
+                "frameProperties": {"value": [10, 11, 12, 13]}},
+            "stop": {"frames": 2, "frameProperties": {"value": [20, 21]}}
+          }
+        },
+        "overlay": {
+          "default": "missingStart",
+          "states": {
+            "missingStart": {"mode": "transition", "transition": "missingLink", "frames": 4,
+                "frameProperties": {"value": [30, 31, 32, 33]}},
+            "missingLink": {"mode": "transition", "transition": "missingTarget", "frames": 4,
+                "frameProperties": {"value": [40, 41, 42, 43]}},
+            "ringStart": {"mode": "transition", "transition": "ringA", "frames": 4,
+                "frameProperties": {"value": [50, 51, 52, 53]}},
+            "ringA": {"mode": "transition", "transition": "ringB"},
+            "ringB": {"mode": "transition", "transition": "ringA"},
+            "idle": {"frames": 2, "frameProperties": {"value": [60, 61]}}
+          }
+        }
+      },
+      "parts": {
+        "body": {"partStates": {"movement": {
+          "start": {"frameProperties": {"value": [100, 101, 102, 103]}},
+          "stop": {"frameProperties": {"value": [200, 201]}}
+        }}},
+        "effect": {"partStates": {"overlay": {
+          "missingStart": {"frameProperties": {"value": [300, 301, 302, 303]}},
+          "missingLink": {"frameProperties": {"value": [400, 401, 402, 403]}},
+          "ringStart": {"frameProperties": {"value": [500, 501, 502, 503]}},
+          "idle": {"frameProperties": {"value": [600, 601]}}
+        }}}
+      }
+    })");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    return AnimatedPartSet::create(std::move(*config), 1);
+}
+
+static void expect_animation_cursor(
+    AnimatedPartSet const& set, String const& type, String const& partName, String const& stateName,
+    float timer, unsigned frame, int stateValue, int partValue,
+    std::optional<std::reference_wrapper<AnimatedPartSet::Sample>> sample = std::nullopt) {
+    auto state = sample ? set.active_state(type, sample->get()) : set.active_state(type);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->get().stateName, stateName);
+    EXPECT_FLOAT_EQ(state->get().timer, timer);
+    EXPECT_EQ(state->get().frame, frame);
+    auto stateProperty = state->get().properties.get("value");
+    ASSERT_TRUE(stateProperty);
+    EXPECT_EQ(stateProperty->get(), Json(stateValue));
+
+    auto part = sample ? set.active_part(partName, sample->get()) : set.active_part(partName);
+    ASSERT_TRUE(part);
+    ASSERT_TRUE(part->get().activeState);
+    EXPECT_EQ(part->get().activeState->stateName, stateName);
+    EXPECT_EQ(part->get().activeState->frame, frame);
+    auto partProperty = part->get().properties.get("value");
+    ASSERT_TRUE(partProperty);
+    EXPECT_EQ(partProperty->get(), Json(partValue));
+}
+
+const GameTestRegistration ASSETS_ANIMATION_FINISH_ATOMIC(
+    "AssetsTest", "AnimationFinishIsAtomicAcrossStateTypes", [](GameTest&) {
+        for (bool ring : {false, true}) {
+            SCOPED_TRACE(ring ? "transition ring" : "missing transition target");
+            auto set = animation_cursor_fixture();
+            ASSERT_TRUE(set);
+            String stateName = ring ? String("ringStart") : String("missingStart");
+            int value = ring ? 51 : 31;
+            int partValue = ring ? 501 : 301;
+            ASSERT_TRUE(set->set_active_state("overlay", stateName));
+            ASSERT_TRUE(set->update(0.125f));
+            ASSERT_TRUE(set->update(0.25f));
+            AnimatedPartSet::Sample sample;
+            auto check = [&] {
+                expect_animation_cursor(*set, "movement", "body", "start", 0.375f, 1, 11, 101);
+                expect_animation_cursor(*set, "overlay", "effect", stateName, 0.375f, 1, value,
+                                        partValue);
+                set->prepare_sample(sample, 0.25f);
+                expect_animation_cursor(*set, "movement", "body", "start", 0.1875f, 0, 10, 100,
+                                        std::ref(sample));
+            };
+            check();
+
+            auto finish = set->finish_animations();
+            ASSERT_FALSE(finish);
+            if (ring)
+                EXPECT_TRUE(finish.error().is<AnimatedPartSetException>());
+            else
+                EXPECT_NE(std::string_view(finish.error().what()).find("missingTarget"),
+                          std::string_view::npos);
+            check();
+            EXPECT_FALSE(set->finish_animations());
+            check();
+
+            ASSERT_TRUE(set->set_active_state("overlay", "idle"));
+            ASSERT_TRUE(set->finish_animations());
+            expect_animation_cursor(*set, "movement", "body", "stop", 1.f, 1, 21, 201);
+            expect_animation_cursor(*set, "overlay", "effect", "idle", 1.f, 1, 61, 601);
+            set->prepare_sample(sample, 0.25f);
+            expect_animation_cursor(*set, "movement", "body", "stop", 1.f, 1, 21, 201,
+                                    std::ref(sample));
+        }
+    });
+
+const GameTestRegistration ASSETS_ANIMATION_UPDATE_ATOMIC(
+    "AssetsTest", "AnimationUpdateIsAtomicAcrossStateTypes", [](GameTest&) {
+        auto set = animation_cursor_fixture();
         ASSERT_TRUE(set);
-        auto finish = set->finish_animations();
-        ASSERT_FALSE(finish);
-        EXPECT_TRUE(finish.error().is<AnimatedPartSetException>());
-        ASSERT_TRUE(set->set_active_state("movement", "done"));
-        EXPECT_TRUE(set->finish_animations());
+        ASSERT_TRUE(set->set_active_state("overlay", "missingLink"));
+        ASSERT_TRUE(set->update(0.125f));
+        ASSERT_TRUE(set->update(0.25f));
+        AnimatedPartSet::Sample sample;
+        auto check = [&] {
+            expect_animation_cursor(*set, "movement", "body", "start", 0.375f, 1, 11, 101);
+            expect_animation_cursor(*set, "overlay", "effect", "missingLink", 0.375f, 1, 41, 401);
+            set->prepare_sample(sample, 0.25f);
+            expect_animation_cursor(*set, "movement", "body", "start", 0.1875f, 0, 10, 100,
+                                    std::ref(sample));
+            expect_animation_cursor(*set, "overlay", "effect", "missingLink", 0.1875f, 0, 40, 400,
+                                    std::ref(sample));
+        };
+        check();
+
+        auto update = set->update(0.75f);
+        ASSERT_FALSE(update);
+        EXPECT_NE(std::string_view(update.error().what()).find("missingTarget"),
+                  std::string_view::npos);
+        check();
+        EXPECT_FALSE(set->update(0.75f));
+        check();
+
+        // Both transitions succeed. Even with time left over, only one hop is taken.
+        ASSERT_TRUE(set->set_active_state("overlay", "missingStart"));
+        ASSERT_TRUE(set->update(1.125f));
+        expect_animation_cursor(*set, "movement", "body", "stop", 0.f, 0, 20, 200);
+        expect_animation_cursor(*set, "overlay", "effect", "missingLink", 0.f, 0, 40, 400);
+        set->prepare_sample(sample, 0.25f);
+        expect_animation_cursor(*set, "movement", "body", "stop", 0.f, 0, 20, 200,
+                                std::ref(sample));
+        expect_animation_cursor(*set, "overlay", "effect", "missingLink", 0.f, 0, 40, 400,
+                                std::ref(sample));
     });
 
 const GameTestRegistration ASSETS_ANIMATION_DURATION_LIMITS(
@@ -3070,6 +3204,54 @@ const GameTestRegistration ASSETS_ANIMATION_SAMPLE_VALIDATION(
         copy.prepare_sample(sample, 1);
         EXPECT_TRUE(copy.for_each_active_part(visit, sample));
         EXPECT_EQ(visits, 1u);
+    });
+
+const GameTestRegistration ASSETS_LOGICAL_ANIMATION_DISCRETE_PROPERTIES(
+    "AssetsTest", "LogicalAnimationReusesAndRefreshesDiscreteProperties", [](GameTest&) {
+        auto config = Json::parse(R"({"stateTypes":{"movement":{"default":"walk","states":{
+          "walk":{"frames":3,"cycle":3,"mode":"loop","frameProperties":{"step":[10,20,30]}},
+          "run":{"frames":3,"cycle":3,"mode":"loop","frameProperties":{"step":[40,50,60]}},
+          "invalid":{"frames":3,"cycle":3,"frameProperties":{"step":7}}
+        }}}})");
+        ASSERT_TRUE(config);
+        auto set = AnimatedPartSet::create(*config, 1);
+        ASSERT_TRUE(set);
+        auto check = [](AnimatedPartSet const& animation, unsigned frame, unsigned nextFrame,
+                        float progress, int value, int nextValue) {
+            auto result = animation.active_state("movement");
+            ASSERT_TRUE(result);
+            auto const& state = result->get();
+            EXPECT_EQ(state.frame, frame);
+            EXPECT_EQ(state.nextFrame, nextFrame);
+            EXPECT_FLOAT_EQ(state.frameProgress, progress);
+            auto current = state.properties.get("step");
+            auto next = state.nextProperties.get("step");
+            ASSERT_TRUE(current);
+            ASSERT_TRUE(next);
+            EXPECT_EQ(current->get(), Json(value));
+            EXPECT_EQ(next->get(), Json(nextValue));
+        };
+        ASSERT_TRUE(set->update(1.25f));
+        check(*set, 1, 2, 0.25f, 20, 30);
+        auto copy = *set;
+        ASSERT_TRUE(copy.update(0.25f));
+        check(copy, 1, 2, 0.5f, 20, 30);
+        ASSERT_TRUE(set->set_active_state("movement", "walk", false, true));
+        ASSERT_TRUE(set->update(1.25f));
+        check(*set, 1, 0, 0.25f, 20, 10);
+        ASSERT_TRUE(set->set_active_state("movement", "invalid"));
+        for (unsigned attempt = 0; attempt != 2; ++attempt) {
+            auto invalid = set->active_state("movement");
+            ASSERT_FALSE(invalid);
+            EXPECT_TRUE(invalid.error().is<JsonException>());
+        }
+        ASSERT_TRUE(set->set_active_state("movement", "walk", false, true));
+        ASSERT_TRUE(set->update(1.25f));
+        check(*set, 1, 0, 0.25f, 20, 10);
+        ASSERT_TRUE(set->set_active_state("movement", "run", false, true));
+        ASSERT_TRUE(set->update(1.25f));
+        check(*set, 1, 0, 0.25f, 50, 40);
+        check(copy, 1, 2, 0.5f, 20, 30);
     });
 
 const GameTestRegistration ASSETS_SAMPLE_DEFERRED_FRAME_VALIDATION(

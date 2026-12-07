@@ -109,6 +109,9 @@ public:
         mutable ActiveStateInformation activeState;
         std::shared_ptr<State const> activeStateReference;
         mutable bool activeStateDirty;
+        mutable std::shared_ptr<State const> propertyState;
+        mutable unsigned propertyFrame = 0;
+        mutable unsigned propertyNextFrame = 0;
         float previousTimer = 0;
         float timerAdvance = 0;
         std::size_t presentationIndex = 0;
@@ -315,6 +318,7 @@ private:
     SampleIdentity sampleIdentity_;
     bool sample_prepared_(Sample const& sample) const;
     static void invalidate_sample_parts_(Sample& sample);
+    void invalidate_logical_parts_();
     [[nodiscard]] std::expected<std::reference_wrapper<ActiveStateInformation const>, StarException>
     resolve_state_(StateType const& entry,
                    std::optional<std::reference_wrapper<Sample>> sample) const;
