@@ -355,6 +355,57 @@ const GameTestRegistration RUNTIME_CONFIG_OVERRIDE(
         EXPECT_EQ(root.humanoid_head_rotation_enabled(), false);
         ASSERT_TRUE(lua->eval<void>("root.setConfigurationPath('humanoidHeadRotation', nil)"));
         EXPECT_EQ(root.humanoid_head_rotation_enabled(), true);
+
+        auto configuration = *reloaded;
+        String const number = "fixture.numbers[0]";
+        Json const initialNumber(std::int64_t{1000000000000000});
+        auto reloadNumber = [&] {
+            return root.reload()
+                .and_then([&] { return root.configuration(); })
+                .and_then([&](auto next) {
+                    configuration = std::move(next);
+                    return configuration->get_path(number);
+                });
+        };
+        ASSERT_TRUE(
+            configuration->set("fixture", JsonObject{{"numbers", JsonArray{initialNumber}}}));
+        auto initial = reloadNumber();
+        ASSERT_TRUE(initial) << initial.error().what();
+        EXPECT_EQ(initial->type(), Json::Type::Int);
+        ASSERT_TRUE(configuration->set_path(number, 1e15));
+        // A failed rename must not acknowledge this revision.
+        ASSERT_TRUE(File::rename(path, path + ".backup"));
+        ASSERT_TRUE(File::create_directory(path));
+        EXPECT_FALSE(root.reload());
+        ASSERT_TRUE(File::remove_all(path));
+        auto floating = reloadNumber();
+        ASSERT_TRUE(floating) << floating.error().what();
+        EXPECT_EQ(floating->type(), Json::Type::Float);
+        ASSERT_TRUE(configuration->set_path(number, initialNumber));
+        auto integral = reloadNumber();
+        ASSERT_TRUE(integral) << integral.error().what();
+        EXPECT_EQ(integral->type(), Json::Type::Int);
+
+        ASSERT_TRUE(configuration->set_path(number, 1));
+        auto one = reloadNumber();
+        ASSERT_TRUE(one);
+        // Both 1 and 1.0 print as "1"; neither this edit nor an edit reverted
+        // before saving may replace a valid external change to the file.
+        auto bytes = File::read_file_string(path);
+        ASSERT_TRUE(bytes);
+        auto external = Json::parse_json(*bytes);
+        ASSERT_TRUE(external);
+        auto marker = external->set("externalMarker", true);
+        ASSERT_TRUE(marker);
+        auto text = marker->print_json();
+        ASSERT_TRUE(text);
+        ASSERT_TRUE(File::overwrite_file_with_rename(*text, path));
+        ASSERT_TRUE(configuration->set_path(number, 2));
+        ASSERT_TRUE(configuration->set_path(number, 1.0));
+        auto normalized = reloadNumber();
+        ASSERT_TRUE(normalized);
+        EXPECT_EQ(normalized->type(), Json::Type::Int);
+        EXPECT_EQ(configuration->get("externalMarker"), Json(true));
     });
 
 }  // namespace

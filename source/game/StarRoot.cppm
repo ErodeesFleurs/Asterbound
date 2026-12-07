@@ -359,7 +359,8 @@ private:
 
     ListenerGroup reloadListeners_;
 
-    Json lastRuntimeConfig_;
+    std::optional<String> lastWrittenConfigText_;
+    std::weak_ptr<JsonObject const> lastSavedConfigRoot_;
     std::optional<std::uint64_t> savedConfigRevision_;
     std::optional<String> runtimeConfigFile_;
 

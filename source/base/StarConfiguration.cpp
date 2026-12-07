@@ -33,8 +33,7 @@ std::expected<Json, StarException> Configuration::get(String const& key, Json de
 }
 
 std::expected<Json, StarException> Configuration::get_path(String const& path, Json def) const {
-    std::lock_guard locker(mutex_);
-    return current_.value.query(path, std::move(def));
+    return current_configuration().query(path, std::move(def));
 }
 
 std::expected<Json, StarException> Configuration::get_default(String const& key) const {
@@ -49,18 +48,8 @@ std::expected<bool, StarException> Configuration::humanoid_head_rotation_enabled
 }
 
 std::expected<void, StarException> Configuration::set(String const& key, Json const& value) {
-    if (key == "configurationVersion")
-        return std::unexpected(ConfigurationException("cannot set configurationVersion"));
-
-    std::lock_guard locker(mutex_);
-    auto updated = value ? current_.value.set(key, value) : current_.value.erase(key);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
-    current_.value = std::move(*updated);
-    ++current_.revision;
-    if (key == HUMANOID_HEAD_ROTATION_KEY)
-        humanoidHeadRotation_.reset();
-    return {};
+    std::array keys{std::cref(key)};
+    return set_object_path(keys, value);
 }
 
 std::expected<void, StarException> Configuration::set_path(String const& path, Json const& value) {
@@ -86,43 +75,47 @@ std::expected<void, StarException> Configuration::set_path(String const& path, J
                          : json_path::path_remove(current_.value, parseComponent, path);
     if (!updated)
         return std::unexpected(std::move(updated.error()));
-    current_.value = std::move(*updated);
-    ++current_.revision;
-    if (touchesHeadRotation)
-        humanoidHeadRotation_.reset();
+    commit_locked_(std::move(*updated), touchesHeadRotation);
     return {};
 }
 
 namespace {
 
-std::expected<void, StarException>
-replace_member(JsonObject& object, std::span<std::reference_wrapper<String const> const> keys,
-               Json value) {
+// A disengaged result means no object on this path needs rebuilding.
+std::optional<Json> replace_member(JsonObject const& object,
+                                   std::span<std::reference_wrapper<String const> const> keys,
+                                   Json value) {
     auto const& key = keys.front().get();
     if (keys.size() == 1) {
+        if (value.is_null() && !object.contains(key))
+            return {};
+        auto updated = object;
         if (value.is_null())
-            object.erase(key);
+            updated.erase(key);
         else
-            object[key] = std::move(value);
-        return {};
+            updated[key] = std::move(value);
+        return Json(std::move(updated));
     }
     auto existing = object.find_ref(key);
-    JsonObject child;
     if (existing && existing->get().is_type(Json::Type::Object)) {
-        auto members = existing->get().to_object();
-        if (!members)
-            return std::unexpected(std::move(members.error()));
-        child = std::move(*members);
-    } else if (value.is_null()) {
-        return {};
+        auto child =
+            replace_member(existing->get().object_ref()->get(), keys.subspan(1), std::move(value));
+        if (!child)
+            return {};
+        value = std::move(*child);
+    } else {
+        if (value.is_null())
+            return {};
+        // Build the missing suffix inside out; none of these parents need a copy.
+        for (auto const& component : keys.subspan(1) | std::views::reverse) {
+            JsonObject parent;
+            parent.emplace(component.get(), std::move(value));
+            value = Json(std::move(parent));
+        }
     }
-    if (auto result = replace_member(child, keys.subspan(1), std::move(value)); !result)
-        return result;
-    if (existing)
-        existing->get() = Json(std::move(child));
-    else
-        object.emplace(key, Json(std::move(child)));
-    return {};
+    auto updated = object;
+    updated[key] = std::move(value);
+    return Json(std::move(updated));
 }
 
 }  // namespace
@@ -136,16 +129,20 @@ Configuration::set_object_path(std::span<std::reference_wrapper<String const> co
     if (keys.front().get() == "configurationVersion")
         return std::unexpected(ConfigurationException("cannot set configurationVersion"));
     std::lock_guard locker(mutex_);
-    auto object = current_.value.to_object();
+    auto object = current_.value.object_ref();
     if (!object)
         return std::unexpected(std::move(object.error()));
-    if (auto result = replace_member(*object, keys, std::move(value)); !result)
-        return result;
-    current_.value = Json(std::move(*object));
-    ++current_.revision;
-    if (keys.front().get() == HUMANOID_HEAD_ROTATION_KEY)
-        humanoidHeadRotation_.reset();
+    commit_locked_(replace_member(object->get(), keys, std::move(value)),
+                   keys.front().get() == HUMANOID_HEAD_ROTATION_KEY);
     return {};
+}
+
+void Configuration::commit_locked_(std::optional<Json> updated, bool touchesHeadRotation) {
+    if (updated)
+        current_.value = std::move(*updated);
+    ++current_.revision;
+    if (touchesHeadRotation)
+        humanoidHeadRotation_.reset();
 }
 
 }  // namespace Star

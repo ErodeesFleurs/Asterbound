@@ -356,6 +356,43 @@ TEST(ConfigurationTest, RetainsSnapshotsAndCommitsOnlySuccessfulWrites) {
     EXPECT_EQ(config.get_default("items"), Json(JsonArray{1}));
 }
 
+TEST(ConfigurationTest, LiteralEditsDistinguishMissingParentsNullLeavesAndNumericTypes) {
+    String const group = "controls.v2", action = "[jump]", leaf = "key";
+    std::array keys{std::cref(group), std::cref(action), std::cref(leaf)};
+    Json initial = JsonObject{{group, 7}, {"sibling", true}};
+    Configuration config(initial, initial);
+    ASSERT_TRUE(config.set_object_path(keys, {}));  // Erasing below a scalar keeps that scalar.
+    EXPECT_EQ(config.snapshot().value, initial);
+    ASSERT_TRUE(config.set_object_path(keys, 1));
+    auto saved = config.snapshot();
+    EXPECT_EQ(saved.revision, 2u);
+    ASSERT_TRUE(config.set_object_path(keys, 1.0));
+    auto readLeaf = [&](Json const& root) {
+        return root.get(group)
+            .and_then([&](Json const& obj) { return obj.get(action); })
+            .and_then([&](Json const& obj) { return obj.get(leaf); });
+    };
+    auto before = readLeaf(saved.value);
+    auto after = readLeaf(config.current_configuration());
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(before->type(), Json::Type::Int);
+    EXPECT_EQ(after->type(), Json::Type::Float);
+    ASSERT_TRUE(config.set_object_path(keys, {}));
+    ASSERT_TRUE(config.set_object_path(keys, {}));
+    EXPECT_EQ(config.snapshot().revision, 5u);
+    EXPECT_EQ(config.get(group), Json(JsonObject{{action, JsonObject{}}}));
+    EXPECT_EQ(config.get("sibling"), Json(true));
+
+    Json nullable = JsonObject{{group, JsonObject{{action, JsonObject{{leaf, Json{}}}}}}};
+    Configuration explicitNull(nullable, nullable);
+    ASSERT_TRUE(explicitNull.set_object_path(keys, {}));
+    EXPECT_EQ(explicitNull.get(group), Json(JsonObject{{action, JsonObject{}}}));
+    Configuration invalid({}, JsonArray{});
+    EXPECT_FALSE(invalid.set_object_path(keys, {}));
+    EXPECT_EQ(invalid.snapshot().revision, 0u);
+}
+
 const GameTestRegistration
     LIGHT_SOURCE_DEFAULTS("LightSourceTest", "SafeAggregateDefaults", [](GameTest& fixture) {
         static_assert(std::is_aggregate_v<LightSource>);

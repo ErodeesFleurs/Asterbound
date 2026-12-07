@@ -893,26 +893,34 @@ Root::Settings& Root::settings() {
 }
 
 std::expected<void, StarException> Root::write_config_() {
-    if (!configuration_.value)
+    if (!runtimeConfigFile_ || !configuration_.value)
         return {};
     auto snapshot = configuration_.value->snapshot();
     if (savedConfigRevision_ == snapshot.revision)
         return {};
-    if (lastRuntimeConfig_ != snapshot.value) {
-        if (runtimeConfigFile_) {
-            auto logged =
-                logger_.info("Root: Writing runtime configuration to '{}'", *runtimeConfigFile_);
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
-            auto contents = snapshot.value.print_json(2, true);
-            if (!contents)
-                return std::unexpected(std::move(contents.error()));
-            auto written = File::overwrite_file_with_rename(*contents, *runtimeConfigFile_);
-            if (!written)
-                return std::unexpected(std::move(written.error()));
-        }
-        lastRuntimeConfig_ = std::move(snapshot.value);
+
+    auto root = snapshot.value.object_ptr();
+    if (!root)
+        return std::unexpected(std::move(root.error()));
+    if (*root == lastSavedConfigRoot_.lock()) {
+        savedConfigRevision_ = snapshot.revision;
+        return {};
     }
+    // Numeric equality does not imply identical persisted tokens (e.g. 1e+15).
+    auto contents = snapshot.value.print_json(2, true);
+    if (!contents)
+        return std::unexpected(std::move(contents.error()));
+    if (!lastWrittenConfigText_ || *lastWrittenConfigText_ != *contents) {
+        auto logged =
+            logger_.info("Root: Writing runtime configuration to '{}'", *runtimeConfigFile_);
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+        auto written = File::overwrite_file_with_rename(*contents, *runtimeConfigFile_);
+        if (!written)
+            return std::unexpected(std::move(written.error()));
+        lastWrittenConfigText_ = std::move(*contents);
+    }
+    lastSavedConfigRoot_ = *root;
     savedConfigRevision_ = snapshot.revision;
     return {};
 }

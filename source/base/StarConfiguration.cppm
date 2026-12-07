@@ -41,6 +41,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_object_path(std::span<std::reference_wrapper<String const> const> keys, Json value);
 private:
+    void commit_locked_(std::optional<Json> updated, bool touchesHeadRotation);
+
     mutable std::mutex mutex_;
 
     Json const defaults_;
