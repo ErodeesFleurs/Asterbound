@@ -351,8 +351,9 @@ private:
     tile_sector_key_(Sector const& sector);
     [[nodiscard]] std::expected<TileSectorStore, StarException>
     read_tile_sector_(ByteArray const& data);
-    [[nodiscard]] static std::expected<ByteArray, StarException>
-    write_tile_sector_(TileSectorStore const& store);
+    [[nodiscard]] std::expected<void, StarException>
+    store_tile_sector_(Sector const& sector, SectorGenerationLevel generationLevel,
+                       TileArray const& tiles);
 
     [[nodiscard]] static std::expected<ByteArray, StarException>
     unique_index_key_(String const& uniqueId);
@@ -404,6 +405,7 @@ private:
 
     // Sync this sector to disk without unloading it.
     [[nodiscard]] std::expected<void, StarException> sync_sector_(Sector const& sector);
+    [[nodiscard]] std::expected<void, StarException> sync_sectors_();
 
     // Returns the sectors within world_sector_size of the given sector.  This is
     // *not exactly the same* as the surrounding 9 sectors in a square pattern,

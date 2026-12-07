@@ -21,6 +21,7 @@ typedef ZSTD_DCtx ZSTD_DStream;
 // NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
 typedef ZSTD_CCtx ZSTD_CStream;
 import star.zstd_compression;
+import star.compression;
 import star.net_compatibility;
 import star.set;
 import star.btree;
@@ -2201,6 +2202,152 @@ const GameTestRegistration PLANT_FELLING(
     });
 
 namespace {
+
+const GameTestRegistration SECTOR_UNIQUE_INDEX(
+    "WorldStorage", "MergesColdSectorAndPreservesCollidingIdsAcrossMigration",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        Vec2U const size{256, 128};
+        Vec2I const original{42, 42}, incoming{48, 42}, shifted{54, 42}, destination{202, 42};
+        WorldStorage::Sector const source{1, 1}, neighbor{2, 1}, target{6, 1};
+        String const existingId{"world-storage-unique-58850"};
+        String const movingId{"world-storage-unique-102228"};
+        ASSERT_NE(existingId, movingId);
+        ASSERT_EQ(xx_hash32(existingId), xx_hash32(movingId));
+
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file) << file.error().what();
+        auto world = WorldServer::create(root, size, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto& background = WorldServerTestAccess::world_storage(**world);
+        ASSERT_TRUE(background.load_sector(source));
+        ASSERT_TRUE(background.load_sector(target));
+        for (auto position : {original, incoming, shifted, destination}) {
+            for (int x = -2; x <= 2; ++x) {
+                auto floor = (*world)->modify_server_tile(position + Vec2I{x, -1});
+                ASSERT_TRUE(floor && *floor);
+                (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
+                (*floor)->get().update_collision(CollisionKind::Block);
+            }
+        }
+
+        auto generator = std::make_shared<WorldGenerator>(**world);
+        auto objects = root.object_database();
+        ASSERT_TRUE(objects) << objects.error().what();
+        auto add = [&](WorldStorage& storage, Vec2I position, String const& id) {
+            auto chair = (*objects)->create_for_placement(
+                **world, "woodenchair", position, Direction::Left,
+                JsonObject{{"keepAlive", false}, {"scripts", JsonArray{}}});
+            ASSERT_TRUE(chair) << chair.error().what();
+            ASSERT_TRUE(*chair);
+            (*chair)->set_unique_id(id);
+            auto entityId = storage.entity_map()->reserve_entity_id();
+            ASSERT_TRUE(entityId) << entityId.error().what();
+            ASSERT_TRUE(generator->init_entity(storage, *entityId, *chair));
+            ASSERT_TRUE(storage.entity_map()->add_entity(*chair));
+        };
+        auto expectPosition = [](WorldStorage& storage, String const& id, Vec2I position) {
+            auto found = storage.find_unique_entity(id);
+            ASSERT_TRUE(found) << found.error().what();
+            EXPECT_EQ(*found, Vec2F(position));
+        };
+
+        auto seedFile = File::ephemeral_file(root.random());
+        ASSERT_TRUE(seedFile) << seedFile.error().what();
+        auto seed = WorldStorage::create(root, size, std::move(*seedFile), generator);
+        ASSERT_TRUE(seed) << seed.error().what();
+        ASSERT_TRUE((*seed)->load_sector(source));
+        ASSERT_NO_FATAL_FAILURE(add(**seed, original, existingId));
+        auto saved = (*seed)->read_chunks();
+        ASSERT_TRUE(saved) << saved.error().what();
+        ASSERT_TRUE((*seed)->close());
+
+        DataStreamBuffer keyBuffer;
+        ASSERT_TRUE(keyBuffer << std::uint8_t{4} << std::uint16_t{1} << std::uint16_t{1});
+        auto memberKey = keyBuffer.take_data();
+        auto originalMembers = saved->find(memberKey);
+        ASSERT_NE(originalMembers, saved->end());
+        ASSERT_TRUE(originalMembers->second);
+        HashSet<String> const bothIds{existingId, movingId};
+        auto rawMembers = DataStreamBuffer::serialize(bothIds);
+        ASSERT_TRUE(rawMembers) << rawMembers.error().what();
+        auto alternateMembers = compress(rawMembers->span(), 0);
+        ASSERT_TRUE(alternateMembers) << alternateMembers.error().what();
+
+        for (bool alreadyListed : {false, true}) {
+            SCOPED_TRACE(alreadyListed);
+            // Exercise both a genuine membership addition and a recovery where
+            // the member list already names the incoming entity. A different
+            // valid zlib encoding makes a needless membership rewrite visible.
+            if (alreadyListed)
+                originalMembers->second = *alternateMembers;
+            auto opened = WorldStorage::create(root, *saved, generator);
+            ASSERT_TRUE(opened) << opened.error().what();
+            auto& storage = **opened;
+            auto close = make_scope_exit([&] { EXPECT_TRUE(storage.close()); });
+            ASSERT_TRUE(storage.load_sector(neighbor));
+            ASSERT_EQ(storage.sector_load_level(source), SectorLoadLevel::Tiles);
+            ASSERT_NO_FATAL_FAILURE(add(storage, incoming, movingId));
+            ASSERT_TRUE(storage.tick(0.0f));
+            ASSERT_EQ(storage.entity_map()->unique_entity_id(movingId), NULL_ENTITY_ID);
+            expectPosition(storage, existingId, original);
+            expectPosition(storage, movingId, incoming);
+            auto merged = storage.read_chunks();
+            ASSERT_TRUE(merged) << merged.error().what();
+            auto members = merged->find(memberKey);
+            ASSERT_NE(members, merged->end());
+            ASSERT_TRUE(members->second);
+            auto bytes = decompress(members->second->span());
+            ASSERT_TRUE(bytes) << bytes.error().what();
+            auto decoded = DataStreamBuffer::deserialize<HashSet<String>>(bytes->span());
+            ASSERT_TRUE(decoded) << decoded.error().what();
+            EXPECT_EQ(*decoded, bothIds);
+            if (alreadyListed)
+                EXPECT_EQ(*members->second, *alternateMembers);
+
+            ASSERT_TRUE(storage.load_sector(source));
+            auto moving = as<Object>(storage.entity_map()->unique_entity(movingId));
+            ASSERT_TRUE(moving);
+            ASSERT_TRUE(moving->set_tile_position(shifted));
+            ASSERT_TRUE(storage.entity_map()->update_all_entities());
+            auto shiftedChunks = storage.read_chunks();
+            ASSERT_TRUE(shiftedChunks) << shiftedChunks.error().what();
+            auto unchangedMembers = shiftedChunks->find(memberKey);
+            ASSERT_NE(unchangedMembers, shiftedChunks->end());
+            EXPECT_EQ(unchangedMembers->second, members->second);
+            auto shiftedSave = WorldStorage::create(root, *shiftedChunks, generator);
+            ASSERT_TRUE(shiftedSave) << shiftedSave.error().what();
+            expectPosition(**shiftedSave, movingId, shifted);
+            ASSERT_TRUE((*shiftedSave)->close());
+
+            // Save the destination first: the stale source list must not be
+            // allowed to remove the newer destination entry from the shared bucket.
+            ASSERT_TRUE(storage.load_sector(target));
+            ASSERT_TRUE(moving->set_tile_position(destination));
+            ASSERT_TRUE(storage.entity_map()->update_all_entities());
+            ASSERT_TRUE(storage.set_sector_time_to_live(target, 0.0f));
+            ASSERT_TRUE(storage.tick(0.0f));
+            ASSERT_TRUE(storage.set_sector_time_to_live(source, 0.0f));
+            ASSERT_TRUE(storage.tick(0.0f));
+            ASSERT_EQ(storage.entity_map()->unique_entity_id(movingId), NULL_ENTITY_ID);
+            expectPosition(storage, existingId, original);
+            expectPosition(storage, movingId, destination);
+
+            auto loadedId = storage.load_unique_entity(existingId);
+            ASSERT_TRUE(loadedId) << loadedId.error().what();
+            ASSERT_NE(*loadedId, NULL_ENTITY_ID);
+            auto removed = storage.entity_map()->remove_entity(*loadedId);
+            ASSERT_TRUE(removed);
+            ASSERT_TRUE(generator->destruct_entity(storage, removed));
+            ASSERT_TRUE(storage.set_sector_time_to_live(source, 0.0f));
+            ASSERT_TRUE(storage.tick(0.0f));
+            auto missing = storage.find_unique_entity(existingId);
+            ASSERT_TRUE(missing) << missing.error().what();
+            EXPECT_FALSE(*missing);
+            expectPosition(storage, movingId, destination);
+        }
+    });
 
 const GameTestRegistration ENVIRONMENT_EDIT(
     "WorldLayout", "EnvironmentEditInvalidatesWarmBlocksAndRejectsNullBiome",

@@ -1,7 +1,10 @@
 import std;
 import star.algorithm;
 import star.assets;
+import star.byte_array;
 import star.cellular_liquid;
+import star.compression;
+import star.data_stream_devices;
 import star.dungeon_generator;
 import star.map;
 import star.either;
@@ -9,6 +12,7 @@ import star.format;
 import star.file;
 import star.game_test;
 import star.hash;
+import star.io_device;
 import star.liquids_database;
 import star.json;
 import star.logging;
@@ -356,6 +360,17 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
         auto level = [&](WorldStorage::Sector sector) {
             return (*storage)->sector_generation_level(sector).value_or(Level::None);
         };
+        // With just one valid entry, priority collection must remain unnecessary.
+        // Check this before spending a budget so a regression fails rather than spins.
+        WorldStorage::Sector const invalid{16, 2};
+        ASSERT_TRUE((*storage)->queue_sector_activation(left));
+        ASSERT_TRUE((*storage)->queue_sector_activation(invalid));
+        bool collected = false;
+        ASSERT_TRUE((*storage)->generate_queue(0, [&] {
+            collected = true;
+            return Positions{};
+        }));
+        ASSERT_FALSE(collected);
         for (auto const& sector : sectors)
             ASSERT_TRUE((*storage)->queue_sector_activation(sector));
 
@@ -405,6 +420,123 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
         }));
         EXPECT_EQ(level(far), Level::None);
         EXPECT_EQ(level(seam), Level::BaseTiles);
+        ASSERT_TRUE((*storage)->queue_sector_activation(invalid));
+        ASSERT_TRUE((*storage)->generate_queue(std::nullopt));
+        EXPECT_EQ(level(seam), Level::Complete);
+        EXPECT_FALSE((*storage)->sector_generation_level(invalid));
+    });
+
+const GameTestRegistration TILE_COPIES_PRESERVE_TRANSITION(
+    "WorldStoragePersistence", "TileCopiesPreserveBiomeTransition", [](GameTest&) {
+        ServerTile source;
+        source.biomeTransition = true;
+        ServerTile copy(source);
+        EXPECT_TRUE(copy.biomeTransition);
+
+        ServerTile assigned;
+        assigned = source;
+        EXPECT_TRUE(assigned.biomeTransition);
+        source.biomeTransition = false;
+        assigned = source;
+        EXPECT_FALSE(assigned.biomeTransition);
+    });
+
+const GameTestRegistration TILE_SECTOR_PERSISTENCE(
+    "WorldStoragePersistence", "SyncExportAndClosePreserveTileSectorBytes", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        constexpr Vec2U SIZE{WORLD_SECTOR_SIZE + 2, WORLD_SECTOR_SIZE + 2};
+        WorldStorage::Sector const sector{1, 1};
+        auto worldFile = File::ephemeral_file(root.random());
+        ASSERT_TRUE(worldFile) << worldFile.error().what();
+        auto world = WorldServer::create(root, SIZE, std::move(*worldFile));
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto generator = std::make_shared<WorldGenerator>(**world);
+
+        auto file = File::temporary_file(root.random());
+        ASSERT_TRUE(file) << file.error().what();
+        auto path = (*file)->file_name();
+        auto removeFile = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
+        auto created = WorldStorage::create(root, SIZE, std::move(*file), generator);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& storage = **created;
+        auto closeStorage = make_scope_exit([&] { EXPECT_TRUE(storage.close()); });
+        ASSERT_TRUE(storage.load_sector(sector));
+        auto tiles = storage.tile_array()->sector_array(sector);
+        ASSERT_TRUE(tiles);
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        auto liquids = root.liquids_database();
+        ASSERT_TRUE(liquids) << liquids.error().what();
+        auto water = (*liquids)->liquid_id("water");
+        ASSERT_TRUE(water) << water.error().what();
+        tiles->get()(0, 1).foreground = *dirt;
+        tiles->get()(0, 1).liquid = LiquidStore::endless(*water, 2.0f);
+        tiles->get()(1, 0).background = *dirt;
+        tiles->get()(1, 0).dungeonId = 41;
+        tiles->get()(1, 1).biomeTransition = true;
+
+        DataStreamBuffer keyStream;
+        ASSERT_TRUE(keyStream.cwrite<std::uint8_t>(1));  // Tile sector record.
+        ASSERT_TRUE(keyStream.cwrite<std::uint16_t>(sector[0]));
+        ASSERT_TRUE(keyStream.cwrite<std::uint16_t>(sector[1]));
+        auto key = keyStream.take_data();
+        auto encode = [](WorldStorage::TileArray const& block, ByteArray& bytes) {
+            DataStreamBuffer stream;
+            ASSERT_TRUE(stream.vuwrite(SectorGenerationLevel::None));
+            ASSERT_TRUE(stream.vuwrite(ServerTile::CURRENT_SERIALIZATION_VERSION));
+            // Even clipped sectors persist their full backing block, in row order.
+            for (std::size_t y = 0; y < WORLD_SECTOR_SIZE; ++y)
+                for (std::size_t x = 0; x < WORLD_SECTOR_SIZE; ++x)
+                    ASSERT_TRUE(block(x, y).write(stream));
+            auto compressed = compress(stream.take_data());
+            ASSERT_TRUE(compressed) << compressed.error().what();
+            bytes = std::move(*compressed);
+        };
+        auto expectBytes = [&](WorldChunks const& chunks, ByteArray const& bytes,
+                               std::string_view phase) {
+            SCOPED_TRACE(phase);
+            auto found = chunks.find(key);
+            ASSERT_NE(found, chunks.end());
+            ASSERT_TRUE(found->second);
+            EXPECT_EQ(*found->second, bytes);
+        };
+        auto expectDisk = [&](ByteArray const& bytes, std::string_view phase) {
+            auto saved = WorldStorage::get_world_chunks_from_file(root.logger(), path);
+            ASSERT_TRUE(saved) << saved.error().what();
+            expectBytes(*saved, bytes, phase);
+        };
+
+        ByteArray committed;
+        ASSERT_NO_FATAL_FAILURE(encode(tiles->get(), committed));
+        ASSERT_TRUE(storage.sync());
+        ASSERT_NO_FATAL_FAILURE(expectDisk(committed, "sync"));
+
+        tiles->get()(1, 0).dungeonId = 52;
+        ByteArray exported;
+        ASSERT_NO_FATAL_FAILURE(encode(tiles->get(), exported));
+        auto chunks = storage.read_chunks();
+        ASSERT_TRUE(chunks) << chunks.error().what();
+        ASSERT_NO_FATAL_FAILURE(expectBytes(*chunks, exported, "export"));
+        ASSERT_NO_FATAL_FAILURE(expectDisk(committed, "disk after uncommitted export"));
+
+        tiles->get()(1, 0).dungeonId = 63;
+        ByteArray closed;
+        ASSERT_NO_FATAL_FAILURE(encode(tiles->get(), closed));
+        ASSERT_TRUE(storage.close());
+        ASSERT_NO_FATAL_FAILURE(expectDisk(closed, "close"));
+
+        auto reopenedFile = File::open(path, IOMode::ReadWrite);
+        ASSERT_TRUE(reopenedFile) << reopenedFile.error().what();
+        auto reopened = WorldStorage::create(root, std::move(*reopenedFile), generator);
+        ASSERT_TRUE(reopened) << reopened.error().what();
+        auto closeReopened = make_scope_exit([&] { EXPECT_TRUE((*reopened)->close()); });
+        ASSERT_TRUE((*reopened)->load_sector(sector));
+        auto restored = (*reopened)->read_chunks();
+        ASSERT_TRUE(restored) << restored.error().what();
+        expectBytes(*restored, closed, "reopen");
     });
 }  // namespace
 

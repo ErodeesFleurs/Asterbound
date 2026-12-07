@@ -307,6 +307,7 @@ inline WorldTile& WorldTile::operator=(WorldTile const& worldTile) {
     collision = worldTile.collision;
     blockBiomeIndex = worldTile.blockBiomeIndex;
     environmentBiomeIndex = worldTile.environmentBiomeIndex;
+    biomeTransition = worldTile.biomeTransition;
 
     foregroundDamage = worldTile.foregroundDamage;
     backgroundDamage = worldTile.backgroundDamage;
