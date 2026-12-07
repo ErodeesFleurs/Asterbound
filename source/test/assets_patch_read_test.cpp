@@ -480,8 +480,9 @@ const GameTestRegistration REENTRANT_IMAGE_PATCH_CONTEXT(
         for (unsigned i = 1; i <= 32; ++i) {
             auto piece = File::relative_to(*directory, String(Star::format("piece{}.json", i)));
             ASSERT_TRUE(File::write_file(String("{}"), piece));
-            ASSERT_TRUE(File::write_file(String("function patch(data) data.delta = 1 return data end"),
-                                         piece + ".patch.lua"));
+            ASSERT_TRUE(
+                File::write_file(String("function patch(data) data.delta = 1 return data end"),
+                                 piece + ".patch.lua"));
         }
         ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(*directory, "check.json")));
         ASSERT_TRUE(File::write_file(
@@ -1229,4 +1230,55 @@ const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
         ASSERT_TRUE(bytes);
         EXPECT_EQ(String(std::string_view((*bytes)->begin(), (*bytes)->end())),
                   "{\r\n\"value\":2\r\n}");
+    });
+
+const GameTestRegistration STAGED_PATCH_RESULTS(
+    "AssetsPatchReadTest", "StagedPatchesKeepTargetBytesAndImageResults", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto base = File::relative_to(*directory, "base");
+        ASSERT_TRUE(
+            write_patch_provider(base,
+                                 {{"preload.config", "[]"},
+                                  {"_metadata", R"({"scripts":{"onLoad":["/setup.lua"]}})"},
+                                  {"crop.lua",
+                                   "function patch(image) return image:subImage({0,0},{1,1}) end"},
+                                  {"paint.lua", "function patch(image) image:copyInto({0,0}, "
+                                                "image:subImage({1,0},{1,1})) end"},
+                                  {"setup.lua", R"lua(
+                assets.add("/invalid.json", "{")
+                assert(not assets.patch("/invalid.json", "/missing.patch"))
+                assets.add("/self.json", '{"same":true}')
+                assert(assets.patch("/self.json", "/self.json"))
+                assets.add("/change", '{"changed":true}')
+                for _, n in ipairs({8, 65536}) do
+                    local path = "/text" .. n .. ".json"
+                    assets.add(path, '{"payload":"' .. string.rep("a", n) .. '"}')
+                    assert(assets.patch(path, "/change"))
+                end
+                assets.add("/staged.png", assets.image("/base.png"))
+                assert(assets.patch("/staged.png", "/paint.lua"))
+                assert(assets.patch("/staged.png", "/crop.lua"))
+            )lua"}}));
+        Image original(256, 256, PixelFormat::RGBA32);
+        ASSERT_TRUE(original.set(0, 0, Vec4B{255, 0, 0, 255}));
+        ASSERT_TRUE(original.set(1, 0, Vec4B{0, 0, 255, 255}));
+        Buffer buffer;
+        ASSERT_TRUE(original.write_png(fixture.root().logger(), buffer));
+        ASSERT_TRUE(File::write_file(buffer.take_data(), File::relative_to(base, "base.png")));
+        Logger logger;
+        auto assets = patch_test_assets(fixture, base, logger);
+        ASSERT_TRUE(assets) << assets.error().what();
+        EXPECT_EQ((*assets)->json("/self.json"), Json(JsonObject{{"same", true}}));
+        for (auto n : {8, 65536}) {
+            auto result = (*assets)->json(Star::format("/text{}.json", n));
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ(result->get_bool("changed"), true);
+            EXPECT_EQ(result->get_string("payload"), String(std::string(n, 'a')));
+        }
+        auto result = (*assets)->image("/staged.png");
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ((*result)->size(), Vec2U(1, 1));
+        EXPECT_EQ((*result)->get(0, 0), (Vec4B{0, 0, 255, 255}));
     });

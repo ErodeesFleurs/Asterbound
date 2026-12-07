@@ -889,6 +889,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
             [this, newFiles]<typename T>(String const& path,
                                          T&& contents) -> std::expected<void, StarException>
         requires(std::same_as<std::remove_cvref_t<T>, Image> ||
+                 std::same_as<std::remove_cvref_t<T>, std::shared_ptr<Image const>> ||
                  std::same_as<std::remove_cvref_t<T>, ByteArray>)
         {
             if (newFiles->contains(path)) {
@@ -948,10 +949,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
             "patch",
             [this, newFiles, setStagedFile](String const& path, String const& patchPath)
                 -> std::expected<bool, StarException> {
-                if (newFiles->contains(path)) {
-                    auto image = newFiles->image(path);
-                    if (!image)
-                        return std::unexpected(std::move(image.error()));
+                if (auto target = newFiles->files_.maybe(path)) {
                     std::shared_ptr<AssetSource> patchSource;
                     if (newFiles->contains(patchPath)) {
                         patchSource = newFiles;
@@ -964,19 +962,17 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                     }
                     if (!patchSource)
                         return false;
-                    if (*image) {
+                    if (auto image = std::get_if<std::shared_ptr<Image const>>(&*target)) {
                         auto patched =
                             apply_image_patches_(*image, path,
                                                  {std::make_pair(patchPath, patchSource)});
                         if (!patched)
                             return std::unexpected(std::move(patched.error()));
-                        if (auto stored = setStagedFile(path, **patched); !stored)
+                        if (auto stored = setStagedFile(path, std::move(*patched)); !stored)
                             return std::unexpected(std::move(stored.error()));
                     } else {
-                        auto file = newFiles->read(path);
-                        if (!file)
-                            return std::unexpected(std::move(file.error()));
-                        auto json = input_utf8_json(file->begin(), file->end(), JsonParseType::Top);
+                        auto const& bytes = *std::get<std::shared_ptr<ByteArray const>>(*target);
+                        auto json = input_utf8_json(bytes.begin(), bytes.end(), JsonParseType::Top);
                         if (!json)
                             return std::unexpected(std::move(json.error()));
                         auto patched =
@@ -2008,8 +2004,9 @@ void Assets::cleanup() {
     for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
         auto const& [id, asset] = *it;
         if (asset) {
-            auto timeToLive = std::chrono::duration<float>(
-                asset->extendedTtl ? settings_.referenceImageTimeToLive : settings_.assetTimeToLive);
+            auto timeToLive =
+                std::chrono::duration<float>(asset->extendedTtl ? settings_.referenceImageTimeToLive
+                                                                : settings_.assetTimeToLive);
             if (time - asset->time > timeToLive && !queue_.contains(id)) {
                 // If the asset should persist, just refresh the access time.
                 if (asset->should_persist())
@@ -2173,8 +2170,9 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
                 auto alias = definitions.find(target->get());
                 if (alias == definitions.end()) {
                     if (!spec.frames.contains(target->get()))
-                        return std::unexpected(AssetException(Star::format(
-                            "No such frame '{}' found for alias '{}'", target->get(), name)));
+                        return std::unexpected(
+                            AssetException(Star::format("No such frame '{}' found for alias '{}'",
+                                                        target->get(), name)));
                     break;
                 }
                 if (auto cached = compressed.find_ref(alias->first.utf8())) {
@@ -2649,7 +2647,7 @@ Assets::apply_image_patches_(std::shared_ptr<Image const> image, String const& p
         lock_with_diagnostics(luaLocker);
         {
             auto context = load_patch_context_((**patchStream).span(), patchPath, patchSource, path,
-                                                patchPath);
+                                               patchPath);
             if (!context)
                 return std::unexpected(std::move(context.error()));
             auto newResult = (*context)->invoke_path<LuaValue>("patch", *result, path);
@@ -2808,7 +2806,7 @@ Assets::apply_json_patches_(Json const& input, String const& path,
             std::unique_lock luaLocker(luaMutex_, std::defer_lock);
             lock_with_diagnostics(luaLocker);
             auto context = load_patch_context_((**patchStream).span(), patchBasePath, patchSource,
-                                                path, pair.first);
+                                               path, pair.first);
             if (!context)
                 return std::unexpected(std::move(context.error()));
             auto newResult = (*context)->invoke_path<Json>("patch", result, path);

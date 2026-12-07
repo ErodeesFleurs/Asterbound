@@ -5939,3 +5939,94 @@ const GameTestRegistration SLICE_READER_CONTRACTS(
             }
         }
     });
+
+const GameTestRegistration MEMORY_READER_POSITIONAL(
+    "AssetsTest", "MemoryReaderPositionalReadSharesCopyAndPreservesPosition", [](GameTest&) {
+        ByteArray const original = ByteArray::from_string("0123456789ab");
+        for (bool useImage : {false, true}) {
+            SCOPED_TRACE(useImage ? "image" : "bytes");
+            std::unique_ptr<IODevice> reader;
+            std::unique_ptr<IODevice> clone;
+            {
+                MemoryAssetSource source("positional");
+                if (useImage) {
+                    Image pixels(4, 1, PixelFormat::RGB24);
+                    std::ranges::copy(std::as_bytes(original.span()),
+                                      std::as_writable_bytes(pixels.span()).begin());
+                    source.set("/data", pixels);
+                } else {
+                    source.set("/data", original);
+                }
+                auto stream = source.open("/data");
+                ASSERT_TRUE(stream);
+                reader = std::move(*stream);
+
+                // Negative offset rejected
+                std::array<char, 3> buffer{'!', '!', '!'};
+                auto negative = reader->read_absolute(-1, buffer);
+                ASSERT_FALSE(negative);
+                EXPECT_TRUE(negative.error().is<IOException>());
+                EXPECT_NE(negative.error().what().find("Asset seek position is out of range"),
+                          std::string::npos);
+                EXPECT_EQ(reader->pos(), 0);
+
+                // Past end rejected
+                auto pastEnd = reader->read_absolute(13, buffer);
+                ASSERT_FALSE(pastEnd);
+                EXPECT_TRUE(pastEnd.error().is<IOException>());
+                EXPECT_NE(pastEnd.error().what().find("Asset seek position is out of range"),
+                          std::string::npos);
+                EXPECT_EQ(reader->pos(), 0);
+
+                // At end returns 0
+                EXPECT_EQ(reader->read_absolute(12, buffer), 0u);
+                EXPECT_EQ((std::array<char, 3>{'!', '!', '!'}), buffer);
+                EXPECT_EQ(reader->pos(), 0);
+
+                // Short read near end
+                EXPECT_EQ(reader->read_absolute(10, buffer), 2u);
+                EXPECT_EQ((std::array<char, 3>{'a', 'b', '!'}), buffer);
+                EXPECT_EQ(reader->pos(), 0);
+
+                // Position-preserving read
+                ASSERT_TRUE(reader->seek(5));
+                std::fill(buffer.begin(), buffer.end(), '!');
+                EXPECT_EQ(reader->read_absolute(2, buffer), 3u);
+                EXPECT_EQ((std::array<char, 3>{'2', '3', '4'}), buffer);
+                EXPECT_EQ(reader->pos(), 5);
+
+                // Clone inherits position but reads independently
+                auto cloned = reader->clone();
+                ASSERT_TRUE(cloned);
+                clone = std::move(*cloned);
+                EXPECT_EQ(clone->pos(), 5);
+                std::fill(buffer.begin(), buffer.end(), '!');
+                EXPECT_EQ(clone->read_absolute(7, buffer), 3u);
+                EXPECT_EQ((std::array<char, 3>{'7', '8', '9'}), buffer);
+                EXPECT_EQ(clone->pos(), 5);
+                EXPECT_EQ(reader->pos(), 5);
+
+                // Sequential read after positional
+                EXPECT_EQ(reader->read(buffer), 3u);
+                EXPECT_EQ((std::array<char, 3>{'5', '6', '7'}), buffer);
+                EXPECT_EQ(reader->pos(), 8);
+
+                // Replace entry; old reader still valid
+                source.set("/data", ByteArray::from_string("new"));
+                std::fill(buffer.begin(), buffer.end(), '!');
+                EXPECT_EQ(reader->read_absolute(0, buffer), 3u);
+                EXPECT_EQ((std::array<char, 3>{'0', '1', '2'}), buffer);
+                EXPECT_EQ(clone->read_absolute(11, buffer), 1u);
+                EXPECT_EQ((std::array<char, 3>{'b', '1', '2'}), buffer);
+            }
+
+            // Readers survive source destruction
+            std::array<char, 2> tail{'!', '!'};
+            EXPECT_EQ(reader->read_absolute(8, tail), 2u);
+            EXPECT_EQ((std::array<char, 2>{'8', '9'}), tail);
+            EXPECT_EQ(reader->pos(), 8);
+            EXPECT_EQ(clone->read(tail), 2u);
+            EXPECT_EQ((std::array<char, 2>{'5', '6'}), tail);
+            EXPECT_EQ(clone->pos(), 7);
+        }
+    });

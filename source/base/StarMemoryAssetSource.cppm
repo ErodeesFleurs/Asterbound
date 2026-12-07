@@ -8,6 +8,10 @@ import star.io_device;
 import star.asset_source;
 import star.image;
 
+namespace Star {
+class Assets;
+}
+
 export module star.memory_asset_source;
 
 export namespace Star {
@@ -37,6 +41,10 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
     image(String const& path) override;
 private:
+    friend class Assets;
+    void set(String const& path, std::shared_ptr<Image const> image) {
+        files_[path] = std::move(image);
+    }
     [[nodiscard]] std::expected<void, StarException>
     visit_paths_(PathVisitor const& visit) const override;
 
@@ -129,13 +137,16 @@ MemoryAssetSource::open(String const& path) {
 
         [[nodiscard]] std::expected<std::size_t, StarException>
         read(std::span<char> data) override {
-            auto count = available(data.size());
-            if (count) {
-                auto part = bytes_.subspan(static_cast<std::size_t>(position()), count);
-                std::ranges::copy(part, std::as_writable_bytes(data).begin());
-                advance(count);
-            }
+            auto count = copy_at_(position(), data);
+            advance(count);
             return count;
+        }
+
+        [[nodiscard]] std::expected<std::size_t, StarException>
+        read_absolute(StreamOffset readPosition, std::span<char> data) override {
+            if (readPosition < 0 || std::cmp_greater(readPosition, bytes_.size()))
+                return std::unexpected(IOException("Asset seek position is out of range"));
+            return copy_at_(readPosition, data);
         }
 
         [[nodiscard]] std::expected<String, StarException> device_name() const override {
@@ -145,6 +156,15 @@ MemoryAssetSource::open(String const& path) {
             return std::make_unique<AssetReader>(*this);
         }
     private:
+        std::size_t copy_at_(StreamOffset readPosition, std::span<char> data) const {
+            auto part = bytes_.subspan(static_cast<std::size_t>(readPosition));
+            auto count = std::min(data.size(), part.size());
+            if (count) {
+                std::ranges::copy(part.first(count), std::as_writable_bytes(data).begin());
+            }
+            return count;
+        }
+
         FileEntry owner_;
         std::span<std::byte const> bytes_;
         String name_;
