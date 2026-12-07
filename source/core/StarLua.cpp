@@ -177,7 +177,7 @@ std::expected<void, StarException> LuaStackValue::set_json_metatable(Json::Type 
 }
 
 std::expected<void, StarException>
-LuaStack::push_callback_table(LuaCallbacks const& callbacks) const {
+LuaStack::push_callback_table(LuaCallbacks const& callbacks, std::stop_token lifetime) const {
     LuaStackRestore restore(state());
     auto const& entries = callbacks.callbacks();
     if (entries.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
@@ -185,9 +185,29 @@ LuaStack::push_callback_table(LuaCallbacks const& callbacks) const {
     auto table = create_table(0, static_cast<int>(entries.size()));
     if (!table)
         return std::unexpected(std::move(table.error()));
-    for (auto const& [name, callback] : entries) {
-        if (auto installed = table->set(name, callback); !installed)
-            return installed;
+    if (lifetime.stop_possible()) {
+        for (auto const& [name, callback] : entries) {
+            lua_detail::LuaWrappedFunction guarded =
+                [callback, lifetime](LuaStack stack) -> std::expected<int, StarException> {
+                if (lifetime.stop_requested())
+                    return std::unexpected(LuaException("Lua callback scope is retired"));
+                auto& engine = stack.engine();
+                if (engine.promise_lifetime() == lifetime)
+                    return callback(stack);
+                auto previous = engine.set_promise_lifetime(lifetime);
+                auto restoreLifetime = make_scope_exit([&] {
+                    engine.set_promise_lifetime(std::move(previous));
+                });
+                return callback(stack);
+            };
+            if (auto installed = table->set(name, std::move(guarded)); !installed)
+                return installed;
+        }
+    } else {
+        for (auto const& [name, callback] : entries) {
+            if (auto installed = table->set(name, callback); !installed)
+                return installed;
+        }
     }
     ++restore.top;
     return {};
@@ -461,27 +481,6 @@ std::expected<void, StarException> LuaCallbacks::merge(LuaCallbacks const& callb
     return {};
 }
 
-LuaCallbacks LuaCallbacks::with_lifetime(std::stop_token lifetime) const {
-    LuaCallbacks guarded;
-    for (auto const& entry : callbacks_) {
-        guarded.callbacks_.set(entry.first,
-                               [callback = entry.second,
-                                lifetime](LuaStack stack) -> std::expected<int, StarException> {
-                                   if (lifetime.stop_requested())
-                                       return std::unexpected(
-                                           LuaException("Lua callback scope is retired"));
-                                   if (stack.engine().promise_lifetime() == lifetime)
-                                       return callback(stack);
-                                   auto previous = stack.engine().set_promise_lifetime(lifetime);
-                                   auto restored = make_scope_exit([&] {
-                                       stack.engine().set_promise_lifetime(std::move(previous));
-                                   });
-                                   return callback(stack);
-                               });
-    }
-    return guarded;
-}
-
 StringMap<lua_detail::LuaWrappedFunction> const& LuaCallbacks::callbacks() const {
     return callbacks_;
 }
@@ -521,8 +520,8 @@ LuaContext::set_require_function(RequireFunction requireFunction) {
     return engine().set_context_require_(handle_index(), std::move(requireFunction));
 }
 
-std::expected<void, StarException> LuaContext::set_callbacks(String const& tableName,
-                                                             LuaCallbacks const& callbacks) const {
+std::expected<void, StarException> LuaContext::set_callbacks(
+    String const& tableName, LuaCallbacks const& callbacks, std::stop_token lifetime) const {
     auto& eng = engine();
     LuaStack stack(eng, *eng.state_);
     LuaStackRestore restore(stack.state());
@@ -535,7 +534,7 @@ std::expected<void, StarException> LuaContext::set_callbacks(String const& table
         return std::unexpected(std::move(present.error()));
     if (*present)
         return {};
-    if (auto pushed = stack.push_callback_table(callbacks); !pushed)
+    if (auto pushed = stack.push_callback_table(callbacks, std::move(lifetime)); !pushed)
         return pushed;
     return globals.set(tableName, stack.value(-1));
 }

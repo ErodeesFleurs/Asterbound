@@ -341,6 +341,10 @@ const GameTestRegistration THREAD_MESSAGES(
       threads.setMessageHandler("echo", function(origin, name, value)
         return {origin, name, value}
       end)
+      threads.setMessageHandler("once", function(origin, name, value)
+        threads.setMessageHandler(name, nil)
+        return {origin, value}
+      end)
       return true
     )LUA");
             ASSERT_TRUE(defined) << defined.error().what();
@@ -348,6 +352,8 @@ const GameTestRegistration THREAD_MESSAGES(
             EXPECT_TRUE(**defined);
             auto handled = component->thread_pass_message("worker", "echo", {23});
             auto missing = component->thread_pass_message("worker", "missing", {});
+            auto once = component->thread_pass_message("first", "once", {37});
+            auto removed = component->thread_pass_message("second", "once", {41});
             expect_pending(handled);
             expect_pending(missing);
             auto updated = component->update<Json>();
@@ -358,6 +364,13 @@ const GameTestRegistration THREAD_MESSAGES(
             ASSERT_TRUE(*result);
             EXPECT_EQ(**result, Json(JsonArray{"worker", "echo", 23}));
             expect_promise_failure(missing);
+            auto first = once.result();
+            ASSERT_TRUE(first && *first);
+            EXPECT_EQ(**first, (Json(JsonArray{"first", 37})));
+            expect_promise_status(removed, RpcPromiseStatus::Failed);
+            auto missingHandler = removed.error();
+            ASSERT_TRUE(missingHandler && *missingHandler);
+            EXPECT_EQ(**missingHandler, "Message not handled");
 
             auto pending = component->thread_pass_message("worker", "echo", {29});
             expect_pending(pending);
@@ -1210,10 +1223,17 @@ const GameTestRegistration CHAINED_MESSAGE_RESULT(
         ASSERT_TRUE(component.init());
         ASSERT_TRUE(component.eval<LuaValue>(R"LUA(
     threads.setMessageHandler("async", function() return host.promise() end)
+    threads.setMessageHandler("immediate", function(_, _, value) return {value = value} end)
   )LUA"));
         auto response = component.thread_pass_message("worker", "async", {});
+        auto immediate = component.thread_pass_message("worker", "immediate", {59});
+        auto missing = component.thread_pass_message("worker", "missing", {});
         ASSERT_TRUE(component.update<LuaValue>());
         expect_pending(response);
+        auto immediateResult = immediate.result();
+        ASSERT_TRUE(immediateResult && *immediateResult);
+        EXPECT_EQ(**immediateResult, (Json(JsonObject{{"value", 59}})));
+        expect_promise_status(missing, RpcPromiseStatus::Failed);
         auto pendingResult = response.result();
         ASSERT_TRUE(pendingResult);
         EXPECT_FALSE(*pendingResult);
@@ -2310,6 +2330,94 @@ const GameTestRegistration CLOSED_WORKER_MESSAGES(
         expect_promise_status(late.first, RpcPromiseStatus::Cancelled);
     });
 
+const GameTestRegistration THREAD_CALLBACK_CHANGES(
+    "LuaComponentLifecycle", "RunningChildrenRejectCallbackChangesWithoutPartialApplication",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto removeDirectory = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"LUA(
+      function init()
+        message.setHandler("callbacks", function()
+          return {before and before.value() or "absent", after and after.value() or "absent"}
+        end)
+      end
+    )LUA"),
+                                     File::relative_to(overlay, "thread-callbacks.lua")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = String("thread-callbacks.config");
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root);
+        auto luaRoot = LuaRoot::create(**root);
+        ASSERT_TRUE(luaRoot);
+        LuaMessageScript parent(**root);
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(parent.uninit()); });
+        ASSERT_TRUE(parent.set_lua_root(std::move(*luaRoot)));
+        LuaCallbacks before;
+        LuaCallbacks after;
+        ASSERT_TRUE(before.register_callback("value", [] { return String("original"); }));
+        ASSERT_TRUE(after.register_callback("value", [] { return String("updated"); }));
+        ASSERT_TRUE(parent.add_thread_callbacks("before", std::move(before)));
+        ASSERT_TRUE(parent.init());
+        ASSERT_TRUE(parent.eval<LuaValue>(R"LUA(
+      function createWorker(name)
+        return threads.create{ name = name, logMapped = false,
+                               scripts = { worker = {"/thread-callbacks.lua"} } }
+      end
+      function readCallbacks(name)
+        return threads.sendMessage(name, "callbacks")
+      end
+      createWorker("first")
+      createWorker("second")
+    )LUA"));
+
+        auto added = parent.add_thread_callbacks("after", after);
+        ASSERT_FALSE(added);
+        EXPECT_TRUE(added.error().is<LuaComponentException>());
+        auto removed = parent.remove_thread_callbacks("before");
+        ASSERT_FALSE(removed);
+        EXPECT_TRUE(removed.error().is<LuaComponentException>());
+        // A subsequently created worker must see the unchanged parent registry too.
+        ASSERT_TRUE(parent.invoke<String>("createWorker", String("third")));
+        auto checkWorker = [&](String const& name, JsonArray expected) {
+            auto response = parent.invoke<RpcPromise<Json>>("readCallbacks", name);
+            ASSERT_TRUE(response && *response);
+            auto status = (**response).status();
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (status && *status == RpcPromiseStatus::Pending &&
+                   std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                status = (**response).status();
+            }
+            ASSERT_TRUE(status);
+            ASSERT_EQ(*status, RpcPromiseStatus::Succeeded);
+            auto result = (**response).result();
+            ASSERT_TRUE(result && *result);
+            EXPECT_EQ(**result, Json(std::move(expected)));
+        };
+        for (auto name : {"first", "second", "third"}) {
+            SCOPED_TRACE(name);
+            checkWorker(String(std::string_view(name)), {"original", "absent"});
+        }
+        ASSERT_TRUE(parent.eval<LuaValue>(R"LUA(
+      threads.stop("first")
+      threads.stop("second")
+      threads.stop("third")
+    )LUA"));
+        removed = parent.remove_thread_callbacks("before");
+        ASSERT_TRUE(removed && *removed);
+        ASSERT_TRUE(parent.add_thread_callbacks("after", std::move(after)));
+        ASSERT_TRUE(parent.invoke<String>("createWorker", String("fourth")));
+        checkWorker("fourth", {"absent", "updated"});
+    });
+
 const GameTestRegistration WORKER_CHAINED_REPLY_CLOSURE(
     "LuaComponentLifecycle", "ActualWorkerClosureCancelsDelegatedReplyWithoutCancellingProducer",
     [](GameTest& fixture) {
@@ -2333,17 +2441,6 @@ const GameTestRegistration WORKER_CHAINED_REPLY_CLOSURE(
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root);
-        LuaMessageScript parent(**root);
-        auto created =
-            ScriptableThread::create(JsonObject{{"name", "chained-close"},
-                                                {"scripts",
-                                                 JsonObject{
-                                                     {"worker", JsonArray{"/p6-worker.lua"}}}},
-                                                {"tickRate", 0.05},
-                                                {"logMapped", false}},
-                                     parent);
-        ASSERT_TRUE(created);
-        auto worker = *created;
         auto producer = RpcPromise<Json>::make_pair();
         std::promise<void> entered;
         auto handlerEntered = entered.get_future();
@@ -2352,7 +2449,19 @@ const GameTestRegistration WORKER_CHAINED_REPLY_CLOSURE(
             entered.set_value();
             return producer.first;
         }));
-        ASSERT_TRUE(worker->add_callbacks("host", host));
+        StringMap<LuaCallbacks> callbacks;
+        callbacks.insert("host", std::move(host));
+        LuaMessageScript parent(**root);
+        auto created =
+            ScriptableThread::create(JsonObject{{"name", "chained-close"},
+                                                {"scripts",
+                                                 JsonObject{
+                                                     {"worker", JsonArray{"/p6-worker.lua"}}}},
+                                                {"tickRate", 0.05},
+                                                {"logMapped", false}},
+                                     parent, std::move(callbacks));
+        ASSERT_TRUE(created);
+        auto worker = *created;
         auto response = RpcPromise<Json>::make_pair();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(worker->stop()); });
         ASSERT_TRUE(worker->pass_message({"pending", {}, response.second}));

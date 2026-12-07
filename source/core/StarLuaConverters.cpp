@@ -48,9 +48,7 @@ std::expected<std::optional<Color>, StarException> LuaConverter<Color>::to(LuaSt
 
 std::expected<void, StarException> LuaConverter<LuaCallbacks>::from(LuaStack stack,
                                                                     LuaCallbacks const& callbacks) {
-    auto const& lifetime = stack.engine().promise_lifetime();
-    return lifetime.stop_possible() ? stack.push_callback_table(callbacks.with_lifetime(lifetime))
-                                    : stack.push_callback_table(callbacks);
+    return stack.push_callback_table(callbacks, stack.engine().promise_lifetime());
 }
 
 std::expected<std::optional<LuaCallbacks>, StarException>

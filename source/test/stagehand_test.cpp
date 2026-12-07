@@ -18,6 +18,7 @@ import star.json;
 import star.logging;
 import star.lua;
 import star.lua_components;
+import star.lua_converters;
 import star.lua_game_converters;
 import star.lua_root;
 import star.map;
@@ -447,6 +448,190 @@ const GameTestRegistration STAGEHAND_DELTA(
                                                                                      : 1) &&
                           saved->query("scriptStorage.lastDt", Json()) == expectedDt,
                       "periodic update runs on the configured ticks and receives the scaled dt");
+        }
+    });
+
+const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
+    "StagehandLua", "WorldQueriesPreserveArgumentsOrderAndErrors", [](GameTest& test) {
+        auto world = make_server(test.root());
+        if (!checked(world, "create the query world"))
+            return;
+        auto close = make_scope_exit([&] { checked((*world)->close(), "close the query world"); });
+        constexpr std::array TARGETS{std::array{11, 36, 32}, std::array{12, 34, 32},
+                                     std::array{13, 36, 36}};
+        auto remove = make_scope_exit([&] {
+            for (auto const& target : TARGETS) {
+                if (auto id = target[0]; (*world)->entity(id))
+                    checked((*world)->remove_entity(id, false), "detach the query target");
+            }
+        });
+        for (auto [id, x, y] : TARGETS) {
+            auto target = Stagehand::create(test.root(),
+                                            JsonObject{{"type", "QueryTarget"},
+                                                       {"position", JsonArray{x, y}},
+                                                       {"scripts", JsonArray{}}});
+            if (!checked(target, "create a scripted query target") ||
+                !checked((*world)->add_entity(*target, id), "add the query target") ||
+                !checked((*target)->eval_script(R"LUA(
+      function queryProbe(...)
+        local count = select("#", ...)
+        local trace = world.getProperty("queryTrace", "")
+        world.setProperty("queryTrace", trace .. string.format("%d:%d;", stagehand.id(), count))
+        if count == 0 then return true end
+        local label, number, shared = ...
+        if count == 3 and label == "payload" and number == 17 then
+          shared[#shared + 1] = stagehand.id()
+          return "matched"
+        end
+      end
+    )LUA"),
+                         "install the real Stagehand selector"))
+                return;
+        }
+
+        LuaStoredEntityScript caller(test.root());
+        auto cleanup = make_scope_exit([&] { checked(caller.uninit(), "retire the query caller"); });
+        if (!checked(caller.init(**world), "attach the query caller"))
+            return;
+        auto result = caller.eval<bool>(R"LUA(
+    local function checkIds(actual, expected)
+      assert(#actual == #expected, "unexpected number of queried IDs")
+      for i, id in ipairs(expected) do
+        assert(actual[i] == id, "unexpected queried ID at index " .. i)
+      end
+    end
+    local function checkTrace(ids, count)
+      local expected = {}
+      for i, id in ipairs(ids) do
+        expected[i] = string.format("%d:%d;", id, count)
+      end
+      local trace = world.getProperty("queryTrace", "")
+      expected = table.concat(expected)
+      assert(trace == expected, "unexpected selector trace: " .. trace .. " (expected " .. expected .. ")")
+      world.setProperty("queryTrace", nil)
+    end
+
+    -- The global traversal is not sorted; use its native encounter order.
+    local types = {"stagehand"}
+    local allIds = world.entities({includedTypes = types})
+    assert(#allIds == 3)
+    checkIds(world.entities({includedTypes = types, callScript = "queryProbe"}), allIds)
+    checkTrace(allIds, 0)
+    local filtered = {}
+    for _, id in ipairs(allIds) do
+      if id ~= 13 then filtered[#filtered + 1] = id end
+    end
+    checkIds(world.entities({includedTypes = types, withoutEntityId = 13,
+      callScript = "queryProbe", callScriptArgs = {}}), filtered)
+    checkTrace(filtered, 0)
+
+    local bounds = {includedTypes = types, boundMode = "Position"}
+    local candidates = world.entityQuery({27, 27}, {37, 37}, bounds)
+    assert(#candidates == 3 and bounds.rect[1] == 27 and bounds.rect[4] == 37)
+    local shared = {}
+    local args = {"payload", 17, shared}
+    local options = {includedTypes = types, boundMode = "Position", order = "nearest",
+      callScript = "queryProbe", callScriptArgs = args, callScriptResult = "matched"}
+    checkIds(world.entityQuery({32, 32}, 5, options), {12, 11})
+    assert(options.center[1] == 32 and options.center[2] == 32 and options.radius == 5)
+    assert(options.callScriptArgs == args)
+    -- The corner target in the broad-phase square lies outside the actual circle.
+    checkTrace(candidates, 3)
+    checkIds(shared, candidates)
+
+    local ok, err = pcall(world.entities, {includedTypes = types, callScriptArgs = false,
+      order = "invalid-query-order"})
+    assert(not ok and err:find("Error converting LuaValue", 1, true))
+    checkTrace({}, 0)
+    ok, err = pcall(world.entities, {includedTypes = types, callScript = "queryProbe",
+      order = "invalid-query-order"})
+    assert(not ok and err:find("Unsupported query order invalid-query-order", 1, true))
+    checkTrace(allIds, 0)
+    return true
+  )LUA");
+        if (checked(result, "run queries from the real Lua world context"))
+            GameTest::check(*result == true, "the query receipt completed");
+    });
+
+const GameTestRegistration WORLD_CALLBACK_PERMISSIONS(
+    "StagehandLua", "WorldCallbackGroupsKeepWorkerPermissionsAcrossWorlds", [](GameTest& test) {
+        auto directory = File::temporary_directory(test.root().random());
+        if (!checked(directory, "create the private worker directory"))
+            return;
+        auto remove = make_scope_exit(
+            [&] { checked(File::remove_all(*directory), "remove the worker directory"); });
+        auto overlay = File::relative_to(*directory, "assets");
+        if (!checked(File::create_directory(overlay), "create the worker asset overlay") ||
+            !checked(File::write_file(String(R"LUA(
+      function init()
+        message.setHandler("capabilities", function()
+          local wrote = pcall(function() world.setProperty("permissionProbe", "worker") end)
+          return {world.size()[1], world.magnitude({3, 4}), type(world.entityQuery), wrote}
+        end)
+      end
+    )LUA"),
+                                      File::relative_to(overlay, "world-permissions-worker.lua")),
+                     "write the real worker Lua script"))
+            return;
+        auto settings = isolated_settings(test, *directory);
+        settings.assetSources.push_back(overlay);
+        auto root = Root::create(std::move(settings));
+        if (!checked(root, "create the isolated worker root"))
+            return;
+
+        LuaStoredEntityScript component(**root);
+        for (unsigned width : {128u, 192u}) {
+            auto world = make_server(**root, {width, 128});
+            if (!checked(world, "open the native worker world"))
+                return;
+            auto close =
+                make_scope_exit([&] { checked((*world)->close(), "close the native worker world"); });
+            auto cleanup =
+                make_scope_exit([&] { checked(component.uninit(), "retire the world component"); });
+            if (!checked(component.init(**world), "initialize the world component"))
+                return;
+            auto main = component.eval<Json>(R"LUA(
+      world.setProperty("permissionProbe", "main")
+      return {world.size()[1], world.magnitude({3, 4}), #world.entityQuery({16, 16}, 2)}
+    )LUA");
+            if (!checked(main, "use the main world's geometry, query and mutation bindings") ||
+                !GameTest::check(*main == Json(JsonArray{width, 5, 0}),
+                                 "the main context retains all world bindings"))
+                return;
+            auto savedSize = component.context()->get_path<LuaFunction>("world.size");
+            if (!checked(savedSize, "save a borrowed main-context callback"))
+                return;
+            auto worker = component.eval<RpcPromise<Json>>(R"LUA(
+      local name = threads.create({name = "world-permissions", logMapped = false,
+        scripts = {probe = {"/world-permissions-worker.lua"}}})
+      return threads.sendMessage(name, "capabilities")
+    )LUA");
+            if (!checked(worker, "send the permission query to the Lua worker") ||
+                !GameTest::check(worker->has_value(), "the worker request returns a real promise"))
+                return;
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            auto status = (**worker).status();
+            while (status && *status == RpcPromiseStatus::Pending &&
+                   std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                status = (**worker).status();
+            }
+            auto reply = (**worker).result();
+            auto marker = (*world)->get_property("permissionProbe", {});
+            if (!checked(reply, "receive the Lua worker's capability receipt") ||
+                !GameTest::check(*reply == Json(JsonArray{width, 5, "nil", false}),
+                                 "the worker uses current-world geometry without query or write "
+                                 "permissions") ||
+                !checked(marker, "read the persisted world marker") ||
+                !GameTest::check(*marker == Json("main"), "the worker did not mutate the world") ||
+                !checked(component.uninit(), "shut down the active world component"))
+                return;
+            cleanup.release();
+            auto expired = savedSize->invoke<Vec2U>();
+            GameTest::check(!expired &&
+                                std::string_view(expired.error().what())
+                                    .contains("Lua callback scope is retired"),
+                            "a saved world callback cannot survive session retirement");
         }
     });
 

@@ -21,7 +21,8 @@ import star.config_lua_bindings;
 
 namespace Star {
 
-ScriptableThread::ScriptableThread(Json parameters, String name, LuaBaseComponent& parent)
+ScriptableThread::ScriptableThread(Json parameters, String name, LuaBaseComponent& parent,
+                                   StringMap<LuaCallbacks> callbacks)
     : Thread("ScriptableThread: " + name),
       parameters_(std::move(parameters)),
       name_(std::move(name)),
@@ -30,15 +31,17 @@ ScriptableThread::ScriptableThread(Json parameters, String name, LuaBaseComponen
       pause_(false),
       errorOccurred_(false),
       shouldExpire_(false),
-      parent_(parent) {}
+      parent_(parent),
+      threadCallbacks_(std::move(callbacks)) {}
 
 std::expected<std::shared_ptr<ScriptableThread>, StarException>
-ScriptableThread::create(Json parameters, LuaBaseComponent& parent) {
+ScriptableThread::create(Json parameters, LuaBaseComponent& parent,
+                         StringMap<LuaCallbacks> callbacks) {
     auto name = parameters.get_string("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto thread = std::shared_ptr<ScriptableThread>(
-        new ScriptableThread(std::move(parameters), std::move(*name), parent));
+    auto thread = std::shared_ptr<ScriptableThread>(new ScriptableThread(
+        std::move(parameters), std::move(*name), parent, std::move(callbacks)));
     auto root = LuaRoot::create(parent.root());
     if (!root)
         return std::unexpected(std::move(root.error()));
@@ -65,10 +68,10 @@ ScriptableThread::create(Json parameters, LuaBaseComponent& parent) {
         return std::unexpected(std::move(limit.error()));
     if (*limit)
         thread->luaRoot_->lua_engine().set_instruction_limit(**limit);
-    auto callbacks = thread->make_thread_callbacks_();
-    if (!callbacks)
-        return std::unexpected(std::move(callbacks.error()));
-    thread->luaRoot_->add_callbacks("thread", *callbacks);
+    auto threadCallbacks = thread->make_thread_callbacks_();
+    if (!threadCallbacks)
+        return std::unexpected(std::move(threadCallbacks.error()));
+    thread->luaRoot_->add_callbacks("thread", *threadCallbacks);
     auto configCallbacks = lua_bindings::make_config_callbacks(
         [owner = std::ref(*thread)](String const& name, Json const& def) {
             return owner.get().config_value_(name, def);
@@ -84,82 +87,6 @@ ScriptableThread::~ScriptableThread() {
         EmergencyLog::error("Error stopping ScriptableThread: {}",
                             Star::output_exception(result.error(), true));
     scriptContexts_.clear();
-}
-
-std::expected<void, StarException> ScriptableThread::add_callbacks(String const& group,
-                                                                   LuaCallbacks const& callbacks) {
-    if (threadCallbacks_.contains(group))
-        return {};
-    List<std::shared_ptr<ScriptComponent>> changed;
-    for (auto const& p : scriptContexts_) {
-        auto result = p.second->add_callbacks(group, callbacks);
-        if (result) {
-            result = p.second->add_thread_callbacks(group, callbacks);
-            if (!result) {
-                if (auto rollback = p.second->remove_callbacks(group); !rollback)
-                    EmergencyLog::error("Error rolling back script thread callbacks: {}",
-                                        Star::output_exception(rollback.error(), true));
-            }
-        }
-        if (!result) {
-            for (auto const& component : changed) {
-                if (auto rollback = component->remove_callbacks(group); !rollback)
-                    EmergencyLog::error("Error rolling back script thread callbacks: {}",
-                                        Star::output_exception(rollback.error(), true));
-                if (auto rollback = component->remove_thread_callbacks(group); !rollback)
-                    EmergencyLog::error("Error rolling back nested thread callbacks: {}",
-                                        Star::output_exception(rollback.error(), true));
-            }
-            return std::unexpected(std::move(result.error()));
-        }
-        changed.push_back(p.second);
-    }
-    threadCallbacks_.insert(group, callbacks);
-    return {};
-}
-
-std::expected<void, StarException> ScriptableThread::remove_callbacks(String const& group) {
-    auto callbacks = threadCallbacks_.find_ref(group);
-    if (!callbacks)
-        return {};
-    struct RemovedCallbacks {
-        std::shared_ptr<ScriptComponent> component;
-        bool callbacks;
-        bool threadCallbacks;
-    };
-    List<RemovedCallbacks> changed;
-    auto rollback = [&](StarException error) -> std::expected<void, StarException> {
-        for (auto const& removed : changed) {
-            if (removed.callbacks) {
-                if (auto restored = removed.component->add_callbacks(group, callbacks->get());
-                    !restored)
-                    error =
-                        restored.error().with_related(error,
-                                                      "Original script callback removal failure");
-            }
-            if (removed.threadCallbacks) {
-                if (auto restored =
-                        removed.component->add_thread_callbacks(group, callbacks->get());
-                    !restored)
-                    error =
-                        restored.error().with_related(error,
-                                                      "Original script callback removal failure");
-            }
-        }
-        return std::unexpected(std::move(error));
-    };
-    for (auto const& p : scriptContexts_) {
-        auto removed = p.second->remove_callbacks(group);
-        if (!removed)
-            return rollback(std::move(removed.error()));
-        changed.push_back({.component = p.second, .callbacks = *removed, .threadCallbacks = false});
-        auto removedThread = p.second->remove_thread_callbacks(group);
-        if (!removedThread)
-            return rollback(std::move(removedThread.error()));
-        changed.back().threadCallbacks = *removedThread;
-    }
-    threadCallbacks_.remove(group);
-    return {};
 }
 
 std::expected<bool, StarException> ScriptableThread::start() {
@@ -393,19 +320,9 @@ std::expected<void, StarException> ScriptableThread::update_() {
         messages = std::move(messages_);
     }
     for (auto& message : messages) {
-        auto response = receive_message_(message.message, message.args);
-        std::expected<void, StarException> settled;
-        if (!response) {
-            settled = message.promise.fail(Star::print_exception(response.error(), false));
-            if (!error)
-                error = std::move(response.error());
-        } else if (!*response) {
-            settled = message.promise.fail("Message not handled by thread");
-        } else if (std::holds_alternative<RpcPromise<Json>>(**response)) {
-            settled = message.promise.chain(std::get<RpcPromise<Json>>(**response));
-        } else {
-            settled = message.promise.fulfill(std::get<Json>(**response));
-        }
+        auto settled = settle_message_response(message.promise,
+                                               receive_message_(message.message, message.args),
+                                               "Message not handled by thread", error);
         if (!settled) {
             if (!error)
                 error = std::move(settled.error());

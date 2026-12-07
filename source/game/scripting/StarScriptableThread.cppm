@@ -26,8 +26,9 @@ public:
 
     using ScriptComponent = LuaMessageScript;
 
+    // Callback groups are fixed when the worker is created, including for restarts.
     [[nodiscard]] static std::expected<std::shared_ptr<ScriptableThread>, StarException>
-    create(Json parameters, LuaBaseComponent& parent);
+    create(Json parameters, LuaBaseComponent& parent, StringMap<LuaCallbacks> callbacks = {});
     ~ScriptableThread() override;
 
     [[nodiscard]] std::expected<bool, StarException> start();
@@ -44,14 +45,11 @@ public:
     //
     [[nodiscard]] std::expected<void, StarException> pass_message(Message&& message);
 
-    // expected to be run before the thread is started or after it is stopped!
-    [[nodiscard]] std::expected<void, StarException> add_callbacks(String const& groupName,
-                                                                   LuaCallbacks const& callbacks);
-    [[nodiscard]] std::expected<void, StarException> remove_callbacks(String const& groupName);
 protected:
     [[nodiscard]] std::expected<void, StarException> run() override;
 private:
-    ScriptableThread(Json parameters, String name, LuaBaseComponent& parent);
+    ScriptableThread(Json parameters, String name, LuaBaseComponent& parent,
+                     StringMap<LuaCallbacks> callbacks);
     void request_stop_();
     [[nodiscard]] std::expected<void, StarException> update_();
     [[nodiscard]] MessageResponseResult receive_message_(String const& message,
@@ -80,7 +78,7 @@ private:
 
     std::reference_wrapper<LuaBaseComponent> parent_;
 
-    StringMap<LuaCallbacks> threadCallbacks_;
+    StringMap<LuaCallbacks> const threadCallbacks_;
 
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_thread_callbacks_();
     [[nodiscard]] std::expected<Json, StarException> config_value_(String const& name,

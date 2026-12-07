@@ -12,6 +12,9 @@ namespace lua_bindings {
                                                                                      World& world);
 [[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(Root& root,
                                                                               World& world);
+// Extend the thread-safe base for the main world context only.
+[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(
+    World& world, LuaCallbacks callbacks);
 }  // namespace lua_bindings
 }  // namespace Star
 

@@ -1113,35 +1113,50 @@ TEST(LuaTest, CoroutineInstallsRetainedAndRevocableCallbacks) {
     ASSERT_TRUE(context);
     LuaCallbacks values;
     ASSERT_TRUE(values.register_callback("vector", [] { return Vec3F(3, 4, 0); }));
+    auto [source, keeper] = RpcPromise<Json>::make_pair();
+    ASSERT_TRUE(values.register_callback("promise", [&source] { return source; }));
     LuaCallbacks factory;
     ASSERT_TRUE(
         factory.register_callback("make", [&values]() -> LuaCallbacks const& { return values; }));
     std::stop_source lifetime;
-    ASSERT_TRUE(context->set_callbacks("factory", factory.with_lifetime(lifetime.get_token())));
-    ASSERT_TRUE(context->set_callbacks("factory", values));
+    std::stop_source skippedLifetime;
+    ASSERT_TRUE(skippedLifetime.request_stop());
+    ASSERT_TRUE(context->set_callbacks("factory", factory, lifetime.get_token()));
+    ASSERT_TRUE(context->set_callbacks("factory", values, skippedLifetime.get_token()));
     ASSERT_TRUE(context->set("occupied", false));
-    ASSERT_TRUE(context->set_callbacks("occupied", values));
+    ASSERT_TRUE(context->set_callbacks("occupied", values, skippedLifetime.get_token()));
+    std::stop_source ambientLifetime;
+    engine.set_promise_lifetime(ambientLifetime.get_token());
     auto installed = context->load(R"LUA(
     assert(occupied == false)
     local co = coroutine.create(function()
       local group = factory.make()
       local v = group.vector()
       assert(v:magnitude() == 5)
+      scoped_promise = group.promise()
       return group.vector, v.magnitude
     end)
     local ok, vector, magnitude = coroutine.resume(co)
     assert(ok, vector)
     saved_vector, saved_method = vector, magnitude
+    saved_factory = factory.make
     factory = nil
   )LUA");
     ASSERT_TRUE(installed) << installed.error().what();
+    ASSERT_TRUE(context->set("ambient_promise", source));
     ASSERT_TRUE(engine.collect_garbage());
     EXPECT_EQ(context->eval<int>("saved_method(saved_vector())"), 5);
     ASSERT_TRUE(lifetime.request_stop());
-    auto revoked = context->eval<LuaValue>("saved_vector()");
-    ASSERT_FALSE(revoked);
-    EXPECT_NE(std::string_view(revoked.error().what()).find("scope is retired"),
-              std::string_view::npos);
+    for (auto call : {"saved_vector()", "saved_factory()"}) {
+        auto revoked = context->eval<LuaValue>(String(std::string_view(call)));
+        ASSERT_FALSE(revoked);
+        EXPECT_NE(std::string_view(revoked.error().what()).find("scope is retired"),
+                  std::string_view::npos);
+    }
+    EXPECT_EQ(context->eval<bool>("scoped_promise:cancelled() and not ambient_promise:finished()"),
+              true);
+    ASSERT_TRUE(keeper.fulfill(Json(77)));
+    EXPECT_EQ(context->eval<int>("ambient_promise:result()"), 77);
     EXPECT_EQ(context->eval<int>("6 * 7"), 42);
 }
 

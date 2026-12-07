@@ -630,12 +630,11 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
     if (!callScriptNameResult)
         return std::unexpected(std::move(callScriptNameResult.error()));
     auto callScript = std::move(*callScriptNameResult);
-    auto callScriptArgsOptionalResult =
-        options.get<std::optional<List<LuaValue>>>("callScriptArgs");
-    if (!callScriptArgsOptionalResult)
-        return std::unexpected(std::move(callScriptArgsOptionalResult.error()));
-    auto callScriptArgsOptional = std::move(*callScriptArgsOptionalResult);
-    auto callScriptArgs = std::move(callScriptArgsOptional).value_or(List<LuaValue>{});
+    auto callScriptArgsResult = options.get<std::optional<List<LuaValue>>>("callScriptArgs");
+    if (!callScriptArgsResult)
+        return std::unexpected(std::move(callScriptArgsResult.error()));
+    LuaVariadic<LuaValue> callScriptArgs(
+        std::move(*callScriptArgsResult).value_or(List<LuaValue>{}));
     auto callScriptResultOptionalResult = options.get<std::optional<LuaValue>>("callScriptResult");
     if (!callScriptResultOptionalResult)
         return std::unexpected(std::move(callScriptResultOptionalResult.error()));
@@ -689,8 +688,7 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
     auto geometry = world.geometry();
 
     auto innerSelector =
-        [=, &callScriptArgs](
-            std::shared_ptr<EntityT> const& entity) -> std::expected<bool, StarException> {
+        [&](std::shared_ptr<EntityT> const& entity) -> std::expected<bool, StarException> {
         if (selector) {
             auto selectedResult = selector(entity);
             if (!selectedResult)
@@ -711,8 +709,7 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
             if (!scriptedEntity || !scriptedEntity->is_master())
                 return false;
 
-            auto scriptResult =
-                scriptedEntity->call_script(*callScript, lua_unpack(callScriptArgs));
+            auto scriptResult = scriptedEntity->call_script(*callScript, callScriptArgs);
             if (!scriptResult)
                 return std::unexpected(std::move(scriptResult.error()));
             auto& res = *scriptResult;
@@ -720,10 +717,11 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 return false;
         }
 
-        auto position = entity->position();
-        if (globalQuery) {
+        if (globalQuery)
             return true;
-        } else if (boundMode == EntityBoundMode::MetaBoundBox) {
+
+        auto position = entity->position();
+        if (boundMode == EntityBoundMode::MetaBoundBox) {
             // If using MetaBoundBox, the regular line / box query methods already
             // enforce collision with MetaBoundBox
             if (radiusQuery)
@@ -905,12 +903,8 @@ entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F co
     return callbacks;
 }
 
-[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(Root& root,
-                                                                              World& world) {
-    auto baseCallbacks = make_world_thread_callbacks(root, world);
-    if (!baseCallbacks)
-        return std::unexpected(std::move(baseCallbacks.error()));
-    LuaCallbacks callbacks = std::move(*baseCallbacks);
+[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(
+    World& world, LuaCallbacks callbacks) {
 
     if (auto result = add_world_environment_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
@@ -1834,6 +1828,14 @@ entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F co
     }
 
     return callbacks;
+}
+
+[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(Root& root,
+                                                                              World& world) {
+    auto baseCallbacks = make_world_thread_callbacks(root, world);
+    if (!baseCallbacks)
+        return std::unexpected(std::move(baseCallbacks.error()));
+    return make_world_callbacks(world, std::move(*baseCallbacks));
 }
 
 std::expected<void, StarException> add_world_debug_callbacks(Root& root, LuaCallbacks& callbacks) {

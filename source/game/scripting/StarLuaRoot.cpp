@@ -290,10 +290,7 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
         }
     }
     for (auto const& callbacks : luaCallbacks_) {
-        auto result = loadLifetime.stop_possible()
-                          ? context.set_callbacks(callbacks.first,
-                                                  callbacks.second.with_lifetime(loadLifetime))
-                          : context.set_callbacks(callbacks.first, callbacks.second);
+        auto result = context.set_callbacks(callbacks.first, callbacks.second, loadLifetime);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }

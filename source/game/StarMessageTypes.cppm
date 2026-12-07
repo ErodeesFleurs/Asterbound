@@ -24,6 +24,23 @@ to_message_promise(MessageResponseResult response, std::string_view unhandledRea
         return RpcPromise<Json>::make_fulfilled(std::get<Json>(std::move(value)));
     return std::get<RpcPromise<Json>>(std::move(value));
 }
+
+// Preserve the first dispatch error separately from errors settling the keeper.
+[[nodiscard]] inline std::expected<void, StarException>
+settle_message_response(RpcPromiseKeeper<Json>& keeper, MessageResponseResult response,
+                        std::string_view unhandledReason, std::optional<StarException>& error) {
+    if (!response) {
+        auto settled = keeper.fail(Star::print_exception(response.error(), false));
+        if (!error)
+            error = std::move(response.error());
+        return settled;
+    }
+    if (!*response)
+        return keeper.fail(String(unhandledReason));
+    if (auto promise = std::get_if<RpcPromise<Json>>(&**response))
+        return keeper.chain(std::move(*promise));
+    return keeper.fulfill(std::get<Json>(std::move(**response)));
+}
 }  // namespace Star
 
 export module star.message_types;
@@ -33,4 +50,5 @@ using ::Star::ServerCommandResult;
 using ::Star::ChainableJsonMessageResponse;
 using ::Star::MessageResponseResult;
 using ::Star::to_message_promise;
+using ::Star::settle_message_response;
 }  // namespace Star

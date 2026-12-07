@@ -191,7 +191,7 @@ public:
     [[nodiscard]] std::expected<LuaStackValue, StarException> create_table(int narr = 0,
                                                                            int nrec = 0) const;
     [[nodiscard]] std::expected<void, StarException>
-    push_callback_table(LuaCallbacks const& callbacks) const;
+    push_callback_table(LuaCallbacks const& callbacks, std::stop_token lifetime = {}) const;
     template <typename Container>
     [[nodiscard]] std::expected<void, StarException> push_array(Container const& values) const;
     template <typename Container>
@@ -462,10 +462,6 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> merge(LuaCallbacks const& callbacks);
 
-    // Borrowed callbacks installed by an owner may outlive its Lua context.
-    // Retired scopes reject even saved Lua function values before dereferencing.
-    LuaCallbacks with_lifetime(std::stop_token lifetime) const;
-
     StringMap<lua_detail::LuaWrappedFunction> const& callbacks() const;
 private:
     StringMap<lua_detail::LuaWrappedFunction> callbacks_;
@@ -572,8 +568,10 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_require_function(RequireFunction requireFunction);
 
+    // Do not replace existing globals. A retired lifetime rejects even saved Lua functions.
     [[nodiscard]] std::expected<void, StarException>
-    set_callbacks(String const& tableName, LuaCallbacks const& callbacks) const;
+    set_callbacks(String const& tableName, LuaCallbacks const& callbacks,
+                  std::stop_token lifetime = {}) const;
 
     // Resolve at every call, without promoting the function to a registry root.
 

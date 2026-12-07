@@ -481,11 +481,11 @@ private:
             auto callbacks = create();
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
-            cached.emplace(callbacks->with_lifetime(lifetime_.get_token()));
+            cached.emplace(std::move(*callbacks));
         }
         // Reuse definitions, not Lua closures: each installation copies the callable
         // into this context's own callback table, so mutable captures stay independent.
-        return context.set_callbacks(name, *cached);
+        return context.set_callbacks(name, *cached, lifetime_.get_token());
     }
 
     [[nodiscard]] std::expected<Json, StarException>

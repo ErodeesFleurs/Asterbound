@@ -75,6 +75,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> add_callbacks(String groupName,
                                                                    LuaCallbacks callbacks);
     [[nodiscard]] std::expected<bool, StarException> remove_callbacks(String const& groupName);
+    // Children take a snapshot at creation. No group changes while any child is unjoined.
     [[nodiscard]] std::expected<void, StarException> add_thread_callbacks(String groupName,
                                                                           LuaCallbacks callbacks);
     [[nodiscard]] std::expected<bool, StarException>
@@ -147,6 +148,7 @@ private:
     friend class LuaScriptAnimation;
     friend class LuaScriptWorld;
     static thread_local std::optional<std::reference_wrapper<LuaBaseComponent>> gActiveComponent;
+    bool has_unjoined_threads_() const;
 
     Root& root_;
     StringList scripts_;
@@ -230,20 +232,17 @@ private:
     struct ThreadMessage {
         String originThread;
         String message;
-        JsonArray args;
+        LuaVariadic<Json> args;
         RpcPromiseKeeper<Json> promise;
     };
+    [[nodiscard]] std::expected<void, StarException> drain_thread_messages_();
     [[nodiscard]] MessageResponseResult handle_thread_message_(ThreadMessage const& message);
     LuaBaseComponent& host_;
     Periodic updatePeriodic_;
     mutable float lastDt_;
     List<ThreadMessage> threadMessages_;
     mutable std::recursive_mutex threadMessageMutex_;
-    struct ThreadMessageHandler {
-        std::optional<LuaFunction> function;
-        String name;
-    };
-    StringMap<ThreadMessageHandler> threadMessageHandlers_;
+    StringMap<LuaFunction> threadMessageHandlers_;
 };
 
 class LuaScriptWorld {
@@ -271,10 +270,9 @@ public:
     void context_shutdown();
 private:
     struct MessageHandler {
-        std::optional<LuaFunction> function;
-        String name;
-        bool passName = true;
-        bool localOnly = false;
+        LuaFunction function;
+        bool passName;
+        bool localOnly;
     };
     LuaBaseComponent& host_;
     StringMap<MessageHandler> messageHandlers_;
@@ -401,39 +399,8 @@ LuaScriptUpdate::update_(V&&... args) {
         "update", "Exception while updating Lua session",
         LuaBaseComponent::ErrorPolicy::KeepContext,
         [&]() -> std::expected<std::optional<Ret>, StarException> {
-            List<ThreadMessage> messages;
-            {
-                std::unique_lock locker(threadMessageMutex_, std::defer_lock);
-                lock_with_diagnostics(locker);
-                messages = std::move(threadMessages_);
-            }
-            std::optional<StarException> error;
-            for (auto& message : messages) {
-                auto response = handle_thread_message_(message);
-                std::expected<void, StarException> settled;
-                if (!response) {
-                    settled = message.promise.fail(Star::print_exception(response.error(), false));
-                    if (!error)
-                        error = std::move(response.error());
-                } else if (!*response) {
-                    settled = message.promise.fail("Message not handled");
-                } else if (std::holds_alternative<RpcPromise<Json>>(**response)) {
-                    settled = message.promise.chain(std::get<RpcPromise<Json>>(**response));
-                } else {
-                    settled = message.promise.fulfill(std::get<Json>(**response));
-                }
-                if (!settled) {
-                    if (error)
-                        error =
-                            LuaBaseComponent::combine_errors(std::move(*error),
-                                                             std::move(settled.error()),
-                                                             "Error settling Lua thread message");
-                    else
-                        error = std::move(settled.error());
-                }
-            }
-            if (error)
-                return std::unexpected(std::move(*error));
+            if (auto drained = drain_thread_messages_(); !drained)
+                return std::unexpected(std::move(drained.error()));
             if (!updatePeriodic_.tick())
                 return std::optional<Ret>{};
             if (auto cleaned = host_.clean_threads(); !cleaned)

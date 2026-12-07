@@ -94,8 +94,8 @@ std::expected<void, StarException> LuaBaseComponent::add_callbacks(String groupN
         // Component-owned groups override inherited root/script tables.
         if (auto result = context_->remove(groupName); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = context_->set_callbacks(groupName, group.callbacks.with_lifetime(
-                                                                 group.scope.get_token()));
+        if (auto result =
+                context_->set_callbacks(groupName, group.callbacks, group.scope.get_token());
             !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -142,43 +142,27 @@ std::expected<void, StarException> LuaBaseComponent::add_thread_callbacks(String
         return std::unexpected(
             LuaComponentException::
                 format("Duplicate thread callbacks named '{}' in LuaBaseComponent", groupName));
-    List<std::shared_ptr<ScriptableThread>> changed;
-    for (auto const& p : threads_) {
-        if (auto result = p.second->add_callbacks(groupName, callbacks); !result) {
-            for (auto const& thread : changed) {
-                if (auto rollback = thread->remove_callbacks(groupName); !rollback)
-                    result.error() =
-                        result.error().with_related(rollback.error(),
-                                                    "Error rolling back thread callbacks");
-            }
-            return std::unexpected(std::move(result.error()));
-        }
-        changed.push_back(p.second);
-    }
+    if (has_unjoined_threads_())
+        return std::unexpected(
+            LuaComponentException("Cannot add Lua thread callbacks before all child threads join"));
     threadCallbacks_.insert(std::move(groupName), std::move(callbacks));
     return {};
 }
 
 std::expected<bool, StarException>
 LuaBaseComponent::remove_thread_callbacks(String const& groupName) {
-    auto callbacks = threadCallbacks_.find_ref(groupName);
-    if (!callbacks)
+    if (!threadCallbacks_.contains(groupName))
         return false;
-    List<std::shared_ptr<ScriptableThread>> changed;
-    for (auto const& p : threads_) {
-        if (auto removed = p.second->remove_callbacks(groupName); !removed) {
-            for (auto const& thread : changed) {
-                if (auto restored = thread->add_callbacks(groupName, callbacks->get()); !restored)
-                    removed.error() =
-                        restored.error().with_related(removed.error(),
-                                                      "Original thread callback removal failure");
-            }
-            return std::unexpected(std::move(removed.error()));
-        }
-        changed.push_back(p.second);
-    }
+    if (has_unjoined_threads_())
+        return std::unexpected(LuaComponentException(
+            "Cannot remove Lua thread callbacks before all child threads join"));
     threadCallbacks_.remove(groupName);
     return true;
+}
+
+bool LuaBaseComponent::has_unjoined_threads_() const {
+    return std::ranges::any_of(threads_,
+                               [](auto const& entry) { return !entry.second->is_joined(); });
 }
 
 bool LuaBaseComponent::auto_reinit() const {
@@ -354,8 +338,8 @@ std::expected<void, StarException> LuaBaseComponent::context_setup() {
         p.second.scope = std::stop_source{};
         if (auto result = context_->remove(p.first); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = context_->set_callbacks(p.first, p.second.callbacks.with_lifetime(
-                                                               p.second.scope.get_token()));
+        if (auto result =
+                context_->set_callbacks(p.first, p.second.callbacks, p.second.scope.get_token());
             !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -533,16 +517,10 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                        auto named = parameters.set("name", *name);
                                        if (!named)
                                            return std::unexpected(std::move(named.error()));
-                                       auto thread =
-                                           ScriptableThread::create(std::move(*named), self);
+                                       auto thread = ScriptableThread::create(
+                                           std::move(*named), self, self.threadCallbacks_);
                                        if (!thread)
                                            return std::unexpected(std::move(thread.error()));
-                                       for (auto const& p : self.threadCallbacks_) {
-                                           if (auto added =
-                                                   (*thread)->add_callbacks(p.first, p.second);
-                                               !added)
-                                               return std::unexpected(std::move(added.error()));
-                                       }
                                        (*thread)->set_pause(false);
                                        if (auto started = (*thread)->start(); !started)
                                            return std::unexpected(std::move(started.error()));
@@ -716,30 +694,47 @@ RpcPromise<Json> LuaScriptUpdate::thread_pass_message(String const& thread, Stri
     return pair.first;
 }
 
+std::expected<void, StarException> LuaScriptUpdate::drain_thread_messages_() {
+    List<ThreadMessage> messages;
+    {
+        std::unique_lock locker(threadMessageMutex_, std::defer_lock);
+        lock_with_diagnostics(locker);
+        messages = std::move(threadMessages_);
+    }
+    std::optional<StarException> error;
+    for (auto& message : messages) {
+        auto settled = settle_message_response(message.promise, handle_thread_message_(message),
+                                               "Message not handled", error);
+        if (!settled) {
+            if (error)
+                error = LuaBaseComponent::combine_errors(std::move(*error),
+                                                          std::move(settled.error()),
+                                                          "Error settling Lua thread message");
+            else
+                error = std::move(settled.error());
+        }
+    }
+    if (error)
+        return std::unexpected(std::move(*error));
+    return {};
+}
+
 [[nodiscard]] MessageResponseResult
 LuaScriptUpdate::handle_thread_message_(ThreadMessage const& message) {
-    return host_.execute<
-        ChainableJsonMessageResponse>(message.message,
-                                      "Exception while invoking Lua thread message handler",
-                                      LuaBaseComponent::ErrorPolicy::DisableContext,
-                                      [&]() -> MessageResponseResult {
-                                          auto handler =
-                                              threadMessageHandlers_.find_ref(message.message);
-                                          if (!handler || !handler->get().function)
-                                              return std::optional<ChainableJsonMessageResponse>{};
-                                          auto function = *handler->get().function;
-                                          auto result = host_.script_result(
-                                              function.invoke<
-                                                  ChainableJsonMessageResponse>(message
-                                                                                    .originThread,
-                                                                                message.message,
-                                                                                lua_unpack(
-                                                                                    message.args)));
-                                          if (!result)
-                                              return std::unexpected(std::move(result.error()));
-                                          return std::optional<ChainableJsonMessageResponse>(
-                                              std::move(*result));
-                                      });
+    return host_.execute<ChainableJsonMessageResponse>(
+        message.message, "Exception while invoking Lua thread message handler",
+        LuaBaseComponent::ErrorPolicy::DisableContext, [&]() -> MessageResponseResult {
+            auto handler = threadMessageHandlers_.find_ref(message.message);
+            if (!handler)
+                return std::optional<ChainableJsonMessageResponse>{};
+            // Keep the function alive if Lua removes or replaces its map entry.
+            auto function = handler->get();
+            auto result = host_.script_result(function.invoke<ChainableJsonMessageResponse>(
+                message.originThread, message.message, message.args));
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+            return std::optional<ChainableJsonMessageResponse>(std::move(*result));
+        });
 }
 
 [[nodiscard]] std::expected<void, StarException>
@@ -748,15 +743,11 @@ LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
             callbacks.register_callback("setMessageHandler",
                                         [&self = *this](String message,
                                                         std::optional<LuaFunction> handler) {
-                                            if (handler) {
-                                                ThreadMessageHandler info;
-                                                info.name = message;
-                                                info.function = std::move(handler);
-                                                self.threadMessageHandlers_.set(message,
-                                                                                std::move(info));
-                                            } else {
+                                            if (handler)
+                                                self.threadMessageHandlers_.set(
+                                                    std::move(message), std::move(*handler));
+                                            else
                                                 self.threadMessageHandlers_.remove(message);
-                                            }
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -813,16 +804,17 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
     }
     if (auto result = host_.set_lua_root(world.lua_root()); !result)
         return std::unexpected(std::move(result.error()));
-    auto worldCallbacks = lua_bindings::make_world_callbacks(host_.root(), world);
+    auto threadWorldCallbacks = lua_bindings::make_world_thread_callbacks(host_.root(), world);
+    if (!threadWorldCallbacks)
+        return std::unexpected(std::move(threadWorldCallbacks.error()));
+    auto worldCallbacks = lua_bindings::make_world_callbacks(world, *threadWorldCallbacks);
     if (!worldCallbacks)
         return std::unexpected(std::move(worldCallbacks.error()));
     if (auto result = host_.add_callbacks("world", std::move(*worldCallbacks)); !result)
         return std::unexpected(std::move(result.error()));
     auto result = [&]() -> std::expected<void, StarException> {
-        auto callbacks = lua_bindings::make_world_thread_callbacks(host_.root(), world);
-        if (!callbacks)
-            return std::unexpected(std::move(callbacks.error()));
-        if (auto added = host_.add_thread_callbacks("world", std::move(*callbacks)); !added)
+        if (auto added = host_.add_thread_callbacks("world", std::move(*threadWorldCallbacks));
+            !added)
             return std::unexpected(std::move(added.error()));
         auto threadCallbacks = world.lua_thread_callbacks();
         if (!threadCallbacks)
@@ -883,34 +875,33 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
                                         [&self = *this](std::variant<String, Json> message,
                                                         std::optional<LuaFunction> handler)
                                             -> std::expected<void, StarException> {
-                                            MessageHandler info;
-                                            if (std::holds_alternative<Json>(message)) {
-                                                auto const& config = std::get<Json>(message);
-                                                auto passName = config.get_bool("passName", false);
-                                                if (!passName)
+                                            bool passName = true;
+                                            bool localOnly = false;
+                                            String name;
+                                            if (auto config = std::get_if<Json>(&message)) {
+                                                auto pass = config->get_bool("passName", false);
+                                                if (!pass)
+                                                    return std::unexpected(std::move(pass.error()));
+                                                auto local = config->get_bool("localOnly", false);
+                                                if (!local)
+                                                    return std::unexpected(std::move(local.error()));
+                                                auto configuredName = config->get_string("name");
+                                                if (!configuredName)
                                                     return std::unexpected(
-                                                        std::move(passName.error()));
-                                                auto localOnly =
-                                                    config.get_bool("localOnly", false);
-                                                if (!localOnly)
-                                                    return std::unexpected(
-                                                        std::move(localOnly.error()));
-                                                auto name = config.get_string("name");
-                                                if (!name)
-                                                    return std::unexpected(std::move(name.error()));
-                                                info.passName = *passName;
-                                                info.localOnly = *localOnly;
-                                                info.name = std::move(*name);
+                                                        std::move(configuredName.error()));
+                                                passName = *pass;
+                                                localOnly = *local;
+                                                name = std::move(*configuredName);
                                             } else {
-                                                info.name = std::move(std::get<String>(message));
+                                                name = std::get<String>(std::move(message));
                                             }
-                                            if (handler) {
-                                                info.function = std::move(handler);
-                                                auto name = info.name;
-                                                self.messageHandlers_.set(name, std::move(info));
-                                            } else {
-                                                self.messageHandlers_.remove(info.name);
-                                            }
+                                            if (handler)
+                                                self.messageHandlers_.set(
+                                                    std::move(name),
+                                                    MessageHandler{std::move(*handler), passName,
+                                                                   localOnly});
+                                            else
+                                                self.messageHandlers_.remove(name);
                                             return {};
                                         });
         !result)
@@ -924,12 +915,10 @@ LuaScriptMessages::handle_message(String const& message, bool local, JsonArray c
         message, "Exception while invoking Lua message handler",
         LuaBaseComponent::ErrorPolicy::DisableContext, [&]() -> MessageResponseResult {
             auto handler = messageHandlers_.find_ref(message);
-            if (!handler || !handler->get().function || (handler->get().localOnly && !local))
+            if (!handler || (handler->get().localOnly && !local))
                 return std::optional<ChainableJsonMessageResponse>{};
             // Lua can replace/remove this handler or request a reload while it runs.
-            auto function = *handler->get().function;
-            bool localOnly = handler->get().localOnly;
-            bool passName = handler->get().passName;
+            auto [function, passName, localOnly] = handler->get();
             auto result = host_.script_result(
                 [&]() -> std::expected<ChainableJsonMessageResponse, StarException> {
                     if (localOnly) {
