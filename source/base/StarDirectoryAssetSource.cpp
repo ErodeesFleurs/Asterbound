@@ -51,7 +51,6 @@ public:
         std::error_code error;
         return std::filesystem::equivalent(path_, ancestor.path_, error) && !error;
     }
-
 private:
     std::filesystem::path path_;
 #ifndef STAR_SYSTEM_FAMILY_WINDOWS
@@ -66,7 +65,10 @@ public:
     [[nodiscard]] std::expected<bool, StarException> ignores(String const& assetPath) {
         constexpr std::array<std::string_view, 2> METADATA_PATTERNS{"^/_metadata$",
                                                                     "^/\\.metadata$"};
-        auto count = patterns_.size() + METADATA_PATTERNS.size();
+        auto const& bytes = assetPath.utf8();
+        auto count = patterns_.size();
+        if (bytes.size() > 1 && (bytes[1] == '_' || bytes[1] == '.'))
+            count += METADATA_PATTERNS.size();
         for (std::size_t i = 0; i != count; ++i) {
             if (i == compiled_.size()) {
                 // Never compile an unreachable suffix: an earlier match can mask an invalid regex.
@@ -238,7 +240,19 @@ std::expected<String, StarException> DirectoryAssetSource::to_filesystem(String 
 }
 
 std::expected<void, StarException> DirectoryAssetSource::set_metadata(JsonObject metadata) {
-    if (metadata != metadata_) {
+    if (metadata.empty() && metadata_.empty())
+        return {};
+    auto printed = Json(metadata).print_json(2, true);
+    if (!printed)
+        return std::unexpected(std::move(printed.error()));
+    bool needsWrite = true;
+    if (metadata == metadata_) {
+        auto previous = Json(metadata_).print_json(2, true);
+        if (!previous)
+            return std::unexpected(std::move(previous.error()));
+        needsWrite = *previous != *printed;
+    }
+    if (needsWrite) {
         auto filesystem =
             to_filesystem(usesDotMetadata_ ? String("/.metadata") : String("/_metadata"));
         if (!filesystem)
@@ -248,15 +262,12 @@ std::expected<void, StarException> DirectoryAssetSource::set_metadata(JsonObject
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
         } else {
-            auto printed = Json(metadata).print_json(2, true);
-            if (!printed)
-                return std::unexpected(std::move(printed.error()));
             auto written = File::write_file(*printed, *filesystem);
             if (!written)
                 return std::unexpected(std::move(written.error()));
         }
-        metadata_ = std::move(metadata);
     }
+    metadata_ = std::move(metadata);
     return {};
 }
 
@@ -304,10 +315,22 @@ std::expected<void, StarException> DirectoryAssetSource::scan_(
         for (auto const& [name, isDirectory] : *entries) {
             String assetPath = assetDirectory + name;
             if (isDirectory) {
-                auto filesystem = to_filesystem(assetPath);
-                if (!filesystem)
-                    return std::unexpected(std::move(filesystem.error()));
-                auto native = native_path(*filesystem);
+                String filesystem;
+                auto const& bytes = name.utf8();
+                auto const& parent = filesystemDirectory.utf8();
+                if (assetDirectory != "/" && !parent.ends_with('/') && !parent.ends_with('\\') &&
+                    !parent.ends_with('.') && bytes.find_first_of("\\:") == std::string::npos) {
+                    auto valid = name.size();
+                    if (!valid)
+                        return std::unexpected(std::move(valid.error()));
+                    filesystem = File::relative_to(filesystemDirectory, name);
+                } else {
+                    auto fallback = to_filesystem(assetPath);
+                    if (!fallback)
+                        return std::unexpected(std::move(fallback.error()));
+                    filesystem = std::move(*fallback);
+                }
+                auto native = native_path(filesystem);
                 if (!native)
                     return std::unexpected(std::move(native.error()));
                 if (ancestors.empty())
@@ -326,7 +349,7 @@ std::expected<void, StarException> DirectoryAssetSource::scan_(
                 }
                 ancestors.push_back(std::move(directory));
                 assetPath += "/";
-                auto scanned = recurse(assetPath, *filesystem);
+                auto scanned = recurse(assetPath, filesystem);
                 ancestors.pop_back();
                 if (!scanned)
                     return scanned;

@@ -1546,11 +1546,11 @@ const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto isolated = effect_test_root(fixture, *directory,
-                                         {{"object-treasure-probe.treasurepools", R"({
+        auto isolated =
+            effect_test_root(fixture, *directory, {{"object-treasure-probe.treasurepools", R"({
             "objectTreasureProbe": [[0, {"fill": [{"item": "bandage"}], "poolRounds": 0}]]
         })"}},
-                                         true);
+                             true);
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
         auto storage = File::ephemeral_file(root.random());
@@ -1562,13 +1562,15 @@ const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
         ASSERT_TRUE(objects) << objects.error().what();
 
         for (bool hasPool : {true, false}) {
-            auto object = (*objects)->create_object(
-                "woodenchest", JsonObject{{"scripts", JsonArray{}},
-                                          {"slotCount", 3},
-                                          {"initialItems", JsonArray{"plantfibre"}},
-                                          {"treasureSeed", 123},
-                                          {"treasurePools", hasPool ? JsonArray{"objectTreasureProbe"}
-                                                                    : JsonArray{}}});
+            auto object =
+                (*objects)->create_object("woodenchest",
+                                          JsonObject{{"scripts", JsonArray{}},
+                                                     {"slotCount", 3},
+                                                     {"initialItems", JsonArray{"plantfibre"}},
+                                                     {"treasureSeed", 123},
+                                                     {"treasurePools",
+                                                      hasPool ? JsonArray{"objectTreasureProbe"}
+                                                              : JsonArray{}}});
             ASSERT_TRUE(object) << object.error().what();
             auto chest = as<ContainerObject>(*object);
             ASSERT_TRUE(chest);
@@ -1637,7 +1639,8 @@ const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
         checkDrops("break pool overrides options", false, "objectTreasureProbe", 42, {"bandage"});
         checkDrops("smash pool overrides options", true, 42, "objectTreasureProbe", {"bandage"});
         checkDrops("malformed selected pool does not fall through", false, 42, "", {});
-        checkDrops("missing selected pool does not fall through", true, "", "missingObjectProbe", {});
+        checkDrops("missing selected pool does not fall through", true, "", "missingObjectProbe",
+                   {});
         config->breakDropOptions = {List<ItemDescriptor>{}};
         checkDrops("empty option group suppresses fallback", false, "", "", {});
         config->breakDropOptions.clear();
@@ -1915,6 +1918,57 @@ const GameTestRegistration DIRECTORY_INDEX_AND_METADATA(
         EXPECT_EQ(source.missing_file_path("/_metadata"), std::optional<String>(preferred));
         EXPECT_FALSE(source.missing_file_path("/.metadata"));
         EXPECT_FALSE(source.missing_file_path("relative"));
+    });
+
+const GameTestRegistration DIRECTORY_METADATA_NUMERIC_TYPES(
+    "AssetsTest", "DirectoryMetadataDistinguishesDiskRepresentationFromMemoryEquality",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto metadataPath = File::relative_to(*directory, "_metadata");
+        ASSERT_TRUE(File::write_file(String(R"({"count":1})"), metadataPath));
+        ASSERT_TRUE(File::write_file(String("x"), File::relative_to(*directory, "x")));
+        auto created = DirectoryAssetSource::create(fixture.root().logger(), *directory);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& source = **created;
+        auto const& metadata = source.metadata();
+        EXPECT_EQ(metadata, (JsonObject{{"count", 1}}));
+
+        // 1 and 1.0 have identical disk representation in print_json(2, true).
+        ASSERT_TRUE(source.set_metadata({{"count", 1.0}}));
+        ASSERT_EQ(metadata.get("count")->get().type(), Json::Type::Float);
+        auto diskContent = File::read_file_string(metadataPath);
+        ASSERT_TRUE(diskContent) << diskContent.error().what();
+        EXPECT_EQ(*diskContent, String(R"({"count":1})"));
+
+        // Large integer and scientific notation differ in disk representation.
+        ASSERT_TRUE(source.set_metadata({{"large", std::int64_t{1000000000000000}}}));
+        diskContent = File::read_file_string(metadataPath);
+        ASSERT_TRUE(diskContent) << diskContent.error().what();
+        auto parsed = Json::parse_json(*diskContent);
+        ASSERT_TRUE(parsed);
+        ASSERT_EQ(parsed->get("large")->type(), Json::Type::Int);
+
+        ASSERT_TRUE(source.set_metadata({{"large", 1e15}}));
+        diskContent = File::read_file_string(metadataPath);
+        ASSERT_TRUE(diskContent) << diskContent.error().what();
+        parsed = Json::parse_json(*diskContent);
+        ASSERT_TRUE(parsed);
+        ASSERT_EQ(parsed->get("large")->type(), Json::Type::Float);
+
+        // Borrowing metadata() reference before update preserves reference stability.
+        auto const& borrowed = source.metadata();
+        ASSERT_TRUE(source.set_metadata({{"after", "borrow"}}));
+        EXPECT_EQ(std::addressof(borrowed), std::addressof(source.metadata()));
+        EXPECT_EQ(borrowed, (JsonObject{{"after", "borrow"}}));
+
+        // Write failure preserves old metadata.
+        EXPECT_TRUE(File::remove(metadataPath));
+        EXPECT_TRUE(File::create_directory(metadataPath));
+        auto writeFailure = source.set_metadata({{"fail", true}});
+        EXPECT_FALSE(writeFailure);
+        EXPECT_EQ(source.metadata(), (JsonObject{{"after", "borrow"}}));
     });
 
 const GameTestRegistration DIRECTORY_ANCESTOR_WARNINGS(
@@ -4684,22 +4738,22 @@ const GameTestRegistration IMAGE_PATCH_WORKER_RESULTS(
         ASSERT_TRUE(png) << png.error().what();
 
         StringList batch;
-        for (auto const& [name, script] :
-             std::array{std::pair{"nil.png", R"(
+        for (auto const& [name, script] : std::
+                 array{std::pair{"nil.png", R"(
                function patch(image)
                  image:copyInto({0,0}, image:subImage({1,0},{1,1}))
                  return nil
                end
              )"},
-                        std::pair{"new.png",
-                                  "function patch(image) return image:subImage({0,1},{1,1}) end"},
-                        std::pair{"table.png", "function patch() return {ignored = true} end"},
-                        std::pair{"userdata.png",
-                                  "function patch() return sb.makeRandomSource(1) end"},
-                        std::pair{"error.png",
-                                  "function patch() error('deliberate worker image failure') end"},
-                        std::pair{"following.png",
-                                  "function patch(image) return image:subImage({1,1},{1,1}) end"}}) {
+                       std::pair{"new.png",
+                                 "function patch(image) return image:subImage({0,1},{1,1}) end"},
+                       std::pair{"table.png", "function patch() return {ignored = true} end"},
+                       std::pair{"userdata.png",
+                                 "function patch() return sb.makeRandomSource(1) end"},
+                       std::pair{"error.png",
+                                 "function patch() error('deliberate worker image failure') end"},
+                       std::pair{"following.png",
+                                 "function patch(image) return image:subImage({1,1},{1,1}) end"}}) {
             String fileName{std::string_view(name)};
             auto file = File::relative_to(*directory, fileName);
             ASSERT_TRUE(File::write_file(*png, file));
@@ -4909,16 +4963,14 @@ const GameTestRegistration FRAME_ALIAS_RESOLUTION(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         ASSERT_TRUE(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
-        ASSERT_TRUE(File::write_file(
-            String(R"({"frameList":{"target":[1,2,3,4],"shared":[5,6,7,8]},
+        ASSERT_TRUE(File::write_file(String(R"({"frameList":{"target":[1,2,3,4],"shared":[5,6,7,8]},
                        "aliases":{"a":"shared","b":"shared","shared":"tail","tail":"target"}})"),
-            File::relative_to(*directory, "short.frames")));
+                                     File::relative_to(*directory, "short.frames")));
 
         constexpr int CHAIN_LENGTH = 2048;
         String longFrames(R"({"frameList":{"target":[1,2,3,4]},"aliases":{)");
         for (int i = 0; i < CHAIN_LENGTH; ++i) {
-            longFrames += Star::format(R"("link{}":"link{}","branch{}":"link{}",)", i, i + 1,
-                                      i, i);
+            longFrames += Star::format(R"("link{}":"link{}","branch{}":"link{}",)", i, i + 1, i, i);
         }
         longFrames += Star::format(R"("link{}":"target"}}}})", CHAIN_LENGTH);
         ASSERT_TRUE(File::write_file(longFrames, File::relative_to(*directory, "long.frames")));
@@ -4954,13 +5006,14 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
             File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         String const cycle(R"({"aliases":{"entry":"a","a":"b","b":"a"}})");
         String const mixed(R"({"aliases":{"entry":"bad","bad":7,"missing":"gone","loop":"loop"}})");
-        for (auto const& [file, config] : std::array{
-                 std::pair{"cycle.frames", cycle}, std::pair{"mixed.frames", mixed},
-                 std::pair{"bad.frames", String(R"({"aliases":{"link":"bad","bad":7}})")},
-                 std::pair{"missing.frames", String(R"({"aliases":{"link":"gone"}})")},
-                 std::pair{"container.frames", String(R"({"aliases":[]})")}}) {
-            ASSERT_TRUE(File::write_file(
-                config, File::relative_to(*directory, String(std::string_view(file)))));
+        for (auto const& [file, config] :
+             std::array{std::pair{"cycle.frames", cycle}, std::pair{"mixed.frames", mixed},
+                        std::pair{"bad.frames", String(R"({"aliases":{"link":"bad","bad":7}})")},
+                        std::pair{"missing.frames", String(R"({"aliases":{"link":"gone"}})")},
+                        std::pair{"container.frames", String(R"({"aliases":[]})")}}) {
+            ASSERT_TRUE(
+                File::write_file(config,
+                                 File::relative_to(*directory, String(std::string_view(file)))));
         }
         auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
                                      fixture.root().log_map(), Assets::Settings{}, {*directory});
@@ -4976,8 +5029,9 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
             EXPECT_EQ(frames.error().is<JsonException>(), expected.is<JsonException>());
             EXPECT_EQ(std::string_view(frames.error().what()), std::string_view(expected.what()));
         };
-        check_error("/cycle.png", AssetException(Star::format(
-            "Infinite alias loop detected for alias '{}'", first_alias(cycle))));
+        check_error("/cycle.png",
+                    AssetException(Star::format("Infinite alias loop detected for alias '{}'",
+                                                first_alias(cycle))));
         auto badType = Json(7).to_string();
         auto badContainer = Json(JsonArray{}).to_object();
         check_error("/bad.png", badType.error());
@@ -5833,8 +5887,8 @@ const GameTestRegistration SLICE_READER_CONTRACTS(
             auto stream = source->open(entry);
             ASSERT_TRUE(stream);
             auto& reader = **stream;
-            EXPECT_EQ(reader.device_name(), isPacked ? Star::format("{}:{}", packedPath, entry)
-                                                     : entry);
+            EXPECT_EQ(reader.device_name(),
+                      isPacked ? Star::format("{}:{}", packedPath, entry) : entry);
             EXPECT_EQ(reader.size(), 6);
             ASSERT_TRUE(reader.seek(4, IOSeek::End));
             EXPECT_EQ(reader.pos(), 2);
@@ -5871,12 +5925,14 @@ const GameTestRegistration SLICE_READER_CONTRACTS(
                 ASSERT_TRUE(reader.seek(1));
                 auto writable = File::open(packedPath, IOMode::ReadWrite);
                 ASSERT_TRUE(writable);
-                ASSERT_TRUE((*writable)->resize(18));  // Keep two bytes of the payload at offset 16.
+                ASSERT_TRUE(
+                    (*writable)->resize(18));  // Keep two bytes of the payload at offset 16.
                 EXPECT_EQ(reader.read({}), 0u);
                 auto partial = reader.read(output);
                 ASSERT_FALSE(partial);
                 EXPECT_TRUE(partial.error().is<IOException>());
-                EXPECT_NE(partial.error().what().find("Failed to read full buffer in read_full_absolute"),
+                EXPECT_NE(partial.error().what().find(
+                              "Failed to read full buffer in read_full_absolute"),
                           std::string::npos);
                 EXPECT_EQ(reader.pos(), 1);
                 EXPECT_EQ(reader.read_bytes(1), ByteArray::from_string("b"));
