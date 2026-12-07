@@ -342,6 +342,22 @@ line_tile_collision(WorldGeometry const& geometry, Tiles const& tiles, Vec2F con
 
 template <collision_tile_source Tiles>
 [[nodiscard]]
+std::expected<bool, StarException>
+line_tile_collision_excluding(WorldGeometry const& geometry, Tiles const& tiles, Vec2F const& begin,
+                              Vec2F const& end, Vec2I const& excludedPosition,
+                              Set<Vec2I> const& excludedSpaces, CollisionSet const& collisionSet) {
+    return for_each_block_along_line(
+               begin, geometry.diff(end, begin),
+               [&](int x, int y) -> std::expected<bool, StarException> {
+                   Vec2I const block(x, y);
+                   return !tiles.tile(block).is_colliding(collisionSet) ||
+                          block == excludedPosition || excludedSpaces.contains(block);
+               })
+        .transform(std::logical_not<>{});
+}
+
+template <collision_tile_source Tiles>
+[[nodiscard]]
 std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
 line_tile_collision_point(WorldGeometry const& geometry, Tiles const& tiles, Vec2F const& begin,
                           Vec2F const& end, CollisionSet const& collisionSet) {
@@ -974,6 +990,7 @@ using ::Star::world_impl::tile_is_occupied;
 using ::Star::world_impl::rect_tile_collision;
 using ::Star::world_impl::collision_tile_source;
 using ::Star::world_impl::line_tile_collision;
+using ::Star::world_impl::line_tile_collision_excluding;
 using ::Star::world_impl::line_tile_collision_point;
 using ::Star::world_impl::colliding_tiles_along_line;
 using ::Star::world_impl::tile_damage_parameters;

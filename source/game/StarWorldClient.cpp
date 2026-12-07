@@ -1070,6 +1070,18 @@ WorldClient::line_tile_collision(Vec2F const& begin, Vec2F const& end,
     return world_impl::line_tile_collision(geometry_, *tileArray_, begin, end, collisionSet);
 }
 
+std::expected<bool, StarException>
+WorldClient::line_tile_collision_excluding(Vec2F const& begin, Vec2F const& end,
+                                           Vec2I const& excludedPosition,
+                                           Set<Vec2I> const& excludedSpaces,
+                                           CollisionSet const& collisionSet) const {
+    if (!in_world())
+        return false;
+
+    return world_impl::line_tile_collision_excluding(geometry_, *tileArray_, begin, end,
+                                                     excludedPosition, excludedSpaces, collisionSet);
+}
+
 std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
 WorldClient::line_tile_collision_point(Vec2F const& begin, Vec2F const& end,
                                        CollisionSet const& collisionSet) const {

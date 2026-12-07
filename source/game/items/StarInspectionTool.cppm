@@ -484,15 +484,10 @@ InspectionTool::has_line_of_sight_(Vec2I const& position, Set<Vec2I> const& targ
     auto itemWorld = world();
     if (!itemWorld)
         return std::unexpected(std::move(itemWorld.error()));
-    auto collisions = itemWorld->get().colliding_tiles_along_line(center_of_tile(currentPosition_),
-                                                                  center_of_tile(position));
-    if (!collisions)
-        return std::unexpected(std::move(collisions.error()));
-    for (auto collision : *collisions) {
-        if (collision != position && !targetSpaces.contains(collision))
-            return false;
-    }
-    return true;
+    return itemWorld->get()
+        .line_tile_collision_excluding(center_of_tile(currentPosition_), center_of_tile(position),
+                                       position, targetSpaces)
+        .transform(std::logical_not<>{});
 }
 
 std::expected<InspectionTool::InspectionResult, StarException>

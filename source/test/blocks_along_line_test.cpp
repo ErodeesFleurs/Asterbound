@@ -83,6 +83,10 @@ TEST(BlocksAlongLine, ExactAndAdjacentInteriorCorners) {
     expect_path(start, Vec2D(1, 1), {{0, 0}, {1, 1}});
     expect_path(start, Vec2D(1, std::nextafter(1.0, 0.0)), {{0, 0}, {1, 0}, {1, 1}});
     expect_path(start, Vec2D(1, std::nextafter(1.0, 2.0)), {{0, 0}, {0, 1}, {1, 1}});
+    Vec2F const floatStart(0.5f, 0.5f);
+    expect_path(floatStart, Vec2F(1, 1), {{0, 0}, {1, 1}});
+    expect_path(floatStart, Vec2F(1, std::nextafter(1.0f, 0.0f)), {{0, 0}, {1, 0}, {1, 1}});
+    expect_path(floatStart, Vec2F(1, std::nextafter(1.0f, 2.0f)), {{0, 0}, {0, 1}, {1, 1}});
     expect_path(Vec2D(0.25, 0.25), Vec2D(8, 2),
                 {{0, 0},
                  {1, 0},
@@ -97,10 +101,62 @@ TEST(BlocksAlongLine, ExactAndAdjacentInteriorCorners) {
                  {8, 2}});
 }
 
+TEST(BlocksAlongLine, AdjacentCornersFromTinyOriginOffsets) {
+    constexpr double OFFSET = 0x1p-54;
+    expect_path(Vec2D(OFFSET, 0), Vec2D(2, 2), {{0, 0}, {1, 0}, {1, 1}, {2, 1}, {2, 2}});
+    expect_path(Vec2D(-OFFSET, 0), Vec2D(-2, 2), {{-1, 0}, {-2, 0}, {-2, 1}, {-2, 2}});
+    expect_path(Vec2D(OFFSET, 0), Vec2D(2, -2), {{0, 0}, {0, -1}, {1, -1}, {1, -2}, {2, -2}});
+    expect_path(Vec2D(-OFFSET, 0), Vec2D(-2, -2), {{-1, 0}, {-1, -1}, {-2, -1}, {-2, -2}});
+}
+
+TEST(BlocksAlongLine, AdjacentCornersRemainOrderedAfterEarlierCrossings) {
+    // The first difference is representable. Adding a full-cell crossing
+    // distance used to round it away and turn a later crossing into a tie.
+    expect_path(Vec2D(0.25, 0.25 + 0x1p-54), Vec2D(-2, -2),
+                {{0, 0}, {-1, 0}, {-1, -1}, {-2, -1}, {-2, -2}});
+}
+
+TEST(BlocksAlongLine, SubnormalAxisCanCrossExactlyOrJustBeforeCorner) {
+    constexpr double TINY = std::numeric_limits<double>::denorm_min();
+    Vec2D const delta(4 * TINY, 2);
+    expect_path(Vec2D(-TINY, 0.5), delta, {{-1, 0}, {0, 1}, {0, 2}});
+    expect_path(Vec2D(-TINY, 0.5 - 0x1p-54), delta, {{-1, 0}, {0, 0}, {0, 1}, {0, 2}});
+    expect_path(Vec2D(-TINY, 0.5 + 0x1p-53), delta, {{-1, 0}, {-1, 1}, {0, 1}, {0, 2}});
+}
+
+TEST(BlocksAlongLine, VisitorMutationsDoNotChangeTheCurrentRay) {
+    auto check = [](auto origin, auto delta) {
+        using Point = decltype(origin);
+        List<Vec2I> visited;
+        List<Vec2I> const expected{{0, 0}, {1, 0}, {1, 1}, {2, 1}, {2, 2}};
+        auto result =
+            for_each_block_along_line(origin, delta,
+                                      [&](int x, int y) -> std::expected<bool, StarException> {
+                                          if (visited.empty()) {
+                                              origin = Point(2.5, 9.5);
+                                              delta = Point(0, -6);
+                                          }
+                                          visited.push_back({x, y});
+                                          return visited.size() <= expected.size();
+                                      });
+        ASSERT_EQ(result, true);
+        EXPECT_EQ(visited, expected);
+    };
+    check(Vec2D(0x1p-54, 0), Vec2D(2, 2));
+    check(Vec2F(0.25f, 0), Vec2F(2, 2));
+}
+
 TEST(BlocksAlongLine, EndpointRoundsInInputPrecision) {
     float const justBelowHalf = std::nextafter(0.5f, 0.0f);
     expect_path(Vec2F(0.5f, 0), Vec2F(justBelowHalf, 0), {{0, 0}, {1, 0}});
     expect_path(Vec2D(0.5, 0), Vec2D(justBelowHalf, 0), {{0, 0}});
+
+    // Only Y rounds up to the next cell after an exact interior crossing.
+    float const justBelowOneAndHalf = std::nextafter(1.5f, 0.0f);
+    Vec2F const origin(0.5f, 8388607.5f);
+    Vec2F const delta(justBelowOneAndHalf, justBelowOneAndHalf);
+    expect_path(origin, delta, {{0, 8388607}, {1, 8388608}, {1, 8388609}});
+    expect_path(Vec2D(origin), Vec2D(delta), {{0, 8388607}, {1, 8388608}});
 }
 
 TEST(BlocksAlongLine, IntegerLimitsAndFirstCellStop) {

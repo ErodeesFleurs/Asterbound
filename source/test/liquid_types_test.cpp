@@ -41,6 +41,10 @@ import star.world_layout;
 import star.world_storage;
 import star.world_template;
 import star.world_tiles;
+import star.lua;
+import star.lua_root;
+import star.world_impl;
+import star.world_lua_bindings;
 #include "gtest/gtest.h"
 
 using namespace Star;
@@ -901,6 +905,106 @@ const GameTestRegistration LIQUID_SOURCE_UPDATES(
                           flow.net_update().level == 0,
                       "an exhausted flow changes ID and clears pressure without rewriting the "
                       "supplied finite level");
+    });
+
+const GameTestRegistration REGIONAL_LIQUID_UNIT_CELLS(
+    "WorldSnapshot", "RegionalLiquidUnitCells", [](GameTest&) {
+        ClientTile defaultTile;
+        defaultTile.liquid = {7, 0.25f};
+        TileSectorArray<ClientTile, 4> tiles({8, 4}, std::move(defaultTile));
+        tiles.load_default_sector({0, 0});
+
+        std::array<LiquidLevel, 5> const raw{
+            {{1, 1.5f}, {2, -0.0f}, {2, 0.0f}, {2, -0.25f}, {EMPTY_LIQUID_ID, 0.5f}}};
+        for (std::size_t i = 0; i < raw.size(); ++i) {
+            auto tile = tiles.modify_tile({static_cast<int>(i % 4), static_cast<int>(i / 4)});
+            ASSERT_TRUE(tile);
+            tile->get().liquid = raw[i];
+        }
+
+        auto expect = [&](RectF const& region, LiquidLevel expected) {
+            auto sampled = world_impl::liquid_level(tiles, region);
+            ASSERT_TRUE(sampled) << sampled.error().what();
+            EXPECT_EQ(sampled->liquid, expected.liquid);
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(sampled->level),
+                      std::bit_cast<std::uint32_t>(expected.level));
+        };
+        auto unit = [](Vec2F const& origin) { return RectF::with_size(origin, {1, 1}); };
+        expect(unit({-0.0f, -0.0f}), {1, 1.0f});
+        expect(unit({8, 0}), {1, 1.0f});
+        expect(unit({-8, 0}), {1, 1.0f});
+        expect(unit({1, 0}), {});
+        expect(unit({2, 0}), {});
+        expect(unit({3, 0}), {EMPTY_LIQUID_ID, -0.25f});
+        expect(unit({0, 1}), {});
+        expect(unit({4, 0}), {7, 0.25f});  // Unloaded sector.
+        expect(unit({0, -1}), {7, 0.25f}); // Out-of-world row.
+        expect(RectF(-0.5f, 0, 0.5f, 1), {1, 0.625f});
+        // Its width rounds to one, but the second cell still contributes.
+        expect(RectF(-1, 0, 0x1p-25f, 1), {7, 0.25f + 0x1p-25f});
+        // The nominal unit cell at this coordinate has zero width in binary32.
+        expect(unit({0x1p24f, 0}), {});
+    });
+
+const GameTestRegistration LIQUID_ALONG_LINE(
+    "WorldSnapshot", "LuaLiquidAlongLineMatchesRegionalSampling", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto server = WorldServer::create(root, Vec2U{128, 128}, std::move(*storage));
+        ASSERT_TRUE(server) << server.error().what();
+        auto& world = **server;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region({0, 16, 128, 17}));
+
+        auto setLiquid = [&](int x, LiquidId id, float level) {
+            auto tile = world.modify_server_tile({x, 16});
+            ASSERT_TRUE(tile && *tile);
+            (*tile)->get().liquid = LiquidStore{id, level, 0.0f, false};
+        };
+        setLiquid(126, EMPTY_LIQUID_ID, 0.0f);
+        setLiquid(127, 2, 0.5f);
+        setLiquid(0, 3, 1.5f);
+        setLiquid(1, 3, -0.0f);
+        setLiquid(2, 4, 0.25f);
+        setLiquid(3, 3, 0.0f);
+        setLiquid(4, 3, -0.25f);
+        setLiquid(5, EMPTY_LIQUID_ID, 0.5f);
+        // Give the second tile of the rounded, two-wide query a different liquid.
+        setLiquid(6, 2, 1.0f);
+        setLiquid(7, 3, 1.0f);
+
+        auto lua = LuaRoot::create(root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto context = (*lua)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        auto callbacks = lua_bindings::make_world_callbacks(root, world);
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        ASSERT_TRUE(context->set_callbacks("world", *callbacks));
+        auto checked = context->eval<bool>(R"LUA(
+            local function expect(start, finish, expected)
+                local levels = world.liquidAlongLine(start, finish)
+                assert(#levels == #expected, "wrong number of wet cells")
+                for i, sample in ipairs(levels) do
+                    local position, liquid = sample[1], sample[2]
+                    local x, y = position[1], position[2]
+                    local wanted = expected[i]
+                    assert(x == wanted[1] and y == 16, "wrong unwrapped cell")
+                    assert(liquid[1] == wanted[2] and liquid[2] == wanted[3], "wrong liquid")
+                    local region = world.liquidAt({x, y, x + 1, y + 1})
+                    assert(region[1] == liquid[1] and region[2] == liquid[2], "region differs")
+                end
+            end
+            expect({126.25, 16.25}, {2.25, 16.25}, {{127, 2, 0.5}, {128, 3, 1}, {130, 4, 0.25}})
+            expect({1.25, 16.25}, {126.25, 16.25}, {{0, 3, 1}, {-1, 2, 0.5}})
+            expect({-0.0, 16.25}, {5.25, 16.25}, {{0, 3, 1}, {2, 4, 0.25}})
+            expect({0, -1}, {2, -1}, {})
+            expect({16777216, 16.25}, {16777216, 16.25}, {})
+            expect({16777222, 16.25}, {16777222, 16.25}, {{16777222, 2, 1}})
+            return true
+        )LUA");
+        ASSERT_TRUE(checked) << checked.error().what();
+        EXPECT_TRUE(*checked);
     });
 
 namespace {

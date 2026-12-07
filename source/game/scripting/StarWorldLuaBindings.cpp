@@ -3537,18 +3537,32 @@ world_collision_callbacks::resolve_poly_collision(
 std::expected<List<std::pair<Vec2I, LiquidLevel>>, StarException>
 world_environment_callbacks::liquid_along_line(World& world, Vec2F const& start, Vec2F const& end) {
     List<std::pair<Vec2I, LiquidLevel>> levels;
-    auto traversed =
-        for_each_block_along_line(start, world.geometry().diff(end, start),
-                                  [&world, &levels](int x,
-                                                    int y) -> std::expected<bool, StarException> {
-                                      auto level = world.liquid_level(
-                                          RectF::with_size(Vec2F(x, y), Vec2F(1, 1)));
-                                      if (!level)
-                                          return std::unexpected(std::move(level.error()));
-                                      if (level->liquid != EMPTY_LIQUID_ID)
-                                          levels.emplace_back(Vec2I(x, y), std::move(*level));
-                                      return true;
-                                  });
+    auto traversed = for_each_block_along_line(
+        start, world.geometry().diff(end, start),
+        [&world, &levels](int x, int y) -> std::expected<bool, StarException> {
+            Vec2I const cell{x, y};
+            // Both borders must be exact in binary32. Larger coordinates can
+            // round the old float rectangle to zero width or span extra cells.
+            constexpr int EXACT_INTEGER_LIMIT { 1 << 24 };
+            if (x > -EXACT_INTEGER_LIMIT && x < EXACT_INTEGER_LIMIT &&
+                y > -EXACT_INTEGER_LIMIT && y < EXACT_INTEGER_LIMIT) {
+                auto liquid = world.liquid_level(cell);
+                if (liquid.liquid != EMPTY_LIQUID_ID) {
+                    // The region sampler caps per-tile volume and only reports positive levels.
+                    liquid.level = std::min(1.0f, liquid.level);
+                    if (liquid.level > 0.0f)
+                        levels.emplace_back(cell, liquid);
+                }
+                return true;
+            }
+
+            auto level = world.liquid_level(RectF::with_size(Vec2F(cell), Vec2F(1, 1)));
+            if (!level)
+                return std::unexpected(std::move(level.error()));
+            if (level->liquid != EMPTY_LIQUID_ID)
+                levels.emplace_back(cell, std::move(*level));
+            return true;
+        });
     if (!traversed)
         return std::unexpected(std::move(traversed.error()));
     return levels;

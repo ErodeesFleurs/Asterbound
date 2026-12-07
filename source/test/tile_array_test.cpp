@@ -960,6 +960,133 @@ const GameTestRegistration
     });
 
 const GameTestRegistration
+    NEAR_CORNER_LINE_COLLISIONS("TileSectorArrayTest", "NearCornerLineCollisions", [](GameTest&) {
+        WorldGeometry geometry(16, 16);
+        ClientTile air;
+        air.collision = CollisionKind::None;
+        ClientTileSectorArray tiles(geometry.size(), air);
+        tiles.load_default_sector({0, 0});
+        CollisionSet const solids{CollisionKind::Block};
+        for (Vec2I position : {Vec2I(1, 0), Vec2I(14, 0)}) {
+            auto tile = tiles.modify_tile(position);
+            ASSERT_TRUE(tile);
+            tile->get().collision = CollisionKind::Block;
+        }
+
+        // The exact diagonal misses both blocks. Shifting the start along X
+        // visits the side cell first, even when float endpoint arithmetic
+        // rounds away that shift. The leftward ray wraps the tile lookup.
+        for (float direction : {1.0f, -1.0f}) {
+            Vec2F const end(2 * direction, 2);
+            EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0, 0}, end, solids),
+                      false);
+            EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0x1p-60f * direction, 0},
+                                                      end, solids),
+                      true);
+        }
+    });
+
+const GameTestRegistration INSPECTION_SIGHT_TILE_READS(
+    "InspectionSight", "StopsAtFirstNonTargetTile", [](GameTest&) {
+        struct CountedTiles {
+            ClientTileSectorArray const& source;
+            mutable std::size_t reads = 0;
+
+            ClientTile const& tile(Vec2I const& position) const {
+                ++reads;
+                return source.tile(position);
+            }
+        };
+
+        WorldGeometry const geometry(128, 16);
+        auto compare = [&](std::string_view name, int from, int to,
+                           std::initializer_list<int> collidingXs, Set<Vec2I> const& targetSpaces,
+                           bool blocked, std::size_t listReads, std::size_t earlyReads) {
+            SCOPED_TRACE(name);
+            ClientTile empty;
+            empty.collision = CollisionKind::None;
+            ClientTileSectorArray source(geometry.size(), empty);
+            for (auto x : collidingXs) {
+                Vec2I const position(x, 4);
+                auto sector = source.sector_for(position);
+                if (!source.is_sector_loaded(sector))
+                    source.load_default_sector(sector);
+                auto tile = source.modify_tile(position);
+                ASSERT_TRUE(tile);
+                tile->get().collision = CollisionKind::Block;
+            }
+            CountedTiles tiles{source};
+            Vec2I const position(to, 4);
+            auto begin = center_of_tile(Vec2I(from, 4));
+            auto end = center_of_tile(position);
+            auto collisions = world_impl::colliding_tiles_along_line(
+                geometry, tiles, begin, end, DEFAULT_COLLISION_SET,
+                std::numeric_limits<std::size_t>::max(), true);
+            ASSERT_TRUE(collisions) << collisions.error().what();
+            auto legacyBlocked = std::ranges::any_of(*collisions, [&](Vec2I const& collision) {
+                return collision != position && !targetSpaces.contains(collision);
+            });
+            EXPECT_EQ(legacyBlocked, blocked);
+            EXPECT_EQ(tiles.reads, listReads);
+
+            tiles.reads = 0;
+            auto hit = world_impl::line_tile_collision_excluding(
+                geometry, tiles, begin, end, position, targetSpaces, DEFAULT_COLLISION_SET);
+            EXPECT_EQ(hit, blocked);
+            EXPECT_EQ(tiles.reads, earlyReads);
+        };
+
+        compare("near wall", 4, 44, {6, 40}, {}, true, 41, 3);
+        compare("far wall", 4, 44, {40}, {}, true, 41, 37);
+        compare("wall past target spaces", 4, 44, {6, 7, 9, 44}, {{6, 4}, {7, 4}}, true, 41, 6);
+        compare("own spaces and endpoint only", 4, 44, {6, 7, 44}, {{6, 4}, {7, 4}}, false, 41, 41);
+        compare("coincident endpoint", 4, 4, {4}, {}, false, 1, 1);
+        // Lookup wraps, but the identity of an excluded cell is its traversal coordinate.
+        compare("seam with canonical exclusion", 126, 5, {0, 2}, {{0, 4}}, true, 8, 3);
+        compare("seam with unwrapped exclusion", 126, 5, {0, 2}, {{128, 4}}, true, 8, 5);
+        compare("seam with unwrapped endpoint", 126, 133, {0, 5}, {{128, 4}}, false, 8, 8);
+    });
+
+const GameTestRegistration INSPECTION_SIGHT_CLIENT_STATE(
+    "InspectionSight", "ClientSkipsTraversalUntilWorldStart", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto closeClient = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
+
+        Vec2F const begin(4.5f, 4.5f);
+        Vec2F const invalidEnd(4.5f, 2147483648.0f);
+        EXPECT_EQ((*client)->line_tile_collision_excluding(begin, invalidEnd, {4, 4}, {}), false);
+
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto server = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(server) << server.error().what();
+        auto closeServer = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                              SpawnTargetPosition(Vec2F(31, 42)), true);
+        ASSERT_TRUE(accepted && *accepted);
+        auto removeClient = make_scope_exit([&] {
+            EXPECT_TRUE((*server)->remove_client(MIN_CLIENT_CONNECTION_ID));
+        });
+        auto packets = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(packets) << packets.error().what();
+        ASSERT_TRUE((*client)->handle_incoming_packets(*packets));
+
+        auto legacy = (*client)->colliding_tiles_along_line(begin, invalidEnd);
+        auto sight = (*client)->line_tile_collision_excluding(begin, invalidEnd, {4, 4}, {});
+        ASSERT_FALSE(legacy);
+        ASSERT_FALSE(sight);
+        EXPECT_TRUE(sight.error().is<OutOfRangeException>());
+        EXPECT_EQ(sight.error().what(), legacy.error().what());
+    });
+
+const GameTestRegistration
     SECTOR_TRAVERSAL("TileSectorArrayTest", "SectorTraversal", [](GameTest&) {
         VisitGrid grid(2, 2);
         grid.load_sector({0, 0}, std::make_unique<VisitGrid::Array>());

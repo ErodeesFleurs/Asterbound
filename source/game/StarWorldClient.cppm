@@ -301,6 +301,11 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     line_tile_collision(Vec2F const& begin, Vec2F const& end,
                         CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const override;
+    [[nodiscard]] std::expected<bool, StarException>
+    line_tile_collision_excluding(Vec2F const& begin, Vec2F const& end,
+                                  Vec2I const& excludedPosition, Set<Vec2I> const& excludedSpaces,
+                                  CollisionSet const& collisionSet = DEFAULT_COLLISION_SET)
+        const override;
     [[nodiscard]] std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
     line_tile_collision_point(
         Vec2F const& begin, Vec2F const& end,
