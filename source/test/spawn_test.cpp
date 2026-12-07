@@ -68,6 +68,7 @@ import star.world_geometry;
 import star.cellular_lighting;
 import star.collision_block;
 import star.liquid_types;
+import star.material_database;
 import star.material_types;
 import star.math_common;
 import star.tile_modification;
@@ -296,6 +297,187 @@ const GameTestRegistration
         ASSERT_FALSE(closed);
         EXPECT_TRUE(closed.error().is<TestUniverseException>());
         ASSERT_TRUE((*testUniverse)->close());
+    });
+
+const GameTestRegistration CLIENT_PAINT_PREDICTION(
+    "WorldClientTileEdits", "PaintReconcilesHueAndVariantAcrossRepliesAndExpiry",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        std::optional<MaterialId> colorable;
+        for (auto const& name : (*materials)->material_names()) {
+            auto id = (*materials)->material_id(name).value();
+            if ((*materials)->is_multi_color(id).value() &&
+                (*materials)->can_place_in_layer(id, TileLayer::Foreground).value() &&
+                (*materials)->falling_behavior(id).value() == FallingBehavior::Stationary) {
+                colorable = id;
+                break;
+            }
+        }
+        ASSERT_TRUE(colorable);
+        ASSERT_EQ((*materials)->is_multi_color(STRUCTURE_MATERIAL_ID), false);
+
+        auto universe = TestUniverse::create(root, {100, 100});
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        (*universe)->client()->main_player()->log().set_intro_complete(true);
+        ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
+        auto world = (*universe)->world_client();
+        ASSERT_TRUE(world && world->in_world());
+
+        Vec2I const mixed{10, 11}, placed{11, 11}, replaced{12, 11}, expired{13, 11};
+        auto const wrap = Vec2I(static_cast<int>(world->geometry().width()), 0);
+        NetTile tinted;
+        tinted.foreground = tinted.background = *colorable;
+        tinted.foregroundHueShift = 13;
+        tinted.foregroundColorVariant = 1;
+        tinted.backgroundHueShift = 27;
+        tinted.backgroundColorVariant = 2;
+        tinted.dungeonId = NO_DUNGEON_ID;
+        auto patch = std::make_shared<TileArrayUpdatePacket>();
+        patch->min = {8, 8};
+        ASSERT_TRUE(patch->array.set_size({8, 7}, tinted));
+        auto tile = [&](Vec2I position) -> NetTile& {
+            auto local = position - patch->min;
+            return patch->array(local[0], local[1]);
+        };
+        tile(mixed).background = STRUCTURE_MATERIAL_ID;
+        tile(placed).foreground = tile(replaced).foreground = EMPTY_MATERIAL_ID;
+        ASSERT_TRUE(world->handle_incoming_packets({patch}));
+        world->set_client_window(RectI::with_size(patch->min, {8, 7}));
+        world->set_full_bright(true);
+        WorldRenderData frame;
+
+        struct Appearance {
+            MaterialId material;
+            MaterialHue hue;
+            MaterialColorVariant color;
+            bool operator==(Appearance const&) const = default;
+        };
+        auto verify = [&](Vec2I position, Appearance foreground, Appearance background,
+                          std::source_location at = std::source_location::current()) {
+            SCOPED_TRACE(at.line());
+            auto rendered = world->render(frame, 0, std::nullopt, PresentationContext());
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            auto local = position - frame.tileMinPosition;
+            ASSERT_GE(local[0], 0);
+            ASSERT_GE(local[1], 0);
+            ASSERT_LT(static_cast<std::size_t>(local[0]), frame.tiles.extent(0));
+            ASSERT_LT(static_cast<std::size_t>(local[1]), frame.tiles.extent(1));
+            auto const& renderedTile = frame.tiles(local[0], local[1]);
+            EXPECT_EQ((Appearance{renderedTile.foreground, renderedTile.foregroundHueShift,
+                                  renderedTile.foregroundColorVariant}),
+                      foreground);
+            EXPECT_EQ((Appearance{renderedTile.background, renderedTile.backgroundHueShift,
+                                  renderedTile.backgroundColorVariant}),
+                      background);
+        };
+        auto apply = [&](TileModificationList edits,
+                         std::source_location at = std::source_location::current()) {
+            SCOPED_TRACE(at.line());
+            auto failures = world->apply_tile_modifications(edits, true);
+            ASSERT_TRUE(failures) << failures.error().what();
+            ASSERT_TRUE(failures->empty());
+        };
+        auto update = [&](Vec2I position, NetTile const& authoritative) {
+            auto delta = std::make_shared<TileUpdatePacket>();
+            delta->position = position;
+            delta->tile = authoritative;
+            return world->handle_incoming_packets({delta});
+        };
+        auto reject = [&](Vec2I position, TileModification const& edit) {
+            return world->handle_incoming_packets(
+                {std::make_shared<TileModificationFailurePacket>(
+                    TileModificationList{{position + wrap, edit}})});
+        };
+
+        PlaceMaterialColor const foregroundZero{.layer = TileLayer::Foreground, .color = 0};
+        PlaceMaterialColor const foregroundOne{.layer = TileLayer::Foreground, .color = 1};
+        PlaceMaterialColor const backgroundOne{.layer = TileLayer::Background, .color = 1};
+        auto const originalBack = Appearance{*colorable, 27, 2};
+        auto const paintedFront = Appearance{*colorable, 0, 0};
+        auto const paintedSingle = Appearance{STRUCTURE_MATERIAL_ID, 0, 2};
+        apply({{mixed + wrap, foregroundZero}, {mixed, backgroundOne}});
+        verify(mixed, paintedFront, paintedSingle);
+        EXPECT_EQ(world->color_variant(mixed, TileLayer::Foreground), 1);
+        EXPECT_EQ(world->material_hue_shift(mixed, TileLayer::Foreground), 13);
+        EXPECT_EQ(world->color_variant(mixed, TileLayer::Background), 2);
+        EXPECT_EQ(world->material_hue_shift(mixed, TileLayer::Background), 27);
+        EXPECT_EQ(world->can_modify_tile(mixed, foregroundZero, true), false);
+        EXPECT_EQ(world->can_modify_tile(mixed, backgroundOne, true), false);
+
+        // The first snapshot agrees with only half of the foreground paint.
+        auto serverMixed = tile(mixed);
+        serverMixed.foregroundHueShift = 0;
+        ASSERT_TRUE(update(mixed + wrap, serverMixed));
+        verify(mixed, paintedFront, paintedSingle);
+        EXPECT_EQ(world->color_variant(mixed, TileLayer::Foreground), 1);
+        serverMixed.foregroundColorVariant = 0;
+        auto confirmation = std::make_shared<TileArrayUpdatePacket>();
+        confirmation->min = mixed;
+        ASSERT_TRUE(confirmation->array.set_size({1, 1}, serverMixed));
+        ASSERT_TRUE(world->handle_incoming_packets({confirmation}));
+        verify(mixed, paintedFront, paintedSingle);
+        EXPECT_EQ(world->color_variant(mixed, TileLayer::Foreground), 0);
+
+        // A rejection restores only its own layer. A newer authoritative tint
+        // must show through on a layer whose prediction was already confirmed.
+        serverMixed.foregroundHueShift = 17;
+        serverMixed.foregroundColorVariant = 2;
+        ASSERT_TRUE(update(mixed, serverMixed));
+        verify(mixed, {*colorable, 17, 2}, paintedSingle);
+        ASSERT_TRUE(reject(mixed, backgroundOne));
+        verify(mixed, {*colorable, 17, 2}, {STRUCTURE_MATERIAL_ID, 27, 2});
+        apply({{mixed, backgroundOne}});
+        verify(mixed, {*colorable, 17, 2}, paintedSingle);
+        serverMixed.backgroundHueShift = 0;
+        ASSERT_TRUE(update(mixed, serverMixed));
+        verify(mixed, {*colorable, 17, 2}, paintedSingle);
+        serverMixed.backgroundHueShift = 31;
+        ASSERT_TRUE(update(mixed, serverMixed));
+        verify(mixed, {*colorable, 17, 2}, {STRUCTURE_MATERIAL_ID, 31, 2});
+
+        PlaceMaterial const placement{.layer = TileLayer::Foreground,
+                                      .material = *colorable, .materialHueShift = 42};
+        // Paint on a pending place sees the new material, not the authoritative
+        // empty tile. Refusing that paint reveals the predicted placement tint.
+        apply({{placed, placement}, {placed, foregroundOne}});
+        verify(placed, {*colorable, 0, 1}, originalBack);
+        auto stalePlacement = tile(placed);
+        stalePlacement.foregroundHueShift = 42;
+        ASSERT_TRUE(update(placed, stalePlacement));
+        ASSERT_TRUE(update(placed, tile(placed)));
+        verify(placed, {*colorable, 0, 1}, originalBack);
+        ASSERT_TRUE(reject(placed, foregroundOne));
+        verify(placed, {*colorable, 42, 0}, originalBack);
+        apply({{placed, foregroundOne}});
+        auto placedAndPainted = tinted;
+        placedAndPainted.foregroundHueShift = 0;
+        ASSERT_TRUE(update(placed, placedAndPainted));
+        verify(placed, {*colorable, 0, 1}, originalBack);
+        ASSERT_TRUE(update(placed, tinted));
+        verify(placed, {*colorable, 13, 1}, originalBack);
+
+        // Conversely, an older hue-only paint may not clear the tint or color
+        // of a different material placed later on the same layer.
+        apply({{replaced, foregroundZero}, {replaced, placement}});
+        verify(replaced, {*colorable, 42, 0}, originalBack);
+        ASSERT_TRUE(reject(replaced, placement));
+        verify(replaced, {EMPTY_MATERIAL_ID, 0, 1}, originalBack);
+        ASSERT_TRUE(reject(replaced, foregroundZero));
+        verify(replaced, {EMPTY_MATERIAL_ID, 13, 1}, originalBack);
+
+        apply({{expired, foregroundZero}});
+        verify(expired, paintedFront, originalBack);
+        // The production expiry uses the steady clock and caps at two seconds.
+        std::this_thread::sleep_for(std::chrono::milliseconds(2050));
+        apply({{expired, backgroundOne}});
+        auto updated = world->update(1.0f / 60.0f);
+        ASSERT_TRUE(updated) << updated.error().what();
+        verify(expired, {*colorable, 13, 1}, {*colorable, 0, 1});
+        ASSERT_TRUE(reject(expired, foregroundZero));
+        verify(expired, {*colorable, 13, 1}, {*colorable, 0, 1});
     });
 
 const GameTestRegistration CLIENT_LIQUID_PREDICTION(

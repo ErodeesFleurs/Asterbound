@@ -3,7 +3,9 @@ import star.algorithm;
 import star.assets;
 import star.byte_array;
 import star.cellular_liquid;
+import star.collision_block;
 import star.compression;
+import star.data_stream;
 import star.data_stream_devices;
 import star.dungeon_generator;
 import star.map;
@@ -42,6 +44,96 @@ import star.world_tiles;
 #include "gtest/gtest.h"
 
 using namespace Star;
+
+TEST(NetTileWire, FixedBytesClearOmittedFieldsOnReuseAndRejectEveryTruncatedPrefix) {
+    using namespace std::string_view_literals;
+    constexpr auto FULL = "\x12\x34\x11\x22\x45\x67\x33"
+                          "\x23\x45\x44\x55\x67\x89\x66"
+                          "\x04\x17\x28\x39\xab\xa4\x34"sv;
+    constexpr auto NO_BACKGROUND = "\0\0\x23\x45\x44\x55\0\0\x04\x17\x28\0\xa4\x34"sv;
+    constexpr auto NO_FOREGROUND = "\x12\x34\x11\x22\0\0\0\0\x04\x17\x28\0\xa4\x34"sv;
+
+    NetTile full;
+    full.background = 0x1234;
+    full.backgroundHueShift = 0x11;
+    full.backgroundColorVariant = 0x22;
+    full.backgroundMod = 0x4567;
+    full.backgroundModHueShift = 0x33;
+    full.foreground = 0x2345;
+    full.foregroundHueShift = 0x44;
+    full.foregroundColorVariant = 0x55;
+    full.foregroundMod = 0x6789;
+    full.foregroundModHueShift = 0x66;
+    full.collision = CollisionKind::Slippery;
+    full.blockBiomeIndex = 0x17;
+    full.environmentBiomeIndex = 0x28;
+    full.liquid = {0x39, 0xab};
+    full.dungeonId = 0x1234;
+
+    auto noBackground = full;
+    noBackground.background = EMPTY_MATERIAL_ID;
+    noBackground.foregroundMod = NO_MOD_ID;
+    noBackground.liquid.liquid = EMPTY_LIQUID_ID;
+    auto noForeground = full;
+    noForeground.foreground = EMPTY_MATERIAL_ID;
+    noForeground.backgroundMod = NO_MOD_ID;
+    noForeground.liquid.liquid = EMPTY_LIQUID_ID;
+
+    NetTile reused;
+    auto check = [&](NetTile const& source, std::string_view bytes) {
+        DataStreamBuffer encoded;
+        ASSERT_TRUE(encoded.write(source));
+        EXPECT_TRUE(std::ranges::equal(encoded.span(), bytes));
+
+        DataStreamExternalBuffer stream{std::span<char const>(bytes)};
+        ASSERT_TRUE(stream.read(reused));
+        EXPECT_EQ(stream.remaining(), 0u);
+        auto checkLayer = [](auto decoded, auto expected) {
+            auto& [material, hue, color, mod, modHue] = expected;
+            if (material == EMPTY_MATERIAL_ID) {
+                hue = {};
+                color = DEFAULT_MATERIAL_COLOR_VARIANT;
+                mod = NO_MOD_ID;
+            }
+            if (mod == NO_MOD_ID)
+                modHue = {};
+            EXPECT_EQ(decoded, expected);
+        };
+        checkLayer(std::tie(reused.background, reused.backgroundHueShift,
+                            reused.backgroundColorVariant, reused.backgroundMod,
+                            reused.backgroundModHueShift),
+                   std::tuple(source.background, source.backgroundHueShift,
+                              source.backgroundColorVariant, source.backgroundMod,
+                              source.backgroundModHueShift));
+        checkLayer(std::tie(reused.foreground, reused.foregroundHueShift,
+                            reused.foregroundColorVariant, reused.foregroundMod,
+                            reused.foregroundModHueShift),
+                   std::tuple(source.foreground, source.foregroundHueShift,
+                              source.foregroundColorVariant, source.foregroundMod,
+                              source.foregroundModHueShift));
+        EXPECT_EQ(reused.collision, source.collision);
+        EXPECT_EQ(reused.blockBiomeIndex, source.blockBiomeIndex);
+        EXPECT_EQ(reused.environmentBiomeIndex, source.environmentBiomeIndex);
+        EXPECT_EQ(reused.liquid.liquid, source.liquid.liquid);
+        EXPECT_EQ(reused.liquid.level,
+                  source.liquid.liquid == EMPTY_LIQUID_ID ? 0 : source.liquid.level);
+        EXPECT_EQ(reused.dungeonId, source.dungeonId);
+    };
+    ASSERT_NO_FATAL_FAILURE(check(full, FULL));
+    ASSERT_NO_FATAL_FAILURE(check(noBackground, NO_BACKGROUND));
+    ASSERT_NO_FATAL_FAILURE(check(full, FULL));
+    ASSERT_NO_FATAL_FAILURE(check(noForeground, NO_FOREGROUND));
+
+    for (auto bytes : {FULL, NO_BACKGROUND, NO_FOREGROUND}) {
+        std::span<char const> wire{bytes};
+        for (std::size_t length = 0; length < wire.size(); ++length) {
+            SCOPED_TRACE(length);
+            DataStreamExternalBuffer truncated(wire.first(length));
+            NetTile destination;
+            EXPECT_FALSE(truncated.read(destination));
+        }
+    }
+}
 
 TEST(DungeonLiquidTest, PressureTracksHighestConnectedCellOfSameLiquid) {
     Map<Vec2I, LiquidStore> liquids;
@@ -426,19 +518,177 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
         EXPECT_FALSE((*storage)->sector_generation_level(invalid));
     });
 
-const GameTestRegistration TILE_COPIES_PRESERVE_TRANSITION(
-    "WorldStoragePersistence", "TileCopiesPreserveBiomeTransition", [](GameTest&) {
-        ServerTile source;
-        source.biomeTransition = true;
-        ServerTile copy(source);
-        EXPECT_TRUE(copy.biomeTransition);
+const GameTestRegistration TILE_COPY_STATE(
+    "WorldStoragePersistence", "TileCopiesPreserveStateAndDiscardSourceCollisionCache",
+    [](GameTest&) {
+        Vec2I const sourceCachePosition{1, 2};
+        auto checkCopy = [&]<typename Tile>(Tile& source, auto checkDerived) {
+            source.foregroundColorVariant = 3;
+            source.biomeTransition = true;
+            source.collision = CollisionKind::Block;
+            ASSERT_TRUE(source.collisionCache.push_back(
+                CollisionBlock::null_block(sourceCachePosition)));
+            source.collisionCacheDirty = false;
 
-        ServerTile assigned;
-        assigned = source;
-        EXPECT_TRUE(assigned.biomeTransition);
-        source.biomeTransition = false;
-        assigned = source;
-        EXPECT_FALSE(assigned.biomeTransition);
+            auto checkState = [&](Tile const& copy) {
+                EXPECT_EQ(copy.foregroundColorVariant, 3);
+                EXPECT_TRUE(copy.biomeTransition);
+                EXPECT_EQ(copy.collision, CollisionKind::Block);
+                EXPECT_TRUE(copy.collisionCacheDirty);
+                checkDerived(copy);
+            };
+            Tile copy(source);
+            checkState(copy);
+            EXPECT_TRUE(copy.collisionCache.empty());
+
+            Tile assigned;
+            ASSERT_TRUE(assigned.collisionCache.push_back(CollisionBlock::null_block({5, 6})));
+            assigned.collisionCacheDirty = false;
+            assigned = source;
+            checkState(assigned);
+            for (auto const& block : assigned.collisionCache)
+                EXPECT_NE(block.space, sourceCachePosition);
+
+            source.biomeTransition = false;
+            assigned = source;
+            EXPECT_FALSE(assigned.biomeTransition);
+        };
+
+        ServerTile server;
+        server.liquid = LiquidStore::endless(7, 3.0f);
+        server.rootSource = Vec2I{-2, 10};
+        server.objectCollision = CollisionKind::Slippery;
+        checkCopy(server, [&](ServerTile const& copy) {
+            EXPECT_EQ(copy.liquid.liquid, 7);
+            EXPECT_EQ(copy.liquid.level, 1.0f);
+            EXPECT_EQ(copy.liquid.pressure, 3.0f);
+            EXPECT_TRUE(copy.liquid.source);
+            EXPECT_EQ(copy.rootSource, server.rootSource);
+            EXPECT_EQ(copy.get_collision(), CollisionKind::Slippery);
+        });
+
+        ClientTile client;
+        client.backgroundLightTransparent = false;
+        client.foregroundLightTransparent = false;
+        client.liquid = {8, 0.625f};
+        client.gravity = 4.5f;
+        checkCopy(client, [](ClientTile const& copy) {
+            EXPECT_FALSE(copy.backgroundLightTransparent);
+            EXPECT_FALSE(copy.foregroundLightTransparent);
+            EXPECT_EQ(copy.liquid.liquid, 8);
+            EXPECT_EQ(copy.liquid.level, 0.625f);
+            EXPECT_EQ(copy.gravity, 4.5f);
+        });
+    });
+
+const GameTestRegistration TILE_SECTOR_VERSIONS(
+    "WorldStoragePersistence", "ConsecutiveTileFormatsAndTruncatedSectors", [](GameTest& fixture) {
+        using namespace std::string_view_literals;
+        // Disk uses foreground first and stores all material fields even for empty layers.
+        constexpr auto PREFIX = "\xff\xff\x11\x02\xff\xff\x12"
+                                "\xff\xfe\x21\x03\xff\xff\x22"
+                                "\0\0\0\0\0\0\0\0\0\0\x02"sv;
+        auto& root = fixture.root();
+        constexpr Vec2U SIZE{WORLD_SECTOR_SIZE, WORLD_SECTOR_SIZE};
+        WorldStorage::Sector const sector{0, 0};
+        auto device = File::ephemeral_file(root.random());
+        ASSERT_TRUE(device) << device.error().what();
+        auto world = WorldServer::create(root, SIZE, std::move(*device));
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto generator = std::make_shared<WorldGenerator>(**world);
+        auto seedDevice = File::ephemeral_file(root.random());
+        ASSERT_TRUE(seedDevice) << seedDevice.error().what();
+        auto seed = WorldStorage::create(root, SIZE, std::move(*seedDevice), generator);
+        ASSERT_TRUE(seed) << seed.error().what();
+        auto chunks = (*seed)->read_chunks();
+        ASSERT_TRUE(chunks) << chunks.error().what();
+        ASSERT_TRUE((*seed)->close());
+        auto key = ByteArray::from_string("\x01\0\0\0\0"sv);
+
+        for (auto version : {416u, 417u, 418u}) {
+            SCOPED_TRACE(version);
+            std::string first(PREFIX), second(PREFIX);
+            first.append("\0\x2a\x01\x02"sv);
+            second.append("\0\x2b\x03\x04"sv);
+            if (version >= 417) {
+                first.push_back('\x01');
+                second.push_back('\0');
+            }
+            if (version < 418) {
+                // The obsolete root byte may be nonzero; neither value is a payload tag.
+                first.push_back('\xa5');
+                second.push_back('\x7f');
+            } else {
+                first.append("\x01\xff\xff\xff\xfd\0\0\x01\x90"sv);
+                second.push_back('\0');
+            }
+
+            auto checkTile = [&](ServerTile const& tile, bool isFirst) {
+                EXPECT_EQ(tile.foreground, EMPTY_MATERIAL_ID);
+                EXPECT_EQ(tile.foregroundHueShift, 0x11);
+                EXPECT_EQ(tile.foregroundModHueShift, 0x12);
+                EXPECT_EQ(tile.background, NULL_MATERIAL_ID);
+                EXPECT_EQ(tile.backgroundColorVariant, 3);
+                EXPECT_EQ(tile.backgroundHueShift, 0x21);
+                EXPECT_EQ(tile.collision, CollisionKind::Platform);
+                EXPECT_EQ(tile.dungeonId, isFirst ? 42 : 43);
+                EXPECT_EQ(tile.blockBiomeIndex, isFirst ? 1 : 3);
+                EXPECT_EQ(tile.environmentBiomeIndex, isFirst ? 2 : 4);
+                EXPECT_EQ(tile.biomeTransition, isFirst && version >= 417);
+                auto expectedRoot = isFirst && version == 418 ? std::optional{Vec2I{-3, 400}}
+                                                             : std::nullopt;
+                EXPECT_EQ(tile.rootSource, expectedRoot);
+            };
+
+            auto records = first + second;
+            DataStreamExternalBuffer consecutive{std::span<char const>(records)};
+            ServerTile reused;
+            reused.rootSource = Vec2I{8, 9};
+            reused.biomeTransition = true;
+            DataStreamBuffer rewritten;
+            for (bool isFirst : {true, false}) {
+                reused.collisionCacheDirty = false;
+                ASSERT_TRUE(reused.read(consecutive, version));
+                checkTile(reused, isFirst);
+                EXPECT_TRUE(reused.collisionCacheDirty);
+                if (version == 418)
+                    ASSERT_TRUE(reused.write(rewritten));
+            }
+            EXPECT_EQ(consecutive.remaining(), 0u);
+            if (version == 418)
+                EXPECT_TRUE(std::ranges::equal(rewritten.span(), records));
+
+            DataStreamBuffer sectorBytes;
+            ASSERT_TRUE(sectorBytes.vuwrite(SectorGenerationLevel::None));
+            ASSERT_TRUE(sectorBytes.vuwrite(version));
+            ASSERT_TRUE(sectorBytes.write_data(std::span<char const>(records)));
+            for (std::size_t i = 2; i < WORLD_SECTOR_SIZE * WORLD_SECTOR_SIZE; ++i)
+                ASSERT_TRUE(sectorBytes.write_data(std::span<char const>(first)));
+            auto bytes = sectorBytes.span();
+            for (bool truncated : {false, true}) {
+                SCOPED_TRACE(truncated);
+                auto payload = truncated ? bytes.first(bytes.size() - 1) : bytes;
+                auto compressed = compress(ByteArray(payload));
+                ASSERT_TRUE(compressed) << compressed.error().what();
+                (*chunks)[key] = std::move(*compressed);
+                auto storage = WorldStorage::create(root, *chunks, generator);
+                ASSERT_TRUE(storage) << storage.error().what();
+                auto close = make_scope_exit([&] { EXPECT_TRUE((*storage)->close()); });
+                auto loaded = (*storage)->load_sector(sector);
+                auto tiles = (*storage)->tile_array()->sector_array(sector);
+                if (truncated) {
+                    EXPECT_FALSE(loaded);
+                    EXPECT_FALSE(tiles);
+                } else {
+                    ASSERT_TRUE(loaded) << loaded.error().what();
+                    ASSERT_TRUE(tiles);
+                    checkTile(tiles->get()(0, 0), true);
+                    checkTile(tiles->get()(1, 0), false);
+                    checkTile(tiles->get()(WORLD_SECTOR_SIZE - 1, WORLD_SECTOR_SIZE - 1), true);
+                }
+            }
+        }
     });
 
 const GameTestRegistration TILE_SECTOR_PERSISTENCE(

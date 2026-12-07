@@ -94,6 +94,11 @@ import star.static_random;
 import star.matrix3;
 namespace Star {
 
+static_assert(std::is_standard_layout_v<RenderTile> &&
+              std::has_unique_object_representations_v<RenderTile>);
+static_assert(offsetof(RenderTile, liquidLevel) ==
+              offsetof(RenderTile, liquidId) + sizeof(RenderTile::liquidId));
+
 TilePainter::TilePainter(Root& root, std::shared_ptr<Renderer> renderer)
     : TileDrawer(root),
       renderer_(std::move(renderer)),
@@ -207,31 +212,34 @@ std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData&
             continue;
         Vec2I index(renderData.geometry.pdiff(preview.position.x(), origin.x()),
                     preview.position.y() - origin.y());
-        if (index.x() >= 0 && index.x() < static_cast<int>(size.x()) &&
-            index.y() >= 0 && index.y() < static_cast<int>(size.y())) {
+        if (index.x() >= 0 && index.x() < static_cast<int>(size.x()) && index.y() >= 0 &&
+            index.y() < static_cast<int>(size.y())) {
             auto channel = channel_at(index);
             edit(channel, color_at(channel), Color::rgb_bytes_to_float(*preview.color));
         }
     }
 
-    auto adjusted = for_each_render_tile(
-        renderData, range, [&](Vec2I const& pos, RenderTile const& tile)
-            -> std::expected<void, StarException> {
-            float drawLevel = liquid_draw_level_(byte_to_float(tile.liquidLevel));
-            if (drawLevel == 0.0f)
-                return {};
-            auto liquid = liquids_.at(tile.liquidId);
-            if (!liquid)
-                return std::unexpected(std::move(liquid.error()));
+    auto adjusted =
+        for_each_render_tile(renderData, range,
+                             [&](Vec2I const& pos,
+                                 RenderTile const& tile) -> std::expected<void, StarException> {
+                                 float drawLevel =
+                                     liquid_draw_level_(byte_to_float(tile.liquidLevel));
+                                 if (drawLevel == 0.0f)
+                                     return {};
+                                 auto liquid = liquids_.at(tile.liquidId);
+                                 if (!liquid)
+                                     return std::unexpected(std::move(liquid.error()));
 
-            auto channel = channel_at(pos - origin);
-            auto value = color_at(channel);
-            float darkness = (1.f - value.sum() / 3.0f) * drawLevel;
-            edit(channel, value, value.piecewise_multiply(
-                                     Vec3F::filled(1.f - darkness) +
-                                     liquid->get().bottomLightMix * darkness));
-            return {};
-        });
+                                 auto channel = channel_at(pos - origin);
+                                 auto value = color_at(channel);
+                                 float darkness = (1.f - value.sum() / 3.0f) * drawLevel;
+                                 edit(channel, value,
+                                      value.piecewise_multiply(Vec3F::filled(1.f - darkness) +
+                                                               liquid->get().bottomLightMix *
+                                                                   darkness));
+                                 return {};
+                             });
     if (!adjusted)
         return adjusted;
     // Both native and threaded backends consume the ImageView before returning.
@@ -340,8 +348,8 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
     constexpr int HALO = MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE;
     constexpr int MIN_CHUNK = (std::numeric_limits<int>::min() + HALO) / CHUNK_SIZE;
     constexpr int MAX_CHUNK = (std::numeric_limits<int>::max() - HALO - CHUNK_SIZE) / CHUNK_SIZE;
-    if (chunkIndex.x() < MIN_CHUNK || chunkIndex.x() > MAX_CHUNK ||
-        chunkIndex.y() < MIN_CHUNK || chunkIndex.y() > MAX_CHUNK)
+    if (chunkIndex.x() < MIN_CHUNK || chunkIndex.x() > MAX_CHUNK || chunkIndex.y() < MIN_CHUNK ||
+        chunkIndex.y() > MAX_CHUNK)
         return std::unexpected(StarException("Tile painter chunk halo exceeds coordinate range"));
 
     constexpr std::size_t TERRAIN_BYTES = offsetof(RenderTile, liquidId);
@@ -360,8 +368,8 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
 
     auto const& tiles = renderData.tiles;
     auto const period = renderData.geometry.width();
-    auto const x0 = std::int64_t{renderData.geometry.pdiff(origin.x(),
-                                                          renderData.tileMinPosition.x())};
+    auto const x0 =
+        std::int64_t{renderData.geometry.pdiff(origin.x(), renderData.tileMinPosition.x())};
     auto const y0 = std::int64_t{origin.y()} - renderData.tileMinPosition.y();
     // Full columns need neither clipping nor wrapping. Keep the fixed-size inner
     // loop visible to the compiler; this is also the all-cache-hit frame path.
@@ -370,7 +378,8 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
         auto storage = tiles.elements();
         for (int x = 0; x < WIDTH; ++x) {
             auto column = storage.subspan(static_cast<std::size_t>(x0 + x) * tiles.extent(1) +
-                                          static_cast<std::size_t>(y0), WIDTH);
+                                              static_cast<std::size_t>(y0),
+                                          WIDTH);
             for (int y = 0; y < WIDTH; ++y)
                 writeTile(x * WIDTH + y, column[y]);
         }
@@ -384,8 +393,8 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
     return std::pair{xx_hash3(terrainBuffer), xx_hash3(liquidBuffer)};
 }
 
-std::expected<void, StarException> TilePainter::render_terrain_chunks_(
-    Mat3F const& transformation, TerrainLayer terrainLayer) {
+std::expected<void, StarException> TilePainter::render_terrain_chunks_(Mat3F const& transformation,
+                                                                       TerrainLayer terrainLayer) {
     auto clear = make_scope_exit([&] { terrainSubmissions_.clear(); });
     for (std::size_t i = 0; i < pendingTerrainChunks_.size(); ++i) {
         auto const& layer = (*pendingTerrainChunks_[i])[static_cast<std::size_t>(terrainLayer)];
@@ -431,15 +440,18 @@ TilePainter::get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, C
                          for (int y = tileRange.y_min(); y < tileRange.y_max(); ++y) {
                              Vec2I pos{x, y};
                              auto const& tile = get_render_tile_(renderData, pos);
-                             auto front = produce_terrain_primitives_(
-                                 terrainPrimitives, pieces, TileLayer::Foreground, tile, pos,
-                                 renderData, *assets, **materialDatabase);
+                             auto front = produce_terrain_primitives_(terrainPrimitives, pieces,
+                                                                      TileLayer::Foreground, tile,
+                                                                      pos, renderData, *assets,
+                                                                      **materialDatabase);
                              if (!front)
                                  return std::unexpected(std::move(front.error()));
                              if (!*front) {
-                                 auto background = produce_terrain_primitives_(
-                                     terrainPrimitives, pieces, TileLayer::Background, tile, pos,
-                                     renderData, *assets, **materialDatabase);
+                                 auto background =
+                                     produce_terrain_primitives_(terrainPrimitives, pieces,
+                                                                 TileLayer::Background, tile, pos,
+                                                                 renderData, *assets,
+                                                                 **materialDatabase);
                                  if (!background)
                                      return std::unexpected(std::move(background.error()));
                              }
@@ -532,9 +544,9 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
     if (!collisionKind)
         return std::unexpected(std::move(collisionKind.error()));
     bool isBlock = BLOCK_COLLISION_SET.contains(*collisionKind);
-    auto terrainLayer =
-        isBackground ? TerrainLayer::Background
-                     : (isBlock ? TerrainLayer::Foreground : TerrainLayer::Midground);
+    auto terrainLayer = isBackground
+                            ? TerrainLayer::Background
+                            : (isBlock ? TerrainLayer::Foreground : TerrainLayer::Midground);
     auto& primitives = layers[static_cast<std::size_t>(terrainLayer)];
 
     auto materialHue = isBackground ? tile.backgroundHueShift : tile.foregroundHueShift;
@@ -594,12 +606,14 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
                                     : material_z_level_(profile.zLevel, id, hue, selectedColor);
                 quads = std::ref(primitives[zLevel]);
             }
-            quads->get().emplace_back(
-                std::in_place_type_t<RenderQuad>(), cached->get(), worldCoords.min(),
-                textureCoords.min(), Vec2F(worldCoords.x_max(), worldCoords.y_min()),
-                Vec2F(textureCoords.x_max(), textureCoords.y_min()), worldCoords.max(),
-                textureCoords.max(), Vec2F(worldCoords.x_min(), worldCoords.y_max()),
-                Vec2F(textureCoords.x_min(), textureCoords.y_max()), color, 1.0f);
+            quads->get().emplace_back(std::in_place_type_t<RenderQuad>(), cached->get(),
+                                      worldCoords.min(), textureCoords.min(),
+                                      Vec2F(worldCoords.x_max(), worldCoords.y_min()),
+                                      Vec2F(textureCoords.x_max(), textureCoords.y_min()),
+                                      worldCoords.max(), textureCoords.max(),
+                                      Vec2F(worldCoords.x_min(), worldCoords.y_max()),
+                                      Vec2F(textureCoords.x_min(), textureCoords.y_max()), color,
+                                      1.0f);
         }
         return {};
     };

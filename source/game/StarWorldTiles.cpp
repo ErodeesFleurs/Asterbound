@@ -67,15 +67,9 @@ VersionNumber const ServerTile::CURRENT_SERIALIZATION_VERSION = 418;
 
 ServerTile::ServerTile() : objectCollision(CollisionKind::None) {}
 
-ServerTile::ServerTile(ServerTile const& serverTile) : WorldTile() {
-    *this = serverTile;
-}
-
 bool ServerTile::is_colliding(CollisionSet const& collisionSet) const {
     return Star::is_colliding(get_collision(), collisionSet);
 }
-
-ServerTile& ServerTile::operator=(ServerTile const& serverTile) = default;
 
 std::expected<void, StarException> ServerTile::write(DataStream& ds) const {
     auto result = ds << foreground << foregroundHueShift << foregroundColorVariant << foregroundMod
@@ -112,7 +106,7 @@ std::expected<void, StarException> ServerTile::read(DataStream& ds,
             return std::unexpected(std::move(transition.error()));
     }
     if (serializationVersion < 418) {
-        auto legacyRoot = ds.read_bytes(1);
+        auto legacyRoot = ds.read<std::uint8_t>();
         if (!legacyRoot)
             return std::unexpected(std::move(legacyRoot.error()));
         rootSource = {};
@@ -151,116 +145,95 @@ CollisionKind ServerTile::get_collision() const {
 }
 
 PredictedTile::operator bool() const {
-    return background || backgroundHueShift || backgroundColorVariant || backgroundMod ||
-           backgroundModHueShift || foreground || foregroundHueShift || foregroundColorVariant ||
+    return background || backgroundHueShift || backgroundPaint || backgroundMod ||
+           backgroundModHueShift || foreground || foregroundHueShift || foregroundPaint ||
            foregroundMod || foregroundModHueShift || liquidRemainder || liquidDelta || collision;
 }
 
+namespace {
+// Continue on success without materializing an intermediate result for an empty layer.
+template <typename ReadNext>
+[[gnu::always_inline]] inline std::expected<std::reference_wrapper<DataStream>, StarException>
+read_net_tile_layer(DataStream& ds, MaterialId& material, MaterialHue& hue,
+                    MaterialColorVariant& color, ModId& mod, MaterialHue& modHue,
+                    ReadNext&& readNext) {
+    if (auto read = ds >> material; !read)
+        return read;
+    if (material == 0) {
+        material = EMPTY_MATERIAL_ID;
+        hue = {};
+        color = DEFAULT_MATERIAL_COLOR_VARIANT;
+        mod = NO_MOD_ID;
+        modHue = {};
+    } else {
+        if (auto appearance = ds >> hue >> color >> mod; !appearance)
+            return appearance;
+        if (mod == 0) {
+            mod = NO_MOD_ID;
+            modHue = {};
+        } else if (auto hueRead = ds >> modHue; !hueRead) {
+            return hueRead;
+        }
+    }
+    return readNext();
+}
+
+[[gnu::always_inline]] inline std::expected<std::reference_wrapper<DataStream>, StarException>
+write_net_tile_layer(DataStream& ds, MaterialId const& material, MaterialHue const& hue,
+                     MaterialColorVariant const& color, ModId const& mod,
+                     MaterialHue const& modHue) {
+    if (material == EMPTY_MATERIAL_ID)
+        return ds << MaterialId{0};
+
+    if (auto appearance = ds << material << hue << color; !appearance)
+        return std::unexpected(std::move(appearance.error()));
+    if (mod == NO_MOD_ID)
+        return ds << ModId{0};
+    return ds << mod << modHue;
+}
+}  // namespace
+
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             NetTile& tile) {
-    auto background = ds.read(tile.background);
-    if (!background)
-        return std::unexpected(std::move(background.error()));
-    if (tile.background == 0) {
-        tile.background = EMPTY_MATERIAL_ID;
-        tile.backgroundHueShift = MaterialHue();
-        tile.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
-        tile.backgroundMod = NO_MOD_ID;
-        tile.backgroundModHueShift = MaterialHue();
-    } else {
-        auto appearance =
-            ds >> tile.backgroundHueShift >> tile.backgroundColorVariant >> tile.backgroundMod;
-        if (!appearance)
-            return std::unexpected(std::move(appearance.error()));
-        if (tile.backgroundMod == 0) {
-            tile.backgroundMod = NO_MOD_ID;
-            tile.backgroundModHueShift = MaterialHue();
+    auto readState = [&]() -> std::expected<std::reference_wrapper<DataStream>, StarException> {
+        auto state = ds >> tile.collision >> tile.blockBiomeIndex >> tile.environmentBiomeIndex >>
+                     tile.liquid.liquid;
+        if (!state)
+            return std::unexpected(std::move(state.error()));
+        if (tile.liquid.liquid != EMPTY_LIQUID_ID) {
+            auto level = ds.read(tile.liquid.level);
+            if (!level)
+                return std::unexpected(std::move(level.error()));
         } else {
-            auto hue = ds.read(tile.backgroundModHueShift);
-            if (!hue)
-                return std::unexpected(std::move(hue.error()));
+            tile.liquid.level = 0.0f;
         }
-    }
-    auto foreground = ds.read(tile.foreground);
-    if (!foreground)
-        return std::unexpected(std::move(foreground.error()));
-    if (tile.foreground == 0) {
-        tile.foreground = EMPTY_MATERIAL_ID;
-        tile.foregroundHueShift = MaterialHue();
-        tile.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
-        tile.foregroundMod = NO_MOD_ID;
-        tile.foregroundModHueShift = MaterialHue();
-    } else {
-        auto appearance =
-            ds >> tile.foregroundHueShift >> tile.foregroundColorVariant >> tile.foregroundMod;
-        if (!appearance)
-            return std::unexpected(std::move(appearance.error()));
-        if (tile.foregroundMod == 0) {
-            tile.foregroundMod = NO_MOD_ID;
-            tile.foregroundModHueShift = MaterialHue();
-        } else {
-            auto hue = ds.read(tile.foregroundModHueShift);
-            if (!hue)
-                return std::unexpected(std::move(hue.error()));
-        }
-    }
-    auto state = ds >> tile.collision >> tile.blockBiomeIndex >> tile.environmentBiomeIndex >>
-                 tile.liquid.liquid;
-    if (!state)
-        return std::unexpected(std::move(state.error()));
-    if (tile.liquid.liquid != EMPTY_LIQUID_ID) {
-        auto level = ds.read(tile.liquid.level);
-        if (!level)
-            return std::unexpected(std::move(level.error()));
-    } else {
-        tile.liquid.level = 0.0f;
-    }
-    auto dungeon = ds.vuread(tile.dungeonId);
-    if (!dungeon)
-        return std::unexpected(std::move(dungeon.error()));
-    return std::ref(ds);
+        auto dungeon = ds.vuread(tile.dungeonId);
+        if (!dungeon)
+            return std::unexpected(std::move(dungeon.error()));
+        return std::ref(ds);
+    };
+    return read_net_tile_layer(ds, tile.background, tile.backgroundHueShift,
+                               tile.backgroundColorVariant, tile.backgroundMod,
+                               tile.backgroundModHueShift, [&] {
+                                   return read_net_tile_layer(
+                                       ds, tile.foreground, tile.foregroundHueShift,
+                                       tile.foregroundColorVariant, tile.foregroundMod,
+                                       tile.foregroundModHueShift, readState);
+                               });
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds,
                                                                             NetTile const& tile) {
-    if (tile.background == EMPTY_MATERIAL_ID) {
-        auto empty = ds.cwrite<MaterialId>(0);
-        if (!empty)
-            return std::unexpected(std::move(empty.error()));
-    } else {
-        auto appearance = ds << tile.background << tile.backgroundHueShift
-                             << tile.backgroundColorVariant;
-        if (!appearance)
-            return std::unexpected(std::move(appearance.error()));
-        if (tile.backgroundMod == NO_MOD_ID) {
-            auto empty = ds.write<ModId>(0);
-            if (!empty)
-                return std::unexpected(std::move(empty.error()));
-        } else {
-            auto mod = ds << tile.backgroundMod << tile.backgroundModHueShift;
-            if (!mod)
-                return std::unexpected(std::move(mod.error()));
-        }
-    }
-    if (tile.foreground == EMPTY_MATERIAL_ID) {
-        auto empty = ds.cwrite<MaterialId>(0);
-        if (!empty)
-            return std::unexpected(std::move(empty.error()));
-    } else {
-        auto appearance = ds << tile.foreground << tile.foregroundHueShift
-                             << tile.foregroundColorVariant;
-        if (!appearance)
-            return std::unexpected(std::move(appearance.error()));
-        if (tile.foregroundMod == NO_MOD_ID) {
-            auto empty = ds.write<ModId>(0);
-            if (!empty)
-                return std::unexpected(std::move(empty.error()));
-        } else {
-            auto mod = ds << tile.foregroundMod << tile.foregroundModHueShift;
-            if (!mod)
-                return std::unexpected(std::move(mod.error()));
-        }
-    }
+    if (auto background = write_net_tile_layer(ds, tile.background, tile.backgroundHueShift,
+                                               tile.backgroundColorVariant, tile.backgroundMod,
+                                               tile.backgroundModHueShift);
+        !background)
+        return std::unexpected(std::move(background.error()));
+    if (auto foreground = write_net_tile_layer(ds, tile.foreground, tile.foregroundHueShift,
+                                               tile.foregroundColorVariant, tile.foregroundMod,
+                                               tile.foregroundModHueShift);
+        !foreground)
+        return std::unexpected(std::move(foreground.error()));
     auto state = ds << tile.collision << tile.blockBiomeIndex << tile.environmentBiomeIndex
                     << tile.liquid.liquid;
     if (!state)

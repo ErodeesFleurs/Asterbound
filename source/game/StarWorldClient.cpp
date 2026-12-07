@@ -2065,27 +2065,46 @@ std::expected<void, StarException> apply_net_tile(ClientTileSectorArray& tiles, 
         auto prediction = predictions.find(position);
         if (prediction != predictions.end()) {
             auto& p = prediction->second;
+            auto reconcilePaint = [](std::optional<PredictedTile::Paint>& paint,
+                                     std::optional<MaterialId> const& placedMaterial,
+                                     MaterialId material, MaterialHue hue,
+                                     MaterialColorVariant color) {
+                if (!paint)
+                    return;
+                if (paint->material != material) {
+                    // An update to the old material is not a reply to a paint
+                    // applied over a still-predicted placement.
+                    if (placedMaterial != paint->material)
+                        paint.reset();
+                } else if (hue == 0 && (!paint->multiColor || paint->color == color)) {
+                    paint.reset();
+                }
+            };
+            reconcilePaint(p.foregroundPaint, p.foreground, netTile.foreground,
+                           netTile.foregroundHueShift, netTile.foregroundColorVariant);
+            reconcilePaint(p.backgroundPaint, p.background, netTile.background,
+                           netTile.backgroundHueShift, netTile.backgroundColorVariant);
 
             // Whether confirmed or retained, an override keeps the same effective kind.
             collisionChanged &= !p.collision;
             if (p.collision && *p.collision == netTile.collision)
                 p.collision.reset();
             if (p.foreground &&
-                (*p.foreground == STRUCTURE_MATERIAL_ID || *p.foreground == netTile.foreground))
+                (*p.foreground == STRUCTURE_MATERIAL_ID || *p.foreground == netTile.foreground)) {
                 p.foreground.reset();
+                p.foregroundHueShift.reset();
+            }
             if (p.foregroundMod && *p.foregroundMod == netTile.foregroundMod)
                 p.foregroundMod.reset();
-            if (p.foregroundHueShift && *p.foregroundHueShift == netTile.foregroundHueShift)
-                p.foregroundHueShift.reset();
             if (p.foregroundModHueShift &&
                 *p.foregroundModHueShift == netTile.foregroundModHueShift)
                 p.foregroundModHueShift.reset();
-            if (p.background && *p.background == netTile.background)
+            if (p.background && *p.background == netTile.background) {
                 p.background.reset();
+                p.backgroundHueShift.reset();
+            }
             if (p.backgroundMod && *p.backgroundMod == netTile.backgroundMod)
                 p.backgroundMod.reset();
-            if (p.backgroundHueShift && *p.backgroundHueShift == netTile.backgroundHueShift)
-                p.backgroundHueShift.reset();
             if (p.backgroundModHueShift &&
                 *p.backgroundModHueShift == netTile.backgroundModHueShift)
                 p.backgroundModHueShift.reset();
@@ -2439,11 +2458,10 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                         }
                     } else if (std::holds_alternative<PlaceMaterialColor>(modification.second)) {
                         auto const& placeColor = std::get<PlaceMaterialColor>(modification.second);
-                        if (placeColor.layer == TileLayer::Foreground) {
-                            p.foregroundColorVariant.reset();
-                        } else {
-                            p.backgroundColorVariant.reset();
-                        }
+                        auto& paint = placeColor.layer == TileLayer::Foreground ? p.foregroundPaint
+                                                                                : p.backgroundPaint;
+                        if (paint && paint->color == placeColor.color)
+                            paint.reset();
                     } else if (std::holds_alternative<PlaceLiquid>(modification.second)) {
                         p.liquidDelta.reset();
                     }
@@ -2809,26 +2827,37 @@ std::expected<void, StarException> WorldClient::update(float dt) {
         return std::unexpected(std::move(result153.error()));
     auto assets = (std::move(*result153));
 
-    auto expireTime = std::min(std::chrono::duration<float, std::milli>(static_cast<float>(
-                                   (latency_ + std::chrono::milliseconds(800)).count())),
-                               std::chrono::duration<float, std::milli>(2000.f));
+    auto const expireTime = std::min(latency_ + std::chrono::milliseconds(800),
+                                     std::chrono::milliseconds(2000));
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     auto& spatialLog = root().spatial_logger();
-    Star::erase_if(predictedTiles_, [&](auto const& pair) {
-        float expiry =
-            std::chrono::duration<float, std::milli>(float((now - pair.second.time).count())) /
-            expireTime;
+    Star::erase_if(predictedTiles_, [&](auto&& pair) {
+        auto& [position, p] = pair;
         if (spatialLog.observed()) {
-            auto center = Vec2F(pair.first) + Vec2F::filled(0.5f);
+            auto latest = p.time;
+            if (p.foregroundPaint)
+                latest = std::max(latest, p.foregroundPaint->time);
+            if (p.backgroundPaint)
+                latest = std::max(latest, p.backgroundPaint->time);
+            float expiry = std::chrono::duration<float, std::milli>(now - latest) / expireTime;
+            auto center = Vec2F(position) + Vec2F::filled(0.5f);
             auto size = Vec2F::filled(0.875f - expiry * 0.875f);
             spatialLog.log_poly("world", PolyF(RectF::with_center(center, size)),
                                 Color::PALETTE_CYAN.mix(Color::PALETTE_RED, expiry).to_rgba());
         }
-        if (expiry < 1.0f)
-            return false;
-        invalidate_prediction_change_(pair.first, pair.second.collision, {});
-        return true;
+        if (p.foregroundPaint && now - p.foregroundPaint->time >= expireTime)
+            p.foregroundPaint.reset();
+        if (p.backgroundPaint && now - p.backgroundPaint->time >= expireTime)
+            p.backgroundPaint.reset();
+        if (p.time != PredictedTile::Time{} && now - p.time >= expireTime) {
+            invalidate_prediction_change_(position, p.collision, {});
+            if (!p.foregroundPaint && !p.backgroundPaint)
+                return true;
+            p = PredictedTile{.backgroundPaint = p.backgroundPaint,
+                              .foregroundPaint = p.foregroundPaint};
+        }
+        return !p;
     });
 
     if (!headless_) {
@@ -5131,6 +5160,8 @@ WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& m
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     auto placement = std::get_if<PlaceMaterial>(&modification);
+    auto color = std::get_if<PlaceMaterialColor>(&modification);
+    PredictedTile::Paint paint;
     std::optional<CollisionKind> collision;
     bool stationary = false;
     if (placement && placement->layer == TileLayer::Foreground) {
@@ -5149,12 +5180,30 @@ WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& m
         } else {
             collision = collision_kind_from_override(placement->collisionOverride);
         }
+    } else if (color) {
+        auto materials = root().material_database();
+        if (!materials)
+            return std::unexpected(std::move(materials.error()));
+        auto tile = tileGetterFunction_(pos);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        auto material = tile->get().material(color->layer);
+        auto multiColor = (*materials)->is_multi_color(material);
+        if (!multiColor)
+            return std::unexpected(std::move(multiColor.error()));
+        paint = {now, material, color->color, *multiColor};
     }
 
     auto [entry, inserted] = predictedTiles_.try_emplace(pos);
     auto& p = entry->second;
     if (!inserted)
         previous.emplace(p);
+    if (color) {
+        auto& layerPaint = color->layer == TileLayer::Foreground ? p.foregroundPaint
+                                                                : p.backgroundPaint;
+        layerPaint.emplace(paint);
+        return {};
+    }
     p.time = now;
     if (collision) {
         p.foreground = stationary ? placement->material : STRUCTURE_MATERIAL_ID;
@@ -5171,13 +5220,6 @@ WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& m
             p.foregroundMod = placeMod.mod;
         } else {
             p.backgroundMod = placeMod.mod;
-        }
-    } else if (std::holds_alternative<PlaceMaterialColor>(modification)) {
-        auto const& placeColor = std::get<PlaceMaterialColor>(modification);
-        if (placeColor.layer == TileLayer::Foreground) {
-            p.foregroundColorVariant = placeColor.color;
-        } else {
-            p.backgroundColorVariant = placeColor.color;
         }
     } else if (std::holds_alternative<PlaceLiquid>(modification)) {
         auto const& placeLiquid = std::get<PlaceLiquid>(modification);

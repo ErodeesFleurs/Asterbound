@@ -1024,15 +1024,12 @@ WorldStorage::read_tile_sector_(ByteArray const& data) {
             return std::unexpected(std::move(operationResult1.error()));
     }
 
-    store.tiles.reset(new TileArray());
+    store.tiles = std::make_unique<TileArray>();
     for (std::size_t y = 0; y < WORLD_SECTOR_SIZE; ++y) {
         for (std::size_t x = 0; x < WORLD_SECTOR_SIZE; ++x) {
-            ServerTile tile;
-            {
-                auto operationResult1 = tile.read(ds, store.tileSerializationVersion);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
-            }
+            auto& tile = (*store.tiles)(x, y);
+            if (auto read = tile.read(ds, store.tileSerializationVersion); !read)
+                return std::unexpected(std::move(read.error()));
 
             if (!matDatabase->is_valid_material_id(tile.foreground)) {
                 auto tileforegroundResult1 = storageConfig.get_uint("replacementMaterialId");
@@ -1068,8 +1065,6 @@ WorldStorage::read_tile_sector_(ByteArray const& data) {
                 else
                     tile.liquid.liquid = replacementLiquid;
             }
-
-            (*store.tiles)(x, y) = tile;
         }
     }
 

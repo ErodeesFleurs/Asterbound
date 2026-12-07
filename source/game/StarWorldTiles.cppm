@@ -1,7 +1,5 @@
 module;
-#include <stddef.h>
 import star.format;
-import star.xx_hash;
 import star.json;
 import star.list;
 import star.bi_map;
@@ -99,8 +97,8 @@ struct ServerTile : public WorldTile {
 
     ServerTile();
 
-    ServerTile(ServerTile const& serverTile);
-    ServerTile& operator=(ServerTile const& serverTile);
+    ServerTile(ServerTile const&) = default;
+    ServerTile& operator=(ServerTile const&) = default;
 
     bool is_colliding(CollisionSet const& collisionSet) const;
 
@@ -130,8 +128,8 @@ using ServerTileSectorArray = TileSectorArray<ServerTile, WORLD_SECTOR_SIZE>;
 struct ClientTile : public WorldTile {
     ClientTile();
 
-    ClientTile(ClientTile const& clientTile);
-    ClientTile& operator=(ClientTile const& clientTile);
+    ClientTile(ClientTile const&) = default;
+    ClientTile& operator=(ClientTile const&) = default;
 
     bool backgroundLightTransparent;
     bool foregroundLightTransparent;
@@ -175,15 +173,32 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
 
 // For storing predicted tile state.
 struct PredictedTile {
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> time;
+    using Time = std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
+
+    struct Paint {
+        Time time;
+        MaterialId material;
+        MaterialColorVariant color;
+        bool multiColor;
+
+        void apply(MaterialId target, MaterialHue& hue, MaterialColorVariant& variant) const {
+            if (target != material)
+                return;
+            hue = 0;
+            if (multiColor)
+                variant = color;
+        }
+    };
+
+    Time time;
     std::optional<MaterialId> background;
     std::optional<MaterialHue> backgroundHueShift;
-    std::optional<MaterialColorVariant> backgroundColorVariant;
+    std::optional<Paint> backgroundPaint;
     std::optional<ModId> backgroundMod;
     std::optional<MaterialHue> backgroundModHueShift;
     std::optional<MaterialId> foreground;
     std::optional<MaterialHue> foregroundHueShift;
-    std::optional<MaterialColorVariant> foregroundColorVariant;
+    std::optional<Paint> foregroundPaint;
     std::optional<ModId> foregroundMod;
     std::optional<MaterialHue> foregroundModHueShift;
     std::optional<LiquidLevel> liquidRemainder;
@@ -204,9 +219,11 @@ struct PredictedTile {
     }
 
     template <typename Tile>
-    void apply(Tile& tile) {
-        if (foreground)
+    void apply(Tile& tile) const {
+        if (foreground) {
             tile.foreground = *foreground;
+            tile.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+        }
         if (foregroundMod)
             tile.foregroundMod = *foregroundMod;
         if (foregroundHueShift)
@@ -214,14 +231,23 @@ struct PredictedTile {
         if (foregroundModHueShift)
             tile.foregroundModHueShift = *foregroundModHueShift;
 
-        if (background)
+        if (foregroundPaint)
+            foregroundPaint->apply(tile.foreground, tile.foregroundHueShift,
+                                   tile.foregroundColorVariant);
+
+        if (background) {
             tile.background = *background;
+            tile.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+        }
         if (backgroundMod)
             tile.backgroundMod = *backgroundMod;
         if (backgroundHueShift)
             tile.backgroundHueShift = *backgroundHueShift;
         if (backgroundModHueShift)
             tile.backgroundModHueShift = *backgroundModHueShift;
+        if (backgroundPaint)
+            backgroundPaint->apply(tile.background, tile.backgroundHueShift,
+                                   tile.backgroundColorVariant);
     }
 };
 
@@ -253,12 +279,6 @@ struct RenderTile {
 
     LiquidId liquidId;
     std::uint8_t liquidLevel;
-
-    template <typename Hasher>
-    void hash_push_terrain(Hasher& hasher) const;
-
-    template <typename Hasher>
-    void hash_push_liquid(Hasher& hasher) const;
 };
 [[nodiscard]]
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
@@ -359,21 +379,6 @@ inline ClientTile::ClientTile()
       foregroundLightTransparent(true),
       gravity() {}
 
-inline ClientTile::ClientTile(ClientTile const& clientTile) : WorldTile() {
-    *this = clientTile;
-}
-
-inline ClientTile& ClientTile::operator=(ClientTile const& clientTile) {
-    WorldTile::operator=(clientTile);
-
-    backgroundLightTransparent = clientTile.backgroundLightTransparent;
-    foregroundLightTransparent = clientTile.foregroundLightTransparent;
-    liquid = clientTile.liquid;
-    gravity = clientTile.gravity;
-
-    return *this;
-}
-
 inline NetTile::NetTile()
     : background(NULL_MATERIAL_ID),
       backgroundHueShift(),
@@ -389,65 +394,6 @@ inline NetTile::NetTile()
       blockBiomeIndex(),
       environmentBiomeIndex(),
       dungeonId(NO_DUNGEON_ID) {}
-
-template <typename Hasher>
-inline void RenderTile::hash_push_terrain(Hasher& hasher) const {
-    // Do the fast path hash if the last (terrain relevant) field is at byte 20, because that means
-    // there are no padding bytes between any field and we can simply pass the
-    // entire tile as one block of memory.
-    static std::size_t const terrainEndOffset = offsetof(RenderTile, liquidId);
-    static std::size_t const totalTerrainSize =
-        sizeof(MaterialId) * 2 + sizeof(ModId) * 2 + sizeof(MaterialHue) * 4 +
-        sizeof(MaterialColorVariant) * 2 * sizeof(TileDamageType) * 2 + 2;
-
-#ifndef NDEBUG
-    static bool const fastHash = false;
-#else
-    static bool const fastHash = terrainEndOffset == totalTerrainSize;
-#endif
-
-    if (fastHash) {
-        hasher.push(std::span(reinterpret_cast<char const*>(this), terrainEndOffset));
-    } else {
-        char buffer[totalTerrainSize];
-        std::size_t bufferSize = 0;
-
-        auto hashTilePart = [&]<typename T>(T const& value) {
-            std::memcpy(buffer + bufferSize, std::addressof(value), sizeof(value));
-            bufferSize += sizeof(value);
-        };
-
-        hashTilePart(foreground);
-        hashTilePart(foregroundMod);
-
-        hashTilePart(background);
-        hashTilePart(backgroundMod);
-
-        hashTilePart(foregroundHueShift);
-        hashTilePart(foregroundModHueShift);
-        hashTilePart(foregroundColorVariant);
-        hashTilePart(foregroundDamageType);
-        hashTilePart(foregroundDamageLevel);
-
-        hashTilePart(backgroundHueShift);
-        hashTilePart(backgroundModHueShift);
-        hashTilePart(backgroundColorVariant);
-        hashTilePart(backgroundDamageType);
-        hashTilePart(backgroundDamageLevel);
-
-        hasher.push(std::span<char const>(buffer));
-    }
-}
-
-template <typename Hasher>
-inline void RenderTile::hash_push_liquid(Hasher& hasher) const {
-    char buffer[sizeof(liquidLevel) + sizeof(liquidId)];
-
-    std::memcpy(buffer, &liquidLevel, sizeof(liquidLevel));
-    std::memcpy(buffer + sizeof(liquidLevel), &liquidId, sizeof(liquidId));
-
-    hasher.push(std::span<char const>(buffer));
-}
 
 }  // namespace Star
 
