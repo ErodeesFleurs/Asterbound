@@ -18,19 +18,44 @@ using AssetSourceException = StarError<AssetSourceExceptionTag, StarException>;
 
 class Image;
 
-// Shared cursor for read-only slices. End offsets count backwards from size.
-class BoundedReadCursor {
-public:
-    explicit BoundedReadCursor(StreamOffset size) : size_(size) {}
+namespace asset_source_detail {
 
-    StreamOffset size() const noexcept {
+// Shared device operations for a bounded slice; the backend owns its bytes.
+class SliceReader : public IODevice {
+public:
+    [[nodiscard]] std::expected<std::size_t, StarException>
+    write(std::span<char const>) final {
+        return std::unexpected(IOException("Assets IODevices are read-only"));
+    }
+    [[nodiscard]] std::expected<StreamOffset, StarException> size() final {
         return size_;
     }
-    StreamOffset pos() const noexcept {
+    [[nodiscard]] std::expected<StreamOffset, StarException> pos() final {
         return position_;
     }
-    bool at_end() const noexcept {
+    [[nodiscard]] std::expected<bool, StarException> at_end() final {
         return position_ == size_;
+    }
+    [[nodiscard]] std::expected<void, StarException> seek(StreamOffset offset, IOSeek mode) final {
+        if (mode == IOSeek::Absolute) {
+            if (offset < 0 || offset > size_)
+                return std::unexpected(IOException("Asset seek position is out of range"));
+            position_ = offset;
+        } else if (mode == IOSeek::Relative) {
+            position_ += std::clamp(offset, -position_, size_ - position_);
+        } else {
+            // End offsets count backwards from size.
+            position_ = size_ - std::clamp<StreamOffset>(offset, 0, size_);
+        }
+        return {};
+    }
+protected:
+    explicit SliceReader(StreamOffset size) : IODevice(IOMode::Read), size_(size) {}
+    SliceReader(SliceReader const& source, IOMode mode)
+        : IODevice(mode), size_(source.size_), position_(source.position_) {}
+
+    StreamOffset position() const noexcept {
+        return position_;
     }
     std::size_t available(std::size_t request) const noexcept {
         return std::min<std::uint64_t>(request, size_ - position_);
@@ -39,22 +64,12 @@ public:
     void advance(std::size_t consumed) noexcept {
         position_ += static_cast<StreamOffset>(consumed);
     }
-    [[nodiscard]] std::expected<void, StarException> seek(StreamOffset offset, IOSeek mode) {
-        if (mode == IOSeek::Absolute) {
-            if (offset < 0 || offset > size_)
-                return std::unexpected(IOException("Asset seek position is out of range"));
-            position_ = offset;
-        } else if (mode == IOSeek::Relative) {
-            position_ += std::clamp(offset, -position_, size_ - position_);
-        } else {
-            position_ = size_ - std::clamp<StreamOffset>(offset, 0, size_);
-        }
-        return {};
-    }
 private:
     StreamOffset size_;
     StreamOffset position_ = 0;
 };
+
+}  // namespace asset_source_detail
 
 template <typename Visitor>
 concept asset_path_visitor = requires(Visitor& visit, String const& path) {
@@ -136,6 +151,9 @@ export namespace Star {
 using ::Star::AssetSourceExceptionTag;
 using ::Star::AssetSourceException;
 using ::Star::AssetSource;
-using ::Star::BoundedReadCursor;
 using ::Star::asset_path_visitor;
 }  // namespace Star
+
+export namespace Star::asset_source_detail {
+using ::Star::asset_source_detail::SliceReader;
+}  // namespace Star::asset_source_detail

@@ -2136,6 +2136,7 @@ const GameTestRegistration PACKED_STREAMED_BUILD(
             large.span()[i] = static_cast<char>(i % 251);
         auto first = File::relative_to(input, "Mixed.TXT");
         auto second = File::relative_to(input, "A.bin");
+        auto laterPayload = std::span("after\0capture", 13);
         ASSERT_TRUE(File::write_file(large, first));
         ASSERT_TRUE(File::write_file(std::span("a\0b", 3), second));
         ASSERT_TRUE(File::write_file(ByteArray{}, File::relative_to(input, "empty")));
@@ -2153,8 +2154,12 @@ const GameTestRegistration PACKED_STREAMED_BUILD(
             visited.push_back(path);
             EXPECT_EQ((*source)->to_filesystem(path), filename);
             EXPECT_EQ(File::read_file_string(target), String("previous"));
-            if (i == 0)
-                return File::write_file(String("changed after capture"), filename);
+            if (i == 0) {
+                auto changed = File::write_file(String("changed after capture"), filename);
+                if (!changed)
+                    return changed;
+                return File::write_file(laterPayload, second);
+            }
             return {};
         };
         ASSERT_TRUE(PackedAssetSource::build(**source, target, {"TXT", "txt", "bIN"}, progress));
@@ -2164,15 +2169,15 @@ const GameTestRegistration PACKED_STREAMED_BUILD(
         DataStreamBuffer expected;
         std::uint64_t next = 16 + large.size();
         ASSERT_TRUE(expected.write_data(std::span("SBAsset6", 8)));
-        ASSERT_TRUE(expected.write(next + 3));
+        ASSERT_TRUE(expected.write(next + laterPayload.size()));
         ASSERT_TRUE(expected.write_data(large.span()));
-        ASSERT_TRUE(expected.write_data(std::span("a\0b", 3)));
+        ASSERT_TRUE(expected.write_data(laterPayload));
         ASSERT_TRUE(expected.write_data(std::span("INDEX", 5)));
         ASSERT_TRUE(expected.write((*source)->metadata()));
         StringMap<std::pair<std::uint64_t, std::uint64_t>> index;
         ASSERT_TRUE(index.add("/Mixed.TXT", {16, large.size()}));
-        ASSERT_TRUE(index.add("/A.bin", {next, 3}));
-        ASSERT_TRUE(index.add("/empty", {next + 3, 0}));
+        ASSERT_TRUE(index.add("/A.bin", {next, laterPayload.size()}));
+        ASSERT_TRUE(index.add("/empty", {next + laterPayload.size(), 0}));
         ASSERT_TRUE(expected.write(index));
         EXPECT_EQ(File::read_file(target), expected.data());
         auto packed = PackedAssetSource::create(target);
@@ -2202,6 +2207,80 @@ const GameTestRegistration PACKED_STREAMED_BUILD(
         EXPECT_FALSE((*reader)->read(tail));
         EXPECT_EQ((*reader)->pos(), start);
         ASSERT_TRUE((*writable)->close());
+    });
+
+const GameTestRegistration PACKED_BUILD_FOLDED_TIES(
+    "AssetsTest", "PackedBuildKeepsLegacyOrderForEquivalentFoldedPaths", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto input = File::relative_to(*directory, "input");
+        ASSERT_TRUE(File::create_directory(input));
+
+        std::map<String, std::array<char, 1>> payloads;
+        for (std::size_t mask = 0; mask < 64; ++mask) {
+            std::string name = "abcdef.txt";
+            for (std::size_t bit = 0; bit < 6; ++bit)
+                if (mask & (std::size_t{1} << bit))
+                    name[bit] = "ABCDEF"[bit];
+            auto filename = File::relative_to(input, String(name));
+            auto exists = File::exists(filename);
+            ASSERT_TRUE(exists);
+            if (*exists)
+                GTEST_SKIP() << "case variants are not distinct in the fixture directory";
+            auto payload = std::array{static_cast<char>(mask)};
+            ASSERT_TRUE(File::write_file(payload, filename));
+            payloads.emplace(String("/" + name), payload);
+        }
+        auto binaryPayload = std::array{'!'};
+        ASSERT_TRUE(File::write_file(binaryPayload, File::relative_to(input, "z.BIN")));
+        payloads.emplace("/z.BIN", binaryPayload);
+        auto source = DirectoryAssetSource::create(fixture.root().logger(), input);
+        ASSERT_TRUE(source);
+
+        // An unstable sort can permute equivalent keys; use the legacy records on this STL
+        // rather than assuming lexical order or baking in one platform's tie permutation.
+        struct LegacyEntry {
+            String path;
+            std::size_t order;
+            String foldedPath;
+        };
+        std::vector<LegacyEntry> legacyEntries;
+        for (auto const& path : (*source)->path_view()) {
+            auto folded = path.to_lower();
+            ASSERT_TRUE(folded);
+            legacyEntries.push_back({path, path == "/z.BIN" ? 0u : 1u, std::move(*folded)});
+        }
+        std::sort(legacyEntries.begin(), legacyEntries.end(),
+                  [](LegacyEntry const& a, LegacyEntry const& b) {
+                      return std::tie(a.order, a.foldedPath) < std::tie(b.order, b.foldedPath);
+                  });
+
+        StringList expectedProgress;
+        DataStreamBuffer expected;
+        ASSERT_TRUE(expected.write_data(std::span("SBAsset6", 8)));
+        std::uint64_t offset = 16;
+        ASSERT_TRUE(expected.write(offset + legacyEntries.size()));
+        StringMap<std::pair<std::uint64_t, std::uint64_t>> index;
+        for (auto const& entry : legacyEntries) {
+            expectedProgress.push_back(entry.path);
+            ASSERT_TRUE(expected.write_data(payloads.at(entry.path)));
+            ASSERT_TRUE(index.add(entry.path, {offset++, 1}));
+        }
+        ASSERT_TRUE(expected.write_data(std::span("INDEX", 5)));
+        ASSERT_TRUE(expected.write((*source)->metadata()));
+        ASSERT_TRUE(expected.write(index));
+
+        StringList visited;
+        auto progress = [&](std::size_t, std::size_t, String const&,
+                            String const& path) -> std::expected<void, StarException> {
+            visited.push_back(path);
+            return {};
+        };
+        auto target = File::relative_to(*directory, "target.pak");
+        ASSERT_TRUE(PackedAssetSource::build(**source, target, {"BIN", "bIn", "TXT"}, progress));
+        EXPECT_EQ(visited, expectedProgress);
+        EXPECT_EQ(File::read_file(target), expected.data());
     });
 
 const GameTestRegistration PACKED_BUILD_ROLLBACK(
@@ -2401,6 +2480,37 @@ const GameTestRegistration PACKED_EMPTY_READ_EXTENT(
         ASSERT_TRUE((*writable)->close());
     });
 
+const GameTestRegistration DIRECTORY_OVERSIZED_READ(
+    "AssetsTest", "DirectoryReadRejectsUnrepresentableBufferLength", [](GameTest& fixture) {
+        constexpr auto maximum = ByteArray::max_size();
+        if constexpr (std::cmp_less(maximum, std::numeric_limits<StreamOffset>::max())) {
+            auto directory = File::temporary_directory(fixture.root().random());
+            ASSERT_TRUE(directory);
+            auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+            auto path = File::relative_to(*directory, "oversized");
+            ASSERT_TRUE(File::write_file(String("x"), path));
+            auto source = DirectoryAssetSource::create(fixture.root().logger(), *directory);
+            ASSERT_TRUE(source) << source.error().what();
+
+            auto writable = File::open(path, IOMode::ReadWrite);
+            ASSERT_TRUE(writable);
+            auto resized = (*writable)->resize(static_cast<StreamOffset>(maximum + 1));
+            if (!resized)
+                GTEST_SKIP() << "test filesystem does not support the required sparse extent";
+            ASSERT_TRUE((*writable)->close());
+            auto size = (*source)->file_size("/oversized");
+            ASSERT_TRUE(size) << size.error().what();
+            if (!std::cmp_greater(*size, maximum))
+                GTEST_SKIP() << "native file lengths cannot represent the required sparse extent";
+            auto read = (*source)->read("/oversized");
+            ASSERT_FALSE(read);
+            EXPECT_TRUE(read.error().is<AssetSourceException>());
+            EXPECT_TRUE(std::string_view(read.error().what()).contains("/oversized"));
+        } else {
+            GTEST_SKIP() << "all nonnegative stream offsets fit in a ByteArray on this target";
+        }
+    });
+
 #ifdef STAR_SYSTEM_LINUX
 const GameTestRegistration DIRECTORY_READ_METADATA_EXTENT(
     "AssetsTest", "DirectoryReadsUseMetadataExtentRatherThanReadingToEof", [](GameTest& fixture) {
@@ -2417,6 +2527,30 @@ const GameTestRegistration DIRECTORY_READ_METADATA_EXTENT(
         auto whole = File::read_file(path);
         ASSERT_TRUE(whole);
         EXPECT_FALSE(whole->empty());
+    });
+
+const GameTestRegistration DIRECTORY_SHORT_READ(
+    "AssetsTest", "DirectoryReadsReportShortReadsDespiteReportedExtent", [](GameTest& fixture) {
+        // A sysfs text attribute has a page-sized stat length but a short actual payload.
+        constexpr std::string_view ATTRIBUTE = "/sys/devices/system/cpu/possible";
+        auto contents = File::read_file(String(ATTRIBUTE));
+        auto size = File::file_size(String(ATTRIBUTE));
+        if (!contents || !size || !std::cmp_greater(*size, contents->size()))
+            GTEST_SKIP() << "page-sized sysfs metadata is unavailable";
+
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        std::error_code ec;
+        std::filesystem::create_symlink(ATTRIBUTE, fs_path(File::relative_to(*directory, "cpus")),
+                                        ec);
+        ASSERT_FALSE(ec) << ec.message();
+        auto source = DirectoryAssetSource::create(fixture.root().logger(), *directory);
+        ASSERT_TRUE(source) << source.error().what();
+        auto read = (*source)->read("/cpus");
+        ASSERT_FALSE(read);
+        EXPECT_TRUE(read.error().is<IOException>());
+        EXPECT_TRUE(std::string_view(read.error().what()).contains("Failed to read full buffer"));
     });
 #endif
 
@@ -5675,3 +5809,77 @@ const GameTestRegistration
                             EXPECT_EQ((*empty)->read(buffer), 0u);
                             EXPECT_FALSE((*empty)->seek(1));
                         });
+
+const GameTestRegistration SLICE_READER_CONTRACTS(
+    "AssetsTest", "AssetSliceReadersKeepPositionAndBackendSpecificCloneMode",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        String entry("/slice");
+        ASSERT_TRUE(File::write_file(String("abcdef"), File::relative_to(*directory, "slice")));
+        auto loose = DirectoryAssetSource::create(fixture.root().logger(), *directory);
+        ASSERT_TRUE(loose);
+        auto packedPath = File::relative_to(*directory, "assets.pak");
+        ASSERT_TRUE(PackedAssetSource::build(**loose, packedPath));
+        auto packed = PackedAssetSource::create(packedPath);
+        ASSERT_TRUE(packed);
+        MemoryAssetSource memory("slice test");
+        memory.set(entry, ByteArray::from_string("abcdef"));
+
+        for (auto* source : std::array<AssetSource*, 2>{&memory, packed->get()}) {
+            bool isPacked = source != &memory;
+            SCOPED_TRACE(isPacked ? "packed" : "memory");
+            auto stream = source->open(entry);
+            ASSERT_TRUE(stream);
+            auto& reader = **stream;
+            EXPECT_EQ(reader.device_name(), isPacked ? Star::format("{}:{}", packedPath, entry)
+                                                     : entry);
+            EXPECT_EQ(reader.size(), 6);
+            ASSERT_TRUE(reader.seek(4, IOSeek::End));
+            EXPECT_EQ(reader.pos(), 2);
+            EXPECT_EQ(reader.at_end(), false);
+
+            std::array<char, 3> output{'!', '!', '!'};
+            EXPECT_EQ(reader.read_absolute(5, output), 1u);
+            EXPECT_EQ((std::array<char, 3>{'f', '!', '!'}), output);
+            EXPECT_EQ(reader.pos(), 2);
+            auto outside = reader.read_absolute(7, output);
+            ASSERT_FALSE(outside);
+            EXPECT_TRUE(outside.error().is<IOException>());
+            EXPECT_NE(outside.error().what().find("Asset seek position is out of range"),
+                      std::string::npos);
+            EXPECT_EQ(reader.pos(), 2);
+
+            auto write = reader.write_absolute(0, std::span<char const>("x", 1));
+            ASSERT_FALSE(write);
+            EXPECT_TRUE(write.error().is<IOException>());
+            EXPECT_NE(write.error().what().find("Assets IODevices are read-only"),
+                      std::string::npos);
+            EXPECT_EQ(reader.pos(), 2);
+
+            ASSERT_TRUE(reader.close());
+            auto clone = reader.clone();
+            ASSERT_TRUE(clone);
+            EXPECT_EQ(reader.mode(), IOMode::Closed);
+            EXPECT_EQ((*clone)->mode(), isPacked ? IOMode::Read : IOMode::Closed);
+            EXPECT_EQ(reader.read_bytes(1), ByteArray::from_string("c"));
+            EXPECT_EQ((*clone)->pos(), 2);
+            EXPECT_EQ((*clone)->read_bytes(2), ByteArray::from_string("cd"));
+
+            if (isPacked) {
+                ASSERT_TRUE(reader.seek(1));
+                auto writable = File::open(packedPath, IOMode::ReadWrite);
+                ASSERT_TRUE(writable);
+                ASSERT_TRUE((*writable)->resize(18));  // Keep two bytes of the payload at offset 16.
+                EXPECT_EQ(reader.read({}), 0u);
+                auto partial = reader.read(output);
+                ASSERT_FALSE(partial);
+                EXPECT_TRUE(partial.error().is<IOException>());
+                EXPECT_NE(partial.error().what().find("Failed to read full buffer in read_full_absolute"),
+                          std::string::npos);
+                EXPECT_EQ(reader.pos(), 1);
+                EXPECT_EQ(reader.read_bytes(1), ByteArray::from_string("b"));
+            }
+        }
+    });

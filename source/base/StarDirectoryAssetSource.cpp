@@ -1,3 +1,8 @@
+#ifndef STAR_SYSTEM_FAMILY_WINDOWS
+#include <errno.h>
+#include <sys/stat.h>
+#endif
+
 import std;
 import star.list;
 import star.format;
@@ -22,6 +27,37 @@ std::expected<std::filesystem::path, StarException> native_path(String const& pa
     return std::filesystem::path(path.utf8());
 #endif
 }
+
+class ScanDirectoryIdentity {
+public:
+    explicit ScanDirectoryIdentity(std::filesystem::path path) : path_(std::move(path)) {
+#ifndef STAR_SYSTEM_FAMILY_WINDOWS
+        struct stat status;
+        int result;
+        do {
+            result = ::stat(path_.c_str(), &status);
+        } while (result < 0 && errno == EINTR);
+        if (result == 0 && S_ISDIR(status.st_mode))
+            identity_.emplace(status.st_dev, status.st_ino);
+#endif
+    }
+
+    [[nodiscard]] bool equivalent_to(ScanDirectoryIdentity const& ancestor) const {
+#ifndef STAR_SYSTEM_FAMILY_WINDOWS
+        if (identity_ && ancestor.identity_)
+            return *identity_ == *ancestor.identity_;
+#endif
+        // Preserve the best-effort path comparison when a native identity is unavailable.
+        std::error_code error;
+        return std::filesystem::equivalent(path_, ancestor.path_, error) && !error;
+    }
+
+private:
+    std::filesystem::path path_;
+#ifndef STAR_SYSTEM_FAMILY_WINDOWS
+    std::optional<std::pair<dev_t, ino_t>> identity_;
+#endif
+};
 
 class DirectoryPathFilter {
 public:
@@ -180,7 +216,10 @@ std::expected<ByteArray, StarException> DirectoryAssetSource::read(String const&
     auto size = file.size();
     if (!size)
         return std::unexpected(std::move(size.error()));
-    return file.read_bytes(*size);
+    if (*size < 0 || std::cmp_greater(*size, ByteArray::max_size()))
+        return std::unexpected(
+            AssetSourceException::format("Requested file '{}' is too large to read", path));
+    return file.read_bytes(static_cast<std::size_t>(*size));
 }
 
 std::expected<String, StarException> DirectoryAssetSource::to_filesystem(String const& path) const {
@@ -250,8 +289,7 @@ std::expected<void, StarException> DirectoryAssetSource::scan_(
     auto nativeRoot = native_path(*root);
     if (!nativeRoot)
         return std::unexpected(std::move(nativeRoot.error()));
-    std::vector<std::filesystem::path> ancestors;
-    ancestors.push_back(std::move(*nativeRoot));
+    std::vector<ScanDirectoryIdentity> ancestors;
 
     std::optional<DirectoryPathFilter> filter;
     if (ignorePatterns)
@@ -272,10 +310,12 @@ std::expected<void, StarException> DirectoryAssetSource::scan_(
                 auto native = native_path(*filesystem);
                 if (!native)
                     return std::unexpected(std::move(native.error()));
+                if (ancestors.empty())
+                    ancestors.emplace_back(std::move(*nativeRoot));
+                ScanDirectoryIdentity directory(std::move(*native));
                 // Check only this recursion chain: a sibling alias is a distinct lexical asset path.
                 if (std::ranges::any_of(ancestors, [&](auto const& ancestor) {
-                        std::error_code error;
-                        return std::filesystem::equivalent(*native, ancestor, error) && !error;
+                        return directory.equivalent_to(ancestor);
                     })) {
                     auto warned = logger.warn("DirectoryAssetSource: '{}' resolves to one of its "
                                               "own parent directories, not scanning it",
@@ -284,7 +324,7 @@ std::expected<void, StarException> DirectoryAssetSource::scan_(
                         return std::unexpected(std::move(warned.error()));
                     continue;
                 }
-                ancestors.push_back(std::move(*native));
+                ancestors.push_back(std::move(directory));
                 assetPath += "/";
                 auto scanned = recurse(assetPath, *filesystem);
                 ancestors.pop_back();

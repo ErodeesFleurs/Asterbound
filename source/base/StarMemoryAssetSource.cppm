@@ -118,55 +118,35 @@ std::expected<StreamOffset, StarException> MemoryAssetSource::file_size(String c
 
 std::expected<std::unique_ptr<IODevice>, StarException>
 MemoryAssetSource::open(String const& path) {
-    class AssetReader final : public IODevice {
+    using asset_source_detail::SliceReader;
+    class AssetReader final : public SliceReader {
     public:
         AssetReader(FileView view, String const& name)
-            : IODevice(IOMode::Read),
+            : SliceReader(static_cast<StreamOffset>(view.bytes.size())),
               owner_(view.owner),
               bytes_(view.bytes),
-              cursor_(static_cast<StreamOffset>(bytes_.size())),
               name_(name) {}
 
         [[nodiscard]] std::expected<std::size_t, StarException>
         read(std::span<char> data) override {
-            auto count = cursor_.available(data.size());
+            auto count = available(data.size());
             if (count) {
-                auto part = bytes_.subspan(static_cast<std::size_t>(cursor_.pos()), count);
+                auto part = bytes_.subspan(static_cast<std::size_t>(position()), count);
                 std::ranges::copy(part, std::as_writable_bytes(data).begin());
-                cursor_.advance(count);
+                advance(count);
             }
             return count;
         }
 
-        [[nodiscard]] std::expected<std::size_t, StarException>
-        write(std::span<char const>) override {
-            return std::unexpected(IOException("Assets IODevices are read-only"));
-        }
-
-        [[nodiscard]] std::expected<StreamOffset, StarException> size() override {
-            return cursor_.size();
-        }
-        [[nodiscard]] std::expected<StreamOffset, StarException> pos() override {
-            return cursor_.pos();
-        }
         [[nodiscard]] std::expected<String, StarException> device_name() const override {
             return name_;
         }
-        [[nodiscard]] std::expected<bool, StarException> at_end() override {
-            return cursor_.at_end();
-        }
-        [[nodiscard]] std::expected<void, StarException> seek(StreamOffset offset,
-                                                              IOSeek mode) override {
-            return cursor_.seek(offset, mode);
-        }
-
         [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override {
             return std::make_unique<AssetReader>(*this);
         }
     private:
         FileEntry owner_;
         std::span<std::byte const> bytes_;
-        BoundedReadCursor cursor_;
         String name_;
     };
 

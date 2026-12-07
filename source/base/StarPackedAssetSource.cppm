@@ -87,43 +87,49 @@ write_packed_assets(IODevice& stage, DirectoryAssetSource const& source,
     if (auto result = stream.write(std::uint64_t{}); !result)
         return result;
 
-    std::map<std::string, std::size_t, std::less<>> extensionOrder;
-    for (auto const& extension : extensionSorting) {
-        auto folded = extension.to_lower();
-        if (!folded)
-            return std::unexpected(std::move(folded.error()));
-        extensionOrder.try_emplace(std::move(*folded).utf8(), extensionOrder.size());
-    }
-    struct Entry {
-        String path;
-        std::size_t order;
-        String foldedPath;
-    };
-    std::vector<Entry> entries;
     auto paths = source.path_view();
-    entries.reserve(paths.size());
-    for (auto const& path : paths) {
-        auto folded = path.to_lower();
-        if (!folded)
-            return std::unexpected(std::move(folded.error()));
-        std::string_view text = folded->utf8();
-        auto dot = text.rfind('.');
-        auto extension = dot == text.npos ? std::string_view{} : text.substr(dot + 1);
-        auto found = extensionOrder.find(extension);
-        entries.push_back({path,
-                           found == extensionOrder.end() ? extensionOrder.size() : found->second,
-                           std::move(*folded)});
+    std::vector<std::size_t> orderedPaths;
+    {
+        std::map<std::string, std::size_t, std::less<>> extensionOrder;
+        for (auto const& extension : extensionSorting) {
+            auto folded = extension.to_lower();
+            if (!folded)
+                return std::unexpected(std::move(folded.error()));
+            extensionOrder.try_emplace(std::move(*folded).utf8(), extensionOrder.size());
+        }
+
+        struct SortKey {
+            std::size_t order;
+            String foldedPath;
+        };
+        std::vector<SortKey> keys;
+        keys.reserve(paths.size());
+        orderedPaths.reserve(paths.size());
+        for (auto const& path : paths) {
+            auto folded = path.to_lower();
+            if (!folded)
+                return std::unexpected(std::move(folded.error()));
+            std::string_view text = folded->utf8();
+            auto dot = text.rfind('.');
+            auto extension = dot == text.npos ? std::string_view{} : text.substr(dot + 1);
+            auto found = extensionOrder.find(extension);
+            orderedPaths.push_back(keys.size());
+            keys.push_back({found == extensionOrder.end() ? extensionOrder.size() : found->second,
+                            std::move(*folded)});
+        }
+        // Keep the legacy sort's equivalent keys: a new tie-breaker can change the pack bytes.
+        std::sort(orderedPaths.begin(), orderedPaths.end(), [&](std::size_t a, std::size_t b) {
+            return std::tie(keys[a].order, keys[a].foldedPath) <
+                   std::tie(keys[b].order, keys[b].foldedPath);
+        });
     }
-    std::sort(entries.begin(), entries.end(), [](Entry const& a, Entry const& b) {
-        return std::tie(a.order, a.foldedPath) < std::tie(b.order, b.foldedPath);
-    });
 
     // Keep the original map type and insertion order for byte-compatible index encoding.
     StringMap<std::pair<std::uint64_t, std::uint64_t>> index;
     std::uint64_t offset = PAYLOAD_START;
     std::array<char, 64 * 1024> buffer;
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        auto& assetPath = entries[i].path;
+    for (std::size_t i = 0; i < orderedPaths.size(); ++i) {
+        auto const& assetPath = paths[orderedPaths[i]];
         auto filename = source.to_filesystem(assetPath);
         if (!filename)
             return std::unexpected(std::move(filename.error()));
@@ -150,11 +156,11 @@ write_packed_assets(IODevice& stage, DirectoryAssetSource const& source,
         if (auto result = input.close(); !result)
             return result;
         if (progress) {
-            if (auto result = progress(i, entries.size(), input.file_name(), assetPath); !result)
+            if (auto result = progress(i, orderedPaths.size(), input.file_name(), assetPath); !result)
                 return result;
         }
         auto size = static_cast<std::uint64_t>(*length);
-        auto added = index.add(std::move(assetPath), {offset, size});
+        auto added = index.add(assetPath, {offset, size});
         if (!added)
             return std::unexpected(std::move(added.error()));
         offset += size;
@@ -274,60 +280,46 @@ PackedAssetSource::file_sizes(std::span<std::reference_wrapper<String const> con
 
 std::expected<std::unique_ptr<IODevice>, StarException>
 PackedAssetSource::open(String const& path) {
-    struct AssetReader : public IODevice {
-        AssetReader(std::shared_ptr<File> file, String path, StreamOffset offset,
-                    BoundedReadCursor cursor)
-            : file(std::move(file)),
-              path(std::move(path)),
-              offset(offset),
-              cursor(cursor) {
-            set_mode(IOMode::Read);
-        }
+    using asset_source_detail::SliceReader;
+    class AssetReader final : public SliceReader {
+    public:
+        AssetReader(std::shared_ptr<File> const& file, String const& path, AssetExtent extent)
+            : SliceReader(extent.size), file_(file), path_(path), offset_(extent.offset) {}
+
+        // Packed clones start in read mode even if the original reader was closed.
+        AssetReader(AssetReader const& source)
+            : SliceReader(source, IOMode::Read),
+              file_(source.file_),
+              path_(source.path_),
+              offset_(source.offset_) {}
+
         [[nodiscard]] std::expected<std::size_t, StarException>
         read(std::span<char> data) override {
-            auto len = cursor.available(data.size());
-            auto result = file->read_full_absolute(offset + cursor.pos(), data.first(len));
+            auto len = available(data.size());
+            auto result = file_->read_full_absolute(offset_ + position(), data.first(len));
             if (!result)
                 return std::unexpected(std::move(result.error()));
-            cursor.advance(len);
+            advance(len);
             return len;
         }
-        [[nodiscard]] std::expected<std::size_t, StarException>
-        write(std::span<char const>) override {
-            return std::unexpected(IOException("Assets IODevices are read-only"));
-        }
-        [[nodiscard]] std::expected<StreamOffset, StarException> size() override {
-            return cursor.size();
-        }
-        [[nodiscard]] std::expected<StreamOffset, StarException> pos() override {
-            return cursor.pos();
-        }
         [[nodiscard]] std::expected<String, StarException> device_name() const override {
-            auto name = file->device_name();
+            auto name = file_->device_name();
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            return Star::format("{}:{}", *name, path);
-        }
-        [[nodiscard]] std::expected<bool, StarException> at_end() override {
-            return cursor.at_end();
-        }
-        [[nodiscard]] std::expected<void, StarException> seek(StreamOffset p,
-                                                              IOSeek mode) override {
-            return cursor.seek(p, mode);
+            return Star::format("{}:{}", *name, path_);
         }
         [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override {
-            return std::make_unique<AssetReader>(file, path, offset, cursor);
+            return std::make_unique<AssetReader>(*this);
         }
-        std::shared_ptr<File> file;
-        String path;
-        StreamOffset offset;
-        BoundedReadCursor cursor;
+    private:
+        std::shared_ptr<File> file_;
+        String path_;
+        StreamOffset offset_;
     };
     auto extent = checked_extent_(path);
     if (!extent)
         return std::unexpected(std::move(extent.error()));
-    return std::make_unique<AssetReader>(packedFile_, path, extent->offset,
-                                         BoundedReadCursor(extent->size));
+    return std::make_unique<AssetReader>(packedFile_, path, *extent);
 }
 
 std::expected<ByteArray, StarException> PackedAssetSource::read(String const& path) {
