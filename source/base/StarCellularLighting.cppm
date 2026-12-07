@@ -198,7 +198,7 @@ public:
     float calculate();
 private:
     ScalarCellularLightArray lightArray_;
-    Vec2F queryPosition_;
+    Vec2F queryWeights_;
     RectI queryRegion_;
     RectI calculationRegion_;
 };

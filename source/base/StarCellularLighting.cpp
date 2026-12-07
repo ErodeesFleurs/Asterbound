@@ -240,10 +240,13 @@ void CellularLightingCalculator::add_point_light(Vec2F const& position, Vec3F co
                                .beamAmbience = beamAmbience,
                                .asSpread = asSpread});
     };
-    if (std::holds_alternative<ScalarCellularLightArray>(lightArray_))
-        add(std::get<ScalarCellularLightArray>(lightArray_), light.max());
-    else
+    if (auto* mono = std::get_if<ScalarCellularLightArray>(&lightArray_)) {
+        // Taking the maximum can hide a nonfinite channel from the scalar kernel.
+        if (std::ranges::all_of(classify_finite(light[0], light[1], light[2]), std::identity{}))
+            add(*mono, light.max());
+    } else {
         add(std::get<ColoredCellularLightArray>(lightArray_), light);
+    }
 }
 
 void CellularLightingCalculator::calculate(Image& output) {
@@ -284,11 +287,15 @@ std::expected<void, StarException> CellularLightingCalculator::calculate(Lightma
             if (!resized)
                 return resized;
 
+            auto channels = output.span();
+            auto rowStride = std::size_t(output.width()) * 3;
             for (std::size_t x = arrayMin[0]; x < arrayMax[0]; ++x) {
-                for (std::size_t y = arrayMin[1]; y < arrayMax[1]; ++y) {
+                auto index = (x - arrayMin[0]) * 3;
+                for (std::size_t y = arrayMin[1]; y < arrayMax[1]; ++y, index += rowStride) {
                     auto light = array.get_light(x, y);
                     if constexpr (std::same_as<Array, ScalarCellularLightArray>) {
                         light = std::min(light, *brightnessLimit_);
+                        channels[index] = channels[index + 1] = channels[index + 2] = light;
                     } else {
                         float intensity = ColoredLightTraits::max_intensity(light);
                         if (intensity > *brightnessLimit_) {
@@ -296,10 +303,10 @@ std::expected<void, StarException> CellularLightingCalculator::calculate(Lightma
                             for (auto& channel : light)
                                 channel = static_cast<float>(channel * scale);
                         }
+                        channels[index] = light.x();
+                        channels[index + 1] = light.y();
+                        channels[index + 2] = light.z();
                     }
-                    auto set = output.set(x - arrayMin[0], y - arrayMin[1], light);
-                    if (!set)
-                        return set;
                 }
             }
             return {};
@@ -325,17 +332,26 @@ CellularLightIntensityCalculator::set_parameters(Json const& config) {
 
 std::expected<void, StarException>
 CellularLightIntensityCalculator::begin(Vec2F const& queryPosition) {
-    auto corner = queryPosition - Vec2F::filled(0.5f);
-    for (float coordinate : corner) {
-        if (!is_finite(coordinate) || double(coordinate) < std::numeric_limits<int>::min() ||
-            double(coordinate) > std::numeric_limits<int>::max() - 2)
+    auto finite = classify_finite(queryPosition[0], queryPosition[1]);
+    if (!finite[0] || !finite[1])
+        return std::unexpected(LightmapException("Lighting query position is out of range"));
+
+    Vec2I lower;
+    Vec2F weights;
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        // Compute the tile corner and fractional weight before narrowing.
+        double corner = static_cast<double>(queryPosition[axis]) - 0.5;
+        if (corner < std::numeric_limits<int>::min() ||
+            corner > std::numeric_limits<int>::max() - 2)
             return std::unexpected(LightmapException("Lighting query position is out of range"));
+        lower[axis] = static_cast<int>(std::floor(corner));
+        weights[axis] = static_cast<float>(corner - lower[axis]);
     }
-    auto query = RectI::with_size(Vec2I::floor(corner), Vec2I(2, 2));
+    auto query = RectI::with_size(lower, Vec2I(2, 2));
     auto region = begin_region(lightArray_, query);
     if (!region)
         return std::unexpected(std::move(region.error()));
-    queryPosition_ = queryPosition;
+    queryWeights_ = weights;
     queryRegion_ = query;
     calculationRegion_ = *region;
     return {};
@@ -359,14 +375,14 @@ void CellularLightIntensityCalculator::set_cell_column(Vec2I const& position,
 }
 
 void CellularLightIntensityCalculator::add_spread_light(Vec2F const& position, float light) {
-    Vec2F arrayPosition = position - Vec2F(calculationRegion_.min());
+    auto arrayPosition = lightmap_position(position, calculationRegion_.min());
     lightArray_.add_spread_light({.position = arrayPosition, .value = light});
 }
 
 void CellularLightIntensityCalculator::add_point_light(Vec2F const& position, float light,
                                                        float beam, float beamAngle,
                                                        float beamAmbience) {
-    Vec2F arrayPosition = position - Vec2F(calculationRegion_.min());
+    auto arrayPosition = lightmap_position(position, calculationRegion_.min());
     lightArray_.add_point_light({.position = arrayPosition,
                                  .value = light,
                                  .beam = beam,
@@ -388,10 +404,7 @@ float CellularLightIntensityCalculator::calculate() {
     float ul = lightArray_.get_light(arrayMin[0], arrayMin[1] + 1);
     float ur = lightArray_.get_light(arrayMin[0] + 1, arrayMin[1] + 1);
 
-    float xl = queryPosition_[0] - 0.5f - queryRegion_.x_min();
-    float yl = queryPosition_[1] - 0.5f - queryRegion_.y_min();
-
-    return lerp(yl, lerp(xl, ll, lr), lerp(xl, ul, ur));
+    return lerp(queryWeights_[1], lerp(queryWeights_[0], ll, lr), lerp(queryWeights_[0], ul, ur));
 }
 
 }  // namespace Star

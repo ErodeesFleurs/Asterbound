@@ -64,7 +64,7 @@ static_assert(!std::is_convertible_v<Lightmap&&, ImageView> &&
               !std::is_convertible_v<Lightmap const&&, ImageView>);
 
 template <light_traits Traits>
-void check_point_obstacle_snapshot_refresh() {
+void check_point_obstacle_snapshot_refresh(bool asSpread) {
     using Array = CellularLightArray<Traits>;
     typename Traits::Value value;
     if constexpr (std::same_as<Traits, ScalarLightTraits>)
@@ -73,15 +73,16 @@ void check_point_obstacle_snapshot_refresh() {
         value = Vec3F(1.0f, 0.8f, 0.6f);
     Array reused;
     Array reference;
-    auto parameters = LightParameters::create(0, 20, 1, 20, 1, 0, false);
+    auto parameters = LightParameters::create(0, 32, 1, 32, 1, 0, false);
     ASSERT_TRUE(parameters);
     for (Array& array : {std::ref(reused), std::ref(reference)}) {
         array.set_parameters(*parameters);
         ASSERT_TRUE(array.begin(20, 20));
-        array.add_point_light({{4.5f, 10.5f}, value, 0, 0, 0, false});
+        array.add_point_light({{4.5f, 10.5f}, value, 0, 0, 0, asSpread});
     }
     auto& retainedCell = reused.cell(10, 10);
-    reused.calculate(1, 1, 19, 19);
+    // The obstacle is outside the query, but inside rays cast into it.
+    reused.calculate(11, 1, 19, 19);
     auto unobstructed = Traits::max_intensity(reused.get_light(15, 10));
     ASSERT_GT(unobstructed, 0.0f);
     for (bool obstacle : {true, false, true}) {
@@ -93,8 +94,8 @@ void check_point_obstacle_snapshot_refresh() {
         // bypassing set_obstacle. A cache updated only by setters would be stale.
         retainedCell.obstacle = obstacle;
         reference.set_obstacle(10, 10, obstacle);
-        reused.calculate(1, 1, 19, 19);
-        reference.calculate(1, 1, 19, 19);
+        reused.calculate(11, 1, 19, 19);
+        reference.calculate(11, 1, 19, 19);
         using Bits = std::array<std::byte, sizeof(typename Traits::Value)>;
         for (std::size_t i = 0; i < 400; ++i)
             EXPECT_EQ(std::bit_cast<Bits>(reused.cell_at_index(i).light),
@@ -106,7 +107,7 @@ void check_point_obstacle_snapshot_refresh() {
             EXPECT_EQ(brightness, unobstructed);
     }
     ASSERT_TRUE(reused.begin(8, 12));
-    reused.add_point_light({{2.5f, 4.5f}, value, 0, 0, 0, false});
+    reused.add_point_light({{2.5f, 4.5f}, value, 0, 0, 0, asSpread});
     reused.cell_at_index(3 * 12 + 5).obstacle = true;
     reused.calculate(1, 1, 7, 11);
     // The horizontal ray misses (3,5), while the ray to (6,5) crosses it
@@ -171,6 +172,96 @@ void check_point_ray_orientations() {
             EXPECT_NEAR(Traits::max_intensity(array.get_light(vertical ? 10 : coordinate,
                                                               vertical ? coordinate : 10)),
                         0.225f, 0.000001f);
+    }
+}
+
+template <light_traits Traits>
+void check_nonfinite_point_sources() {
+    using Array = CellularLightArray<Traits>;
+    using Value = typename Array::LightValue;
+    Value value;
+    if constexpr (std::same_as<Traits, ScalarLightTraits>)
+        value = 0.875f;
+    else
+        value = Vec3F(0.875f, 0.625f, 0.25f);
+
+    for (bool additive : {false, true}) {
+        auto parameters = LightParameters::create(0, 16, 2, 20, 2, 0, additive);
+        ASSERT_TRUE(parameters);
+        for (bool asSpread : {false, true}) {
+            Array expected;
+            Array actual;
+            typename Array::PointLight valid{{7.5f, 7.5f}, value, 1.0f, 0.25f, 0.5f, asSpread};
+            for (Array& array : {std::ref(expected), std::ref(actual)}) {
+                array.set_parameters(*parameters);
+                ASSERT_TRUE(array.begin(16, 16));
+                array.add_point_light(valid);
+            }
+
+            for (auto bits : {0x7fc00001u, 0x7f800000u, 0xff800000u}) {
+                volatile std::uint32_t input = bits;  // Preserve the payload under fast math.
+                float invalid = std::bit_cast<float>(static_cast<std::uint32_t>(input));
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    auto source = valid;
+                    source.position[axis] = invalid;
+                    actual.add_point_light(source);
+                }
+                if constexpr (std::same_as<Traits, ScalarLightTraits>) {
+                    auto source = valid;
+                    source.value = invalid;
+                    actual.add_point_light(source);
+                } else {
+                    for (std::size_t channel = 0; channel < 3; ++channel) {
+                        auto source = valid;
+                        source.value[channel] = invalid;
+                        actual.add_point_light(source);
+                    }
+                }
+                for (auto field : {&Array::PointLight::beam, &Array::PointLight::beamAngle,
+                                   &Array::PointLight::beamAmbience}) {
+                    auto source = valid;
+                    source.*field = invalid;
+                    actual.add_point_light(source);
+                }
+
+                auto unlitBeam = valid;
+                unlitBeam.position = Vec2F(3.25f, 4.75f);
+                unlitBeam.beam = 0.0f;
+                expected.add_point_light(unlitBeam);
+                unlitBeam.beamAngle = invalid;
+                unlitBeam.beamAmbience = invalid;
+                actual.add_point_light(unlitBeam);
+            }
+
+            expected.calculate(0, 0, 16, 16);
+            actual.calculate(0, 0, 16, 16);
+            using Bits = std::array<std::byte, sizeof(Value)>;
+            for (std::size_t i = 0; i < 256; ++i)
+                EXPECT_EQ(std::bit_cast<Bits>(actual.cell_at_index(i).light),
+                          std::bit_cast<Bits>(expected.cell_at_index(i).light));
+        }
+    }
+}
+
+template <light_traits Traits>
+void check_point_hdr() {
+    CellularLightArray<Traits> array;
+    typename Traits::Value value;
+    if constexpr (std::same_as<Traits, ScalarLightTraits>)
+        value = 0x1p126f;
+    else
+        value = Vec3F(0x1p126f, 0x1p125f, 0x1p124f);
+    for (bool additive : {false, true}) {
+        auto parameters = LightParameters::create(0, 8, 2, 16, 2, 0, additive);
+        ASSERT_TRUE(parameters);
+        array.set_parameters(*parameters);
+        for (bool asSpread : {false, true}) {
+            ASSERT_TRUE(array.begin(8, 8));
+            array.add_point_light({{3.5f, 3.5f}, value, 0, 0, 0, asSpread});
+            array.calculate(2, 2, 5, 5);
+            EXPECT_EQ(array.get_light(3, 3), value);
+            EXPECT_EQ(array.get_light(3, 4), additive && asSpread ? value * 0.15f : value);
+        }
     }
 }
 
@@ -315,12 +406,48 @@ std::expected<std::shared_ptr<Sky>, StarException> scalar_test_sky(Root& root) {
 
 }  // namespace
 TEST(CellularLightArray, PointObstacleSnapshotRefreshesMutableCellsAndStride) {
-    check_point_obstacle_snapshot_refresh<ScalarLightTraits>();
-    check_point_obstacle_snapshot_refresh<ColoredLightTraits>();
+    for (bool asSpread : {false, true}) {
+        check_point_obstacle_snapshot_refresh<ScalarLightTraits>(asSpread);
+        check_point_obstacle_snapshot_refresh<ColoredLightTraits>(asSpread);
+    }
 }
 TEST(CellularLightArray, PointRaysMatchGeometricAttenuationInEveryOrientation) {
     check_point_ray_orientations<ScalarLightTraits>();
     check_point_ray_orientations<ColoredLightTraits>();
+}
+
+TEST(CellularLightArray, NonfinitePointSourcesAreIgnoredButInactiveBeamFieldsAreUnused) {
+    check_nonfinite_point_sources<ScalarLightTraits>();
+    check_nonfinite_point_sources<ColoredLightTraits>();
+}
+
+TEST(CellularLightArray, FiniteHdrPointSourcesKeepTheirCenterAndContribution) {
+    check_point_hdr<ScalarLightTraits>();
+    check_point_hdr<ColoredLightTraits>();
+}
+
+TEST(CellularLightingParameters, PointSourcesRejectNonfiniteRgbBeforeMonochromeReduction) {
+    Json parameters = JsonObject{{"spreadPasses", 0},   {"spreadMaxAir", 4},     {"spreadMaxObstacle", 1},
+                                 {"pointMaxAir", 6},   {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0},
+                                 {"brightnessLimit", 2}};
+    volatile std::uint32_t input = 0x7fc00001u;
+    for (bool monochrome : {false, true}) {
+        CellularLightingCalculator calculator(monochrome);
+        ASSERT_TRUE(calculator.set_parameters(parameters));
+        ASSERT_TRUE(calculator.begin(RectI(0, 0, 2, 2)));
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            Vec3F invalid = Vec3F::filled(1.0f);
+            invalid[channel] = std::bit_cast<float>(static_cast<std::uint32_t>(input));
+            calculator.add_point_light({0.5f, 0.5f}, invalid, 0, 0, 0, channel == 1);
+        }
+        Vec3F color(0.75f, 0.5f, 0.25f);
+        calculator.add_point_light({0.5f, 0.5f}, color, 0, 0, 0);
+        Lightmap output;
+        ASSERT_TRUE(calculator.calculate(output));
+        auto const center = output.get(0, 0);
+        ASSERT_TRUE(center);
+        EXPECT_EQ(*center, monochrome ? Vec3F::filled(0.75f) : color);
+    }
 }
 
 TEST(CellularLightArray, TinyGridsSeedAndLightWithoutASpreadSweep) {
@@ -472,6 +599,68 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     EXPECT_EQ(intensity.calculation_region(), intensityRegion);
 }
 
+TEST(CellularLightIntensity, InterpolatesNonuniformCellsAtLargeCoordinates) {
+    CellularLightIntensityCalculator lighting;
+    ASSERT_TRUE(lighting.set_parameters(scalar_tile_seed_config()));
+    for (int translation : {0, 0x1000000, -0x1000000}) {
+        SCOPED_TRACE(translation);
+        Vec2I offset{translation, translation};
+        ASSERT_TRUE(lighting.begin(Vec2F(offset)));
+        lighting.set_cell(offset + Vec2I{-1, -1}, {0.125f, false});
+        lighting.set_cell(offset + Vec2I{0, -1}, {0.25f, false});
+        lighting.set_cell(offset + Vec2I{-1, 0}, {0.5f, false});
+        lighting.set_cell(offset, {1.0f, false});
+        // The sample lies exactly halfway between adjacent centers on both axes.
+        EXPECT_EQ(lighting.calculate(), 0.46875f);
+    }
+}
+
+TEST(CellularLightIntensity, PointAndSpreadSourcesKeepTheirPositionUnderTranslation) {
+    CellularLightIntensityCalculator lighting;
+    ASSERT_TRUE(lighting.set_parameters(scalar_tile_seed_config()));
+    for (bool spread : {false, true}) {
+        SCOPED_TRACE(spread);
+        auto seedLighting = [&](Vec2F const& position) {
+            // Break the symmetry so replacing the four-cell sample with one of
+            // its corners cannot hide a source-position error.
+            lighting.set_cell(Vec2I(position) - Vec2I{1, 1}, {1.0f, false});
+            if (spread)
+                lighting.add_spread_light(position, 1.0f);
+            else
+                lighting.add_point_light(position, 1.0f, 0, 0, 0);
+        };
+        ASSERT_TRUE(lighting.begin({0, 0}));
+        seedLighting({0, 0});
+        auto reference = lighting.calculate();
+        ASSERT_GT(reference, 0.25f);
+        for (float translation : {0x1.8p24f, -0x1.8p24f}) {
+            SCOPED_TRACE(translation);
+            Vec2F position{translation, translation};
+            ASSERT_TRUE(lighting.begin(position));
+            seedLighting(position);
+            EXPECT_EQ(lighting.calculate(), reference);
+        }
+    }
+}
+
+TEST(CellularLightIntensity, RejectedBeginKeepsPendingCalculation) {
+    CellularLightIntensityCalculator lighting;
+    auto config = scalar_tile_seed_config().set("pointMaxAir", 128);
+    ASSERT_TRUE(config);
+    ASSERT_TRUE(lighting.set_parameters(*config));
+    ASSERT_TRUE(lighting.begin({2.75f, 4.0f}));
+    auto region = lighting.calculation_region();
+    lighting.set_cell({3, 4}, {2.0f, false});
+    lighting.add_spread_light({2.5f, 3.5f}, 1.0f);
+
+    EXPECT_FALSE(lighting.begin({0x1p31f, 0}));
+    EXPECT_EQ(lighting.calculation_region(), region);
+    // The corner fits in int, but its 128-cell border reaches one below INT_MIN.
+    ASSERT_FALSE(lighting.begin({0, -0x1.fffffep30f}));
+    EXPECT_EQ(lighting.calculation_region(), region);
+    EXPECT_EQ(lighting.calculate(), 1.0f);
+}
+
 TEST(Lightmap, BrightnessLimitPreservesRepresentableChannelsWhenRatioUnderflowsFloat) {
     CellularLightingCalculator calculator;
     ASSERT_TRUE(calculator.set_parameters(JsonObject{{"spreadPasses", 0},
@@ -489,6 +678,56 @@ TEST(Lightmap, BrightnessLimitPreservesRepresentableChannelsWhenRatioUnderflowsF
     auto rgb = map.get(0, 0);
     ASSERT_TRUE(rgb);
     EXPECT_EQ(*rgb, Vec3F(0x1p-60f, 0x1p-61f, 0x1p-62f));
+}
+
+TEST(Lightmap, CalculatorWritesRowMajorRgbAcrossShapeChanges) {
+    constexpr float BRIGHTNESS_LIMIT {1.0f};
+    constexpr std::size_t PIXEL_BYTES {3 * sizeof(float)};
+    Vec2I origin {-7, 13};
+    CellularLightingCalculator calculator;
+    ASSERT_TRUE(calculator.set_parameters(JsonObject{{"spreadPasses", 0},
+                                                     {"spreadMaxAir", 1},
+                                                     {"spreadMaxObstacle", 1},
+                                                     {"pointMaxAir", 1},
+                                                     {"pointMaxObstacle", 1},
+                                                     {"pointObstacleBoost", 0},
+                                                     {"brightnessLimit", BRIGHTNESS_LIMIT}}));
+    Lightmap output;
+    for (bool monochrome : {false, true}) {
+        ASSERT_TRUE(calculator.set_monochrome(monochrome));
+        for (auto size : {Vec2U{3, 2}, Vec2U{2, 3}, Vec2U{1, 2}}) {
+            auto width = size.x();
+            auto height = size.y();
+            SCOPED_TRACE(std::format("{}x{} monochrome={}", width, height, monochrome));
+            ASSERT_TRUE(calculator.begin(RectI(origin, origin + Vec2I(size))));
+            for (unsigned x = 0; x < width; ++x) {
+                for (unsigned y = 0; y < height; ++y) {
+                    float value = (1 + y * width + x) * 0.25f;
+                    auto index = calculator.base_index_for(origin + Vec2I(x, y));
+                    auto emission = monochrome ? Vec3F::filled(value)
+                                               : Vec3F{value * 0.25f, value * 0.5f, value};
+                    calculator.set_cell_index(index, emission, false);
+                }
+            }
+            std::ranges::fill(output.span(), -1.0f);
+            ASSERT_TRUE(calculator.calculate(output));
+            EXPECT_FALSE(output.set(width, 0, 0.0f));
+            EXPECT_FALSE(output.set(0, height, Vec3F{}));
+            ImageView view = output;
+            EXPECT_EQ(view.size, size);
+            EXPECT_EQ(view.format, PixelFormat::RGB_F);
+            ASSERT_EQ(view.data.size(), width * height * PIXEL_BYTES);
+            for (std::size_t pixel = 0; pixel < width * height; ++pixel) {
+                float value = std::min((pixel + 1) * 0.25f, BRIGHTNESS_LIMIT);
+                std::array rgb = monochrome ? std::array{value, value, value}
+                                            : std::array{value * 0.25f, value * 0.5f, value};
+                EXPECT_EQ(std::memcmp(view.data.data() + pixel * PIXEL_BYTES, rgb.data(),
+                                      PIXEL_BYTES),
+                          0)
+                    << "pixel " << pixel;
+            }
+        }
+    }
 }
 
 TEST(Lightmap, ConstViewBorrowsOnlyLogicalRgbBytes) {
