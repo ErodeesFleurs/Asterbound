@@ -1823,6 +1823,13 @@ const GameTestRegistration LIQUID_CALLBACK_RECOVERY(
                     EXPECT_EQ(std::count(basin->calls.begin(), basin->calls.end(), 'c'), 0);
             }
             basin->failure.reset();
+            // The previous contacts no longer exist. A fresh activation-only tick
+            // must not replay a write-failed interaction or an undelivered collision.
+            basin->flows[1].liquid = *water;
+            basin->calls.clear();
+            ASSERT_TRUE(engine.update());
+            EXPECT_TRUE(basin->calls.empty());
+            basin->flows[1].liquid = *lava;
             // Exercise repeated fresh activation/simulation phases after all three
             // early returns, with source-state neighbors borrowing arena-backed cells.
             for (unsigned tick = 0; tick < 128; ++tick) {
@@ -1974,7 +1981,13 @@ const GameTestRegistration LIQUID_BUDGET_ORDERING(
         ASSERT_TRUE(engine.update());
         EXPECT_EQ(engine.active_cells(*water), 0u);
         EXPECT_EQ(engine.active_cells(*lava), 2u);
+        engine.set_processing_limit(0);
+        engine.set_no_processing_limit_regions({RectI(18, 0, 18, 1)});
         engine.set_liquid_tick_delta(*lava, 1);
+        ASSERT_TRUE(engine.update());
+        EXPECT_FALSE(engine.is_active({18, 0}));
+        EXPECT_EQ(engine.active_cells(*lava), 1u);
+        engine.set_processing_limit({});
         ASSERT_TRUE(engine.update());
         EXPECT_EQ(engine.active_cells(), 0u);
     });

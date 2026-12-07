@@ -163,8 +163,9 @@ private:
     [[nodiscard]] std::expected<void, StarException> pressure_move_();
     [[nodiscard]] std::expected<void, StarException> spread_overfill_();
     [[nodiscard]] std::expected<void, StarException> level_move_();
-    [[nodiscard]] std::expected<void, StarException> find_interactions_();
-    [[nodiscard]] std::expected<void, StarException> finish_();
+    [[nodiscard]] std::expected<void, StarException> finish_physics_();
+    [[nodiscard]] std::expected<void, StarException> write_flows_();
+    [[nodiscard]] std::expected<void, StarException> activate_();
 
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<WorkingCell>>, StarException>
     working_cell_(Vec2I p);
@@ -201,8 +202,6 @@ private:
     std::unique_ptr<WorkingCells> workingCells_;
     List<std::reference_wrapper<WorkingCell>> currentActiveCells_;
     HashSet<Vec2I> nextActiveCells_;
-    HashSet<std::tuple<Vec2I, LiquidId, Vec2I, LiquidId>> liquidInteractions_;
-    HashSet<std::tuple<Vec2I, LiquidId, Vec2I>> liquidCollisions_;
 };
 
 template <liquid_id_type LiquidId>
@@ -278,33 +277,24 @@ void LiquidCellEngine<LiquidId>::visit_region(RectI const& region) {
 
 template <liquid_id_type LiquidId>
 [[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::update() {
-    auto prepared = setup_();
-    if (!prepared)
-        return std::unexpected(std::move(prepared.error()));
-    auto applied = apply_pressure_();
-    if (!applied)
-        return std::unexpected(std::move(applied.error()));
-    auto spread = spread_pressure_();
-    if (!spread)
-        return std::unexpected(std::move(spread.error()));
-    auto limited = limit_pressure_();
-    if (!limited)
-        return std::unexpected(std::move(limited.error()));
-    auto pressureMoved = pressure_move_();
-    if (!pressureMoved)
-        return std::unexpected(std::move(pressureMoved.error()));
-    auto overfill = spread_overfill_();
-    if (!overfill)
-        return std::unexpected(std::move(overfill.error()));
-    auto moved = level_move_();
-    if (!moved)
-        return std::unexpected(std::move(moved.error()));
-    auto interactions = find_interactions_();
-    if (!interactions)
-        return std::unexpected(std::move(interactions.error()));
-    auto finished = finish_();
-    if (!finished)
-        return std::unexpected(std::move(finished.error()));
+    if (auto result = setup_(); !result)
+        return result;
+    if (auto result = apply_pressure_(); !result)
+        return result;
+    if (auto result = spread_pressure_(); !result)
+        return result;
+    if (auto result = limit_pressure_(); !result)
+        return result;
+    if (auto result = pressure_move_(); !result)
+        return result;
+    if (auto result = spread_overfill_(); !result)
+        return result;
+    if (auto result = level_move_(); !result)
+        return result;
+    if (auto result = finish_physics_(); !result)
+        return result;
+    if (auto result = activate_(); !result)
+        return result;
     ++step_;
     return {};
 }
@@ -597,7 +587,10 @@ template <liquid_id_type LiquidId>
 }
 
 template <liquid_id_type LiquidId>
-[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::find_interactions_() {
+[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::finish_physics_() {
+    // Contacts describe this physical step, not a work queue for a later world state.
+    HashSet<std::tuple<Vec2I, LiquidId, Vec2I, LiquidId>> interactions;
+    HashSet<std::tuple<Vec2I, LiquidId, Vec2I>> collisions;
     for (auto const& selfCellRef : currentActiveCells_) {
         auto& selfCell = selfCellRef.get();
         if (!selfCell.liquid)
@@ -611,8 +604,7 @@ template <liquid_id_type LiquidId>
             auto targetCell = *found;
             if (!targetCell) {
                 auto adjacentPos = selfCell.position + OFFSETS[std::to_underlying(adjacency)];
-                liquidCollisions_.add(
-                    std::make_tuple(selfCell.position, *selfCell.liquid, adjacentPos));
+                collisions.add(std::make_tuple(selfCell.position, *selfCell.liquid, adjacentPos));
 
             } else if (targetCell->get().liquid && *targetCell->get().liquid != *selfCell.liquid) {
                 if (targetCell->get().level <= engineParameters_.interactTransformationLevel ||
@@ -623,24 +615,34 @@ template <liquid_id_type LiquidId>
                         selfCell.liquid = targetCell->get().liquid;
                 } else {
                     // Make sure to add the point pair in a predictable order so that any
-                    // combination of Vec2I points will be unique in liquidInteractions_
+                    // combination of Vec2I points will be unique in the interaction set.
                     if (selfCell.position < targetCell->get().position)
-                        liquidInteractions_.add(std::make_tuple(selfCell.position, *selfCell.liquid,
-                                                                targetCell->get().position,
-                                                                *targetCell->get().liquid));
+                        interactions.add(std::make_tuple(selfCell.position, *selfCell.liquid,
+                                                         targetCell->get().position,
+                                                         *targetCell->get().liquid));
                     else
-                        liquidInteractions_.add(
-                            std::make_tuple(targetCell->get().position, *targetCell->get().liquid,
-                                            selfCell.position, *selfCell.liquid));
+                        interactions.add(std::make_tuple(targetCell->get().position,
+                                                         *targetCell->get().liquid,
+                                                         selfCell.position, *selfCell.liquid));
                 }
             }
         }
+    }
+    if (auto written = write_flows_(); !written)
+        return written;
+    for (auto const& [a, aLiquid, b, bLiquid] : interactions) {
+        if (auto applied = cellWorld_->liquid_interaction(a, aLiquid, b, bLiquid); !applied)
+            return applied;
+    }
+    for (auto const& [pos, liquid, collision] : collisions) {
+        if (auto applied = cellWorld_->liquid_collision(pos, liquid, collision); !applied)
+            return applied;
     }
     return {};
 }
 
 template <liquid_id_type LiquidId>
-[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::finish_() {
+[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::write_flows_() {
     currentActiveCells_.clear();
 
     nextWorkingBucketCount_ = 0;
@@ -663,47 +665,31 @@ template <liquid_id_type LiquidId>
                 return set;
         }
     }
-    workingCells.reset();
+    return {};
+}
 
-    for (auto const& interaction : std::exchange(liquidInteractions_, {})) {
-        auto applied =
-            cellWorld_->liquid_interaction(std::get<0>(interaction), std::get<1>(interaction),
-                                           std::get<2>(interaction), std::get<3>(interaction));
-        if (!applied)
-            return std::unexpected(std::move(applied.error()));
-    }
-
-    for (auto const& interaction : std::exchange(liquidCollisions_, {})) {
-        auto applied =
-            cellWorld_->liquid_collision(std::get<0>(interaction), std::get<1>(interaction),
-                                         std::get<2>(interaction));
-        if (!applied)
-            return std::unexpected(std::move(applied.error()));
-    }
-
+template <liquid_id_type LiquidId>
+[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_() {
     // Callbacks may have replaced a cell. Read fresh ids, once per canonical
     // location, without keeping this phase's arena or physical state alive.
     std::pmr::monotonic_buffer_resource storage;
-    std::pmr::unordered_map<Vec2I, std::optional<LiquidId>, ValueHash<Vec2I>> liquids(&storage);
+    std::pmr::unordered_set<Vec2I, ValueHash<Vec2I>> visited(&storage);
     auto visit = [&](Vec2I const& p) -> std::expected<void, StarException> {
         auto position = cellWorld_->unique_location(p);
-        auto [entry, inserted] = liquids.try_emplace(position);
-        if (inserted) {
-            auto data = cellWorld_->cell(position);
-            if (!data) {
-                // The failed insertion may already have grown the table. Its nodes
-                // retire on return, but this count still seeds the next physical phase.
-                nextWorkingBucketCount_ = liquids.bucket_count();
-                return std::unexpected(std::move(data.error()));
-            }
-            if (std::holds_alternative<CellularLiquidFlowCell<LiquidId>>(*data))
-                entry->second = std::move(std::get<CellularLiquidFlowCell<LiquidId>>(*data).liquid);
-            else if (std::holds_alternative<CellularLiquidSourceCell<LiquidId>>(*data))
-                entry->second =
-                    std::move(std::get<CellularLiquidSourceCell<LiquidId>>(*data).liquid);
+        if (!visited.insert(position).second)
+            return {};
+        auto data = cellWorld_->cell(position);
+        if (!data) {
+            nextWorkingBucketCount_ = visited.bucket_count();
+            return std::unexpected(std::move(data.error()));
         }
-        if (entry->second && activeCells_[*entry->second].add(position)) {
-            auto unlimited = unlimitedActiveCells_.find(*entry->second);
+        std::optional<LiquidId> liquid;
+        if (auto flow = std::get_if<CellularLiquidFlowCell<LiquidId>>(&*data))
+            liquid = std::move(flow->liquid);
+        else if (auto source = std::get_if<CellularLiquidSourceCell<LiquidId>>(&*data))
+            liquid = std::move(source->liquid);
+        if (liquid && activeCells_[*liquid].add(position)) {
+            auto unlimited = unlimitedActiveCells_.find(*liquid);
             if (unlimited != unlimitedActiveCells_.end() &&
                 in_no_processing_limit_region_(position))
                 unlimited->second.add(position);
@@ -720,7 +706,7 @@ template <liquid_id_type LiquidId>
                 return neighbor;
         }
     }
-    nextWorkingBucketCount_ = liquids.empty() ? 0 : liquids.bucket_count();
+    nextWorkingBucketCount_ = visited.empty() ? 0 : visited.bucket_count();
 
     Star::erase_if(activeCells_, [](auto const& p) { return p.second.empty(); });
     Star::erase_if(unlimitedActiveCells_,
