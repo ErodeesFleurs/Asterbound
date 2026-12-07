@@ -1,4 +1,5 @@
 import std;
+import star.algorithm;
 import star.optional;
 import star.format;
 import star.output_proxy;
@@ -13,6 +14,7 @@ import star.list;
 import star.image;
 import star.image_processing;
 import star.hash;
+import star.map;
 import star.set;
 import star.data_stream;
 import star.string_view;
@@ -910,10 +912,8 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                         changed = true;
                     }
                 }
-                if (changed) {
-                    assetsCache_.clear();
-                    assetErrors_.clear();
-                }
+                if (changed)
+                    clear_asset_data_cache_();
             }
             newFiles->set(path, std::forward<T>(contents));
             return {};
@@ -1084,12 +1084,9 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                                             }
                                             file->get().patchSources.filter(std::not_fn(matches));
                                         }
-                                        // As at the load-script group boundary, dependent assets may already be
-                                        // cached. Invalidate immediately so this same context observes the repair.
-                                        // A previously failed target must also be allowed to load its new patches.
+                                        // Invalidate dependent assets now so this context sees the replacement.
                                         clear_frame_catalog_cache_();
-                                        assetsCache_.clear();
-                                        assetErrors_.clear();
+                                        clear_asset_data_cache_();
                                         return true;
                                     });
         if (!registered)
@@ -1452,9 +1449,9 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                 }
             }
         }
-        // Load scripts may have populated caches for assets they subsequently changed.
+        // Load scripts may have cached results for assets they subsequently changed.
         clear_frame_catalog_cache_();
-        assetsCache_.clear();
+        clear_asset_data_cache_();
         return {};
     };
 
@@ -1700,8 +1697,7 @@ std::expected<void, StarException> Assets::stop_workers_() {
 void Assets::hot_reload() const {
     std::lock_guard lock(assetsMutex_);
     ++loadEpoch_;
-    assetsCache_.clear();
-    assetErrors_.clear();
+    clear_asset_data_cache_();
     queue_.clear();
     // The source index is unchanged; only parsed contents become stale.
     framesByFile_.clear();
@@ -2010,17 +2006,14 @@ void Assets::cleanup() {
     }
 
     for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
-        auto const& pair = *it;
-        // Don't clean up broken assets or queued assets.
-        if (pair.second && !queue_.contains(pair.first)) {
-            auto liveTime = time - pair.second->time;
-            auto timeToLive = std::chrono::duration<float>(pair.second->extendedTtl
-                                                               ? settings_.referenceImageTimeToLive
-                                                               : settings_.assetTimeToLive);
-            if (liveTime > timeToLive) {
+        auto const& [id, asset] = *it;
+        if (asset) {
+            auto timeToLive = std::chrono::duration<float>(
+                asset->extendedTtl ? settings_.referenceImageTimeToLive : settings_.assetTimeToLive);
+            if (time - asset->time > timeToLive && !queue_.contains(id)) {
                 // If the asset should persist, just refresh the access time.
-                if (pair.second->should_persist())
-                    pair.second->time = time;
+                if (asset->should_persist())
+                    asset->time = time;
                 else {
                     it = assetsCache_.erase(it);
                     continue;
@@ -2155,34 +2148,57 @@ Assets::parse_frames_specification_(Json const& frameConfig, String path) {
                                          size);
         }
     }
-    auto aliasesConfig = frameConfig.opt("aliases");
+    auto aliasesConfig = frameConfig.find("aliases");
     if (!aliasesConfig)
         return std::unexpected(std::move(aliasesConfig.error()));
-    if (*aliasesConfig) {
-        auto aliases = (**aliasesConfig).to_object();
+    if (*aliasesConfig && !(*aliasesConfig)->get().is_null()) {
+        auto aliases = (*aliasesConfig)->get().object_ref();
         if (!aliases)
             return std::unexpected(std::move(aliases.error()));
-        for (auto const& pair : *aliases) {
-            auto parsedValue = pair.second.to_string();
-            if (!parsedValue)
-                return std::unexpected(std::move(parsedValue.error()));
-            String value = std::move(*parsedValue);
-            for (std::size_t i = 0; i <= aliases->size(); ++i) {
-                auto alias = aliases->find_ref(value);
-                if (!alias)
-                    break;
-                if (i == aliases->size())
-                    return std::unexpected(AssetException(
-                        Star::format("Infinite alias loop detected for alias '{}'", pair.first)));
-                auto next = alias->get().to_string();
-                if (!next)
-                    return std::unexpected(std::move(next.error()));
-                value = std::move(*next);
+        auto const& definitions = aliases->get();
+        using FrameName = std::reference_wrapper<String const>;
+        HashMap<std::string_view, FrameName> compressed;
+        std::vector<FrameName> aliasPath;
+        for (auto const& [name, definition] : definitions) {
+            if (auto cached = compressed.find_ref(name.utf8())) {
+                spec.aliases.try_emplace(name, cached->get().get());
+                continue;
             }
-            if (!spec.frames.contains(value))
-                return std::unexpected(AssetException(
-                    Star::format("No such frame '{}' found for alias '{}'", value, pair.first)));
-            spec.aliases[pair.first] = std::move(value);
+
+            auto target = definition.string_ref();
+            if (!target)
+                return std::unexpected(std::move(target.error()));
+            aliasPath.clear();
+            for (;;) {
+                auto alias = definitions.find(target->get());
+                if (alias == definitions.end()) {
+                    if (!spec.frames.contains(target->get()))
+                        return std::unexpected(AssetException(Star::format(
+                            "No such frame '{}' found for alias '{}'", target->get(), name)));
+                    break;
+                }
+                if (auto cached = compressed.find_ref(alias->first.utf8())) {
+                    target = cached->get();
+                    break;
+                }
+                if (auto published = spec.aliases.find_ref(alias->first)) {
+                    // Borrow the frame key, not a value in the map we are about to grow.
+                    target = std::cref(spec.frames.find(published->get())->first);
+                    break;
+                }
+                if (alias->first == name || aliasPath.size() == definitions.size() - 1)
+                    return std::unexpected(AssetException(
+                        Star::format("Infinite alias loop detected for alias '{}'", name)));
+                aliasPath.emplace_back(alias->first);
+                target = alias->second.string_ref();
+                if (!target)
+                    return std::unexpected(std::move(target.error()));
+            }
+
+            // Keep publication in definition order. Only validated endpoints enter the cache.
+            for (auto alias : aliasPath)
+                compressed.try_emplace(alias.get().utf8(), *target);
+            spec.aliases.try_emplace(name, target->get());
         }
     }
     return spec;
@@ -2384,9 +2400,13 @@ std::expected<void, StarException> Assets::invalidate_frame_file_(String const& 
         }
     }
     // Decoded images (and errors for their sub-frames) also depend on the spec.
+    clear_asset_data_cache_();
+    return {};
+}
+
+void Assets::clear_asset_data_cache_() const {
     assetsCache_.clear();
     assetErrors_.clear();
-    return {};
 }
 
 void Assets::clear_frame_catalog_cache_() const {
@@ -2569,15 +2589,42 @@ Assets::read_image_(String const& path) const {
     return image;
 }
 
+std::expected<std::shared_ptr<LuaContext>, StarException>
+Assets::load_patch_context_(std::span<char const> contents, String const& scriptPath,
+                            std::shared_ptr<AssetSource> const& source, String const& targetPath,
+                            String const& patchPath) const {
+    PatchContextKey key{.source = std::ref(*source), .path = scriptPath};
+    if (auto cached = patchContexts_.find_ref(key))
+        return cached->get();
+
+    auto context = luaEngine_->create_context();
+    if (!context)
+        return std::unexpected(std::move(context.error()));
+    // The chunk may load other assets and grow the cache. Keep the context in
+    // local ownership and look up its slot again only after the chunk succeeds.
+    auto loaded = context->load(contents, scriptPath);
+    if (!loaded)
+        return std::unexpected(lua_patch_failure(std::move(loaded.error()), targetPath, patchPath,
+                                                 *source, assetSourcePaths_.find_left_ref(source)));
+    auto owned = std::make_shared<LuaContext>(std::move(*context));
+    patchContexts_.insert_or_assign(std::move(key), owned);
+    return owned;
+}
+
 std::expected<std::shared_ptr<Image const>, StarException>
 Assets::apply_image_patches_(std::shared_ptr<Image const> image, String const& path,
                              List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
     std::unique_lock luaLocker(luaMutex_, std::defer_lock);
     lock_with_diagnostics(luaLocker);
-    auto imageUserData = luaEngine_->create_userdata(*image);
-    if (!imageUserData)
-        return std::unexpected(std::move(imageUserData.error()));
-    LuaValue result = std::move(*imageUserData);
+    auto result = luaEngine_->create_userdata(*image);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    // The result lives across patch reads, but its registry handle must be
+    // destroyed under the lock even when native I/O or logging fails.
+    auto lockForDestruction = make_scope_exit([&] {
+        if (!luaLocker.owns_lock())
+            lock_with_diagnostics(luaLocker);
+    });
     luaLocker.unlock();
     for (auto const& pair : patches) {
         auto& patchPath = pair.first;
@@ -2590,59 +2637,51 @@ Assets::apply_image_patches_(std::shared_ptr<Image const> image, String const& p
         auto isLua = patchPath.ends_with(".lua");
         if (!isLua)
             return std::unexpected(std::move(isLua.error()));
-        if (*isLua) {
-            PatchContextKey contextKey{.source = std::ref(*patchSource), .path = patchPath};
-            lock_with_diagnostics(luaLocker);
-            std::shared_ptr<LuaContext>& context = patchContexts_[contextKey];
-            if (!context) {
-                auto createdContext = luaEngine_->create_context();
-                if (!createdContext)
-                    return std::unexpected(std::move(createdContext.error()));
-                auto newContext = std::make_shared<LuaContext>(std::move(*createdContext));
-                auto loaded = newContext->load((**patchStream).span(), patchPath);
-                if (!loaded)
-                    return std::unexpected(
-                        lua_patch_failure(std::move(loaded.error()), path, patchPath, *patchSource,
-                                          assetSourcePaths_.find_left_ref(patchSource)));
-                context = std::move(newContext);
-            }
-            auto newResult = context->invoke_path<LuaValue>("patch", result, path);
+        if (!*isLua) {
+            auto logged = logger_.warn("Patch '{}' for image '{}' isn't a Lua script, ignoring",
+                                       patchPath, path);
+            if (!logged)
+                return std::unexpected(std::move(logged.error()));
+            continue;
+        }
+
+        std::string_view ignoredType;
+        lock_with_diagnostics(luaLocker);
+        {
+            auto context = load_patch_context_((**patchStream).span(), patchPath, patchSource, path,
+                                                patchPath);
+            if (!context)
+                return std::unexpected(std::move(context.error()));
+            auto newResult = (*context)->invoke_path<LuaValue>("patch", *result, path);
             if (!newResult)
                 return std::unexpected(
                     lua_patch_failure(std::move(newResult.error()), path, patchPath, *patchSource,
                                       assetSourcePaths_.find_left_ref(patchSource)));
             if (!std::holds_alternative<LuaNilType>(*newResult)) {
                 if (std::holds_alternative<LuaUserData>(*newResult)) {
-                    auto isImage = std::get<LuaUserData>(*newResult).is<Image>();
+                    auto& userData = std::get<LuaUserData>(*newResult);
+                    auto isImage = userData.is<Image>();
                     if (!isImage)
                         return std::unexpected(std::move(isImage.error()));
-                    if (*isImage) {
-                        result = std::move(*newResult);
-                    } else {
-                        auto logged = logger_.warn("Patch '{}' for image '{}' returned a "
-                                                   "non-Image userdata value, ignoring",
-                                                   patchPath, path);
-                        if (!logged)
-                            return std::unexpected(std::move(logged.error()));
-                    }
+                    if (*isImage)
+                        *result = std::move(userData);
+                    else
+                        ignoredType = "non-Image userdata value";
                 } else {
-                    auto logged =
-                        logger_
-                            .warn("Patch '{}' for image '{}' returned a non-Image value, ignoring",
-                                  patchPath, path);
-                    if (!logged)
-                        return std::unexpected(std::move(logged.error()));
+                    ignoredType = "non-Image value";
                 }
             }
-            luaLocker.unlock();
-        } else {
-            auto logged = logger_.warn("Patch '{}' for image '{}' isn't a Lua script, ignoring",
-                                       patchPath, path);
+        }
+        luaLocker.unlock();
+        if (!ignoredType.empty()) {
+            auto logged = logger_.warn("Patch '{}' for image '{}' returned a {}, ignoring",
+                                       patchPath, path, ignoredType);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
     }
-    auto resultImage = std::get<LuaUserData>(result).get<Image>();
+    lock_with_diagnostics(luaLocker);
+    auto resultImage = result->get<Image>();
     if (!resultImage)
         return std::unexpected(std::move(resultImage.error()));
     return std::make_shared<Image>(std::move(resultImage->get()));
@@ -2766,23 +2805,13 @@ Assets::apply_json_patches_(Json const& input, String const& path,
         if (!isLua)
             return std::unexpected(std::move(isLua.error()));
         if (*isLua) {
-            PatchContextKey contextKey{.source = std::ref(*patchSource), .path = patchBasePath};
             std::unique_lock luaLocker(luaMutex_, std::defer_lock);
             lock_with_diagnostics(luaLocker);
-            std::shared_ptr<LuaContext>& context = patchContexts_[contextKey];
-            if (!context) {
-                auto createdContext = luaEngine_->create_context();
-                if (!createdContext)
-                    return std::unexpected(std::move(createdContext.error()));
-                auto newContext = std::make_shared<LuaContext>(std::move(*createdContext));
-                auto loaded = newContext->load((**patchStream).span(), patchBasePath);
-                if (!loaded)
-                    return std::unexpected(
-                        lua_patch_failure(std::move(loaded.error()), path, pair.first, *patchSource,
-                                          assetSourcePaths_.find_left_ref(patchSource)));
-                context = std::move(newContext);
-            }
-            auto newResult = context->invoke_path<Json>("patch", result, path);
+            auto context = load_patch_context_((**patchStream).span(), patchBasePath, patchSource,
+                                                path, pair.first);
+            if (!context)
+                return std::unexpected(std::move(context.error()));
+            auto newResult = (*context)->invoke_path<Json>("patch", result, path);
             if (!newResult)
                 return std::unexpected(
                     lua_patch_failure(std::move(newResult.error()), path, pair.first, *patchSource,

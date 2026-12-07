@@ -123,6 +123,16 @@ struct AssetWorkerTestAccess {
         return {};
     }
 
+    static void age_cached_assets(Assets& assets, std::chrono::hours age) {
+        std::lock_guard lock(assets.assetsMutex_);
+        auto time = std::chrono::time_point_cast<std::chrono::duration<double>>(
+            std::chrono::steady_clock::now() - age);
+        for (auto const& entry : assets.assetsCache_) {
+            if (entry.second)
+                entry.second->time = time;
+        }
+    }
+
     // Retain the former reader-based algorithm as an independent byte oracle.
     static std::expected<ByteArray, StarException> reader_digest(Assets const& assets) {
         Sha256Hasher digest;
@@ -4528,6 +4538,75 @@ end
         }
     });
 
+const GameTestRegistration IMAGE_PATCH_WORKER_RESULTS(
+    "AssetsTest", "ImageLuaPatchResultsSurviveWorkerErrors", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        Logger logger;
+        auto png = png_test_bytes(logger);
+        ASSERT_TRUE(png) << png.error().what();
+
+        StringList batch;
+        for (auto const& [name, script] :
+             std::array{std::pair{"nil.png", R"(
+               function patch(image)
+                 image:copyInto({0,0}, image:subImage({1,0},{1,1}))
+                 return nil
+               end
+             )"},
+                        std::pair{"new.png",
+                                  "function patch(image) return image:subImage({0,1},{1,1}) end"},
+                        std::pair{"table.png", "function patch() return {ignored = true} end"},
+                        std::pair{"userdata.png",
+                                  "function patch() return sb.makeRandomSource(1) end"},
+                        std::pair{"error.png",
+                                  "function patch() error('deliberate worker image failure') end"},
+                        std::pair{"following.png",
+                                  "function patch(image) return image:subImage({1,1},{1,1}) end"}}) {
+            String fileName{std::string_view(name)};
+            auto file = File::relative_to(*directory, fileName);
+            ASSERT_TRUE(File::write_file(*png, file));
+            ASSERT_TRUE(File::write_file(String(std::string_view(script)), file + ".patch.lua"));
+            if (fileName != "following.png")
+                batch.push_back("/" + fileName);
+        }
+
+        Assets::Settings settings{};
+        settings.workerPoolSize = 4;
+        settings.assetTimeToLive = 600;
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(assets) << assets.error().what();
+        ASSERT_TRUE((*assets)->queue_images(batch));
+        auto drained = AssetWorkerTestAccess::drain(**assets);
+        ASSERT_TRUE(drained) << drained.error().what();
+
+        auto checkImage = [&](String const& path, Vec2U size, Vec4B origin) {
+            auto loaded = (*assets)->image(path);
+            ASSERT_TRUE(loaded) << loaded.error().what();
+            EXPECT_EQ((*loaded)->size(), size) << path.utf8();
+            EXPECT_EQ((*loaded)->get(0, 0), origin) << path.utf8();
+        };
+        checkImage("/nil.png", {2, 2}, {0, 255, 0, 128});
+        checkImage("/new.png", {1, 1}, {0, 0, 255, 192});
+        checkImage("/table.png", {2, 2}, {255, 0, 0, 64});
+        checkImage("/userdata.png", {2, 2}, {255, 0, 0, 64});
+        auto failed = (*assets)->image("/error.png");
+        ASSERT_FALSE(failed);
+        auto const& summary = *failed.error().diagnostic_summary();
+        EXPECT_EQ(summary.kind, ExceptionSummaryKind::PatchRuntime);
+        EXPECT_EQ(summary.patch, "/error.png.patch.lua");
+        EXPECT_NE(summary.reason.find("deliberate worker image failure"), std::string::npos);
+
+        ASSERT_TRUE((*assets)->queue_images(StringList{"/following.png"}));
+        drained = AssetWorkerTestAccess::drain(**assets);
+        ASSERT_TRUE(drained) << drained.error().what();
+        checkImage("/following.png", {1, 1}, {255, 255, 0, 255});
+    });
+
 const GameTestRegistration PNG_ROUND_TRIP_PRESERVES_PIXELS_AND_METADATA(
     "ImageTest", "PngRoundTripPreservesPixelsAndMetadata", [](GameTest& fixture) {
         for (auto format : {PixelFormat::RGB24, PixelFormat::RGBA32}) {
@@ -4686,6 +4765,100 @@ const GameTestRegistration NEGATIVE_FRAME_FILE_CACHE(
         EXPECT_FALSE(AssetWorkerTestAccess::cached_frame_miss(**assets, "/CATALOG.png"));
         (*assets)->hot_reload();  // The catalog still names exactly the same files.
         EXPECT_TRUE(AssetWorkerTestAccess::cached_frame_miss(**assets, "/catalog.png"));
+    });
+
+const GameTestRegistration FRAME_ALIAS_RESOLUTION(
+    "AssetsTest", "FrameAliasesCompressSharedChainsAndOverridePhysicalFrames",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(File::write_file(
+            String(R"({"frameList":{"target":[1,2,3,4],"shared":[5,6,7,8]},
+                       "aliases":{"a":"shared","b":"shared","shared":"tail","tail":"target"}})"),
+            File::relative_to(*directory, "short.frames")));
+
+        constexpr int CHAIN_LENGTH = 2048;
+        String longFrames(R"({"frameList":{"target":[1,2,3,4]},"aliases":{)");
+        for (int i = 0; i < CHAIN_LENGTH; ++i) {
+            longFrames += Star::format(R"("link{}":"link{}","branch{}":"link{}",)", i, i + 1,
+                                      i, i);
+        }
+        longFrames += Star::format(R"("link{}":"target"}}}})", CHAIN_LENGTH);
+        ASSERT_TRUE(File::write_file(longFrames, File::relative_to(*directory, "long.frames")));
+        auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
+                                     fixture.root().log_map(), Assets::Settings{}, {*directory});
+        ASSERT_TRUE(assets) << assets.error().what();
+
+        auto shortSpec = (*assets)->image_frames("/short.png");
+        ASSERT_TRUE(shortSpec && *shortSpec);
+        RectU const target(1, 2, 3, 4);
+        EXPECT_EQ((*shortSpec)->frames.maybe("shared"), (RectU(5, 6, 7, 8)));
+        for (String const& name : {String("a"), String("b"), String("shared"), String("tail")}) {
+            auto rect = (*shortSpec)->get_rect(name);
+            ASSERT_TRUE(rect);
+            EXPECT_EQ(*rect, target) << name.utf8();
+        }
+        auto longSpec = (*assets)->image_frames("/long.png");
+        ASSERT_TRUE(longSpec && *longSpec);
+        for (int i = 0; i < CHAIN_LENGTH; ++i) {
+            auto rect = (*longSpec)->get_rect(Star::format("branch{}", i));
+            ASSERT_TRUE(rect);
+            EXPECT_EQ(*rect, target) << i;
+        }
+    });
+
+const GameTestRegistration FRAME_ALIAS_FAILURES(
+    "AssetsTest", "FrameAliasDiagnosticsPreserveErrorTypeAndDefinitionOrder",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        String const cycle(R"({"aliases":{"entry":"a","a":"b","b":"a"}})");
+        String const mixed(R"({"aliases":{"entry":"bad","bad":7,"missing":"gone","loop":"loop"}})");
+        for (auto const& [file, config] : std::array{
+                 std::pair{"cycle.frames", cycle}, std::pair{"mixed.frames", mixed},
+                 std::pair{"bad.frames", String(R"({"aliases":{"link":"bad","bad":7}})")},
+                 std::pair{"missing.frames", String(R"({"aliases":{"link":"gone"}})")},
+                 std::pair{"container.frames", String(R"({"aliases":[]})")}}) {
+            ASSERT_TRUE(File::write_file(
+                config, File::relative_to(*directory, String(std::string_view(file)))));
+        }
+        auto assets = Assets::create(fixture.root().logger(), fixture.root().random(),
+                                     fixture.root().log_map(), Assets::Settings{}, {*directory});
+        ASSERT_TRUE(assets) << assets.error().what();
+
+        auto first_alias = [](String const& text) {
+            return Json::parse(text).value().get_object("aliases").value().begin()->first;
+        };
+        auto check_error = [&](String const& image, StarException const& expected) {
+            auto frames = (*assets)->image_frames(image);
+            ASSERT_FALSE(frames) << image.utf8();
+            EXPECT_EQ(frames.error().is<AssetException>(), expected.is<AssetException>());
+            EXPECT_EQ(frames.error().is<JsonException>(), expected.is<JsonException>());
+            EXPECT_EQ(std::string_view(frames.error().what()), std::string_view(expected.what()));
+        };
+        check_error("/cycle.png", AssetException(Star::format(
+            "Infinite alias loop detected for alias '{}'", first_alias(cycle))));
+        auto badType = Json(7).to_string();
+        auto badContainer = Json(JsonArray{}).to_object();
+        check_error("/bad.png", badType.error());
+        check_error("/container.png", badContainer.error());
+        AssetException missing("No such frame 'gone' found for alias 'link'");
+        check_error("/missing.png", missing);
+        auto first = first_alias(mixed);
+        if (first == "missing")
+            check_error("/mixed.png",
+                        AssetException("No such frame 'gone' found for alias 'missing'"));
+        else if (first == "loop")
+            check_error("/mixed.png",
+                        AssetException("Infinite alias loop detected for alias 'loop'"));
+        else
+            check_error("/mixed.png", badType.error());
     });
 
 const GameTestRegistration RELOAD_DURING_FRAME_PATCH(
@@ -4929,6 +5102,112 @@ const GameTestRegistration RELOAD_DURING_AUDIO_POST(
         EXPECT_EQ(*fallback, *compressed);
         EXPECT_TRUE((*fallback)->compressed());
         EXPECT_FALSE(AssetWorkerTestAccess::take_worker_task(assets));
+    });
+
+const GameTestRegistration ASSETS_CLEANUP_BOUNDARIES(
+    "AssetsTest", "CleanupRetainsExpiredQueuedAudioAndRefreshesPersistentAssets",
+    [](GameTest& fixture) {
+        auto source = fixture.root().assets();
+        ASSERT_TRUE(source);
+        auto ogg = (*source)->bytes("/sfx/interface/voice_on.ogg");
+        ASSERT_TRUE(ogg) << ogg.error().what();
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(File::write_file(**ogg, File::relative_to(*directory, "queued.ogg")));
+        for (auto const& path : StringList{"expired.bin", "held.bin", "fresh.bin"})
+            ASSERT_TRUE(File::write_file(String("data"), File::relative_to(*directory, path)));
+
+        Assets::Settings settings{};
+        settings.workerPoolSize = 0;  // Keep the compressed audio queued until after cleanup.
+        settings.audioDecompressLimit = 600;
+        settings.assetTimeToLive = 3600;
+        auto service = Assets::create(fixture.root().logger(), fixture.root().random(),
+                                      fixture.root().log_map(), settings, {*directory});
+        ASSERT_TRUE(service) << service.error().what();
+        auto& assets = **service;
+        std::weak_ptr<Audio const> queued;
+        std::weak_ptr<ByteArray const> expired, fresh;
+        {
+            auto audio = assets.audio("/queued.ogg");
+            auto bytes = assets.bytes("/expired.bin");
+            ASSERT_TRUE(audio) << audio.error().what();
+            ASSERT_TRUE((*audio)->compressed());
+            ASSERT_TRUE(bytes) << bytes.error().what();
+            queued = *audio;
+            expired = *bytes;
+        }
+        auto held = assets.bytes("/held.bin");
+        ASSERT_TRUE(held) << held.error().what();
+        std::weak_ptr<ByteArray const> persistent = *held;
+        AssetWorkerTestAccess::age_cached_assets(assets, std::chrono::hours(2));
+        {
+            auto bytes = assets.bytes("/fresh.bin");
+            ASSERT_TRUE(bytes) << bytes.error().what();
+            fresh = *bytes;
+        }
+
+        assets.cleanup();
+        EXPECT_TRUE(expired.expired());
+        EXPECT_FALSE(fresh.expired());
+        EXPECT_FALSE(persistent.expired());
+        ASSERT_FALSE(queued.expired());
+        auto task = AssetWorkerTestAccess::take_worker_task(assets);
+        ASSERT_TRUE(task);
+        auto pcm = AssetWorkerTestAccess::decode_post(assets, *task);
+        ASSERT_TRUE(pcm) << pcm.error().what();
+        auto posted = AssetWorkerTestAccess::finish_post(assets, std::move(*task), std::move(pcm));
+        ASSERT_TRUE(posted) << posted.error().what();
+        auto decoded = assets.audio("/queued.ogg");
+        ASSERT_TRUE(decoded) << decoded.error().what();
+        EXPECT_FALSE((*decoded)->compressed());
+
+        held->reset();
+        assets.cleanup();
+        // A held, expired asset stays fresh after the last caller drops it.
+        EXPECT_FALSE(persistent.expired());
+    });
+
+const GameTestRegistration ASSETS_LOAD_GROUP_INVALIDATES_RESULTS(
+    "AssetsTest", "LoadScriptGroupPublicationInvalidatesSuccessfulAndFailedReads",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        constexpr std::pair<std::string_view, std::string_view> FILES[] = {
+            {"_metadata", R"({"scripts":{"onLoad":["/stage.lua"],"postLoad":["/observe.lua"]}})"},
+            {"preload.config", "[]"},
+            {"readable.json", R"({"value":1})"},
+            {"unreadable.json", "{ invalid json"},
+            {"stage.lua", R"LUA(
+              assert(assets.json("/readable.json").value == 1)
+              assert(not pcall(assets.json, "/unreadable.json"))
+              assets.add("/readable.json", '{"value":2}')
+              assets.add("/unreadable.json", '{"value":3}')
+            )LUA"},
+            {"observe.lua", R"LUA(
+              assets.add("/observed.json", {
+                replaced = assets.json("/readable.json").value,
+                repaired = assets.json("/unreadable.json").value
+              })
+            )LUA"},
+        };
+        for (auto const& [path, contents] : FILES)
+            ASSERT_TRUE(File::write_file(String(contents), File::relative_to(*directory, path)));
+
+        Logger logger;
+        logger.remove_stdout_sink();
+        Assets::Settings settings{};
+        settings.workerPoolSize = 0;
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto observed = (*assets)->json("/observed.json");
+        ASSERT_TRUE(observed) << observed.error().what();
+        EXPECT_EQ(observed->get_int("replaced"), 2);
+        EXPECT_EQ(observed->get_int("repaired"), 3);
     });
 
 const GameTestRegistration ASSETS_FAILURE_CACHE_RELOAD(

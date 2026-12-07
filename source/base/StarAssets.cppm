@@ -425,6 +425,8 @@ private:
     };
     [[nodiscard]] std::expected<FrameFile, StarException>
     find_frame_file_(String const& image) const;
+    // A content change invalidates both decoded assets and cached failures.
+    void clear_asset_data_cache_() const;
     void clear_frame_catalog_cache_() const;
     [[nodiscard]] std::expected<void, StarException>
     invalidate_frame_file_(String const& path) const;
@@ -530,6 +532,12 @@ private:
             return hash_of(std::addressof(key.source.get()), key.path);
         }
     };
+
+    // Requires luaMutex_; the returned owner survives reentrant cache growth.
+    [[nodiscard]] std::expected<std::shared_ptr<LuaContext>, StarException>
+    load_patch_context_(std::span<char const> contents, String const& scriptPath,
+                        std::shared_ptr<AssetSource> const& source, String const& targetPath,
+                        String const& patchPath) const;
 
     RefPtr<LuaEngine> luaEngine_;
     mutable HashMap<PatchContextKey, std::shared_ptr<LuaContext>, PatchContextKeyHash>

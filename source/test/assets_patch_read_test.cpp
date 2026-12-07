@@ -454,6 +454,53 @@ const GameTestRegistration ASSETS_IMAGE_LUA_PATCH_ERRORS(
         }
     });
 
+const GameTestRegistration REENTRANT_IMAGE_PATCH_CONTEXT(
+    "AssetsPatchReadTest", "ImageAndJsonShareContextAfterReentrantChunkLoad",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, R"lua(
+            local sum = 0
+            for i = 1, 32 do
+              sum = sum + assets.json("/piece" .. i .. ".json").delta
+            end
+            local calls = 0
+            function patch(value, path)
+              calls = calls + 1
+              if path == "/target.png" then
+                assert(sum == 32)
+                return value:subImage({1,0},{1,1})
+              end
+              value.sum = sum
+              value.calls = calls
+              return value
+            end
+        )lua"));
+        for (unsigned i = 1; i <= 32; ++i) {
+            auto piece = File::relative_to(*directory, String(Star::format("piece{}.json", i)));
+            ASSERT_TRUE(File::write_file(String("{}"), piece));
+            ASSERT_TRUE(File::write_file(String("function patch(data) data.delta = 1 return data end"),
+                                         piece + ".patch.lua"));
+        }
+        ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(*directory, "check.json")));
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"paths":["/check.json"],"patches":["/target.png.patch.lua"]}])"),
+            File::relative_to(*directory, "zz-check.patchlist")));
+
+        Logger logger;
+        auto assets = patch_test_assets(fixture, *directory, logger);
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto image = (*assets)->image("/target.png");
+        ASSERT_TRUE(image) << image.error().what();
+        EXPECT_EQ((*image)->size(), Vec2U(1, 1));
+        EXPECT_EQ((*image)->get(0, 0), (Vec4B{0, 0, 255, 255}));
+        auto checked = (*assets)->json("/check.json");
+        ASSERT_TRUE(checked) << checked.error().what();
+        EXPECT_EQ(checked->get_int("sum"), 32);
+        EXPECT_EQ(checked->get_int("calls"), 2);
+    });
+
 const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(
     "AssetsPatchReadTest", "LuaPatchFailureUsesExecutingProviderInsteadOfOverriddenPath",
     [](GameTest& fixture) {
