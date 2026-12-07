@@ -20,6 +20,7 @@ import star.image;
 import star.input;
 import star.input_lua_bindings;
 import star.json;
+import star.light_source;
 import star.liquid_types;
 import star.liquids_database;
 import star.material_database;
@@ -394,8 +395,8 @@ void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
 
 Json scalar_tile_seed_config() {
     // Keep the six-cell border, but don't let propagation hide which tiles emit light.
-    return JsonObject{{"spreadPasses", 0},   {"spreadMaxAir", 4},     {"spreadMaxObstacle", 1},
-                      {"pointMaxAir", 6},   {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0}};
+    return JsonObject{{"spreadPasses", 0}, {"spreadMaxAir", 4},     {"spreadMaxObstacle", 1},
+                      {"pointMaxAir", 6},  {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0}};
 }
 
 std::expected<std::shared_ptr<Sky>, StarException> scalar_test_sky(Root& root) {
@@ -427,9 +428,10 @@ TEST(CellularLightArray, FiniteHdrPointSourcesKeepTheirCenterAndContribution) {
 }
 
 TEST(CellularLightingParameters, PointSourcesRejectNonfiniteRgbBeforeMonochromeReduction) {
-    Json parameters = JsonObject{{"spreadPasses", 0},   {"spreadMaxAir", 4},     {"spreadMaxObstacle", 1},
-                                 {"pointMaxAir", 6},   {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0},
-                                 {"brightnessLimit", 2}};
+    Json parameters =
+        JsonObject{{"spreadPasses", 0},   {"spreadMaxAir", 4},     {"spreadMaxObstacle", 1},
+                   {"pointMaxAir", 6},    {"pointMaxObstacle", 2}, {"pointObstacleBoost", 0},
+                   {"brightnessLimit", 2}};
     volatile std::uint32_t input = 0x7fc00001u;
     for (bool monochrome : {false, true}) {
         CellularLightingCalculator calculator(monochrome);
@@ -447,6 +449,47 @@ TEST(CellularLightingParameters, PointSourcesRejectNonfiniteRgbBeforeMonochromeR
         auto const center = output.get(0, 0);
         ASSERT_TRUE(center);
         EXPECT_EQ(*center, monochrome ? Vec3F::filled(0.75f) : color);
+    }
+}
+
+TEST(LightingCoordinates, WrappedSourcesPreserveFractionalPixelsAndIgnoreInvalidPositions) {
+    auto config = scalar_tile_seed_config().set("brightnessLimit", 1.0);
+    ASSERT_TRUE(config);
+    WorldGeometry geometry(1024, 512);
+    for (auto type : {LightType::Spread, LightType::Point, LightType::PointAsSpread}) {
+        for (bool additive : {false, true}) {
+            Lightmap reference;
+            for (int origin : {0, 1 << 24, -(1 << 24), 1020}) {
+                SCOPED_TRACE(std::format("type={} additive={} origin={}", static_cast<int>(type),
+                                         additive, origin));
+                CellularLightingCalculator calculator;
+                ASSERT_TRUE(
+                    calculator.begin(RectI(origin, 0, origin + 12, 12), false, *config, additive));
+                LightSource valid{.position = {origin == 1020 ? 0.25f : 4.25f, 5.75f},
+                                  .color = {0.875f, 0.5f, 0.25f},
+                                  .type = type};
+                auto invalid = valid;
+                invalid.color = Vec3F::filled(1);
+                std::array sources{valid, invalid, invalid, invalid};
+                // Materialize IEEE payloads at runtime under the project's finite-math flags.
+                volatile std::uint32_t nanBits = 0x7fc00001u, infBits = 0x7f800000u;
+                sources[1].position[0] = std::bit_cast<float>(std::uint32_t(nanBits));
+                sources[2].position[0] = 0x1p31f;
+                sources[3].position[1] = std::bit_cast<float>(std::uint32_t(infBits));
+                submit_client_lighting_sources(calculator, geometry,
+                                               std::span(sources).first(
+                                                   origin == 0 ? 1 : sources.size()),
+                                               additive);
+                Lightmap output;
+                ASSERT_TRUE(calculator.calculate(output));
+                if (origin == 0) {
+                    ASSERT_TRUE(std::ranges::any_of(output.span(), [](float v) { return v > 0; }));
+                    reference = std::move(output);
+                } else {
+                    EXPECT_TRUE(std::ranges::equal(reference.span(), output.span()));
+                }
+            }
+        }
     }
 }
 
@@ -586,8 +629,7 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     auto badLimit = valid.set("brightnessLimit", -1);
     ASSERT_TRUE(badLimit);
     EXPECT_FALSE(color.set_parameters(*badLimit));
-    ASSERT_TRUE(color.set_monochrome(true));
-    ASSERT_TRUE(color.begin(query));
+    ASSERT_TRUE(color.begin(query, true, valid, false));
     EXPECT_EQ(color.calculation_region(), colorRegion);
     constexpr int LO = std::numeric_limits<int>::min(), HI = std::numeric_limits<int>::max();
     EXPECT_FALSE(color.begin(RectI(LO, 0, LO + 1, 1)));
@@ -597,6 +639,37 @@ TEST(CellularLightingParameters, InvalidConfigurationAndBoundsPreservePreviousSt
     EXPECT_FALSE(intensity.begin({0x1p31f, 0}));
     EXPECT_FALSE(intensity.begin({std::numeric_limits<float>::quiet_NaN(), 0}));
     EXPECT_EQ(intensity.calculation_region(), intensityRegion);
+}
+
+TEST(CellularLightingParameters, ExchangedFramesRetainModeLimitAndCellsAfterRejectedBegin) {
+    auto config = scalar_tile_seed_config().set("brightnessLimit", 1.0);
+    ASSERT_TRUE(config);
+    auto dim = config->set("brightnessLimit", 0.25);
+    ASSERT_TRUE(dim);
+    auto invalid = dim->set("spreadPasses", -1);
+    ASSERT_TRUE(invalid);
+    RectI query(2, 3, 3, 4);
+    constexpr int lo = std::numeric_limits<int>::min();
+    RectI outside(lo, 0, lo + 1, 1);
+    CellularLightingCalculator frame, pending;
+    Lightmap output;
+    for (bool mono : {false, true, true, false, false, true}) {
+        for (bool capped : {false, true}) {
+            auto const& raw = capped ? *dim : *config;
+            ASSERT_TRUE(frame.begin(query, mono, raw, !capped));
+            frame.set_cell_index(frame.base_index_for(query.min()), {0.75f, 0.375f, 0.0f}, false);
+            ASSERT_FALSE(frame.begin(outside, mono, raw, !capped));  // Cache hit, invalid bounds.
+            ASSERT_FALSE(frame.begin(outside, mono, raw, capped));   // Cache miss, same mode.
+            ASSERT_FALSE(frame.begin(outside, !mono, raw, capped));  // Failed mode switch.
+            ASSERT_FALSE(frame.begin(query, !mono, *invalid, capped));
+            ASSERT_TRUE(frame.calculate(output));
+            auto pixel = output.get(0, 0);
+            ASSERT_TRUE(pixel);
+            EXPECT_EQ(*pixel, mono ? Vec3F::filled(capped ? 0.25f : 0.375f)
+                                   : (capped ? Vec3F(0.25f, 0.125f, 0) : Vec3F(0.75f, 0.375f, 0)));
+            std::swap(frame, pending);
+        }
+    }
 }
 
 TEST(CellularLightIntensity, InterpolatesNonuniformCellsAtLargeCoordinates) {
@@ -681,25 +754,25 @@ TEST(Lightmap, BrightnessLimitPreservesRepresentableChannelsWhenRatioUnderflowsF
 }
 
 TEST(Lightmap, CalculatorWritesRowMajorRgbAcrossShapeChanges) {
-    constexpr float BRIGHTNESS_LIMIT {1.0f};
-    constexpr std::size_t PIXEL_BYTES {3 * sizeof(float)};
-    Vec2I origin {-7, 13};
+    constexpr float BRIGHTNESS_LIMIT{1.0f};
+    constexpr std::size_t PIXEL_BYTES{3 * sizeof(float)};
+    Vec2I origin{-7, 13};
     CellularLightingCalculator calculator;
-    ASSERT_TRUE(calculator.set_parameters(JsonObject{{"spreadPasses", 0},
-                                                     {"spreadMaxAir", 1},
-                                                     {"spreadMaxObstacle", 1},
-                                                     {"pointMaxAir", 1},
-                                                     {"pointMaxObstacle", 1},
-                                                     {"pointObstacleBoost", 0},
-                                                     {"brightnessLimit", BRIGHTNESS_LIMIT}}));
+    Json parameters = JsonObject{{"spreadPasses", 0},
+                                 {"spreadMaxAir", 1},
+                                 {"spreadMaxObstacle", 1},
+                                 {"pointMaxAir", 1},
+                                 {"pointMaxObstacle", 1},
+                                 {"pointObstacleBoost", 0},
+                                 {"brightnessLimit", BRIGHTNESS_LIMIT}};
     Lightmap output;
     for (bool monochrome : {false, true}) {
-        ASSERT_TRUE(calculator.set_monochrome(monochrome));
         for (auto size : {Vec2U{3, 2}, Vec2U{2, 3}, Vec2U{1, 2}}) {
             auto width = size.x();
             auto height = size.y();
             SCOPED_TRACE(std::format("{}x{} monochrome={}", width, height, monochrome));
-            ASSERT_TRUE(calculator.begin(RectI(origin, origin + Vec2I(size))));
+            ASSERT_TRUE(calculator.begin(RectI(origin, origin + Vec2I(size)), monochrome,
+                                         parameters, false));
             for (unsigned x = 0; x < width; ++x) {
                 for (unsigned y = 0; y < height; ++y) {
                     float value = (1 + y * width + x) * 0.25f;
@@ -864,15 +937,13 @@ const GameTestRegistration CLIENT_LIGHTING_REUSED_OUTPUT(
         Lightmap output;
         unsigned iteration = 0;
         for (bool monochrome : {false, true, false}) {
-            ASSERT_TRUE(reused.set_monochrome(monochrome));
-            ASSERT_TRUE(reused.set_parameters(*parameters));
             for (auto size :
                  {Vec2I(17, 13), Vec2I(31, 19), Vec2I(4, 3), Vec2I(0, 0), Vec2I(17, 13)}) {
                 RectI query(Vec2I(10, 20), Vec2I(10, 20) + size);
                 CellularLightingCalculator fresh(monochrome);
-                ASSERT_TRUE(fresh.set_parameters(*parameters));
+                ASSERT_TRUE(fresh.begin(query, monochrome, *parameters, true));
+                ASSERT_TRUE(reused.begin(query, monochrome, *parameters, true));
                 auto populate = [&](CellularLightingCalculator& calculator) {
-                    ASSERT_TRUE(calculator.begin(query));
                     auto region = calculator.calculation_region();
                     for (int x = region.x_min(); x < region.x_max(); ++x)
                         for (int y = region.y_min(); y < region.y_max(); ++y) {
@@ -1031,8 +1102,7 @@ const GameTestRegistration CLIENT_LIGHTING_BEGIN_CLEARS_PREVIOUS_SNAPSHOT(
         ASSERT_TRUE(calculator.set_parameters(*parameters));
         RectI query(10, 20, 27, 33);
         for (bool monochrome : {false, true, false}) {
-            ASSERT_TRUE(calculator.set_monochrome(monochrome));
-            ASSERT_TRUE(calculator.begin(query));
+            ASSERT_TRUE(calculator.begin(query, monochrome, *parameters, true));
             auto region = calculator.calculation_region();
             for (int x = region.x_min(); x < region.x_max(); ++x) {
                 for (int y = region.y_min(); y < region.y_max(); ++y)
@@ -1094,9 +1164,8 @@ const GameTestRegistration WORLD_SCALAR_SKY_LIGHT(
         constexpr float INTERIOR_Y = UNDERGROUND + 8.5f;
         auto check = [&](Vec2F position, float expected) {
             SCOPED_TRACE(std::format("x={} y={}", position[0], position[1]));
-            auto actual =
-                world_impl::light_level(root, tiles, entities, geometry, *world, *sky, lighting,
-                                        position);
+            auto actual = world_impl::light_level(root, tiles, entities, geometry, *world, *sky,
+                                                  lighting, position);
             ASSERT_TRUE(actual) << actual.error().what();
             EXPECT_EQ(*actual, expected);
         };
@@ -1132,14 +1201,15 @@ const GameTestRegistration WORLD_SCALAR_REPEATED_TILES(
         unrolledTiles->load_default_sector({0, 0});
         unrolledTiles->load_default_sector({1, 0});
         for (auto const& tiles : {narrowTiles, unrolledTiles}) {
-            ASSERT_TRUE(tiles->tile_eval(
-                RectI::with_size({}, Vec2I(tiles->size())),
-                [](Vec2I const& pos, ClientTile& tile) -> std::expected<void, StarException> {
-                    tile.foreground = EMPTY_MATERIAL_ID;
-                    tile.background =
-                        pos[0] % NARROW_WIDTH == 0 ? EMPTY_MATERIAL_ID : STRUCTURE_MATERIAL_ID;
-                    return {};
-                }));
+            ASSERT_TRUE(tiles->tile_eval(RectI::with_size({}, Vec2I(tiles->size())),
+                                         [](Vec2I const& pos, ClientTile& tile)
+                                             -> std::expected<void, StarException> {
+                                             tile.foreground = EMPTY_MATERIAL_ID;
+                                             tile.background = pos[0] % NARROW_WIDTH == 0
+                                                                   ? EMPTY_MATERIAL_ID
+                                                                   : STRUCTURE_MATERIAL_ID;
+                                             return {};
+                                         }));
         }
         auto narrowEntities = std::make_shared<EntityMap>(narrowSize, 1, 100);
         auto unrolledEntities = std::make_shared<EntityMap>(unrolledSize, 1, 100);
@@ -1158,10 +1228,9 @@ const GameTestRegistration WORLD_SCALAR_REPEATED_TILES(
             ASSERT_LT(region.x_min(), 0);
             ASSERT_GE(region.x_max(), NARROW_WIDTH);
 
-            auto reference =
-                world_impl::light_level(root, unrolledTiles, unrolledEntities, unrolledGeometry,
-                                        *unrolled, *sky, lighting,
-                                        position + Vec2F{UNROLLED_OFFSET, 0});
+            auto reference = world_impl::light_level(root, unrolledTiles, unrolledEntities,
+                                                     unrolledGeometry, *unrolled, *sky, lighting,
+                                                     position + Vec2F{UNROLLED_OFFSET, 0});
             ASSERT_TRUE(reference) << reference.error().what();
             ASSERT_EQ(*reference, expected);
             for (int wrap : {-1, 0, 1}) {
@@ -1169,8 +1238,8 @@ const GameTestRegistration WORLD_SCALAR_REPEATED_TILES(
                 auto actual =
                     world_impl::light_level(root, narrowTiles, narrowEntities, narrowGeometry,
                                             *narrow, *sky, lighting,
-                                            position + Vec2F{static_cast<float>(wrap * NARROW_WIDTH),
-                                                             0});
+                                            position +
+                                                Vec2F{static_cast<float>(wrap * NARROW_WIDTH), 0});
                 ASSERT_TRUE(actual) << actual.error().what();
                 EXPECT_EQ(*actual, *reference);
             }
@@ -1183,12 +1252,12 @@ TEST(ClientLightingColumns, RepeatKeepsSparseColumnsAtEveryQueryCoordinate) {
     tiles.load_default_sector({0, 0});
     tiles.load_default_sector({1, 1});
     tiles.load_default_sector({2, 0});
-    ASSERT_TRUE(tiles.tile_eval(RectI(0, 0, WORLD_WIDTH, 3),
-                                [](Vec2I const& pos, int& tile)
-                                    -> std::expected<void, StarException> {
-                                    tile = 1 + 10 * pos[0] + pos[1];
-                                    return {};
-                                }));
+    ASSERT_TRUE(
+        tiles.tile_eval(RectI(0, 0, WORLD_WIDTH, 3),
+                        [](Vec2I const& pos, int& tile) -> std::expected<void, StarException> {
+                            tile = 1 + 10 * pos[0] + pos[1];
+                            return {};
+                        }));
 
     WorkerPool workers("Lighting repeated columns");
     ASSERT_TRUE(workers.start(2));
@@ -1213,8 +1282,9 @@ TEST(ClientLightingColumns, RepeatKeepsSparseColumnsAtEveryQueryCoordinate) {
                                          region.x_max(), mode == Mode::Repeat, parallel));
                 std::mutex mutex;
                 std::vector<Cell> visited;
-                auto visit = [&](Vec2I const& pos, std::span<int const> column)
-                    -> std::expected<void, StarException> {
+                auto visit =
+                    [&](Vec2I const& pos,
+                        std::span<int const> column) -> std::expected<void, StarException> {
                     std::scoped_lock lock(mutex);
                     for (int y = 0; y < static_cast<int>(column.size()); ++y)
                         visited.emplace_back(pos[0], pos[1] + y, column[y]);
@@ -1396,7 +1466,8 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         auto& world = **client;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
 
-        auto startWorld = [&](WorldClient& target, Vec2U size) -> std::expected<void, StarException> {
+        auto startWorld = [&](WorldClient& target,
+                              Vec2U size) -> std::expected<void, StarException> {
             auto worldTemplate = WorldTemplate::create(root, size);
             if (!worldTemplate)
                 return std::unexpected(std::move(worldTemplate.error()));
@@ -1473,9 +1544,8 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
                         EXPECT_EQ(display.lightMap.size(), Vec2U(expected.size()));
                         return;
                     }
-                    ASSERT_TRUE(allowOlder) << "Unexpected origin: "
-                                            << display.lightMinPosition[0] << ','
-                                            << display.lightMinPosition[1];
+                    ASSERT_TRUE(allowOlder) << "Unexpected origin: " << display.lightMinPosition[0]
+                                            << ',' << display.lightMinPosition[1];
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             } while (std::chrono::steady_clock::now() < deadline);
@@ -1508,8 +1578,8 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
             EXPECT_EQ(display.lightMapRevision, originalRevision);
             ASSERT_EQ(display.lightPreviews.size(), 1u);
             EXPECT_EQ(display.lightPreviews.front(), (LightmapPreview{site, previewColor, 1}));
-            auto local = Vec2I(world.geometry().pdiff(site.x(), seam.x_min()),
-                               site.y() - seam.y_min());
+            auto local =
+                Vec2I(world.geometry().pdiff(site.x(), seam.x_min()), site.y() - seam.y_min());
             auto const& tile = display.tiles(local.x(), local.y());
             EXPECT_EQ(tile.liquidId, 1);
             EXPECT_EQ(tile.liquidLevel, 255);

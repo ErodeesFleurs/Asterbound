@@ -100,30 +100,7 @@ Vec2F lightmap_position(Vec2F const& world, Vec2I const& origin) {
     return {static_cast<float>(double(world[0]) - origin[0]),
             static_cast<float>(double(world[1]) - origin[1])};
 }
-}  // namespace
 
-CellularLightingCalculator::CellularLightingCalculator() = default;
-
-CellularLightingCalculator::CellularLightingCalculator(bool monochrome)
-    : lightArray_(monochrome ? LightArray(std::in_place_type<ScalarCellularLightArray>)
-                             : LightArray(std::in_place_type<ColoredCellularLightArray>)) {}
-
-std::expected<void, StarException> CellularLightingCalculator::set_monochrome(bool monochrome) {
-    if (monochrome == std::holds_alternative<ScalarCellularLightArray>(lightArray_))
-        return {};
-
-    if (monochrome)
-        lightArray_.emplace<ScalarCellularLightArray>();
-    else
-        lightArray_.emplace<ColoredCellularLightArray>();
-
-    if (parameters_)
-        std::visit([&](lighting_array auto& array) { array.set_parameters(*parameters_); },
-                   lightArray_);
-    return {};
-}
-
-namespace {
 std::expected<float, StarException> light_float(Json const& config, String const& key) {
     auto value = config.get_double(key);
     if (!value)
@@ -183,6 +160,35 @@ std::expected<RectI, StarException> begin_region(lighting_array auto& array, Rec
 }
 }  // namespace
 
+CellularLightingCalculator::CellularLightingCalculator() = default;
+
+CellularLightingCalculator::CellularLightingCalculator(bool monochrome)
+    : lightArray_(monochrome ? LightArray(std::in_place_type<ScalarCellularLightArray>)
+                             : LightArray(std::in_place_type<ColoredCellularLightArray>)) {}
+
+std::expected<void, StarException> CellularLightingCalculator::begin(RectI const& queryRegion,
+                                                                     bool monochrome,
+                                                                     Json const& assetConfig,
+                                                                     bool newLighting) {
+    if (configuration_ && configuration_->monochrome == monochrome &&
+        configuration_->pointAdditive == newLighting && configuration_->assetConfig == assetConfig)
+        return begin(queryRegion);
+
+    auto config = assetConfig.set("pointAdditive", newLighting);
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+
+    // Stage a changed configuration separately so a rejected region leaves the live frame usable.
+    CellularLightingCalculator next(monochrome);
+    if (auto configured = next.set_parameters(*config); !configured)
+        return configured;
+    if (auto begun = next.begin(queryRegion); !begun)
+        return begun;
+    next.configuration_ = CachedConfiguration{monochrome, assetConfig, newLighting};
+    *this = std::move(next);
+    return {};
+}
+
 std::expected<void, StarException> CellularLightingCalculator::set_parameters(Json const& config) {
     auto parameters = parse_light_parameters(config);
     if (!parameters)
@@ -198,8 +204,8 @@ std::expected<void, StarException> CellularLightingCalculator::set_parameters(Js
         limit = *value;
     }
     std::visit([&](lighting_array auto& array) { array.set_parameters(*parameters); }, lightArray_);
-    parameters_ = *parameters;
     brightnessLimit_ = limit;
+    configuration_.reset();
     return {};
 }
 
@@ -218,22 +224,22 @@ RectI CellularLightingCalculator::calculation_region() const {
     return calculationRegion_;
 }
 
-void CellularLightingCalculator::add_spread_light(Vec2F const& position, Vec3F const& light) {
-    auto arrayPosition = lightmap_position(position, calculationRegion_.min());
+void CellularLightingCalculator::add_spread_light_local(Vec2F const& localPosition,
+                                                        Vec3F const& light) {
     if (std::holds_alternative<ScalarCellularLightArray>(lightArray_))
         std::get<ScalarCellularLightArray>(lightArray_)
-            .add_spread_light({.position = arrayPosition, .value = light.max()});
+            .add_spread_light({.position = localPosition, .value = light.max()});
     else
         std::get<ColoredCellularLightArray>(lightArray_)
-            .add_spread_light({.position = arrayPosition, .value = light});
+            .add_spread_light({.position = localPosition, .value = light});
 }
 
-void CellularLightingCalculator::add_point_light(Vec2F const& position, Vec3F const& light,
-                                                 float beam, float beamAngle, float beamAmbience,
-                                                 bool asSpread) {
-    auto arrayPosition = lightmap_position(position, calculationRegion_.min());
+void CellularLightingCalculator::add_point_light_local(Vec2F const& localPosition,
+                                                       Vec3F const& light, float beam,
+                                                       float beamAngle, float beamAmbience,
+                                                       bool asSpread) {
     auto add = [&]<lighting_array Array>(Array& array, typename Array::LightValue const& value) {
-        array.add_point_light({.position = arrayPosition,
+        array.add_point_light({.position = localPosition,
                                .value = value,
                                .beam = beam,
                                .beamAngle = beamAngle,
@@ -241,12 +247,21 @@ void CellularLightingCalculator::add_point_light(Vec2F const& position, Vec3F co
                                .asSpread = asSpread});
     };
     if (auto* mono = std::get_if<ScalarCellularLightArray>(&lightArray_)) {
-        // Taking the maximum can hide a nonfinite channel from the scalar kernel.
         if (std::ranges::all_of(classify_finite(light[0], light[1], light[2]), std::identity{}))
             add(*mono, light.max());
     } else {
         add(std::get<ColoredCellularLightArray>(lightArray_), light);
     }
+}
+void CellularLightingCalculator::add_spread_light(Vec2F const& position, Vec3F const& light) {
+    add_spread_light_local(lightmap_position(position, calculationRegion_.min()), light);
+}
+
+void CellularLightingCalculator::add_point_light(Vec2F const& position, Vec3F const& light,
+                                                 float beam, float beamAngle, float beamAmbience,
+                                                 bool asSpread) {
+    add_point_light_local(lightmap_position(position, calculationRegion_.min()), light, beam,
+                          beamAngle, beamAmbience, asSpread);
 }
 
 void CellularLightingCalculator::calculate(Image& output) {
@@ -312,13 +327,6 @@ std::expected<void, StarException> CellularLightingCalculator::calculate(Lightma
             return {};
         },
         lightArray_);
-}
-
-void CellularLightingCalculator::setup_image(Image& image, PixelFormat format) const {
-    Vec2S arrayMin = Vec2S(queryRegion_.min() - calculationRegion_.min());
-    Vec2S arrayMax = Vec2S(queryRegion_.max() - calculationRegion_.min());
-
-    image.reset(arrayMax[0] - arrayMin[0], arrayMax[1] - arrayMin[1], format);
 }
 
 std::expected<void, StarException>

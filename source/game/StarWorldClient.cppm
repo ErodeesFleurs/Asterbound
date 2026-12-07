@@ -143,6 +143,10 @@ gather_client_lighting_tiles(CellularLightingCalculator& calculator,
                              MaterialDatabase const& materials, LiquidsDatabase const& liquids,
                              Vec3F const& environmentLight, float undergroundLevel);
 
+void submit_client_lighting_sources(CellularLightingCalculator& calculator,
+                                    WorldGeometry const& geometry,
+                                    std::span<LightSource const> lights, bool newLighting);
+
 struct WorldClientExceptionTag {
     static constexpr std::string_view name() {
         return "WorldClientException";
@@ -301,11 +305,10 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     line_tile_collision(Vec2F const& begin, Vec2F const& end,
                         CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const override;
-    [[nodiscard]] std::expected<bool, StarException>
-    line_tile_collision_excluding(Vec2F const& begin, Vec2F const& end,
-                                  Vec2I const& excludedPosition, Set<Vec2I> const& excludedSpaces,
-                                  CollisionSet const& collisionSet = DEFAULT_COLLISION_SET)
-        const override;
+    [[nodiscard]] std::expected<bool, StarException> line_tile_collision_excluding(
+        Vec2F const& begin, Vec2F const& end, Vec2I const& excludedPosition,
+        Set<Vec2I> const& excludedSpaces,
+        CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const override;
     [[nodiscard]] std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
     line_tile_collision_point(
         Vec2F const& begin, Vec2F const& end,
@@ -917,6 +920,7 @@ using ::Star::DamageManager;
 using ::Star::ClientLightingResult;
 using ::Star::EntityMap;
 using ::Star::gather_client_lighting_tiles;
+using ::Star::submit_client_lighting_sources;
 using ::Star::Item;
 using ::Star::LuaRoot;
 using ::Star::OverheadBar;

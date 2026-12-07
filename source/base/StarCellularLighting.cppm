@@ -138,11 +138,15 @@ public:
 
     using Cell = ColoredCellularLightArray::Cell;
 
-    [[nodiscard]] std::expected<void, StarException> set_monochrome(bool monochrome);
+    // Apply configuration and begin calculation atomically. assetConfig is the raw
+    // JSON from assets; newLighting determines pointAdditive. Cache compares both.
+    // On begin region failure, old array and regions remain valid for retry.
+    [[nodiscard]] std::expected<void, StarException>
+    begin(RectI const& queryRegion, bool monochrome, Json const& assetConfig, bool newLighting);
 
     [[nodiscard]] std::expected<void, StarException> set_parameters(Json const& config);
 
-    // Call 'begin' to start a calculation for the given region
+    // Begin calculation with previously configured parameters and mode.
     [[nodiscard]] std::expected<void, StarException> begin(RectI const& queryRegion);
 
     // Once begin is called, this will return the region that could possibly
@@ -154,6 +158,9 @@ public:
 
     void set_cell_index(std::size_t cellIndex, Vec3F const& light, bool obstacle);
 
+    void add_spread_light_local(Vec2F const& localPosition, Vec3F const& light);
+    void add_point_light_local(Vec2F const& localPosition, Vec3F const& light, float beam,
+                               float beamAngle, float beamAmbience, bool asSpread = false);
     void add_spread_light(Vec2F const& position, Vec3F const& light);
     void add_point_light(Vec2F const& position, Vec3F const& light, float beam, float beamAngle,
                          float beamAmbience, bool asSpread = false);
@@ -164,17 +171,19 @@ public:
     void calculate(Image& output);
     // Same as above, but the color data in a float buffer instead.
     [[nodiscard]] std::expected<void, StarException> calculate(Lightmap& output);
-
-    void setup_image(Image& image, PixelFormat format = PixelFormat::RGB24) const;
 private:
-    std::optional<LightParameters> parameters_;
+    struct CachedConfiguration {
+        bool monochrome;
+        Json assetConfig;
+        bool pointAdditive;
+    };
+    std::optional<CachedConfiguration> configuration_;
     std::optional<float> brightnessLimit_;
     using LightArray = std::variant<ColoredCellularLightArray, ScalarCellularLightArray>;
     LightArray lightArray_;
     RectI queryRegion_;
     RectI calculationRegion_;
 };
-
 // Produce light intensity values using the same algorithm as
 // CellularLightingCalculator.  Only calculates a single point at a time, and
 // uses scalar lights with no color calculation.

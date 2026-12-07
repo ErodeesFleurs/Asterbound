@@ -1070,16 +1070,15 @@ WorldClient::line_tile_collision(Vec2F const& begin, Vec2F const& end,
     return world_impl::line_tile_collision(geometry_, *tileArray_, begin, end, collisionSet);
 }
 
-std::expected<bool, StarException>
-WorldClient::line_tile_collision_excluding(Vec2F const& begin, Vec2F const& end,
-                                           Vec2I const& excludedPosition,
-                                           Set<Vec2I> const& excludedSpaces,
-                                           CollisionSet const& collisionSet) const {
+std::expected<bool, StarException> WorldClient::line_tile_collision_excluding(
+    Vec2F const& begin, Vec2F const& end, Vec2I const& excludedPosition,
+    Set<Vec2I> const& excludedSpaces, CollisionSet const& collisionSet) const {
     if (!in_world())
         return false;
 
     return world_impl::line_tile_collision_excluding(geometry_, *tileArray_, begin, end,
-                                                     excludedPosition, excludedSpaces, collisionSet);
+                                                     excludedPosition, excludedSpaces,
+                                                     collisionSet);
 }
 
 std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
@@ -2839,8 +2838,8 @@ std::expected<void, StarException> WorldClient::update(float dt) {
         return std::unexpected(std::move(result153.error()));
     auto assets = (std::move(*result153));
 
-    auto const expireTime = std::min(latency_ + std::chrono::milliseconds(800),
-                                     std::chrono::milliseconds(2000));
+    auto const expireTime =
+        std::min(latency_ + std::chrono::milliseconds(800), std::chrono::milliseconds(2000));
     auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     auto& spatialLog = root().spatial_logger();
@@ -3909,6 +3908,39 @@ WorldClient::interact(InteractRequest const& request) {
     return promise;
 }
 
+void submit_client_lighting_sources(CellularLightingCalculator& calculator,
+                                    WorldGeometry const& geometry,
+                                    std::span<LightSource const> lights, bool newLighting) {
+    RectI calcRegion = calculator.calculation_region();
+    int regionMinX = calcRegion.x_min();
+    int regionMinY = calcRegion.y_min();
+
+    for (auto const& light : lights) {
+        auto finite = classify_finite(light.position[0], light.position[1]);
+        if (!finite[0] || !finite[1])
+            continue;  // Skip non-finite coordinates
+
+        double floorX = std::floor(light.position[0]);
+        if (floorX < std::numeric_limits<int>::min() || floorX > std::numeric_limits<int>::max())
+            continue;  // Skip out-of-range coordinates
+
+        double localX =
+            geometry.pdiff(static_cast<int>(floorX), regionMinX) + (light.position[0] - floorX);
+        double localY = light.position[1] - static_cast<double>(regionMinY);
+        Vec2F localPosition{static_cast<float>(localX), static_cast<float>(localY)};
+
+        bool hybrid = light.type == LightType::PointAsSpread;
+        if (light.type == LightType::Spread || (hybrid && !newLighting)) {
+            calculator.add_spread_light_local(localPosition, light.color);
+            continue;
+        }
+        if (hybrid)
+            calculator.add_spread_light_local(localPosition, light.color * 0.85f);
+        calculator.add_point_light_local(localPosition, light.color, light.pointBeam,
+                                         light.beamAngle, light.beamAmbience, hybrid);
+    }
+}
+
 std::expected<void, StarException>
 gather_client_lighting_tiles(CellularLightingCalculator& calculator,
                              ClientTileSectorArray const& tiles, WorkerPool& workers,
@@ -4006,43 +4038,17 @@ std::expected<void, StarException> WorldClient::prepare_lighting_(RectI const& l
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto parameters =
-        (*assets)->json("/lighting.config:lighting").and_then([newLighting](Json const& value) {
-            return value.set("pointAdditive", newLighting);
-        });
-    if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
+    auto rawConfig = (*assets)->json("/lighting.config:lighting");
+    if (!rawConfig)
+        return std::unexpected(std::move(rawConfig.error()));
+
     auto& calculator = gatherLighting_.calculator;
-    if (auto configured = calculator.set_parameters(*parameters); !configured)
-        return configured;
-    if (auto configured = calculator.set_monochrome(*monochrome); !configured)
-        return configured;
-    if (auto begun = calculator.begin(lightRange); !begun)
+    if (auto begun = calculator.begin(lightRange, *monochrome, *rawConfig, newLighting); !begun)
         return begun;
     if (auto gathered = lighting_tile_gather_(); !gathered)
         return gathered;
 
-    int regionMinX = calculator.calculation_region().x_min();
-    auto resolvePosition = [this, regionMinX](Vec2F pos) {
-        float xFloor = std::floor(pos[0]);
-        float offset = static_cast<float>(geometry_.pdiff(static_cast<int>(xFloor), regionMinX)) +
-                       (pos[0] - xFloor);
-        return Vec2F(regionMinX + offset, pos[1]);
-    };
-
-    for (auto const& light : lights) {
-        auto position = resolvePosition(light.position);
-        bool hybrid = light.type == LightType::PointAsSpread;
-        if (light.type == LightType::Spread || (hybrid && !newLighting)) {
-            calculator.add_spread_light(position, light.color);
-            continue;
-        }
-        // The calculator applies the hybrid point component's 15% weight.
-        if (hybrid)
-            calculator.add_spread_light(position, light.color * 0.85f);
-        calculator.add_point_light(position, light.color, light.pointBeam, light.beamAngle,
-                                   light.beamAmbience, hybrid);
-    }
+    submit_client_lighting_sources(calculator, geometry_, lights, newLighting);
 
     gatherLighting_.minPosition = lightRange.min();
     auto& log = root.log_map();
@@ -4278,12 +4284,10 @@ WorldClient::initialize_world_(WorldStartPacket const& startPacket) {
     auto result267 = (std::move(*result266)).to_bool();
     if (!result267)
         return std::unexpected(std::move(result267.error()));
-    auto result268 = gatherLighting_.calculator.set_monochrome(*result267);
-    if (!result268)
-        return std::unexpected(std::move(result268.error()));
     auto result269 = assets->json("/lighting.config:lighting");
     if (!result269)
         return std::unexpected(std::move(result269.error()));
+    // Validate configuration by applying through calculator (includes brightnessLimit)
     auto result270 = gatherLighting_.calculator.set_parameters(*result269);
     if (!result270)
         return std::unexpected(std::move(result270.error()));
@@ -4928,7 +4932,7 @@ WorldClient::ClientRenderCallback::add_drawable(Drawable drawable, EntityRenderL
 
 std::expected<void, StarException>
 WorldClient::ClientRenderCallback::add_drawables(List<Drawable> drawables,
-                                                EntityRenderLayer renderLayer, Vec2F translate) {
+                                                 EntityRenderLayer renderLayer, Vec2F translate) {
     if (!drawableTarget || drawables.empty())
         return {};
 
@@ -5211,8 +5215,8 @@ WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& m
     if (!inserted)
         previous.emplace(p);
     if (color) {
-        auto& layerPaint = color->layer == TileLayer::Foreground ? p.foregroundPaint
-                                                                : p.backgroundPaint;
+        auto& layerPaint =
+            color->layer == TileLayer::Foreground ? p.foregroundPaint : p.backgroundPaint;
         layerPaint.emplace(paint);
         return {};
     }
