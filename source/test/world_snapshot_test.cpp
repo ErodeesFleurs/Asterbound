@@ -709,7 +709,7 @@ const GameTestRegistration WORLD_MESSAGE_BATCH_DRAINS_AFTER_FAILURE(
             else
                 EXPECT_TRUE(settled.error().is<RpcPromiseException>());
             for (auto const& promise : promises)
-                EXPECT_TRUE(promise.finished());
+                EXPECT_EQ(promise.finished(), true);
             auto first = promises[0].result();
             ASSERT_TRUE(first);
             EXPECT_EQ(*first, std::optional<Json>(Json(17)));
@@ -727,6 +727,136 @@ const GameTestRegistration WORLD_MESSAGE_BATCH_DRAINS_AFTER_FAILURE(
             ASSERT_TRUE(alreadySettled);
             EXPECT_EQ(*alreadySettled, std::optional<String>("Already settled"));
         }
+    });
+
+namespace {
+void check_world_worker_message_lifecycle(Root& root, bool workerFails) {
+    auto storage = File::ephemeral_file(root.random());
+    ASSERT_TRUE(storage) << storage.error().what();
+    auto world = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
+    ASSERT_TRUE(world) << world.error().what();
+    auto worker = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
+    ASSERT_TRUE(worker) << worker.error().what();
+    auto& thread = **worker;
+    auto close = make_scope_exit([&] { EXPECT_TRUE(thread.close()); });
+    thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+
+    auto waitFor = [](auto&& ready) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!ready()) {
+            if (std::chrono::steady_clock::now() >= deadline)
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    };
+    auto submit = [&](RpcPromiseKeeper<Json> keeper) {
+        return thread.pass_messages({{"worldWorkerMessageFence", {}, std::move(keeper)}});
+    };
+    auto startAndSubmit = [&](RpcPromiseKeeper<Json> keeper) {
+        // Queue before the worker can take its first batch, without racing its tick.
+        return thread.execute_action(
+            [&](WorldServerThread&, WorldServer&) -> std::expected<void, StarException> {
+                if (auto started = thread.start(); !started)
+                    return started;
+                return submit(std::move(keeper));
+            });
+    };
+
+    auto expectError = [](RpcPromise<Json> const& promise, String const& reason) {
+        auto error = promise.error();
+        ASSERT_TRUE(error) << error.error().what();
+        EXPECT_EQ(*error, reason);
+    };
+
+    auto [cold, coldKeeper] = RpcPromise<Json>::make_pair();
+    ASSERT_TRUE(submit(std::move(coldKeeper)));
+    expectError(cold, "World server stopped");
+
+    auto [pending, pendingKeeper] = RpcPromise<Json>::make_pair();
+    if (workerFails) {
+        thread.set_update_action([keeper = std::move(pendingKeeper)](
+                                     WorldServerThread& thread, WorldServer&) mutable
+                                     -> std::expected<void, StarException> {
+            // update_ has already taken and handled the first batch. This one can
+            // only be observed by the worker's final drain.
+            if (auto queued = thread.pass_messages({{"worldWorkerMessageFence", {},
+                                                    std::move(keeper)}});
+                !queued)
+                return queued;
+            return std::unexpected(StarException("Injected world worker failure"));
+        });
+    }
+
+    auto [dispatched, dispatchedKeeper] = RpcPromise<Json>::make_pair();
+    ASSERT_TRUE(startAndSubmit(std::move(dispatchedKeeper)));
+    ASSERT_TRUE(waitFor([&] { return dispatched.finished() == true; }));
+    expectError(dispatched, "Message not handled by world");
+    if (workerFails) {
+        ASSERT_TRUE(waitFor([&] { return !thread.is_running(); }));
+        EXPECT_TRUE(thread.server_error_occurred());
+        EXPECT_FALSE(thread.is_joined());
+        expectError(pending, "World server stopped");
+    } else {
+        ASSERT_TRUE(thread.stop());
+        EXPECT_TRUE(thread.is_joined());
+        EXPECT_FALSE(thread.server_error_occurred());
+    }
+
+    auto [first, firstKeeper] = RpcPromise<Json>::make_pair();
+    auto [settled, settledKeeper] = RpcPromise<Json>::make_pair();
+    auto [last, lastKeeper] = RpcPromise<Json>::make_pair();
+    ASSERT_TRUE(settledKeeper.fulfill(Json(9)));
+    auto late = thread.pass_messages({{"worldWorkerMessageFence", {}, std::move(firstKeeper)},
+                                      {"worldWorkerMessageFence", {}, std::move(settledKeeper)},
+                                      {"worldWorkerMessageFence", {}, std::move(lastKeeper)}});
+    ASSERT_FALSE(late);
+    EXPECT_TRUE(late.error().is<RpcPromiseException>());
+    expectError(first, "World server stopped");
+    auto result = settled.result();
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(*result, std::optional<Json>(Json(9)));
+    expectError(last, "World server stopped");
+
+    if (workerFails) {
+        ASSERT_TRUE(thread.stop());
+        thread.set_update_action({});
+    }
+    auto [fresh, freshKeeper] = RpcPromise<Json>::make_pair();
+    ASSERT_TRUE(startAndSubmit(std::move(freshKeeper)));
+    ASSERT_TRUE(waitFor([&] { return fresh.finished() == true; }));
+    expectError(fresh, "Message not handled by world");
+    ASSERT_TRUE(thread.close());
+    EXPECT_FALSE(thread.server_error_occurred());
+
+    auto [afterClose, afterCloseKeeper] = RpcPromise<Json>::make_pair();
+    ASSERT_TRUE(submit(std::move(afterCloseKeeper)));
+    expectError(afterClose, "World server stopped");
+    EXPECT_FALSE(thread.start());
+    EXPECT_TRUE(thread.is_joined());
+}
+}  // namespace
+
+const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_STOP(
+    "WorldSnapshot", "WorldWorkerMessageFenceOnStop",
+    [](GameTest& fixture) { check_world_worker_message_lifecycle(fixture.root(), false); });
+
+const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_FAULT(
+    "WorldSnapshot", "WorldWorkerMessageFenceOnFault",
+    [](GameTest& fixture) {
+        // This world deliberately logs an error; don't use the suite's error-failing log sink.
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = fixture.root_settings();
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        check_world_worker_message_lifecycle(**root, true);
     });
 
 const GameTestRegistration TERRAIN_NAMED_SELECTOR(

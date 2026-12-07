@@ -52,7 +52,7 @@ public:
     [[nodiscard]]
     std::expected<void, StarException> stop();
     // Final teardown after client migration and chunk export have completed.
-    // Unlike stop(), this removes clients and closes storage.
+    // Unlike stop(), this removes clients, closes storage and prevents restart.
     [[nodiscard]]
     std::expected<void, StarException> close();
     void set_pause(std::shared_ptr<const std::atomic<bool>> pause);
@@ -105,8 +105,9 @@ public:
     // also in a thread safe context.
     void set_update_action(WorldServerAction updateAction);
 
-    //
-    void pass_messages(List<Message>&& messages);
+    // Takes ownership of the batch. If not accepting messages, fails its promises here.
+    [[nodiscard]]
+    std::expected<void, StarException> pass_messages(List<Message> messages);
 
     [[nodiscard]]
     std::expected<void, StarException> unload_all(bool force = false);
@@ -119,13 +120,17 @@ protected:
     [[nodiscard]]
     std::expected<void, StarException> run() override;
 private:
+    enum class MessageState { Stopped, Accepting, Closed };
+
     WorldServerThread(std::shared_ptr<WorldServer> server, WorldId worldId, String worldName);
     [[nodiscard]]
     std::expected<void, StarException> record_error_(StarException const& error) const;
     [[nodiscard]]
     std::expected<void, StarException> run_loop_(std::stop_token stopToken);
     [[nodiscard]]
-    std::expected<void, StarException> drain_messages_();
+    std::expected<void, StarException> drain_messages_(MessageState state);
+    [[nodiscard]]
+    static std::expected<void, StarException> fail_messages_(List<Message>& messages);
     [[nodiscard]]
     std::expected<void, StarException> update_(WorldServerFidelity fidelity);
     [[nodiscard]]
@@ -147,9 +152,11 @@ private:
     Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
 
     mutable std::recursive_mutex messageMutex_;
+    MessageState messageState_ = MessageState::Stopped;
     List<Message> messages_;
 
     std::stop_source stopSource_;
+    std::condition_variable_any stopWake_;
     std::shared_ptr<const std::atomic<bool>> pause_;
     mutable std::atomic<bool> errorOccurred_;
     mutable std::atomic<bool> shouldExpire_;

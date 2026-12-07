@@ -330,6 +330,14 @@ An incomplete state update keeps the last successfully received window, player
 and presence list together. Switching worlds clears those entity IDs but
 retains the camera window and negotiated protocol for the next full state.
 
+### Stopping a server world
+
+Stopping a world worker interrupts its tick wait without starting another
+simulation step. The stopped world retains its clients and storage so the
+universe can migrate players, deliver their final packets, and export chunks
+before closing it. World messages left in the worker's inbox at exit, or
+delivered to that inbox after it shuts, fail instead of running on restart.
+
 ### Headless client subworlds
 
 A subworld uses one timing snapshot for its simulation step and tick cadence.

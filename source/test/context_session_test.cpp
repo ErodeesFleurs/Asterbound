@@ -1,5 +1,6 @@
 import std;
 import star.algorithm;
+import star.assets;
 import star.byte_array;
 import star.casting;
 import star.celestial_coordinate;
@@ -1128,6 +1129,77 @@ const GameTestRegistration SUB_WORLD_HANDLES(
         EXPECT_FALSE(context.sub_world(18));
         EXPECT_TRUE(context.sub_worlds().empty());
         EXPECT_TRUE((*thread)->close());
+    });
+
+const GameTestRegistration WORLD_THREAD_STOP_WAIT(
+    "ContextSession", "WorldThreadStopInterruptsCadenceAndRetainsClient", [](GameTest& fixture) {
+        using namespace std::chrono;
+        using namespace std::chrono_literals;
+        auto& root = fixture.root();
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto measureConfig = (*assets)->json("/universe_server.config:updateMeasureWindow");
+        ASSERT_TRUE(measureConfig) << measureConfig.error().what();
+        auto window = measureConfig->to_double();
+        ASSERT_TRUE(window) << window.error().what();
+
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(world) << world.error().what();
+        auto& timing = root.timing();
+        auto const previousStep = timing.server_time_step();
+        auto restoreTiming = make_scope_exit([&] { timing.set_server_time_step(previousStep); });
+        // One sample in the measurement window yields about 1.5 s of spare time.
+        timing.set_server_time_step(static_cast<float>(*window + 1.5));
+        std::atomic<unsigned> ticks{0};
+        std::promise<void> firstTick;
+        std::promise<void> secondTick;
+        auto first = firstTick.get_future();
+        auto second = secondTick.get_future();
+
+        auto worker = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
+        ASSERT_TRUE(worker) << worker.error().what();
+        auto& thread = **worker;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(thread.close()); });
+        thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        ASSERT_EQ(thread.add_client(CLIENT, SpawnTargetPosition(1024, 1024), true), true);
+        thread.set_update_action([&](WorldServerThread&, WorldServer&)
+                                     -> std::expected<void, StarException> {
+            auto tick = ++ticks;
+            if (tick == 1)
+                firstTick.set_value();
+            else if (tick == 2)
+                secondTick.set_value();
+            return {};
+        });
+
+        ASSERT_TRUE(thread.start());
+        ASSERT_EQ(first.wait_for(2s), std::future_status::ready);
+        // Queue ordinary traffic without advancing the next scheduled update.
+        constexpr std::int64_t PING_TIME = 42;
+        thread.push_incoming_packets(CLIENT, {std::make_shared<WorldStartAcknowledgePacket>(),
+                                              std::make_shared<PingPacket>(PING_TIME)});
+        auto [promise, keeper] = RpcPromise<Json>::make_pair();
+        ASSERT_TRUE(thread.pass_messages({{"cadenceWait", {}, std::move(keeper)}}));
+        EXPECT_EQ(second.wait_for(100ms), std::future_status::timeout);
+        EXPECT_EQ(promise.finished(), false);
+        ASSERT_TRUE(thread.is_running());
+        auto const beforeStop = steady_clock::now();
+        ASSERT_TRUE(thread.stop());
+        EXPECT_LT(steady_clock::now() - beforeStop, 500ms);
+        EXPECT_EQ(ticks.load(), 1u);
+        ASSERT_TRUE(thread.has_client(CLIENT));
+
+        ASSERT_TRUE(thread.start());
+        ASSERT_EQ(second.wait_for(2s), std::future_status::ready);
+        ASSERT_TRUE(thread.stop());
+        auto packets = thread.pull_outgoing_packets(CLIENT);
+        EXPECT_TRUE(std::ranges::any_of(packets, [](auto const& packet) {
+            auto pong = as<PongPacket>(packet);
+            return pong && pong->time == PING_TIME;
+        }));
     });
 
 const GameTestRegistration UNANIMATED_CHARACTER_WARP(

@@ -292,6 +292,36 @@ public:
     unsigned checks = 0;
 };
 
+class PacketQueueProbe : public Entity {
+public:
+    explicit PacketQueueProbe(Root& root) : Entity(root) {}
+
+    EntityType entity_type() const override {
+        return EntityType::Stagehand;
+    }
+    Vec2F position() const override {
+        return {1024, 1024};
+    }
+    RectF meta_bound_box() const override {
+        return RectF::with_size({}, {1, 1});
+    }
+    MessageResponseResult receive_message(ConnectionId, String const& message,
+                                          JsonArray const&) override {
+        if (message == "gate") {
+            entered.release();
+            if (!resume.try_acquire_for(std::chrono::seconds(5)))
+                return std::unexpected(StarException("packet queue gate was not released"));
+            return std::optional<ChainableJsonMessageResponse>(Json("resumed"));
+        }
+        if (message == "fail")
+            return std::unexpected(StarException("packet queue probe failed"));
+        return {};
+    }
+
+    std::binary_semaphore entered{0};
+    std::counting_semaphore<2> resume{0};
+};
+
 std::expected<std::unique_ptr<Root>, StarException>
 plant_test_root(GameTest& fixture, String const& directory, String const& overlay = {});
 
@@ -595,6 +625,160 @@ const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(
                 EXPECT_FALSE(packets);
             }
         }
+    });
+
+const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
+    "WorldServerThread", "PreservesPacketOrderAndFinalBatchesAcrossWorkerTicks",
+    [](GameTest& fixture) {
+        using namespace std::chrono_literals;
+        auto world = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto thread = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
+        ASSERT_TRUE(thread) << thread.error().what();
+        auto& worker = **thread;
+        auto probe = std::make_shared<PacketQueueProbe>(fixture.root());
+        std::counting_semaphore<3> publishedTick{0};
+        std::counting_semaphore<4> resumeTick{0};
+        auto close = make_scope_exit([&] {
+            probe->resume.release();
+            resumeTick.release(3);
+            auto stopped = worker.stop();
+            EXPECT_TRUE(stopped) << stopped.error().what();
+            if (stopped && probe->in_world())
+                EXPECT_TRUE((*world)->remove_entity(probe->entity_id(), false));
+            EXPECT_TRUE(worker.close());
+        });
+
+        constexpr ConnectionId A = MIN_CLIENT_CONNECTION_ID + 2;
+        constexpr ConnectionId B = main_to_sub_world_connection_id(MIN_CLIENT_CONNECTION_ID);
+        constexpr ConnectionId C = main_to_sub_world_connection_id(MIN_CLIENT_CONNECTION_ID + 1);
+        constexpr ClientSubWorldId B_WORLD = MIN_CLIENT_SUB_WORLD_ID;
+        constexpr ClientSubWorldId C_WORLD = B_WORLD + 1;
+        SpawnTarget const spawn = SpawnTargetPosition(probe->position());
+        auto addedA = worker.add_client(A, spawn, true);
+        ASSERT_TRUE(addedA && *addedA);
+        auto addedB = worker.add_client(B, spawn, true, false, {}, B_WORLD);
+        ASSERT_TRUE(addedB && *addedB);
+        // The world owns the dispatch snapshot; the thread's client registry is
+        // also used for migration and need not match the world.
+        auto addedC = (*world)->add_client(C, spawn, true, false, {}, C_WORLD);
+        ASSERT_TRUE(addedC && *addedC);
+        ASSERT_TRUE((*world)->add_entity(probe));
+        worker.set_pause(std::make_shared<std::atomic<bool>>(true));
+        worker.set_update_action([&, ticks = 0u](WorldServerThread&, WorldServer&) mutable
+                                     -> std::expected<void, StarException> {
+            if (++ticks <= 3) {
+                publishedTick.release();
+                if (!resumeTick.try_acquire_for(5s))
+                    return std::unexpected(StarException("packet queue tick was not released"));
+            }
+            return {};
+        });
+
+        auto ping = [](std::int64_t time) { return std::make_shared<PingPacket>(time); };
+        auto const ack = std::make_shared<WorldStartAcknowledgePacket>();
+        auto const requestId = Uuid(fixture.root().random());
+        worker.push_incoming_packet(A, ack);
+        worker.push_incoming_packets(B, {ack, ping(20)});
+        worker.push_incoming_packets(
+            A, {ping(10), std::make_shared<EntityMessagePacket>(
+                              probe->entity_id(), "gate", JsonArray{}, requestId)});
+        worker.push_incoming_packet(C, ack);
+        worker.push_incoming_packet(A, ping(11));
+        worker.push_incoming_packets(C, {ping(30)});
+        ASSERT_TRUE(worker.start());
+
+        ASSERT_TRUE(probe->entered.try_acquire_for(5s));
+        worker.push_incoming_packet(A, ping(12));  // A's batch has already been taken.
+        worker.push_incoming_packets(B, {ping(21), ping(22)});  // B's has not.
+        probe->resume.release();
+        ASSERT_TRUE(publishedTick.try_acquire_for(5s));
+        auto pongs = [](List<std::shared_ptr<Packet>> const& packets) {
+            List<std::int64_t> times;
+            for (auto const& packet : packets)
+                if (auto pong = as<PongPacket>(packet))
+                    times.push_back(pong->time);
+            return times;
+        };
+        auto firstA = worker.pull_outgoing_packets(A);
+        ASSERT_EQ(firstA.size(), 5u);
+        EXPECT_TRUE(as<WorldStartPacket>(firstA[0]));
+        EXPECT_TRUE(as<CentralStructureUpdatePacket>(firstA[1]));
+        EXPECT_EQ(pongs(firstA), (List<std::int64_t>{10, 11}));
+        auto reply = as<EntityMessageResponsePacket>(firstA[3]);
+        ASSERT_TRUE(reply && reply->response);
+        EXPECT_EQ(reply->uuid, requestId);
+        EXPECT_EQ(*reply->response, Json("resumed"));
+        auto firstC = worker.pull_outgoing_packets(C);
+        ASSERT_EQ(firstC.size(), 1u);
+        auto firstGroupC = as<ClientSubWorldPackets>(firstC.front());
+        ASSERT_TRUE(firstGroupC);
+        EXPECT_EQ(firstGroupC->subWorldId, C_WORLD);
+        EXPECT_EQ(pongs(firstGroupC->packets), (List<std::int64_t>{30}));
+
+        // Leave B's earlier publication undrained so its final group must
+        // follow that backlog even though B will no longer be in the world.
+        worker.push_incoming_packets(
+            B, {ping(23), std::make_shared<EntityMessagePacket>(
+                              probe->entity_id(), "fail", JsonArray{}, requestId),
+                ping(99)});
+        testing::TestPartResultArray errors;
+        bool secondPublished;
+        {
+            testing::ScopedFakeTestPartResultReporter
+                capture(testing::ScopedFakeTestPartResultReporter::INTERCEPT_ALL_THREADS, &errors);
+            resumeTick.release();
+            secondPublished = publishedTick.try_acquire_for(5s);
+        }
+        ASSERT_TRUE(secondPublished);
+        ASSERT_EQ(errors.size(), 1);
+        EXPECT_NE(std::string_view(errors.GetTestPartResult(0).message())
+                      .find("packet queue probe failed"),
+                  std::string_view::npos);
+        EXPECT_EQ(pongs(worker.pull_outgoing_packets(A)), (List<std::int64_t>{12}));
+        auto secondC = worker.pull_outgoing_packets(C);
+        ASSERT_EQ(secondC.size(), 1u);
+        auto emptyGroup = as<ClientSubWorldPackets>(secondC.front());
+        ASSERT_TRUE(emptyGroup);
+        EXPECT_EQ(emptyGroup->subWorldId, C_WORLD);
+        EXPECT_TRUE(emptyGroup->packets.empty());
+
+        worker.push_incoming_packet(B, ping(100));  // No longer a world client.
+        worker.push_incoming_packets(C, {ping(31), ping(32)});
+        resumeTick.release();
+        ASSERT_TRUE(publishedTick.try_acquire_for(5s));
+        EXPECT_TRUE(worker.pull_outgoing_packets(A).empty());
+        auto thirdC = worker.pull_outgoing_packets(C);
+        ASSERT_EQ(thirdC.size(), 1u);
+        auto thirdGroupC = as<ClientSubWorldPackets>(thirdC.front());
+        ASSERT_TRUE(thirdGroupC);
+        EXPECT_EQ(pongs(thirdGroupC->packets), (List<std::int64_t>{31, 32}));
+        resumeTick.release();
+        ASSERT_TRUE(worker.stop());
+        EXPECT_FALSE(worker.server_error_occurred());
+        EXPECT_EQ(worker.errored_clients(), (List<ConnectionId>{B}));
+
+        auto finalB = worker.remove_client(B);
+        ASSERT_TRUE(finalB) << finalB.error().what();
+        ASSERT_EQ(finalB->size(), 2u);
+        auto priorGroup = as<ClientSubWorldPackets>((*finalB)[0]);
+        auto finalGroup = as<ClientSubWorldPackets>((*finalB)[1]);
+        ASSERT_TRUE(priorGroup && finalGroup);
+        EXPECT_EQ(priorGroup->subWorldId, B_WORLD);
+        EXPECT_EQ(finalGroup->subWorldId, B_WORLD);
+        EXPECT_EQ(pongs(priorGroup->packets), (List<std::int64_t>{20, 21, 22}));
+        ASSERT_EQ(finalGroup->packets.size(), 2u);
+        EXPECT_EQ(pongs(finalGroup->packets), (List<std::int64_t>{23}));
+        EXPECT_TRUE(as<WorldStopPacket>(finalGroup->packets.back()));
+        EXPECT_TRUE(worker.pull_outgoing_packets(B).empty());
+        EXPECT_FALSE(worker.has_client(B));
+
+        worker.push_incoming_packets(A, {ping(13), ping(14)});
+        auto finalA = worker.remove_client(A);
+        ASSERT_TRUE(finalA) << finalA.error().what();
+        ASSERT_EQ(finalA->size(), 3u);
+        EXPECT_EQ(pongs(*finalA), (List<std::int64_t>{13, 14}));
+        EXPECT_TRUE(as<WorldStopPacket>(finalA->back()));
     });
 
 const GameTestRegistration TILE_PACKET_FAILURE_ORDER(

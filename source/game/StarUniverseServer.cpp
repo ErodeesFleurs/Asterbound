@@ -2601,19 +2601,24 @@ std::expected<void, StarException> UniverseServer::handle_world_messages_() {
             continue;
         }
         auto const& world = **created;
+        std::expected<void, StarException> settled;
         if (world) {
+            // Leave messages waiting for a world that has not started. Once handed off,
+            // the worker owns the batch even if its inbox closes before submission.
             if (!world->is_running()) {
                 ++it;
                 continue;
             }
-            world->pass_messages(std::move(it->second));
+            settled = world->pass_messages(std::move(it->second));
         } else {
             for (auto& message : it->second) {
-                if (auto failed = message.promise.fail("Error creating world"); !failed)
-                    return std::unexpected(std::move(failed.error()));
+                if (auto failed = message.promise.fail("Error creating world"); !failed && settled)
+                    settled = std::unexpected(std::move(failed.error()));
             }
         }
         it = pendingWorldMessages_.erase(it);
+        if (!settled)
+            return std::unexpected(std::move(settled.error()));
     }
     return {};
 }
