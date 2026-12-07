@@ -120,21 +120,19 @@ std::expected<void, StarException> MainMixer::update(float dt, bool muteSfx, boo
         }
 
         if (universeClient_ && universeClient_->main_player()->underwater()) {
-            if (!mixer_->has_effect("lowpass")) {
+            if (!mixer_->resume_effect("lowpass", 0.50f)) {
                 auto effect = mixer_->add_effect("lowpass", mixer_->low_pass(32), 0.50f);
                 if (!effect)
                     return std::unexpected(std::move(effect.error()));
             }
-            if (!mixer_->has_effect("echo")) {
+            if (!mixer_->resume_effect("echo", 0.50f)) {
                 auto effect = mixer_->add_effect("echo", mixer_->echo(0.2f, 0.6f, 0.4f), 0.50f);
                 if (!effect)
                     return std::unexpected(std::move(effect.error()));
             }
         } else {
-            if (mixer_->has_effect("lowpass"))
-                mixer_->remove_effect("lowpass", 0.5f);
-            if (mixer_->has_effect("echo"))
-                mixer_->remove_effect("echo", 0.5f);
+            mixer_->remove_effect("lowpass", 0.5f);
+            mixer_->remove_effect("echo", 0.5f);
         }
 
         auto sfxConfig = (*assets)->json("/sfx.config");
@@ -213,10 +211,8 @@ std::expected<void, StarException> MainMixer::update(float dt, bool muteSfx, boo
             return std::unexpected(std::move(mixer.error()));
 
     } else {
-        if (mixer_->has_effect("lowpass"))
-            mixer_->remove_effect("lowpass", 0);
-        if (mixer_->has_effect("echo"))
-            mixer_->remove_effect("echo", 0);
+        mixer_->remove_effect("lowpass", 0);
+        mixer_->remove_effect("echo", 0);
 
         if (voice_) {
             auto voice = voice_->get().update(dt);

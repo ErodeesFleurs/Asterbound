@@ -209,6 +209,18 @@ void Mixer::remove_effect(String const& effectName, float rampTime) {
         effect->second->velocity = -rate_of_change_from_ramp_time(rampTime);
 }
 
+bool Mixer::resume_effect(String const& effectName, float rampTime) {
+    std::lock_guard locker(effectsMutex_);
+    auto effect = effects_.find(effectName);
+    if (effect == effects_.end())
+        return false;
+    if (effect->second->velocity < 0) {
+        effect->second->velocity = rate_of_change_from_ramp_time(rampTime);
+        effect->second->finished = false;
+    }
+    return true;
+}
+
 StringList Mixer::current_effects() {
     std::lock_guard locker(effectsMutex_);
     return effects_.keys();
@@ -386,16 +398,24 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
                 }
             }
 
-            for (std::size_t frame = 0; frame < readAmount / channels_; ++frame) {
-                float const volume = std::lerp(beginVolume * groupVolume * audioVolumeBegin,
-                                               endVolume * groupEndVolume * audioVolumeEnd,
-                                               static_cast<float>(frame) / frameCount);
+            float const firstGain = beginVolume * groupVolume * audioVolumeBegin;
+            float const lastGain = endVolume * groupEndVolume * audioVolumeEnd;
+            auto mixFrame = [&](std::size_t frame, float volume) {
                 for (std::size_t channel = 0; channel < channels_; ++channel) {
                     float const sample = mixBuffer_[frame * channels_ + channel] * volume *
                                          audioState->positionalChannelVolumes[channel];
                     auto& outSample = outBuffer[frame * channels_ + channel];
                     outSample = std::clamp(sample + outSample, -32767.0f, 32767.0f);
                 }
+            };
+            auto const frames = readAmount / channels_;
+            if (firstGain == lastGain) {
+                for (std::size_t frame = 0; frame < frames; ++frame)
+                    mixFrame(frame, firstGain);
+            } else {
+                for (std::size_t frame = 0; frame < frames; ++frame)
+                    mixFrame(frame, std::lerp(firstGain, lastGain,
+                                              static_cast<float>(frame) / frameCount));
             }
             return {};
         }();
@@ -444,18 +464,21 @@ std::expected<void, StarException> Mixer::read(std::span<std::int16_t> outBuffer
         auto effected = effectInfo->effectFunction(std::span(mixBuffer_), frameCount, channels_);
         if (!effected)
             return std::unexpected(std::move(effected.error()));
-        for (std::size_t frame = 0; frame < frameCount; ++frame) {
-            float const amount =
-                std::lerp(effectBegin, effectEnd, static_cast<float>(frame) / frameCount);
-            for (std::size_t channel = 0; channel < channels_; ++channel) {
-                auto& sample = outBuffer[frame * channels_ + channel];
-                sample = lerp(amount, sample, mixBuffer_[frame * channels_ + channel]);
+        if (effectBegin == 1.0f && effectEnd == 1.0f) {
+            std::ranges::copy(mixBuffer_, outBuffer.begin());
+        } else
+            for (std::size_t frame = 0; frame < frameCount; ++frame) {
+                float const amount =
+                    std::lerp(effectBegin, effectEnd, static_cast<float>(frame) / frameCount);
+                for (std::size_t channel = 0; channel < channels_; ++channel) {
+                    auto& sample = outBuffer[frame * channels_ + channel];
+                    sample = lerp(amount, sample, mixBuffer_[frame * channels_ + channel]);
+                }
             }
-        }
         {
             std::lock_guard locker(effectsMutex_);
             effectInfo->amount = effectEnd;
-            effectInfo->finished = effectEnd <= 0.0f;
+            effectInfo->finished = effectEnd <= 0.0f && effectInfo->velocity < 0.0f;
         }
     }
     return {};
@@ -579,15 +602,15 @@ Mixer::update(float, PositionalAttenuationFunction positionalAttenuationFunction
     {
         std::lock_guard locker(queueMutex_);
         // Queue -> instance is the only nested lock order.
+        updateAudios_.reserve(audios_.size());
         for (auto entry = audios_.begin(); entry != audios_.end();) {
             if (entry->first->finished())
                 entry = audios_.erase(entry);
-            else
+            else {
+                updateAudios_.push_back(entry->second);
                 ++entry;
+            }
         }
-        updateAudios_.reserve(audios_.size());
-        for (auto const& entry : audios_)
-            updateAudios_.push_back(entry.second);
     }
     attenuationBuffer_.resize(channels_);
     for (auto const& audioState : updateAudios_) {
@@ -597,17 +620,19 @@ Mixer::update(float, PositionalAttenuationFunction positionalAttenuationFunction
         {
             std::lock_guard locker(audioInstance->mutex_);
             position = audioInstance->position_;
+            if (!position || !positionalAttenuationFunction) {
+                std::ranges::fill(audioState->positionalChannelVolumes, 1.0f);
+                continue;
+            }
             rangeMultiplier = audioInstance->rangeMultiplier_;
         }
         std::ranges::fill(attenuationBuffer_, 0.0f);
-        if (positionalAttenuationFunction && position) {
-            // One synchronous batch per source; external geometry code holds no instance
-            // or queue lock and may safely inspect or change the audio instance.
-            auto attenuated =
-                positionalAttenuationFunction(*position, rangeMultiplier, attenuationBuffer_);
-            if (!attenuated)
-                return std::unexpected(std::move(attenuated.error()));
-        }
+        // One synchronous batch per source; external geometry code holds no instance
+        // or queue lock and may safely inspect or change the audio instance.
+        auto attenuated =
+            positionalAttenuationFunction(*position, rangeMultiplier, attenuationBuffer_);
+        if (!attenuated)
+            return std::unexpected(std::move(attenuated.error()));
         {
             std::lock_guard locker(audioInstance->mutex_);
             for (std::size_t channel = 0; channel < channels_; ++channel)

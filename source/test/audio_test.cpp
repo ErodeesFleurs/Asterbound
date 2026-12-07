@@ -313,6 +313,10 @@ TEST(MixerTest, BatchedPositionAttenuationControlsEachChannel) {
     std::array<std::int16_t, 4> output{};
     ASSERT_TRUE(mixer.read(output, 2));
     EXPECT_EQ(output, (std::array<std::int16_t, 4>{1000, 500, 1000, 500}));
+    (*instance)->set_position({});
+    ASSERT_TRUE(mixer.update(0));
+    ASSERT_TRUE(mixer.read(output, 2));
+    EXPECT_EQ(output, (std::array<std::int16_t, 4>{1000, 1000, 1000, 1000}));
 }
 
 TEST(MixerTest, FiltersPreserveHistoryAcrossBlockBoundaries) {
@@ -439,4 +443,25 @@ TEST(MixerTest, EffectCanRemoveItselfAndChangeNextBufferVolume) {
     ASSERT_TRUE(mixer.update(0));
     ASSERT_TRUE(mixer.read(output, output.size()));
     EXPECT_EQ(output, (std::array<std::int16_t, 4>{500, 500, 500, 500}));
+}
+
+TEST(MixerTest, EmptyBlockKeepsFadeInAndResumingEchoPreservesTail) {
+    Logger logger;
+    Mixer mixer(logger, 8, 1);
+    ASSERT_TRUE(mixer.add_effect("echo", mixer.echo(0.5f, 1, 1), 0));
+    std::array<std::int16_t, 4> block{};
+    ASSERT_TRUE(mixer.read(block, 0));
+    ASSERT_TRUE(mixer.update(0));
+    ASSERT_TRUE(mixer.has_effect("echo"));
+    ASSERT_TRUE(
+        mixer.read(block, 4, [](auto samples, auto, auto) -> std::expected<void, StarException> {
+            samples[0] = 800;
+            return {};
+        }));
+    mixer.remove_effect("echo", 0.5f);
+    ASSERT_TRUE(mixer.read(block, 2));
+    ASSERT_TRUE(mixer.resume_effect("echo", 0.5f));
+    ASSERT_TRUE(mixer.read(block, 2));
+    ASSERT_TRUE(mixer.read(block, 1));
+    EXPECT_EQ(block[0], 800);
 }

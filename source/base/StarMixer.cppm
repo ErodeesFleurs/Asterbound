@@ -125,6 +125,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     add_effect(String const& effectName, EffectFunction effectFunction, float rampTime);
     void remove_effect(String const& effectName, float rampTime);
+    // Resume the existing effect without resetting its filter history.
+    bool resume_effect(String const& effectName, float rampTime);
     StringList current_effects();
     bool has_effect(String const& effectName);
 
