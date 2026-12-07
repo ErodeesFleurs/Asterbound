@@ -1620,9 +1620,10 @@ std::expected<void, StarException> UniverseServer::update_ships_() {
                                 auto structure = WorldStructure::create(root_, ships[i]);
                                 if (!structure)
                                     return std::unexpected(std::move(structure.error()));
-                                if (auto set = world.set_central_structure(*structure); !set)
+                                if (auto set = world.set_central_structure(std::move(*structure));
+                                    !set)
                                     return std::unexpected(std::move(set.error()));
-                                auto config = structure->config_value("shipUpgrades");
+                                auto config = world.central_structure().config_value("shipUpgrades");
                                 if (!config)
                                     return std::unexpected(std::move(config.error()));
                                 if (auto applied = upgrades.apply(*config); !applied)
@@ -5169,7 +5170,7 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
                     return std::unexpected(std::move(base.error()));
                 if (auto applied = upgrades.apply(*base); !applied)
                     return std::unexpected(std::move(applied.error()));
-                auto configured = central->config_value("shipUpgrades");
+                auto configured = ship->central_structure().config_value("shipUpgrades");
                 if (!configured)
                     return std::unexpected(std::move(configured.error()));
                 if (auto applied = upgrades.apply(*configured); !applied)

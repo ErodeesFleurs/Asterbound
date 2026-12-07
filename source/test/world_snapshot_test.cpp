@@ -1617,22 +1617,23 @@ const GameTestRegistration
             worldSize = *size;
         }
 
-        auto makeWorld = [&]() -> std::expected<std::shared_ptr<WorldServer>, StarException> {
+        auto makeWorld = [&](WorldStructure structure)
+            -> std::expected<std::shared_ptr<WorldServer>, StarException> {
             auto storage = File::ephemeral_file(fixture.root().random());
             if (!storage)
                 return std::unexpected(std::move(storage.error()));
             auto world = WorldServer::create(fixture.root(), worldSize, std::move(*storage));
             if (!world)
                 return std::unexpected(std::move(world.error()));
-            auto structureSet = (*world)->set_central_structure(*shipStructure);
+            auto structureSet = (*world)->set_central_structure(std::move(structure));
             if (!structureSet)
                 return std::unexpected(std::move(structureSet.error()));
             return *world;
         };
-        auto firstWorld = makeWorld();
+        auto firstWorld = makeWorld(*shipStructure);
         ASSERT_TRUE(firstWorld) << firstWorld.error().what();
         auto closeFirst = make_scope_exit([&]() { EXPECT_TRUE((*firstWorld)->close()); });
-        auto secondWorld = makeWorld();
+        auto secondWorld = makeWorld(std::move(*shipStructure));
         ASSERT_TRUE(secondWorld) << secondWorld.error().what();
         auto closeSecond = make_scope_exit([&]() { EXPECT_TRUE((*secondWorld)->close()); });
 
@@ -1735,7 +1736,7 @@ const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE
         ASSERT_FALSE(shipPaths->empty());
         auto structure = WorldStructure::create(fixture.root(), (*shipPaths)[0]);
         ASSERT_TRUE(structure) << structure.error().what();
-        ASSERT_TRUE(world->set_central_structure(*structure));
+        ASSERT_TRUE(world->set_central_structure(std::move(*structure)));
         ASSERT_TRUE(world->set_property("stopSaveRegression", Json(42)));
 
         auto threadResult =

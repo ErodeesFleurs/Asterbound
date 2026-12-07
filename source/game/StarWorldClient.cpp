@@ -4416,6 +4416,7 @@ std::expected<void, StarException> WorldClient::clear_world_() {
 
     entityMap_.reset();
     worldTemplate_.reset();
+    centralStructure_ = {};
     worldProperties_.clear();
 
     tileArray_.reset();

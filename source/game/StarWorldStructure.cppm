@@ -64,7 +64,8 @@ public:
 
     List<Object> const& objects() const;
 
-    List<Vec2I> flagged_blocks(String const& flag) const;
+    List<Vec2I> const& flagged_blocks(String const& flag) const&;
+    void flagged_blocks(String const&) const&& = delete;
 
     RectI region() const;
     Vec2I anchor_position() const;
@@ -74,27 +75,6 @@ public:
 
     [[nodiscard]] std::expected<Json, StarException> store() const;
 private:
-    struct BlockKey {
-        bool anchor;
-        bool foregroundBlock;
-        MaterialId foregroundMat;
-        bool foregroundResidual;
-        bool backgroundBlock;
-        MaterialId backgroundMat;
-        bool backgroundResidual;
-        String object;
-        Direction objectDirection;
-        Json objectParameters;
-        bool objectResidual;
-        StringList flags;
-        MaterialColorVariant foregroundMatColor;
-        MaterialColorVariant backgroundMatColor;
-        MaterialHue foregroundMatHue;
-        MaterialHue backgroundMatHue;
-        ModId foregroundMatMod;
-        ModId backgroundMatMod;
-    };
-
     RectI region_;
     Vec2I anchorPosition_;
     Json config_;

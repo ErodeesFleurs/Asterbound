@@ -11,6 +11,7 @@ import star.item_descriptor;
 import star.json;
 import star.material_types;
 import star.random;
+import star.rect;
 import star.root;
 import star.string;
 import star.tileset_database;
@@ -99,6 +100,150 @@ const GameTestRegistration STORED_MATERIAL_VALUES(
               "required material ID rejects missing field");
     });
 
+bool write_structure_layout(GameTest& fixture, String const& source) {
+    auto image = Image::filled({5, 4}, {4, 8, 16, 255});
+    Vec4B blockColor{223, 129, 35, 255};
+    Buffer png;
+    if (!check(image.set_rgb(1, 0, blockColor) && image.set_rgb(2, 0, blockColor) &&
+                   image.set_rgb(0, 1, blockColor) && image.set_rgb(3, 2, Vec4B{21, 77, 65, 255}) &&
+                   image.write_png(fixture.root().logger(), png) &&
+                   File::write_file(png.take_data(), File::relative_to(source, "layout.png")),
+               "write layout with unknown border pixels, three blocks and an anchor"))
+        return false;
+
+    auto writeJson = [&](String const& name, Json const& value) {
+        auto text = value.repr();
+        return text && File::write_file(*text, File::relative_to(source, name));
+    };
+    Json key = JsonObject{{"value", "#df8123"},
+                          {"foregroundBlock", true},
+                          {"foregroundMat", "metamaterial:biome"},
+                          {"foregroundMatColor", 14},
+                          {"foregroundMatHue", 88},
+                          {"foregroundMod", "metamod:none"},
+                          {"backgroundBlock", true},
+                          {"backgroundMat", "metamaterial:empty"},
+                          {"backgroundMatColor", 66},
+                          {"backgroundMatHue", 177},
+                          {"backgroundMod", "metamod:biome"},
+                          {"backgroundResidual", true},
+                          {"object", "layoutObject"},
+                          {"objectDirection", "right"},
+                          {"objectParameters", JsonObject{{"slot", "layout"}}},
+                          {"objectResidual", true},
+                          {"flags", JsonArray{"layout"}}};
+    JsonObject structure{{"blockImage", "layout.png"}, {"blocksPosition", JsonArray{-5, 10}}};
+    if (!check(writeJson("unknown-layout.structure", structure) &&
+                   writeJson("layout-keys.config", JsonArray{key}),
+               "write unknown-only layout and external key"))
+        return false;
+    structure["blockKey"] = "layout-keys.config";
+    if (!check(writeJson("default-layout.structure", structure), "write default-anchor layout"))
+        return false;
+
+    auto duplicateAnchor = key.set("anchor", true);
+    if (!check(duplicateAnchor.has_value(), "make repeated block color an anchor"))
+        return false;
+    structure["blockKey"] = JsonArray{*duplicateAnchor};
+    if (!check(writeJson("duplicate-anchor.structure", structure), "write duplicate-anchor layout"))
+        return false;
+
+    structure["blockKey"] = JsonArray{key, JsonObject{{"value", "#154d41"}, {"anchor", true}}};
+    structure["backgroundOverlays"] =
+        JsonArray{JsonObject{{"position", JsonArray{-7.25, 10.25}}, {"image", "blocks.png"}},
+                  JsonObject{{"position", JsonArray{-2, 9}},
+                             {"image", "layout.png"},
+                             {"fullbright", true}}};
+    structure["foregroundOverlays"] =
+        JsonArray{JsonObject{{"position", JsonArray{-1.5, 13.75}}, {"image", "layout.png"}}};
+    return check(writeJson("explicit-anchor.structure", structure),
+                 "write explicit-anchor layout with both overlay layers");
+}
+
+void check_structure_layout(Root& root) {
+    RectI imageRegion{{-5, 10}, {-1, 13}};
+    auto unknown = WorldStructure::create(root, "/unknown-layout.structure");
+    if (check_result(unknown, "load an image without a block key")) {
+        check(unknown->region() == imageRegion && unknown->anchor_position() == Vec2I{-3, 11} &&
+                  unknown->foreground_blocks().empty() && unknown->background_blocks().empty() &&
+                  unknown->objects().empty(),
+              "unknown colors bound the image without generating content");
+    }
+
+    auto structure = WorldStructure::create(root, "/default-layout.structure");
+    if (check_result(structure, "load a layout with an external block key")) {
+        check(structure->region() == imageRegion && structure->anchor_position() == Vec2I{-3, 11},
+              "default anchor uses the full image including unknown edges");
+        std::array blockPositions{Vec2I{-4, 10}, Vec2I{-3, 10}, Vec2I{-5, 11}};
+        auto const& foreground = structure->foreground_blocks();
+        auto const& background = structure->background_blocks();
+        check(std::ranges::equal(foreground, blockPositions, {},
+                                 &WorldStructure::Block::position) &&
+                  std::ranges::all_of(foreground,
+                                      [](WorldStructure::Block const& block) {
+                                          return block.materialId == BIOME_MATERIAL_ID &&
+                                                 block.materialMod == NO_MOD_ID &&
+                                                 block.materialColor == 14 &&
+                                                 block.materialHue == 88 && !block.residual;
+                                      }),
+              "foreground blocks preserve scan order and their own fields");
+        check(std::ranges::equal(background, blockPositions, {},
+                                 &WorldStructure::Block::position) &&
+                  std::ranges::all_of(background,
+                                      [](WorldStructure::Block const& block) {
+                                          return block.materialId == EMPTY_MATERIAL_ID &&
+                                                 block.materialMod == BIOME_MOD_ID &&
+                                                 block.materialColor == 66 &&
+                                                 block.materialHue == 177 && block.residual;
+                                      }),
+              "background blocks preserve scan order and their own fields");
+        check(std::ranges::equal(structure->flagged_blocks("layout"), blockPositions),
+              "flagged positions preserve scan order");
+        Json parameters = JsonObject{{"slot", "layout"}};
+        check(std::ranges::equal(structure->objects(), blockPositions | std::views::reverse, {},
+                                 &WorldStructure::Object::position) &&
+                  std::ranges::all_of(structure->objects(),
+                                      [&](WorldStructure::Object const& object) {
+                                          return object.name == "layoutObject" &&
+                                                 object.direction == Direction::Right &&
+                                                 object.parameters == parameters && object.residual;
+                                      }),
+              "objects keep authored fields and reverse the scan order");
+    }
+
+    auto duplicate = WorldStructure::create(root, "/duplicate-anchor.structure");
+    auto expectedOrder =
+        Star::format("first point is at {}, second at {}", Vec2I{-4, 10}, Vec2I{-3, 10});
+    check(!duplicate && duplicate.error().is<WorldStructureException>() &&
+              std::string_view(duplicate.error().what()).contains(expectedOrder),
+          "duplicate anchors report the first two positions in scan order");
+
+    auto anchored = WorldStructure::create(root, "/explicit-anchor.structure");
+    if (!check_result(anchored, "load layout with an explicit anchor and overlays"))
+        return;
+    auto const& back = anchored->background_overlays();
+    auto const& front = anchored->foreground_overlays();
+    check(anchored->anchor_position() == Vec2I{-2, 12} &&
+              anchored->region() == RectI{{-8, 9}, {-1, 14}},
+          "explicit anchor is independent of the combined image and overlay region");
+    check(back.size() == 2 && back[0].image == "/blocks.png" &&
+              back[0].min == Vec2F{-7.25, 10.25} && !back[0].fullbright &&
+              back[1].image == "/layout.png" && back[1].min == Vec2F{-2, 9} && back[1].fullbright &&
+              front.size() == 1 && front[0].image == "/layout.png" &&
+              front[0].min == Vec2F{-1.5, 13.75} && !front[0].fullbright,
+          "overlay layers retain their order, relative paths, positions and lighting");
+
+    auto store = anchored->store();
+    if (!check_result(store, "store populated layout"))
+        return;
+    auto restored = WorldStructure::create(*store);
+    if (!check_result(restored, "read populated layout from its stored format"))
+        return;
+    auto restoredStore = restored->store();
+    check(restoredStore && *restoredStore == *store,
+          "stored layout retains layers, flags and object order");
+}
+
 const GameTestRegistration AUTHORED_BLOCK_KEYS(
     "WorldStructureMaterialInput", "BlockImageKeyChecksChannelsAndMaterialBytes",
     [](GameTest& fixture) {
@@ -149,7 +294,7 @@ const GameTestRegistration AUTHORED_BLOCK_KEYS(
         auto baseKey = valid.set("value", validColors[0]);
         if (!check(baseKey.has_value(), "prepare block key"))
             return;
-        std::array<std::pair<std::string_view, Json>, 10> invalidValues{
+        std::array<std::pair<std::string_view, Json>, 12> invalidValues{
             {{"foregroundMatColor", 256},
              {"backgroundMatColor", -1},
              {"foregroundMatHue", 0.5},
@@ -159,7 +304,9 @@ const GameTestRegistration AUTHORED_BLOCK_KEYS(
              {"value", JsonArray{13, 17, "19"}},
              {"value", JsonArray{13.5, 17, 19}},
              {"value", JsonArray{13, 17}},
-             {"foregroundMat", 1}}};
+             {"foregroundMat", 1},
+             {"objectParameters", JsonArray{}},
+             {"flags", Json()}}};
         for (std::size_t i = 0; i < invalidValues.size(); ++i) {
             auto const& [field, value] = invalidValues[i];
             auto key = baseKey->set(field, value);
@@ -167,6 +314,8 @@ const GameTestRegistration AUTHORED_BLOCK_KEYS(
                        "write invalid block key"))
                 return;
         }
+        if (!write_structure_layout(fixture, overlay))
+            return;
         auto settings = fixture.root_settings();
         settings.assetDirectories.clear();
         settings.assetSources = {overlay};
@@ -192,14 +341,16 @@ const GameTestRegistration AUTHORED_BLOCK_KEYS(
                       block.materialColor == 255 && block.materialHue == 225,
                   "registered names and raw byte values reach the structure block");
             check(background[0].materialId == STRUCTURE_MATERIAL_ID &&
-                      background[0].materialColor == 0,
-                  "omitted name and null variant use their legacy defaults");
+                      background[0].materialColor == 0 && background[0].materialHue == 0 &&
+                      background[0].materialMod == NO_MOD_ID,
+                  "omitted material, hue and mod and null variant use background defaults");
         }
         for (std::size_t i = 0; i < invalidValues.size(); ++i) {
             auto invalid = WorldStructure::create(**root, Star::format("/invalid-{}.structure", i));
             check(!invalid, Star::format("reject out-of-domain block key {} (case {})",
                                          invalidValues[i].first, i));
         }
+        check_structure_layout(**root);
     });
 
 const GameTestRegistration TILED_MATERIAL_SETTINGS(
@@ -253,9 +404,9 @@ const GameTestRegistration TILED_TILE_INDICES(
     "TilesetMaterialInput", "TilePropertiesIndicesCheckUnsignedTextAndBounds",
     [](GameTest& fixture) {
         auto create = [&](JsonObject entries) {
-            return tiled::Tileset::create(
-                fixture.root(),
-                JsonObject{{"tilecount", 3}, {"tileproperties", std::move(entries)}});
+            return tiled::Tileset::create(fixture.root(),
+                                          JsonObject{{"tilecount", 3},
+                                                     {"tileproperties", std::move(entries)}});
         };
         Json tile = JsonObject{{"playerstart", "true"}};
         auto valid = create(JsonObject{{"0", tile}, {"2", tile}});
@@ -304,8 +455,7 @@ public:
 };
 
 const GameTestRegistration TILED_BRUSH_INTEGERS(
-    "TilesetMaterialInput", "BrushSeedsAndItemCountsCheckUnsignedText",
-    [](GameTest& fixture) {
+    "TilesetMaterialInput", "BrushSeedsAndItemCountsCheckUnsignedText", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
         if (!check_result(storage, "create temporary world storage"))
@@ -313,15 +463,15 @@ const GameTestRegistration TILED_BRUSH_INTEGERS(
         auto world = WorldServer::create(root, Vec2U{128, 128}, std::move(*storage));
         if (!check_result(world, "create world for the dungeon writer"))
             return;
-        auto closeWorld = make_scope_exit([&] {
-            check_result((*world)->close(), "close the dungeon writer world");
-        });
+        auto closeWorld = make_scope_exit(
+            [&] { check_result((*world)->close(), "close the dungeon writer world"); });
         TiledIntegerCapture capture(**world);
         auto create = [&](std::string_view brush, JsonObject properties) {
             properties[brush] = "forward-reference";
-            return tiled::Tileset::create(
-                root, JsonObject{{"tilecount", 1},
-                                 {"tileproperties", JsonObject{{"0", std::move(properties)}}}});
+            return tiled::Tileset::create(root,
+                                          JsonObject{{"tilecount", 1},
+                                                     {"tileproperties",
+                                                      JsonObject{{"0", std::move(properties)}}}});
         };
         auto paint = [&](tiled::Tileset const& tileset, TileLayer layer, dungeon::Phase phase) {
             auto tile = tileset.get_tile(0, layer);
@@ -350,16 +500,14 @@ const GameTestRegistration TILED_BRUSH_INTEGERS(
                 return;
             check(capture.count == expectedCount, "write the exact item count to the facade");
         }
-        for (auto const& count :
-             std::array<Json, 7>{"", "-1", "0junk", "+0", "null",
-                                 Star::format("{}0", maxCountText), 1})
+        for (auto const& count : std::array<Json, 7>{"", "-1", "0junk", "+0", "null",
+                                                     Star::format("{}0", maxCountText), 1})
             check(!create("item", JsonObject{{"count", count}}), "reject invalid item count text");
 
         constexpr auto MAX_SEED = std::numeric_limits<std::uint64_t>::max();
         constexpr std::uint64_t RNG_SEED = 0x1a492ba;
         for (auto brush : {"npc", "monster"}) {
-            for (auto const& [text, seed] :
-                 std::array<std::pair<String, std::uint64_t>, 2>{
+            for (auto const& [text, seed] : std::array<std::pair<String, std::uint64_t>, 2>{
                      {{"0", 0}, {"18446744073709551615", MAX_SEED}}}) {
                 auto tile = create(brush, JsonObject{{"seed", text}});
                 if (!check_result(tile, "accept the numeric spawn seed") ||
@@ -391,8 +539,7 @@ const GameTestRegistration TILED_BRUSH_INTEGERS(
             auto frontSeed = expected.next_u64();
             check(root.random().next_u64() == expected.next_u64(),
                   "construct background and foreground stable seeds before painting");
-            for (auto const& [layer, seed] :
-                 std::array<std::pair<TileLayer, std::uint64_t>, 2>{
+            for (auto const& [layer, seed] : std::array<std::pair<TileLayer, std::uint64_t>, 2>{
                      {{TileLayer::Background, backSeed}, {TileLayer::Foreground, frontSeed}}}) {
                 if (!paint(**stable, layer, dungeon::Phase::NpcPhase))
                     return;

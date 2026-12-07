@@ -43,6 +43,7 @@ import star.world_geometry;
 import star.world_impl;
 import star.world_parameters;
 import star.world_render_data;
+import star.world_structure;
 import star.world_template;
 import star.world_tiles;
 
@@ -1306,8 +1307,18 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE(display.lightMapRevision);
         auto const stoppedGeneration = display.lightMapRevision->generation;
 
+        auto emptyStructure = WorldStructure{}.store();
+        ASSERT_TRUE(emptyStructure);
+        auto overlay = JsonObject{{"min", JsonArray{18, 23}},
+                                  {"image", "/assetmissing.png"},
+                                  {"fullbright", true}};
+        auto firstStructure = emptyStructure->set("backgroundOverlays", JsonArray{overlay});
+        ASSERT_TRUE(firstStructure);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            {std::make_shared<CentralStructureUpdatePacket>(std::move(*firstStructure))}));
         ASSERT_TRUE(render(wide));
         ASSERT_TRUE(render(first));
+        ASSERT_EQ(display.backgroundOverlays.size(), 1u);
         ASSERT_TRUE(world.handle_incoming_packets({std::make_shared<WorldStopPacket>("lighting")}));
         ASSERT_FALSE(world.in_world());
         // A painter could run immediately after Stop, before any replacement is prepared.
@@ -1320,10 +1331,18 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         EXPECT_FALSE(display.lightMapRevision);
         RectI const next(18, 23, 31, 39);
         ASSERT_TRUE(render(next));
+        EXPECT_TRUE(display.backgroundOverlays.empty());
         ASSERT_NO_FATAL_FAILURE(awaitOrigin(next, false));
         EXPECT_EQ(take(), false);
         ASSERT_TRUE(display.lightMapRevision);
         EXPECT_NE(display.lightMapRevision->generation, stoppedGeneration);
+        auto nextStructure = emptyStructure->set("foregroundOverlays", JsonArray{overlay});
+        ASSERT_TRUE(nextStructure);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            {std::make_shared<CentralStructureUpdatePacket>(std::move(*nextStructure))}));
+        ASSERT_TRUE(render(next));
+        EXPECT_TRUE(display.backgroundOverlays.empty());
+        EXPECT_EQ(display.foregroundOverlays.size(), 1u);
 
         ASSERT_TRUE(render(wide));  // Any already queued normal map is retired on fullbright.
         world.set_full_bright(true);

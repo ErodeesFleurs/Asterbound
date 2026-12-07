@@ -499,20 +499,19 @@ std::expected<void, StarException> WorldServer::init_lua(UniverseServer& univers
     return {};
 }
 
-std::expected<WorldStructure, StarException>
+std::expected<void, StarException>
 WorldServer::set_central_structure(WorldStructure centralStructure) {
-    auto result14 = remove_central_structure();
-    if (!result14)
-        return std::unexpected(std::move(result14.error()));
+    auto spawn = centralStructure.flagged_blocks("playerSpawn").first();
+    if (!spawn)
+        return std::unexpected(std::move(spawn.error()));
+    centralStructure.set_anchor_position(Vec2I(geometry_.size()) / 2);
+    Vec2F const playerStart = Vec2F(spawn->get()) + Vec2F(0, 1);
+
+    if (auto removed = remove_central_structure(); !removed)
+        return std::unexpected(std::move(removed.error()));
 
     centralStructure_ = std::move(centralStructure);
-    centralStructure_.set_anchor_position(Vec2I(geometry_.size()) / 2);
-
-    auto playerSpawnBlocks = centralStructure_.flagged_blocks("playerSpawn");
-    auto result15 = playerSpawnBlocks.first();
-    if (!result15)
-        return std::unexpected(std::move(result15.error()));
-    playerStart_ = Vec2F(result15->get()) + Vec2F(0, 1);
+    playerStart_ = playerStart;
     adjustPlayerStart_ = false;
 
     auto result16 = this->root().material_database();
@@ -562,7 +561,9 @@ WorldServer::set_central_structure(WorldStructure centralStructure) {
     if (!result23)
         return std::unexpected(std::move(result23.error()));
     auto objectDatabase = std::move(*result23);
-    for (auto structureObject : centralStructure_.objects()) {
+    // Object initialization can run Lua, but neither placement nor its callbacks
+    // can replace the central structure; only the universe's ship setup does.
+    for (auto const& structureObject : centralStructure_.objects()) {
         auto result24 = generate_region(RectI::with_size(structureObject.position, {1, 1}));
         if (!result24)
             return std::unexpected(std::move(result24.error()));
@@ -579,15 +580,17 @@ WorldServer::set_central_structure(WorldStructure centralStructure) {
         }
     }
 
-    for (auto const& pair : clientInfo_) {
-        auto result27 = centralStructure_.store();
-        if (!result27)
-            return std::unexpected(std::move(result27.error()));
-        pair.second->outgoingPackets.push_back(
-            std::make_shared<CentralStructureUpdatePacket>(std::move(*result27)));
+    if (!clientInfo_.empty()) {
+        auto structureData = centralStructure_.store();
+        if (!structureData)
+            return std::unexpected(std::move(structureData.error()));
+        for (auto const& [_, client] : clientInfo_) {
+            client->outgoingPackets.push_back(
+                std::make_shared<CentralStructureUpdatePacket>(*structureData));
+        }
     }
 
-    return centralStructure_;
+    return {};
 }
 
 WorldStructure const& WorldServer::central_structure() const {

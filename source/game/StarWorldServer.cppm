@@ -190,10 +190,9 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> init_lua(UniverseServer& universe);
 
-    // Give this world a central structure.  If there is a previous central
-    // structure it is removed first.  Returns the structure with transformed
-    // coordinates.
-    [[nodiscard]] std::expected<WorldStructure, StarException>
+    // Give this world a central structure. Validate its spawn before removing
+    // the previous structure, and anchor the new structure at the world center.
+    [[nodiscard]] std::expected<void, StarException>
     set_central_structure(WorldStructure centralStructure);
     WorldStructure const& central_structure() const;
     // If there is an active central structure, it is removed and all unmodified

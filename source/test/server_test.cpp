@@ -492,6 +492,144 @@ const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_DELTA(
         EXPECT_EQ(*forwarded, *delta);
     });
 
+const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
+    "WorldServerStructure", "InstallsBitmapLayersAndPreservesActiveShipWithoutSpawn",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto image = Image::filled({5, 3}, {0, 0, 0, 255});
+        ASSERT_TRUE(image.fill_rect({0, 0}, {5, 1}, Vec4B{13, 17, 19, 255}));
+        ASSERT_TRUE(image.set_rgb({4, 2}, Vec4B{23, 29, 31, 255}));
+        ASSERT_TRUE(image.set_rgb({0, 1}, Vec4B{37, 41, 43, 255}));
+        ASSERT_TRUE(image.set_rgb({4, 1}, Vec4B{37, 41, 43, 255}));
+        ASSERT_TRUE(image.set_rgb({2, 1}, Vec4B{47, 53, 59, 255}));
+        Buffer png;
+        ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
+        ASSERT_TRUE(File::write_file(png.take_data(),
+                                     File::relative_to(overlay, "central-structure-probe.png")));
+        constexpr std::string_view CONFIG = R"JSON({
+            "blockImage": "central-structure-probe.png",
+            "blocksPosition": [10, 20],
+            "config": {"shipUpgrades": {"maxFuel": 73}},
+            "blockKey": [
+                {"value": [13, 17, 19], "foregroundBlock": true, "backgroundBlock": true,
+                 "foregroundMat": "dirt", "foregroundMod": "grass",
+                 "foregroundMatHue": 17, "foregroundMatColor": 2,
+                 "backgroundMat": "cobblestone", "backgroundMod": "copper",
+                 "backgroundMatHue": 91, "backgroundMatColor": 3},
+                {"value": [23, 29, 31], "anchor": true},
+                {"value": [37, 41, 43], "flags": ["playerSpawn"]},
+                {"value": [47, 53, 59], "object": "woodenchair"}
+            ]
+        })JSON";
+        ASSERT_TRUE(File::write_file(std::span(CONFIG.data(), CONFIG.size()),
+                                     File::relative_to(overlay, "central-structure-probe.structure")));
+
+        auto root = plant_test_root(fixture, *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto structure = WorldStructure::create(**root, "/central-structure-probe.structure");
+        ASSERT_TRUE(structure) << structure.error().what();
+        auto materials = (*root)->material_database();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto cobblestone = (*materials)->material_id("cobblestone");
+        auto grass = (*materials)->mod_id("grass");
+        auto copper = (*materials)->mod_id("copper");
+        ASSERT_TRUE(dirt && cobblestone && grass && copper);
+
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] {
+            for (auto client : world.client_ids())
+                EXPECT_TRUE(world.remove_client(client));
+            EXPECT_TRUE(world.close());
+        });
+        constexpr ConnectionId FIRST = MIN_CLIENT_CONNECTION_ID;
+        constexpr ConnectionId SECOND = FIRST + 1;
+        constexpr ConnectionId NEW_CLIENT = SECOND + 1;
+        for (auto observer : {FIRST, SECOND}) {
+            auto joined = world.add_client(observer, SpawnTargetPosition(Vec2F(1024, 1024)), true);
+            ASSERT_TRUE(joined && *joined);
+            ASSERT_TRUE(world.get_outgoing_packets(observer));
+        }
+
+        auto installed = world.set_central_structure(std::move(*structure));
+        ASSERT_TRUE(installed) << installed.error().what();
+        auto expected = world.central_structure().store();
+        ASSERT_TRUE(expected) << expected.error().what();
+        auto first = world.get_outgoing_packets(FIRST);
+        auto second = world.get_outgoing_packets(SECOND);
+        ASSERT_TRUE(first && second);
+        ASSERT_EQ(first->size(), 1u);
+        ASSERT_EQ(second->size(), 1u);
+        auto firstUpdate = as<CentralStructureUpdatePacket>(first->front());
+        auto secondUpdate = as<CentralStructureUpdatePacket>(second->front());
+        ASSERT_TRUE(firstUpdate && secondUpdate);
+        EXPECT_NE(firstUpdate, secondUpdate);
+        EXPECT_EQ(firstUpdate->structureData, *expected);
+        EXPECT_EQ(secondUpdate->structureData, *expected);
+
+        Vec2I const blockPosition{1021, 1022};
+        Vec2I const chairPosition{1022, 1023};
+        auto expect_tile = [&]() {
+            auto tile = world.get_server_tile(blockPosition);
+            ASSERT_TRUE(tile) << tile.error().what();
+            EXPECT_EQ(tile->get().foreground, *dirt);
+            EXPECT_EQ(tile->get().foregroundHueShift, MaterialHue{17});
+            EXPECT_EQ(tile->get().foregroundColorVariant, MaterialColorVariant{2});
+            EXPECT_EQ(tile->get().foregroundMod, *grass);
+            EXPECT_EQ(tile->get().background, *cobblestone);
+            EXPECT_EQ(tile->get().backgroundHueShift, MaterialHue{91});
+            EXPECT_EQ(tile->get().backgroundColorVariant, MaterialColorVariant{3});
+            EXPECT_EQ(tile->get().backgroundMod, *copper);
+        };
+        expect_tile();
+        auto objects = world.at_tile<Object>(chairPosition);
+        ASSERT_TRUE(objects) << objects.error().what();
+        ASSERT_EQ(objects->size(), 1u);
+        auto const& chair = objects->front();
+        EXPECT_EQ(chair->name(), String("woodenchair"));
+        auto const chairId = chair->entity_id();
+
+        auto empty = WorldStructure().store();
+        ASSERT_TRUE(empty) << empty.error().what();
+        for (auto const& flags : {JsonObject{}, JsonObject{{"playerSpawn", JsonArray{}}}}) {
+            SCOPED_TRACE(flags.size());
+            auto encoded = empty->set("flaggedBlocks", flags);
+            ASSERT_TRUE(encoded) << encoded.error().what();
+            auto candidate = WorldStructure::create(*encoded);
+            ASSERT_TRUE(candidate) << candidate.error().what();
+            auto rejected = world.set_central_structure(std::move(*candidate));
+            ASSERT_FALSE(rejected);
+            EXPECT_TRUE(rejected.error().is<OutOfRangeException>()) << rejected.error().what();
+            EXPECT_EQ(world.central_structure().store(), *expected);
+            expect_tile();
+            EXPECT_EQ(world.entity(chairId), chair);
+            for (auto observer : {FIRST, SECOND}) {
+                auto packets = world.get_outgoing_packets(observer);
+                ASSERT_TRUE(packets) << packets.error().what();
+                EXPECT_TRUE(packets->empty());
+            }
+        }
+
+        auto joined = world.add_client(NEW_CLIENT, SpawnTarget{}, true);
+        ASSERT_TRUE(joined && *joined);
+        auto packets = world.get_outgoing_packets(NEW_CLIENT);
+        ASSERT_TRUE(packets) << packets.error().what();
+        ASSERT_EQ(packets->size(), 2u);
+        auto start = as<WorldStartPacket>(packets->front());
+        ASSERT_TRUE(start);
+        EXPECT_EQ(start->playerStart, Vec2F(1020, 1024));
+        EXPECT_EQ(start->playerRespawn, start->playerStart);
+        auto update = as<CentralStructureUpdatePacket>(packets->back());
+        ASSERT_TRUE(update);
+        EXPECT_EQ(update->structureData, *expected);
+    });
+
 const GameTestRegistration WORLD_JOIN_PACKET_RETRY(
     "WorldServerJoin", "FailedStartupPacketAllowsSameIdRetryInOrder", [](GameTest& fixture) {
         auto created = create_scheduling_world(fixture.root());
