@@ -55,44 +55,22 @@ void applyOpticalShading(inout vec4 finalColor, in vec4 texColor, vec3 lighting,
   if (material.a < 0.0) return;
   vec4 response = texelFetch(materialResponse, texel, 0);
 
-  // Absorption is always per-channel Beer-Lambert for the local transmitted
-  // term. Chromatic transmission additionally filters that light through the
-  // rendered albedo hue (normalized so it is a tint, not an extra albedo
-  // multiply); this is still local shading, not colored global illumination.
-  vec3 absorption = max(material.rgb, vec3(0.0));
-  vec3 transmission = exp(-absorption);
-  vec3 albedo = texColor.rgb * fragmentColor.rgb;
-  vec3 transmittedLight = lighting * transmission;
+  // The sprite already contains its diffuse color and painted highlights.
+  // Absorption affects only a small transmitted component, not the entire wall.
+  vec3 transmission = exp(-max(material.rgb, vec3(0.0)));
   float chromatic = materialLayer == 1 ? response.b : response.a;
   if (chromatic > 0.5) {
-    vec3 tint = albedo / max(dot(albedo, vec3(1.0 / 3.0)), 1e-4);
-    transmittedLight *= clamp(tint, vec3(0.0), vec3(4.0));
+    vec3 albedo = texColor.rgb * fragmentColor.rgb;
+    transmission *= albedo / max(max(albedo.r, max(albedo.g, albedo.b)), 1e-4);
   }
-  vec3 litColor = albedo * lighting;
-  vec3 shaded = albedo * transmittedLight;
+  vec3 gain = mix(vec3(1.0), transmission, 0.15);
 
-  float reflectivity = clamp(materialLayer == 1 ? response.r : response.g, 0.0, 1.0);
-  float specular = 0.0;
-  if (lit && material.a > 0.0) {
-    // Local geometric highlight from the actual light-map gradient in light
-    // map texel coordinates, not from texture brightness.
-    vec3 luminance = vec3(0.299, 0.587, 0.114);
-    vec3 left = sampleLight(fragmentLightMapCoordinate - vec2(1.0, 0.0));
-    vec3 right = sampleLight(fragmentLightMapCoordinate + vec2(1.0, 0.0));
-    vec3 down = sampleLight(fragmentLightMapCoordinate - vec2(0.0, 1.0));
-    vec3 up = sampleLight(fragmentLightMapCoordinate + vec2(0.0, 1.0));
-    vec2 gradient = vec2(dot(right - left, luminance), dot(up - down, luminance));
-    float slope = length(gradient);
-    vec3 normal = normalize(vec3(-gradient * 2.0, 1.0));
-    vec3 halfDir = normalize(normalize(vec3(-0.35, 0.65, 0.68)) + vec3(0.0, 0.0, 1.0));
-    float shininess = mix(8.0, 64.0, clamp(material.a, 0.0, 1.0));
-    specular = pow(max(dot(normal, halfDir), 0.0), shininess) *
-               smoothstep(0.0, 0.02, slope) * material.a * (0.2 + 0.8 * reflectivity);
-  }
-
-  vec3 specularColor = lighting * specular;
-  vec3 bounce = litColor * (reflectivity * 0.06);
-  finalColor.rgb = shaded + specularColor + bounce;
+  // Light-map gradients describe illumination, not surface normals. A bounded
+  // sheen on the lit texel preserves ink outlines even directly below a lamp.
+  float reflectivity = materialLayer == 1 ? response.r : response.g;
+  float illumination = dot(lighting, vec3(0.299, 0.587, 0.114));
+  float sheen = lit ? smoothstep(0.45, 1.0, illumination) * reflectivity * material.a : 0.0;
+  finalColor.rgb *= gain + 0.08 * sheen;
 }
 
 void main() {

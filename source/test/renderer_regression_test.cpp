@@ -2054,7 +2054,8 @@ TEST_F(VulkanRendererRegression, WorldShaderAppliesMetadataOnlyToTerrainWithoutS
     Image light = Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
     constexpr Vec2U MAP_SIZE{12, 8};
 
-    auto draw = [&](bool enhanced, int layer, Pixel color, RgbaF material, RgbaF response) {
+    auto draw = [&](bool enhanced, int layer, Pixel color, RgbaF material, RgbaF response,
+                    bool lit = false) {
         std::vector<RgbaF> background(MAP_SIZE[0] * MAP_SIZE[1], material);
         std::vector<RgbaF> foreground(MAP_SIZE[0] * MAP_SIZE[1], material);
         std::vector<RgbaF> responses(MAP_SIZE[0] * MAP_SIZE[1], response);
@@ -2071,11 +2072,14 @@ TEST_F(VulkanRendererRegression, WorldShaderAppliesMetadataOnlyToTerrainWithoutS
         checked(renderer->set_effect_parameter("surfaceMapOffset", Vec2F(0, 0)));
         checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(8, 8)));
         checked(renderer->set_effect_parameter("surfaceWorldWidth", 128.0f));
-        checked(renderer->set_effect_parameter("lightMapEnabled", false));
+        checked(renderer->set_effect_parameter("lightMapScale", Vec2F(8, 8)));
+        checked(renderer->set_effect_parameter("lightMapOffset", Vec2F(0, 0)));
+        checked(renderer->set_effect_parameter("lightMapEnabled", lit));
         checked(renderer->set_effect_parameter("lightMapMultiplier", 1.0f));
         checked(renderer->set_effect_parameter("enhancedLightingEnabled", enhanced));
         checked(renderer->set_effect_parameter("materialLayer", layer));
-        quad(WIDTH, HEIGHT, color);
+        renderer->render(RenderQuad(RectF(0, 0, WIDTH, HEIGHT),
+                                    Vec4B(color[0], color[1], color[2], color[3]), 1.0f));
         select("interface");
         return pixels();
     };
@@ -2097,19 +2101,22 @@ TEST_F(VulkanRendererRegression, WorldShaderAppliesMetadataOnlyToTerrainWithoutS
     // transmission is enabled, for both background and foreground layers.
     auto red = draw(true, 1, {255, 255, 255, 255}, absorbRed, backgroundChromatic);
     auto green = draw(true, 1, {255, 255, 255, 255}, absorbGreen, backgroundChromatic);
-    EXPECT_LT(red[32 * WIDTH + 40][0], 205);
-    EXPECT_GT(red[32 * WIDTH + 40][1], 250);
-    EXPECT_GT(green[32 * WIDTH + 40][0], 250);
-    EXPECT_LT(green[32 * WIDTH + 40][1], 205);
-    expect_pixel(green, WIDTH, 40, 32, {255, 155, 255, 255}, 2);
+    expect_pixel(red, WIDTH, 40, 32, {240, 255, 255, 255}, 1);
+    expect_pixel(green, WIDTH, 40, 32, {255, 240, 255, 255}, 1);
     auto foreground = draw(true, 2, {255, 255, 255, 255}, absorbRed, foregroundChromatic);
-    expect_pixel(foreground, WIDTH, 40, 32, {155, 255, 255, 255}, 2);
+    expect_pixel(foreground, WIDTH, 40, 32, {240, 255, 255, 255}, 1);
 
     // Base color is multiplied exactly once: doubling the vertex color doubles
     // the shaped result instead of quadrupling it.
     auto dim = draw(true, 1, {64, 0, 0, 255}, absorbRed, backgroundChromatic);
     auto bright = draw(true, 1, {128, 0, 0, 255}, absorbRed, backgroundChromatic);
     EXPECT_NEAR(2 * dim[32 * WIDTH + 40][0], bright[32 * WIDTH + 40][0], 2);
+
+    // With the shipped dirt/ship-wall coefficients in bright light, dark
+    // artwork must retain its color instead of turning black or milky grey.
+    auto wall =
+        draw(true, 2, {80, 60, 40, 255}, {1.18f, 1.52f, 1.94f, 0.38f}, {0, 0.52f, 0, 0}, true);
+    expect_pixel(wall, WIDTH, 40, 32, {73, 54, 36, 255}, 1);
 }
 
 TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionAndWaves) {
@@ -2220,8 +2227,7 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
     }
 
     // Per-channel Beer-Lambert absorption increases with depth and never tints
-    // an independent channel. The camera is underwater here, so reflection and
-    // specularity cannot mask the absorption term.
+    // an independent channel. Reflection and specularity are disabled here.
     {
         constexpr Vec2U SIZE{12, 8};
         std::vector<RgbaF> liquid(SIZE[0] * SIZE[1], RgbaF{1, 8, 1, 8});
@@ -2254,7 +2260,11 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
         Pixel const red{255, 0, 0, 255};
         auto reflected =
             draw(SIZE, known, reflect, occlusion, {}, {}, black, black, red, false, 0, 0, 0, 1, 0);
-        expect_pixel(reflected, WIDTH, 40, 8, red, 2);
+        // Reflection fades with distance below the waterline (y=16); the
+        // reflected sprite remains subordinate to the original water color.
+        expect_pixel(reflected, WIDTH, 40, 15, {85, 0, 0, 255}, 2);
+        expect_pixel(reflected, WIDTH, 40, 8, {47, 0, 0, 255}, 2);
+        expect_pixel(reflected, WIDTH, 40, 0, {23, 0, 0, 255}, 2);
         auto noSource = draw(SIZE, known, reflect, occlusion, {}, {}, black, black, black, false, 0,
                              0, 0, 1, 0);
         expect_pixel(noSource, WIDTH, 40, 8, black, 2);

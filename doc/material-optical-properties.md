@@ -27,7 +27,9 @@ the parsed properties to the active world shader. Background and foreground
 materials are separate; entities and particles do not inherit their settings.
 Without metadata, or with the option disabled, original shading is preserved.
 
-Absorption and transmission here affect local rendered surface shading.
+Absorption and tint affect at most 15% of each lit surface channel; the sprite
+keeps its painted diffuse color. In bright light, reflectivity and specularity
+add up to 8% of that channel's original lit value, never a white overlay.
 They do not change the CPU light propagation solver, gameplay light queries,
 server behavior or illumination behind arbitrarily thick walls.
 

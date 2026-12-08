@@ -106,17 +106,13 @@ void main() {
   float roughness = clamp(occlusion.z, 0.0, 1.0);
   float shore = shoreDistanceAt(regionCoordinate, regionSize);
 
-  vec2 worldPosition = surfaceMapOrigin + regionCoordinate;
-  vec2 cameraRegionCoordinate = (screenSize * 0.5 - surfaceMapOffset) / scale;
-  vec2 cameraWorld = surfaceMapOrigin + cameraRegionCoordinate;
-
+  // This is a side-on orthographic view: the screen center is not an eye
+  // moving above or below the waterline when the player pans the camera.
   float surfaceY = liquid.g;
-  float surfaceWorldY = surfaceMapOrigin.y + surfaceY;
   bool surfaceKnown = surfaceY >= 0.0;
   bool surfaceAbove = surfaceKnown && surfaceY >= regionCoordinate.y;
   bool surfaceOnRegion = surfaceKnown && surfaceY <= float(regionSize.y);
   bool surfaceValid = surfaceAbove && surfaceOnRegion;
-  bool cameraUnderwater = surfaceKnown && cameraWorld.y < surfaceWorldY;
 
   // Beer-Lambert depth. An unknown/sealed/off-region surface uses a bounded
   // thickness derived from the local shore distance instead of inventing a
@@ -144,7 +140,7 @@ void main() {
               + 0.035 * waveNumber(width, harmonic2) * cos(phase2)
               + 0.014 * waveNumber(width, harmonic3) * cos(phase3);
   slope = clamp(slope, -0.5, 0.5);
-  vec2 normal = normalize(vec2(-slope, cameraUnderwater ? -1.0 : 1.0));
+  vec2 normal = normalize(vec2(-slope, 1.0));
 
   // Refraction samples the pre-water scene at a bounded offset and adds only
   // the delta to the already tinted liquid, preserving the legacy liquid
@@ -152,7 +148,7 @@ void main() {
   vec3 beforeAtSource = texelFetch(sceneBeforeWater, pixel, 0).rgb;
   float refractionStrength = clamp(occlusion.y, 0.0, 1.0) * max(waterRefractionStrength, 0.0);
   refractionStrength *= smoothstep(0.0, 1.5, shore);
-  vec2 refractionTiles = vec2(normal.x, normal.y - (cameraUnderwater ? -1.0 : 1.0))
+  vec2 refractionTiles = vec2(normal.x, normal.y - 1.0)
                        * vec2(1.0, 0.25) * refractionStrength;
   float refractionLength = length(refractionTiles);
   if (refractionLength > 0.45) refractionTiles *= 0.45 / refractionLength;
@@ -193,26 +189,25 @@ void main() {
     }
   }
 
-  vec3 refracted = original.rgb + refractedDelta;
+  vec3 refracted = max(vec3(0.0), original.rgb + 0.35 * refractedDelta);
   refracted *= transmittance;
 
   // Screen-space 2D planar reflection mirrored around this column's open
-  // surface. Unknown, sealed, off-region, underwater, or occluded surfaces do
+  // surface. Unknown, sealed, off-region, or occluded surfaces do
   // not sample the reflection target at all.
   float reflectionWeight = 0.0;
   vec3 reflectionColor = vec3(0.0);
-  vec2 viewDelta = cameraWorld - worldPosition;
-  float viewLength = length(viewDelta);
-  vec2 viewDirection = viewLength > 1.0e-4 ? viewDelta / viewLength : vec2(0.0, 1.0);
-  float grazing = clamp(abs(dot(normal, viewDirection)), 0.0, 1.0);
-  float fresnel = pow(1.0 - grazing, 5.0);
+  vec2 viewDirection = vec2(0.0, 1.0);
   float reflectivity = clamp(optics.a, 0.0, 1.0);
-  float fresnelWeight = reflectivity + (1.0 - reflectivity) * fresnel;
-  if (waterReflectionStrength > 0.0 && surfaceValid && !cameraUnderwater && occluder < 0.5) {
+  if (waterReflectionStrength > 0.0 && reflectivity > 0.0 && surfaceValid && occluder < 0.5) {
     float shoreFade = smoothstep(0.0, 1.0, shore);
-    float weight = clamp(fresnelWeight * waterReflectionStrength * shoreFade, 0.0, 1.0);
+    // Preserve the underwater scene. Even a perfectly reflective liquid
+    // should not paint an opaque second character all the way to the bottom.
+    float weight = 0.35 * reflectivity * clamp(waterReflectionStrength, 0.0, 1.0)
+                 * shoreFade * exp2(-depthTiles);
     float surfaceScreenY = surfaceMapOffset.y + surfaceY * scale.y;
     vec2 mirroredScreen = vec2(gl_FragCoord.x, 2.0 * surfaceScreenY - gl_FragCoord.y);
+    mirroredScreen.x += normal.x * min(depthTiles, 2.0) * scale.x;
     bool inViewport = mirroredScreen.x >= 0.0 && mirroredScreen.y >= 0.0 &&
                       mirroredScreen.x < screenSize.x && mirroredScreen.y < screenSize.y;
     if (inViewport && weight > 0.0) {
@@ -254,7 +249,7 @@ void main() {
   refracted *= visibility;
 
   vec3 color = mix(refracted, reflectionColor, reflectionWeight);
-  if (waterSpecularStrength > 0.0 && surfaceValid && !cameraUnderwater && occluder < 0.5) {
+  if (waterSpecularStrength > 0.0 && surfaceValid && occluder < 0.5) {
     vec3 lightColor = lightMapEnabled
                           ? sampleLight((gl_FragCoord.xy - lightMapOffset) /
                                         max(lightMapScale, vec2(1.0e-4))) *
@@ -266,7 +261,7 @@ void main() {
     float surfaceFade = 1.0 - smoothstep(0.0, 1.0, depthTiles);
     float specular = pow(specularAngle, shininess) * waterSpecularStrength * visibility *
                      surfaceFade;
-    color += lightColor * specular;
+    color += lightColor * (0.10 * specular);
   }
   outColor = vec4(color, 1.0);
 }
