@@ -1,5 +1,7 @@
 # Asterbound
 
+[![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?&logo=discord&logoColor=white)](https://discord.gg/9QJkWVV2s2) ![C++](https://img.shields.io/badge/C++-%2300599C.svg?logo=c%2B%2B&logoColor=white)
+
 Asterbound is an independently maintained fork of OpenStarbound, derived from [Starbound 1.4.4](https://archive.org/details/starbound_source_code). It adds engine fixes, Lua-driven interfaces and rendering improvements while retaining OpenStarbound's protocol and mod compatibility contracts.
 
 Upstream OpenStarbound repository: <https://github.com/OpenStarbound/OpenStarbound>.
