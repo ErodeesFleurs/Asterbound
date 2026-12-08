@@ -77,4 +77,4 @@ Original attribution and copyright notices are retained. [Third-party notices](d
 
 ## Community
 
-[Issues and contributions](https://github.com/ErodeesFleurs/Asterbound/issues) are welcome.
+Join the [Discord server](https://discord.gg/9QJkWVV2s2) and read the [issues and contributions](https://github.com/ErodeesFleurs/Asterbound/issues) guide.
