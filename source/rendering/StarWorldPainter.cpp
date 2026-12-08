@@ -538,15 +538,55 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(WorldRende
     if (auto result = renderer_->set_effect_parameter("enhancedLightingEnabled", enhancedLighting_);
         !result)
         return result;
-    if (enhancedLighting_)
-        return tilePainter_->bind_material_maps();
+    if (enhancedLighting_) {
+        if (auto result = tilePainter_->bind_material_maps(); !result)
+            return result;
+        return tilePainter_->bind_surface_lights();
+    }
     return {};
+}
+
+std::expected<bool, StarException>
+WorldPainter::render_water_sprite_mask_(List<EntityDrawables> const& entities) {
+    if (waterShadowStrength_ <= 0.0f)
+        return false;
+    bool selected = false;
+    auto const viewport = RectF::with_size({}, Vec2F(camera_.screen_size()));
+    auto const pixelRatio = camera_.pixel_ratio();
+    for (auto const& entity : entities) {
+        if (!entity.castsWaterSpriteShadow)
+            continue;
+        for (auto const& [layer, drawables] : entity.layers) {
+            if (layer >= RENDER_LAYER_OVERLAY)
+                break;
+            for (auto const& drawable : drawables) {
+                if (!drawable.is_image() || drawable.color.alpha_f() == 0.0f)
+                    continue;
+                if (!selected) {
+                    if (auto result = select_effect_("waterSpriteMask"); !result)
+                        return std::unexpected(std::move(result.error()));
+                    selected = true;
+                }
+                if (auto result =
+                        draw_projected_drawable_(drawable,
+                                                 camera_.world_to_screen(drawable.position),
+                                                 pixelRatio, viewport, false);
+                    !result)
+                    return std::unexpected(std::move(result.error()));
+            }
+        }
+    }
+    return selected;
 }
 
 std::expected<void, StarException>
 WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation) {
     if (!waterEffects_ || !tilePainter_->has_surface_water())
         return tilePainter_->render_liquid(transformation);
+
+    auto spriteMask = render_water_sprite_mask_(renderData.entityDrawables);
+    if (!spriteMask)
+        return std::unexpected(std::move(spriteMask.error()));
 
     // Capture only world layers. The reflection also sees foreground terrain,
     // but those tiles are still drawn over the final water in their original order.
@@ -568,9 +608,14 @@ WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& t
         return result;
     if (auto result = select_effect_("water"); !result)
         return result;
+    if (auto result = renderer_->set_effect_parameter("spriteOcclusionEnabled", *spriteMask);
+        !result)
+        return result;
     if (auto result = tilePainter_->bind_water_maps(); !result)
         return result;
     if (auto result = setup_lighting_(renderData, waterLight_); !result)
+        return result;
+    if (auto result = tilePainter_->bind_surface_lights(); !result)
         return result;
     // Integer harmonics in the water shader share this period. Sky presentation
     // time freezes with pause and does not advance simulation during rendering.
@@ -587,6 +632,11 @@ WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& t
         return result;
     if (auto result =
             renderer_->set_effect_parameter("waterRefractionStrength", waterRefractionStrength_);
+        !result)
+        return result;
+    if (auto result = renderer_->set_effect_parameter("waterDaylight",
+                                                      std::clamp(renderData.skyRenderData.dayLevel,
+                                                                 0.0f, 1.0f));
         !result)
         return result;
     if (auto result = renderer_->set_effect_parameter("waterShadowStrength", waterShadowStrength_);
@@ -797,10 +847,9 @@ std::expected<void, StarException> WorldPainter::draw_drawable_(Drawable const& 
                                     RectF::with_size({}, Vec2F(camera_.screen_size())));
 }
 
-std::expected<void, StarException> WorldPainter::draw_projected_drawable_(Drawable const& drawable,
-                                                                          Vec2F position,
-                                                                          float pixelRatio,
-                                                                          RectF const& viewport) {
+std::expected<void, StarException>
+WorldPainter::draw_projected_drawable_(Drawable const& drawable, Vec2F position, float pixelRatio,
+                                       RectF const& viewport, bool preloadOffscreen) {
     float scale = pixelRatio * TILE_PIXELS;
     if (drawable.is_line()) {
         drawablePainter_->draw_projected_line(drawable.line_part(), drawable.color,
@@ -817,7 +866,8 @@ std::expected<void, StarException> WorldPainter::draw_projected_drawable_(Drawab
     if (viewport.intersects(screenBounds))
         return drawablePainter_->draw_drawable_projected(drawable, position, scale, pixelRatio);
     // Only occasionally pay for preloading a potentially long, off-screen asset path.
-    if (drawable.is_image() && preloadRandom_.uniform_float() < preloadTextureChance_) {
+    if (preloadOffscreen && drawable.is_image() &&
+        preloadRandom_.uniform_float() < preloadTextureChance_) {
         auto image = assets_->try_image(drawable.image_part().image);
         if (!image)
             return std::unexpected(std::move(image.error()));

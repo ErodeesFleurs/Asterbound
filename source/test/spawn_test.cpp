@@ -959,6 +959,43 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         EXPECT_EQ(submittedPositions, (List<Vec2F>{{8.5f, 1}, {-1.5f, 6}, {2.5f, 7}, {1.5f, 5}}));
         world->set_full_bright(false);
 
+        // Sample a real callback light at the same fractional presentation as
+        // the sprite. Its canonical center is across the wrap from the view.
+        auto configuration = root.configuration();
+        ASSERT_TRUE(configuration);
+        ASSERT_TRUE((*configuration)->set("waterEffects", true));
+        auto const window = world->client_window();
+        int const y = window.center().y();
+        float const width = static_cast<float>(world->geometry().width());
+        world->set_client_window(RectI::with_size({0, y - 2}, {4, 4}));
+        emitter->light = LightSource{.position = {width + 0.25f, y + 0.5f},
+                                     .color = {4.0f, 0.25f, 0.5f},
+                                     .type = LightType::Point,
+                                     .pointBeam = 0.7f,
+                                     .beamAngle = std::numbers::pi_v<float> / 2.0f,
+                                     .beamAmbience = 0.2f};
+        ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext(0.25f)));
+        auto lights =
+            std::span(display.surfaceLightEmitters).first(display.surfaceLightEmitterCount);
+        auto sampledLight = std::ranges::find(lights, emitter->light->color,
+                                              &SurfaceLightEmitter::color);
+        ASSERT_NE(sampledLight, lights.end());
+        EXPECT_FLOAT_EQ(sampledLight->position.x(), width - 1.25f);
+        EXPECT_FLOAT_EQ(sampledLight->position.y(), y + 0.5f);
+        EXPECT_GT(sampledLight->range, sampledLight->radius);
+        EXPECT_LE(sampledLight->range, 12.0f);
+        EXPECT_NEAR(sampledLight->beamDirection.x(), 0.0f, 1e-6f);
+        EXPECT_FLOAT_EQ(sampledLight->beamDirection.y(), 1.0f);
+        EXPECT_FLOAT_EQ(sampledLight->pointBeam, emitter->light->pointBeam);
+        EXPECT_FLOAT_EQ(sampledLight->beamAmbience, emitter->light->beamAmbience);
+        world->set_full_bright(true);
+        ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext(0.25f)));
+        EXPECT_EQ(display.surfaceLightEmitterCount, 0u);
+        world->set_full_bright(false);
+        world->set_client_window(window);
+        emitter->light.reset();
+        ASSERT_TRUE((*configuration)->set("waterEffects", false));
+
         PresentationLifecycleEntity replacement(root);
         ASSERT_TRUE(replacement.init(*world, emitter->entity_id(), EntityMode::Slave));
         auto replaced = world->sample_entity(replacement, PresentationContext(0.25f));
@@ -970,7 +1007,7 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         EXPECT_EQ(reset.offset, Vec2F());
         EXPECT_FLOAT_EQ(reset.context.interpolation(), 1.0f);
         ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext()));
-        EXPECT_EQ(emitter->lightCollections, 1u);
+        EXPECT_EQ(emitter->lightCollections, 2u);
         auto advanced = findNewborn();
         ASSERT_TRUE(advanced);
         auto travel = world->geometry().diff(advanced->get().position, newborn.position);

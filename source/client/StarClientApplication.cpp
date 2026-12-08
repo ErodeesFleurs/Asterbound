@@ -1388,6 +1388,8 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             if (auto copy = loadEffectConfig(target + "Copy", "surface_copy", target); !copy)
                 return copy;
         }
+        if (auto mask = loadEffectConfig("waterSpriteMask"); !mask)
+            return mask;
         if (auto surface = loadEffectConfig("water"); !surface)
             return surface;
     }

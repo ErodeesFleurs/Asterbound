@@ -29,13 +29,15 @@ disable `waterEffects` to restore the entire original liquid rendering path.
 ## Material optics
 
 The normal `world` effect reads per-tile optical data from the visible world
-snapshot, separately for background and foreground terrain. Materials without
-`renderParameters.opticalProperties` keep their original shading. Entity,
+snapshot, separately for background and foreground terrain. Only materials with
+`renderParameters.opticalProperties` apply the optical tint and sheen. Entity,
 particle and liquid draws do not inherit the terrain's optical attributes.
 
-See [material fields](material-optical-properties.md). This is local surface
-shading, not a replacement for the CPU light solver: colored glass does not
-produce physically traced colored illumination throughout surrounding terrain.
+With **MATERIAL OPTICS**, nearby local lights can also illuminate cave terrain
+indirectly: light reaching an exposed wall contributes one diffuse reflection
+to nearby terrain. The spatial filter is tied to world coordinates and respects
+solid boundaries; it does not accumulate past frames. See [material fields](material-optical-properties.md).
+This is a rendering effect, not a change to the CPU light solver or gameplay.
 
 ## Water
 
@@ -43,8 +45,17 @@ Water shading runs at the liquid layer, before foreground terrain, foreground
 effects, overhead bars and UI. It uses liquid fill/type and solid-tile data,
 not color-based water detection.
 
-- Shore proximity and bounded two-dimensional occlusion rays darken water near
-  banks and behind blockers.
+- The daylight shadow traces five fixed directions through the foreground grid
+  toward a finite-width light. Visibility fades near the four-tile trace limit;
+  a straight bank casts a penumbra instead of a rectangular strip. At night the
+  daylight term drops out. Set `waterShadowStrength` to zero to compare without
+  shadows while leaving reflections and refraction on.
+- Up to four local emitters supply position, color, range and effective size.
+  The water shader traces toward each emitter rather than treating torchlight as
+  sunlight. Only its estimated share of the already-lit scene can be shadowed.
+- Players, NPCs, monsters and vegetation can cast shadows into water. The mask
+  comes from the alpha of their drawn sprites, not their bounding rectangles;
+  particles, interface elements and entity overlays are not shadow casters.
 - World-anchored, periodic wave normals drive refraction and surface highlights.
 - Refraction samples the scene captured before liquid drawing, while retaining
   the original liquid texture and tint.
@@ -66,9 +77,9 @@ These are screen-space effects for a two-dimensional world, not ReShade depth
 reconstruction, three-dimensional ray tracing or global illumination.
 Reflections cannot reveal offscreen objects and fade at capture boundaries.
 Unknown, offscreen or sealed liquid surfaces suppress planar reflections rather
-than inventing a waterline. Solid-tile occlusion does not include arbitrary
-sprite silhouettes. Water geometry and simulation are unchanged; waves alter
-shading rather than the collision surface. Caustics are not part of this pass.
+than inventing a waterline. Sprite masks only cover the captured viewport.
+Water geometry and simulation are unchanged; waves alter shading rather than the
+collision surface. Caustics and recursive multi-bounce transport are not included.
 
 For comparison, use the same camera, liquid and lighting while toggling each
 setting independently. Include a shallow bank, deep pool, enclosed pool,

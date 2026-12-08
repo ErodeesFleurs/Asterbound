@@ -468,6 +468,7 @@ protected:
         for (auto const& target :
              std::array<String, 3>{"waterScene", "waterSurface", "waterReflection"})
             bundled_effect_as(target + "Copy", "surface_copy", target);
+        bundled_effect("waterSpriteMask", bundled_effect_config("waterSpriteMask"));
         bundled_effect("water", bundled_effect_config("water"));
         bundled_effect("interface", bundled_effect_config("interface"));
     }
@@ -476,6 +477,7 @@ protected:
         checked(renderer->load_config(json(R"({
           "frameBuffers": {
             "main": {"hdr": "FromSetting"},
+            "waterSpriteOcclusion": {"multisample": 0, "clear": true, "textureFiltering": "nearest"},
             "waterScene": {"hdr": "FromSetting", "multisample": 0, "clear": false,
                            "textureFiltering": "linear"},
             "waterSurface": {"hdr": "FromSetting", "multisample": 0, "clear": false,
@@ -2140,7 +2142,8 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
                     std::vector<RgbaF> const& optics, std::vector<RgbaF> const& occlusion,
                     Vec2F origin, Vec2F offset, Pixel beforeColor, Pixel surfaceColor,
                     Pixel reflectionColor, bool patterned, float time, float refraction,
-                    float shadowStrength, float reflectStrength, float specular) {
+                    float shadowStrength, float reflectStrength, float specular, int emitters = 0,
+                    float daylight = 1.0f) {
         checked(renderer->start_frame());
         select(patterned ? "beforePattern" : "fillBefore");
         quad(WIDTH, HEIGHT, beforeColor);
@@ -2153,6 +2156,14 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
         auto opticsImage = float_image(mapSize, std::span<RgbaF const>(optics));
         auto occlusionImage = float_image(mapSize, std::span<RgbaF const>(occlusion));
         select("water");
+        if (emitters > 0) {
+            constexpr std::array<RgbaF, 3> lamp{RgbaF{8.5f, 5.5f, 8.0f, 0.25f},
+                                                RgbaF{1.0f, 0.15f, 0.0f, 0.0f}, RgbaF{}};
+            auto image = float_image({3, 1}, lamp);
+            checked(renderer->set_effect_texture("waterEmitters", ImageView(image)));
+        }
+        checked(renderer->set_effect_parameter("waterEmitterCount", emitters));
+        checked(renderer->set_effect_parameter("waterDaylight", daylight));
         checked(renderer->set_effect_texture("liquidMap", ImageView(liquidImage)));
         checked(renderer->set_effect_texture("liquidOptics", ImageView(opticsImage)));
         checked(renderer->set_effect_texture("occlusionMap", ImageView(occlusionImage)));
@@ -2162,7 +2173,7 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
         checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(8, 8)));
         checked(renderer->set_effect_parameter("surfaceWorldWidth", 128.0f));
         checked(renderer->set_effect_parameter("waterTime", time));
-        checked(renderer->set_effect_parameter("lightMapEnabled", false));
+        checked(renderer->set_effect_parameter("lightMapEnabled", emitters > 0));
         checked(renderer->set_effect_parameter("lightMapScale", Vec2F(8, 8)));
         checked(renderer->set_effect_parameter("lightMapOffset", Vec2F(0, 0)));
         checked(renderer->set_effect_parameter("lightMapMultiplier", 1.0f));
@@ -2321,6 +2332,40 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
         EXPECT_GT(clear[32 * WIDTH + 40][0], 240);
         EXPECT_LT(shore[32 * WIDTH + 40][0], clear[32 * WIDTH + 40][0]);
         EXPECT_EQ(occluded[32 * WIDTH + 40], black);
+
+        // A straight bank on the left only intersects the outer area rays.
+        // It must produce a penumbra rather than a single binary boundary.
+        auto bank = open;
+        for (unsigned y = 0; y < SIZE.y(); ++y)
+            for (unsigned x = 0; x < 4; ++x)
+                bank[y * SIZE.x() + x][0] = 1;
+        auto bankFrame = draw(SIZE, clearLiquid, optics, bank, {}, {}, black, white, black, false,
+                              0, 0, 1, 0, 0);
+        auto bankPan = draw(SIZE, clearLiquid, optics, bank, {}, {8, 0}, black, white, black, false,
+                            12, 0, 1, 0, 0);
+        auto shade = [&](unsigned x) { return bankFrame[24 * WIDTH + x][0]; };
+        EXPECT_LT(shade(32), shade(37));
+        EXPECT_LT(shade(37), shade(46));
+        EXPECT_GT(shade(32), 0);
+        for (unsigned x = 31; x < 48; ++x)
+            EXPECT_EQ(bankPan[24 * WIDTH + x + 8], bankFrame[24 * WIDTH + x]);
+        // At night a red lamp on the right should only lose its own channels
+        // to a wall between source and receiver, not to a wall behind it.
+        auto lampWall = open;
+        for (unsigned y = 0; y < SIZE.y(); ++y)
+            lampWall[y * SIZE.x() + 7][0] = 1.0f;
+        auto night = [&](auto const& cells, int count) {
+            return draw(SIZE, clearLiquid, optics, cells, {}, {}, black, white, black, false, 0, 0,
+                        1, 0, 0, count, 0.0f);
+        };
+        auto lampClear = night(open, 1);
+        auto lampBlocked = night(lampWall, 1);
+        auto noLamp = night(lampWall, 0);
+        auto receiver = 44 * WIDTH + 44;
+        EXPECT_LT(lampBlocked[receiver][0], lampClear[receiver][0]);
+        EXPECT_EQ(lampBlocked[receiver][2], lampClear[receiver][2]);
+        EXPECT_EQ(lampBlocked[44 * WIDTH + 76], lampClear[44 * WIDTH + 76]);
+        EXPECT_EQ(noLamp[receiver], white);
     }
 
     // Waves advance with presentation time but stay anchored to the world
@@ -2400,6 +2445,11 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     })");
     settings.storageDirectory = File::relative_to(directory, "storage");
     settings.logLevel = LogLevel::Error;
+    auto casterImage = Image::filled({8, 8}, Vec4B(40, 200, 40, 255));
+    checked(casterImage.fill_rect({2, 2}, {4, 4}, Vec4B(240, 30, 40, 0)));
+    Buffer casterPng;
+    checked(casterImage.write_png(logger, casterPng));
+    checked(File::write_file(casterPng.take_data(), File::relative_to(overlay, "caster.png")));
     auto root = checked(Root::create(std::move(settings)));
     auto configuration = checked(root->configuration());
     auto painter = checked(WorldPainter::create(*root));
@@ -2555,6 +2605,137 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     EXPECT_NE(sample(resizedEnabled, PLATFORM_INSIDE, SMALLER[0]),
               sample(resizedDisabled, PLATFORM_INSIDE, SMALLER[0]));
     checked(configuration->set("waterEffects", true));
+    effect("inspectSpriteMask", json(R"({
+        "includeVBTextures": false,
+        "frameBufferTextures": [{"framebuffer":"waterSpriteOcclusion", "texture":"maskMap"}],
+        "effectTextures": {"maskMap":{"textureUniform":"maskMap", "textureAddressing":"clamp", "textureFiltering":"nearest"}}
+    })"),
+           "outColor = vec4(texture(maskMap, uv).r, 0, 0, 1);");
+    auto metadata = checked(root->image_metadata_database());
+    constexpr Vec2F CASTER_POSITION{7, 11};
+    constexpr Vec2F OVERLAY_SPRITE_POSITION{9, 11};
+    constexpr Vec2F NON_CASTER_POSITION{11, 11};
+    auto sprite = [&](Vec2F position) {
+        return checked(Drawable::make_image(*metadata, AssetPath("/caster.png"), 1.f / TILE_PIXELS,
+                                            false, position));
+    };
+    frame.entityDrawables.resize(2);
+    auto& caster = frame.entityDrawables[0];
+    caster.castsWaterSpriteShadow = true;
+    caster.layers.append(RENDER_LAYER_PLAYER, sprite(CASTER_POSITION));
+    caster.layers.append(RENDER_LAYER_OVERLAY, sprite(OVERLAY_SPRITE_POSITION));
+    frame.entityDrawables[1].layers.append(RENDER_LAYER_PLAYER, sprite(NON_CASTER_POSITION));
+    auto paint_mask = [&] {
+        checked(renderer->start_frame());
+        select("world");
+        checked(painter->render(frame, {}));
+        select("inspectSpriteMask");
+        quad(SMALLER[0], SMALLER[1]);
+        return pixels(SMALLER[0], SMALLER[1]);
+    };
+    auto expect_mask = [&](std::vector<Pixel> const& image, Vec2F origin, Vec2F offset,
+                           Pixel value) {
+        auto pixel = painter->camera().world_to_screen(origin) + offset;
+        expect_pixel(image, SMALLER[0], pixel.x(), pixel.y(), value, 0);
+    };
+    constexpr Pixel BLOCKED{255, 0, 0, 255};
+    constexpr Pixel OPEN{0, 0, 0, 255};
+    auto covered = paint_mask();
+    expect_mask(covered, CASTER_POSITION, {1, 1}, BLOCKED);
+    expect_mask(covered, CASTER_POSITION, {4, 4}, OPEN);
+    expect_mask(covered, OVERLAY_SPRITE_POSITION, {1, 1}, OPEN);
+    expect_mask(covered, NON_CASTER_POSITION, {1, 1}, OPEN);
+    auto shadowOn = paint();
+    caster.castsWaterSpriteShadow = false;
+    expect_mask(paint_mask(), CASTER_POSITION, {1, 1}, OPEN);
+    auto shadowOff = paint();
+    // The exact same sprites were painted into both world captures; only
+    // participation in the occlusion pass changed.
+    auto low = painter->camera().world_to_screen({7.0f, 9.0f});
+    auto high = painter->camera().world_to_screen({9.0f, 11.0f});
+    unsigned darkened = 0;
+    for (int y = int(low.y()); y < int(high.y()); ++y)
+        for (int x = int(low.x()); x < int(high.x()); ++x) {
+            auto index = y * SMALLER.x() + x;
+            darkened += shadowOn[index][2] < shadowOff[index][2];
+        }
+    EXPECT_GT(darkened, 0u);
+}
+TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveWalls) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+    bundled_effect("world", bundled_effect_config("world"));
+    bundled_effect("interface", bundled_effect_config("interface"));
+
+    constexpr Vec2U MAP_SIZE{12, 8};
+    constexpr RgbaF AIR{0.0f, 0.0f, 0.0f, -1.0f};
+    constexpr RgbaF SOLID{0.0f, 0.0f, 0.0f, -2.0f};
+    constexpr RgbaF UNKNOWN{0.0f, 0.0f, 0.0f, -3.0f};
+    constexpr Pixel AMBIENT{24, 24, 24, 255};
+    constexpr Vec2F SCALE{8.0f, 8.0f};
+    std::vector<RgbaF> background(MAP_SIZE[0] * MAP_SIZE[1], AIR);
+    std::vector<RgbaF> response(MAP_SIZE[0] * MAP_SIZE[1]);
+    auto backImage = float_image(MAP_SIZE, std::span<RgbaF const>(background));
+    auto responseImage = float_image(MAP_SIZE, std::span<RgbaF const>(response));
+    Image light = Image::filled({1, 1}, Vec4B(24, 24, 24, 255), PixelFormat::RGB24);
+    std::array<RgbaF, 3> emitter{{{2.8f, 3.5f, 8.0f, 0.25f}, {1, 0, 0, 0}, {0, 0, 1, 0}}};
+    auto emitterImage = float_image({3, 1}, std::span<RgbaF const>(emitter));
+    auto draw = [&](bool enhanced, int emitterCount, int materialLayer, RgbaF partition,
+                    Vec2F const& offset = Vec2F{}) {
+        auto foreground = background;
+        for (unsigned y = 0; y < MAP_SIZE[1]; ++y) {
+            foreground[y * MAP_SIZE[0] + 1] = SOLID;  // Lit donor facing the left chamber.
+            foreground[y * MAP_SIZE[0] + 4] = partition;
+            foreground[y * MAP_SIZE[0] + 7] = SOLID;  // Faces the lamp across the partition.
+        }
+        auto foregroundImage = float_image(MAP_SIZE, std::span<RgbaF const>(foreground));
+        checked(renderer->start_frame());
+        select("world");
+        checked(renderer->set_effect_texture("materialBackground", ImageView(backImage)));
+        checked(renderer->set_effect_texture("materialForeground", ImageView(foregroundImage)));
+        checked(renderer->set_effect_texture("materialResponse", ImageView(responseImage)));
+        checked(renderer->set_effect_texture("waterEmitters", ImageView(emitterImage)));
+        checked(renderer->set_effect_texture("lightMap", ImageView(light)));
+        checked(renderer->set_effect_parameter("surfaceMapScale", SCALE));
+        checked(renderer->set_effect_parameter("surfaceMapOffset", offset));
+        checked(renderer->set_effect_parameter("lightMapScale", SCALE));
+        checked(renderer->set_effect_parameter("lightMapEnabled", true));
+        checked(renderer->set_effect_parameter("lightMapMultiplier", 1.0f));
+        checked(renderer->set_effect_parameter("enhancedLightingEnabled", enhanced));
+        checked(renderer->set_effect_parameter("materialLayer", materialLayer));
+        checked(renderer->set_effect_parameter("waterEmitterCount", emitterCount));
+        renderer->render(RenderQuad(RectF(0, 0, WIDTH, HEIGHT), Vec4B::filled(255), 1.0f));
+        select("interface");
+        return pixels();
+    };
+    auto pixel = [](std::vector<Pixel> const& frame, unsigned x, unsigned y) {
+        return frame[y * WIDTH + x];
+    };
+
+    expect_pixel(draw(false, 1, 1, SOLID), WIDTH, 20, 28, AMBIENT);
+    expect_pixel(draw(true, 0, 1, SOLID), WIDTH, 20, 28, AMBIENT);
+    expect_pixel(draw(true, 1, 0, SOLID), WIDTH, 20, 28, AMBIENT);
+    auto closed = draw(true, 1, 1, SOLID);
+    auto lit = pixel(closed, 20, 28);
+    EXPECT_GT(lit[0], AMBIENT[0] + 14);
+    EXPECT_EQ(lit[1], AMBIENT[1]);
+    EXPECT_EQ(lit[2], AMBIENT[2]);
+    expect_pixel(closed, WIDTH, 44, 28, AMBIENT);
+    expect_pixel(draw(true, 1, 1, UNKNOWN), WIDTH, 44, 28, AMBIENT);
+    EXPECT_GT(pixel(draw(true, 1, 1, AIR), 44, 28)[0], AMBIENT[0] + 3);
+
+    // Light the exposed face of a foreground tile without lighting its back.
+    auto foreground = draw(true, 1, 2, SOLID);
+    EXPECT_GT(pixel(foreground, 32, 28)[0], AMBIENT[0] + 8);
+    expect_pixel(foreground, WIDTH, 39, 28, AMBIENT);
+
+    // Different donor rows have different irradiance; the tent must suppress a
+    // tile boundary step without flattening that gradient or swimming on pan.
+    auto red = [&](unsigned y) { return int(pixel(closed, 20, y)[0]); };
+    EXPECT_GT(red(28) - red(20), 8);
+    EXPECT_LE(std::abs(red(24) - red(23)), 3);
+    auto panned = draw(true, 1, 1, SOLID, {3.0f, -2.0f});
+    for (unsigned y : {20u, 23u, 24u, 28u})
+        expect_pixel(panned, WIDTH, 23, y - 2, pixel(closed, 20, y), 0);
 }
 
 }  // namespace

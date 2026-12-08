@@ -169,6 +169,7 @@ public:
     // (world/worldReflection for materials, water for water maps).
     [[nodiscard]] std::expected<void, StarException> bind_material_maps();
     [[nodiscard]] std::expected<void, StarException> bind_water_maps();
+    [[nodiscard]] std::expected<void, StarException> bind_surface_lights();
     [[nodiscard]] bool has_surface_water() const;
 
     // Sets up chunk data for every chunk that intersects the rendering region
@@ -298,6 +299,8 @@ private:
     Image liquidMap_;
     Image liquidOptics_;
     Image occlusionMap_;
+    Image surfaceEmitters_;
+    std::size_t surfaceEmitterCount_ = 0;
     Image emptyMaterialMap_;
     Image emptyResponseMap_;
     Image emptyLiquidMap_;

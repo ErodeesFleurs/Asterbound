@@ -392,6 +392,7 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
     surfaceMaterialsValid_ = false;
     surfaceWaterValid_ = false;
     hasSurfaceWater_ = false;
+    surfaceEmitterCount_ = 0;
 
     if (renderData.tiles.empty())
         return {};
@@ -422,6 +423,27 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
             return prepared;
         surfaceWaterValid_ = true;
     }
+    if ((materials || hasSurfaceWater_) && !renderData.isFullbright &&
+        renderData.surfaceLightEmitterCount != 0) {
+        constexpr unsigned TEXELS_PER_EMITTER = 3;
+        auto const& emitters = renderData.surfaceLightEmitters;
+        if (surfaceEmitters_.empty())
+            surfaceEmitters_.reset({TEXELS_PER_EMITTER, static_cast<unsigned>(emitters.size())},
+                                   PixelFormat::RGBA_F);
+        surfaceEmitterCount_ = renderData.surfaceLightEmitterCount;
+        auto const regionOrigin = Vec2F(origin);
+        auto bytes = surfaceEmitters_.span();
+        for (std::size_t i = 0; i < surfaceEmitterCount_; ++i) {
+            auto const& light = emitters[i];
+            auto const center = renderData.geometry.diff(light.position, regionOrigin);
+            std::array<float, TEXELS_PER_EMITTER * 4> const row{
+                center.x(), center.y(), light.range, light.radius,
+                light.color[0], light.color[1], light.color[2], light.pointBeam,
+                light.beamDirection.x(), light.beamDirection.y(), light.beamAmbience, 0.0f};
+            std::memcpy(bytes.subspan(i * sizeof(row), sizeof(row)).data(), row.data(),
+                        sizeof(row));
+        }
+    }
     return {};
 }
 
@@ -442,11 +464,19 @@ TilePainter::prepare_material_maps_(WorldRenderData const& renderData, Vec2I con
     for (std::size_t y = 0; y < height; ++y) {
         for (std::size_t x = 0; x < width; ++x) {
             std::array<float, 4> background{0.0f, 0.0f, 0.0f, -1.0f};
-            std::array<float, 4> foreground{0.0f, 0.0f, 0.0f, -1.0f};
+            // Foreground alpha additionally encodes bounce geometry: -3 unknown,
+            // -2 solid without optics, -1 open without optics, [0,1] open with
+            // optics, and [2,3] solid with optics. Unknown is never traversable.
+            std::array<float, 4> foreground{0.0f, 0.0f, 0.0f, -3.0f};
             std::array<float, 4> response{0.0f, 0.0f, 0.0f, 0.0f};
             if (auto tileRef = snapshot_tile(renderData, origin + Vec2I(static_cast<int>(x),
                                                                         static_cast<int>(y)))) {
                 auto const& tile = tileRef->get();
+                auto kind = (*materialDatabase)->material_collision_kind(tile.foreground);
+                if (!kind)
+                    return std::unexpected(std::move(kind.error()));
+                bool const solid = BLOCK_COLLISION_SET.contains(*kind);
+                foreground[3] = solid ? -2.0f : -1.0f;
                 if (auto profile = (*materialDatabase)->material_render_profile(tile.background)) {
                     if (auto const& optics = profile->get().opticalProperties) {
                         background = {optics->absorption[0], optics->absorption[1],
@@ -458,7 +488,8 @@ TilePainter::prepare_material_maps_(WorldRenderData const& renderData, Vec2I con
                 if (auto profile = (*materialDatabase)->material_render_profile(tile.foreground)) {
                     if (auto const& optics = profile->get().opticalProperties) {
                         foreground = {optics->absorption[0], optics->absorption[1],
-                                      optics->absorption[2], optics->specularity};
+                                      optics->absorption[2],
+                                      optics->specularity + (solid ? 2.0f : 0.0f)};
                         response[1] = optics->reflectivity;
                         response[3] = optics->chromaticTransmission ? 1.0f : 0.0f;
                     }
@@ -677,6 +708,16 @@ std::expected<void, StarException> TilePainter::bind_water_maps() {
     if (auto set = renderer_->set_effect_parameter("surfaceMapScale", surfaceMapScale_); !set)
         return set;
     return renderer_->set_effect_parameter("surfaceWorldWidth", surfaceWorldWidth_);
+}
+
+std::expected<void, StarException> TilePainter::bind_surface_lights() {
+    if (auto set = renderer_->set_effect_parameter("waterEmitterCount",
+                                                  static_cast<int>(surfaceEmitterCount_));
+        !set)
+        return set;
+    if (surfaceEmitterCount_ != 0)
+        return renderer_->set_effect_texture("waterEmitters", surfaceEmitters_);
+    return {};
 }
 
 bool TilePainter::has_surface_water() const {

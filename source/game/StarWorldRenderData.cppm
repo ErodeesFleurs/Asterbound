@@ -121,6 +121,7 @@ private:
 struct EntityDrawables {
     EntityHighlightEffect highlightEffect;
     FrameLayers<Drawable> layers;
+    bool castsWaterSpriteShadow = false;
 };
 
 struct EntityDrawableGroup {
@@ -218,6 +219,18 @@ struct LightmapPreview {
     bool operator==(LightmapPreview const&) const = default;
 };
 
+// A finite emitter from the same presentation sample as the entity and
+// particle drawables. Size and reach are effective footprints in world tiles.
+struct SurfaceLightEmitter {
+    Vec2F position;
+    Vec3F color;
+    float range;
+    float radius;
+    Vec2F beamDirection{};
+    float pointBeam = 0.0f;
+    float beamAmbience = 0.0f;
+};
+
 struct WorldRenderData {
     // The producer overwrites tiles and reuses entity and particle slots before publication.
     void prepare_frame();
@@ -231,6 +244,9 @@ struct WorldRenderData {
     // The allocation can be reused even when no base map belongs to this world.
     std::optional<LightmapRevision> lightMapRevision;
     List<LightmapPreview> lightPreviews;
+    // Keep this budget in sync with the bounded direct-light shader loop.
+    std::array<SurfaceLightEmitter, 4> surfaceLightEmitters{};
+    std::size_t surfaceLightEmitterCount = 0;
 
     List<EntityDrawables> entityDrawables;
     List<Particle> particles;
@@ -250,6 +266,7 @@ struct WorldRenderData {
 };
 
 inline void WorldRenderData::prepare_frame() {
+    surfaceLightEmitterCount = 0;
     for (auto& entity : entityDrawables) {
         entity.highlightEffect = {};
         entity.layers.prepare_frame();
@@ -275,5 +292,6 @@ using ::Star::ParallaxLayerSample;
 using ::Star::ParallaxRenderLayers;
 using ::Star::LightmapPreview;
 using ::Star::LightmapRevision;
+using ::Star::SurfaceLightEmitter;
 using ::Star::WorldRenderData;
 }  // namespace Star

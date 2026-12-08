@@ -126,6 +126,8 @@ private:
     setup_world_surface_(WorldRenderData& renderData, LightTextureState& light);
     [[nodiscard]] std::expected<void, StarException>
     render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation);
+    [[nodiscard]] std::expected<bool, StarException>
+    render_water_sprite_mask_(List<EntityDrawables> const& entities);
 
     struct ParticleDrawState {
         RectF viewport;
@@ -146,7 +148,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> draw_drawable_(Drawable const& drawable);
     [[nodiscard]] std::expected<void, StarException>
     draw_projected_drawable_(Drawable const& drawable, Vec2F position, float pixelRatio,
-                             RectF const& viewport);
+                             RectF const& viewport, bool preloadOffscreen = true);
     [[nodiscard]] std::expected<void, StarException>
     draw_drawable_set_(List<Drawable> const& drawables);
 

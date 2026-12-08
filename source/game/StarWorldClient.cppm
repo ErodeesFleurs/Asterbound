@@ -658,7 +658,8 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> lighting_tile_gather_();
     [[nodiscard]] std::expected<void, StarException>
-    prepare_lighting_(RectI const& lightRange, List<LightSource> const& lights);
+    prepare_lighting_(RectI const& lightRange, List<LightSource> const& lights,
+                      WorldRenderData& renderData);
 
     [[nodiscard]] std::expected<void, StarException> init_world_(WorldStartPacket const& packet);
     [[nodiscard]] std::expected<void, StarException>

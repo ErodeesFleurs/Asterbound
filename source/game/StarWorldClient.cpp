@@ -1558,7 +1558,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             return lights;
 
         // Pad by one tile so lights spread correctly across the frame's edges.
-        if (auto prepared = prepare_lighting_(window.padded(1), gatherLights_); !prepared)
+        if (auto prepared = prepare_lighting_(window.padded(1), gatherLights_, renderData);
+            !prepared)
             return prepared;
     }
 
@@ -1618,6 +1619,10 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             if (drawableIndex == renderData.entityDrawables.size())
                 renderData.entityDrawables.push_back({});
             auto& ed = renderData.entityDrawables[drawableIndex++];
+            auto const type = entity->entity_type();
+            ed.castsWaterSpriteShadow = type == EntityType::Player || type == EntityType::Npc ||
+                                        type == EntityType::Monster || type == EntityType::Plant ||
+                                        type == EntityType::PlantDrop;
             auto sample = self.sample_entity(*entity, presentation);
             ClientRenderCallback renderCallback(tileDrawer, sample.context,
                                                 self.presentationTimestep_, sample.offset);
@@ -3992,6 +3997,73 @@ void log_lighting_time(LogMap& log, String const& key, LightingClock::duration e
                                            std::chrono::round<std::chrono::microseconds>(elapsed)
                                                .count())));
 }
+
+void collect_surface_lights(WorldRenderData& frame, RectI const& visible,
+                            std::span<LightSource const> lights, bool monochrome, bool newLighting,
+                            float spreadReach, float pointReach) {
+    // Bound both the ray length and number of sources independently of the
+    // number of lamps, held items and emissive particles in the world.
+    constexpr float MAX_REACH = 12.0f;
+    Vec2F const halfSize = Vec2F(visible.size()) / 2.0f;
+    Vec2F const center = Vec2F(visible.min()) + halfSize;
+    std::array<float, std::tuple_size_v<decltype(frame.surfaceLightEmitters)>> scores;
+    auto& count = frame.surfaceLightEmitterCount;
+    for (auto const& light : lights) {
+        if (!std::ranges::all_of(classify_finite(light.position.x(), light.position.y(),
+                                                 light.color[0], light.color[1], light.color[2],
+                                                 light.pointBeam),
+                                 std::identity{}))
+            continue;
+        float const peak = light.color.max();
+        if (peak <= 0.0f)
+            continue;
+
+        bool const spread = light.type != LightType::Point;
+        float const range =
+            std::min(MAX_REACH, (spread ? spreadReach : pointReach) * std::min(peak, 1.0f));
+        if (range <= 0.0f)
+            continue;
+        // Distance to the view, not its center: a light near the outer edge
+        // may be visible and a source across the wrap seam is a nearby light.
+        auto const delta = frame.geometry.diff(light.position, center);
+        Vec2F const separation(std::max(0.0f, std::abs(delta.x()) - halfSize.x()),
+                               std::max(0.0f, std::abs(delta.y()) - halfSize.y()));
+        float const distanceSquared = separation * separation;
+        if (distanceSquared >= range * range)
+            continue;
+        float const score = peak * (1.0f - distanceSquared / (range * range));
+        std::size_t slot = count;
+        if (count == scores.size()) {
+            slot = static_cast<std::size_t>(std::ranges::min_element(scores) - scores.begin());
+            if (score <= scores[slot])
+                continue;
+        }
+
+        bool const beamed =
+            light.pointBeam > 0.0f && (light.type == LightType::Point ||
+                                       (light.type == LightType::PointAsSpread && newLighting));
+        if (beamed && (!is_finite(light.beamAngle) || !is_finite(light.beamAmbience)))
+            continue;
+        // LightSource has no authored emitter area. Model a small core for
+        // point lights and a wider source for spread lights, not a tile box.
+        float const radius = spread ? std::clamp(range * 0.10f, 0.35f, 0.85f)
+                                    : std::clamp(range * 0.06f, 0.18f, 0.45f);
+        frame.surfaceLightEmitters[slot] =
+            {.position = light.position,
+             .color = monochrome
+                          ? Vec3F::filled(peak)
+                          : Vec3F(std::max(light.color[0], 0.0f), std::max(light.color[1], 0.0f),
+                                  std::max(light.color[2], 0.0f)),
+             .range = range,
+             .radius = radius,
+             .beamDirection = beamed ? Vec2F(1.0f, 0.0f).rotate(light.beamAngle) : Vec2F{},
+             .pointBeam = beamed ? light.pointBeam : 0.0f,
+             .beamAmbience = beamed ? std::clamp(light.beamAmbience, 0.0f, 1.0f) : 0.0f};
+        scores[slot] = score;
+        if (slot == count)
+            ++count;
+    }
+}
 }  // namespace
 
 std::expected<void, StarException> WorldClient::lighting_tile_gather_() {
@@ -4018,19 +4090,21 @@ std::expected<void, StarException> WorldClient::lighting_tile_gather_() {
 }
 
 std::expected<void, StarException> WorldClient::prepare_lighting_(RectI const& lightRange,
-                                                                  List<LightSource> const& lights) {
+                                                                  List<LightSource> const& lights,
+                                                                  WorldRenderData& renderData) {
     auto const prepStart = LightingClock::now();
     auto& root = this->root();
     auto configuration = root.configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto mode = (*configuration)->get("newLighting").and_then([](Json const& value) {
+    auto settings = (*configuration)->current_configuration();
+    auto mode = settings.get("newLighting", Json{}).and_then([](Json const& value) {
         return value.opt_bool();
     });
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     bool newLighting = mode->value_or(true);
-    auto monochrome = (*configuration)->get("monochromeLighting").and_then([](Json const& value) {
+    auto monochrome = settings.get("monochromeLighting", Json{}).and_then([](Json const& value) {
         return value.to_bool();
     });
     if (!monochrome)
@@ -4045,6 +4119,24 @@ std::expected<void, StarException> WorldClient::prepare_lighting_(RectI const& l
     auto& calculator = gatherLighting_.calculator;
     if (auto begun = calculator.begin(lightRange, *monochrome, *rawConfig, newLighting); !begun)
         return begun;
+    if (!lights.empty()) {
+        auto water = settings.get_bool("waterEffects", false);
+        if (!water)
+            return std::unexpected(std::move(water.error()));
+        auto enhanced = settings.get_bool("enhancedLighting", false);
+        if (!enhanced)
+            return std::unexpected(std::move(enhanced.error()));
+        if (*water || *enhanced) {
+            auto spreadReach = rawConfig->get_float("spreadMaxAir");
+            if (!spreadReach)
+                return std::unexpected(std::move(spreadReach.error()));
+            auto pointReach = rawConfig->get_float("pointMaxAir");
+            if (!pointReach)
+                return std::unexpected(std::move(pointReach.error()));
+            collect_surface_lights(renderData, lightRange, lights, *monochrome, newLighting,
+                                   *spreadReach, *pointReach);
+        }
+    }
     if (auto gathered = lighting_tile_gather_(); !gathered)
         return gathered;
 
