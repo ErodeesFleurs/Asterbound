@@ -10,6 +10,7 @@ import star.list;
 import star.map;
 import star.bi_map;
 import star.vector;
+import star.matrix3;
 import star.color;
 import star.string;
 import star.data_stream;
@@ -112,7 +113,19 @@ public:
 private:
     explicit WorldPainter(Root& root);
     [[nodiscard]] std::expected<void, StarException> initialize_();
-    [[nodiscard]] std::expected<void, StarException> setup_lighting_(WorldRenderData& renderData);
+    struct LightTextureState {
+        std::optional<LightmapRevision> revision;
+        List<LightmapPreview> previews;
+        bool neutralBound = false;
+    };
+    [[nodiscard]] std::expected<void, StarException> setup_lighting_(WorldRenderData& renderData,
+                                                                     LightTextureState& state);
+    [[nodiscard]] std::expected<void, StarException> update_surface_settings_();
+    [[nodiscard]] std::expected<void, StarException> select_effect_(String const& name);
+    [[nodiscard]] std::expected<void, StarException>
+    setup_world_surface_(WorldRenderData& renderData, LightTextureState& light);
+    [[nodiscard]] std::expected<void, StarException>
+    render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation);
 
     struct ParticleDrawState {
         RectF viewport;
@@ -146,9 +159,17 @@ private:
     std::shared_ptr<DrawablePainter> drawablePainter_;
     std::shared_ptr<EnvironmentPainter> environmentPainter_;
     std::shared_ptr<TilePainter> tilePainter_;
-    std::optional<LightmapRevision> uploadedLightRevision_;
-    List<LightmapPreview> uploadedLightPreviews_;
-    bool neutralLightBound_ = false;
+    LightTextureState worldLight_;
+    LightTextureState reflectionLight_;
+    LightTextureState waterLight_;
+    std::optional<std::uint64_t> surfaceConfigRevision_;
+    bool enhancedLighting_ = false;
+    bool waterEffects_ = false;
+    float waterReflectionStrength_ = 1.0f;
+    float waterRefractionStrength_ = 1.0f;
+    float waterShadowStrength_ = 0.45f;
+    float waterSpecularStrength_ = 0.6f;
+    Vec2F waterShadowDirection_{-0.6f, 0.8f};
 
     Json highlightConfig_;
     std::optional<float> maxHighlightLevel_;

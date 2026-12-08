@@ -1,147 +1,77 @@
-# Enhanced Lighting Shader - Phase 3 Implementation Guide
+# Surface lighting and water effects
 
-## Prototype Status
+## Enable
 
-**Shader Implementation**: `world_enhanced.frag` - Gradient-based specular approximation
-**Configuration**: `world_enhanced.config` - Adds 3 new parameters
-**Test Materials**: Generated in `build/shader-test-materials/`
+In **Options → Graphics**, enable **MATERIAL OPTICS** and/or **WATER EFFECTS**,
+then select **Apply**. Both are disabled by default. Back discards staged changes.
+The settings are independent of legacy, linear SDR and HDR10 output modes.
+No shader files need renaming.
 
-## Activation Instructions
-
-### Option 1: Runtime Toggle (Recommended for Testing)
-
-Add to `assets/asterbound/client.config.patch`:
+The equivalent keys in the client's persistent configuration are:
 
 ```json
 {
-  "renderingConfig": {
-    "effectParameters": {
-      "enhancedLightingEnabled": true,
-      "specularStrength": 0.5,
-      "reflectivityBoost": 0.3
-    }
-  }
+  "enhancedLighting": true,
+  "waterEffects": true,
+  "waterReflectionStrength": 1.0,
+  "waterRefractionStrength": 1.0,
+  "waterShadowStrength": 0.45,
+  "waterSpecularStrength": 0.6,
+  "waterShadowDirection": [-0.6, 0.8]
 }
 ```
 
-### Option 2: Replace World Effect
+Reflection, specular and shadow strengths range from 0 to 1; refraction ranges
+from 0 to 2. The shadow direction points toward the light, with finite components
+in [-1,1] and nonzero length. These strengths control individual contributions;
+disable `waterEffects` to restore the entire original liquid rendering path.
 
-Rename files to activate enhanced shader:
-```bash
-cd assets/asterbound/rendering/effects
-mv world.config world_legacy.config
-mv world_enhanced.config world.config
-mv vulkan/world.frag vulkan/world_legacy.frag
-mv vulkan/world_enhanced.frag vulkan/world.frag
-```
+## Material optics
 
-## Shader Algorithm
+The normal `world` effect reads per-tile optical data from the visible world
+snapshot, separately for background and foreground terrain. Materials without
+`renderParameters.opticalProperties` keep their original shading. Entity,
+particle and liquid draws do not inherit the terrain's optical attributes.
 
-### Current Implementation (Prototype V1)
+See [material fields](material-optical-properties.md). This is local surface
+shading, not a replacement for the CPU light solver: colored glass does not
+produce physically traced colored illumination throughout surrounding terrain.
 
-**Specular Calculation**:
-- Samples light map gradient via finite differences
-- Gradient magnitude → edge detection → specular intensity
-- `pow(gradient * 2.0, 2.5)` concentrates highlights on sharp transitions
+## Water
 
-**Reflectivity Boost**:
-- Derives material brightness from base color luminance
-- Bright materials (0.299R + 0.587G + 0.114B) get higher reflectivity
-- Simulates glass/crystal/metal enhanced reflection without material database access
+Water shading runs at the liquid layer, before foreground terrain, foreground
+effects, overhead bars and UI. It uses liquid fill/type and solid-tile data,
+not color-based water detection.
 
-**Limitations**:
-1. No per-material `opticalProperties` lookup (requires material ID texture)
-2. Gradient-based specular approximates real surface normals
-3. Uniform boost across all materials (can't distinguish glass from metal)
+- Shore proximity and bounded two-dimensional occlusion rays darken water near
+  banks and behind blockers.
+- World-anchored, periodic wave normals drive refraction and surface highlights.
+- Refraction samples the scene captured before liquid drawing, while retaining
+  the original liquid texture and tint.
+- Planar reflections use a separate world-layer capture that includes foreground
+  terrain but excludes UI and later overlays.
+- Per-channel Beer–Lambert attenuation increases with depth below a known surface.
 
-## Performance Characteristics
+Only explicitly opted-in liquids use this path. Vanilla water has an optical
+patch; other liquids retain legacy rendering unless a mod adds its own
+top-level `opticalProperties` object. See `liquids/water.liquid.patch` for an example.
 
-**Additional Operations per Fragment**:
-- 4 extra light map samples (gradient calculation)
-- 3 sqrt operations (gradient magnitude)
-- 1 pow operation (specular curve)
+The client allocates the scene-copy targets only when water effects are enabled.
+Disabling the setting releases those targets. The fullscreen atmosphere/bloom
+Mod can still run afterward; it does not supply the liquid or occlusion data.
 
-**Expected Impact**: 2-8% frame time increase depending on light complexity
+## Limits
 
-## Validation Checklist
+These are screen-space effects for a two-dimensional world, not ReShade depth
+reconstruction, three-dimensional ray tracing or global illumination.
+Reflections cannot reveal offscreen objects and fade at capture boundaries.
+Unknown, offscreen or sealed liquid surfaces suppress planar reflections rather
+than inventing a waterline. Solid-tile occlusion does not include arbitrary
+sprite silhouettes. Water geometry and simulation are unchanged; waves alter
+shading rather than the collision surface. Caustics are not part of this pass.
 
-- [ ] Shader compiles without errors
-- [ ] Fallback to legacy path when `enhancedLightingEnabled: false`
-- [ ] Visual difference observable on bright materials
-- [ ] No artifacts on dark/unlit areas
-- [ ] FPS impact < 10% on reference scene
-- [ ] Compatible with existing world.vert (no vertex shader changes)
+For comparison, use the same camera, liquid and lighting while toggling each
+setting independently. Include a shallow bank, deep pool, enclosed pool,
+mixed liquids, a foreground obstacle and an object above the waterline.
+Do not infer performance or physical HDR display support from shader compilation.
 
-## Next Development Steps
-
-### Immediate (Complete Prototype)
-
-1. **Material ID Texture**: Pass per-tile material specularity to shader
-   - Add `materialProperties` texture binding to `world_enhanced.config`
-   - Encode specularity in texture R channel (0-255 → 0.0-1.0)
-   - Replace brightness-based reflectivity with real material lookup
-
-2. **Normal Map Support**: Use actual tile texture normals instead of gradients
-   - Check if material has normal map texture
-   - Sample normal map if present, fall back to gradient
-
-3. **Configuration UI**: Add Graphics menu controls
-   - "Enhanced Lighting" checkbox
-   - "Specular Strength" slider (0.0 - 1.0)
-   - "Reflectivity Boost" slider (0.0 - 1.0)
-
-### Advanced (Post-Validation)
-
-4. **Chromatic Transmission**: Implement colored glass light filtering
-   - Requires material `chromaticTransmission` flag in texture
-   - Modulate transmitted light by material albedo
-
-5. **Absorption Attenuation**: Multi-tile light penetration
-   - Requires ray-marching or pre-computed depth texture
-   - Likely too expensive for real-time
-
-## Testing Protocol
-
-1. **Baseline Measurement**:
-   ```
-   enhancedLightingEnabled: false
-   Run for 60s in test world, record avg FPS
-   ```
-
-2. **Enhanced Measurement**:
-   ```
-   enhancedLightingEnabled: true
-   specularStrength: 0.5
-   reflectivityBoost: 0.3
-   Run same scene for 60s, record avg FPS
-   ```
-
-3. **Visual Comparison**:
-   - Screenshot glass blocks with torchlight
-   - Screenshot metal walls with sunlight
-   - Screenshot stone cave with player light
-   - Compare highlights and brightness
-
-4. **Artifact Check**:
-   - Black screens (divide-by-zero)
-   - Flickering highlights (gradient instability)
-   - Over-brightening (reflectivity too high)
-
-## Known Issues
-
-- Gradient calculation crosses tile boundaries (may cause seams)
-- No material-specific specularity yet (uniform approximation)
-- Requires Vulkan backend (OpenGL version not implemented)
-
-## Rollback Procedure
-
-If shader causes crashes or severe artifacts:
-```bash
-cd assets/asterbound/rendering/effects
-git checkout world.config vulkan/world.frag
-```
-
-Or set in config:
-```json
-{"renderingConfig": {"effectParameters": {"enhancedLightingEnabled": false}}}
-```

@@ -89,6 +89,7 @@ import star.drawable;
 import star.asset_source;
 import star.assets;
 import star.root_base;
+import star.configuration;
 import star.root;
 import star.animation;
 
@@ -283,8 +284,14 @@ WorldPainter::render(WorldRenderData& renderData,
         if (!waited)
             return std::unexpected(std::move(waited.error()));
     }
-    if (auto lighting = setup_lighting_(renderData); !lighting)
-        return lighting;
+    if (auto result = update_surface_settings_(); !result)
+        return result;
+    if (auto result = tilePainter_->prepare_surface_maps(camera_, renderData, enhancedLighting_,
+                                                         waterEffects_);
+        !result)
+        return result;
+    if (auto result = setup_world_surface_(renderData, worldLight_); !result)
+        return result;
 
     // Parallax layers
 
@@ -364,7 +371,7 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_LIQUID); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = tilePainter_->render_liquid(tileTransformation); !r)
+    if (auto r = render_liquid_surface_(renderData, tileTransformation); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_MIDDLE_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
@@ -409,34 +416,37 @@ WorldPainter::render(WorldRenderData& renderData,
 }
 
 void WorldPainter::invalidate_lighting_texture() {
-    uploadedLightRevision_.reset();
-    neutralLightBound_ = false;
+    worldLight_ = {};
+    reflectionLight_ = {};
+    waterLight_ = {};
+    surfaceConfigRevision_.reset();
 }
 
-std::expected<void, StarException> WorldPainter::setup_lighting_(WorldRenderData& renderData) {
+std::expected<void, StarException> WorldPainter::setup_lighting_(WorldRenderData& renderData,
+                                                                 LightTextureState& state) {
     bool const enabled = !renderData.isFullbright && renderData.lightMapRevision.has_value();
     if (auto result = renderer_->set_effect_parameter("lightMapEnabled", enabled); !result)
         return result;
     if (!enabled) {
-        if (!neutralLightBound_) {
+        if (!state.neutralBound) {
             static Image const neutral =
                 Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
             if (auto result = renderer_->set_effect_texture("lightMap", neutral); !result)
                 return result;
-            neutralLightBound_ = true;
-            uploadedLightRevision_.reset();
+            state.neutralBound = true;
+            state.revision.reset();
         }
         return renderer_->set_effect_parameter("lightMapMultiplier", 1.0f);
     }
 
-    bool const previewsChanged = !std::ranges::equal(uploadedLightPreviews_, renderData.lightPreviews);
-    if (uploadedLightRevision_ != renderData.lightMapRevision || previewsChanged) {
+    bool const previewsChanged = !std::ranges::equal(state.previews, renderData.lightPreviews);
+    if (state.revision != renderData.lightMapRevision || previewsChanged) {
         if (auto result = tilePainter_->upload_lighting(renderData); !result)
             return result;
-        uploadedLightRevision_ = renderData.lightMapRevision;
+        state.revision = renderData.lightMapRevision;
         if (previewsChanged)
-            uploadedLightPreviews_ = renderData.lightPreviews;
-        neutralLightBound_ = false;
+            state.previews = renderData.lightPreviews;
+        state.neutralBound = false;
     }
     auto multiplierJson = assets_->json("/rendering.config:lightMapMultiplier");
     if (!multiplierJson)
@@ -451,8 +461,150 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(WorldRenderData
                                             Vec2F::filled(TILE_PIXELS * camera_.pixel_ratio()));
         !result)
         return result;
-    return renderer_->set_effect_parameter(
-        "lightMapOffset", camera_.world_to_screen(Vec2F(renderData.lightMinPosition)));
+    return renderer_->set_effect_parameter("lightMapOffset", camera_.world_to_screen(Vec2F(
+                                                                 renderData.lightMinPosition)));
+}
+
+std::expected<void, StarException> WorldPainter::update_surface_settings_() {
+    auto configuration = root_.configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    auto snapshot = (*configuration)->snapshot();
+    if (surfaceConfigRevision_ == snapshot.revision)
+        return {};
+    auto const& settings = snapshot.value;
+    auto enhanced = settings.get_bool("enhancedLighting", false);
+    if (!enhanced)
+        return std::unexpected(std::move(enhanced.error()));
+    auto water = settings.get_bool("waterEffects", false);
+    if (!water)
+        return std::unexpected(std::move(water.error()));
+    auto strength = [&](String const& key, double fallback,
+                        double maximum) -> std::expected<float, StarException> {
+        auto value = settings.get_double(key, fallback);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (!is_finite(*value) || *value < 0 || *value > maximum)
+            return std::unexpected(
+                RendererException::format("{} must be finite and between 0 and {}", key, maximum));
+        return static_cast<float>(*value);
+    };
+    auto reflection = strength("waterReflectionStrength", 1, 1);
+    if (!reflection)
+        return std::unexpected(std::move(reflection.error()));
+    auto refraction = strength("waterRefractionStrength", 1, 2);
+    if (!refraction)
+        return std::unexpected(std::move(refraction.error()));
+    auto shadow = strength("waterShadowStrength", 0.45, 1);
+    if (!shadow)
+        return std::unexpected(std::move(shadow.error()));
+    auto specular = strength("waterSpecularStrength", 0.6, 1);
+    if (!specular)
+        return std::unexpected(std::move(specular.error()));
+    auto direction =
+        settings.get("waterShadowDirection", JsonArray{-0.6, 0.8}).and_then(json_to_vec2f);
+    if (!direction)
+        return std::unexpected(std::move(direction.error()));
+    if (!is_finite(direction->x()) || !is_finite(direction->y()) ||
+        std::max(std::abs(direction->x()), std::abs(direction->y())) < 0.0001f ||
+        std::max(std::abs(direction->x()), std::abs(direction->y())) > 1.0f)
+        return std::unexpected(RendererException(
+            "waterShadowDirection must be a nonzero finite vector with components in [-1,1]"));
+    enhancedLighting_ = *enhanced;
+    waterEffects_ = *water;
+    waterReflectionStrength_ = *reflection;
+    waterRefractionStrength_ = *refraction;
+    waterShadowStrength_ = *shadow;
+    waterSpecularStrength_ = *specular;
+    waterShadowDirection_ = *direction;
+    surfaceConfigRevision_ = snapshot.revision;
+    return {};
+}
+
+std::expected<void, StarException> WorldPainter::select_effect_(String const& name) {
+    auto selected = renderer_->switch_effect_config(name);
+    if (!selected)
+        return std::unexpected(std::move(selected.error()));
+    if (!*selected)
+        return std::unexpected(
+            RendererException::format("Missing surface rendering effect '{}'", name));
+    return {};
+}
+
+std::expected<void, StarException> WorldPainter::setup_world_surface_(WorldRenderData& renderData,
+                                                                      LightTextureState& light) {
+    if (auto result = setup_lighting_(renderData, light); !result)
+        return result;
+    if (auto result = renderer_->set_effect_parameter("enhancedLightingEnabled", enhancedLighting_);
+        !result)
+        return result;
+    if (enhancedLighting_)
+        return tilePainter_->bind_material_maps();
+    return {};
+}
+
+std::expected<void, StarException>
+WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation) {
+    if (!waterEffects_ || !tilePainter_->has_surface_water())
+        return tilePainter_->render_liquid(transformation);
+
+    // Capture only world layers. The reflection also sees foreground terrain,
+    // but those tiles are still drawn over the final water in their original order.
+    if (auto result = select_effect_("waterReflectionCopy"); !result)
+        return result;
+    if (auto result = select_effect_("worldReflection"); !result)
+        return result;
+    if (auto result = setup_world_surface_(renderData, reflectionLight_); !result)
+        return result;
+    if (auto result = tilePainter_->render_foreground(transformation); !result)
+        return result;
+    if (auto result = select_effect_("waterSceneCopy"); !result)
+        return result;
+    if (auto result = select_effect_("world"); !result)
+        return result;
+    if (auto result = tilePainter_->render_liquid(transformation); !result)
+        return result;
+    if (auto result = select_effect_("waterSurfaceCopy"); !result)
+        return result;
+    if (auto result = select_effect_("water"); !result)
+        return result;
+    if (auto result = tilePainter_->bind_water_maps(); !result)
+        return result;
+    if (auto result = setup_lighting_(renderData, waterLight_); !result)
+        return result;
+    // Integer harmonics in the water shader share this period. Sky presentation
+    // time freezes with pause and does not advance simulation during rendering.
+    if (auto result =
+            renderer_->set_effect_parameter("waterTime",
+                                            static_cast<float>(
+                                                std::fmod(renderData.skyRenderData.epochTime,
+                                                          64.0)));
+        !result)
+        return result;
+    if (auto result =
+            renderer_->set_effect_parameter("waterReflectionStrength", waterReflectionStrength_);
+        !result)
+        return result;
+    if (auto result =
+            renderer_->set_effect_parameter("waterRefractionStrength", waterRefractionStrength_);
+        !result)
+        return result;
+    if (auto result = renderer_->set_effect_parameter("waterShadowStrength", waterShadowStrength_);
+        !result)
+        return result;
+    if (auto result =
+            renderer_->set_effect_parameter("waterSpecularStrength", waterSpecularStrength_);
+        !result)
+        return result;
+    if (auto result =
+            renderer_->set_effect_parameter("waterShadowDirection", waterShadowDirection_);
+        !result)
+        return result;
+    renderer_->render(render_flat_rect(RectF::with_size({}, Vec2F(renderer_->screen_size())),
+                                       Vec4B::filled(255)));
+    if (auto result = renderer_->flush(); !result)
+        return result;
+    return select_effect_("world");
 }
 
 std::expected<void, StarException> WorldPainter::render_particles_(List<Particle> const& particles,

@@ -168,7 +168,7 @@ set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS "NoAssets")
 if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(renderer_regression_tests
     $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core> $<TARGET_OBJECTS:star_game>
-    core_tests_main.cpp renderer_regression_test.cpp)
+    core_tests_main.cpp renderer_regression_test.cpp surface_render_data_test.cpp)
   target_include_directories(renderer_regression_tests PRIVATE
     ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
     ${STAR_PLATFORM_INCLUDES} ${STAR_APPLICATION_INCLUDES}

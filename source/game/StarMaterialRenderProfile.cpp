@@ -284,17 +284,29 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
         auto absVec = json_to_vec3f(*absorption);
         if (!absVec)
             return std::unexpected(std::move(absVec.error()));
+        if (!is_finite((*absVec)[0]) || !is_finite((*absVec)[1]) || !is_finite((*absVec)[2]) ||
+            (*absVec)[0] < 0.0f || (*absVec)[1] < 0.0f || (*absVec)[2] < 0.0f)
+            return std::unexpected(MaterialRenderProfileException(
+                "opticalProperties absorption must be finite and non-negative"));
         optical.absorption = *absVec;
 
         auto reflectivity = optConfig.get_double("reflectivity", 0.5);
         if (!reflectivity)
             return std::unexpected(std::move(reflectivity.error()));
         optical.reflectivity = static_cast<float>(*reflectivity);
+        if (!is_finite(optical.reflectivity) || optical.reflectivity < 0.0f ||
+            optical.reflectivity > 1.0f)
+            return std::unexpected(MaterialRenderProfileException(
+                "opticalProperties reflectivity must be finite and in [0, 1]"));
 
         auto specularity = optConfig.get_double("specularity", 0.25);
         if (!specularity)
             return std::unexpected(std::move(specularity.error()));
         optical.specularity = static_cast<float>(*specularity);
+        if (!is_finite(optical.specularity) || optical.specularity < 0.0f ||
+            optical.specularity > 1.0f)
+            return std::unexpected(MaterialRenderProfileException(
+                "opticalProperties specularity must be finite and in [0, 1]"));
 
         auto chromatic = optConfig.get_bool("chromaticTransmission", false);
         if (!chromatic)

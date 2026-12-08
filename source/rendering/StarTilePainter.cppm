@@ -18,6 +18,8 @@ import star.bi_map;
 import star.game_types;
 import star.matrix3;
 import star.material_types;
+import star.math_common;
+import star.rect;
 import star.vector;
 import star.color;
 import star.string;
@@ -83,6 +85,58 @@ class Assets;
 class MaterialDatabase;
 class Root;
 
+// Exact legacy draw geometry for one liquid tile. `bottomExpanded` records the
+// bottom-neighbor override (empty foreground and sub-full liquid below), which
+// uses a centered square of side drawLevel instead of a bottom-anchored column.
+struct SurfaceLiquidGeometry {
+    float drawLevel = 0.0f;
+    RectF rect;
+    bool bottomExpanded = false;
+};
+
+[[nodiscard]] float surface_liquid_draw_level(float liquidLevel, Vec2F const& drawLevels);
+[[nodiscard]] SurfaceLiquidGeometry surface_liquid_geometry(RenderTile const& tile,
+                                                            RenderTile const& bottom,
+                                                            Vec2I const& position,
+                                                            Vec2F const& drawLevels);
+
+// Opt-in liquid shading metadata parsed from a liquid config's optional
+// opticalProperties object. Absent means legacy rendering.
+struct SurfaceLiquidOptics {
+    Vec3F absorption{0.0f, 0.0f, 0.0f};
+    float reflectivity = 0.0f;
+    float refractionStrength = 0.0f;
+    float roughness = 0.5f;
+};
+
+[[nodiscard]] std::expected<std::optional<SurfaceLiquidOptics>, StarException>
+parse_surface_liquid_optics(Json const& config);
+
+using RenderTileReference = std::optional<std::reference_wrapper<RenderTile const>>;
+using SurfaceLiquidOpticsReference =
+    std::optional<std::reference_wrapper<SurfaceLiquidOptics const>>;
+
+enum class SurfaceLiquidExposure : std::uint8_t { None, Open, Sealed, Unknown };
+
+struct SurfaceLiquidSurface {
+    SurfaceLiquidExposure exposure = SurfaceLiquidExposure::None;
+    // World Y of the body surface, valid only when exposure is Open.
+    float surfaceY = -1.0f;
+};
+
+// Walk upward from a liquid run to its body surface. A missing snapshot tile is
+// Unknown (never open); a solid cap or another liquid is Sealed. `tileAt`
+// returns an empty reference where the snapshot has no coverage.
+template <typename TileAt>
+requires std::invocable<TileAt&, Vec2I const&>
+[[nodiscard]] SurfaceLiquidSurface
+surface_liquid_column_surface(Vec2I const& start, LiquidId liquidId, Vec2F const& drawLevels,
+                              TileAt&& tileAt);
+
+// Borrow a tile from the visible snapshot, preserving horizontal wrapping.
+[[nodiscard]] RenderTileReference snapshot_tile(WorldRenderData const& renderData,
+                                                Vec2I const& position);
+
 class TilePainter : public TileDrawer {
 public:
     // The rendered tiles are split and cached in chunks of RenderChunkSize x
@@ -103,6 +157,19 @@ public:
 
     // Compose preview light and liquid tint for the upload without changing the retained base.
     [[nodiscard]] std::expected<void, StarException> upload_lighting(WorldRenderData& renderData);
+
+    // Retain CPU semantic maps for the padded visible region. Materials only
+    // describe terrain tiles with explicit optical metadata; water only
+    // describes liquids whose config opts in through opticalProperties. Both
+    // flags are explicit so disabled features never bind stale world data.
+    [[nodiscard]] std::expected<void, StarException>
+    prepare_surface_maps(WorldCamera const& camera, WorldRenderData const& renderData,
+                         bool materials, bool water);
+    // Bind the retained map textures and geometry to the effect that is current
+    // (world/worldReflection for materials, water for water maps).
+    [[nodiscard]] std::expected<void, StarException> bind_material_maps();
+    [[nodiscard]] std::expected<void, StarException> bind_water_maps();
+    [[nodiscard]] bool has_surface_water() const;
 
     // Sets up chunk data for every chunk that intersects the rendering region
     // and prepares it for rendering.  Do not call cleanup in between calling
@@ -135,9 +202,11 @@ private:
         Vec4B color;
         Vec3F bottomLightMix;
         float textureMovementFactor;
+        std::optional<SurfaceLiquidOptics> surfaceOptics;
     };
 
-    using TerrainPrimitives = std::array<HashMap<QuadZLevel, List<RenderPrimitive>>, TERRAIN_LAYER_COUNT>;
+    using TerrainPrimitives =
+        std::array<HashMap<QuadZLevel, List<RenderPrimitive>>, TERRAIN_LAYER_COUNT>;
     using TerrainChunk =
         std::array<List<std::pair<QuadZLevel, std::shared_ptr<RenderBuffer>>>, TERRAIN_LAYER_COUNT>;
     using LiquidChunk = HashMap<LiquidId, std::shared_ptr<RenderBuffer>>;
@@ -180,6 +249,12 @@ private:
 
     float liquid_draw_level_(float liquidLevel) const;
 
+    [[nodiscard]] std::expected<void, StarException>
+    prepare_material_maps_(WorldRenderData const& renderData, Vec2I const& origin,
+                           Vec2I const& size);
+    [[nodiscard]] std::expected<void, StarException>
+    prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin, Vec2I const& size);
+
     ByteArray terrainHashBuffer_;
     ByteArray liquidHashBuffer_;
 
@@ -214,7 +289,67 @@ private:
 
     std::optional<Vec2F> lastCameraCenter_;
     Vec2F cameraPan_;
+
+    // Retained CPU surface maps. Sentinels keep a stable 1x1 binding while a
+    // feature is disabled without discarding the larger retained storage.
+    Image materialBackground_;
+    Image materialForeground_;
+    Image materialResponse_;
+    Image liquidMap_;
+    Image liquidOptics_;
+    Image occlusionMap_;
+    Image emptyMaterialMap_;
+    Image emptyResponseMap_;
+    Image emptyLiquidMap_;
+    Image emptyOpticsMap_;
+    Image emptyOcclusionMap_;
+    Vec2I surfaceRegionOrigin_{0, 0};
+    Vec2F surfaceMapOffset_{0.0f, 0.0f};
+    Vec2F surfaceMapScale_{1.0f, 1.0f};
+    float surfaceWorldWidth_ = 0.0f;
+    bool surfaceMaterialsValid_ = false;
+    bool surfaceWaterValid_ = false;
+    bool hasSurfaceWater_ = false;
+    // Bounded shore search scratch, retained between frames.
+    std::vector<std::uint8_t> shoreDistance_;
+    std::vector<std::uint32_t> shoreQueue_;
 };
+
+template <typename TileAt>
+requires std::invocable<TileAt&, Vec2I const&>
+SurfaceLiquidSurface surface_liquid_column_surface(Vec2I const& start, LiquidId liquidId,
+                                                   Vec2F const& drawLevels, TileAt&& tileAt) {
+    auto first = tileAt(start);
+    if (!first || first->get().liquidId != liquidId)
+        return {};
+    if (surface_liquid_draw_level(byte_to_float(first->get().liquidLevel), drawLevels) <= 0.0f)
+        return {};
+
+    Vec2I topPosition = start;
+    RenderTileReference top = first;
+    for (;;) {
+        auto above = tileAt(topPosition + Vec2I(0, 1));
+        if (!above)
+            return {SurfaceLiquidExposure::Unknown, -1.0f};
+        auto const& aboveTile = above->get();
+        float aboveLevel =
+            surface_liquid_draw_level(byte_to_float(aboveTile.liquidLevel), drawLevels);
+        if (aboveTile.liquidId == liquidId && aboveLevel > 0.0f) {
+            top = above;
+            topPosition += Vec2I(0, 1);
+            continue;
+        }
+        // Another liquid is an interface, and any foreground material seals
+        // the surface, matching the legacy empty-foreground draw test.
+        if (aboveLevel > 0.0f || aboveTile.foreground != EMPTY_MATERIAL_ID)
+            return {SurfaceLiquidExposure::Sealed, -1.0f};
+        auto bottom = tileAt(topPosition - Vec2I(0, 1));
+        RenderTile empty{};
+        auto geometry = surface_liquid_geometry(top->get(), bottom ? bottom->get() : empty,
+                                                topPosition, drawLevels);
+        return {SurfaceLiquidExposure::Open, geometry.rect.max().y()};
+    }
+}
 
 }  // namespace Star
 
@@ -225,4 +360,15 @@ using ::Star::WorldCamera;
 using ::Star::Assets;
 using ::Star::MaterialDatabase;
 using ::Star::TilePainter;
+using ::Star::SurfaceLiquidGeometry;
+using ::Star::SurfaceLiquidOptics;
+using ::Star::SurfaceLiquidExposure;
+using ::Star::SurfaceLiquidSurface;
+using ::Star::RenderTileReference;
+using ::Star::SurfaceLiquidOpticsReference;
+using ::Star::surface_liquid_draw_level;
+using ::Star::surface_liquid_geometry;
+using ::Star::parse_surface_liquid_optics;
+using ::Star::surface_liquid_column_surface;
+using ::Star::snapshot_tile;
 }  // namespace Star

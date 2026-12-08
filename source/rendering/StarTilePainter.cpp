@@ -99,6 +99,43 @@ static_assert(std::is_standard_layout_v<RenderTile> &&
 static_assert(offsetof(RenderTile, liquidLevel) ==
               offsetof(RenderTile, liquidId) + sizeof(RenderTile::liquidId));
 
+namespace {
+
+// Image float pixels are tightly packed; memcpy avoids reinterpreting byte
+// storage as float while staying allocation-free.
+void write_float_pixel(Image& image, Vec2I const& texel, std::array<float, 4> const& values,
+                       std::size_t channels) {
+    auto* base =
+        image.span().data() +
+        (std::size_t(texel[1]) * image.width() + std::size_t(texel[0])) * channels * sizeof(float);
+    for (std::size_t channel = 0; channel < channels; ++channel)
+        std::memcpy(base + channel * sizeof(float), &values[channel], sizeof(float));
+}
+
+void write_float_channel(Image& image, std::size_t texelIndex, std::size_t channel, float value) {
+    std::memcpy(image.span().data() + (texelIndex * 4 + channel) * sizeof(float), &value,
+                sizeof(float));
+}
+
+}  // namespace
+
+RenderTileReference snapshot_tile(WorldRenderData const& renderData, Vec2I const& position) {
+    auto const& tiles = renderData.tiles;
+    if (tiles.empty())
+        return std::nullopt;
+    auto x = std::int64_t{position[0]} - renderData.tileMinPosition[0];
+    auto const period = std::int64_t{renderData.geometry.width()};
+    if (period > 0 && (x < 0 || !std::cmp_less(x, tiles.extent(0)))) {
+        x %= period;
+        if (x < 0)
+            x += period;
+    }
+    auto const y = std::int64_t{position[1]} - renderData.tileMinPosition[1];
+    if (x < 0 || y < 0 || !std::cmp_less(x, tiles.extent(0)) || !std::cmp_less(y, tiles.extent(1)))
+        return std::nullopt;
+    return std::cref(tiles(Vec2S(static_cast<std::size_t>(x), static_cast<std::size_t>(y))));
+}
+
 TilePainter::TilePainter(Root& root, std::shared_ptr<Renderer> renderer)
     : TileDrawer(root),
       renderer_(std::move(renderer)),
@@ -110,6 +147,17 @@ TilePainter::TilePainter(Root& root, std::shared_ptr<Renderer> renderer)
     terrainHashBuffer_.resize(HASH_WIDTH * HASH_WIDTH * offsetof(RenderTile, liquidId));
     liquidHashBuffer_.resize(HASH_WIDTH * HASH_WIDTH *
                              (sizeof(RenderTile::liquidId) + sizeof(RenderTile::liquidLevel) + 1));
+
+    emptyMaterialMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
+    emptyResponseMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
+    emptyLiquidMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
+    emptyOpticsMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
+    emptyOcclusionMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
+    write_float_pixel(emptyMaterialMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, -1.0f}, 4);
+    write_float_pixel(emptyResponseMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, 0.0f}, 4);
+    write_float_pixel(emptyLiquidMap_, Vec2I(0, 0), {0.0f, -1.0f, 0.0f, 8.0f}, 4);
+    write_float_pixel(emptyOpticsMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, 0.0f}, 4);
+    write_float_pixel(emptyOcclusionMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, 0.0f}, 4);
 }
 
 std::expected<std::shared_ptr<TilePainter>, StarException>
@@ -175,13 +223,105 @@ TilePainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
         auto movement = liquid.config.get_float("textureMovementFactor");
         if (!movement)
             return std::unexpected(std::move(movement.error()));
+        auto surfaceOptics = parse_surface_liquid_optics(liquid.config);
+        if (!surfaceOptics)
+            return std::unexpected(std::move(surfaceOptics.error()));
         auto stored =
             painter->liquids_.set(liquid.id, LiquidInfo{std::move(*texture), color->to_rgba(),
-                                                        bottomLight->to_rgb_f(), *movement});
+                                                        bottomLight->to_rgb_f(), *movement,
+                                                        std::move(*surfaceOptics)});
         if (!stored)
             return std::unexpected(std::move(stored.error()));
     }
     return painter;
+}
+
+float surface_liquid_draw_level(float liquidLevel, Vec2F const& drawLevels) {
+    return std::clamp((liquidLevel - drawLevels[0]) / (drawLevels[1] - drawLevels[0]), 0.0f, 1.0f);
+}
+
+SurfaceLiquidGeometry surface_liquid_geometry(RenderTile const& tile, RenderTile const& bottom,
+                                              Vec2I const& position, Vec2F const& drawLevels) {
+    SurfaceLiquidGeometry geometry;
+    geometry.drawLevel = surface_liquid_draw_level(byte_to_float(tile.liquidLevel), drawLevels);
+    if (geometry.drawLevel <= 0.0f)
+        return geometry;
+    float const bottomLevel =
+        surface_liquid_draw_level(byte_to_float(bottom.liquidLevel), drawLevels);
+    // A full tile is geometrically identical either way, so keep the explicit
+    // shape channel at 0 and reserve the centered-square mode for partial
+    // free surfaces (droplets); water reflection can then treat it distinctly.
+    geometry.bottomExpanded =
+        geometry.drawLevel < 1.0f && bottom.foreground == EMPTY_MATERIAL_ID && bottomLevel < 1.0f;
+    if (geometry.bottomExpanded) {
+        // Legacy uses expanded(drawLevel), which scales the size around the
+        // tile center rather than growing it in each direction.
+        geometry.rect =
+            RectF::with_size(Vec2F(position), Vec2F::filled(1.0f)).expanded(geometry.drawLevel);
+    } else {
+        geometry.rect = RectF::with_size(Vec2F(position), Vec2F(1.0f, geometry.drawLevel));
+    }
+    return geometry;
+}
+
+std::expected<std::optional<SurfaceLiquidOptics>, StarException>
+parse_surface_liquid_optics(Json const& config) {
+    auto node = config.find("opticalProperties");
+    if (!node)
+        return std::unexpected(std::move(node.error()));
+    if (!*node || (*node)->get().is_null())
+        return std::optional<SurfaceLiquidOptics>{};
+
+    auto const& spec = (*node)->get();
+    auto absorptionJson = spec.get("absorption", JsonArray{0, 0, 0});
+    if (!absorptionJson)
+        return std::unexpected(std::move(absorptionJson.error()));
+    auto absorption = json_to_vec3f(*absorptionJson);
+    if (!absorption)
+        return std::unexpected(std::move(absorption.error()));
+
+    auto readUnit = [&](String const& name, float fallback) -> std::expected<float, StarException> {
+        auto value = spec.get_double(name, fallback);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        auto narrowed = static_cast<float>(*value);
+        if (!is_finite(narrowed) || narrowed < 0.0f || narrowed > 1.0f)
+            return std::unexpected(StarException(
+                Star::format("Liquid opticalProperties {} must be finite and in [0, 1]", name)));
+        return narrowed;
+    };
+    auto readNonNegative = [&](String const& name,
+                               float fallback) -> std::expected<float, StarException> {
+        auto value = spec.get_double(name, fallback);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        auto narrowed = static_cast<float>(*value);
+        if (!is_finite(narrowed) || narrowed < 0.0f)
+            return std::unexpected(StarException(
+                Star::format("Liquid opticalProperties {} must be finite and non-negative", name)));
+        return narrowed;
+    };
+
+    if (!is_finite(absorption->x()) || !is_finite(absorption->y()) || !is_finite(absorption->z()) ||
+        absorption->x() < 0.0f || absorption->y() < 0.0f || absorption->z() < 0.0f)
+        return std::unexpected(
+            StarException("Liquid opticalProperties absorption must be finite and non-negative"));
+    auto reflectivity = readUnit("reflectivity", 0.5f);
+    if (!reflectivity)
+        return std::unexpected(std::move(reflectivity.error()));
+    auto refraction = readNonNegative("refractionStrength", 0.0f);
+    if (!refraction)
+        return std::unexpected(std::move(refraction.error()));
+    auto roughness = readUnit("roughness", 0.5f);
+    if (!roughness)
+        return std::unexpected(std::move(roughness.error()));
+
+    SurfaceLiquidOptics optics;
+    optics.absorption = *absorption;
+    optics.reflectivity = *reflectivity;
+    optics.refractionStrength = *refraction;
+    optics.roughness = *roughness;
+    return std::optional<SurfaceLiquidOptics>{std::move(optics)};
 }
 
 std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData& renderData) {
@@ -246,6 +386,303 @@ std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData&
     return renderer_->set_effect_texture("lightMap", renderData.lightMap);
 }
 
+std::expected<void, StarException>
+TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData const& renderData,
+                                  bool materials, bool water) {
+    surfaceMaterialsValid_ = false;
+    surfaceWaterValid_ = false;
+    hasSurfaceWater_ = false;
+
+    if (renderData.tiles.empty())
+        return {};
+    if (!materials && !water)
+        return {};
+    float const scale = std::max(TILE_PIXELS * camera.pixel_ratio(), 1e-6f);
+    Vec2F const screenSize(camera.screen_size());
+    // Water shadows and shore sampling reach outside the viewport, so retain a
+    // chunk-sized border rather than a single tile.
+    Vec2I const border = Vec2I::filled(static_cast<int>(BORDER_TILE_SIZE));
+    Vec2I const origin = Vec2I::floor(camera.world_screen_rect().min()) - border;
+    Vec2I extent = Vec2I::ceil(screenSize / scale) + border * 2 + Vec2I::filled(2);
+    extent = Vec2I(std::max(extent[0], 1), std::max(extent[1], 1));
+
+    surfaceRegionOrigin_ = origin;
+    surfaceMapOffset_ = camera.world_to_screen(Vec2F(origin));
+    surfaceMapScale_ = Vec2F::filled(scale);
+    surfaceWorldWidth_ = static_cast<float>(renderData.geometry.width());
+    if (materials) {
+        auto prepared = prepare_material_maps_(renderData, origin, extent);
+        if (!prepared)
+            return prepared;
+        surfaceMaterialsValid_ = true;
+    }
+    if (water) {
+        auto prepared = prepare_water_maps_(renderData, origin, extent);
+        if (!prepared)
+            return prepared;
+        surfaceWaterValid_ = true;
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+TilePainter::prepare_material_maps_(WorldRenderData const& renderData, Vec2I const& origin,
+                                    Vec2I const& size) {
+    Vec2U const extent(static_cast<unsigned>(size[0]), static_cast<unsigned>(size[1]));
+    materialBackground_.reset(extent, PixelFormat::RGBA_F);
+    materialForeground_.reset(extent, PixelFormat::RGBA_F);
+    materialResponse_.reset(extent, PixelFormat::RGBA_F);
+
+    auto materialDatabase = root_.material_database();
+    if (!materialDatabase)
+        return std::unexpected(std::move(materialDatabase.error()));
+
+    auto const width = static_cast<std::size_t>(size[0]);
+    auto const height = static_cast<std::size_t>(size[1]);
+    for (std::size_t y = 0; y < height; ++y) {
+        for (std::size_t x = 0; x < width; ++x) {
+            std::array<float, 4> background{0.0f, 0.0f, 0.0f, -1.0f};
+            std::array<float, 4> foreground{0.0f, 0.0f, 0.0f, -1.0f};
+            std::array<float, 4> response{0.0f, 0.0f, 0.0f, 0.0f};
+            if (auto tileRef = snapshot_tile(renderData, origin + Vec2I(static_cast<int>(x),
+                                                                        static_cast<int>(y)))) {
+                auto const& tile = tileRef->get();
+                if (auto profile = (*materialDatabase)->material_render_profile(tile.background)) {
+                    if (auto const& optics = profile->get().opticalProperties) {
+                        background = {optics->absorption[0], optics->absorption[1],
+                                      optics->absorption[2], optics->specularity};
+                        response[0] = optics->reflectivity;
+                        response[2] = optics->chromaticTransmission ? 1.0f : 0.0f;
+                    }
+                }
+                if (auto profile = (*materialDatabase)->material_render_profile(tile.foreground)) {
+                    if (auto const& optics = profile->get().opticalProperties) {
+                        foreground = {optics->absorption[0], optics->absorption[1],
+                                      optics->absorption[2], optics->specularity};
+                        response[1] = optics->reflectivity;
+                        response[3] = optics->chromaticTransmission ? 1.0f : 0.0f;
+                    }
+                }
+            }
+            Vec2I texel(static_cast<int>(x), static_cast<int>(y));
+            write_float_pixel(materialBackground_, texel, background, 4);
+            write_float_pixel(materialForeground_, texel, foreground, 4);
+            write_float_pixel(materialResponse_, texel, response, 4);
+        }
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
+                                 Vec2I const& size) {
+    Vec2U const extent(static_cast<unsigned>(size[0]), static_cast<unsigned>(size[1]));
+    liquidMap_.reset(extent, PixelFormat::RGBA_F);
+    liquidOptics_.reset(extent, PixelFormat::RGBA_F);
+    occlusionMap_.reset(extent, PixelFormat::RGBA_F);
+
+    auto materialDatabase = root_.material_database();
+    if (!materialDatabase)
+        return std::unexpected(std::move(materialDatabase.error()));
+
+    auto const width = static_cast<std::size_t>(size[0]);
+    auto const height = static_cast<std::size_t>(size[1]);
+    auto const cellCount = width * height;
+    shoreDistance_.resize(cellCount);
+    std::fill(shoreDistance_.begin(), shoreDistance_.end(),
+              std::numeric_limits<std::uint8_t>::max());
+    shoreQueue_.clear();
+
+    auto opticsFor = [&](LiquidId id) -> SurfaceLiquidOpticsReference {
+        auto info = liquids_.at(id);
+        if (!info)
+            return std::nullopt;
+        auto const& optics = info->get().surfaceOptics;
+        if (!optics)
+            return std::nullopt;
+        return std::cref(*optics);
+    };
+
+    constexpr int MAX_SHORE_DISTANCE = 8;
+    bool anyOpted = false;
+    for (std::size_t y = 0; y < height; ++y) {
+        for (std::size_t x = 0; x < width; ++x) {
+            std::size_t const index = y * width + x;
+            std::array<float, 4> liquid{0.0f, -1.0f, 0.0f, 8.0f};
+            std::array<float, 4> optics{0.0f, 0.0f, 0.0f, 0.0f};
+            std::array<float, 4> occlusion{1.0f, 0.0f, 0.0f, 0.0f};
+            Vec2I const position(static_cast<int>(x), static_cast<int>(y));
+            Vec2I const worldPosition = origin + position;
+            if (auto tileRef = snapshot_tile(renderData, worldPosition)) {
+                auto const& tile = tileRef->get();
+                auto kind = (*materialDatabase)->material_collision_kind(tile.foreground);
+                if (!kind)
+                    return std::unexpected(std::move(kind.error()));
+                bool const solid = BLOCK_COLLISION_SET.contains(*kind);
+                occlusion[0] = solid ? 1.0f : 0.0f;
+                if (solid) {
+                    shoreDistance_[index] = 0;
+                    shoreQueue_.push_back(static_cast<std::uint32_t>(index));
+                }
+
+                float const level =
+                    surface_liquid_draw_level(byte_to_float(tile.liquidLevel), liquidDrawLevels_);
+                // Shape mode uses the exact legacy bottom test, independent of
+                // whether the liquid below opts into shading. A missing bottom
+                // tile becomes the default NULL-foreground tile, matching
+                // get_render_tile_ outside the snapshot.
+                auto bottom = snapshot_tile(renderData, worldPosition - Vec2I(0, 1));
+                RenderTile empty{};
+                auto geometry = surface_liquid_geometry(tile, bottom ? bottom->get() : empty,
+                                                        worldPosition, liquidDrawLevels_);
+                occlusion[3] = geometry.bottomExpanded ? 1.0f : 0.0f;
+                if (level > 0.0f && tile.liquidId != EMPTY_LIQUID_ID) {
+                    liquid[2] = static_cast<float>(tile.liquidId);
+                    if (auto surface = opticsFor(tile.liquidId)) {
+                        auto const& lobe = surface->get();
+                        liquid[0] = level;
+                        optics = {lobe.absorption[0], lobe.absorption[1], lobe.absorption[2],
+                                  lobe.reflectivity};
+                        occlusion[1] = lobe.refractionStrength;
+                        occlusion[2] = lobe.roughness;
+                        anyOpted = true;
+                    }
+                }
+            } else {
+                // Unknown snapshot coverage is a conservative shore source:
+                // interpolation must not invent an open coast at the boundary.
+                shoreDistance_[index] = 0;
+                shoreQueue_.push_back(static_cast<std::uint32_t>(index));
+            }
+            write_float_pixel(liquidMap_, position, liquid, 4);
+            write_float_pixel(liquidOptics_, position, optics, 4);
+            write_float_pixel(occlusionMap_, position, occlusion, 4);
+        }
+    }
+
+    // Bounded 4-neighbour distance to the nearest solid foreground or unknown
+    // snapshot coverage. Cells with neither within the radius retain the bound
+    // (8); no cell is allowed to invent an open coast at the region edge.
+    for (std::size_t head = 0; head < shoreQueue_.size(); ++head) {
+        auto const index = static_cast<std::size_t>(shoreQueue_[head]);
+        auto const distance = shoreDistance_[index];
+        if (distance >= MAX_SHORE_DISTANCE)
+            continue;
+        auto const x = static_cast<int>(index % width);
+        auto const y = static_cast<int>(index / width);
+        auto const next = static_cast<std::uint8_t>(distance + 1);
+        auto update = [&](int nx, int ny) {
+            if (nx < 0 || ny < 0 || nx >= static_cast<int>(width) || ny >= static_cast<int>(height))
+                return;
+            auto neighbour = static_cast<std::size_t>(ny) * width + static_cast<std::size_t>(nx);
+            if (shoreDistance_[neighbour] > next) {
+                shoreDistance_[neighbour] = next;
+                shoreQueue_.push_back(static_cast<std::uint32_t>(neighbour));
+            }
+        };
+        update(x - 1, y);
+        update(x + 1, y);
+        update(x, y - 1);
+        update(x, y + 1);
+    }
+    for (std::size_t index = 0; index < cellCount; ++index) {
+        float const distance =
+            static_cast<float>(std::min<int>(shoreDistance_[index], MAX_SHORE_DISTANCE));
+        write_float_channel(liquidMap_, index, 3, distance);
+    }
+
+    // The open surface is the body surface of a contiguous same-liquid column.
+    // A sealed cap or missing snapshot tile leaves G at -1 so reflection stays
+    // disabled, while absorption may still use a bounded thickness.
+    auto lookup = [&](Vec2I const& position) { return snapshot_tile(renderData, position); };
+    for (std::size_t x = 0; x < width; ++x) {
+        std::size_t y = 0;
+        while (y < height) {
+            auto tile = lookup(origin + Vec2I(static_cast<int>(x), static_cast<int>(y)));
+            if (!tile) {
+                ++y;
+                continue;
+            }
+            auto const& tileValue = tile->get();
+            float const level =
+                surface_liquid_draw_level(byte_to_float(tileValue.liquidLevel), liquidDrawLevels_);
+            if (level <= 0.0f || !opticsFor(tileValue.liquidId)) {
+                ++y;
+                continue;
+            }
+            auto const liquidId = tileValue.liquidId;
+            std::size_t runStart = y;
+            while (y < height) {
+                auto member = lookup(origin + Vec2I(static_cast<int>(x), static_cast<int>(y)));
+                if (!member || member->get().liquidId != liquidId)
+                    break;
+                if (surface_liquid_draw_level(byte_to_float(member->get().liquidLevel),
+                                              liquidDrawLevels_) <= 0.0f)
+                    break;
+                ++y;
+            }
+            auto surface = surface_liquid_column_surface(origin + Vec2I(static_cast<int>(x),
+                                                                        static_cast<int>(runStart)),
+                                                         liquidId, liquidDrawLevels_, lookup);
+            float const surfaceY = surface.exposure == SurfaceLiquidExposure::Open
+                                       ? surface.surfaceY - static_cast<float>(origin[1])
+                                       : -1.0f;
+            for (std::size_t member = runStart; member < y; ++member) {
+                write_float_channel(liquidMap_, member * width + x, 1, surfaceY);
+            }
+        }
+    }
+
+    hasSurfaceWater_ = anyOpted;
+    return {};
+}
+
+std::expected<void, StarException> TilePainter::bind_material_maps() {
+    Image const& background = surfaceMaterialsValid_ ? materialBackground_ : emptyMaterialMap_;
+    Image const& foreground = surfaceMaterialsValid_ ? materialForeground_ : emptyMaterialMap_;
+    Image const& response = surfaceMaterialsValid_ ? materialResponse_ : emptyResponseMap_;
+
+    if (auto bound = renderer_->set_effect_texture("materialBackground", background); !bound)
+        return bound;
+    if (auto bound = renderer_->set_effect_texture("materialForeground", foreground); !bound)
+        return bound;
+    if (auto bound = renderer_->set_effect_texture("materialResponse", response); !bound)
+        return bound;
+    if (auto set = renderer_->set_effect_parameter("surfaceMapOrigin", Vec2F(surfaceRegionOrigin_));
+        !set)
+        return set;
+    if (auto set = renderer_->set_effect_parameter("surfaceMapOffset", surfaceMapOffset_); !set)
+        return set;
+    if (auto set = renderer_->set_effect_parameter("surfaceMapScale", surfaceMapScale_); !set)
+        return set;
+    return renderer_->set_effect_parameter("surfaceWorldWidth", surfaceWorldWidth_);
+}
+
+std::expected<void, StarException> TilePainter::bind_water_maps() {
+    Image const& liquid = surfaceWaterValid_ ? liquidMap_ : emptyLiquidMap_;
+    Image const& optics = surfaceWaterValid_ ? liquidOptics_ : emptyOpticsMap_;
+    Image const& occlusion = surfaceWaterValid_ ? occlusionMap_ : emptyOcclusionMap_;
+
+    if (auto bound = renderer_->set_effect_texture("liquidMap", liquid); !bound)
+        return bound;
+    if (auto bound = renderer_->set_effect_texture("liquidOptics", optics); !bound)
+        return bound;
+    if (auto bound = renderer_->set_effect_texture("occlusionMap", occlusion); !bound)
+        return bound;
+    if (auto set = renderer_->set_effect_parameter("surfaceMapOrigin", Vec2F(surfaceRegionOrigin_));
+        !set)
+        return set;
+    if (auto set = renderer_->set_effect_parameter("surfaceMapOffset", surfaceMapOffset_); !set)
+        return set;
+    if (auto set = renderer_->set_effect_parameter("surfaceMapScale", surfaceMapScale_); !set)
+        return set;
+    return renderer_->set_effect_parameter("surfaceWorldWidth", surfaceWorldWidth_);
+}
+
+bool TilePainter::has_surface_water() const {
+    return hasSurfaceWater_;
+}
+
 std::expected<void, StarException> TilePainter::setup(WorldCamera const& camera,
                                                       WorldRenderData& renderData) {
     auto cameraCenter = camera.center_world_position();
@@ -302,14 +739,26 @@ Mat3F TilePainter::tile_transformation(WorldCamera const& camera) {
 }
 
 std::expected<void, StarException> TilePainter::render_background(Mat3F const& transformation) {
+    auto setLayer = renderer_->set_effect_parameter("materialLayer", 1);
+    if (!setLayer)
+        return std::unexpected(std::move(setLayer.error()));
+    auto reset =
+        make_scope_exit([&] { std::ignore = renderer_->set_effect_parameter("materialLayer", 0); });
     return render_terrain_chunks_(transformation, TerrainLayer::Background);
 }
 
 std::expected<void, StarException> TilePainter::render_midground(Mat3F const& transformation) {
+    auto setLayer = renderer_->set_effect_parameter("materialLayer", 2);
+    if (!setLayer)
+        return std::unexpected(std::move(setLayer.error()));
+    auto reset =
+        make_scope_exit([&] { std::ignore = renderer_->set_effect_parameter("materialLayer", 0); });
     return render_terrain_chunks_(transformation, TerrainLayer::Midground);
 }
 
 std::expected<void, StarException> TilePainter::render_liquid(Mat3F const& transformation) {
+    if (auto layer = renderer_->set_effect_parameter("materialLayer", 0); !layer)
+        return layer;
     for (auto const& chunk : pendingLiquidChunks_) {
         for (auto const& p : *chunk) {
             auto rendered = renderer_->render_buffer(p.second, transformation);
@@ -322,6 +771,11 @@ std::expected<void, StarException> TilePainter::render_liquid(Mat3F const& trans
 }
 
 std::expected<void, StarException> TilePainter::render_foreground(Mat3F const& transformation) {
+    auto setLayer = renderer_->set_effect_parameter("materialLayer", 2);
+    if (!setLayer)
+        return std::unexpected(std::move(setLayer.error()));
+    auto reset =
+        make_scope_exit([&] { std::ignore = renderer_->set_effect_parameter("materialLayer", 0); });
     return render_terrain_chunks_(transformation, TerrainLayer::Foreground);
 }
 

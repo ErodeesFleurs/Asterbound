@@ -298,6 +298,13 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
       "renderExposure" : 0,
       "hdrPaperWhite" : 203,
       "hdrPeakLuminance" : 1000,
+      "enhancedLighting" : false,
+      "waterEffects" : false,
+      "waterReflectionStrength" : 1.0,
+      "waterRefractionStrength" : 1.0,
+      "waterShadowStrength" : 0.45,
+      "waterSpecularStrength" : 0.6,
+      "waterShadowDirection" : [-0.6, 0.8],
       "zoomLevel" : 3.0,
       "cameraSpeedFactor" : 1.0,
       "interfaceScale" : 0,
@@ -1021,6 +1028,13 @@ std::expected<void, StarException> ClientApplication::apply_render_settings_(Jso
                 !logged)
                 return std::unexpected(std::move(logged.error()));
         }
+        auto water = settings.get_bool("waterEffects", false);
+        if (!water)
+            return std::unexpected(std::move(water.error()));
+        if (waterEffectsLoaded_ && *waterEffectsLoaded_ != *water) {
+            if (auto reloaded = render_reload_(); !reloaded)
+                return reloaded;
+        }
     }
     if (appliedVSync_ != preferences.vsync) {
         if (auto applied = app_controller()->set_v_sync_enabled(preferences.vsync); !applied)
@@ -1233,8 +1247,10 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         return std::unexpected(std::move(assetsResult.error()));
     auto assets = *assetsResult;
     auto renderer = Application::renderer();
-    auto loadEffectConfig = [&](String const& name) -> std::expected<void, StarException> {
-        String path = Star::format("/rendering/effects/{}.config", name);
+    auto loadEffectConfig = [&](String const& name, String const& sourceName = "",
+                                String const& target = "") -> std::expected<void, StarException> {
+        String path =
+            Star::format("/rendering/effects/{}.config", sourceName.empty() ? name : sourceName);
         auto exists = assets->asset_exists(path);
         if (!exists)
             return std::unexpected(std::move(exists.error()));
@@ -1244,6 +1260,11 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         auto config = assets->json(path);
         if (!config)
             return std::unexpected(std::move(config.error()));
+        if (!target.empty()) {
+            config = config->set("frameBuffer", target);
+            if (!config)
+                return std::unexpected(std::move(config.error()));
+        }
         auto sourceFor = [&](Json const& value) -> std::expected<String, StarException> {
             auto shader = value.to_string();
             if (!shader)
@@ -1329,18 +1350,48 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     auto renderConfig = assets->json("/rendering/vulkan.config");
     if (!renderConfig)
         return std::unexpected(std::move(renderConfig.error()));
+    auto configResult = root_->configuration();
+    if (!configResult)
+        return std::unexpected(std::move(configResult.error()));
+    auto config = *configResult;
+    auto water = config->current_configuration().get_bool("waterEffects", false);
+    if (!water)
+        return std::unexpected(std::move(water.error()));
+    if (*water) {
+        auto waterTargets = assets->json("/rendering/water.config").and_then([](Json value) {
+            return value.get_object("frameBuffers");
+        });
+        if (!waterTargets)
+            return std::unexpected(std::move(waterTargets.error()));
+        auto targets = renderConfig->get("frameBuffers").and_then([&](Json value) {
+            return value.set_all(std::move(*waterTargets));
+        });
+        if (!targets)
+            return std::unexpected(std::move(targets.error()));
+        renderConfig = renderConfig->set("frameBuffers", std::move(*targets));
+        if (!renderConfig)
+            return std::unexpected(std::move(renderConfig.error()));
+    }
     if (worldPainter_)
         worldPainter_->invalidate_lighting_texture();
     auto loaded = renderer->load_config(*renderConfig);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
-    auto world = loadEffectConfig("world");
-    if (!world)
-        return std::unexpected(std::move(world.error()));
-    auto configResult = root_->configuration();
-    if (!configResult)
-        return std::unexpected(std::move(configResult.error()));
-    auto config = *configResult;
+    if (auto loadedWorld = loadEffectConfig("world"); !loadedWorld)
+        return loadedWorld;
+    if (*water) {
+        if (auto reflection = loadEffectConfig("worldReflection", "world", "waterReflection");
+            !reflection)
+            return reflection;
+        for (auto const& target :
+             std::array<String, 3>{"waterScene", "waterSurface", "waterReflection"}) {
+            if (auto copy = loadEffectConfig(target + "Copy", "surface_copy", target); !copy)
+                return copy;
+        }
+        if (auto surface = loadEffectConfig("water"); !surface)
+            return surface;
+    }
+    waterEffectsLoaded_ = *water;
     auto groupsConfig = config->get(POST_PROCESS_GROUPS_ROOT);
     if (!groupsConfig)
         return std::unexpected(std::move(groupsConfig.error()));
@@ -2918,7 +2969,8 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
         distance = cameraDelta.magnitude();
     }
     if (distance > smoothing->deadzone)
-        newCameraPosition = baseCamera + cameraDelta * (smoothing->factor - 1.0) / smoothing->factor;
+        newCameraPosition =
+            baseCamera + cameraDelta * (smoothing->factor - 1.0) / smoothing->factor;
     cameraPositionSmoother_ = newCameraPosition;
 
     newCameraPosition.set_x(newCameraPosition.x() + cameraXOffset_ / camera.pixel_ratio());
@@ -2957,8 +3009,8 @@ ClientApplication::camera_smoothing_settings_() {
     auto readSetting = [&](String const& key) -> std::expected<float, StarException> {
         auto value = config->get_float(key);
         if (!value)
-            return std::unexpected(assets->with_asset_context(
-                std::move(value.error()), path, Star::format("Reading '{}'", key)));
+            return std::unexpected(assets->with_asset_context(std::move(value.error()), path,
+                                                              Star::format("Reading '{}'", key)));
         return value;
     };
     auto radius = readSetting("cameraSmoothRadius");

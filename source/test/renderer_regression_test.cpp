@@ -25,6 +25,7 @@ import star.rect;
 import star.matrix3;
 import star.color;
 import star.cellular_lighting;
+import star.configuration;
 import star.drawable;
 import star.drawable_painter;
 import star.entity_rendering_types;
@@ -77,9 +78,19 @@ Json bundled_effect_config(String const& name) {
 
 using RgbF = std::array<float, 3>;
 static_assert(sizeof(RgbF) == 3 * sizeof(float));
+using RgbaF = std::array<float, 4>;
+static_assert(sizeof(RgbaF) == 4 * sizeof(float));
 
 Image float_image(Vec2U size, std::span<RgbF const> texels) {
     Image image = Image::for_overwrite(size, PixelFormat::RGB_F);
+    if (image.size_bytes() != texels.size_bytes())
+        GTEST_LOG_(FATAL) << "Invalid float texture fixture extent";
+    std::memcpy(image.span().data(), texels.data(), texels.size_bytes());
+    return image;
+}
+
+Image float_image(Vec2U size, std::span<RgbaF const> texels) {
+    Image image = Image::for_overwrite(size, PixelFormat::RGBA_F);
     if (image.size_bytes() != texels.size_bytes())
         GTEST_LOG_(FATAL) << "Invalid float texture fixture extent";
     std::memcpy(image.span().data(), texels.data(), texels.size_bytes());
@@ -442,6 +453,37 @@ protected:
         checked(renderer->load_effect_config(name, config,
                                              {{"vertex", readStage("vertex")},
                                               {"fragment", readStage("fragment")}}));
+    }
+
+    void bundled_effect_as(String const& name, String const& source, String const& target = {}) {
+        auto config = bundled_effect_config(source);
+        if (!target.empty())
+            config = checked(config.set("frameBuffer", target));
+        bundled_effect(name, config);
+    }
+
+    void load_water_surface_effects() {
+        bundled_effect("world", bundled_effect_config("world"));
+        bundled_effect_as("worldReflection", "world", "waterReflection");
+        for (auto const& target :
+             std::array<String, 3>{"waterScene", "waterSurface", "waterReflection"})
+            bundled_effect_as(target + "Copy", "surface_copy", target);
+        bundled_effect("water", bundled_effect_config("water"));
+        bundled_effect("interface", bundled_effect_config("interface"));
+    }
+
+    void load_water_surface_config() {
+        checked(renderer->load_config(json(R"({
+          "frameBuffers": {
+            "main": {"hdr": "FromSetting"},
+            "waterScene": {"hdr": "FromSetting", "multisample": 0, "clear": false,
+                           "textureFiltering": "linear"},
+            "waterSurface": {"hdr": "FromSetting", "multisample": 0, "clear": false,
+                             "textureFiltering": "linear"},
+            "waterReflection": {"hdr": "FromSetting", "multisample": 0, "clear": false,
+                                "textureFiltering": "linear"}
+          }
+        })")));
     }
 
     void solid(char const* name, char const* config) {
@@ -2004,4 +2046,505 @@ TEST_F(VulkanRendererRegression, FramebufferSamplerSizeRefreshesAfterResizeAndSa
     quad(80, 48);
     expect_pixel(pixels(80, 48), 80, 60, 36, {80, 48, 128, 255});
 }
+
+TEST_F(VulkanRendererRegression, WorldShaderAppliesMetadataOnlyToTerrainWithoutSquaringBaseColor) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"FromSetting"}}})")));
+    bundled_effect("world", bundled_effect_config("world"));
+    bundled_effect("interface", bundled_effect_config("interface"));
+    Image light = Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
+    constexpr Vec2U MAP_SIZE{12, 8};
+
+    auto draw = [&](bool enhanced, int layer, Pixel color, RgbaF material, RgbaF response) {
+        std::vector<RgbaF> background(MAP_SIZE[0] * MAP_SIZE[1], material);
+        std::vector<RgbaF> foreground(MAP_SIZE[0] * MAP_SIZE[1], material);
+        std::vector<RgbaF> responses(MAP_SIZE[0] * MAP_SIZE[1], response);
+        auto backgroundImage = float_image(MAP_SIZE, std::span<RgbaF const>(background));
+        auto foregroundImage = float_image(MAP_SIZE, std::span<RgbaF const>(foreground));
+        auto responseImage = float_image(MAP_SIZE, std::span<RgbaF const>(responses));
+        checked(renderer->start_frame());
+        select("world");
+        checked(renderer->set_effect_texture("materialBackground", ImageView(backgroundImage)));
+        checked(renderer->set_effect_texture("materialForeground", ImageView(foregroundImage)));
+        checked(renderer->set_effect_texture("materialResponse", ImageView(responseImage)));
+        checked(renderer->set_effect_texture("lightMap", ImageView(light)));
+        checked(renderer->set_effect_parameter("surfaceMapOrigin", Vec2F(0, 0)));
+        checked(renderer->set_effect_parameter("surfaceMapOffset", Vec2F(0, 0)));
+        checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(8, 8)));
+        checked(renderer->set_effect_parameter("surfaceWorldWidth", 128.0f));
+        checked(renderer->set_effect_parameter("lightMapEnabled", false));
+        checked(renderer->set_effect_parameter("lightMapMultiplier", 1.0f));
+        checked(renderer->set_effect_parameter("enhancedLightingEnabled", enhanced));
+        checked(renderer->set_effect_parameter("materialLayer", layer));
+        quad(WIDTH, HEIGHT, color);
+        select("interface");
+        return pixels();
+    };
+
+    RgbaF const absorbRed{0.5f, 0.0f, 0.0f, 0.0f};
+    RgbaF const absorbGreen{0.0f, 0.5f, 0.0f, 0.0f};
+    RgbaF const noMetadata{0.0f, 0.0f, 0.0f, -1.0f};
+    RgbaF const backgroundChromatic{0.0f, 0.0f, 1.0f, 0.0f};
+    RgbaF const foregroundChromatic{1.0f, 0.0f, 0.0f, 0.0f};
+    Pixel const base{90, 140, 30, 255};
+
+    // Disabled enhancement and no-metadata tiles retain the exact legacy path.
+    expect_pixel(draw(false, 1, base, absorbRed, backgroundChromatic), WIDTH, 40, 32, base, 0);
+    expect_pixel(draw(true, 1, base, noMetadata, backgroundChromatic), WIDTH, 40, 32, base, 0);
+    // Entities and particles use layer zero and must never read terrain metadata.
+    expect_pixel(draw(true, 0, base, absorbRed, backgroundChromatic), WIDTH, 40, 32, base, 0);
+
+    // Per-channel absorption only touches its own channel when chromatic
+    // transmission is enabled, for both background and foreground layers.
+    auto red = draw(true, 1, {255, 255, 255, 255}, absorbRed, backgroundChromatic);
+    auto green = draw(true, 1, {255, 255, 255, 255}, absorbGreen, backgroundChromatic);
+    EXPECT_LT(red[32 * WIDTH + 40][0], 205);
+    EXPECT_GT(red[32 * WIDTH + 40][1], 250);
+    EXPECT_GT(green[32 * WIDTH + 40][0], 250);
+    EXPECT_LT(green[32 * WIDTH + 40][1], 205);
+    expect_pixel(green, WIDTH, 40, 32, {255, 155, 255, 255}, 2);
+    auto foreground = draw(true, 2, {255, 255, 255, 255}, absorbRed, foregroundChromatic);
+    expect_pixel(foreground, WIDTH, 40, 32, {155, 255, 255, 255}, 2);
+
+    // Base color is multiplied exactly once: doubling the vertex color doubles
+    // the shaped result instead of quadrupling it.
+    auto dim = draw(true, 1, {64, 0, 0, 255}, absorbRed, backgroundChromatic);
+    auto bright = draw(true, 1, {128, 0, 0, 255}, absorbRed, backgroundChromatic);
+    EXPECT_NEAR(2 * dim[32 * WIDTH + 40][0], bright[32 * WIDTH + 40][0], 2);
+}
+
+TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionAndWaves) {
+    load_water_surface_config();
+    load_water_surface_effects();
+    solid("fillBefore", R"({"includeVBTextures":false,"frameBuffer":"waterScene"})");
+    solid("fillSurface", R"({"includeVBTextures":false,"frameBuffer":"waterSurface"})");
+    solid("fillReflection", R"({"includeVBTextures":false,"frameBuffer":"waterReflection"})");
+    auto pattern = [&](char const* name, String const& target) {
+        auto config = json(R"({"includeVBTextures":false})");
+        config = checked(config.set("frameBuffer", target));
+        effect(name, config,
+               "float band = floor(uv.x * 96.0);"
+               "outColor = vec4(band < 48.0 ? vec3(1, 0, 0) : vec3(0, 0, 1), 1);");
+    };
+    pattern("beforePattern", "waterScene");
+    pattern("surfacePattern", "waterSurface");
+    Image light = Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
+
+    auto draw = [&](Vec2U mapSize, std::vector<RgbaF> const& liquid,
+                    std::vector<RgbaF> const& optics, std::vector<RgbaF> const& occlusion,
+                    Vec2F origin, Vec2F offset, Pixel beforeColor, Pixel surfaceColor,
+                    Pixel reflectionColor, bool patterned, float time, float refraction,
+                    float shadowStrength, float reflectStrength, float specular) {
+        checked(renderer->start_frame());
+        select(patterned ? "beforePattern" : "fillBefore");
+        quad(WIDTH, HEIGHT, beforeColor);
+        select(patterned ? "surfacePattern" : "fillSurface");
+        quad(WIDTH, HEIGHT, surfaceColor);
+        select("fillReflection");
+        quad(WIDTH, HEIGHT, reflectionColor);
+        checked(renderer->flush());
+        auto liquidImage = float_image(mapSize, std::span<RgbaF const>(liquid));
+        auto opticsImage = float_image(mapSize, std::span<RgbaF const>(optics));
+        auto occlusionImage = float_image(mapSize, std::span<RgbaF const>(occlusion));
+        select("water");
+        checked(renderer->set_effect_texture("liquidMap", ImageView(liquidImage)));
+        checked(renderer->set_effect_texture("liquidOptics", ImageView(opticsImage)));
+        checked(renderer->set_effect_texture("occlusionMap", ImageView(occlusionImage)));
+        checked(renderer->set_effect_texture("lightMap", ImageView(light)));
+        checked(renderer->set_effect_parameter("surfaceMapOrigin", origin));
+        checked(renderer->set_effect_parameter("surfaceMapOffset", offset));
+        checked(renderer->set_effect_parameter("surfaceMapScale", Vec2F(8, 8)));
+        checked(renderer->set_effect_parameter("surfaceWorldWidth", 128.0f));
+        checked(renderer->set_effect_parameter("waterTime", time));
+        checked(renderer->set_effect_parameter("lightMapEnabled", false));
+        checked(renderer->set_effect_parameter("lightMapScale", Vec2F(8, 8)));
+        checked(renderer->set_effect_parameter("lightMapOffset", Vec2F(0, 0)));
+        checked(renderer->set_effect_parameter("lightMapMultiplier", 1.0f));
+        checked(renderer->set_effect_parameter("waterShadowDirection", Vec2F(0, 1)));
+        checked(renderer->set_effect_parameter("waterShadowStrength", shadowStrength));
+        checked(renderer->set_effect_parameter("waterReflectionStrength", reflectStrength));
+        checked(renderer->set_effect_parameter("waterRefractionStrength", refraction));
+        checked(renderer->set_effect_parameter("waterSpecularStrength", specular));
+        quad(WIDTH, HEIGHT);
+        select("interface");
+        return pixels();
+    };
+    auto at = [](auto& map, Vec2U size, int x, int y) -> auto& {
+        return map[static_cast<std::size_t>(y) * size[0] + x];
+    };
+    Pixel const black{0, 0, 0, 255};
+    Pixel const white{255, 255, 255, 255};
+    Pixel const surfaceColor{120, 60, 30, 255};
+
+    // Outside the retained map and non-opted tiles keep the pre-water scene.
+    {
+        constexpr Vec2U SIZE{6, 8};
+        std::vector<RgbaF> liquid(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> optics(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> occlusion(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        for (unsigned y = 0; y != SIZE[1]; ++y)
+            for (unsigned x = 0; x != SIZE[0]; ++x) {
+                liquid[y * SIZE[0] + x] = RgbaF{1, 8, 1, 8};
+                optics[y * SIZE[0] + x] = RgbaF{0, 0, 0, 0};
+            }
+        liquid[4 * SIZE[0] + 1] = RgbaF{0, 8, 2, 8};  // Different liquid.
+        auto frame = draw(SIZE, liquid, optics, occlusion, {}, {}, black, surfaceColor, black,
+                          false, 0, 0, 0, 1, 0);
+        expect_pixel(frame, WIDTH, 12, 36, surfaceColor, 1);  // R=0 liquid tile.
+        expect_pixel(frame, WIDTH, 70, 32, surfaceColor, 1);  // x tile 8 >= map width.
+        expect_pixel(frame, WIDTH, 40, 32, surfaceColor, 1);
+
+        // Partial fill: shape A=1 is the legacy centered square for a tile whose
+        // lower neighbor has empty foreground and sub-full liquid. A=0 is the
+        // bottom-anchored rectangle used when that lower neighbor is full or has
+        // a foreground. Only the exact footprint absorbs; the rest is untouched.
+        constexpr Vec2U FULL{12, 8};
+        std::vector<RgbaF> fillLiquid(FULL[0] * FULL[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> fillOptics(FULL[0] * FULL[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> fillOcclusion(FULL[0] * FULL[1], RgbaF{0, 0, 0, 0});
+        at(fillLiquid, FULL, 3, 3) = RgbaF{0.5f, 8, 2, 8};  // Non-opted partial below.
+        at(fillOcclusion, FULL, 3, 3) = RgbaF{0, 0, 0, 1};
+        at(fillLiquid, FULL, 3, 4) = RgbaF{0.2f, 5, 1, 8};
+        at(fillOptics, FULL, 3, 4) = RgbaF{5, 0, 0, 0};
+        at(fillOcclusion, FULL, 3, 4) = RgbaF{0, 0, 0, 1};
+        at(fillLiquid, FULL, 5, 4) = RgbaF{0.2f, 5, 1, 8};
+        at(fillOptics, FULL, 5, 4) = RgbaF{5, 0, 0, 0};
+        at(fillOcclusion, FULL, 5, 4) = RgbaF{0, 0, 0, 0};
+        auto partial = draw(FULL, fillLiquid, fillOptics, fillOcclusion, {}, {}, black, white,
+                            black, false, 0, 0, 0, 0, 0);
+        expect_pixel(partial, WIDTH, 24, 39, white, 0);
+        EXPECT_LT(partial[36 * WIDTH + 28][0], 64);
+        EXPECT_EQ(partial[36 * WIDTH + 28][1], 255);
+        expect_pixel(partial, WIDTH, 40, 36, white, 0);
+        EXPECT_LT(partial[32 * WIDTH + 40][0], 64);
+        EXPECT_EQ(partial[32 * WIDTH + 40][1], 255);
+    }
+
+    // Per-channel Beer-Lambert absorption increases with depth and never tints
+    // an independent channel. The camera is underwater here, so reflection and
+    // specularity cannot mask the absorption term.
+    {
+        constexpr Vec2U SIZE{12, 8};
+        std::vector<RgbaF> liquid(SIZE[0] * SIZE[1], RgbaF{1, 8, 1, 8});
+        std::vector<RgbaF> zero(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> red(SIZE[0] * SIZE[1], RgbaF{0.5f, 0, 0, 0});
+        std::vector<RgbaF> green(SIZE[0] * SIZE[1], RgbaF{0, 0.5f, 0, 0});
+        std::vector<RgbaF> occlusion(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        auto reference =
+            draw(SIZE, liquid, zero, occlusion, {}, {}, black, white, black, false, 0, 0, 0, 0, 0);
+        auto redFrame =
+            draw(SIZE, liquid, red, occlusion, {}, {}, black, white, black, false, 0, 0, 0, 0, 0);
+        auto greenFrame =
+            draw(SIZE, liquid, green, occlusion, {}, {}, black, white, black, false, 0, 0, 0, 0, 0);
+        expect_pixel(reference, WIDTH, 40, 48, white, 1);
+        EXPECT_LT(redFrame[48 * WIDTH + 40][0], 140);
+        EXPECT_EQ(redFrame[48 * WIDTH + 40][1], 255);
+        EXPECT_EQ(greenFrame[48 * WIDTH + 40][0], 255);
+        EXPECT_LT(greenFrame[48 * WIDTH + 40][1], 140);
+        // Row 56 is one tile below the surface, row 48 is two tiles below.
+        EXPECT_GT(redFrame[56 * WIDTH + 40][0], redFrame[48 * WIDTH + 40][0]);
+    }
+
+    // A known open surface reflects only the supplied reflection target.
+    {
+        constexpr Vec2U SIZE{12, 8};
+        std::vector<RgbaF> known(SIZE[0] * SIZE[1], RgbaF{1, 2, 1, 2});
+        std::vector<RgbaF> unknown(SIZE[0] * SIZE[1], RgbaF{1, -1, 1, 2});
+        std::vector<RgbaF> reflect(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 1});
+        std::vector<RgbaF> occlusion(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        Pixel const red{255, 0, 0, 255};
+        auto reflected =
+            draw(SIZE, known, reflect, occlusion, {}, {}, black, black, red, false, 0, 0, 0, 1, 0);
+        expect_pixel(reflected, WIDTH, 40, 8, red, 2);
+        auto noSource = draw(SIZE, known, reflect, occlusion, {}, {}, black, black, black, false, 0,
+                             0, 0, 1, 0);
+        expect_pixel(noSource, WIDTH, 40, 8, black, 2);
+        auto sealed = draw(SIZE, unknown, reflect, occlusion, {}, {}, black, black, red, false, 0,
+                           0, 0, 1, 0);
+        expect_pixel(sealed, WIDTH, 40, 8, black, 2);
+    }
+
+    // Refraction moves the pre-water pattern but never across a different
+    // liquid type or outside the viewport.
+    {
+        constexpr Vec2U SIZE{12, 8};
+        std::vector<RgbaF> single(SIZE[0] * SIZE[1], RgbaF{1, 8, 1, 8});
+        std::vector<RgbaF> split = single;
+        for (unsigned y = 0; y != SIZE[1]; ++y)
+            for (unsigned x = 6; x != SIZE[0]; ++x)
+                split[y * SIZE[0] + x][2] = 2;
+        std::vector<RgbaF> optics(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> occlusion(SIZE[0] * SIZE[1], RgbaF{0, 1, 1, 0});
+        bool moved = false, crossedType = false;
+        for (float time : {0.0f, 1.0f, 2.0f}) {
+            auto plain = draw(SIZE, single, optics, occlusion, {}, {}, black, black, black, true,
+                              time, 0, 0, 0, 0);
+            auto refracted = draw(SIZE, single, optics, occlusion, {}, {}, black, black, black,
+                                  true, time, 10, 0, 0, 0);
+            auto splitPlain = draw(SIZE, split, optics, occlusion, {}, {}, black, black, black,
+                                   true, time, 0, 0, 0, 0);
+            auto splitRefracted = draw(SIZE, split, optics, occlusion, {}, {}, black, black, black,
+                                       true, time, 10, 0, 0, 0);
+            for (unsigned x = 45; x <= 50; ++x) {
+                moved |= plain[32 * WIDTH + x] != refracted[32 * WIDTH + x];
+                crossedType |= splitPlain[32 * WIDTH + x] != splitRefracted[32 * WIDTH + x];
+            }
+        }
+        EXPECT_TRUE(moved);
+        EXPECT_FALSE(crossedType);
+    }
+
+    // Shore distance and a local occluder ray both darken the water. Without a
+    // blocker the same setup keeps the original scene.
+    {
+        constexpr Vec2U SIZE{12, 8};
+        std::vector<RgbaF> clearLiquid(SIZE[0] * SIZE[1], RgbaF{1, 8, 1, 8});
+        std::vector<RgbaF> shoreLiquid(SIZE[0] * SIZE[1], RgbaF{1, 8, 1, 0.05f});
+        std::vector<RgbaF> optics(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> open(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> blocked(SIZE[0] * SIZE[1], RgbaF{1, 0, 0, 0});
+        auto clear = draw(SIZE, clearLiquid, optics, open, {}, {}, black, white, black, false, 0, 0,
+                          1, 0, 0);
+        auto shore = draw(SIZE, shoreLiquid, optics, open, {}, {}, black, white, black, false, 0, 0,
+                          1, 0, 0);
+        auto occluded = draw(SIZE, clearLiquid, optics, blocked, {}, {}, black, white, black, false,
+                             0, 0, 1, 0, 0);
+        EXPECT_GT(clear[32 * WIDTH + 40][0], 240);
+        EXPECT_LT(shore[32 * WIDTH + 40][0], clear[32 * WIDTH + 40][0]);
+        EXPECT_EQ(occluded[32 * WIDTH + 40], black);
+    }
+
+    // Waves advance with presentation time but stay anchored to the world
+    // origin: translating both the map origin and its screen offset keeps the
+    // same world point under the same wave phase.
+    {
+        constexpr Vec2U SIZE{12, 8};
+        std::vector<RgbaF> liquid(SIZE[0] * SIZE[1], RgbaF{1, 2, 1, 8});
+        std::vector<RgbaF> optics(SIZE[0] * SIZE[1], RgbaF{0, 0, 0, 0});
+        std::vector<RgbaF> occlusion(SIZE[0] * SIZE[1], RgbaF{0, 0, 1, 0});
+        auto first = draw(SIZE, liquid, optics, occlusion, {}, {}, black, black, black, false, 0, 0,
+                          0, 0, 3);
+        auto later = draw(SIZE, liquid, optics, occlusion, {}, {}, black, black, black, false, 1, 0,
+                          0, 0, 3);
+        auto shifted = draw(SIZE, liquid, optics, occlusion, {1, 0}, {8, 0}, black, black, black,
+                            false, 0, 0, 0, 0, 3);
+        bool advanced = false, anchored = true;
+        for (unsigned y = 1; y != 16; ++y)
+            for (unsigned x = 8; x != WIDTH - 8; ++x) {
+                advanced |= first[y * WIDTH + x] != later[y * WIDTH + x];
+                anchored &= first[y * WIDTH + x] == shifted[y * WIDTH + x];
+            }
+        EXPECT_TRUE(advanced);
+        EXPECT_TRUE(anchored);
+    }
+}
+
+TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOptedLiquids) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_world_painter_assets(overlay);
+    auto writeAsset = [&](String const& name, String const& text) {
+        checked(File::write_file(text, File::relative_to(overlay, name)));
+    };
+    writeAsset("water.liquid", R"({
+      "liquidId":1, "name":"water", "tickDelta":1, "texture":"/water.png",
+      "color":[24,72,220,200], "bottomLightMix":[20,80,200], "textureMovementFactor":0,
+      "opticalProperties":{
+        "absorption":[1.8,0.5,0.2], "reflectivity":0.8, "specularity":0.5,
+        "refractionStrength":1.5, "roughness":0.15
+      }
+    })");
+    writeAsset("legacy.liquid", R"({
+      "liquidId":2, "name":"legacy", "tickDelta":1, "texture":"/legacy.png",
+      "color":[190,60,20,210], "bottomLightMix":[180,90,40], "textureMovementFactor":0
+    })");
+    for (auto const& name : std::array<String, 2>{"water.png", "legacy.png"}) {
+        Buffer png;
+        checked(Image::filled({8, 8}, Vec4B::filled(255)).write_png(logger, png));
+        checked(File::write_file(png.take_data(), File::relative_to(overlay, name)));
+    }
+    writeAsset("leaf.material", R"({
+      "materialId":3, "materialName":"leaf", "category":"test", "collisionKind":"Platform",
+      "damageTable":{"damageFactors":{},"damageRecovery":0},
+      "renderTemplate":"/leaf.config", "renderParameters":{}
+    })");
+    writeAsset("leaf.config", R"({
+      "texture":"/leaf.png", "representativePiece":"body", "rules":{},
+      "pieces":{"body":{"textureSize":[8,8],"texturePosition":[0,0]}},
+      "matches":[["main",[{"matchAllPoints":[],"pieces":[["body",[0,0]]]}]]]
+    })");
+    Buffer leafPng;
+    checked(Image::filled({8, 8}, Vec4B(40, 200, 40, 255)).write_png(logger, leafPng));
+    checked(File::write_file(leafPng.take_data(), File::relative_to(overlay, "leaf.png")));
+
+    Root::Settings settings{};
+    settings.assetSources = {overlay};
+    settings.assetsSettings.assetTimeToLive = 600;
+    settings.assetsSettings.allowRemoteAssets = false;
+    settings.defaultConfiguration = json(R"({
+      "enhancedLighting": false, "waterEffects": true,
+      "waterReflectionStrength": 1, "waterRefractionStrength": 2,
+      "waterShadowStrength": 1, "waterShadowDirection": [-0.6, 0.8]
+    })");
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.logLevel = LogLevel::Error;
+    auto root = checked(Root::create(std::move(settings)));
+    auto configuration = checked(root->configuration());
+    auto painter = checked(WorldPainter::create(*root));
+    checked(painter->render_init(renderer));
+    load_water_surface_config();
+    load_water_surface_effects();
+
+    WorldRenderData frame{};
+    frame.geometry = WorldGeometry(128, 128);
+    frame.tileMinPosition = {0, 0};
+    checked(frame.tiles.set_size({24, 16}));
+    RenderTile air{};
+    air.foreground = air.background = EMPTY_MATERIAL_ID;
+    air.foregroundMod = air.backgroundMod = NO_MOD_ID;
+    frame.tiles.fill(air);
+    auto tile_at = [&](Vec2I position) -> RenderTile& {
+        return frame.tiles(position.x(), position.y());
+    };
+    for (int x = 6; x < 10; ++x)
+        for (int y = 8; y < 11; ++y) {
+            auto& tile = tile_at({x, y});
+            tile = air;
+            tile.liquidId = 1;
+            tile.liquidLevel = 255;
+        }
+    for (int x = 11; x < 14; ++x)
+        for (int y = 8; y < 11; ++y) {
+            auto& tile = tile_at({x, y});
+            tile = air;
+            tile.liquidId = 2;
+            tile.liquidLevel = 255;
+        }
+    // A partial opted-in tile over a partial non-opted tile keeps the legacy
+    // centered-square shape; the same tile over a full non-opted tile is
+    // bottom-anchored. Shape is explicit per tile, so neither depends on the
+    // lower liquid's opt-in state.
+    tile_at({11, 9}).liquidLevel = 128;
+    for (auto position : {Vec2I{11, 10}, Vec2I{12, 10}}) {
+        auto& tile = tile_at(position);
+        tile = air;
+        tile.liquidId = 1;
+        tile.liquidLevel = 128;
+    }
+    // A non-empty, non-blocking foreground below still selects the bottom
+    // anchored shape even though its liquid is partial and non-opted.
+    tile_at({13, 9}).foreground = 3;
+    tile_at({13, 9}).liquidLevel = 128;
+    {
+        auto& tile = tile_at({13, 10});
+        tile = air;
+        tile.liquidId = 1;
+        tile.liquidLevel = 128;
+    }
+    frame.isFullbright = true;
+    auto& sky = frame.skyRenderData;
+    sky.dayLevel = sky.skyAlpha = 1;
+    sky.topRectColor = sky.bottomRectColor = Color::PALETTE_BLACK;
+    sky.flashColor = Color::PALETTE_CLEAR;
+    constexpr Vec2F CENTER{9, 9};
+    constexpr Vec2F OVERLAY_POSITION{7.5f, 9.0f};
+    frame.foregroundOverlays.push_back(
+        Drawable::make_poly(PolyF(RectF(-0.25f, -0.25f, 0.25f, 0.25f)), Color::rgb(255, 0, 255),
+                            OVERLAY_POSITION));
+    painter->camera().set_screen_size({WIDTH, HEIGHT});
+    painter->camera().set_pixel_ratio(1.0f);
+    painter->set_camera_position(frame.geometry, CENTER);
+
+    auto paint = [&] {
+        checked(renderer->start_frame());
+        select("world");
+        checked(painter->render(frame, [] { return std::expected<bool, StarException>(true); }));
+        select("interface");
+        auto size = painter->camera().screen_size();
+        return pixels(size.x(), size.y());
+    };
+    auto sample = [&](std::vector<Pixel> const& image, Vec2F world, unsigned width = WIDTH) {
+        auto pixel = painter->camera().world_to_screen(world);
+        return image[static_cast<unsigned>(pixel.y()) * width + static_cast<unsigned>(pixel.x())];
+    };
+    constexpr Vec2F WATER_SAMPLE{6.5f, 9.0f};
+    constexpr Vec2F LEGACY_SAMPLE{11.5f, 9.0f};
+    constexpr Vec2F DRY_SAMPLE{4.5f, 6.5f};
+    constexpr Vec2F CENTERED_INSIDE{11.5f, 10.26f};
+    constexpr Vec2F CENTERED_OUTSIDE{11.1f, 10.9f};
+    constexpr Vec2F BOTTOM_INSIDE{12.1f, 10.1f};
+    constexpr Vec2F PLATFORM_INSIDE{13.1f, 10.1f};
+
+    auto overlay_pixel = painter->camera().world_to_screen(OVERLAY_POSITION);
+    auto enabled = paint();
+    expect_pixel(enabled, WIDTH, overlay_pixel.x(), overlay_pixel.y(), {255, 0, 255, 255}, 0);
+    checked(configuration->set("waterEffects", false));
+    auto disabled = paint();
+    expect_pixel(disabled, WIDTH, overlay_pixel.x(), overlay_pixel.y(), {255, 0, 255, 255}, 0);
+    EXPECT_NE(sample(enabled, WATER_SAMPLE), sample(disabled, WATER_SAMPLE));
+    EXPECT_EQ(sample(enabled, LEGACY_SAMPLE), sample(disabled, LEGACY_SAMPLE));
+    EXPECT_EQ(sample(enabled, DRY_SAMPLE), sample(disabled, DRY_SAMPLE));
+    EXPECT_NE(sample(enabled, CENTERED_INSIDE), sample(disabled, CENTERED_INSIDE));
+    EXPECT_EQ(sample(enabled, CENTERED_OUTSIDE), sample(disabled, CENTERED_OUTSIDE));
+    EXPECT_NE(sample(enabled, BOTTOM_INSIDE), sample(disabled, BOTTOM_INSIDE));
+    EXPECT_NE(sample(enabled, PLATFORM_INSIDE), sample(disabled, PLATFORM_INSIDE));
+
+    // Re-enabling and reloading retained effects must not keep a retired mask.
+    checked(configuration->set("waterEffects", true));
+    EXPECT_EQ(paint(), enabled);
+    load_water_surface_effects();
+    EXPECT_EQ(paint(), enabled);
+
+    // A real light-map generation exercises the independent world, reflection
+    // and water light states. Constant white light keeps the overlay exact.
+    frame.isFullbright = false;
+    frame.lightMap = Lightmap(4, 4);
+    for (unsigned y = 0; y != 4; ++y)
+        for (unsigned x = 0; x != 4; ++x)
+            checked(frame.lightMap.set(x, y, Vec3F::filled(1.0f)));
+    frame.lightMinPosition = {0, 0};
+    frame.lightMapRevision = LightmapRevision{1, 1};
+    auto litEnabled = paint();
+    expect_pixel(litEnabled, WIDTH, overlay_pixel.x(), overlay_pixel.y(), {255, 0, 255, 255}, 2);
+    checked(configuration->set("waterEffects", false));
+    auto litDisabled = paint();
+    EXPECT_NE(sample(litEnabled, WATER_SAMPLE), sample(litDisabled, WATER_SAMPLE));
+    EXPECT_EQ(sample(litEnabled, LEGACY_SAMPLE), sample(litDisabled, LEGACY_SAMPLE));
+    EXPECT_EQ(sample(litEnabled, CENTERED_OUTSIDE), sample(litDisabled, CENTERED_OUTSIDE));
+    EXPECT_NE(sample(litEnabled, BOTTOM_INSIDE), sample(litDisabled, BOTTOM_INSIDE));
+    checked(configuration->set("waterEffects", true));
+    frame.isFullbright = true;
+    frame.lightMapRevision.reset();
+
+    // Resizing allocates new surface targets; the opt-in liquid boundary and the
+    // foreground overlay are re-evaluated against the new maps.
+    constexpr Vec2U SMALLER{80, 48};
+    resize(SMALLER);
+    painter->camera().set_screen_size(SMALLER);
+    painter->set_camera_position(frame.geometry, CENTER);
+    auto resizedEnabled = paint();
+    overlay_pixel = painter->camera().world_to_screen(OVERLAY_POSITION);
+    expect_pixel(resizedEnabled, SMALLER[0], overlay_pixel.x(), overlay_pixel.y(),
+                 {255, 0, 255, 255}, 0);
+    checked(configuration->set("waterEffects", false));
+    auto resizedDisabled = paint();
+    EXPECT_NE(sample(resizedEnabled, WATER_SAMPLE, SMALLER[0]),
+              sample(resizedDisabled, WATER_SAMPLE, SMALLER[0]));
+    EXPECT_EQ(sample(resizedEnabled, LEGACY_SAMPLE, SMALLER[0]),
+              sample(resizedDisabled, LEGACY_SAMPLE, SMALLER[0]));
+    EXPECT_EQ(sample(resizedEnabled, DRY_SAMPLE, SMALLER[0]),
+              sample(resizedDisabled, DRY_SAMPLE, SMALLER[0]));
+    EXPECT_NE(sample(resizedEnabled, CENTERED_INSIDE, SMALLER[0]),
+              sample(resizedDisabled, CENTERED_INSIDE, SMALLER[0]));
+    EXPECT_EQ(sample(resizedEnabled, CENTERED_OUTSIDE, SMALLER[0]),
+              sample(resizedDisabled, CENTERED_OUTSIDE, SMALLER[0]));
+    EXPECT_NE(sample(resizedEnabled, BOTTOM_INSIDE, SMALLER[0]),
+              sample(resizedDisabled, BOTTOM_INSIDE, SMALLER[0]));
+    EXPECT_NE(sample(resizedEnabled, PLATFORM_INSIDE, SMALLER[0]),
+              sample(resizedDisabled, PLATFORM_INSIDE, SMALLER[0]));
+    checked(configuration->set("waterEffects", true));
+}
+
 }  // namespace

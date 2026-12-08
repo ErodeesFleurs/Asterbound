@@ -78,6 +78,11 @@ function patch(config)
   -- VSync is staged alongside the render limit; existing live toggles stay live.
   shift(clone(layout, "hdrLabel", "vsyncLabel"), 98).value = "VSYNC"
   shift(clone(layout, "hdrCheckbox", "vsyncCheckbox"), 99)
+  -- Optional native surface passes; these are staged until Apply.
+  shift(clone(layout, "hdrLabel", "enhancedLightingLabel"), 236, 44).value = "MATERIAL OPTICS"
+  shift(clone(layout, "hdrCheckbox", "enhancedLightingCheckbox"), 236, 44)
+  shift(clone(layout, "enhancedLightingLabel", "waterEffectsLabel"), 98).value = "WATER EFFECTS"
+  shift(clone(layout, "enhancedLightingCheckbox", "waterEffectsCheckbox"), 99)
 
   -- Create shader menu button
   shift(moveto(clone(layout, "accept", "showShadersMenu"), layout.interfaceScaleSlider), 112, -2).caption = "Shaders"

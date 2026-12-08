@@ -164,7 +164,8 @@ private:
     bool is_held_action_taken_(InterfaceAction action) const;
 
     [[nodiscard]] std::expected<void, StarException> update_camera_(float dt);
-    [[nodiscard]] std::expected<CameraSmoothingSettings, StarException> camera_smoothing_settings_();
+    [[nodiscard]] std::expected<CameraSmoothingSettings, StarException>
+    camera_smoothing_settings_();
     void restore_presented_camera_();
 
     std::unique_ptr<Root> root_;
@@ -229,6 +230,8 @@ private:
     std::optional<PresentedCamera> inputCamera_;
     float appliedRenderFpsLimit_ = -1.0f;
     bool appliedVSync_ = true;
+    // Disengaged before render_init. Disabled water owns no scene-copy targets.
+    std::optional<bool> waterEffectsLoaded_;
 
     unsigned framesSkipped_ = 0;
     float minInterfaceScale_ = 2;

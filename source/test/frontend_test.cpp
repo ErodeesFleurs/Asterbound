@@ -129,6 +129,7 @@ import star.application;
 import star.application_controller;
 import star.input;
 import star.options_menu;
+import star.graphics_menu;
 import star.label_widget;
 import star.ordered_set;
 import star.main_application;
@@ -1149,6 +1150,84 @@ const GameTestRegistration HEAD_ROTATION_OPTIONS(
     "OptionsMenuTest", "HeadRotationTracksConfigAcrossReload",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_head_rotation_options); });
 
+void exercise_surface_optics_options(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory) << directory.error().what();
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto settings = fixture.root_settings();
+    settings.storageDirectory = File::relative_to(*directory, "storage");
+    settings.runtimeConfigFile = "surface-options.config";
+    settings.logDirectory.reset();
+    settings.logFile.reset();
+    settings.includeUGC = false;
+    settings.defaultConfiguration =
+        json_merge(settings.defaultConfiguration,
+                   JsonObject{{"bindings", JsonObject{}},
+                              {"fullscreenResolution", JsonArray{800, 600}},
+                              {"windowedResolution", JsonArray{800, 600}},
+                              {"fullscreen", false},
+                              {"borderless", false},
+                              {"maximized", false},
+                              {"speechBubbles", true}});
+    auto created = Root::create(std::move(settings));
+    ASSERT_TRUE(created) << created.error().what();
+    auto& root = **created;
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration);
+    auto input = Input::create(root);
+    ASSERT_TRUE(input) << input.error().what();
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    auto manager = PaneManager::create(**context);
+    ASSERT_TRUE(manager) << manager.error().what();
+    auto menu = GraphicsMenu::create(**context, **manager, {});
+    ASSERT_TRUE(menu) << menu.error().what();
+    auto displayed = (*manager)->display_pane(PaneLayer::Window, *menu, {});
+    ASSERT_TRUE(displayed) << displayed.error().what();
+    auto material = (*menu)->require_child<ButtonWidget>("enhancedLightingCheckbox");
+    auto water = (*menu)->require_child<ButtonWidget>("waterEffectsCheckbox");
+    ASSERT_TRUE(material && water);
+    auto press = [&](String const& name) -> std::expected<void, StarException> {
+        auto button = (*menu)->require_child<ButtonWidget>(name);
+        if (!button)
+            return std::unexpected(std::move(button.error()));
+        if (auto result = (*button)->set_pressed(true); !result)
+            return result;
+        return (*button)->set_pressed(false);
+    };
+    std::array<String, 2> const controls{"enhancedLightingCheckbox", "waterEffectsCheckbox"};
+    for (auto const& control : controls)
+        ASSERT_TRUE(press(control));
+    EXPECT_TRUE((*material)->is_checked());
+    EXPECT_TRUE((*water)->is_checked());
+    // Changes remain staged; cancelling and reopening must restore both controls.
+    EXPECT_EQ((*configuration)->get("enhancedLighting", false), Json(false));
+    EXPECT_EQ((*configuration)->get("waterEffects", false), Json(false));
+    ASSERT_TRUE(press("cancel"));
+    ASSERT_TRUE((*menu)->show());
+    EXPECT_FALSE((*material)->is_checked());
+    EXPECT_FALSE((*water)->is_checked());
+    for (auto const& control : controls)
+        ASSERT_TRUE(press(control));
+    ASSERT_TRUE(press("accept"));
+    EXPECT_EQ((*configuration)->get("enhancedLighting"), Json(true));
+    EXPECT_EQ((*configuration)->get("waterEffects"), Json(true));
+    ASSERT_TRUE((*menu)->show());
+    EXPECT_TRUE((*material)->is_checked());
+    EXPECT_TRUE((*water)->is_checked());
+    ASSERT_TRUE((*menu)->render((*menu)->screen_bound_rect()));
+    // Disable through the same controls, rather than only checking a JSON write.
+    for (auto const& control : controls)
+        ASSERT_TRUE(press(control));
+    ASSERT_TRUE(press("accept"));
+    EXPECT_EQ((*configuration)->get("enhancedLighting"), Json(false));
+    EXPECT_EQ((*configuration)->get("waterEffects"), Json(false));
+}
+
+const GameTestRegistration SURFACE_OPTICS_OPTIONS(
+    "GraphicsMenuTest", "SurfaceOpticsApplyAndCancel",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_surface_optics_options); });
+
 void exercise_fractional_wrap_width(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration);
@@ -1556,7 +1635,7 @@ public:
             !written)
             return std::unexpected(std::move(written.error()));
         auto root = create_private_overlay_root(fixture.root_settings(), surface->directory_,
-                                               overlay, "wire-surface.config");
+                                                overlay, "wire-surface.config");
         if (!root)
             return std::unexpected(std::move(root.error()));
         surface->root_ = std::move(*root);
@@ -1604,8 +1683,9 @@ public:
             return std::unexpected(std::move(start.error()));
         if (auto started = surface->world->handle_incoming_packets(*start); !started)
             return std::unexpected(std::move(started.error()));
-        if (auto acknowledged = (*server)->handle_incoming_packets(
-                MIN_CLIENT_CONNECTION_ID, surface->world->get_outgoing_packets());
+        if (auto acknowledged =
+                (*server)->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID,
+                                                   surface->world->get_outgoing_packets());
             !acknowledged)
             return std::unexpected(std::move(acknowledged.error()));
 
@@ -1621,7 +1701,8 @@ public:
         surface->painter_ = std::move(*painter);
         surface->painter_->camera().set_world_geometry(surface->world->geometry());
         surface->painter_->camera().set_screen_size(surface->renderer.screen_size());
-        auto pane = WirePane::create(*surface->context_, surface->world, *player, surface->painter_);
+        auto pane =
+            WirePane::create(*surface->context_, surface->world, *player, surface->painter_);
         if (!pane)
             return std::unexpected(std::move(pane.error()));
         surface->pane = std::move(*pane);
@@ -1639,21 +1720,23 @@ public:
             return std::unexpected(std::move(objects.error()));
         // Load the same orientation even on an occupied tile, just as stored
         // objects can overlap. Keep the actual Object node/state implementation.
-        auto object = (*objects)->disk_load_object(JsonObject{
-            {"name", "wire-surface-object"},
-            {"tilePosition", json_from_vec2i(origin + offset)},
-            {"orientationIndex", 0},
-            {"direction", "left"},
-            {"parameters",
-             JsonObject{{"inputNodes", input ? JsonArray{json_from_vec2i(*input)} : JsonArray{}},
-                        {"outputNodes", output ? JsonArray{json_from_vec2i(*output)} : JsonArray{}},
-                        {"inputNodesConfig",
-                         JsonArray{JsonObject{{"color", JsonArray{0, 0, 255}}}}},
-                        {"outputNodesConfig",
-                         JsonArray{JsonObject{{"color", JsonArray{0, 255, 0}}}}}}},
-            {"inputWireNodes", JsonArray{}},
-            {"outputWireNodes",
-             JsonArray{JsonObject{{"connections", JsonArray{}}, {"state", true}}}}});
+        auto object = (*objects)->disk_load_object(
+            JsonObject{{"name", "wire-surface-object"},
+                       {"tilePosition", json_from_vec2i(origin + offset)},
+                       {"orientationIndex", 0},
+                       {"direction", "left"},
+                       {"parameters",
+                        JsonObject{{"inputNodes",
+                                    input ? JsonArray{json_from_vec2i(*input)} : JsonArray{}},
+                                   {"outputNodes",
+                                    output ? JsonArray{json_from_vec2i(*output)} : JsonArray{}},
+                                   {"inputNodesConfig",
+                                    JsonArray{JsonObject{{"color", JsonArray{0, 0, 255}}}}},
+                                   {"outputNodesConfig",
+                                    JsonArray{JsonObject{{"color", JsonArray{0, 255, 0}}}}}}},
+                       {"inputWireNodes", JsonArray{}},
+                       {"outputWireNodes",
+                        JsonArray{JsonObject{{"connections", JsonArray{}}, {"state", true}}}}});
         if (!object)
             return std::unexpected(std::move(object.error()));
         if (auto added = world->add_entity(*object); !added)
@@ -1673,8 +1756,8 @@ public:
         return painter_->camera().world_to_screen(center_of_tile(origin + offset));
     }
 
-    std::expected<WireConnector::SwingResult, StarException>
-    swing_at(Vec2F worldPosition, FireMode mode) {
+    std::expected<WireConnector::SwingResult, StarException> swing_at(Vec2F worldPosition,
+                                                                      FireMode mode) {
         auto const button = mode == FireMode::Primary ? MouseButton::Left : MouseButton::Right;
         auto event = pane->send_event(
             MouseButtonDownEvent{button, painter_->camera().world_to_screen(worldPosition)});
@@ -1749,8 +1832,9 @@ void exercise_wire_direction(GameTest& fixture, Application const& application) 
                             Object const& input) {
         auto begin = surface.screen(output.tile_position() - surface.origin);
         auto end = surface.screen(input.tile_position() - surface.origin + Vec2I{0, 1});
-        return std::ranges::count_if(stripes,
-                                     [&](auto const& stripe) { return matches_wire(stripe, begin, end); });
+        return std::ranges::count_if(stripes, [&](auto const& stripe) {
+            return matches_wire(stripe, begin, end);
+        });
     };
     ASSERT_TRUE(connect_wire_objects(*first, *second));
     auto outputFirst = surface.capture_wires();
@@ -1798,7 +1882,8 @@ void exercise_wire_offscreen(GameTest& fixture, Application const& application) 
     ASSERT_EQ(stripes->size(), 6u);
     for (std::size_t i = 0; i != 3; ++i) {
         EXPECT_TRUE(matches_wire((*stripes)[i], surface.screen({0, 0}), surface.screen({24, -3})));
-        EXPECT_TRUE(matches_wire((*stripes)[3 + i], surface.screen({0, 0}), surface.screen({24, 6})));
+        EXPECT_TRUE(
+            matches_wire((*stripes)[3 + i], surface.screen({0, 0}), surface.screen({24, 6})));
     }
     EXPECT_GT((*stripes)[0].color[0], 0);
     EXPECT_EQ((*stripes)[0].color[1], 0);
@@ -1862,7 +1947,7 @@ void exercise_wire_chaining(GameTest& fixture, Application const& application) {
         return surface.swing_at(center_of_tile(surface.origin + offset), mode);
     };
     ASSERT_EQ(swing({0, 0}), WireConnector::Connect);
-    EXPECT_EQ(swing({0, 1}), WireConnector::Mismatch);  // Same entity, opposite direction.
+    EXPECT_EQ(swing({0, 1}), WireConnector::Mismatch);   // Same entity, opposite direction.
     EXPECT_EQ(swing({-6, 0}), WireConnector::Mismatch);  // Different entity, same direction.
     EXPECT_TRUE(surface.pane->connecting());
     ASSERT_EQ(swing({-6, 1}), WireConnector::Connect);
@@ -1904,18 +1989,21 @@ void exercise_wire_chaining(GameTest& fixture, Application const& application) {
     EXPECT_EQ(stripes->size(), 6u);  // Existing wires only; no lingering preview.
 }
 
-const GameTestRegistration WIRE_DIRECTION(
-    "WirePane", "DrawsBothVisitOrdersAndReciprocalWires",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_direction); });
-const GameTestRegistration WIRE_OFFSCREEN(
-    "WirePane", "DrawsOutputOnlyWithIndependentEdgeColors",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_offscreen); });
-const GameTestRegistration WIRE_OVERLAP(
-    "WirePane", "ResolvesTheSameOverlappingPendingSourceForUpdateAndRender",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_overlap); });
-const GameTestRegistration WIRE_CHAINING(
-    "WirePane", "KeepsTheOriginalSourceUntilRightClick",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_chaining); });
+const GameTestRegistration
+    WIRE_DIRECTION("WirePane", "DrawsBothVisitOrdersAndReciprocalWires", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_wire_direction);
+    });
+const GameTestRegistration
+    WIRE_OFFSCREEN("WirePane", "DrawsOutputOnlyWithIndependentEdgeColors", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_wire_offscreen);
+    });
+const GameTestRegistration
+    WIRE_OVERLAP("WirePane", "ResolvesTheSameOverlappingPendingSourceForUpdateAndRender",
+                 [](GameTest& fixture) { run_surface_scenario(fixture, exercise_wire_overlap); });
+const GameTestRegistration WIRE_CHAINING("WirePane", "KeepsTheOriginalSourceUntilRightClick",
+                                         [](GameTest& fixture) {
+                                             run_surface_scenario(fixture, exercise_wire_chaining);
+                                         });
 
 void exercise_character_focus_handoff(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();

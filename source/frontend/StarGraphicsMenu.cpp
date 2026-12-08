@@ -344,13 +344,16 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
                                      localChanges_.set("fullscreen", !checked);
                                  return sync_gui_();
                              });
-    // Texture settings and presentation timing remain staged until Apply.
+    // Texture, surface optics and presentation timing remain staged until Apply.
     for (auto const& [callback, key] :
          {std::pair{std::string_view("textureLimitCheckbox"),
                     std::string_view("limitTextureAtlasSize")},
           std::pair{std::string_view("multiTextureCheckbox"),
                     std::string_view("useMultiTexturing")},
-          std::pair{std::string_view("vsyncCheckbox"), std::string_view("vsync")}}) {
+          std::pair{std::string_view("vsyncCheckbox"), std::string_view("vsync")},
+          std::pair{std::string_view("enhancedLightingCheckbox"),
+                    std::string_view("enhancedLighting")},
+          std::pair{std::string_view("waterEffectsCheckbox"), std::string_view("waterEffects")}}) {
         reader.register_callback(callback,
                                  [this, callback,
                                   key](Widget&) -> std::expected<void, StarException> {
@@ -522,6 +525,8 @@ StringList const GraphicsMenu::CONFIG_KEYS = {"fullscreenResolution",
                                               "monochromeLighting",
                                               "newLighting",
                                               "hdr",
+                                              "enhancedLighting",
+                                              "waterEffects",
                                               "renderOutput",
                                               "renderExposure",
                                               "hdrPaperWhite",
@@ -558,6 +563,12 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
     localChanges_.set("renderExposure", preferences.output.exposure);
     localChanges_.set("hdrPaperWhite", preferences.output.paperWhiteNits);
     localChanges_.set("hdrPeakLuminance", preferences.output.peakNits);
+    for (auto const& key : std::array<String, 2>{"enhancedLighting", "waterEffects"}) {
+        auto value = settings.get_bool(key, false);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        localChanges_.set(key, *value);
+    }
     auto rate = preferences.fpsLimit;
     localChanges_.set("renderFpsLimit", rate);
     // Include the exact configured value, rather than rounding custom limits to a preset.
@@ -758,6 +769,9 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
           std::pair{std::string_view("fullscreenCheckbox"), std::string_view("fullscreen")},
           std::pair{std::string_view("borderlessCheckbox"), std::string_view("borderless")},
           std::pair{std::string_view("vsyncCheckbox"), std::string_view("vsync")},
+          std::pair{std::string_view("enhancedLightingCheckbox"),
+                    std::string_view("enhancedLighting")},
+          std::pair{std::string_view("waterEffectsCheckbox"), std::string_view("waterEffects")},
           std::pair{std::string_view("textureLimitCheckbox"),
                     std::string_view("limitTextureAtlasSize")},
           std::pair{std::string_view("antiAliasingCheckbox"), std::string_view("antiAliasing")},

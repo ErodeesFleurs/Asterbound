@@ -9,12 +9,14 @@ layout(location = 1) flat out int fragmentTextureIndex;
 layout(location = 2) out vec4 fragmentColor;
 layout(location = 3) out float fragmentLightMapMultiplier;
 layout(location = 4) out vec2 fragmentLightMapCoordinate;
+layout(location = 5) out vec2 fragmentScreenCoordinate;
 void main() {
   vec2 screenPosition = (vertexTransform * vec3(vertexPosition, 1.0)).xy;
   if (vertexRounding) {
     if (((vertexData >> 3) & 1) == 1) screenPosition.x = round(screenPosition.x);
     if (((vertexData >> 4) & 1) == 1) screenPosition.y = round(screenPosition.y);
   }
+  fragmentScreenCoordinate = screenPosition;
   fragmentLightMapMultiplier = float((vertexData >> 2) & 1);
   int index = vertexData & 3;
   fragmentLightMapCoordinate = (screenPosition - lightMapOffset) / lightMapScale;
