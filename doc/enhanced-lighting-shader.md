@@ -63,9 +63,10 @@ not color-based water detection.
   terrain but excludes UI and later overlays.
 - Per-channel Beer–Lambert attenuation increases with depth below a known surface.
 
-Only explicitly opted-in liquids use this path. Vanilla water has an optical
-patch; other liquids retain legacy rendering unless a mod adds its own
-top-level `opticalProperties` object. See `liquids/water.liquid.patch` for an example.
+Only explicitly opted-in liquids use this path. All vanilla liquids ship a
+per-liquid optical patch; modded liquids retain legacy rendering unless they
+add their own top-level `opticalProperties` object. See
+`liquids/water.liquid.patch` for the format.
 
 The client allocates the scene-copy targets only when water effects are enabled.
 Disabling the setting releases those targets. The fullscreen atmosphere/bloom

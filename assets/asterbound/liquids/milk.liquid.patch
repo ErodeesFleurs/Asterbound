@@ -1,0 +1,8 @@
+{
+  "opticalProperties": {
+    "absorption": [0.12, 0.12, 0.13],
+    "reflectivity": 0.16,
+    "refractionStrength": 0.04,
+    "roughness": 0.85
+  }
+}

@@ -39,6 +39,6 @@ but its name-based classifications are not measured physical properties.
 
 Liquids opt in separately through a top-level `opticalProperties` object;
 their water pass uses fill, open surface height, occlusion and depth data.
-See the [surface effects guide](enhanced-lighting-shader.md) and bundled water
-liquid patch for activation and limitations.
+See the [surface effects guide](enhanced-lighting-shader.md) and the bundled
+per-liquid patches for activation and limitations.
 
