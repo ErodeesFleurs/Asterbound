@@ -393,7 +393,9 @@ replacement with the same entity ID.
 
 Animator includes may share a common file across branches. A repeated file on the active include chain is a cycle, not a request to silently omit the file. Likewise, `anchorPart` is resolved for the active pose: a shared parent is valid, but a cyclic chain is an error. Image alignment follows the active part's `centered` property even when two states use the same sprite. A literal `processingDirectives` string does not require a tag to take effect.
 
-A non-positive animation state `cycle` holds frame 0 instead of failing to load. Upstream accepted these authored states and sometimes computed non-finite progress for them; Asterbound keeps the state static, never divides by the cycle and never runs `fmod` on a zero modulus. Frame counts still require a positive `int`, and cycles outside the finite `float` range remain errors. Animation state errors name the state type and state; monster and humanoid animation errors also name the owning monster type or species.
+A non-positive animation state `cycle` holds frame 0 instead of failing to load; a non-positive `transition` still advances to its target on the next update, matching the authored zero-duration transition. Upstream accepted these states and sometimes computed non-finite progress for them; Asterbound never divides by the cycle and never runs `fmod` on a zero modulus. Frame counts still require a positive `int`, and cycles outside the finite `float` range remain errors. Animation state errors name the state type and state; monster and humanoid animation errors also name the owning monster type or species.
+
+Object orientation `animationCycle` follows the same finite rule: a non-positive value holds the first frame and keeps the timer at zero, so static objects no longer need a positive-cycle substitute.
 
 Presentation alpha is sampled after the synchronous main-thread ImGui backend
 handshake and renderer frame setup, immediately before application draw

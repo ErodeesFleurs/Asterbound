@@ -500,10 +500,10 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
         if (!cycle)
             return std::unexpected(
                 std::move(cycle.error()).with_context("Reading object orientation animationCycle"));
-        if (!is_finite(*cycle) || *cycle <= 0.0f)
+        if (!is_finite(*cycle))
             return std::unexpected(
                 ObjectException::format("Object '{}' orientation {} animationCycle must be finite "
-                                        "and positive as a float",
+                                        "as a float",
                                         path, res.size()));
         orientation->animationCycle = *cycle;
         if (auto containsResult = orientationSettings.contains("spaces"); !containsResult)

@@ -899,7 +899,8 @@ namespace {
 #pragma float_control(precise, on, push)
 int object_animation_frame(float timer, ObjectOrientation const& orientation) {
     int last = orientation.frames - 1;
-    if (!(timer > 0.0f) || last == 0)
+    // A non-positive cycle holds the first frame; the authored static orientations use it.
+    if (orientation.animationCycle <= 0.0f || !(timer > 0.0f) || last == 0)
         return 0;
     if (timer >= orientation.animationCycle)
         return last;
@@ -909,6 +910,8 @@ int object_animation_frame(float timer, ObjectOrientation const& orientation) {
 }
 
 float advance_object_animation(float timer, float elapsed, float cycle) {
+    if (cycle <= 0.0f)
+        return 0.0f;
     float next = timer + elapsed;
     if (next >= 0.0f && next < cycle)
         return next;

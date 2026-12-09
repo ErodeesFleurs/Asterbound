@@ -3373,6 +3373,20 @@ const GameTestRegistration ASSETS_ANIMATION_DURATION_LIMITS(
             EXPECT_EQ(frame->get().frame, 0u);
             EXPECT_FLOAT_EQ(frame->get().frameProgress, 0.f);
         }
+        // A zero-duration transition still advances to its target on the next update.
+        auto transitionConfig = Json::parse(R"({
+            "stateTypes":{"movement":{"default":"firing","states":{
+              "firing":{"frames":2,"cycle":0,"mode":"transition","transition":"armed"},
+              "armed":{"frames":1,"cycle":1,"mode":"end"}}}}})");
+        ASSERT_TRUE(transitionConfig);
+        auto transition = AnimatedPartSet::create(*transitionConfig, 1);
+        ASSERT_TRUE(transition);
+        ASSERT_TRUE(transition->update(0.1f));
+        AnimatedPartSet::Sample transitionSample;
+        transition->prepare_sample(transitionSample, 0.5f);
+        auto armed = transition->active_state("movement", transitionSample);
+        ASSERT_TRUE(armed);
+        EXPECT_EQ(armed->get().stateName, String("armed"));
         // State diagnostics name the state type and state.
         auto badFrames = create(0, 1, "end");
         ASSERT_FALSE(badFrames);

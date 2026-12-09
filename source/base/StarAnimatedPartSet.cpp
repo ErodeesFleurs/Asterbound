@@ -508,8 +508,7 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
     // Only transitions can fail. Check them before touching timers or logical caches.
     for (auto const& [name, type] : stateTypes_) {
         auto const& state = *type.activeStateReference;
-        if (state.cycle > 0 && state.animationMode == Transition &&
-            type.activeState.timer + dt > state.cycle) {
+        if (state.animationMode == Transition && type.activeState.timer + dt > state.cycle) {
             auto next = type.states.get(state.transitionState);
             if (!next)
                 return std::unexpected(std::move(next.error()));
@@ -521,10 +520,19 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
         auto const& state = *stateType.activeStateReference;
         if (state.cycle <= 0) {
             // Mods use zero (and occasionally negative) cycles to hold frame 0, as upstream
-            // silently did. Keep the state static without dividing by the cycle or running
-            // fmod on a zero modulus.
+            // silently did. Keep non-transition states static without dividing by the cycle or
+            // running fmod on a zero modulus; a zero-duration transition still advances on the
+            // next update, matching the authored intent.
             stateType.activeState.timer = 0.0f;
             stateType.previousTimer = stateType.timerAdvance = 0;
+            if (state.animationMode == Transition && dt > 0) {
+                auto next = stateType.states.get(state.transitionState);
+                if (!next)
+                    return std::unexpected(std::move(next.error()));
+                stateType.activeState.stateName = state.transitionState;
+                stateType.activeStateReference = next->get();
+                stateType.activeStateDirty = true;
+            }
             continue;
         }
 
@@ -563,8 +571,7 @@ finish_cursor(AnimatedPartSet::StateType const& type) {
     FinishedAnimationCursor cursor{std::cref(type.activeState.stateName),
                                    std::cref(type.activeStateReference), type.activeState.timer};
     auto remaining = type.states.size();
-    while (cursor.definition.get()->cycle > 0 &&
-           cursor.definition.get()->animationMode == AnimatedPartSet::Transition) {
+    while (cursor.definition.get()->animationMode == AnimatedPartSet::Transition) {
         if (remaining-- == 0)
             return std::unexpected(AnimatedPartSetException("Cyclic animation transition"));
         auto const& name = cursor.definition.get()->transitionState;

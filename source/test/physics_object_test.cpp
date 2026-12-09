@@ -438,9 +438,14 @@ const GameTestRegistration OBJECT_ORIENTATION_NUMBERS(
         };
         for (auto frames : {Json(0), Json(-1), Json(1.5), Json(std::int64_t{1} << 31), Json(nan)})
             rejects({{"frames", frames}}, "frames");
-        for (double cycle :
-             {0.0, -0.5, 0x1p-160, std::numeric_limits<double>::max(), nan, infinity})
+        for (double cycle : {std::numeric_limits<double>::max(), nan, infinity})
             rejects({{"animationCycle", cycle}}, "animationCycle");
+        // Non-positive finite cycles hold the first frame instead of failing to load.
+        for (double cycle : {0.0, -0.5, 0x1p-160}) {
+            auto parsed = parse({{"animationCycle", cycle}, {"frames", 2}});
+            ASSERT_TRUE(parsed) << cycle;
+            EXPECT_EQ(parsed->front()->frames, 2);
+        }
         for (auto emitter :
              {JsonObject{{"emissionRate", infinity}}, JsonObject{{"emissionRate", 0x1p-140}},
               JsonObject{{"emissionRate", std::numeric_limits<float>::max()},
