@@ -87,18 +87,24 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             if (!frames)
                 return std::unexpected(std::move(frames.error()));
             if (*frames < 1 || *frames > std::numeric_limits<int>::max())
-                return std::unexpected(
-                    AnimatedPartSetException("Animation frame count out of range"));
+                return std::unexpected(AnimatedPartSetException(
+                    Star::format("Animation frame count out of range for state '{}/{}'",
+                                 stateTypeName, stateName)));
             newState->frames = *frames;
             auto cycle = stateConfig.get_double("cycle", 1.0);
             if (!cycle)
                 return std::unexpected(std::move(cycle.error()));
             // Check the original binary64 representation before narrowing under fast-math.
+            // Non-finite values and magnitudes beyond the finite float range cannot be stored
+            // without changing the state's timing; a non-positive finite cycle is static.
             constexpr auto MAXIMUM_CYCLE = std::bit_cast<std::uint64_t>(
                 static_cast<double>(std::numeric_limits<float>::max()));
-            if (std::bit_cast<std::uint64_t>(*cycle) > MAXIMUM_CYCLE)
-                return std::unexpected(
-                    AnimatedPartSetException("Animation cycle must be nonnegative and finite"));
+            constexpr auto SIGN_BIT = std::uint64_t{1} << 63;
+            if ((std::bit_cast<std::uint64_t>(*cycle) & ~SIGN_BIT) > MAXIMUM_CYCLE)
+                return std::unexpected(AnimatedPartSetException(
+                    Star::format("Animation cycle must be finite and representable "
+                                 "for state '{}/{}'",
+                                 stateTypeName, stateName)));
             newState->cycle = static_cast<float>(*cycle);
             auto modeName = stateConfig.get_string("mode", "end");
             if (!modeName)
@@ -107,9 +113,6 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             if (!mode)
                 return std::unexpected(std::move(mode.error()));
             newState->animationMode = *mode;
-            if (newState->cycle == 0 && (*frames != 1 || *mode != End))
-                return std::unexpected(
-                    AnimatedPartSetException("Zero cycle requires a single static end frame"));
             auto transition = stateConfig.get_string("transition", "");
             if (!transition)
                 return std::unexpected(std::move(transition.error()));
@@ -505,7 +508,8 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
     // Only transitions can fail. Check them before touching timers or logical caches.
     for (auto const& [name, type] : stateTypes_) {
         auto const& state = *type.activeStateReference;
-        if (state.animationMode == Transition && type.activeState.timer + dt > state.cycle) {
+        if (state.cycle > 0 && state.animationMode == Transition &&
+            type.activeState.timer + dt > state.cycle) {
             auto next = type.states.get(state.transitionState);
             if (!next)
                 return std::unexpected(std::move(next.error()));
@@ -515,6 +519,14 @@ std::expected<void, StarException> AnimatedPartSet::update(float dt) {
     for (auto& pair : stateTypes_) {
         auto& stateType = pair.second;
         auto const& state = *stateType.activeStateReference;
+        if (state.cycle <= 0) {
+            // Mods use zero (and occasionally negative) cycles to hold frame 0, as upstream
+            // silently did. Keep the state static without dividing by the cycle or running
+            // fmod on a zero modulus.
+            stateType.activeState.timer = 0.0f;
+            stateType.previousTimer = stateType.timerAdvance = 0;
+            continue;
+        }
 
         stateType.previousTimer = stateType.activeState.timer;
         stateType.timerAdvance = dt;
@@ -551,7 +563,8 @@ finish_cursor(AnimatedPartSet::StateType const& type) {
     FinishedAnimationCursor cursor{std::cref(type.activeState.stateName),
                                    std::cref(type.activeStateReference), type.activeState.timer};
     auto remaining = type.states.size();
-    while (cursor.definition.get()->animationMode == AnimatedPartSet::Transition) {
+    while (cursor.definition.get()->cycle > 0 &&
+           cursor.definition.get()->animationMode == AnimatedPartSet::Transition) {
         if (remaining-- == 0)
             return std::unexpected(AnimatedPartSetException("Cyclic animation transition"));
         auto const& name = cursor.definition.get()->transitionState;
@@ -561,7 +574,7 @@ finish_cursor(AnimatedPartSet::StateType const& type) {
         cursor = {std::cref(name), *next, 0};
     }
     if (cursor.definition.get()->animationMode == AnimatedPartSet::End)
-        cursor.timer = cursor.definition.get()->cycle;
+        cursor.timer = std::max(cursor.definition.get()->cycle, 0.0f);
     return cursor;
 }
 
@@ -692,18 +705,22 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
         active.reverse = stateType.activeState.reverse;
         active.timer = stateType.activeState.timer;
         float interpolation = sample->get().interpolation;
-        if (interpolation < 1) {
+        if (interpolation < 1 && state.cycle > 0) {
             active.timer = stateType.previousTimer + stateType.timerAdvance * interpolation;
             if (state.animationMode == Loop && active.timer > state.cycle)
                 active.timer = std::fmod(active.timer, state.cycle);
             else
                 active.timer = std::min(active.timer, state.cycle);
+        } else if (state.cycle <= 0) {
+            active.timer = 0.0f;
         }
         cache->get().initialized = true;
     }
 
     // Preserve the original float timing calculation, then bound before the integer conversion.
-    double progress = state.cycle == 0 ? 0 : active.timer / state.cycle * state.frames;
+    // Non-positive cycles hold frame 0; upstream divided by the configured value and produced a
+    // non-finite progress for these states.
+    double progress = state.cycle > 0 ? active.timer / state.cycle * state.frames : 0.0;
     if (!is_finite(progress))
         return std::unexpected(AnimatedPartSetException("Animation frame progress must be finite"));
     unsigned last = state.frames - 1;

@@ -1083,7 +1083,11 @@ std::expected<void, StarException> Humanoid::load_animation() {
     if (useAnimation_) {
         auto checked177 = NetworkedAnimator::create(root_, *animationConfig, animationPath);
         if (!checked177)
-            return std::unexpected(std::move(checked177.error()));
+            return std::unexpected(
+                std::move(checked177.error())
+                    .with_related(StarException(
+                                      Star::format("Humanoid species '{}'", identity_.species)),
+                                  "Loading humanoid animation"));
         networkedAnimator_ = std::move(*checked177);
     } else {
         auto checked178 = NetworkedAnimator::create(root_);

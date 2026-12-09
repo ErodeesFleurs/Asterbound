@@ -3345,9 +3345,8 @@ const GameTestRegistration ASSETS_ANIMATION_DURATION_LIMITS(
         EXPECT_FALSE(create(0, 1, "end"));
         EXPECT_FALSE(create(-1, 1, "end"));
         EXPECT_FALSE(create(std::int64_t{2147483648}, 1, "end"));
-        EXPECT_FALSE(create(2, 0, "end"));
-        EXPECT_FALSE(create(1, 0, "loop"));
-        EXPECT_FALSE(create(1, -1, "end"));
+        EXPECT_FALSE(create(1, 1e100, "end"));
+        EXPECT_FALSE(create(1, -1e100, "end"));
         // A fast-math caller need not materialize literal infinity or NaN arguments.
         for (auto bits : {0x7ff0000000000000ULL, 0x7ff8000000000001ULL}) {
             volatile std::uint64_t input = bits;
@@ -3357,15 +3356,32 @@ const GameTestRegistration ASSETS_ANIMATION_DURATION_LIMITS(
             ASSERT_EQ(std::bit_cast<std::uint64_t>(*stored), bits);
             EXPECT_FALSE(create(1, std::move(cycle), "end"));
         }
-        auto set = create(1, 0, "end");
-        ASSERT_TRUE(set);
-        ASSERT_TRUE(set->update(1));
-        AnimatedPartSet::Sample sample;
-        set->prepare_sample(sample, 0.5f);
-        auto frame = set->active_state("movement", sample);
-        ASSERT_TRUE(frame);
-        EXPECT_EQ(frame->get().frame, 0u);
-        EXPECT_FLOAT_EQ(frame->get().frameProgress, 0.f);
+        // Mods use non-positive cycles to hold a frame; upstream never rejected them.
+        for (auto [frames, cycle, mode] :
+             std::initializer_list<std::tuple<int, double, char const*>>{{2, 0.0, "end"},
+                                                                         {1, 0.0, "loop"},
+                                                                         {3, 0.0, "loop"},
+                                                                         {1, -1.0, "end"},
+                                                                         {3, -2.5, "loop"}}) {
+            auto set = create(Json(frames), Json(cycle), String(std::string_view(mode)));
+            ASSERT_TRUE(set);
+            ASSERT_TRUE(set->update(0.5f));
+            AnimatedPartSet::Sample sample;
+            set->prepare_sample(sample, 0.5f);
+            auto frame = set->active_state("movement", sample);
+            ASSERT_TRUE(frame);
+            EXPECT_EQ(frame->get().frame, 0u);
+            EXPECT_FLOAT_EQ(frame->get().frameProgress, 0.f);
+        }
+        // State diagnostics name the state type and state.
+        auto badFrames = create(0, 1, "end");
+        ASSERT_FALSE(badFrames);
+        EXPECT_NE(std::string_view(badFrames.error().what()).find("movement/idle"),
+                  std::string_view::npos);
+        auto badCycle = create(1, 1e100, "end");
+        ASSERT_FALSE(badCycle);
+        EXPECT_NE(std::string_view(badCycle.error().what()).find("movement/idle"),
+                  std::string_view::npos);
     });
 
 const GameTestRegistration ASSETS_ANIMATION_SAMPLE_VALIDATION(

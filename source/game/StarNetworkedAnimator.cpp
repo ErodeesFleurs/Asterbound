@@ -618,6 +618,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     auto& root = root_.get();
     if (config.is_null())
         return setup_net_states_();
+    String animationAssetPath;
     if (config.type() == Json::Type::String) {
         auto path = config.to_string();
         if (!path)
@@ -627,7 +628,8 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         auto assets = root.assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto loaded = (*assets)->json(AssetPath::relative_to(relativePath, *path));
+        animationAssetPath = AssetPath::relative_to(relativePath, *path);
+        auto loaded = (*assets)->json(animationAssetPath);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         config = std::move(*loaded);
@@ -657,8 +659,16 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     if (!partsConfig)
         return std::unexpected(std::move(partsConfig.error()));
     auto parts = AnimatedPartSet::create(*partsConfig, version());
-    if (!parts)
-        return std::unexpected(std::move(parts.error()));
+    if (!parts) {
+        auto error = std::move(parts.error());
+        if (!animationAssetPath.empty()) {
+            auto assets = root.assets();
+            if (assets)
+                error = (*assets)->with_asset_context(std::move(error), animationAssetPath,
+                                                      "Loading animation");
+        }
+        return std::unexpected(std::move(error));
+    }
     animatedParts_ = std::move(*parts);
     animationStateTypes_ = animatedParts_.state_types();
     relativePath_ = AssetPath::directory(relativePath);
