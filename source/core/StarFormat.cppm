@@ -557,10 +557,12 @@ concept console_format_arguments =
 
 inline std::mutex gConsoleMutex;
 
-// The caller owns gConsoleMutex through writing and flushing, so concurrent
-// messages cannot interleave and the original automatic flush is preserved.
-[[nodiscard]] inline std::expected<void, StarException> write_console(std::FILE& file,
-                                                                      std::string_view text) {
+}  // namespace format_detail
+
+// Write preformatted bytes with the same serialization and flush semantics as print.
+[[nodiscard]] inline std::expected<void, StarException> write_text(std::FILE& file,
+                                                                  std::string_view text) {
+    std::lock_guard lock(format_detail::gConsoleMutex);
     auto written = text.empty() ? 0 : std::fwrite(text.data(), 1, text.size(), &file);
     bool writeFailed = written != text.size() || std::ferror(&file);
     auto flushStatus = std::fflush(&file);
@@ -570,7 +572,6 @@ inline std::mutex gConsoleMutex;
         return std::unexpected(IOException("Failed to flush console output"));
     return {};
 }
-}  // namespace format_detail
 
 // Consteval validation happens at the caller, before a literal is forwarded.
 template <typename... T>
@@ -592,8 +593,7 @@ requires format_detail::console_format_arguments<T...>
                                                        std::format_string<T...> fmt, T&&... args) {
     TextBuffer buffer;
     std::format_to(std::back_inserter(buffer), fmt, std::forward<T>(args)...);
-    std::lock_guard lock(format_detail::gConsoleMutex);
-    return format_detail::write_console(file, buffer.view());
+    return write_text(file, buffer.view());
 }
 
 template <typename... T>
@@ -609,8 +609,7 @@ println(std::FILE& file, std::format_string<T...> fmt, T&&... args) {
     TextBuffer buffer;
     std::format_to(std::back_inserter(buffer), fmt, std::forward<T>(args)...);
     buffer.push_back('\n');
-    std::lock_guard lock(format_detail::gConsoleMutex);
-    return format_detail::write_console(file, buffer.view());
+    return write_text(file, buffer.view());
 }
 
 template <typename... T>
@@ -668,6 +667,7 @@ using ::Star::star_assert_failed;
 using ::Star::debug_print_stack;
 using ::Star::format;
 using ::Star::format_checked;
+using ::Star::write_text;
 using ::Star::print;
 using ::Star::println;
 using ::Star::flush;

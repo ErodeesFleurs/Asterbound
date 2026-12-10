@@ -45,37 +45,23 @@ VersionOptionParser::parse_or_die(std::span<String const> arguments) const {
     bool const showVersion = options.switches.contains("version");
     bool const showHelp = options.switches.contains("help");
 
-    if (showVersion) {
-        auto written = Star::print("{}\n", version_string());
-        if (!written)
-            std::exit(1);
-    }
+    if (!showVersion && !showHelp && errors.empty())
+        return std::move(options);
 
-    if (showHelp) {
-        auto written = print_help(*stdout);
-        if (!written)
-            std::exit(1);
-    }
-
-    if (showVersion || showHelp)
-        std::exit(0);
-
-    if (!errors.empty()) {
-        for (auto const& err : errors) {
-            auto written = Star::print("Error: {}\n", err);
-            if (!written)
-                std::exit(1);
-        }
-        auto written = Star::print("\n");
-        if (!written)
-            std::exit(1);
-        written = print_help(*stdout);
-        if (!written)
-            std::exit(1);
+    if (showVersion && !Star::println("{}", version_string()))
         std::exit(1);
-    }
 
-    return std::move(options);
+    bool const reportErrors = !showVersion && !showHelp;
+    if (reportErrors) {
+        for (auto const& error : errors)
+            if (!Star::println("Error: {}", error))
+                std::exit(1);
+        if (!write_text(*stdout, "\n"))
+            std::exit(1);
+    }
+    if ((showHelp || reportErrors) && !print_help(*stdout))
+        std::exit(1);
+    std::exit(reportErrors ? 1 : 0);
 }
 
 std::span<String const> VersionOptionParser::command_arguments(std::span<String const> argv) {

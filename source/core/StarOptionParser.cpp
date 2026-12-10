@@ -183,7 +183,7 @@ std::expected<void, StarException> OptionParser::print_help(std::FILE& output) c
     }
     if (!additionalHelp_.empty())
         std::format_to(out, "\n{}\n", additionalHelp_);
-    return Star::print(output, "{}", help.view());
+    return write_text(output, help.view());
 }
 
 }  // namespace Star
