@@ -60,8 +60,11 @@ private:
     };
     using BackingSize = std::expected<StreamOffset, StarException>;
     [[nodiscard]] std::expected<AssetExtent, StarException>
-    checked_extent_(String const& path,
-                    std::optional<std::reference_wrapper<BackingSize const>> batchSize = {}) const;
+    checked_extent_(String const& path, std::optional<BackingSize>& cached) const;
+    [[nodiscard]] std::expected<AssetExtent, StarException> checked_extent_(String const& path) const {
+        std::optional<BackingSize> size;
+        return checked_extent_(path, size);
+    }
     [[nodiscard]] std::expected<void, StarException>
     visit_paths_(PathVisitor const& visit) const override;
 
@@ -211,15 +214,50 @@ PackedAssetSource::create(String const& filename) {
         return std::unexpected(AssetSourceException("Packed assets index pointer is out of range"));
     if (auto result = source->packedFile_->seek(static_cast<StreamOffset>(*indexStart)); !result)
         return std::unexpected(std::move(result.error()));
+    // Decode the index in bounded chunks; bytes after the encoded map are not
+    // part of it. Never allocate based on the remaining length of the pack.
+    class IndexStream final : public DataStreamIODevice {
+    public:
+        explicit IndexStream(File& file) : DataStreamIODevice(file), file_(file) {}
+
+        std::expected<bool, StarException> at_end() override {
+            if (!pending_.empty())
+                return false;
+            return file_.at_end();
+        }
+        std::expected<void, StarException> read_data(std::span<char> out) override {
+            while (!out.empty()) {
+                if (pending_.empty()) {
+                    if (out.size() >= buffer_.size())
+                        return file_.read_full(out);
+                    auto count = file_.read(buffer_);
+                    if (!count)
+                        return std::unexpected(std::move(count.error()));
+                    if (!*count)
+                        return std::unexpected(EofException("Failed to read full buffer in read_full, eof reached."));
+                    pending_ = std::span(buffer_).first(*count);
+                }
+                auto n = std::min(out.size(), pending_.size());
+                std::ranges::copy(pending_.first(n), out.begin());
+                pending_ = pending_.subspan(n);
+                out = out.subspan(n);
+            }
+            return {};
+        }
+    private:
+        File& file_;
+        std::array<char, 8192> buffer_;
+        std::span<char const> pending_;
+    } indexStream(*source->packedFile_);
     std::array<char, INDEX_MAGIC.size()> header;
-    if (auto result = stream.read_data(header); !result)
+    if (auto result = indexStream.read_data(header); !result)
         return std::unexpected(std::move(result.error()));
     if (!std::ranges::equal(header, INDEX_MAGIC))
         return std::unexpected(AssetSourceException("No index header found!"));
-    auto metadata = stream.read(source->metadata_);
+    auto metadata = indexStream.read(source->metadata_);
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto index = stream.read(source->index_);
+    auto index = indexStream.read(source->index_);
     if (!index)
         return std::unexpected(std::move(index.error()));
     return source;
@@ -237,26 +275,25 @@ bool PackedAssetSource::contains(String const& path) const {
 }
 
 std::expected<PackedAssetSource::AssetExtent, StarException> PackedAssetSource::checked_extent_(
-    String const& path, std::optional<std::reference_wrapper<BackingSize const>> batchSize) const {
+    String const& path, std::optional<BackingSize>& cached) const {
     auto entry = index_.find_ref(path);
     if (!entry)
         return std::unexpected(
             AssetSourceException::
                 format("Requested file '{}' does not exist in the packed assets file", path));
-    auto validate =
-        [&](BackingSize const& backingSize) -> std::expected<AssetExtent, StarException> {
-        if (!backingSize)
-            return std::unexpected(backingSize.error());
-        auto [offset, size] = entry->get();
-        if (*backingSize < 0 || offset > static_cast<std::uint64_t>(*backingSize) ||
-            size > static_cast<std::uint64_t>(*backingSize) - offset)
-            return std::unexpected(
-                AssetSourceException::
-                    format("Requested file '{}' has an out of range size in the packed assets file",
-                           path));
-        return AssetExtent{static_cast<StreamOffset>(offset), static_cast<StreamOffset>(size)};
-    };
-    return batchSize ? validate(batchSize->get()) : validate(packedFile_->size());
+    if (!cached)
+        cached.emplace(packedFile_->size());
+    auto const& backingSize = *cached;
+    if (!backingSize)
+        return std::unexpected(backingSize.error());
+    auto [offset, size] = entry->get();
+    if (*backingSize < 0 || offset > static_cast<std::uint64_t>(*backingSize) ||
+        size > static_cast<std::uint64_t>(*backingSize) - offset)
+        return std::unexpected(
+            AssetSourceException::
+                format("Requested file '{}' has an out of range size in the packed assets file",
+                       path));
+    return AssetExtent{static_cast<StreamOffset>(offset), static_cast<StreamOffset>(size)};
 }
 
 std::expected<StreamOffset, StarException> PackedAssetSource::file_size(String const& path) {
@@ -267,12 +304,10 @@ std::vector<std::expected<StreamOffset, StarException>>
 PackedAssetSource::file_sizes(std::span<std::reference_wrapper<String const> const> paths) {
     std::vector<std::expected<StreamOffset, StarException>> sizes;
     sizes.reserve(paths.size());
-    if (paths.empty())
-        return sizes;
-    auto extent = packedFile_->size();
+    std::optional<BackingSize> extent;
     for (auto path : paths)
         sizes.push_back(
-            checked_extent_(path.get(), std::cref(extent)).transform([](AssetExtent asset) {
+            checked_extent_(path.get(), extent).transform([](AssetExtent asset) {
                 return asset.size;
             }));
     return sizes;
@@ -295,12 +330,20 @@ PackedAssetSource::open(String const& path) {
 
         [[nodiscard]] std::expected<std::size_t, StarException>
         read(std::span<char> data) override {
-            auto len = available(data.size());
-            auto result = file_->read_full_absolute(offset_ + position(), data.first(len));
+            auto result = read_absolute(position(), data);
+            if (result)
+                advance(*result);
+            return result;
+        }
+        [[nodiscard]] std::expected<std::size_t, StarException>
+        read_absolute(StreamOffset pos, std::span<char> data) override {
+            if (pos < 0 || pos > extent())
+                return std::unexpected(IOException("Asset seek position is out of range"));
+            auto count = std::min<std::uint64_t>(data.size(), extent() - pos);
+            auto result = file_->read_full_absolute(offset_ + pos, data.first(count));
             if (!result)
                 return std::unexpected(std::move(result.error()));
-            advance(len);
-            return len;
+            return count;
         }
         [[nodiscard]] std::expected<String, StarException> device_name() const override {
             auto name = file_->device_name();

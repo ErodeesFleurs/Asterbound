@@ -2387,6 +2387,38 @@ const GameTestRegistration PACKED_BUILD_ROLLBACK(
         EXPECT_EQ(File::exists(stage), false);
     });
 
+const GameTestRegistration PACKED_INDEX_BOUNDARIES(
+    "AssetsTest", "PackedIndexCrossesBuffersAndIgnoresTrailingData", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto path = File::relative_to(*directory, "index.pak");
+        DataStreamBuffer pack;
+        ASSERT_TRUE(pack.write_data(std::span("SBAsset6", 8)));
+        ASSERT_TRUE(pack.write(std::uint64_t{17}));
+        ASSERT_TRUE(pack.write_data(std::span("x", 1)));
+        ASSERT_TRUE(pack.write_data(std::span("INDEX", 5)));
+        String text(std::string(12000, 'z'));
+        ASSERT_TRUE(pack.write(JsonObject{{"notes", text}}));
+        StringMap<std::pair<std::uint64_t, std::uint64_t>> entries;
+        for (int i = 0; i < 1000; ++i)
+            entries[Star::format("/item-{}", i)] = {16, 1};
+        ASSERT_TRUE(pack.write(entries));
+        auto encoded = pack.take_data();
+        auto indexEnd = encoded.size();
+        encoded.resize(indexEnd + 40000, '!');
+        ASSERT_TRUE(File::write_file(encoded, path));
+        auto source = PackedAssetSource::create(path);
+        ASSERT_TRUE(source) << source.error().what();
+        EXPECT_EQ((*source)->metadata().value("notes"), Json(text));
+        EXPECT_EQ((*source)->size(), entries.size());
+        EXPECT_EQ((*source)->read("/item-999"), ByteArray::from_string("x"));
+        source->reset();
+        encoded.resize(indexEnd - 1);
+        ASSERT_TRUE(File::write_file(encoded, path));
+        EXPECT_FALSE(PackedAssetSource::create(path));
+    });
+
 const GameTestRegistration PACKED_METADATA_LENGTHS(
     "AssetsTest", "PackedMetadataLengthsValidateFreshExtentAndMalformedEntries",
     [](GameTest& fixture) {
@@ -2413,6 +2445,9 @@ const GameTestRegistration PACKED_METADATA_LENGTHS(
         EXPECT_FALSE((*packed)->file_size("/missing"));
         std::array<String, 4> requests{"/binary", "/missing", "/binary", "/BINARY"};
         expect_batch_matches_scalar(**packed, requests);
+        expect_batch_matches_scalar(**packed, std::array<String, 2>{"/missing", "/BINARY"});
+        expect_batch_matches_scalar(**packed, std::array<String, 2>{"/binary", "/missing"});
+        expect_batch_matches_scalar(**packed, std::array<String, 2>{"/missing", "/binary"});
         std::array<String, 2> duplicatePaths{"/binary", "/binary"};
         std::array<std::reference_wrapper<String const>, 2>
             duplicateRequests{std::cref(duplicatePaths[0]), std::cref(duplicatePaths[1])};
@@ -2428,6 +2463,12 @@ const GameTestRegistration PACKED_METADATA_LENGTHS(
         ASSERT_TRUE((*stream)->seek(2));
         auto cloned = (*stream)->clone();
         ASSERT_TRUE(cloned);
+        std::array<char, 3> part{'!', '!', '!'};
+        EXPECT_FALSE((*cloned)->read_absolute(-1, part));
+        EXPECT_FALSE((*cloned)->read_absolute(8, part));
+        EXPECT_EQ((*cloned)->read_absolute(7, part), 0u);
+        EXPECT_EQ((*cloned)->read_absolute(6, part), 1u);
+        EXPECT_EQ((std::array<char, 3>{'o', '!', '!'}), part);
         EXPECT_EQ((*packed)->read("/binary"), *payload);
         EXPECT_EQ((*stream)->pos(), 2);
         EXPECT_EQ((*cloned)->pos(), 2);
@@ -2450,6 +2491,8 @@ const GameTestRegistration PACKED_METADATA_LENGTHS(
         // and not a promise that the corresponding payload remains immutable.
         EXPECT_EQ(*beforeTruncation[0], 7);
         EXPECT_EQ(*beforeTruncation[1], 7);
+        EXPECT_FALSE((*cloned)->read_absolute(5, part));
+        EXPECT_EQ((*cloned)->pos(), 7);  // The preceding sequential read reached EOF.
         EXPECT_FALSE((*packed)->open("/binary"));
         EXPECT_FALSE((*packed)->read("/binary"));
         EXPECT_FALSE(PackedAssetSource::create(packedPath));
@@ -2536,8 +2579,8 @@ const GameTestRegistration PACKED_EMPTY_READ_EXTENT(
 
 const GameTestRegistration DIRECTORY_OVERSIZED_READ(
     "AssetsTest", "DirectoryReadRejectsUnrepresentableBufferLength", [](GameTest& fixture) {
-        constexpr auto maximum = ByteArray::max_size();
-        if constexpr (std::cmp_less(maximum, std::numeric_limits<StreamOffset>::max())) {
+        constexpr auto MAXIMUM = ByteArray::max_size();
+        if constexpr (std::cmp_less(MAXIMUM, std::numeric_limits<StreamOffset>::max())) {
             auto directory = File::temporary_directory(fixture.root().random());
             ASSERT_TRUE(directory);
             auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -2548,13 +2591,13 @@ const GameTestRegistration DIRECTORY_OVERSIZED_READ(
 
             auto writable = File::open(path, IOMode::ReadWrite);
             ASSERT_TRUE(writable);
-            auto resized = (*writable)->resize(static_cast<StreamOffset>(maximum + 1));
+            auto resized = (*writable)->resize(static_cast<StreamOffset>(MAXIMUM + 1));
             if (!resized)
                 GTEST_SKIP() << "test filesystem does not support the required sparse extent";
             ASSERT_TRUE((*writable)->close());
             auto size = (*source)->file_size("/oversized");
             ASSERT_TRUE(size) << size.error().what();
-            if (!std::cmp_greater(*size, maximum))
+            if (!std::cmp_greater(*size, MAXIMUM))
                 GTEST_SKIP() << "native file lengths cannot represent the required sparse extent";
             auto read = (*source)->read("/oversized");
             ASSERT_FALSE(read);
@@ -5049,34 +5092,34 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
                                      fixture.root().log_map(), Assets::Settings{}, {*directory});
         ASSERT_TRUE(assets) << assets.error().what();
 
-        auto first_alias = [](String const& text) {
+        auto firstAlias = [](String const& text) {
             return Json::parse(text).value().get_object("aliases").value().begin()->first;
         };
-        auto check_error = [&](String const& image, StarException const& expected) {
+        auto checkError = [&](String const& image, StarException const& expected) {
             auto frames = (*assets)->image_frames(image);
             ASSERT_FALSE(frames) << image.utf8();
             EXPECT_EQ(frames.error().is<AssetException>(), expected.is<AssetException>());
             EXPECT_EQ(frames.error().is<JsonException>(), expected.is<JsonException>());
             EXPECT_EQ(std::string_view(frames.error().what()), std::string_view(expected.what()));
         };
-        check_error("/cycle.png",
+        checkError("/cycle.png",
                     AssetException(Star::format("Infinite alias loop detected for alias '{}'",
-                                                first_alias(cycle))));
+                                                firstAlias(cycle))));
         auto badType = Json(7).to_string();
         auto badContainer = Json(JsonArray{}).to_object();
-        check_error("/bad.png", badType.error());
-        check_error("/container.png", badContainer.error());
+        checkError("/bad.png", badType.error());
+        checkError("/container.png", badContainer.error());
         AssetException missing("No such frame 'gone' found for alias 'link'");
-        check_error("/missing.png", missing);
-        auto first = first_alias(mixed);
+        checkError("/missing.png", missing);
+        auto first = firstAlias(mixed);
         if (first == "missing")
-            check_error("/mixed.png",
+            checkError("/mixed.png",
                         AssetException("No such frame 'gone' found for alias 'missing'"));
         else if (first == "loop")
-            check_error("/mixed.png",
+            checkError("/mixed.png",
                         AssetException("Infinite alias loop detected for alias 'loop'"));
         else
-            check_error("/mixed.png", badType.error());
+            checkError("/mixed.png", badType.error());
     });
 
 const GameTestRegistration RELOAD_DURING_FRAME_PATCH(

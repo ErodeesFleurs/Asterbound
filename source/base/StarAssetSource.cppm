@@ -57,10 +57,10 @@ protected:
     StreamOffset position() const noexcept {
         return position_;
     }
-    std::size_t available(std::size_t request) const noexcept {
-        return std::min<std::uint64_t>(request, size_ - position_);
+    StreamOffset extent() const noexcept {
+        return size_;
     }
-    // The caller advances only after successfully reading at most available(request).
+    // Advance only after successfully reading within the slice.
     void advance(std::size_t consumed) noexcept {
         position_ += static_cast<StreamOffset>(consumed);
     }
