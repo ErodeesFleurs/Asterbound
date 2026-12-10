@@ -128,6 +128,10 @@ struct Drawable {
     Vec2F position;
     Color color;
     bool fullbright;
+    // Presentation-only metadata: configured lights can identify a legacy
+    // single-sprite lamp; a generated highlight is unlit but not a light.
+    enum class SpriteEmission : std::uint8_t { FromFullbright, LightSource, IgnoreFullbright };
+    SpriteEmission spriteEmission = SpriteEmission::FromFullbright;
     bool operator==(Drawable const&) const = default;
 };
 

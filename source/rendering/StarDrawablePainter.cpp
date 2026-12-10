@@ -102,6 +102,11 @@ DrawablePainter::draw_drawable_projected(Drawable const& drawable, Vec2F positio
         Vec2F upperLeft = transformation.transform_point(Vec2F(0.f, textureSize.y()));
 
         float param1 = drawable.fullbright ? 0.0f : 1.0f;
+        if (drawable.spriteEmission == Drawable::SpriteEmission::LightSource ||
+            (drawable.fullbright &&
+             drawable.spriteEmission == Drawable::SpriteEmission::FromFullbright))
+            param1 = drawable.fullbright ? -RenderVertex::EMISSIVE_MAGNITUDE
+                                         : RenderVertex::EMISSIVE_MAGNITUDE;
 
         renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
                                                        std::move(texture), lowerLeft, Vec2F{0, 0},

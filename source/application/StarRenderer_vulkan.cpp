@@ -502,7 +502,9 @@ struct VkRenderBuffer final : RenderBuffer {
             return Vertex{v.screenCoordinate, v.textureCoordinate + Vec2F(typed->get().offset),
                           v.color,
                           static_cast<std::uint32_t>(index) | (std::uint32_t(v.param1 > 0) << 2) |
-                              (std::uint32_t(rX) << 3) | (std::uint32_t(rY) << 4)};
+                              (std::uint32_t(rX) << 3) | (std::uint32_t(rY) << 4) |
+                              (std::uint32_t(std::abs(v.param1) == RenderVertex::EMISSIVE_MAGNITUDE)
+                               << 5)};
         };
         if (kind == 0) {
             g.vertices.push_back(vertex(0, 2, 1));
@@ -601,6 +603,7 @@ struct PipelineKey {
     VkSampleCountFlagBits samples;
     bool alpha;
     bool blend = true;
+    bool worldEmission = false;
     auto operator<=>(PipelineKey const&) const = default;
 };
 struct Effect {
@@ -617,6 +620,16 @@ struct Effect {
     std::uint32_t uniformSize = 128;
     bool includeTextures = true, pingPong = false;
     std::uint32_t outputOffset = 0;
+    struct EmissionWriter {
+        String vertexSource;
+        String fragmentSource;
+        std::string declarations;
+        VkShaderModule vertex = VK_NULL_HANDLE;
+        VkShaderModule fragment = VK_NULL_HANDLE;
+        bool enabled = false;
+    };
+    std::optional<EmissionWriter> emissionWriter;
+    bool emissionReader = false;
     ~Effect() {
         for (auto const& [key, pipeline] : pipelines)
             vkDestroyPipeline(device->logical, pipeline, nullptr);
@@ -628,6 +641,10 @@ struct Effect {
             vkDestroyShaderModule(device->logical, vertex, nullptr);
         if (fragment)
             vkDestroyShaderModule(device->logical, fragment, nullptr);
+        if (emissionWriter && emissionWriter->vertex)
+            vkDestroyShaderModule(device->logical, emissionWriter->vertex, nullptr);
+        if (emissionWriter && emissionWriter->fragment)
+            vkDestroyShaderModule(device->logical, emissionWriter->fragment, nullptr);
     }
 };
 struct Target {
@@ -847,6 +864,8 @@ struct VulkanRenderer::State {
     String currentEffect = "internal";
     std::optional<String> output;
     Target screen;
+    Target worldEmission;
+    bool worldEmissionReady = false;
     std::optional<Target> copyTarget;
     bool copying = false;
     TexturePtr white;
@@ -873,7 +892,9 @@ struct VulkanRenderer::State {
     Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&);
     void barrier(GpuImage&, VkImageLayout);
     void end_rendering();
-    Result<void> begin_rendering(Target const&, bool alpha);
+    Result<void> begin_rendering(
+        Target const&, bool alpha,
+        std::optional<std::reference_wrapper<Target const>> emission = {});
     Result<void> clear(Target const&, bool alpha);
     Result<void> blit(Target const&, Target const&, bool flip = false);
     Result<void> transform(Target const&, Target const&, Vec4F const&, bool flip = false);
@@ -1609,6 +1630,14 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
     JSON_REQUIRE(blitName, definition.opt_string("blitFrameBuffer"));
     effect->blit = *blitName;
     effect->pingPong = effect->output && effect->blit && *effect->output == *effect->blit;
+    JSON_REQUIRE(emissionOutput, definition.get_bool("worldEmissionOutput", false));
+    JSON_REQUIRE(emissionInput, definition.opt_string("worldEmissionTexture"));
+    // Other effects (notably worldReflection) can load the same shader and
+    // config, but never write into the visible world's emission attachment.
+    bool writeEmission = name == "world" && effect->output == String("main") && *emissionOutput;
+    if (writeEmission && *emissionInput)
+        return std::unexpected(RendererException(
+            "The Vulkan world effect cannot read its own emission attachment"));
     JSON_REQUIRE(inputs, definition.get_array("frameBufferTextures", {}));
     for (auto const& input : *inputs) {
         JSON_REQUIRE(framebuffer, input.opt_string("framebuffer"));
@@ -1723,6 +1752,17 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     for (auto const& [textureName, texture] : effect->textures)
         declarations += std::format("layout(set=0,binding={}) uniform sampler2D {};\n",
                                     texture.binding, texture.uniform.utf8());
+    if (*emissionInput) {
+        auto const& uniform = **emissionInput;
+        if (!shader_identifier(uniform) || !uniformNames.insert(uniform).second)
+            return std::unexpected(
+                RendererException::format("Invalid or duplicate Vulkan texture uniform '{}'",
+                                          uniform));
+        declarations += std::format("layout(set=0,binding={}) uniform sampler2D {};\n"
+                                    "#define STAR_WORLD_EMISSION_INPUT 1\n",
+                                    binding++, uniform.utf8());
+        effect->emissionReader = true;
+    }
     if (effect->uniformSize > device->properties.limits.maxUniformBufferRange ||
         binding - 1 > device->properties.limits.maxPerStageDescriptorSamplers)
         return std::unexpected(
@@ -1744,6 +1784,11 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     if (!fragment)
         return std::unexpected(std::move(fragment.error()));
     effect->fragment = *fragment;
+    if (writeEmission) {
+        declarations += "#define STAR_WORLD_EMISSION_OUTPUT 1\n";
+        effect->emissionWriter.emplace(Effect::EmissionWriter{
+            vertexSource->get(), fragmentSource->get(), std::move(declarations)});
+    }
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.push_back({0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
@@ -1763,6 +1808,10 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     VK_REQUIRE(vkCreatePipelineLayout(device->logical, &layout, nullptr, &effect->layout));
     RENDER_REQUIRE(flush());
     end_rendering();
+    if (name == "world") {
+        worldEmission = {};
+        worldEmissionReady = false;
+    }
     effects[name] = std::move(effect);
     currentEffect = name;
     output = effects[name]->output;
@@ -1842,6 +1891,8 @@ void VulkanRenderer::State::install_targets(Json const& definition,
                                             std::map<String, Framebuffer> replacements) {
     end_rendering();
     framebuffers = std::move(replacements);
+    worldEmission = {};
+    worldEmissionReady = false;
     // Inputs hold concrete image generations; refresh them on the next effect
     // selection instead of retaining resized framebuffer generations forever.
     for (auto& [name, effect] : effects)
@@ -2004,32 +2055,40 @@ Result<void> VulkanRenderer::State::clear(Target const& target, bool alpha) {
     return {};
 }
 
-Result<void> VulkanRenderer::State::begin_rendering(Target const& target, bool alpha) {
+Result<void> VulkanRenderer::State::begin_rendering(
+    Target const& target, bool alpha,
+    std::optional<std::reference_wrapper<Target const>> emission) {
+    auto attachment = [&](Target const& image) {
+        barrier(*image.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        VkRenderingAttachmentInfo color{};
+        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color.imageView = image.color->view;
+        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        if (image.color != image.resolve) {
+            barrier(*image.resolve, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            color.resolveImageView = image.resolve->view;
+            color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
+        active->get().imagePins.push_back(image.color);
+        active->get().imagePins.push_back(image.resolve);
+        return color;
+    };
     if (target.color->layout == VK_IMAGE_LAYOUT_UNDEFINED)
         RENDER_REQUIRE(clear(target, alpha));
-    barrier(*target.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    VkRenderingAttachmentInfo color{};
-    color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    color.imageView = target.color->view;
-    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    if (target.color != target.resolve) {
-        barrier(*target.resolve, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-        color.resolveImageView = target.resolve->view;
-        color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    }
+    std::array<VkRenderingAttachmentInfo, 2> colors{attachment(target)};
+    if (emission)
+        colors[1] = attachment(emission->get());
     VkRenderingInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     info.renderArea.extent = {target.color->size[0], target.color->size[1]};
     info.layerCount = 1;
-    info.colorAttachmentCount = 1;
-    info.pColorAttachments = &color;
+    info.colorAttachmentCount = emission ? 2 : 1;
+    info.pColorAttachments = colors.data();
     vkCmdBeginRendering(active->get().command, &info);
     rendering = true;
-    active->get().imagePins.push_back(target.color);
-    active->get().imagePins.push_back(target.resolve);
     return {};
 }
 
@@ -2039,10 +2098,10 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     std::array<VkPipelineShaderStageCreateInfo, 2> shaders{};
     shaders[0].sType = shaders[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     shaders[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    shaders[0].module = effect.vertex;
+    shaders[0].module = key.worldEmission ? effect.emissionWriter->vertex : effect.vertex;
     shaders[0].pName = "main";
     shaders[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    shaders[1].module = effect.fragment;
+    shaders[1].module = key.worldEmission ? effect.emissionWriter->fragment : effect.fragment;
     shaders[1].pName = "main";
     VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
     std::array<VkVertexInputAttributeDescription, 4> attributes{
@@ -2084,8 +2143,10 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
                                 (key.alpha ? VK_COLOR_COMPONENT_A_BIT : 0);
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1;
-    blend.pAttachments = &attachment;
+    // Identical blend state for both attachments; independentBlend is not required.
+    std::array attachments{attachment, attachment};
+    blend.attachmentCount = key.worldEmission ? 2 : 1;
+    blend.pAttachments = attachments.data();
     std::array<VkDynamicState, 2> states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic{};
     dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
@@ -2093,8 +2154,9 @@ Result<VkPipeline> VulkanRenderer::State::pipeline(Effect& effect, PipelineKey k
     dynamic.pDynamicStates = states.data();
     VkPipelineRenderingCreateInfo rendering{};
     rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachmentFormats = &key.format;
+    std::array formats{key.format, key.format};
+    rendering.colorAttachmentCount = blend.attachmentCount;
+    rendering.pColorAttachmentFormats = formats.data();
     VkGraphicsPipelineCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     info.pNext = &rendering;
@@ -2127,8 +2189,21 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         return std::unexpected(std::move(destination.error()));
     auto& target = destination->get();
     bool alpha = !target.resolve->opaque;
-    auto selectedPipeline =
-        pipeline(*effect, {target.color->format, target.color->samples, alpha, !copying});
+    bool writeEmission = effect->emissionWriter && effect->emissionWriter->enabled;
+    if (writeEmission && !worldEmissionReady) {
+        if (!worldEmission.color) {
+            auto created = make_target(target.color->size, target.color->format,
+                                       target.color->samples, TextureAddressing::Clamp,
+                                       TextureFiltering::Nearest);
+            if (!created)
+                return std::unexpected(std::move(created.error()));
+            worldEmission = std::move(*created);
+        }
+        RENDER_REQUIRE(clear(worldEmission, alpha));
+        worldEmissionReady = true;
+    }
+    auto selectedPipeline = pipeline(
+        *effect, {target.color->format, target.color->samples, alpha, !copying, writeEmission});
     if (!selectedPipeline)
         return std::unexpected(std::move(selectedPipeline.error()));
     auto& frame = active->get();
@@ -2158,6 +2233,7 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
     frame.texturePins.insert(frame.texturePins.end(), geometry->pins.begin(), geometry->pins.end());
     frame.effectPins.push_back(effect);
     auto whiteImage = as_ref<VkTexture>(*white)->get().image;
+    bool readEmission = effect->emissionReader && worldEmissionReady;
     for (auto const& batch : geometry->batches) {
         auto& images = sampledImages;
         images.assign(4, whiteImage);
@@ -2166,6 +2242,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
                 images[i] = batch.images[i];
         for (auto const& [name, texture] : effect->textures)
             images.push_back(texture.image ? texture.image : whiteImage);
+        if (effect->emissionReader)
+            images.push_back(readEmission ? worldEmission.resolve : whiteImage);
         for (auto const& image : images) {
             if (image == target.color || image == target.resolve)
                 return std::unexpected(
@@ -2193,7 +2271,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             put(64 + i * 16, Vec2F(images[i]->size));
         bool linearInputs = !copying && outputSettings.mode != RenderOutputMode::Legacy &&
                             (output.has_value() || outputSettings.mode == RenderOutputMode::Hdr10);
-        put(effect->outputOffset, Vec4F(linearInputs ? 1.0f : 0.0f, 0, 0, 0));
+        put(effect->outputOffset,
+            Vec4F(linearInputs ? 1.0f : 0.0f, readEmission ? 1.0f : 0.0f, 0, 0));
         put(effect->outputOffset + 16, outputTransform);
         for (auto const& [name, parameter] : effect->parameters) {
             if (!parameter.value)
@@ -2264,7 +2343,10 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             writes.push_back(write);
         }
         vkUpdateDescriptorSets(device->logical, writes.size(), writes.data(), 0, nullptr);
-        RENDER_REQUIRE(begin_rendering(target, alpha));
+        std::optional<std::reference_wrapper<Target const>> emission;
+        if (writeEmission)
+            emission = std::cref(worldEmission);
+        RENDER_REQUIRE(begin_rendering(target, alpha, emission));
         VkViewport viewport{0, 0, float(target.color->size[0]), float(target.color->size[1]), 0, 1};
         vkCmdSetViewport(frame.command, 0, 1, &viewport);
         VkRect2D clip{{0, 0}, {target.color->size[0], target.color->size[1]}};
@@ -2485,6 +2567,40 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
 Result<void> VulkanRenderer::set_effect_parameter(String const& name,
                                                   RenderEffectParameter const& value) {
     auto effect = state_->effects.at(state_->currentEffect);
+    if (effect->emissionWriter && name == "worldEmissionEnabled") {
+        if (!std::holds_alternative<bool>(value))
+            return std::unexpected(RendererException("worldEmissionEnabled requires a bool"));
+        auto& writer = *effect->emissionWriter;
+        auto enabled = std::get<bool>(value);
+        if (writer.enabled == enabled)
+            return {};
+        RENDER_REQUIRE(state_->flush());
+        if (enabled && !writer.fragment) {
+            auto fragment = compile_shader(state_->device, "world.emission.fragment",
+                                            writer.fragmentSource, writer.declarations,
+                                            shaderc_fragment_shader);
+            if (!fragment)
+                return std::unexpected(std::move(fragment.error()));
+            auto vertex = compile_shader(state_->device, "world.emission.vertex",
+                                          writer.vertexSource, writer.declarations,
+                                          shaderc_vertex_shader);
+            if (!vertex) {
+                vkDestroyShaderModule(state_->device->logical, *fragment, nullptr);
+                return std::unexpected(std::move(vertex.error()));
+            }
+            writer.fragment = *fragment;
+            writer.vertex = *vertex;
+            writer.fragmentSource = {};
+            writer.vertexSource = {};
+            writer.declarations = std::string();
+        }
+        writer.enabled = enabled;
+        if (!enabled) {
+            state_->worldEmission = {};
+            state_->worldEmissionReady = false;
+        }
+        return {};
+    }
     auto found = effect->parameters.find(name);
     if (found == effect->parameters.end() || found->second.scriptable)
         return {};
@@ -2761,6 +2877,7 @@ Result<void> VulkanRenderer::start_frame() {
     state.frameOpen = true;
     state.currentEffect = "internal";
     state.output.reset();
+    state.worldEmissionReady = false;
     if (!state.size[0] || !state.size[1] ||
         (SDL_GetWindowFlags(&state.window) & SDL_WINDOW_MINIMIZED))
         return {};

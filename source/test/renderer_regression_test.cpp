@@ -9,6 +9,7 @@ import star.algorithm;
 import star.assets;
 import star.animation;
 import star.asset_path;
+import star.asset_texture_group;
 import star.buffer;
 import star.byte_array;
 import star.file;
@@ -448,7 +449,12 @@ protected:
     void bundled_effect(String const& name, Json const& config) {
         auto shaders = checked(config.get("effectShadersVulkan"));
         auto readStage = [&](String const& stage) {
-            return bundled_shader(checked(shaders.get_string(stage)));
+            auto name = checked(shaders.get_string(stage));
+            auto text = bundled_shader(name);
+            if (stage == "fragment" && (name == "vulkan/world.frag" || name == "vulkan/water.frag"))
+                text = checked(text.replace("#include \"surface_receiver.glsl\"",
+                                            bundled_shader("vulkan/surface_receiver.glsl")));
+            return text;
         };
         checked(renderer->load_effect_config(name, config,
                                              {{"vertex", readStage("vertex")},
@@ -463,8 +469,11 @@ protected:
     }
 
     void load_water_surface_effects() {
-        bundled_effect("world", bundled_effect_config("world"));
-        bundled_effect_as("worldReflection", "world", "waterReflection");
+        auto world = checked(bundled_effect_config("world").set("frameBufferTextures", json(R"([
+            {"framebuffer":"waterSpriteOcclusion","texture":"spriteOcclusionMap"}
+        ])")));
+        bundled_effect("world", world);
+        bundled_effect("worldReflection", checked(world.set("frameBuffer", "waterReflection")));
         for (auto const& target :
              std::array<String, 3>{"waterScene", "waterSurface", "waterReflection"})
             bundled_effect_as(target + "Copy", "surface_copy", target);
@@ -2433,6 +2442,16 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     Buffer leafPng;
     checked(Image::filled({8, 8}, Vec4B(40, 200, 40, 255)).write_png(logger, leafPng));
     checked(File::write_file(leafPng.take_data(), File::relative_to(overlay, "leaf.png")));
+    writeAsset("bank.material", R"({
+      "materialId":4, "materialName":"bank", "category":"test", "collisionKind":"Block",
+      "damageTable":{"damageFactors":{},"damageRecovery":0},
+      "renderTemplate":"/leaf.config", "renderParameters":{}
+    })");
+    writeAsset("clearwater.liquid", R"({
+      "liquidId":3, "name":"clearwater", "tickDelta":1, "texture":"/water.png",
+      "color":[255,255,255,0], "bottomLightMix":[0,0,0], "textureMovementFactor":0,
+      "opticalProperties":{"absorption":[0,0,0],"reflectivity":0,"refractionStrength":0}
+    })");
 
     Root::Settings settings{};
     settings.assetSources = {overlay};
@@ -2660,6 +2679,89 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
             darkened += shadowOn[index][2] < shadowOff[index][2];
         }
     EXPECT_GT(darkened, 0u);
+
+    // A lamp crossing one silhouette moves its shadow to the opposite side.
+    // A transparent, optically neutral liquid lets us observe whether the back
+    // wall accidentally receives the shadow a second time during composition.
+    checked(configuration->set("enhancedLighting", true));
+    checked(configuration->set("waterReflectionStrength", 0.0));
+    checked(configuration->set("waterRefractionStrength", 0.0));
+    checked(configuration->set("waterSpecularStrength", 0.0));
+    frame.isFullbright = false;
+    frame.lightMapRevision = LightmapRevision{2, 1};
+    sky.dayLevel = 0;
+    frame.tiles.fill(air);
+    frame.foregroundOverlays.clear();
+    frame.entityDrawables.resize(1);
+    auto placeActor = [&](float x) {
+        caster.layers.prepare_frame();
+        for (int row = 0; row < 2; ++row)
+            caster.layers.append(RENDER_LAYER_PLAYER, sprite({x, 10.0f + row}));
+    };
+    placeActor(8.5f);
+    for (int x = 0; x < 24; ++x)
+        for (int y = 0; y < 16; ++y) {
+            auto& t = tile_at({x, y});
+            t.background = 4;
+            if (x < 9 && y <= 9)
+                t.foreground = 4;
+            if (x >= 9 && y <= 9) {
+                t.liquidId = 3;
+                t.liquidLevel = 255;
+            }
+        }
+    frame.surfaceLightEmitterCount = 1;
+    auto& torch = frame.surfaceLightEmitters[0];
+    torch.color = Vec3F::filled(1.0f);
+    torch.range = 12.0f;
+    torch.radius = 0.25f;
+    auto casterDelta = [&](float lightX) {
+        torch.position = {lightX, 13.0f};
+        caster.castsWaterSpriteShadow = false;
+        auto clear = paint();
+        caster.castsWaterSpriteShadow = true;
+        auto cast = paint();
+        std::array<int, 2> delta{};
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 48; ++x) {
+                auto index =
+                    (int(painter->camera().world_to_screen({6, 9}).y()) + y) * SMALLER.x() +
+                    int(painter->camera().world_to_screen({6, 9}).x()) + x;
+                delta[x / 24] += int(clear[index][1]) - int(cast[index][1]);
+            }
+        return std::pair{delta, std::move(cast)};
+    };
+    auto [leftLamp, wetBacking] = casterDelta(7);
+    EXPECT_GT(leftLamp[1], leftLamp[0]);
+    auto [rightLamp, landAndWater] = casterDelta(11);
+    EXPECT_GT(rightLamp[0], rightLamp[1]);
+    checked(configuration->set("waterEffects", false));
+    auto [dryDelta, dryBacking] = casterDelta(7);
+    EXPECT_GT(dryDelta[1], 0);
+    // Compare the submerged back wall to the same wall without a water pass,
+    // away from the bank (including pixels underneath the actor's shadow).
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 16; ++x) {
+            auto origin = painter->camera().world_to_screen({9.5f, 9.0f});
+            auto index = (int(origin.y()) + y) * SMALLER.x() + int(origin.x()) + x;
+            EXPECT_NEAR(wetBacking[index][1], dryBacking[index][1], 1);
+        }
+    checked(configuration->set("waterEffects", true));
+    // Walk across the bank in quarter-tile increments. With the lamp directly
+    // overhead the projection remains visible throughout and follows the actor.
+    int firstLand = 0;
+    for (int step = 0; step <= 8; ++step) {
+        float x = 7.5f + step * 0.25f;
+        placeActor(x);
+        auto delta = casterDelta(x + 0.5f).first;
+        EXPECT_GT(delta[0] + delta[1], 0) << x;
+        if (step == 0)
+            firstLand = delta[0] - delta[1];
+        if (step == 8) {
+            EXPECT_GT(firstLand, 0);
+            EXPECT_GT(delta[1], delta[0]);
+        }
+    }
 }
 TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveWalls) {
     checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
@@ -2736,6 +2838,108 @@ TEST_F(VulkanRendererRegression, TerrainBounceUsesDirectEmittersAndRespectsCaveW
     auto panned = draw(true, 1, 1, SOLID, {3.0f, -2.0f});
     for (unsigned y : {20u, 23u, 24u, 28u})
         expect_pixel(panned, WIDTH, 23, y - 2, pixel(closed, 20, y), 0);
+}
+
+TEST_F(VulkanRendererRegression, SourceAwareBloomSeparatesEquallyBrightWorldPixels) {
+    checked(renderer->load_config(json(R"({
+        "frameBuffers": {"main": {"hdr": "Disabled"}, "waterReflection": {}}
+    })")));
+    bundled_effect("world", bundled_effect_config("world"));
+    bundled_effect_as("worldReflection", "world", "waterReflection");
+    bundled_effect("interface", bundled_effect_config("interface"));
+    effect("bloomProbe", json(R"({
+        "includeVBTextures": false,
+        "worldEmissionTexture": "emission",
+        "frameBufferTextures": [{"framebuffer": "main", "texture": "scene"}],
+        "effectTextures": {"scene": {"textureUniform": "scene"}}
+    })"), R"(
+        ivec2 pixel = ivec2(gl_FragCoord.xy);
+        vec3 glow = vec3(0.0);
+        for (int i = -2; i <= 2; ++i) {
+            ivec2 p = clamp(pixel + ivec2(i, 0), ivec2(0), ivec2(screenSize) - ivec2(1));
+            vec3 sampleColor = starColorState.y != 0.0 ? texelFetch(emission, p, 0).rgb
+                                                        : texelFetch(scene, p, 0).rgb;
+            glow += max(sampleColor - 0.5, 0.0);
+        }
+        outColor = vec4(texelFetch(scene, pixel, 0).rgb + glow * 0.2, 1.0);
+    )");
+    auto lamp = checked(renderer->create_texture(
+        Image::filled({1, 1}, Vec4B(255, 255, 255, 254), PixelFormat::RGBA32)));
+    auto white = checked(renderer->create_texture(
+        Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGBA32)));
+    constexpr RectF LAMP_RECT(24, 20, 32, 28);
+    constexpr RectF COVERED_RECT(48, 20, 56, 28);
+    constexpr RectF WALL_RECT(68, 20, 76, 28);
+    constexpr RectF REFLECTION_RECT(36, 20, 44, 28);
+
+    TileTestAssets assets;
+    assets.write_png(logger, "white.png", Image::filled({1, 1}, Vec4B::filled(255)));
+    auto root = assets.open_root();
+    auto metadata = checked(root->image_metadata_database());
+    DrawablePainter painter(renderer, std::make_shared<AssetTextureGroup>(
+                                          *root, checked(renderer->create_texture_group())));
+    auto fullbright = checked(
+        Drawable::make_image(*metadata, AssetPath("/white.png"), 8.0f, false, {8, 20}));
+    auto legacyLight = checked(
+        Drawable::make_image(*metadata, AssetPath("/white.png"), 6.0f, false, {58, 20}));
+
+    auto paint = [&](Vec2U size, bool sourceAware, bool bloom, bool authoredLamp = true) {
+        checked(renderer->start_frame());
+        select("world");
+        checked(renderer->set_effect_parameter("worldEmissionEnabled", sourceAware));
+        checked(renderer->set_effect_parameter("lightMapEnabled", false));
+        renderer->render(RenderQuad(authoredLamp ? lamp : white, LAMP_RECT, Vec4B::filled(255), 1));
+        renderer->render(RenderQuad(lamp, COVERED_RECT, Vec4B::filled(255), 1));
+        renderer->render(RenderQuad(white, COVERED_RECT, Vec4B::filled(255), 1));
+        renderer->render(RenderQuad(white, WALL_RECT, Vec4B::filled(255), 1));
+        fullbright.fullbright = authoredLamp;
+        legacyLight.spriteEmission = authoredLamp ? Drawable::SpriteEmission::LightSource
+                                                  : Drawable::SpriteEmission::FromFullbright;
+        checked(painter.draw_drawable(fullbright));
+        checked(painter.draw_drawable(legacyLight));
+
+        // This effect shares the world shader but draws only into a helper buffer.
+        select("worldReflection");
+        renderer->render(RenderQuad(lamp, REFLECTION_RECT, Vec4B::filled(255), 1));
+        if (bloom) {
+            select("bloomProbe");
+            quad(size.x(), size.y());
+        } else {
+            select("interface");
+        }
+        return pixels(size.x(), size.y());
+    };
+
+    constexpr Vec2U SIZE{WIDTH, HEIGHT};
+    constexpr Pixel WHITE{255, 255, 255, 255};
+    constexpr Pixel BLACK{0, 0, 0, 255};
+    auto scene = paint(SIZE, false, false);
+    expect_pixel(scene, WIDTH, 26, 24, WHITE, 0);
+    expect_pixel(scene, WIDTH, 10, 24, WHITE, 0);
+    expect_pixel(scene, WIDTH, 60, 24, WHITE, 0);
+    expect_pixel(scene, WIDTH, 70, 24, WHITE, 0);
+    auto fallback = paint(SIZE, false, true);
+    EXPECT_GT(fallback[24 * WIDTH + 23][0], 10u);
+    EXPECT_EQ(fallback[24 * WIDTH + 23], fallback[24 * WIDTH + 67]);
+
+    auto sourceAware = paint(SIZE, true, true);
+    EXPECT_GT(sourceAware[24 * WIDTH + 23][0], 10u);
+    EXPECT_GT(sourceAware[24 * WIDTH + 7][0], 10u);
+    EXPECT_GT(sourceAware[24 * WIDTH + 57][0], 10u);
+    expect_pixel(sourceAware, WIDTH, 67, 24, BLACK, 0);
+    expect_pixel(sourceAware, WIDTH, 47, 24, BLACK, 0);
+    expect_pixel(sourceAware, WIDTH, 35, 24, BLACK, 0);
+    // Emission from the last frame must not survive on unmarked geometry.
+    auto unmarked = paint(SIZE, true, true, false);
+    for (unsigned x : {7u, 23u, 57u})
+        expect_pixel(unmarked, WIDTH, x, 24, BLACK, 0);
+    EXPECT_EQ(paint(SIZE, false, true), fallback);
+
+    constexpr Vec2U SMALLER{80, 48};
+    resize(SMALLER);
+    auto resized = paint(SMALLER, true, true);
+    EXPECT_GT(resized[24 * SMALLER.x() + 23][0], 10u);
+    expect_pixel(resized, SMALLER.x(), 67, 24, BLACK, 0);
 }
 
 }  // namespace

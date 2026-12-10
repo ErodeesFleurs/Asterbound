@@ -290,8 +290,26 @@ WorldPainter::render(WorldRenderData& renderData,
                                                          waterEffects_);
         !result)
         return result;
-    if (auto result = setup_world_surface_(renderData, worldLight_); !result)
+    // Capture once before either receiver draws, even on a completely dry map.
+    bool spriteMask = false;
+    bool const terrainReceives =
+        enhancedLighting_ && !renderData.isFullbright && renderData.lightMapRevision.has_value();
+    if (waterShadowStrength_ > 0.0f && (terrainReceives || tilePainter_->has_surface_water())) {
+        auto captured = render_surface_sprite_mask_(renderData.entityDrawables);
+        if (!captured)
+            return std::unexpected(std::move(captured.error()));
+        spriteMask = *captured;
+        if (spriteMask) {
+            if (auto result = select_effect_("world"); !result)
+                return result;
+        }
+    }
+    if (auto result = setup_world_surface_(renderData, worldLight_, spriteMask); !result)
         return result;
+    if (terrainReceives && waterShadowStrength_ > 0.0f) {
+        if (auto result = tilePainter_->bind_submerged_receiver_maps(); !result)
+            return result;
+    }
 
     // Parallax layers
 
@@ -371,7 +389,7 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_LIQUID); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = render_liquid_surface_(renderData, tileTransformation); !r)
+    if (auto r = render_liquid_surface_(renderData, tileTransformation, spriteMask); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_MIDDLE_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
@@ -532,7 +550,8 @@ std::expected<void, StarException> WorldPainter::select_effect_(String const& na
 }
 
 std::expected<void, StarException> WorldPainter::setup_world_surface_(WorldRenderData& renderData,
-                                                                      LightTextureState& light) {
+                                                                      LightTextureState& light,
+                                                                      bool spriteMask) {
     if (auto result = setup_lighting_(renderData, light); !result)
         return result;
     if (auto result = renderer_->set_effect_parameter("enhancedLightingEnabled", enhancedLighting_);
@@ -541,15 +560,32 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(WorldRende
     if (enhancedLighting_) {
         if (auto result = tilePainter_->bind_material_maps(); !result)
             return result;
-        return tilePainter_->bind_surface_lights();
+        if (auto result = tilePainter_->bind_surface_lights(); !result)
+            return result;
+        if (auto result = setup_receiver_visibility_(renderData, spriteMask); !result)
+            return result;
     }
     return {};
 }
 
+std::expected<void, StarException>
+WorldPainter::setup_receiver_visibility_(WorldRenderData const& renderData, bool spriteMask) {
+    if (auto result = renderer_->set_effect_parameter("spriteOcclusionEnabled", spriteMask);
+        !result)
+        return result;
+    if (auto result = renderer_->set_effect_parameter("waterDaylight",
+                                                      std::clamp(renderData.skyRenderData.dayLevel,
+                                                                 0.0f, 1.0f));
+        !result)
+        return result;
+    if (auto result = renderer_->set_effect_parameter("waterShadowStrength", waterShadowStrength_);
+        !result)
+        return result;
+    return renderer_->set_effect_parameter("waterShadowDirection", waterShadowDirection_);
+}
+
 std::expected<bool, StarException>
-WorldPainter::render_water_sprite_mask_(List<EntityDrawables> const& entities) {
-    if (waterShadowStrength_ <= 0.0f)
-        return false;
+WorldPainter::render_surface_sprite_mask_(List<EntityDrawables> const& entities) {
     bool selected = false;
     auto const viewport = RectF::with_size({}, Vec2F(camera_.screen_size()));
     auto const pixelRatio = camera_.pixel_ratio();
@@ -580,13 +616,10 @@ WorldPainter::render_water_sprite_mask_(List<EntityDrawables> const& entities) {
 }
 
 std::expected<void, StarException>
-WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation) {
+WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation,
+                                    bool spriteMask) {
     if (!waterEffects_ || !tilePainter_->has_surface_water())
         return tilePainter_->render_liquid(transformation);
-
-    auto spriteMask = render_water_sprite_mask_(renderData.entityDrawables);
-    if (!spriteMask)
-        return std::unexpected(std::move(spriteMask.error()));
 
     // Capture only world layers. The reflection also sees foreground terrain,
     // but those tiles are still drawn over the final water in their original order.
@@ -594,7 +627,7 @@ WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& t
         return result;
     if (auto result = select_effect_("worldReflection"); !result)
         return result;
-    if (auto result = setup_world_surface_(renderData, reflectionLight_); !result)
+    if (auto result = setup_world_surface_(renderData, reflectionLight_, spriteMask); !result)
         return result;
     if (auto result = tilePainter_->render_foreground(transformation); !result)
         return result;
@@ -608,7 +641,11 @@ WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& t
         return result;
     if (auto result = select_effect_("water"); !result)
         return result;
-    if (auto result = renderer_->set_effect_parameter("spriteOcclusionEnabled", *spriteMask);
+    if (auto result = setup_receiver_visibility_(renderData, spriteMask); !result)
+        return result;
+    if (auto result = renderer_->set_effect_parameter(
+            "terrainReceiversEnabled",
+            enhancedLighting_ && !renderData.isFullbright && renderData.lightMapRevision.has_value());
         !result)
         return result;
     if (auto result = tilePainter_->bind_water_maps(); !result)
@@ -634,20 +671,8 @@ WorldPainter::render_liquid_surface_(WorldRenderData& renderData, Mat3F const& t
             renderer_->set_effect_parameter("waterRefractionStrength", waterRefractionStrength_);
         !result)
         return result;
-    if (auto result = renderer_->set_effect_parameter("waterDaylight",
-                                                      std::clamp(renderData.skyRenderData.dayLevel,
-                                                                 0.0f, 1.0f));
-        !result)
-        return result;
-    if (auto result = renderer_->set_effect_parameter("waterShadowStrength", waterShadowStrength_);
-        !result)
-        return result;
     if (auto result =
             renderer_->set_effect_parameter("waterSpecularStrength", waterSpecularStrength_);
-        !result)
-        return result;
-    if (auto result =
-            renderer_->set_effect_parameter("waterShadowDirection", waterShadowDirection_);
         !result)
         return result;
     renderer_->render(render_flat_rect(RectF::with_size({}, Vec2F(renderer_->screen_size())),
@@ -803,6 +828,7 @@ WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
                 Directives const& highlightDirectives) -> std::expected<void, StarException> {
             auto highlightDrawable = Drawable(drawable);
             highlightDrawable.fullbright = true;
+            highlightDrawable.spriteEmission = Drawable::SpriteEmission::IgnoreFullbright;
             highlightDrawable.color =
                 Color::rgba_f(1, 1, 1, highlightEffect.level * drawable.color.alpha_f());
             if (auto result =

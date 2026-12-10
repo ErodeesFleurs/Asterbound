@@ -710,6 +710,16 @@ std::expected<void, StarException> TilePainter::bind_water_maps() {
     return renderer_->set_effect_parameter("surfaceWorldWidth", surfaceWorldWidth_);
 }
 
+std::expected<void, StarException> TilePainter::bind_submerged_receiver_maps() {
+    if (auto set = renderer_->set_effect_parameter("surfaceWaterEnabled", hasSurfaceWater_); !set)
+        return set;
+    if (!hasSurfaceWater_)
+        return {};
+    if (auto bound = renderer_->set_effect_texture("liquidMap", liquidMap_); !bound)
+        return bound;
+    return renderer_->set_effect_texture("occlusionMap", occlusionMap_);
+}
+
 std::expected<void, StarException> TilePainter::bind_surface_lights() {
     if (auto set = renderer_->set_effect_parameter("waterEmitterCount",
                                                   static_cast<int>(surfaceEmitterCount_));
@@ -789,11 +799,15 @@ std::expected<void, StarException> TilePainter::render_background(Mat3F const& t
 }
 
 std::expected<void, StarException> TilePainter::render_midground(Mat3F const& transformation) {
-    auto setLayer = renderer_->set_effect_parameter("materialLayer", 2);
-    if (!setLayer)
-        return std::unexpected(std::move(setLayer.error()));
-    auto reset =
-        make_scope_exit([&] { std::ignore = renderer_->set_effect_parameter("materialLayer", 0); });
+    if (auto set = renderer_->set_effect_parameter("materialLayer", 2); !set)
+        return set;
+    auto reset = make_scope_exit([&] {
+        std::ignore = renderer_->set_effect_parameter("materialMidground", false);
+        std::ignore = renderer_->set_effect_parameter("materialLayer", 0);
+    });
+    // Keep the materialLayer ABI shared with foreground tile optics.
+    if (auto set = renderer_->set_effect_parameter("materialMidground", true); !set)
+        return set;
     return render_terrain_chunks_(transformation, TerrainLayer::Midground);
 }
 

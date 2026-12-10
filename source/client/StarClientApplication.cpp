@@ -1028,10 +1028,10 @@ std::expected<void, StarException> ClientApplication::apply_render_settings_(Jso
                 !logged)
                 return std::unexpected(std::move(logged.error()));
         }
-        auto water = settings.get_bool("waterEffects", false);
-        if (!water)
-            return std::unexpected(std::move(water.error()));
-        if (waterEffectsLoaded_ && *waterEffectsLoaded_ != *water) {
+        auto surfaceEffects = surface_effects_(settings);
+        if (!surfaceEffects)
+            return std::unexpected(std::move(surfaceEffects.error()));
+        if (loadedSurfaceEffects_ && *loadedSurfaceEffects_ != *surfaceEffects) {
             if (auto reloaded = render_reload_(); !reloaded)
                 return reloaded;
         }
@@ -1119,6 +1119,16 @@ std::expected<void, StarException> ClientApplication::render() {
             auto worldEffect = renderer->switch_effect_config("world");
             if (!worldEffect)
                 return std::unexpected(std::move(worldEffect.error()));
+            bool worldEmission = std::ranges::any_of(postProcessLayers_, [](auto const& layer) {
+                return layer.worldEmission && layer.passes > 0 &&
+                       (!layer.group || layer.group->get().enabled);
+            });
+            if (worldEmission != worldEmissionRequested_) {
+                auto result = renderer->set_effect_parameter("worldEmissionEnabled", worldEmission);
+                if (!result)
+                    return std::unexpected(std::move(result.error()));
+                worldEmissionRequested_ = worldEmission;
+            }
             auto clientStart = totalStart;
             auto rendered = worldClient->render(renderData_, TilePainter::BORDER_TILE_SIZE,
                                                 worldPainter_->tile_drawer(), presentation);
@@ -1240,6 +1250,17 @@ ClientApplication::get_audio_data(std::span<std::int16_t> sampleData, std::size_
 
 constexpr char POST_PROCESS_GROUPS_ROOT[] = "postProcessGroups";
 
+std::expected<ClientApplication::SurfaceEffects, StarException>
+ClientApplication::surface_effects_(Json const& settings) {
+    auto water = settings.get_bool("waterEffects", false);
+    if (!water)
+        return std::unexpected(std::move(water.error()));
+    auto enhanced = settings.get_bool("enhancedLighting", false);
+    if (!enhanced)
+        return std::unexpected(std::move(enhanced.error()));
+    return SurfaceEffects{.water = *water, .spriteMask = *water || *enhanced};
+}
+
 std::expected<void, StarException> ClientApplication::render_reload_() {
     presentedWorld_.reset();
     auto assetsResult = root_->assets();
@@ -1248,7 +1269,8 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     auto assets = *assetsResult;
     auto renderer = Application::renderer();
     auto loadEffectConfig = [&](String const& name, String const& sourceName = "",
-                                String const& target = "") -> std::expected<void, StarException> {
+                                String const& target = "",
+                                bool bindSpriteMask = false) -> std::expected<void, StarException> {
         String path =
             Star::format("/rendering/effects/{}.config", sourceName.empty() ? name : sourceName);
         auto exists = assets->asset_exists(path);
@@ -1265,6 +1287,34 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             if (!config)
                 return std::unexpected(std::move(config.error()));
         }
+        if (bindSpriteMask) {
+            auto textures = config->get_object("effectTextures", {});
+            if (!textures)
+                return std::unexpected(std::move(textures.error()));
+            // Existing independent world shaders may not use this input.
+            if (textures->find_ref("spriteOcclusionMap")) {
+                auto inputs = config->get_array("frameBufferTextures", {});
+                if (!inputs)
+                    return std::unexpected(std::move(inputs.error()));
+                bool present = false;
+                for (auto const& input : *inputs) {
+                    auto texture = input.opt_string("texture");
+                    if (!texture)
+                        return std::unexpected(std::move(texture.error()));
+                    if (*texture && **texture == "spriteOcclusionMap") {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present) {
+                    inputs->push_back(JsonObject{{"framebuffer", "waterSpriteOcclusion"},
+                                                  {"texture", "spriteOcclusionMap"}});
+                    config = config->set("frameBufferTextures", std::move(*inputs));
+                    if (!config)
+                        return std::unexpected(std::move(config.error()));
+                }
+            }
+        }
         auto sourceFor = [&](Json const& value) -> std::expected<String, StarException> {
             auto shader = value.to_string();
             if (!shader)
@@ -1272,13 +1322,33 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             auto multiline = shader->contains('\n');
             if (!multiline)
                 return std::unexpected(std::move(multiline.error()));
-            if (!*multiline) {
-                auto bytes = assets->bytes(AssetPath::relative_to(path, *shader));
-                if (!bytes)
-                    return std::unexpected(std::move(bytes.error()));
-                *shader = std::string((*bytes)->begin(), (*bytes)->end());
+            if (*multiline)
+                return std::move(*shader);
+            auto shaderPath = AssetPath::relative_to(path, *shader);
+            auto bytes = assets->bytes(shaderPath);
+            if (!bytes)
+                return std::unexpected(std::move(bytes.error()));
+            std::string source{std::string_view((*bytes)->span())};
+            // Asset-backed GLSL stages may splice quoted, relative source libraries.
+            // Do not scan included text again; shader libraries are not stages.
+            constexpr std::string_view INCLUDE = "\n#include \"";
+            for (std::size_t cursor = 0;;) {
+                auto const include = source.find(INCLUDE, cursor);
+                if (include == std::string::npos)
+                    break;
+                auto const start = include + INCLUDE.size();
+                auto const end = source.find_first_of("\"\n", start);
+                if (end == std::string::npos || source[end] != '"')
+                    break; // Let the shader compiler diagnose a malformed directive.
+                auto const name = std::string_view(source).substr(start, end - start);
+                auto library = assets->bytes(AssetPath::relative_to(shaderPath, String(name)));
+                if (!library)
+                    return std::unexpected(std::move(library.error()));
+                auto const code = std::string_view((*library)->span());
+                source.replace(include + 1, end - include, code);
+                cursor = include + 1 + code.size();
             }
-            return std::move(*shader);
+            return String(std::move(source));
         };
         auto shaderConfig = config->get_object("effectShadersVulkan");
         if (!shaderConfig)
@@ -1354,17 +1424,22 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto config = *configResult;
-    auto water = config->current_configuration().get_bool("waterEffects", false);
-    if (!water)
-        return std::unexpected(std::move(water.error()));
-    if (*water) {
-        auto waterTargets = assets->json("/rendering/water.config").and_then([](Json value) {
-            return value.get_object("frameBuffers");
-        });
+    auto surfaceEffects = surface_effects_(config->current_configuration());
+    if (!surfaceEffects)
+        return std::unexpected(std::move(surfaceEffects.error()));
+    if (surfaceEffects->spriteMask) {
+        auto waterTargets = assets->json("/rendering/water.config:frameBuffers");
         if (!waterTargets)
             return std::unexpected(std::move(waterTargets.error()));
         auto targets = renderConfig->get("frameBuffers").and_then([&](Json value) {
-            return value.set_all(std::move(*waterTargets));
+            if (surfaceEffects->water) {
+                return waterTargets->to_object().and_then([&](JsonObject buffers) {
+                    return value.set_all(std::move(buffers));
+                });
+            }
+            return waterTargets->get("waterSpriteOcclusion").and_then([&](Json mask) {
+                return value.set("waterSpriteOcclusion", std::move(mask));
+            });
         });
         if (!targets)
             return std::unexpected(std::move(targets.error()));
@@ -1377,10 +1452,14 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     auto loaded = renderer->load_config(*renderConfig);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto loadedWorld = loadEffectConfig("world"); !loadedWorld)
-        return loadedWorld;
-    if (*water) {
-        if (auto reflection = loadEffectConfig("worldReflection", "world", "waterReflection");
+    if (auto world = loadEffectConfig("world", "", "", surfaceEffects->spriteMask); !world)
+        return world;
+    if (surfaceEffects->spriteMask) {
+        if (auto mask = loadEffectConfig("waterSpriteMask"); !mask)
+            return mask;
+    }
+    if (surfaceEffects->water) {
+        if (auto reflection = loadEffectConfig("worldReflection", "world", "waterReflection", true);
             !reflection)
             return reflection;
         for (auto const& target :
@@ -1388,12 +1467,10 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             if (auto copy = loadEffectConfig(target + "Copy", "surface_copy", target); !copy)
                 return copy;
         }
-        if (auto mask = loadEffectConfig("waterSpriteMask"); !mask)
-            return mask;
         if (auto surface = loadEffectConfig("water"); !surface)
             return surface;
     }
-    waterEffectsLoaded_ = *water;
+    loadedSurfaceEffects_ = *surfaceEffects;
     auto groupsConfig = config->get(POST_PROCESS_GROUPS_ROOT);
     if (!groupsConfig)
         return std::unexpected(std::move(groupsConfig.error()));
@@ -1431,6 +1508,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             return std::unexpected(std::move(added.error()));
     }
     postProcessLayers_.clear();
+    worldEmissionRequested_ = false;
     labelledPostProcessLayers_.clear();
     auto layers = assets->json("/client.config:postProcessLayers").and_then([](Json j) {
         return j.iterate_array();
@@ -1467,9 +1545,13 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         auto passes = layer.get_uint("passes", 1);
         if (!passes)
             return std::unexpected(std::move(passes.error()));
+        auto worldEmission = layer.get_bool("worldEmission", false);
+        if (!worldEmission)
+            return std::unexpected(std::move(worldEmission.error()));
         postProcessLayers_.push_back(PostProcessLayer{.effects = std::move(*effects),
                                                       .passes = static_cast<unsigned>(*passes),
-                                                      .group = group});
+                                                      .group = group,
+                                                      .worldEmission = *worldEmission});
     }
     return loadEffectConfig("interface");
 }

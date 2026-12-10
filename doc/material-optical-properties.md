@@ -25,7 +25,9 @@ Materials can add optional optical data under `renderParameters`:
 Enable **MATERIAL OPTICS** in Graphics and select Apply. Per-tile GPU maps carry
 the parsed properties to the active world shader. Background and foreground
 materials are separate; entities and particles do not inherit their settings.
-Without metadata, or with the option disabled, original shading is preserved.
+Without metadata a material gets no optical tint or sheen, but can still receive
+cast shadows and indirect light when **MATERIAL OPTICS** is on. Disable the
+option to restore the original dry terrain shading.
 
 Absorption and tint affect at most 15% of each lit surface channel; the sprite
 keeps its painted diffuse color. In bright light, reflectivity and specularity

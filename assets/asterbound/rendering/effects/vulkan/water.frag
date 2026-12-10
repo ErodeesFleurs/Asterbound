@@ -5,6 +5,8 @@
 // decode or encode.
 layout(location = 0) out vec4 outColor;
 
+#include "surface_receiver.glsl"
+
 const float PI = 3.14159265358979323846;
 const float WAVE_TIME_PERIOD = 64.0;
 const int REFRACTION_TAPS = 3;
@@ -41,22 +43,6 @@ vec3 sampleLight(vec2 coordinate) {
   return min(rgb, 2.0 - 1.0 / max(rgb, vec3(1.0)));
 }
 
-// Exact legacy fill geometry for a tile. occlusion.a is the CPU-packed shape
-// mode: 0 bottom-anchored rect of height drawLevel (full tiles keep A=0), 1
-// centered partial square of side drawLevel (RectF::expanded scales around the
-// tile center). A centered square with drawLevel==1 is the full rectangle too.
-bool liquidRectContains(vec2 local, vec4 liquid, vec4 occlusion) {
-  float drawLevel = clamp(liquid.r, 0.0, 1.0);
-  if (drawLevel <= 0.0) return false;
-  if (occlusion.a >= 0.5) {
-    vec2 halfSize = vec2(0.5 * drawLevel);
-    vec2 center = vec2(0.5);
-    return local.x >= center.x - halfSize.x && local.x < center.x + halfSize.x &&
-           local.y >= center.y - halfSize.y && local.y < center.y + halfSize.y;
-  }
-  return local.x >= 0.0 && local.x < 1.0 && local.y >= 0.0 && local.y < drawLevel;
-}
-
 // The shore distance is a per-tile field; interpolate it manually at the
 // fragment so contact shadows fade inside a tile instead of banding at tile
 // boundaries. Geometry channels remain point-sampled.
@@ -74,90 +60,6 @@ float shoreDistanceAt(vec2 coordinate, ivec2 regionSize) {
   float d01 = texelFetch(liquidMap, base + ivec2(0, 1), 0).a;
   float d11 = texelFetch(liquidMap, base + ivec2(1, 1), 0).a;
   return mix(mix(d00, d10, fraction.x), mix(d01, d11, fraction.x), fraction.y);
-}
-
-float spriteCoverage(vec2 regionPosition) {
-  vec2 pixel = surfaceMapOffset + regionPosition * surfaceMapScale;
-  if (any(lessThan(pixel, vec2(0))) || any(greaterThanEqual(pixel, screenSize))) return 0.0;
-  return textureLod(spriteOcclusionMap, pixel / screenSize, 0.0).r;
-}
-
-// Traverse exact tile intervals instead of quantizing the ray into sample steps.
-// Both the finite horizon and sub-pixel grazing hits fade continuously.
-float rayVisibility(vec2 start, vec2 segment) {
-  ivec2 size = textureSize(occlusionMap, 0);
-  ivec2 cell = ivec2(floor(start));
-  ivec2 stride = ivec2(sign(segment));
-  vec2 inv = 1.0 / max(abs(segment), vec2(1e-7));
-  vec2 next = mix(fract(start), 1.0 - fract(start), greaterThan(segment, vec2(0))) * inv;
-  if (stride.x == 0) next.x = 2.0;
-  if (stride.y == 0) next.y = 2.0;
-  float entry = 0.0;
-  float lengthInPixels = length(segment * surfaceMapScale);
-  float visibility = 1.0;
-  for (int i = 0; i < 24; ++i) {
-    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, size))) break;
-    float end = min(1.0, min(next.x, next.y));
-    if (texelFetch(occlusionMap, cell, 0).r >= 0.5) {
-      float coverage = clamp((end - entry) * lengthInPixels, 0.0, 1.0);
-      visibility = min(visibility, 1.0 - coverage * (1.0 - smoothstep(0.55, 1.0, entry)));
-      if (visibility <= 0.0) break;
-    }
-    if (spriteOcclusionEnabled && end > entry) {
-      // Sample alpha inside each interval, not the entity's rectangle or the
-      // color of the finished screen. Keep opacity independent of ray length.
-      float a = spriteCoverage(start + segment * mix(entry, end, 0.25));
-      float b = spriteCoverage(start + segment * mix(entry, end, 0.75));
-      visibility = min(visibility, 1.0 - max(a, b) * (1.0 - smoothstep(0.55, 1.0, entry)));
-    }
-    if (end >= 1.0) break;
-    bvec2 crossAxis = lessThanEqual(next, vec2(end));
-    cell += ivec2(crossAxis) * stride;
-    next += vec2(crossAxis) * inv;
-    entry = end;
-  }
-  return visibility;
-}
-
-float areaVisibility(vec2 start, vec2 direction, float reach, float radius) {
-  vec2 axis = direction * min(reach, 12.0);
-  vec2 span = vec2(-direction.y, direction.x) * min(radius, 2.0);
-  float total = 0.0;
-  // Fixed stratification in world space, not randomized per frame or pixel.
-  for (int ray = -2; ray <= 2; ++ray)
-    total += rayVisibility(start, axis + span * (0.4 * float(ray)));
-  return total * 0.2;
-}
-
-vec3 localDirectLight(vec2 regionCoordinate, out vec3 incident) {
-  vec3 visible = vec3(0.0);
-  incident = vec3(0.0);
-  for (int i = 0; i < min(waterEmitterCount, 4); ++i) {
-    vec4 source = texelFetch(waterEmitters, ivec2(0, i), 0);
-    vec2 delta = source.xy - regionCoordinate;
-    if (surfaceWorldWidth > 0.0)
-      delta.x -= surfaceWorldWidth * floor(delta.x / surfaceWorldWidth + 0.5);
-    float distanceSquared = dot(delta, delta);
-    if (distanceSquared >= source.z * source.z) continue;
-    vec4 emission = texelFetch(waterEmitters, ivec2(1, i), 0);
-    float distanceToLight = sqrt(distanceSquared);
-    vec2 direction = delta / max(distanceToLight, 1.0e-5);
-    float falloff = 1.0 - smoothstep(0.0, source.z, distanceToLight);
-    if (emission.a > 0.0 && distanceToLight > 1.0e-5) {
-      vec3 beam = texelFetch(waterEmitters, ivec2(2, i), 0).xyz;
-      falloff *= 1.0 - (1.0 - beam.z) *
-                       clamp(emission.a * (1.0 + dot(direction, beam.xy)), 0.0, 1.0);
-    }
-    if (falloff <= 0.0) continue;
-    vec3 contribution = emission.rgb * (falloff * lightMapMultiplier);
-    incident += contribution;
-    float visibility = 1.0;
-    if (distanceToLight > 1.0e-5)
-      visibility = mix(1.0, areaVisibility(regionCoordinate, direction, distanceToLight, source.w),
-                       waterShadowStrength);
-    visible += contribution * visibility;
-  }
-  return visible;
 }
 
 void main() {
@@ -307,40 +209,29 @@ void main() {
     }
   }
 
-  // Light direction is also the occluder-ray direction. Fixed bounds keep the
-  // visibility search cheap and prevent reading outside the snapshot.
-  vec2 lightDelta = waterShadowDirection;
-  float lightLength = length(lightDelta);
-  vec2 lightDirection = lightLength > 1.0e-4 ? lightDelta / lightLength : vec2(0.0, 1.0);
+  vec2 lightDirection = receiverDaylightDirection();
   float visibility = 1.0;
   if (waterShadowStrength > 0.0) {
-    float shoreShadow = 1.0 - smoothstep(0.0, 2.0, shore);
-    float sunOcclusion = waterDaylight > 0.0
-        ? waterDaylight * (1.0 - areaVisibility(regionCoordinate, lightDirection, 4.0, 1.4))
-        : 0.0;
-    float shadow = max(shoreShadow * 0.30, sunOcclusion);
-    visibility = clamp(1.0 - waterShadowStrength * shadow, 0.0, 1.0);
+    // In unified mode the real geometry already casts onto either receiver.
+    // Keep the artistic shore term only in the legacy water-only path.
+    float contact = terrainReceiversEnabled ? 0.0 : 0.30 * (1.0 - smoothstep(0.0, 2.0, shore));
+    visibility = receiverDaylightVisibility(occlusionMap, false, false, regionCoordinate,
+                                            lightDirection, contact);
   }
+  bool localEnabled = lightMapEnabled && waterEmitterCount > 0 && waterShadowStrength > 0.0;
+  bool specularEnabled = waterSpecularStrength > 0.0 && surfaceValid && occluder < 0.5;
+  vec3 lightColor = vec3(1.0);
+  if (lightMapEnabled && (localEnabled || specularEnabled))
+    lightColor = sampleLight((gl_FragCoord.xy - lightMapOffset) /
+                             max(lightMapScale, vec2(1.0e-4))) * lightMapMultiplier;
   vec3 directVisibility = vec3(visibility);
-  if (waterEmitterCount > 0 && waterShadowStrength > 0.0 && lightMapEnabled) {
-    vec3 incident;
-    vec3 visible = localDirectLight(regionCoordinate, incident);
-    vec3 existing = sampleLight((gl_FragCoord.xy - lightMapOffset) /
-                                max(lightMapScale, vec2(1e-4))) * lightMapMultiplier;
-    // Replace only the share attributable to these emitters; never add their
-    // unshadowed diffuse irradiance a second time to the captured scene.
-    vec3 share = clamp(incident / max(existing, vec3(1.0)), vec3(0.0), vec3(1.0));
-    directVisibility = mix(directVisibility, visible / max(incident, vec3(1e-5)), share);
-  }
+  if (localEnabled)
+    directVisibility = receiverLocalVisibility(occlusionMap, false, false, regionCoordinate,
+                                               visibility, lightColor, lightMapMultiplier);
   refracted *= directVisibility;
 
   vec3 color = mix(refracted, reflectionColor, reflectionWeight);
-  if (waterSpecularStrength > 0.0 && surfaceValid && occluder < 0.5) {
-    vec3 lightColor = lightMapEnabled
-                          ? sampleLight((gl_FragCoord.xy - lightMapOffset) /
-                                        max(lightMapScale, vec2(1.0e-4))) *
-                                lightMapMultiplier
-                          : vec3(1.0);
+  if (specularEnabled) {
     vec2 reflectedLight = reflect(-lightDirection, normal);
     float specularAngle = clamp(dot(reflectedLight, viewDirection), 0.0, 1.0);
     float shininess = exp2(mix(8.0, 2.0, roughness));

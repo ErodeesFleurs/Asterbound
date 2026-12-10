@@ -10,6 +10,9 @@ layout(location = 2) out vec4 fragmentColor;
 layout(location = 3) out float fragmentLightMapMultiplier;
 layout(location = 4) out vec2 fragmentLightMapCoordinate;
 layout(location = 5) out vec2 fragmentScreenCoordinate;
+#ifdef STAR_WORLD_EMISSION_OUTPUT
+layout(location = 6) flat out int fragmentSpriteEmission;
+#endif
 void main() {
   vec2 screenPosition = (vertexTransform * vec3(vertexPosition, 1.0)).xy;
   if (vertexRounding) {
@@ -18,6 +21,9 @@ void main() {
   }
   fragmentScreenCoordinate = screenPosition;
   fragmentLightMapMultiplier = float((vertexData >> 2) & 1);
+#ifdef STAR_WORLD_EMISSION_OUTPUT
+  fragmentSpriteEmission = (vertexData >> 5) & 1;
+#endif
   int index = vertexData & 3;
   fragmentLightMapCoordinate = (screenPosition - lightMapOffset) / lightMapScale;
   vec2 size = index == 3 ? textureSize3 : index == 2 ? textureSize2 : index == 1 ? textureSize1 : textureSize0;

@@ -169,6 +169,9 @@ public:
     // (world/worldReflection for materials, water for water maps).
     [[nodiscard]] std::expected<void, StarException> bind_material_maps();
     [[nodiscard]] std::expected<void, StarException> bind_water_maps();
+    // World terrain behind an opted liquid pixel defers its direct shadow to
+    // the water composite; the exact fill also handles partial liquid tiles.
+    [[nodiscard]] std::expected<void, StarException> bind_submerged_receiver_maps();
     [[nodiscard]] std::expected<void, StarException> bind_surface_lights();
     [[nodiscard]] bool has_surface_water() const;
 

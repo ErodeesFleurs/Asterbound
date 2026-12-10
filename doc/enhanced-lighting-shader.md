@@ -39,6 +39,13 @@ to nearby terrain. The spatial filter is tied to world coordinates and respects
 solid boundaries; it does not accumulate past frames. See [material fields](material-optical-properties.md).
 This is a rendering effect, not a change to the CPU light solver or gameplay.
 
+Foreground terrain and background walls receive shadows from the same sun and
+local lights as optical water. For example, moving a torch to the opposite side
+of a character moves its shadow across a bank and onto the water. A wall seen
+through optically clear water receives that shadow once, not once per layer.
+`waterShadowStrength` controls these shadows on dry terrain too; set it to zero
+to keep material sheen and indirect light without the extra shadows.
+
 ## Water
 
 Water shading runs at the liquid layer, before foreground terrain, foreground
@@ -71,6 +78,20 @@ add their own top-level `opticalProperties` object. See
 The client allocates the scene-copy targets only when water effects are enabled.
 Disabling the setting releases those targets. The fullscreen atmosphere/bloom
 Mod can still run afterward; it does not supply the liquid or occlusion data.
+
+## Source-aware bloom for post-processing mods
+
+A post-processing layer that needs emissive pixels can set `worldEmission` to
+`true`. In the extracting effect, set `"worldEmissionTexture": "worldEmission"`.
+On compatible Vulkan clients this binds a scene-sized texture from the primary
+world draw. Sample it instead of `main` **before** thresholding and blurring;
+using `main` makes an ordinary white wall indistinguishable from a lamp.
+UI drawn after the world is not a bloom source.
+
+Guard the sampler reference with `#ifdef STAR_WORLD_EMISSION_INPUT` and check
+`starColorState.y != 0.0` before sampling. Otherwise use the scene texture for
+ordinary brightness-based bloom, including on older clients. The glow target
+is distinct from the water reflection buffer.
 
 ## Limits
 

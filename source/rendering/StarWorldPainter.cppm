@@ -123,11 +123,13 @@ private:
     [[nodiscard]] std::expected<void, StarException> update_surface_settings_();
     [[nodiscard]] std::expected<void, StarException> select_effect_(String const& name);
     [[nodiscard]] std::expected<void, StarException>
-    setup_world_surface_(WorldRenderData& renderData, LightTextureState& light);
+    setup_world_surface_(WorldRenderData& renderData, LightTextureState& light, bool spriteMask);
     [[nodiscard]] std::expected<void, StarException>
-    render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation);
+    setup_receiver_visibility_(WorldRenderData const& renderData, bool spriteMask);
+    [[nodiscard]] std::expected<void, StarException>
+    render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation, bool spriteMask);
     [[nodiscard]] std::expected<bool, StarException>
-    render_water_sprite_mask_(List<EntityDrawables> const& entities);
+    render_surface_sprite_mask_(List<EntityDrawables> const& entities);
 
     struct ParticleDrawState {
         RectF viewport;

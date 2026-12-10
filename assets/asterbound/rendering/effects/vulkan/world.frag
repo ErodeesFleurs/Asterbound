@@ -6,6 +6,13 @@ layout(location = 3) in float fragmentLightMapMultiplier;
 layout(location = 4) in vec2 fragmentLightMapCoordinate;
 layout(location = 5) in vec2 fragmentScreenCoordinate;
 layout(location = 0) out vec4 outColor;
+#ifdef STAR_WORLD_EMISSION_OUTPUT
+layout(location = 6) flat in int fragmentSpriteEmission;
+layout(location = 1) out vec4 outEmission;
+#endif
+
+#include "surface_receiver.glsl"
+
 vec4 cubicWeights(float t) {
   float u = 1.0 - t;
   float shape = 1.0 + u * t;
@@ -54,14 +61,6 @@ vec4 foregroundAt(ivec2 tile, ivec2 bounds) {
   return inMaterialMap(tile, bounds) ? texelFetch(materialForeground, tile, 0)
                                       : vec4(0.0, 0.0, 0.0, -3.0);
 }
-
-vec2 emitterDelta(vec2 source, vec2 receiver) {
-  vec2 delta = source - receiver;
-  if (surfaceWorldWidth > 0.0)
-    delta.x -= surfaceWorldWidth * floor(delta.x / surfaceWorldWidth + 0.5);
-  return delta;
-}
-bool foregroundOpen(float code) { return code >= -1.0 && code < 2.0; }
 
 // Trace donor face -> explicit emitter, including both cells at grid corners.
 // Sampling at fixed distances instead can jump over a one-tile cave partition.
@@ -214,6 +213,13 @@ void applyOpticalShading(inout vec4 finalColor, in vec4 texColor, vec3 lighting,
   finalColor.rgb *= gain + 0.08 * sheen;
 }
 
+bool terrainDefersToWater(vec2 mapCoord, ivec2 texel, bool foreground) {
+  if (!surfaceWaterEnabled || foreground) return false;
+  vec4 liquid = texelFetch(liquidMap, texel, 0);
+  return liquid.r > 0.0 &&
+         liquidRectContains(mapCoord - vec2(texel), liquid, texelFetch(occlusionMap, texel, 0));
+}
+
 void main() {
   vec4 texColor;
   if (fragmentTextureIndex == 3) texColor = texture(texture3, fragmentTextureCoordinate);
@@ -222,9 +228,13 @@ void main() {
   else texColor = texture(texture0, fragmentTextureCoordinate);
   if (texColor.a <= 0.0) discard;
   vec4 finalColor = texColor * fragmentColor;
+#ifdef STAR_WORLD_EMISSION_OUTPUT
+  vec3 authoredColor = finalColor.rgb;
+#endif
   float finalLightMapMultiplier = fragmentLightMapMultiplier * lightMapMultiplier;
   // UNORM8 samplers can return the adjacent float for the fullbright alpha byte.
-  if (abs(texColor.a - 254.0 / 255.0) <= 5.9604644775390625e-8) {
+  bool emissiveTexel = abs(texColor.a - 254.0 / 255.0) <= 5.9604644775390625e-8;
+  if (emissiveTexel) {
     finalColor.a = fragmentColor.a;
   } else {
     bool lit = lightMapEnabled && finalLightMapMultiplier > 0.0;
@@ -242,6 +252,17 @@ void main() {
           bounce = min(terrainBounce(mapCoord, texel, geometry, bounds) * finalLightMapMultiplier,
                        vec3(0.24));
         }
+        bool foreground = materialLayer == 2 && !materialMidground;
+        if (lit && waterShadowStrength > 0.0 && (waterDaylight > 0.0 || waterEmitterCount > 0) &&
+            !terrainDefersToWater(mapCoord, texel, foreground)) {
+          float daylight = receiverDaylightVisibility(materialForeground, true, foreground,
+                                                       mapCoord, receiverDaylightDirection(), 0.0);
+          vec3 visibility = vec3(daylight);
+          if (waterEmitterCount > 0)
+            visibility = receiverLocalVisibility(materialForeground, true, foreground, mapCoord,
+                                                 daylight, lighting, finalLightMapMultiplier);
+          lighting *= visibility;
+        }
         finalColor.rgb *= lighting + bounce;
         if (material.a >= 0.0)
           applyOpticalShading(finalColor, texColor, lighting, lit, texel, material);
@@ -253,4 +274,9 @@ void main() {
     }
   }
   outColor = finalColor;
+#ifdef STAR_WORLD_EMISSION_OUTPUT
+  // Match scene coverage, including occlusion by ordinary foreground pixels.
+  bool source = emissiveTexel || fragmentSpriteEmission != 0;
+  outEmission = vec4(source ? authoredColor : vec3(0.0), finalColor.a);
+#endif
 }

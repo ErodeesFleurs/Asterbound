@@ -107,6 +107,7 @@ private:
         List<String> effects;
         unsigned passes;
         std::optional<std::reference_wrapper<PostProcessGroup>> group;
+        bool worldEmission;
     };
 
     struct CameraSmoothingSettings {
@@ -121,6 +122,14 @@ private:
         std::uint64_t epoch;
         CameraSmoothingSettings settings;
     };
+
+    struct SurfaceEffects {
+        bool water;
+        bool spriteMask;
+        bool operator==(SurfaceEffects const&) const = default;
+    };
+    [[nodiscard]] static std::expected<SurfaceEffects, StarException>
+    surface_effects_(Json const& settings);
 
     [[nodiscard]] std::expected<void, StarException> render_reload_();
     [[nodiscard]] std::expected<void, StarException> apply_render_settings_(Json const& settings);
@@ -201,6 +210,7 @@ private:
 
     StringMap<PostProcessGroup> postProcessGroups_;
     List<PostProcessLayer> postProcessLayers_;
+    bool worldEmissionRequested_ = false;
     StringMap<std::size_t> labelledPostProcessLayers_;
 
     // Valid if main app state == SinglePlayer
@@ -230,8 +240,7 @@ private:
     std::optional<PresentedCamera> inputCamera_;
     float appliedRenderFpsLimit_ = -1.0f;
     bool appliedVSync_ = true;
-    // Disengaged before render_init. Disabled water owns no scene-copy targets.
-    std::optional<bool> waterEffectsLoaded_;
+    std::optional<SurfaceEffects> loadedSurfaceEffects_;
 
     unsigned framesSkipped_ = 0;
     float minInterfaceScale_ = 2;

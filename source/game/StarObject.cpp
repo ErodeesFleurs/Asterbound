@@ -1046,6 +1046,13 @@ std::expected<void, StarException> Object::collect_render_events(RenderCallback&
 }
 
 std::expected<void, StarException> Object::render(RenderCallback& renderCallback) {
+    auto markLightSourceSprite = [&](Drawable& drawable) {
+        if (drawable.fullbright || !drawable.is_image())
+            return;
+        auto const& color = lightSourceColor_.get();
+        if (!color.is_clear() && color.value() > 0.0f && current_orientation())
+            drawable.spriteEmission = Drawable::SpriteEmission::LightSource;
+    };
     if (!networkedAnimator_->const_parts().empty()) {
         auto sample = networkedAnimator_->sample(renderCallback.presentation().interpolation());
         auto shakeResult = damage_shake_();
@@ -1056,6 +1063,9 @@ std::expected<void, StarException> Object::render(RenderCallback& renderCallback
         if (!drawablesResult)
             return std::unexpected(std::move(drawablesResult.error()));
         auto drawables = std::move(*drawablesResult);
+        // For multipart sprites, only the authored fullbright parts are sources.
+        if (drawables.size() == 1)
+            markLightSourceSprite(drawables.front());
         auto operation5 = renderCallback.add_drawables(std::move(drawables), render_layer_());
         if (!operation5)
             return std::unexpected(std::move(operation5.error()));
@@ -1070,10 +1080,13 @@ std::expected<void, StarException> Object::render(RenderCallback& renderCallback
         auto const worldPosition = position();
         auto const layer = render_layer_();
         // Keep the current layers alive even if a sink invalidates the cache.
+        bool singleSprite = (*layers)->size() == 1;
         for (auto drawable : **layers) {
             drawable.translate(localOffset);
             if (worldPosition != Vec2F())
                 drawable.translate(worldPosition);
+            if (singleSprite)
+                markLightSourceSprite(drawable);
             if (auto added = renderCallback.add_drawable(std::move(drawable), layer); !added)
                 return std::unexpected(std::move(added.error()));
         }

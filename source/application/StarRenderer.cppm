@@ -56,6 +56,10 @@ enum class TextureGroupSize { Small, Medium, Large };
 // Both screen coordinates and texture coordinates are in pixels from the
 // bottom left to top right.
 struct RenderVertex {
+    // World image draws use the sign for lighting and this reserved magnitude
+    // for emission. The detached vertex payload needs no additional field.
+    static constexpr float EMISSIVE_MAGNITUDE = 2.0f;
+
     Vec2F screenCoordinate;
     Vec2F textureCoordinate;
     Vec4B color;
