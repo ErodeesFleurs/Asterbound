@@ -1,353 +1,265 @@
---constants
 local PATH = "/interface/asterbound/shaders/"
-local GROUP_LIST_WIDGET = "groups.list"
-local OPTIONS_WIDGET       = "options"
+local GROUP_LIST = "groups.list"
+local OPTIONS = "options"
+local CONFIG = "postProcessGroups"
+local ROW_HEIGHT = 15
+local ROW_GAP = 5
+local CHOICES_PER_LINE = 3
+local CHOICE_X = 119
+local CHOICE_PITCH_X = 35
+local CHOICE_PITCH_Y = 16
 
-local fmt = string.format
-
-function update()
-end
-
-
-local function alphabeticalNameSortLesser(a, b)  return a.name < b.name end
-local sortedGroups = {}
-local groups = {}
-
-local widgetsToGroups = {}
+local groupsByMember = {}
+local activeGroup
+local options
 local shaderConfig
 
-local function addGroupToList(data)
-  local name = widget.addListItem(GROUP_LIST_WIDGET)
-  widget.setText(fmt("%s.%s.button", GROUP_LIST_WIDGET, name), data.friendlyName)
-  return name
+local function byName(a, b)
+  return a.name < b.name
 end
 
-local function updateNoShadersMessage()
-local hasGroups = #sortedGroups > 0
-widget.setVisible("noShadersMessage", not hasGroups)
-end
-
-local function parseGroups()
-  for name, data in next, renderer.postProcessGroups() do
-    if not data.hidden then
-      if not data.friendlyName then data.friendlyName = name end
-      data.groupId = name
-      data.name = data.friendlyName
-      groups[data.groupId] = data
-    end
-  end
-
-  for _, data in pairs(groups) do
-    sortedGroups[#sortedGroups + 1] = data
-  end
-  table.sort(sortedGroups, alphabeticalNameSortLesser)
-  for i = 1, #sortedGroups do
-    local data = sortedGroups[i]
-    data.index = i
-    local name = addGroupToList(data)
-    data.widget = name
-    widgetsToGroups[name] = data
-  end
-  if sortedGroups[1] then
-    local first = sortedGroups[1].widget
-    widget.setListSelected(GROUP_LIST_WIDGET, first)
-    selectGroup()
-  end
-  updateNoShadersMessage()
-end
-
-local activeGroup
-
-
-local function digitRegex(n)
-  local i = 0
-  while n ~= math.floor(n) do
-    n = n * 10
-    i = i + 1
-  end
-  return fmt("%%.%df",i) -- create format string %.nf, where n = %d (i with no decimal points)
-end
-local optionPrefix = "option_"
-local optionOffset = #optionPrefix+1
-local function addOption(data, i, added)
-  local y = (i - 1) * -14
-  local bg = {
-    type = "image",
-    file = PATH .. "optionname.png",
-    position = {-12, y}
+local function makeRow(caption, children, height)
+  local y = height - ROW_HEIGHT
+  children.background = {type = "image", file = PATH .. "tab.png", position = {0, y}, zlevel = -1}
+  children.label = {
+    type = "label", value = caption, fontSize = 8, wrapWidth = 114,
+    hAnchor = "mid", vAnchor = "mid", position = {58, y + 7}
   }
-  local name = "label_" .. data.name
-  widget.addChild(OPTIONS_WIDGET, bg, name)
-  added[#added + 1] = name
-  local label = {
-    type = "label",
-    value = data.label,
-    wrapWidth = 120,
-    fontSize = 8,
-    hAnchor = "mid",
-    vAnchor = "mid",
-    position = {62, 6}
-  }
-  widget.addChild(fmt("%s.%s", OPTIONS_WIDGET, name), label, "text")
-  local value = data.default or 0
-  if not shaderConfig[activeGroup] then
-    shaderConfig[activeGroup] = {parameters={}}
-  end
-  if not shaderConfig[activeGroup].parameters then
-    shaderConfig[activeGroup].parameters = {}
-  end
-  if shaderConfig[activeGroup].parameters[data.name] ~= nil then
-    value = shaderConfig[activeGroup].parameters[data.name]
-  end
-
-  if data.type == "slider" then
-    local range = data.range or {0,1}
-    local delta = data.delta or 0.01
-    local min = range[1]/delta
-    -- for some reason ranges require ints so
-    local r = {0, range[2]/delta-min, 1}
-
-    local slider = {
-      type = "slider",
-      callback = "sliderOptionModified",
-      position = {110, y + 2},
-      gridImage = "/interface/optionsmenu/smallselection.png",
-      range = r
-    }
-    name = optionPrefix..data.name
-    added[#added + 1] = name
-    widget.addChild(OPTIONS_WIDGET, slider, name)
-
-    widget.setSliderValue(fmt("%s.%s",OPTIONS_WIDGET,name), value/delta-min)
-    local valLabel = {
-      type = "label",
-      value = fmt(digitRegex(delta),value),
-      position = {186, y + 2}
-    }
-    added[#added + 1] = name.."_value"
-    widget.addChild(OPTIONS_WIDGET, valLabel, name.."_value")
-  elseif data.type == "select" then
-    local n = #data.values
-    local width = math.floor(118/n)
-    local by = y
-    local buttons = {}
-    for choiceIndex=0,n-1 do
-      local img = fmt("%sselect.png?crop=0;0;%.0f;13",PATH,width)
-      local button = {
-        type = "button",
-        callback="selectOptionPressed",
-        caption = data.values[choiceIndex+1],
-        base = img,
-        hover = img.."?brightness=-25",
-        baseImageChecked = img.."?multiply=00ff00",
-        hoverImageChecked = img.."?multiply=00ff00?brightness=-25",
-        position = {110+width*choiceIndex, by},
-        pressedOffset = {0, 0},
-        checkable = true,
-        checked = (value == choiceIndex)
-      }
-      name = "select_"..data.name.."_"..choiceIndex
-      added[#added + 1] = name
-      widget.addChild(OPTIONS_WIDGET, button, name)
-      table.insert(buttons,{widget=fmt("%s.%s",OPTIONS_WIDGET,name),index=choiceIndex})
-    end
-    for _,v in next, buttons do
-      widget.setData(v.widget,{option=data,index=v.index,buttons=buttons})
-    end
-    --[[local bge = {
-      type = "image",
-      file = PATH.."selectend.png",
-      position = {110+width*3, by}
-    }
-    name = "bgend_"..data.name
-    added[#added + 1] = name
-    widget.addChild(OPTIONS_WIDGET, bge, name)]]
-  end
+  return {type = "widget", size = {240, height}, position = {0, -height}, children = children}
 end
 
-local function updateParameter(parameter,oname,value)
-  if parameter.isPasses then
-    for _,v in next, parameter.layers do
-      renderer.setPostProcessLayerPasses(v, value)
-    end
+local function enabledRow(group)
+  return makeRow("Enabled", {
+    switch = {
+      type = "button", callback = "toggleGroupEnabled", position = {192, 2}, pressedOffset = {0, 0},
+      base = PATH .. "switch_off.png", hover = PATH .. "switch_off_stay.png",
+      baseImageChecked = PATH .. "switch_on.png", hoverImageChecked = PATH .. "switch_on_stay.png",
+      checkable = true, checked = renderer.postProcessGroupEnabled(group.id)
+    }
+  }, ROW_HEIGHT)
+end
+
+local function arrow(image, x, index)
+  return {
+    type = "button", callback = "sliderOptionModified", data = index, position = {x, 3},
+    base = PATH .. image .. "_off.png", hover = PATH .. image .. "_stay.png",
+    pressed = PATH .. image .. "_on.png", pressedOffset = {0, 0}
+  }
+end
+
+local function decimalPlaces(number)
+  local decimal, exponent = tostring(number):match("^([^eE]+)[eE]?([+-]?%d*)$")
+  local fraction = decimal:match("%.(%d+)")
+  return math.max(0, (fraction and #fraction or 0) - (tonumber(exponent) or 0))
+end
+
+local function sliderTick(slider, value)
+  return math.floor((value - slider.minimum) / slider.delta + 0.5)
+end
+
+local function sliderControls(option, index, value)
+  local range = option.range or {0, 1}
+  local delta = option.delta or 0.01
+  local ticks = math.floor((range[2] - range[1]) / delta + 1e-9)
+  local places = math.max(decimalPlaces(range[1]), decimalPlaces(delta))
+  local slider = {minimum = range[1], ticks = ticks, delta = delta, format = string.format("%%.%df", places)}
+  option.slider = slider
+
+  return {
+    slider = {
+      type = "slider", callback = "sliderOptionModified", data = index, position = {145, 2},
+      -- The spinner uses global art. Keep native dragging, with separate arrows and a vertically padded track.
+      showSpinner = false, gridImage = PATH .. "bar.png?border=1;00000000?crop=1;0;52;11",
+      jogImages = {baseImage = PATH .. "pointer.png"}, range = {0, ticks, 1}
+    },
+    decrement = arrow("left", 135, index),
+    increment = arrow("right", 198, index),
+    value = {
+      type = "label", value = string.format(slider.format, value), fontSize = 7,
+      position = {222, 7}, hAnchor = "right", vAnchor = "mid"
+    },
+    reset = {
+      type = "button", callback = "resetOption", data = index, position = {225, 0}, pressedOffset = {0, 0},
+      base = PATH .. "reset_off.png", hover = PATH .. "reset_off_stay.png",
+      pressed = PATH .. "reset_on.png"
+    }
+  }
+end
+
+local function choiceControls(values, index, value)
+  local wrapHeight = ((#values - 1) // CHOICES_PER_LINE) * CHOICE_PITCH_Y
+  local buttons = {}
+  for i, caption in ipairs(values) do
+    local id = i - 1
+    local line = id // CHOICES_PER_LINE
+    local column = id % CHOICES_PER_LINE
+    local lineCount = math.min(CHOICES_PER_LINE, #values - line * CHOICES_PER_LINE)
+    buttons[i] = {
+      id = id, data = index, selected = value == id, text = tostring(caption), fontSize = 8,
+      position = {CHOICE_X + (column + CHOICES_PER_LINE - lineCount) * CHOICE_PITCH_X,
+                  wrapHeight - line * CHOICE_PITCH_Y},
+      pressedOffset = {0, 0}
+    }
+  end
+  return {
+    choices = {
+      type = "radioGroup", callback = "selectOptionPressed", buttons = buttons,
+      baseImage = PATH .. "smalltab_off.png", hoverImage = PATH .. "smalltab_off_stay.png",
+      baseImageChecked = PATH .. "smalltab_on.png", hoverImageChecked = PATH .. "smalltab_on_stay.png"
+    }
+  }, ROW_HEIGHT + wrapHeight
+end
+
+local function applyValue(option, value)
+  if option.isPasses then
+    for _, layer in ipairs(option.layers) do renderer.setPostProcessLayerPasses(layer, value) end
   else
-    for _,v in next, parameter.effects do
-      renderer.setEffectParameter(v, oname, value)
+    for _, effect in ipairs(option.effects) do renderer.setEffectParameter(effect, option.name, value) end
+  end
+end
+
+local function saveValue(option, value)
+  local group = shaderConfig[activeGroup.id]
+  if not group then
+    group = {enabled = renderer.postProcessGroupEnabled(activeGroup.id)}
+    shaderConfig[activeGroup.id] = group
+  end
+  group.parameters = group.parameters or jobject()
+  group.parameters[option.name] = value
+  root.setConfiguration(CONFIG, shaderConfig)
+end
+
+local function rowPath(index)
+  return OPTIONS .. ".rows.row" .. index
+end
+
+function sliderOptionModified(action, index)
+  local option = options[index]
+  local slider = option.slider
+  local path = rowPath(index)
+  local tick = widget.getSliderValue(path .. ".slider")
+  if action ~= "slider" then
+    local step = action == "decrement" and -1 or 1
+    local nextTick = math.max(0, math.min(slider.ticks, tick + step))
+    if nextTick == tick then return end
+    tick = nextTick
+    widget.setSliderValue(path .. ".slider", tick)
+  end
+  local value = slider.minimum + tick * slider.delta
+  widget.setText(path .. ".value", string.format(slider.format, value))
+  applyValue(option, value)
+  saveValue(option, value)
+end
+
+function resetOption(_, index)
+  local option = options[index]
+  local value = option.default or 0
+  local path = rowPath(index)
+  widget.setSliderValue(path .. ".slider", sliderTick(option.slider, value))
+  widget.setText(path .. ".value", string.format(option.slider.format, value))
+  applyValue(option, value)
+  local group = shaderConfig[activeGroup.id]
+  if group and group.parameters and group.parameters[option.name] ~= nil then
+    group.parameters[option.name] = nil
+    if not next(group.parameters) then group.parameters = nil end
+    root.setConfiguration(CONFIG, shaderConfig)
+  end
+end
+
+function selectOptionPressed(button, index)
+  local option = options[index]
+  local value = assert(tonumber(button))
+  applyValue(option, value)
+  saveValue(option, value)
+end
+
+function toggleGroupEnabled()
+  local checked = widget.getChecked(OPTIONS .. ".rows.enabled.switch")
+  renderer.setPostProcessGroupEnabled(activeGroup.id, checked, true)
+  if activeGroup.enabledParameter then
+    for _, effect in ipairs(activeGroup.enabledParameterEffects) do
+      renderer.setEffectParameter(effect, activeGroup.enabledParameter, checked)
     end
   end
-end
-
-function sliderOptionModified(option, _odata)
-  local oname = string.sub(option, optionOffset)
-  local parameter = groups[activeGroup].parameters[oname]
-  local min = parameter.range[1]/parameter.delta
-  local value = (widget.getSliderValue(fmt("%s.%s",OPTIONS_WIDGET,option))+min)*parameter.delta
-
-  widget.setText(fmt("%s.%s",OPTIONS_WIDGET,option.."_value"), fmt(digitRegex(parameter.delta),value))
-
-  updateParameter(parameter,oname,value)
-  shaderConfig[activeGroup].parameters[oname] = value
-  root.setConfiguration("postProcessGroups",shaderConfig)
-end
-
-function selectOptionPressed(_button,bdata)
-
-  for _,v in next, bdata.buttons do
-    if v.index ~= bdata.index then
-      widget.setChecked(v.widget, false)
-    end
-  end
-
-  local value = bdata.index
-
-  local oname = bdata.option.name
-  local parameter = groups[activeGroup].parameters[oname]
-
-  updateParameter(parameter,oname,value)
-  shaderConfig[activeGroup].parameters[oname] = value
-  root.setConfiguration("postProcessGroups",shaderConfig)
-end
-
-local function addEnabled(groupname, i, added)
-  local y = (i - 1) * -14
-  local bg = {
-    type = "image",
-    file = PATH .. "optionname.png",
-    position = {-12, y}
-  }
-  local name = "label_" .. i
-  widget.addChild(OPTIONS_WIDGET, bg, name)
-  added[#added + 1] = name
-  local label = {
-    type = "label",
-    value = "Enabled",
-    wrapWidth = 120,
-    fontSize = 8,
-    hAnchor = "mid",
-    vAnchor = "mid",
-    position = {62, 6}
-  }
-  widget.addChild(fmt("%s.%s", OPTIONS_WIDGET, name), label, "text")
-  local checkbox = {
-    type = "button",
-    callback = "toggleGroupEnabled",
-    position = {165, y + 2},
-    pressedOffset = {0, 0},
-    base = "/interface/optionsmenu/checkboxnocheck.png",
-    hover = "/interface/optionsmenu/checkboxnocheckhover.png",
-    baseImageChecked = "/interface/optionsmenu/checkboxcheck.png",
-    hoverImageChecked = "/interface/optionsmenu/checkboxcheckhover.png",
-    checkable = true,
-    checked = renderer.postProcessGroupEnabled(groupname)
-  }
-  name = "check_"..groupname
-  added[#added + 1] = name
-  widget.addChild(OPTIONS_WIDGET, checkbox, name)
-end
-
-function toggleGroupEnabled(checkbox, _cdata)
-  local checked = widget.getChecked(fmt("%s.%s",OPTIONS_WIDGET,checkbox))
-  renderer.setPostProcessGroupEnabled(activeGroup, checked, true)
-
-  local ep = groups[activeGroup].enabledParameter
-  if ep then
-      -- this group might need to handle enable/disabling itself, since maybe it patches another shader that can't be disabled
-      for _,e in next, groups[activeGroup].enabledParameterEffects do
-        renderer.setEffectParameter(e,ep,checked)
-      end
-  end
-
-  shaderConfig = root.getConfiguration("postProcessGroups")
+  shaderConfig = root.getConfiguration(CONFIG)
 end
 
 function selectGroup()
-  local selected = widget.getListSelected(GROUP_LIST_WIDGET)
-  local group = widgetsToGroups[selected]
-  local dataFromPrev = widget.getData(OPTIONS_WIDGET)
-  ---@cast dataFromPrev string[]?
-  if dataFromPrev then
-    for _, v in pairs(dataFromPrev) do
-      widget.removeChild(OPTIONS_WIDGET, v)
+  local group = groupsByMember[widget.getListSelected(GROUP_LIST)]
+  if not group then return end
+
+  if activeGroup then
+    -- The scroll area preserves its distance from the top when its content resizes.
+    widget.setScrollOffset(OPTIONS, widget.getMaxScrollPosition(OPTIONS))
+    widget.removeChild(OPTIONS, "rows")
+  end
+  activeGroup = group
+  options = {}
+  for name, option in pairs(group.parameters or {}) do
+    option.name = name
+    options[#options + 1] = option
+  end
+  table.sort(options, byName)
+
+  local saved = shaderConfig[group.id]
+  local values = saved and saved.parameters or {}
+  local rows = {enabled = enabledRow(group)}
+  local height = ROW_HEIGHT
+  for index, option in ipairs(options) do
+    local value = values[option.name] or option.default or 0
+    local children, rowHeight = {}, ROW_HEIGHT
+    if option.type == "slider" then
+      children = sliderControls(option, index, value)
+    elseif option.type == "select" and #option.values > 0 then
+      children, rowHeight = choiceControls(option.values, index, value)
+    end
+    height = height + ROW_GAP + rowHeight
+    local row = makeRow(option.label or option.name, children, rowHeight)
+    row.position[2] = -height
+    rows["row" .. index] = row
+  end
+  for _, row in pairs(rows) do row.position[2] = row.position[2] + height end
+  rows.banner = {
+    type = "image", file = PATH .. "tab.png", position = {0, height + 3},
+    children = {title = {
+      type = "label", value = tostring(group.bannerName or group.name), fontSize = 8,
+      position = {112, 7}, hAnchor = "mid", vAnchor = "mid"
+    }}
+  }
+  height = height + 19
+  widget.addChild(OPTIONS, {type = "widget", size = {240, height}, children = rows}, "rows")
+  for index, option in ipairs(options) do
+    if option.slider then
+      local value = values[option.name] or option.default or 0
+      widget.setSliderValue(rowPath(index) .. ".slider", sliderTick(option.slider, value))
     end
   end
-
-  activeGroup = group.groupId
-
-  local bannerOptions = widget.bindCanvas("banner")
-  bannerOptions:clear()
-
-  local bannerName = tostring(group.bannerName or group.name or group.groupId)
-  bannerOptions:drawText(bannerName, {position = {127, 13}, horizontalAnchor = "mid", verticalAnchor = "mid"}, 16)
-
-  local added = {}
-  local index = 0
-  addEnabled(group.groupId,index,added)
-  if group.categories then
-
-  elseif group.parameters then
-    local sortedParams = {}
-    for k,v in next, group.parameters do
-      v.name = k
-      sortedParams[#sortedParams+1] = v
-    end
-    table.sort(sortedParams, alphabeticalNameSortLesser)
-
-    for _,v in next, sortedParams do
-      index = index + 1
-      addOption(v, index, added)
-    end
-  end
-  --[[
-  local categories = group.categories or {}
-  if not categories.unsorted then
-    categories.unsorted = {name = "Unsorted"}
-  end
-
-  local sortedCategories = {}
-  for categoryId, data in pairs(categories) do
-    data.name = tostring(data.name or categoryId)
-    data.sortedOptions = {}
-    sortedCategories[#sortedCategories + 1] = data
-  end
-
-  table.sort(sortedCategories, alphabeticalNameSortLesser)
-
-  for categoryId, data in pairs(categories) do
-    table.sort(data.sortedOptions, alphabeticalNameSortLesser)
-  end
-
-  local onlyUnsorted = not sortedGroups[2] and sortedGroups[1] == categories.unsorted
-
-  for iA = 1, #sortedCategories do
-    local category = sortedCategories[iA]
-    local optionsCount = #category.sortedOptions
-    if optionsCount > 0 then
-      if not onlyUnsorted then
-        index = index + 1
-        addOptionCategory(category, index, added)
-      end
-      for iB = 1, optionsCount do
-        index = index + 1
-        addOption(category.sortedOptions[iB], index, added)
-      end
-    end
-  end
-  ]]
-
-  widget.setData(OPTIONS_WIDGET, added)
-end
-
-
-local function initCallbacks()
-  widget.registerMemberCallback(GROUP_LIST_WIDGET, "selectGroup", selectGroup)
 end
 
 function init()
-  shaderConfig = root.getConfiguration("postProcessGroups")
+  local saved = root.getConfiguration(CONFIG)
+  ---@cast saved JsonObject?
+  shaderConfig = saved or {}
+  local definitions = renderer.postProcessGroups()
+  ---@cast definitions JsonObject
+  local groups = {}
+  for id, group in pairs(definitions) do
+    if not group.hidden then
+      group.id = id
+      group.name = group.friendlyName or id
+      groups[#groups + 1] = group
+    end
+  end
+  table.sort(groups, byName)
 
-  widget.clearListItems(GROUP_LIST_WIDGET)
-  initCallbacks()
-  parseGroups()
-
-  script.setUpdateDelta(1)
+  widget.clearListItems(GROUP_LIST)
+  local first
+  for _, group in ipairs(groups) do
+    local member = widget.addListItem(GROUP_LIST)
+    groupsByMember[member] = group
+    widget.setText(GROUP_LIST .. "." .. member .. ".label", group.name)
+    first = first or member
+  end
+  widget.setVisible("noShadersMessage", first == nil)
+  if first then widget.setListSelected(GROUP_LIST, first) end
 end
