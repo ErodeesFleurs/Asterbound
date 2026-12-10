@@ -68,7 +68,7 @@ Returns the current energy of the npc. Same as `status.resource("energy")`
 
 #### `float` npc.maxEnergy()
 
-Returns the current energy of the npc. Same as `status.maxResource("energy")`
+Returns the current energy of the npc. Same as `status.resource("energy")`
 
 ---
 

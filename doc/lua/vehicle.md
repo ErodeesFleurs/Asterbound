@@ -20,6 +20,12 @@ Returns the world aim position for the specified lounge position.
 
 ---
 
+#### `bool` vehicle.shiftingHeld(`String` loungeName)
+
+Returns whether an occupant of the specified lounge position is holding walk/shift. If that lounge's `Walk` control is held by its master or by any slave connection, returns `true`; otherwise returns the first occupying player's shift state. Unknown lounge names raise an error.
+
+---
+
 #### `EntityId` vehicle.entityLoungingIn(`String` loungeName)
 
 Returns the entity id of the entity currently occupying the specified lounge position, or `nil` if the lounge position is unoccupied.
@@ -53,6 +59,18 @@ Sets the dance to be performed by entities occupying the specified lounge positi
 #### `void` vehicle.setLoungeStatusEffects(`String` loungeName, `JsonArray` statusEffects)
 
 Sets the list of status effects to be applied to entities occupying the specified lounge position. To clear the effects, set an empty list.
+
+---
+
+#### `void` vehicle.setLoungeDirectives(`String` loungeName, [`String` directives])
+
+Sets the image-processing directives stored on the specified lounge position, or clears them when `directives` is omitted or `nil`. Unknown lounge names raise an error.
+
+---
+
+#### `void` vehicle.setAnimationParameter(`String` key, `Json` value)
+
+Sets a parameter for the vehicle's scripted animator. Animation configuration scripts can read it with `animationConfig.animationParameter(key)`.
 
 ---
 

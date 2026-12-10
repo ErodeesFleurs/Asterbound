@@ -40,6 +40,10 @@ function monster.setDamageParts(damageParts) end
 ---@param aggressive boolean
 function monster.setAggressive(aggressive) end
 
+--- Sets or clears the monster's active skill name. ---
+---@param activeSkillName? string
+function monster.setActiveSkillName(activeSkillName) end
+
 --- Sets the monster's drop pool, which determines the items that it will drop on death. This can be specified as the `String` name of a treasure pool, or as a `Map<String, String>` to specify different drop pools for different damage types. If specified as a map, the pool should contain a "default" entry for unhandled damage types. ---
 ---@param dropPool Json
 function monster.setDropPool(dropPool) end

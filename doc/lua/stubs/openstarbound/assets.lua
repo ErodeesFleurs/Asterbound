@@ -82,3 +82,13 @@ function assets.erase(path) end
 ---@param withMetadata boolean
 ---@return LuaTable
 function assets.sourcePaths(withMetadata) end
+
+--- Returns the source path for the asset, or nil if it does not exist. ---
+---@param path string
+---@return string?
+function assets.origin(path) end
+
+--- Returns the metadata of a source path, an empty table when it has none, or nil if the source does not exist.
+---@param sourcePath string
+---@return JsonObject?
+function assets.sourceMetadata(sourcePath) end

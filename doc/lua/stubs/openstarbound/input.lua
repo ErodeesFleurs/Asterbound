@@ -16,6 +16,12 @@ function input.bindDown(categoryId, bindId) end
 ---@return boolean
 function input.bindHeld(categoryId, bindId) end
 
+--- Alias of input.bindHeld. ---
+---@param categoryId string
+---@param bindId string
+---@return boolean
+function input.bind(categoryId, bindId) end
+
 --- If this bind was released this frame, returns how many times it has been released. Returns `nil` otherwise. ---
 ---@param categoryId string
 ---@param bindId string

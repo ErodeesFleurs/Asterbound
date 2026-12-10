@@ -174,3 +174,18 @@ function status.setPrimaryDirectives(directives) end
 --- Directly applies the specified damage request to the entity using this status controller.
 ---@param damageRequest DamageRequest
 function status.applySelfDamageRequest(damageRequest) end
+
+--- Returns the damage notifications taken since the given step and the new step.
+---@param since? integer
+---@return Json[], integer
+function status.damageTakenSince(since) end
+
+--- Returns the hits inflicted since the given step and the new step.
+---@param since? integer
+---@return Json[], integer
+function status.inflictedHitsSince(since) end
+
+--- Returns the damage inflicted since the given step and the new step.
+---@param since? integer
+---@return Json[], integer
+function status.inflictedDamageSince(since) end

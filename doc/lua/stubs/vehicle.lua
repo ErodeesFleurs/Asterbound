@@ -15,6 +15,11 @@ function vehicle.controlHeld(loungeName, controlName) end
 ---@return Vec2F
 function vehicle.aimPosition(loungeName) end
 
+--- Returns whether an occupant of the lounge is holding walk/shift. ---
+---@param loungeName string
+---@return boolean
+function vehicle.shiftingHeld(loungeName) end
+
 --- Returns the entity id of the entity currently occupying the specified lounge position, or `nil` if the lounge position is unoccupied. ---
 ---@param loungeName string
 ---@return EntityId
@@ -44,6 +49,16 @@ function vehicle.setLoungeDance(loungeName, dance) end
 ---@param loungeName string
 ---@param statusEffects JsonArray
 function vehicle.setLoungeStatusEffects(loungeName, statusEffects) end
+
+--- Sets or clears the image-processing directives stored on the specified lounge position. ---
+---@param loungeName string
+---@param directives? string
+function vehicle.setLoungeDirectives(loungeName, directives) end
+
+--- Sets a parameter for the vehicle's scripted animator. ---
+---@param key string
+---@param value Json
+function vehicle.setAnimationParameter(key, value) end
 
 --- Sets whether the vehicle is persistent, i.e. whether it will be stored when the world is unloaded and reloaded. ---
 ---@param persistent boolean

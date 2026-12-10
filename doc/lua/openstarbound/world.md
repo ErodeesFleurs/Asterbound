@@ -158,6 +158,18 @@ The server resolves the domain at `position`. A client receives only the domain 
 
 ---
 
+#### `Json` world.template()
+
+Returns the current world template as a JSON object on client and server worlds. This is the stored `WorldTemplate`, not live tile or entity state.
+
+---
+
+#### `void` world.setTemplate(`Json` template)
+
+Replaces the current world template. On the server the JSON is validated as a `WorldTemplate` and applied, re-adding all connected clients; on the client the new template is sent to the server as an update packet. Invalid template data raises an error on the server.
+
+---
+
 The following additional world bindings are available only for scripts running on the client.
 
 ---
@@ -183,6 +195,24 @@ Returns the current cursor aim position of the specified entity.
 #### `bool` world.inWorld()
 
 Returns if the client world is actually in a world.
+
+---
+
+#### `int` world.latency()
+
+Returns the client world's measured round-trip latency in milliseconds, or `0` before a measurement is available.
+
+---
+
+#### `void` world.resendEntity(`EntityId` entityId)
+
+Requests that the server resend the entity's creation update. Does nothing unless the entity is a master entity with a known network version. Useful after a script changes data that only appears in the creation packet.
+
+---
+
+#### `RectI` world.clientWindow()
+
+Returns the tile rectangle the client currently has loaded, in world coordinates.
 
 ---
 
@@ -256,3 +286,9 @@ Returns a json object containing configuation values for the biome generated at 
 #### `Json` world.blockInfoAt(`Vec2I` position)
 
 Returns a json object containing information about the position in the world's template.
+
+---
+
+#### `bool` world.tryPlaceDungeon(`String` dungeonName, `Vec2I` position, [`DungeonId` dungeonId])
+
+Generates the dungeon at `position` while honoring normal dungeon anchoring rules and returns whether it was placed. Unlike `world.placeDungeon`, a site that cannot fit is not force-placed. An optional dungeon id is assigned to the placed dungeon.

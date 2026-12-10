@@ -14,6 +14,22 @@ function quest.complete() end
 --- Immediately fails the quest. ---
 function quest.fail() end
 
+--- Abandons the quest without showing the failure dialog. ---
+function quest.abandon() end
+
+--- Declines the current quest offer and invokes the `questDecline` hook. ---
+function quest.decline() end
+
+--- Cancels the current quest offer and invokes the `questCancel` hook. ---
+function quest.cancel() end
+
+--- Returns whether this quest is the player's current quest. ---
+---@return boolean
+function quest.isCurrent() end
+
+--- Returns no values; the script environment is already available as `_ENV`. ---
+function quest.context() end
+
 --- Sets whether the quest can be turned in. ---
 ---@param turnIn boolean
 function quest.setCanTurnIn(turnIn) end
@@ -46,9 +62,25 @@ function quest.questArcPosition() end
 ---@return string
 function quest.worldId() end
 
+--- Sets or clears the world id for the quest arc. ---
+---@param worldId? string
+function quest.setWorldId(worldId) end
+
 --- Returns the server uuid for the quest. ---
 ---@return string
 function quest.serverUuid() end
+
+--- Sets the server uuid for the quest. ---
+---@param serverUuid string
+function quest.setServerUuid(serverUuid) end
+
+--- Returns the quest arc's system location, or `nil` when none is set. ---
+---@return Json?
+function quest.location() end
+
+--- Sets or clears the quest arc's system location. ---
+---@param location? Json
+function quest.setLocation(location) end
 
 --- Returns all quest parameters. ---
 ---@return QuestParameters

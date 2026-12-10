@@ -166,8 +166,12 @@ function player.hairDirectives() end
 ---@param hairDirectives string
 function player.setHairDirectives(hairDirectives) end
 
---- Returns the player's facial hair type. Same as player.facialHairType? ---
----@return string
+--- Returns the player's hair group, type, and directives as three values. ---
+---@return string, string, string
+function player.hair() end
+
+--- Returns the player's facial hair group, type, and directives as three values. ---
+---@return string, string, string
 function player.facialHair() end
 
 --- Sets the player's facial hair group, type, and directives. ---
@@ -200,9 +204,25 @@ function player.facialHairDirectives() end
 ---@param facialHairDirectives string
 function player.setFacialHairDirectives(facialHairDirectives) end
 
+--- Returns the player's facial mask group, type, and directives as three values. ---
+---@return string, string, string
+function player.facialMask() end
+
 --- Returns the player's facial mask group. ---
 ---@return string
-function player.facialMask() end
+function player.facialMaskGroup() end
+
+--- Sets the player's facial mask group. ---
+---@param facialMaskGroup string
+function player.setFacialMaskGroup(facialMaskGroup) end
+
+--- Returns the player's facial mask type. ---
+---@return string
+function player.facialMaskType() end
+
+--- Sets the player's facial mask type. ---
+---@param facialMaskType string
+function player.setFacialMaskType(facialMaskType) end
 
 --- Sets the player's facial mask group, type, and directives. ---
 ---@param facialMaskGroup? string
@@ -396,6 +416,23 @@ function player.interactRadius() end
 --- Sets the player's interact radius. This does not persist upon returning to the main menu. ---
 ---@param interactRadius Float
 function player.setInteractRadius(interactRadius) end
+
+--- Overrides the player's render layer, or clears the override when `layer` is nil.
+--- Accepts render-layer names with an optional `+N` or `-N` offset.
+---@param layer? string
+function player.setRenderLayer(layer) end
+
+--- Returns -1 facing left, 1 facing right, or 0 when no direction is set. ---
+---@return integer
+function player.facingDirection() end
+
+--- Returns the `humanoid.headRotation` secret property. ---
+---@return Json
+function player.headRotation() end
+
+--- Sets or clears the entity the player's camera follows. ---
+---@param entityId? EntityId
+function player.setCameraFocusEntity(entityId) end
 
 --- Returns all the recipes the player can craft with their currently held items and currencies. ---
 ---@return JsonArray

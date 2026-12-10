@@ -127,3 +127,84 @@ function world.replaceMaterials(positions, layerName, materialName, hueShift, en
 ---@param enableDrops boolean
 ---@return boolean
 function world.replaceMaterialArea(center, radius, layerName, materialName, hueShift, enableDrops) end
+
+--- Returns the current world template as JSON. ---
+---@return Json
+function world.template() end
+
+--- Replaces the current world template from JSON. ---
+---@param template Json
+function world.setTemplate(template) end
+
+--- Returns every entity on a server world or every loaded/known entity on a client world. ---
+---@param options? Json
+---@return EntityId[]
+function world.entities(options) end
+
+--- Returns the world entity with the given id, or `nil` if absent. ---
+---@param id EntityId
+---@return Entity?
+function world.entity(id) end
+
+--- Returns the weather status effects at a position. ---
+---@param position Vec2F
+---@return string[]
+function world.weatherStatusEffects(position) end
+
+--- Returns whether the position is exposed to weather. ---
+---@param position Vec2F
+---@return boolean
+function world.exposedToWeather(position) end
+
+--- Returns the selected weather name, or `nil` when none is selected. ---
+---@param position Vec2F
+---@return string?
+function world.activeWeather(position) end
+
+--- Client-only: returns every player loaded on the client world. ---
+---@return EntityId[]
+function world.players() end
+
+--- Client-only: measured round-trip latency in milliseconds. ---
+---@return integer
+function world.latency() end
+
+--- Client-only: requests the entity's creation update again. ---
+---@param entityId EntityId
+function world.resendEntity(entityId) end
+
+--- Client-only: returns the loaded tile rectangle in world coordinates. ---
+---@return RectI
+function world.clientWindow() end
+
+--- Client-only: whether the client world is a subworld. ---
+---@return boolean
+function world.headless() end
+
+--- Client-only: returns the current subworld id, or 0 when not a subworld. ---
+---@return ClientSubWorldId
+function world.subWorldId() end
+
+--- Client-only: requests unload of the current subworld. ---
+function world.unload() end
+
+--- Server-only: returns the time an inactive ephemeral world persists. ---
+---@return number
+function world.expiryTime() end
+
+--- Returns config values for the biome generated at the position. ---
+---@param position Vec2I
+---@return Json
+function world.biomeAt(position) end
+
+--- Returns template information at the position. ---
+---@param position Vec2I
+---@return Json
+function world.blockInfoAt(position) end
+
+--- Server-only: places a dungeon honoring anchoring rules and returns whether it was placed. ---
+---@param dungeonName string
+---@param position Vec2I
+---@param dungeonId? DungeonId
+---@return boolean
+function world.tryPlaceDungeon(dungeonName, position, dungeonId) end

@@ -43,6 +43,11 @@ function npc.getHumanoidParameter(key) end
 ---@return JsonObject
 function npc.getHumanoidParameters() end
 
+--- Sets a parameter for the npc's scripted animator. ---
+---@param key string
+---@param value Json
+function npc.setAnimationParameter(key, value) end
+
 --- Gets the active humanoid config. If withOverrides is true, returns it with the overrides applied by armor. The humanoid config controls how a the npc is animated, as well as their movement properties. ---
 ---@param withOverrides boolean
 ---@return JsonObject
@@ -118,8 +123,12 @@ function npc.hairDirectives() end
 ---@param hairDirectives string
 function npc.setHairDirectives(hairDirectives) end
 
---- Returns the npc's facial hair type. Same as npc.facialHairType? ---
----@return string
+--- Returns the npc's hair group, type, and directives as three values. ---
+---@return string, string, string
+function npc.hair() end
+
+--- Returns the npc's facial hair group, type, and directives as three values. ---
+---@return string, string, string
 function npc.facialHair() end
 
 --- Sets the npc's facial hair group, type, and directives. ---
@@ -152,8 +161,8 @@ function npc.facialHairDirectives() end
 ---@param facialHairDirectives string
 function npc.setFacialHairDirectives(facialHairDirectives) end
 
---- Returns the npc's facial mask group. ---
----@return string
+--- Returns the npc's facial mask group, type, and directives as three values. ---
+---@return string, string, string
 function npc.facialMask() end
 
 --- Sets the npc's facial mask group, type, and directives. ---
@@ -161,14 +170,6 @@ function npc.facialMask() end
 ---@param facialMaskType string
 ---@param facialMaskDirectives string
 function npc.setFacialMask(facialMaskGroup, facialMaskType, facialMaskDirectives) end
-
---- Returns the npc's facial mask directives. ---
----@return string
-function npc.facialMaskDirectives() end
-
---- Sets the npc's facial mask directives. ---
----@param facialMaskDirectives string
-function npc.setFacialMaskDirectives(facialMaskDirectives) end
 
 --- Returns the npc's favorite color. It is used for the beam shown when wiring, placing, and highlighting with beam-tools (Matter Manipulator). ---
 ---@return Color

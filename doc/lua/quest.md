@@ -31,6 +31,36 @@ Immediately fails the quest.
 
 ---
 
+#### `void` quest.abandon()
+
+Abandons the quest. Like `fail`, this moves the quest to `"Failed"`, but it suppresses the failure dialog and passes `true` to the `questFail` script hook.
+
+---
+
+#### `void` quest.decline()
+
+Declines the current quest offer. Only acts while the quest is in `"Offer"` or `"Active"`; invokes the `questDecline` script hook. Otherwise does nothing.
+
+---
+
+#### `void` quest.cancel()
+
+Cancels the current quest offer without declining it. Only acts while the quest is in `"Offer"` or `"Active"`; invokes the `questCancel` script hook. Otherwise does nothing.
+
+---
+
+#### `bool` quest.isCurrent()
+
+Returns whether this quest is the player's current quest.
+
+---
+
+#### `nil` quest.context()
+
+Returns no values. The quest's script environment is already available as `_ENV`; this entry point does not expose the internal context object.
+
+---
+
 #### `void` quest.setCanTurnIn(`bool` turnIn)
 
 Sets whether the quest can be turned in.
@@ -79,9 +109,33 @@ Returns the world id for the quest arc.
 
 ---
 
+#### `void` quest.setWorldId([`String` worldId])
+
+Sets the world id for the quest arc, or clears it when `worldId` is omitted or `nil`. The string must be a valid world id.
+
+---
+
 #### `String` quest.serverUuid()
 
 Returns the server uuid for the quest.
+
+---
+
+#### `void` quest.setServerUuid(`String` serverUuid)
+
+Sets the server uuid for the quest. The string must be a 128-bit UUID in hex form.
+
+---
+
+#### `Maybe<Json>` quest.location()
+
+Returns the quest arc's system location, or `nil` when no location is set. The result is a table with `system` (a `Vec3I` system coordinate) and `location` (a system location: a `{"coordinate", coordinate}` or `{"orbit", orbit}` array, a `{"object", uuid}` array, a star position, or empty).
+
+---
+
+#### `void` quest.setLocation([`Json` location])
+
+Sets the quest arc's system location, or clears it when `location` is omitted or `nil`. A non-nil value must contain a `system` `Vec3I`; `location` is optional and uses the same shape returned by `quest.location()`.
 
 ---
 

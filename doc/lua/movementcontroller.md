@@ -89,6 +89,12 @@ Returns the collision poly of the movement controller, in world coordinates.
 
 ---
 
+#### `float` mcontroller.collisionArea()
+
+Returns the signed area of the movement controller's collision poly in square world units. Use the absolute value for area; the sign reports the poly's vertex winding.
+
+---
+
 #### `RectF` mcontroller.collisionBoundBox()
 
 Returns a rect containing the entire collision poly of the movement controller, in world coordinates.

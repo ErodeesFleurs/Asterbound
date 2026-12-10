@@ -19,6 +19,12 @@ function root.modVariant(tilePosition, layer, variants) end
 ---@return string[]
 function root.assetsByExtension(extension) end
 
+--- Scans assets by suffix, or by prefix and suffix when both are given.
+---@param prefix? string
+---@param suffix? string
+---@return string[]
+function root.assetsScan(prefix, suffix) end
+
 --- Returns binary-safe raw bytes. Embedded paths require allowRemote=true and safe.allowRemoteAssets=true.
 --- Default opt-in is false, including cache hits. Never execute untrusted bytes.
 ---@param path string
@@ -127,12 +133,44 @@ function root.itemFile(itemName) end
 ---@return JsonObject
 function root.speciesConfig(species) end
 
+--- Returns the `/system_objects.config` entry for the system object type. ---
+---@param typeName string
+---@return Json
+function root.systemObjectTypeConfig(typeName) end
+
+--- Returns the biome config for the type name. ---
+---@param typeName string
+---@return Json
+function root.biomeConfig(typeName) end
+
+--- Returns the monster config for the type name. ---
+---@param typeName string
+---@return Json
+function root.monsterConfig(typeName) end
+
+--- Returns the tree foliage config for the type name. ---
+---@param typeName string
+---@return Json
+function root.treeFoliageConfig(typeName) end
+
+--- Returns the tree stem config for the type name. ---
+---@param typeName string
+---@return Json
+function root.treeStemConfig(typeName) end
+
 --- Generates a random humanoid identity for the given species. Optionally supply a seed and or predetermined gender. Additionaly supplies a humanoidParameters object, as well as an object of the clothing that would be chosen with those choices humanoidParameters will have the `choices` value set to an array of the indexes of the choices made. ---
 ---@param species string
 ---@param seed? uint64_t?
 ---@param gender? String?
 ---@return Json, JsonObject, JsonObject
 function root.generateHumanoidIdentity(species, seed, gender) end
+
+--- Alias of `root.generateHumanoidIdentity`. ---
+---@param species string
+---@param seed? uint64_t?
+---@param gender? String?
+---@return Json, JsonObject, JsonObject
+function root.generateHumanoid(species, seed, gender) end
 
 --- Generates a the identity for the given choices on the character creation screen for the given species. Additionaly supplies a humanoidParameters object, as well as an object of the clothing that would be chosen with those choices humanoidParameters will have the `choices` value set to an array of the indexes of the choices made. Additional arguments **ext** are not used by the retail character creation, but will be passed to a species' character creation script if it is defined. ---
 ---@param name string

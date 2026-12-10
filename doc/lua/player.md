@@ -524,7 +524,7 @@ Adds the specified bookmark to the player's bookmark list and returns `true` if 
 
 ---
 
-#### `bool` player.removeTeleportBoookmark(`Json` bookmarkConfig)
+#### `bool` player.removeTeleportBookmark(`Json` bookmarkConfig)
 
 Removes the specified teleport bookmark.
 

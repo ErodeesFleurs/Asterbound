@@ -261,3 +261,18 @@ function widget.setItemSlotProgress(widgetName, progress) end
 ---@return CanvasWidget
 function widget.bindCanvas(widgetName) end
 
+
+--- Returns the current scroll offset of a ScrollArea widget, or nil if it is not a ScrollArea.
+---@param widgetName string
+---@return Vec2I?
+function widget.getScrollOffset(widgetName) end
+
+--- Sets the scroll offset of a ScrollArea widget. ---
+---@param widgetName string
+---@param offset Vec2I
+function widget.setScrollOffset(widgetName, offset) end
+
+--- Returns the maximum scroll position of a ScrollArea widget. ---
+---@param widgetName string
+---@return Vec2I
+function widget.getMaxScrollPosition(widgetName) end

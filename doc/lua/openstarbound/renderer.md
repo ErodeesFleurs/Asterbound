@@ -38,3 +38,15 @@ The setter resolves the declared type, converts numeric Lua values for `int` par
 #### `Json` renderer.getEffectParameter(`String` effectName, `String` parameterName)
 
 Returns the specified scriptable parameter of the specified shader effect.
+
+---
+
+#### `unsigned` renderer.framesSkipped()
+
+Returns the number of update ticks processed since the last rendered frame. The counter resets to `0` at the start of each render, so a non-zero value means rendering is falling behind simulation.
+
+---
+
+#### `void` renderer.setPostProcessLayerPasses(`String` layer, `unsigned` passes)
+
+Sets the number of rendering passes for a post-process layer. The change applies to later frames. An unknown layer name raises an error.

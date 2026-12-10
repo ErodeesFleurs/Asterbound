@@ -510,7 +510,7 @@ Returns the current velocity of the entity if it is a vehicle, monster, NPC or p
 
 ---
 
-#### `Vec2F` world.entityMetaBoundBOx(`EntityId` entityId)
+#### `Vec2F` world.entityMetaBoundBox(`EntityId` entityId)
 
 Returns the meta bound box of the entity, if any.
 

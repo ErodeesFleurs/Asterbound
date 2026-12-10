@@ -139,3 +139,7 @@ function mcontroller.setAutoClearControls(enabled) end
 
 --- Manually clear all controls.
 function mcontroller.clearControls() end
+
+--- Returns the anchored entity id and the anchor position index. ---
+---@return EntityId, integer
+function mcontroller.anchorState() end

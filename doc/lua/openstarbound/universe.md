@@ -139,6 +139,30 @@ seconds) performs a temporary ban when provided.
 
 ---
 
+#### `String` universe.clientAccount(`ConnectionId` clientId)
+
+Returns the account name for the client, or `"<anonymous>"` when the client is unknown or connected without an account.
+
+---
+
+#### `Json` universe.getServerAccounts()
+
+Returns the configured server accounts as an object mapping account names to `{admin = bool}`. Passwords are not included.
+
+---
+
+#### `void` universe.setServerAccount(`String` account, `String` password, [`bool` admin])
+
+Adds or replaces a server account in the server configuration. `admin` defaults to `false`. The change is written to configuration.
+
+---
+
+#### `void` universe.removeServerAccount(`String` account)
+
+Removes the named account from the server configuration. Removing an account that does not exist succeeds without error.
+
+---
+
 #### `void` universe.warpClient(`ConnectionId` clientId, `String` action, [`bool` deploy])
 
 Warps a client to a given world.
@@ -189,9 +213,9 @@ Otherwise, functionally similar to `universe.createClientCustomWorld`.
 
 ---
 
-#### `unsigned` universe.clientUuid()
+#### `String` universe.clientUuid()
 
-Returns the client uuid. This is the uuid of the player the client joined with, which is the uuid present in client custom world IDs and the client's shipworld ID.
+Returns the client's player UUID in hex form. This is the UUID of the player the client joined with, which is present in client custom world IDs and the client's shipworld ID.
 
 ---
 

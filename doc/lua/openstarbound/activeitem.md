@@ -4,6 +4,8 @@
 
 The `activeItem` table contains bindings which provide functionality for the ActiveItem and for the item's 'owner' (a ToolUser entity currently holding the item).
 
+A FireableItem script receives the same bindings under the table name `fireableItem` instead of `activeItem`, together with `config` and `item`. Calls in that context must be written as `fireableItem.fire()`, `fireableItem.ready()`, and so on; the `activeItem` table is not installed there.
+
 ---
 
 #### `void` activeItem.setInventoryIcon(`Variant<String, List<Drawable>>` icon)

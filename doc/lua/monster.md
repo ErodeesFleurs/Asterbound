@@ -77,7 +77,13 @@ monster.setDamageParts({"beam"}) -- sets the "beam" damage part active
 
 #### `void` monster.setAggressive(`bool` aggressive)
 
-Sets whether the monster is currently aggressive.
+Sets whether the monster is aggressive.
+
+---
+
+#### `void` monster.setActiveSkillName([`String` activeSkillName])
+
+Sets the monster's active skill name, or clears it when omitted or `nil`. The value is networked and saved with the monster; it only records the name and does not start or stop a skill by itself.
 
 ---
 

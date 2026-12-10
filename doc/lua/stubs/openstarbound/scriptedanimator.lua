@@ -159,3 +159,9 @@ function animationConfig.addPartDrawables(part, drawables) end
 ---@param part string
 ---@param drawables Drawable[]
 function animationConfig.setPartDrawables(part, drawables) end
+
+--- Returns `input` with the animation tags for the specified part applied. ---
+---@param part string
+---@param input string
+---@return string
+function animationConfig.applyPartTags(part, input) end

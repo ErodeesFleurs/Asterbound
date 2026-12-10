@@ -505,7 +505,7 @@ function world.entityVelocity(entityId) end
 --- Returns the meta bound box of the entity, if any. ---
 ---@param entityId EntityId
 ---@return Vec2F
-function world.entityMetaBoundBOx(entityId) end
+function world.entityMetaBoundBox(entityId) end
 
 --- Returns the specified player entity's stock of the specified currency type, or `nil` if the entity is not a player. ---
 ---@param entityId EntityId
@@ -950,3 +950,13 @@ function world.setDungeonGravity(dungeonId, gravity) end
 ---@param breathable? bool?
 function world.setDungeonBreathable(dungeonId, breathable) end
 
+
+--- Returns the item descriptor of an item drop's contents. ---
+---@param entityId EntityId
+---@return ItemDescriptor
+function world.itemDropItem(entityId) end
+
+--- Returns the list of biome-specific blocks that can be placed in the biome at the position. ---
+---@param position Vec2I
+---@return MaterialId[]?
+function world.biomeBlocksAt(position) end

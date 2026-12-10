@@ -31,3 +31,14 @@ function threads.stop(name) end
 ---@param ... Json
 ---@return RpcPromise<Json>
 function threads.sendMessage(threadName, messageName, ...) end
+
+--- Sets or removes the handler for a message type. The handler receives (threadName, message, ...).
+---@param messageName string
+---@param handler? fun(threadName: string, message: string, ...: Json): any
+function threads.setMessageHandler(messageName, handler) end
+
+--- Sends a message to the parent context. ---
+---@param messageName string
+---@param ... LuaValue
+---@return RpcPromise<Json>
+function thread.sendParentMessage(messageName, ...) end

@@ -184,3 +184,9 @@ function animator.addPartDrawables(part, drawables) end
 ---@param part string
 ---@param drawables Drawable[]
 function animator.setPartDrawables(part, drawables) end
+
+--- Returns `input` with the animation tags for the specified part applied. ---
+---@param part string
+---@param input string
+---@return string
+function animator.applyPartTags(part, input) end

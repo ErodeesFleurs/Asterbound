@@ -4,6 +4,8 @@
 
 The `widget` table now contains extra bindings.
 
+Title-screen background scripts receive the same widget callbacks under the table name `background`. Calls in that context use `background.show()`, `background.getPosition()`, and so on.
+
 ---
 
 #### `AudioInstance` widget.playSound(`String` audio, [`int` loops = 0], [`float` volume = 1.0f])

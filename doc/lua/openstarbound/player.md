@@ -304,9 +304,15 @@ Sets the player's hair directives.
 
 ---
 
-#### `String` player.facialHair()
+#### `String, String, String` player.hair()
 
-Returns the player's facial hair type. Same as player.facialHairType?
+Returns the player's hair group, type, and directives as three values. Equivalent to reading `hairGroup`, `hairType`, and `hairDirectives` together.
+
+---
+
+#### `String, String, String` player.facialHair()
+
+Returns the player's facial hair group, type, and directives as three values. Equivalent to reading `facialHairGroup`, `facialHairType`, and `facialHairDirectives` together.
 
 ---
 
@@ -352,9 +358,33 @@ Sets the player's facial hair directives.
 
 ---
 
-#### `String` player.facialMask()
+#### `String, String, String` player.facialMask()
+
+Returns the player's facial mask group, type, and directives as three values. Equivalent to reading `facialMaskGroup`, `facialMaskType`, and `facialMaskDirectives` together.
+
+---
+
+#### `String` player.facialMaskGroup()
 
 Returns the player's facial mask group.
+
+---
+
+#### `void` player.setFacialMaskGroup(`String` facialMaskGroup)
+
+Sets the player's facial mask group.
+
+---
+
+#### `String` player.facialMaskType()
+
+Returns the player's facial mask type.
+
+---
+
+#### `void` player.setFacialMaskType(`String` facialMaskType)
+
+Sets the player's facial mask type.
 
 ---
 
@@ -598,6 +628,24 @@ Returns the player's interact radius.
 #### `void` player.setInteractRadius(`Float` interactRadius)
 
 Sets the player's interact radius. This does not persist upon returning to the main menu.
+
+---
+
+#### `void` player.setRenderLayer([`String` layer])
+
+Overrides the player's entity render layer, or clears the override when `layer` is `nil`. `layer` is a render-layer name optionally followed by `+N` or `-N` to offset it. Accepted names are `BackgroundOverlay`, `BackgroundTile`, `Platform`, `Plant`, `PlantDrop`, `Object`, `PreviewObject`, `BackParticle`, `Vehicle`, `Effect`, `Projectile`, `Monster`, `Npc`, `Player`, `ItemDrop`, `Liquid`, `MiddleParticle`, `ForegroundTile`, `ForegroundEntity`, `ForegroundOverlay`, `FrontParticle`, and `Overlay`. Names are case-sensitive; a malformed offset or unknown name raises an error. The override is stored on the player and is saved with the character.
+
+---
+
+#### `int` player.facingDirection()
+
+Returns `-1` when the player's humanoid is facing left, `1` when facing right, or `0` when it has no facing direction. This reads the humanoid used for drawing and tool handling, so it is more accurate than `mcontroller.facingDirection`.
+
+---
+
+#### `Json` player.headRotation()
+
+Returns the value of the player's `humanoid.headRotation` secret property. This is presentation state used by humanoid head rendering; it is not the facing direction.
 
 ---
 

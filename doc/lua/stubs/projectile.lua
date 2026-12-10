@@ -44,3 +44,7 @@ function projectile.collision() end
 --- Immediately performs the specified action. Action should be specified in a format identical to a single entry in e.g. actionOnReap in the projectile's configuration. This function will not properly perform rendering actions as they will not be networked. --- #### 'void' projectile.setReferenceVelocity(Maybe<`Vec2F`> velocity) Sets the projectile's reference velocity (a base velocity to which movement is relative)
 ---@param action Json
 function projectile.processAction(action) end
+
+--- Sets the projectile's reference velocity, or clears it when `velocity` is nil. ---
+---@param velocity? Vec2F
+function projectile.setReferenceVelocity(velocity) end

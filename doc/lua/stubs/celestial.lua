@@ -201,3 +201,9 @@ function celestial.worldImages(coordinate) end
 ---@param twinkleTime number
 ---@return ({[1]: String, [2]: float})[]
 function celestial.starImages(system, twinkleTime) end
+
+-- Versioning migration scripts only. The normal celestial table has no `parameters` function.
+--- Returns the disk-store parameters for the given celestial coordinate.
+---@param coordinate Json
+---@return Json
+function celestial.parameters(coordinate) end

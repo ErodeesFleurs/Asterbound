@@ -20,6 +20,14 @@ Works like `root.materialVariant` but for matmods.
 
 Returns an array containing all assets with the specified file extension.
 
+---
+
+#### `String[]` root.assetsScan([`String` prefix], [`String` suffix])
+
+Scans assets and returns matching asset paths. With one argument, `prefix` is treated as a suffix and all assets ending in it are returned. With two arguments, returns assets matching both `prefix` (for example a directory) and `suffix`. Both arguments are optional; an empty string matches everything.
+
+---
+
 By the way, here's a list of every file extension the game does Special Things™ for when loading assets.
 
 <details><summary><b>File Extensions</b></summary>
@@ -225,7 +233,13 @@ Returns the asset file path for the specified item.
 
 #### `JsonObject` root.speciesConfig(`String` species)
 
-Returns the config for the species.
+Returns the species config for the specified species.
+
+---
+
+#### `Json` root.systemObjectTypeConfig(`String` typeName)
+
+Returns the `/system_objects.config` entry for the specified system object type.
 
 ---
 

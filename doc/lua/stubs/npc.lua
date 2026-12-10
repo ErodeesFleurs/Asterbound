@@ -45,7 +45,7 @@ function npc.setDropPools(pools) end
 ---@return number
 function npc.energy() end
 
---- Returns the current energy of the npc. Same as `status.maxResource("energy")` ---
+--- Returns the current energy of the npc. Same as `status.resource("energy")` ---
 ---@return number
 function npc.maxEnergy() end
 

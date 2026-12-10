@@ -96,3 +96,128 @@ function universe.disconnectClient(clientId, reason) end
 ---@param banUuid boolean
 ---@param timeout number
 function universe.banClient(clientId, reason, banIp, banUuid, timeout) end
+
+--- Returns the universe connection id. Server universes use 0. ---
+---@return ConnectionId
+function universe.connectionId() end
+
+--- Sends a message to the given connection's universe. ---
+---@param connection ConnectionId
+---@param messageName string
+---@param ... Json
+---@return RpcPromise<Json>
+function universe.sendUniverseMessage(connection, messageName, ...) end
+
+--- Sends a message to the main UniverseClient on the client or UniverseServer on the server. ---
+---@param messageName string
+---@param ... Json
+---@return RpcPromise<Json>
+function universe.sendOwnUniverseMessage(messageName, ...) end
+
+--- Sends a message to the server universe from any script. ---
+---@param messageName string
+---@param ... Json
+---@return RpcPromise<Json>
+function universe.sendServerUniverseMessage(messageName, ...) end
+
+--- Server-only: returns the account name for the client, or "<anonymous>". ---
+---@param clientId ConnectionId
+---@return string
+function universe.clientAccount(clientId) end
+
+--- Server-only: returns configured accounts as `{name = {admin = bool}}`. ---
+---@return Json
+function universe.getServerAccounts() end
+
+--- Server-only: adds or replaces a server account. ---
+---@param account string
+---@param password string
+---@param admin? boolean
+function universe.setServerAccount(account, password, admin) end
+
+--- Server-only: removes a server account. ---
+---@param account string
+function universe.removeServerAccount(account) end
+
+--- Server-only: warps a client to a world. ---
+---@param clientId ConnectionId
+---@param action string
+---@param deploy? boolean
+function universe.warpClient(clientId, action, deploy) end
+
+--- Returns the protocol version used for networking with the client. ---
+---@param clientId ConnectionId
+---@return unsigned
+function universe.clientOpenProtocolVersion(clientId) end
+
+--- Returns the server's open protocol version. ---
+---@return unsigned
+function universe.serverOpenProtocolVersion() end
+
+--- Returns the client's player UUID in hex form. ---
+---@return string
+function universe.clientUuid() end
+
+--- Returns the connected/maximum player count. ---
+---@return Vec2U
+function universe.playerCount() end
+
+--- Server-only: creates a custom world from a template. ---
+---@param name string
+---@param template Json
+function universe.createCustomWorld(name, template) end
+
+--- Server-only: creates a custom world from a world config. ---
+---@param name string
+---@param config Json
+function universe.createCustomWorldFromConfig(name, config) end
+
+--- Client-only: creates a custom world from a template. ---
+---@param name string
+---@param template Json
+function universe.createClientCustomWorld(name, template) end
+
+--- Client-only: creates a custom world from a world config. ---
+---@param name string
+---@param config Json
+function universe.createClientCustomWorldFromConfig(name, config) end
+
+--- Returns whether the subworld is loaded. ---
+---@param worldId string
+---@return boolean
+function universe.subWorldActive(worldId) end
+
+--- Loads the subworld. ---
+---@param worldId string
+function universe.loadSubWorld(worldId) end
+
+--- Unloads the subworld. ---
+---@param worldId string
+function universe.unloadSubWorld(worldId) end
+
+--- Sends a message to a subworld. ---
+---@param worldId string
+---@param messageName string
+---@param ... Json
+---@return RpcPromise<Json>
+function universe.sendSubWorldMessage(worldId, messageName, ...) end
+
+--- Sends a message to the main world. ---
+---@param messageName string
+---@param ... Json
+---@return RpcPromise<Json>
+function universe.sendMainWorldMessage(messageName, ...) end
+
+--- Calls a function in a named script context. ---
+---@param contextName string
+---@param functionName string
+---@param ... LuaValue
+---@return LuaValue
+function universe.callScriptContext(contextName, functionName, ...) end
+
+--- Calls a function in the main world script context. ---
+---@param contextName string
+---@param functionName string
+---@param ... LuaValue
+---@return LuaValue
+function universe.callMainWorldScriptContext(contextName, functionName, ...) end

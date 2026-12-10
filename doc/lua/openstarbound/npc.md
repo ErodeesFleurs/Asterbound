@@ -74,6 +74,12 @@ Gets a table of all the humanoid parameters.
 
 ---
 
+#### `void` npc.setAnimationParameter(`String` key, `Json` value)
+
+Sets a parameter for the npc's scripted animator. Animation configuration scripts can read it with `animationConfig.animationParameter(key)` and use it in animation states and part properties.
+
+---
+
 #### `JsonObject` npc.humanoidConfig(`bool` withOverrides)
 
 Gets the active humanoid config.
@@ -190,9 +196,15 @@ Sets the npc's hair directives.
 
 ---
 
-#### `String` npc.facialHair()
+#### `String, String, String` npc.hair()
 
-Returns the npc's facial hair type. Same as npc.facialHairType?
+Returns the npc's hair group, type, and directives as three values. Equivalent to reading `hairGroup`, `hairType`, and `hairDirectives` together.
+
+---
+
+#### `String, String, String` npc.facialHair()
+
+Returns the npc's facial hair group, type, and directives as three values. Equivalent to reading `facialHairGroup`, `facialHairType`, and `facialHairDirectives` together.
 
 ---
 
@@ -238,27 +250,15 @@ Sets the npc's facial hair directives.
 
 ---
 
-#### `String` npc.facialMask()
+#### `String, String, String` npc.facialMask()
 
-Returns the npc's facial mask group.
+Returns the npc's facial mask group, type, and directives as three values. Equivalent to reading the group, type, and directives fields together.
 
 ---
 
 #### `void` npc.setFacialMask(`String` facialMaskGroup, `String` facialMaskType, `String` facialMaskDirectives)
 
 Sets the npc's facial mask group, type, and directives.
-
----
-
-#### `String` npc.facialMaskDirectives()
-
-Returns the npc's facial mask directives.
-
----
-
-#### `void` npc.setFacialMaskDirectives(`String` facialMaskDirectives)
-
-Sets the npc's facial mask directives.
 
 ---
 

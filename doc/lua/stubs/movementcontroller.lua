@@ -55,6 +55,10 @@ function mcontroller.collisionPoly() end
 ---@return PolyF
 function mcontroller.collisionBody() end
 
+--- Returns the signed area of the movement controller's collision poly. ---
+---@return number
+function mcontroller.collisionArea() end
+
 --- Returns a rect containing the entire collision poly of the movement controller, in world coordinates. ---
 ---@return RectF
 function mcontroller.collisionBoundBox() end

@@ -19,7 +19,12 @@ These are build identifiers, not runtime configuration values.
 #### `Json` sb.parseJson(`String` json)
 
 Parses a JSON string.
-Equivalent to StarExtensions' `sb.jsonFromString`, which is also present for backwards compatibility.
+
+---
+
+#### `Json` sb.jsonFromString(`String` json)
+
+Alias of `sb.parseJson`, kept for StarExtensions compatibility.
 
 ---
 

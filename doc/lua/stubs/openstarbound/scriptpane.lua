@@ -46,14 +46,14 @@ function pane.hasFocus() end
 
 --- Returns the pane's current anchor as a string. ---
 ---@return string
-function pane.getAnchor() end
+function pane.anchor() end
 
 --- Sets the pane's anchor to the specified value.
 function pane.setAnchor(anchor) end
 
 --- Returns the pane's current anchor offset. ---
 ---@return Vec2I
-function pane.getAnchorOffset() end
+function pane.anchorOffset() end
 
 --- Sets the pane's anchor offset to the specified value. ---
 ---@param offset Vec2I
@@ -65,7 +65,7 @@ function pane.getScreenPosition() end
 
 --- Moves the pane to the specified screen position, automatically calculating the appropriate position, anchor, and offset values. ---
 ---@param position Vec2I
-function pane.moveToScreenPosition(position) end
+function pane.setScreenPosition(position) end
 
 --- Shows the pane if it is hidden. ---
 function pane.show() end

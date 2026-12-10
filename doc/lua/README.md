@@ -77,6 +77,8 @@ These pages document additional or changed APIs available in Asterbound. When a 
 | Asset-load error handlers | [Error handling](openstarbound/errorHandling.md) |
 | Scriptable threads | [threads](openstarbound/threads.md) |
 | Asynchronous HTTP requests | [http](openstarbound/http.md) |
+| Statistics and achievements | [statistics](openstarbound/statistics.md) |
+| Versioned-JSON migration scripts | [versioning](openstarbound/versioning.md) |
 | Universe/world administration | [universe](openstarbound/universe.md) |
 | World extensions | [world](openstarbound/world.md) |
 
@@ -93,12 +95,15 @@ These pages document additional or changed APIs available in Asterbound. When a 
 | Networked animator | [animator](openstarbound/animator.md) |
 | Local animator | [localAnimator](openstarbound/localanimator.md) |
 | Animation configuration | [animationConfig](openstarbound/scriptedanimator.md) |
+| Behavior trees | [behavior](openstarbound/behavior.md) |
 | Main interface and managed panes | [interface](openstarbound/interface.md) |
 | Scripted-pane runtime | [pane](openstarbound/scriptpane.md) |
 | Widgets | [widget](openstarbound/widget.md) |
 | Chat | [chat](openstarbound/chat.md) |
 | Camera | [camera](openstarbound/camera.md) |
 | User input | [input](openstarbound/input.md) |
+| Key bindings | [gameBinds](openstarbound/gamebinds.md) |
+| Voice chat | [voice](openstarbound/voice.md) |
 | Renderer and shaders | [renderer](openstarbound/renderer.md) |
 | System clipboard | [clipboard](openstarbound/clipboard.md) |
 | Songbook | [songbook](openstarbound/songbook.md) |

@@ -394,7 +394,7 @@ function player.addTeleportBookmark(bookmarkConfig) end
 --- Removes the specified teleport bookmark. ---
 ---@param bookmarkConfig Json
 ---@return boolean
-function player.removeTeleportBoookmark(bookmarkConfig) end
+function player.removeTeleportBookmark(bookmarkConfig) end
 
 --- Returns whether the player has previously visited the specified coordinate. ---
 ---@param coordinate Json

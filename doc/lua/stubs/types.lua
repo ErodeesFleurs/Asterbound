@@ -33,6 +33,9 @@
 ---@alias Vec3F [number, number, number]
 ---@alias Color string|[integer, integer, integer]|[integer, integer, integer, integer]
 ---@alias EntityId integer
+---@alias MaterialId integer
+---@alias ClientSubWorldId integer
+---@class Entity
 ---@alias ConnectionId integer
 ---@alias DungeonId integer
 ---@alias LiquidId integer

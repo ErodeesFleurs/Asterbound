@@ -18,6 +18,12 @@ An action stays held until the last physical input that activated it is released
 
 ---
 
+#### `bool` input.bind(`String` categoryId, `String` bindId)
+
+Alias of `input.bindHeld`; returns whether the bind is currently held.
+
+---
+
 #### `Maybe<unsigned>` input.bindUp(`String` categoryId, `String` bindId)
 
 If this bind was released this frame, returns how many times it has been released. Returns `nil` otherwise.
