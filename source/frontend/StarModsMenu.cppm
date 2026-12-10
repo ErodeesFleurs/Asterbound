@@ -39,6 +39,7 @@ import star.pane;
 
 namespace Star {
 
+class Assets;
 class LabelWidget;
 class ButtonWidget;
 class ListWidget;
@@ -62,10 +63,15 @@ private:
     [[nodiscard]] static std::expected<String, StarException>
     best_mod_name_(JsonObject const& metadata, String const& sourcePath);
 
+    [[nodiscard]] std::expected<void, StarException> refresh_selection_();
     [[nodiscard]] std::expected<void, StarException> open_link_();
     [[nodiscard]] std::expected<void, StarException> open_workshop_();
 
     StringList assetsSources_;
+    std::optional<std::size_t> displayedItem_;
+    std::weak_ptr<Assets const> displayedAssets_;
+    std::uint64_t displayedEpoch_ = 0;
+    String displayedLink_;
 
     std::shared_ptr<ListWidget> modList_;
     std::shared_ptr<LabelWidget> modName_;

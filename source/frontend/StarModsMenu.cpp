@@ -171,13 +171,23 @@ std::expected<void, StarException> ModsMenu::update(float dt) {
     if (auto result = Pane::update(dt); !result)
         return std::unexpected(std::move(result.error()));
 
+    return refresh_selection_();
+}
+
+std::expected<void, StarException> ModsMenu::refresh_selection_() {
     std::size_t selectedItem = modList_->selected_item();
     if (selectedItem == npos) {
+        if (displayedItem_ == npos)
+            return {};
+        displayedItem_.reset();
         for (auto label : {std::ref(*modName_), std::ref(*modAuthor_), std::ref(*modVersion_),
                            std::ref(*modPath_), std::ref(*modDescription_)}) {
             if (auto result = label.get().set_text(""); !result)
                 return std::unexpected(std::move(result.error()));
         }
+        displayedLink_.clear();
+        linkButton_->set_enabled(false);
+        copyLinkButton_->set_enabled(false);
     } else {
         auto source = assetsSources_.at(selectedItem);
         if (!source)
@@ -185,6 +195,11 @@ std::expected<void, StarException> ModsMenu::update(float dt) {
         auto assets = context().root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
+        auto epoch = (*assets)->reload_epoch();
+        if (displayedItem_ == selectedItem && displayedEpoch_ == epoch &&
+            displayedAssets_.lock() == *assets)
+            return {};
+        displayedItem_.reset();
         auto metadata = (*assets)->asset_source_metadata(source->get());
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
@@ -215,7 +230,11 @@ std::expected<void, StarException> ModsMenu::update(float dt) {
             return std::unexpected(std::move(result.error()));
         linkButton_->set_enabled(!link->empty());
         copyLinkButton_->set_enabled(!link->empty());
+        displayedLink_ = std::move(*link);
+        displayedAssets_ = *assets;
+        displayedEpoch_ = epoch;
     }
+    displayedItem_ = selectedItem;
     return {};
 }
 
@@ -237,27 +256,14 @@ std::expected<String, StarException> ModsMenu::best_mod_name_(JsonObject const& 
 }
 
 std::expected<void, StarException> ModsMenu::open_link_() {
-    std::size_t selectedItem = modList_->selected_item();
-    if (selectedItem == npos)
-        return {};
-    auto source = assetsSources_.at(selectedItem);
-    if (!source)
-        return std::unexpected(std::move(source.error()));
-    auto assets = context().root().assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto metadata = (*assets)->asset_source_metadata(source->get());
-    if (!metadata)
-        return std::unexpected(std::move(metadata.error()));
-    auto link = metadata->value("link", "").to_string();
-    if (!link)
-        return std::unexpected(std::move(link.error()));
-    if (link->empty())
+    if (auto refreshed = refresh_selection_(); !refreshed)
+        return refreshed;
+    if (displayedLink_.empty())
         return {};
     if (auto desktopService = context().application_controller()->desktop_service())
-        desktopService->open_url(*link);
+        desktopService->open_url(displayedLink_);
     else
-        context().set_clipboard(*link);
+        context().set_clipboard(displayedLink_);
     return {};
 }
 
