@@ -70,6 +70,12 @@ TEST(WorldGeometryTest, WrappedCircleInteriorAndTangency) {
     EXPECT_EQ(geometry.rect_intersects_circle(right, {5, 5}, 1), true);
     EXPECT_EQ(geometry.rect_intersects_circle(right, {6, 5}, 1), false);
     EXPECT_EQ(geometry.rect_intersects_circle(right, {1, 12}, 1), false);
+    EXPECT_EQ(geometry.rect_intersects_circle(right, {1, 11}, 1), true);
+    EXPECT_EQ(geometry.rect_intersects_circle(right, {1, -1}, 1), true);
+    EXPECT_EQ(geometry.rect_intersects_circle(right, {1, -2}, 1), false);
+    EXPECT_EQ(geometry.rect_intersects_circle(right, {1, 5}, -1), true);
+    EXPECT_EQ(geometry.rect_intersects_circle(right, {5, 5}, -1), false);
+    EXPECT_EQ(geometry.rect_intersects_circle(RectF(-40, 0, 170, 10), {305, 5}, 0), true);
 }
 
 TEST(WorldGeometryTest, FirstPolygonHitFollowsLineDirectionAcrossSeam) {
@@ -81,6 +87,33 @@ TEST(WorldGeometryTest, FirstPolygonHitFollowsLineDirectionAcrossSeam) {
     ASSERT_TRUE(backward && *backward);
     EXPECT_EQ(**forward, Vec2F(97, 5));
     EXPECT_EQ(**backward, Vec2F(3, 5));
+}
+
+TEST(WorldGeometryTest, FirstHitWithinOneSegmentIgnoresPolygonStartVertex) {
+    WorldGeometry geometry(100, 32);
+    PolyF poly{{-3, 1}, {3, 1}, {3, 9}, {-3, 9}};
+    auto check = [&](float from, float to, float expectedX) {
+        auto hit = geometry.line_intersects_poly_at({{from, 5}, {to, 5}}, poly);
+        ASSERT_TRUE(hit && *hit);
+        EXPECT_FLOAT_EQ((**hit)[0], expectedX);
+        EXPECT_FLOAT_EQ((**hit)[1], 5);
+    };
+    for (int i = 0; i < 4; ++i) {
+        check(5, 99, 97);
+        check(95, 1, 3);
+        check(1, 99, 1);
+        check(99, 1, 99);
+        check(0, 100, 0);
+        check(100, 0, 100);
+        auto& vertices = poly.vertices();
+        std::ranges::rotate(vertices, vertices.begin() + 1);
+    }
+}
+
+TEST(WorldGeometryTest, UnwrappedNearestPointPreservesFloatTarget) {
+    WorldGeometry flat(0, 32);
+    EXPECT_EQ(flat.nearest_to(33554432.0f, 1.0f), 1.0f);
+    EXPECT_EQ(flat.nearest_to(Vec2F(-33554432, 8), Vec2F(-1, 5)), Vec2F(-1, 5));
 }
 
 TEST(WorldGeometryTest, InterpolatorRetainsWrapAndThresholdAfterGeometryExpires) {

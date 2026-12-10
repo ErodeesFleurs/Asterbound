@@ -275,10 +275,9 @@ inline int WorldGeometry::nearest_to(int source, int target) const {
 }
 
 inline float WorldGeometry::nearest_to(float source, float target) const {
-    if (std::abs(target - source) < static_cast<float>((size_[0] / 2)))
+    if (width() == 0 || std::abs(target - source) < static_cast<float>(width() / 2))
         return target;
-    else
-        return diff(target, source) + source;
+    return diff(target, source) + source;
 }
 
 inline Vec2I WorldGeometry::nearest_to(Vec2I const& source, Vec2I const& target) const {

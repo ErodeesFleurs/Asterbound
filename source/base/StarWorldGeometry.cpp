@@ -403,6 +403,10 @@ WorldGeometry::rect_intersects_circle(RectF const& rect, Vec2F const& center, fl
         double offset = static_cast<double>(xwrap(center[0])) - xwrap(rect.x_min());
         if ((offset < 0 ? offset + period : offset) <= extent)
             return true;
+    } else if (radius >= 0 && !rect.is_null() &&
+               (rect.y_min() - center[1] > radius || center[1] - rect.y_max() > radius)) {
+        // Only X wraps. Strict separation keeps tangency on the edge path.
+        return false;
     }
     for (auto const& e : rect.edges()) {
         auto intersects = line_intersects_circle(e, center, radius);
@@ -434,10 +438,17 @@ WorldGeometry::line_intersects_poly_at(Line2F const& line, PolyF const& poly) co
     PolygonStorage storage;
     auto polys = polygon_parts(poly, width(), storage);
     for (auto const& a : *lines) {
-        for (auto const& b : polys) {
-            if (auto intersection = b.line_intersection(a))
-                return intersection->point;
+        std::optional<PolyF::LineIntersectResult> nearest;
+        for (auto const& part : polys) {
+            if (auto hit = part.line_intersection(a);
+                hit && (!nearest || hit->along < nearest->along)) {
+                if (hit->along == 0)
+                    return hit->point;
+                nearest = hit;
+            }
         }
+        if (nearest)
+            return nearest->point;
     }
 
     return {};
