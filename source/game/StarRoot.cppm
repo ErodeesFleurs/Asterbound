@@ -175,7 +175,7 @@ public:
 
     [[nodiscard]] std::expected<std::shared_ptr<Assets const>, StarException> assets() override;
     [[nodiscard]] std::expected<std::shared_ptr<Configuration>, StarException>
-    configuration() override;
+    configuration();
 
     // Persistent services survive resource reloads and are borrowed until Root shutdown.
     [[nodiscard]] std::expected<std::reference_wrapper<ModStorage>, StarException> mod_storage() &;

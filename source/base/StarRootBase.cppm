@@ -20,8 +20,6 @@ using RootException = StarError<RootExceptionTag, StarException>;
 class RootBase {
 public:
     [[nodiscard]] virtual std::expected<std::shared_ptr<Assets const>, StarException> assets() = 0;
-    [[nodiscard]] virtual std::expected<std::shared_ptr<Configuration>, StarException>
-    configuration() = 0;
     virtual ~RootBase() = default;
 protected:
     RootBase() = default;

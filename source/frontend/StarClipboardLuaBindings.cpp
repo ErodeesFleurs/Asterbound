@@ -304,41 +304,37 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                        -> std::expected<bool, StarException> {
                                        if (!appController->is_focused())
                                            return false;
-                                       std::optional<std::reference_wrapper<Image const>> image;
-                                       std::shared_ptr<Image const> ownedImage;
-                                       if (std::holds_alternative<LuaUserData>(imgOrPath)) {
-                                           auto const& userdata = std::get<LuaUserData>(imgOrPath);
-                                           auto isImage = userdata.is<Image>();
+                                       auto writeImage = [&](Image const& image)
+                                           -> std::expected<bool, StarException> {
+                                           Buffer buffer;
+                                           if (auto written = image.write_png(logger, buffer); !written)
+                                               return std::unexpected(std::move(written.error()));
+                                           return appController->set_clipboard_image(
+                                               image, std::ref(buffer.data()));
+                                       };
+                                       if (auto userdata = std::get_if<LuaUserData>(&imgOrPath)) {
+                                           auto isImage = userdata->is<Image>();
                                            if (!isImage)
                                                return std::unexpected(std::move(isImage.error()));
                                            if (!*isImage)
                                                return std::unexpected(LuaException(
                                                    "Expected an Image or image asset path"));
-                                           auto value = userdata.get<Image>();
+                                           auto value = userdata->get<Image>();
                                            if (!value)
                                                return std::unexpected(std::move(value.error()));
-                                           image = std::cref(value->get());
-                                       } else {
-                                           if (!std::holds_alternative<LuaString>(imgOrPath))
-                                               return std::unexpected(LuaException(
-                                                   "Expected an Image or image asset path"));
-                                           auto const& path = std::get<LuaString>(imgOrPath);
-                                           auto assets = root.assets();
-                                           if (!assets)
-                                               return std::unexpected(std::move(assets.error()));
-                                           auto loaded = (*assets)->image(path.to_string());
-                                           if (!loaded)
-                                               return std::unexpected(std::move(loaded.error()));
-                                           ownedImage = std::move(*loaded);
-                                           image = std::cref(*ownedImage);
+                                           return writeImage(value->get());
                                        }
-                                       Buffer buffer;
-                                       if (auto written = image->get().write_png(logger, buffer);
-                                           !written)
-                                           return std::unexpected(std::move(written.error()));
-                                       return appController
-                                           ->set_clipboard_image(image->get(),
-                                                                 std::ref(buffer.data()));
+                                       auto path = std::get_if<LuaString>(&imgOrPath);
+                                       if (!path)
+                                           return std::unexpected(LuaException(
+                                               "Expected an Image or image asset path"));
+                                       auto assets = root.assets();
+                                       if (!assets)
+                                           return std::unexpected(std::move(assets.error()));
+                                       auto loaded = (*assets)->image(path->to_string());
+                                       if (!loaded)
+                                           return std::unexpected(std::move(loaded.error()));
+                                       return writeImage(**loaded);
                                    });
         !r)
         return std::unexpected(std::move(r.error()));
