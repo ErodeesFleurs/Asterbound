@@ -101,7 +101,8 @@ private:
         bool connected = false;
     };
 
-    std::unique_ptr<SteamP2PSocket> create_steam_p2_p_socket_(CSteamID steamId);
+    enum class SteamSession { Outgoing, Accepted };
+    std::unique_ptr<SteamP2PSocket> create_steam_p2_p_socket_(CSteamID steamId, SteamSession session);
 
     std::expected<void, StarException>
     steam_on_connection_failure_(P2PSessionConnectFail_t& callback);

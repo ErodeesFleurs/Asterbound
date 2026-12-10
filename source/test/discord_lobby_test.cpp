@@ -16,11 +16,11 @@ namespace {
 
 // Only the SDK C ABI is replaced. The SDK C++ wrappers and both PC services are
 // real. Completions are delivered by the real platform event thread, never
-// inline under a service lock. Tests explicitly release create/activity completions.
+// inline under a service lock. Tests explicitly release asynchronous completions.
 class DiscordApi {
 public:
     using LobbyCallback = void(DISCORD_API*)(void*, EDiscordResult, DiscordLobby*);
-    struct Creation {
+    struct LobbyCompletion {
         void* data;
         LobbyCallback callback;
     };
@@ -85,7 +85,7 @@ public:
     }
 
     bool complete_creation(EDiscordResult result) {
-        Creation creation;
+        LobbyCompletion creation;
         {
             std::lock_guard lock(mutex_);
             if (pendingCreations_.empty())
@@ -100,6 +100,22 @@ public:
             std::strcpy(created.secret, "test-lobby-secret");
             // The SDK wrapper dereferences this pointer even on failed completions.
             creation.callback(creation.data, result, &created);
+        });
+        return true;
+    }
+
+    bool fail_connection() {
+        LobbyCompletion connection;
+        {
+            std::lock_guard lock(mutex_);
+            if (pendingConnections_.empty())
+                return false;
+            connection = pendingConnections_.front();
+            pendingConnections_.pop_front();
+        }
+        enqueue([connection] {
+            DiscordLobby value{};
+            connection.callback(connection.data, DiscordResult_InvalidCommand, &value);
         });
         return true;
     }
@@ -135,6 +151,7 @@ private:
         std::lock_guard lock(gActive->mutex_);
         EXPECT_TRUE(gActive->callbacks_.empty());
         EXPECT_TRUE(gActive->pendingCreations_.empty());
+        EXPECT_TRUE(gActive->pendingConnections_.empty());
         EXPECT_TRUE(gActive->pendingActivities_.empty());
         gActive->destroyed = true;
     }
@@ -227,14 +244,9 @@ private:
     }
     static void DISCORD_API connect_lobby_(IDiscordLobbyManager*, DiscordLobbyId,
                                            DiscordLobbySecret, void* data, LobbyCallback callback) {
-        {
-            std::lock_guard lock(gActive->mutex_);
-            ++gActive->calls_.remoteConnections;
-        }
-        gActive->enqueue([data, callback] {
-            DiscordLobby value{};
-            callback(data, DiscordResult_InvalidCommand, &value);
-        });
+        std::lock_guard lock(gActive->mutex_);
+        ++gActive->calls_.remoteConnections;
+        gActive->pendingConnections_.push_back({data, callback});
     }
     static EDiscordResult DISCORD_API connect_network_(IDiscordLobbyManager*, DiscordLobbyId id) {
         std::lock_guard lock(gActive->mutex_);
@@ -264,7 +276,8 @@ private:
     IDiscordLobbyTransaction transaction_{};
     std::mutex mutex_;
     std::deque<std::function<void()>> callbacks_;
-    std::deque<Creation> pendingCreations_;
+    std::deque<LobbyCompletion> pendingCreations_;
+    std::deque<LobbyCompletion> pendingConnections_;
     std::deque<ActivityCompletion> pendingActivities_;
     Calls calls_;
 };
@@ -292,6 +305,7 @@ protected:
             EXPECT_TRUE(networking->set_join_unavailable());
             // Drain every SDK-owned std::function before releasing its service/state.
             while (api.complete_creation(DiscordResult_InvalidCommand)) {}
+            while (api.fail_connection()) {}
             while (api.complete_activity(DiscordResult_Ok)) {}
             EXPECT_TRUE(api.synchronize());
             EXPECT_TRUE(api.synchronize());
@@ -604,12 +618,71 @@ TEST_F(DiscordLobbyTest, ClosedAdmissionDrainsLobbyAfterLastSocket) {
     EXPECT_TRUE(platform->update());
 }
 
-TEST_F(DiscordLobbyTest, RemoteJoinFailureIsReportedByItsSocket) {
+TEST_F(DiscordLobbyTest, ReceiveDistinguishesAnEmptyQueueFromZeroByteMessagesInOrder) {
+    ASSERT_TRUE(networking->set_join_local(8));
+    ASSERT_TRUE(api.complete_creation(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+    networking->set_accepting_p2_p_connections(true);
+    api.enqueue([&] { api.params.lobby_events->on_member_connect(api.params.event_data, 42, 9); });
+    ASSERT_TRUE(api.synchronize());
+    auto peers = networking->accept_p2_p_connections();
+    ASSERT_EQ(peers.size(), 1u);
+    auto& socket = *peers.front();
+
+    auto idle = socket.receive_message();
+    ASSERT_TRUE(idle) << idle.error().what();
+    EXPECT_FALSE(idle->has_value());
+
+    api.enqueue([&] {
+        auto receive = api.params.lobby_events->on_network_message;
+        uint8_t first[] = {'h', 0, 0xff};
+        uint8_t last = 'x';
+        receive(api.params.event_data, 42, 9, 0, first, sizeof(first));
+        receive(api.params.event_data, 42, 9, 0, nullptr, 0);
+        receive(api.params.event_data, 42, 9, 0, &last, 1);
+    });
+    ASSERT_TRUE(api.synchronize());
+    ASSERT_TRUE(platform->update());
+
+    for (auto bytes : {std::string_view("h\0\xff", 3), std::string_view{}, std::string_view("x")}) {
+        auto received = socket.receive_message();
+        ASSERT_TRUE(received) << received.error().what();
+        ASSERT_TRUE(received->has_value());
+        EXPECT_EQ(**received, Star::ByteArray::from_string(bytes));
+    }
+    auto drained = socket.receive_message();
+    ASSERT_TRUE(drained) << drained.error().what();
+    EXPECT_FALSE(drained->has_value());
+}
+
+TEST_F(DiscordLobbyTest, RemoteJoinFailureTakesPriorityOverBufferedMessages) {
+    ASSERT_TRUE(networking->set_join_local(8));
+    ASSERT_TRUE(api.complete_creation(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+
     auto connection =
-        networking->connect_to_peer(Star::P2PNetworkingPeerId("discord_9_42_test-secret"));
+        networking->connect_to_peer(Star::P2PNetworkingPeerId("discord_9_42_test-lobby-secret"));
     ASSERT_TRUE(connection);
+    auto& socket = **connection;
+    // A lobby already being serviced can dispatch packets to the peer while its join is pending.
+    api.enqueue([&] {
+        auto receive = api.params.lobby_events->on_network_message;
+        for (uint8_t payload : {'a', 'b'})
+            receive(api.params.event_data, 42, 9, 0, &payload, 1);
+    });
+    ASSERT_TRUE(api.synchronize());
+    auto received = socket.receive_message();
+    ASSERT_TRUE(received && *received);
+    EXPECT_EQ(**received, Star::ByteArray::from_string("a"));
+
+    ASSERT_TRUE(api.fail_connection());
     ASSERT_TRUE(api.synchronize());
     EXPECT_TRUE(platform->update());
-    EXPECT_FALSE((*connection)->is_open());
-    EXPECT_FALSE((*connection)->receive_message());
+    EXPECT_FALSE(socket.is_open());
+    for (int attempt = 0; attempt != 2; ++attempt) {
+        auto failed = socket.receive_message();
+        ASSERT_FALSE(failed);
+        EXPECT_NE(std::string_view(failed.error().what()).find("connection failed"),
+                  std::string_view::npos);
+    }
 }

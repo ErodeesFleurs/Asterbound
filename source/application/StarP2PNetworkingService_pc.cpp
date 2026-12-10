@@ -37,6 +37,16 @@ import star.uuid;
 
 namespace Star {
 
+#if defined(STAR_ENABLE_STEAM_INTEGRATION) || defined(STAR_ENABLE_DISCORD_INTEGRATION)
+static std::optional<ByteArray> pop_message(Deque<ByteArray>& incoming) {
+    if (incoming.empty())
+        return {};
+    auto message = std::move(incoming.front());
+    incoming.pop_front();
+    return message;
+}
+#endif
+
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
 
 discord::NetworkChannelId const DISCORD_MAIN_NETWORK_CHANNEL = 0;
@@ -325,9 +335,8 @@ PcP2PNetworkingService::pull_pending_join() {
 
 std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>>
 Star::PcP2PNetworkingService::pull_join_request() {
-    std::lock_guard serviceLocker(mutex_);
-
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
+    std::lock_guard serviceLocker(mutex_);
     if (auto request = discordJoinRequests_.try_take_back()) {
         auto promisePair = RpcPromise<P2PJoinRequestReply>::make_pair();
         pendingDiscordJoinRequests_.push_back(std::make_pair(request->first, promisePair.first));
@@ -357,10 +366,7 @@ List<std::unique_ptr<P2PSocket>> PcP2PNetworkingService::accept_p2_p_connections
 std::expected<void, StarException> Star::PcP2PNetworkingService::update() {
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
     std::lock_guard discordLocker(state_->discordMutex);
-#endif
     std::lock_guard serviceLocker(mutex_);
-
-#ifdef STAR_ENABLE_DISCORD_INTEGRATION
     for (auto it = pendingDiscordJoinRequests_.begin(); it != pendingDiscordJoinRequests_.end();) {
         auto status = it->second.status();
         if (!status)
@@ -415,7 +421,7 @@ PcP2PNetworkingService::connect_to_peer(P2PNetworkingPeerId peerId) {
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
     if (auto id = std::get_if<std::uint64_t>(&*parsed))
         return std::unique_ptr<P2PSocket>(
-            create_steam_p2_p_socket_(CSteamID(static_cast<::uint64>(*id))));
+            create_steam_p2_p_socket_(CSteamID(static_cast<::uint64>(*id)), SteamSession::Outgoing));
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
@@ -530,14 +536,7 @@ PcP2PNetworkingService::SteamP2PSocket::receive_message() {
     std::unique_lock socketLocker(mutex);
     if (error)
         return std::unexpected(*error);
-    if (!incoming.empty()) {
-        auto message = incoming.take_front();
-        if (!message)
-            return std::unexpected(std::move(message.error()));
-        return std::optional<ByteArray>(std::move(*message));
-    }
-
-    if (connected) {
+    if (incoming.empty() && connected) {
         socketLocker.unlock();
         {
             std::lock_guard serviceLocker(parent.get().mutex_);
@@ -547,22 +546,22 @@ PcP2PNetworkingService::SteamP2PSocket::receive_message() {
         }
 
         socketLocker.lock();
-        if (!incoming.empty()) {
-            auto message = incoming.take_front();
-            if (!message)
-                return std::unexpected(std::move(message.error()));
-            return std::optional<ByteArray>(std::move(*message));
-        }
+        if (error)
+            return std::unexpected(*error);
     }
 
-    return {};
+    return pop_message(incoming);
 }
 
-auto PcP2PNetworkingService::create_steam_p2_p_socket_(CSteamID steamId)
+auto PcP2PNetworkingService::create_steam_p2_p_socket_(CSteamID steamId, SteamSession session)
     -> std::unique_ptr<SteamP2PSocket> {
     if (auto oldSocket = steamOpenSockets_.find_ref(steamId.ConvertToUint64())) {
-        std::lock_guard socketLocker(oldSocket->get().get().mutex);
-        steam_close_socket_(oldSocket->get().get());
+        auto& old = oldSocket->get().get();
+        std::lock_guard socketLocker(old.mutex);
+        if (session == SteamSession::Accepted)
+            old.connected = false;  // The replacement owns the already accepted SDK session.
+        else
+            steam_close_socket_(old);
     }
 
     auto socket = std::make_unique<SteamP2PSocket>(*this);
@@ -611,7 +610,7 @@ PcP2PNetworkingService::steam_on_session_request_(P2PSessionRequest_t& callback)
                                                                callback.m_steamIDRemote
                                                                    .ConvertToUint64())) {
             pendingIncomingConnections_.push_back(
-                create_steam_p2_p_socket_(callback.m_steamIDRemote));
+                create_steam_p2_p_socket_(callback.m_steamIDRemote, SteamSession::Accepted));
             return state_->logger.info("Accepted Steam P2P connection with user {}",
                                        callback.m_steamIDRemote.ConvertToUint64());
         } else {
@@ -626,14 +625,14 @@ PcP2PNetworkingService::steam_on_session_request_(P2PSessionRequest_t& callback)
 }
 
 void PcP2PNetworkingService::steam_close_socket_(SteamP2PSocket& socket) {
-    if (socket.connected) {
-        auto logged = state_->logger.info("Closing P2P connection with Steam user {}",
-                                          socket.steamId.ConvertToUint64());
-        if (!logged)
-            EmergencyLog::error("Could not log Steam socket cleanup: {}", logged.error().what());
-        steamOpenSockets_.remove(socket.steamId.ConvertToUint64());
-        socket.connected = false;
-    }
+    if (!socket.connected)
+        return;
+    auto logged = state_->logger.info("Closing P2P connection with Steam user {}",
+                                      socket.steamId.ConvertToUint64());
+    if (!logged)
+        EmergencyLog::error("Could not log Steam socket cleanup: {}", logged.error().what());
+    steamOpenSockets_.remove(socket.steamId.ConvertToUint64());
+    socket.connected = false;
     SteamAPI_ISteamNetworking_CloseP2PSessionWithUser(SteamAPI_SteamNetworking(),
                                                       socket.steamId.ConvertToUint64());
 }
@@ -703,13 +702,7 @@ PcP2PNetworkingService::DiscordP2PSocket::receive_message() {
     std::lock_guard socketLocker(mutex);
     if (error)
         return std::unexpected(*error);
-    if (!incoming.empty()) {
-        auto message = incoming.take_front();
-        if (!message)
-            return std::unexpected(std::move(message.error()));
-        return std::optional<ByteArray>(std::move(*message));
-    }
-    return {};
+    return pop_message(incoming);
 }
 
 void PcP2PNetworkingService::discord_release_lobby_() {
