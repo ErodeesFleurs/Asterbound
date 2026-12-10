@@ -1313,6 +1313,13 @@ DamageBarType Monster::damage_bar() const {
     return damageBar_.get();
 }
 
+std::optional<String> Monster::animation_global_tag(String const& tagName) const {
+    auto tag = networkedAnimator_->global_tag(tagName);
+    if (!tag)
+        return std::nullopt;
+    return tag->get();
+}
+
 Vec2F Monster::absolute_position_(Vec2F relativePosition) const {
     if (movementController_->facing_direction() == Direction::Left)
         relativePosition[0] *= -1;

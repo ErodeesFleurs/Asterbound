@@ -414,6 +414,19 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         !registration)
         return std::unexpected(std::move(registration.error()));
 
+    // animation state is readable from the networked animator; it is not a
+    // gameplay mutation and remains available to client UI scripts.
+    if (auto registration =
+            methods.register_method("animationGlobalTag",
+                                    [](std::shared_ptr<Entity> const& entity, String const& tagName)
+                                        -> std::expected<std::optional<String>, StarException> {
+                                        if (auto damageBar = as_ref<DamageBarEntity>(*entity))
+                                            return damageBar->get().animation_global_tag(tagName);
+                                        return {};
+                                    });
+        !registration)
+        return std::unexpected(std::move(registration.error()));
+
     // damage bar entity methods
     if (auto registration =
             methods.register_method("health",

@@ -49,6 +49,9 @@ public:
     virtual float health() const = 0;
     [[nodiscard]] virtual std::expected<float, StarException> max_health() const = 0;
     virtual DamageBarType damage_bar() const = 0;
+    [[nodiscard]] virtual std::optional<String> animation_global_tag(String const&) const {
+        return {};
+    }
 };
 
 }  // namespace Star

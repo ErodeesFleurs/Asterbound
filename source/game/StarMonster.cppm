@@ -214,6 +214,7 @@ public:
     [[nodiscard]] std::expected<float, StarException> max_health() const override;
     float health() const override;
     DamageBarType damage_bar() const override;
+    [[nodiscard]] std::optional<String> animation_global_tag(String const& tagName) const override;
 
     [[nodiscard]] std::expected<float, StarException> monster_level() const;
     [[nodiscard]] std::expected<SkillInfo, StarException> active_skill_info() const;
