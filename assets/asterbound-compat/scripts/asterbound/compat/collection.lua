@@ -150,6 +150,7 @@ end
 
 for _, group in ipairs({"runtime", "durations", "arcana", "lua", "duplicates", "content", "recipes"}) do
   local rules = assets.json("/scripts/asterbound/compat/collection_" .. group .. ".config")
+  ---@cast rules any[]
   for i, rule in ipairs(rules) do
     repair(rule, group .. "-" .. i)
   end

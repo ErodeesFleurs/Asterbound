@@ -2,6 +2,26 @@ local LIST = "categories.list"
 local ROWS = "binds.rows"
 local gameCategories = {"player", "toolbar", "game"}
 
+---@class BindRow
+---@field id? string
+---@field name string
+
+---@class BindCategory
+---@field id? string
+---@field name string
+---@field banner? string
+---@field modId? string
+---@field rows BindRow[]
+
+---@class BindCapture
+---@field index integer
+---@field mods integer
+
+---@class KeybindingsMenuConfig
+---@field maxBindings integer
+---@field keyActions table<string, {action: string, label: string}[]>
+---@field paneLayout? table
+
 -- KeyDown supplies the native KeyMod bitset. Lock states are not chord
 -- modifiers. The game and .binds encoders spell the GUI modifiers differently.
 local modifiers = {
@@ -14,10 +34,21 @@ local modifiers = {
 local modBits = {}
 for _, mod in ipairs(modifiers) do modBits[mod[1]] = mod[2] end
 
-local categories, category = {}, nil
+---@type table<any, BindCategory>
+local categories = {}
+---@type BindCategory
+local category
+
 local rowTemplate, groupTemplate
-local openingGame, currentGame, defaultGame, maxBindings
+local maxBindings
+---@type table<string, any>
+local openingGame
+---@type table<string, any>
+local currentGame
+---@type table<string, any>
+local defaultGame
 local gameChanged = false
+---@type BindCapture?
 local capture
 
 local function rowPath(index)
@@ -68,7 +99,7 @@ local function endCapture()
     local index = capture.index
     capture = nil
     widget.setVisible("capture", false)
-    widget.setText(rowPath(index) .. ".apply", describe(getBinds(category.rows[index].id)))
+    widget.setText(rowPath(index) .. ".apply", describe(getBinds(assert(category.rows[index].id))))
   end
 end
 
@@ -85,12 +116,12 @@ end
 
 function eraseBind(_, index)
   endCapture()
-  setBinds(category.rows[index].id, jarray())
+  setBinds(assert(category.rows[index].id), jarray())
 end
 
 function resetBind(_, index)
   endCapture()
-  local id = category.rows[index].id
+  local id = assert(category.rows[index].id)
   if category.modId then
     input.resetBinds(category.modId, id)
     refresh(id)
@@ -113,7 +144,8 @@ function resetGame()
 end
 
 local function finishBind(kind, value, controller)
-  local id = category.rows[capture.index].id
+  assert(capture, "bind capture must be active")
+  local id = assert(category.rows[capture.index].id)
   local newBind = {type = kind, value = value, controller = controller}
   if kind ~= "controller" then
     local names = jarray()
@@ -185,6 +217,7 @@ function onInput(event)
   return event.type == "textInput"
 end
 
+---@param entry BindCategory
 local function addCategory(entry)
   local member = widget.addListItem(LIST)
   categories[member] = entry
@@ -192,17 +225,24 @@ local function addCategory(entry)
   return member
 end
 
+---@param a BindRow
+---@param b BindRow
 local function byName(a, b)
   return a.name < b.name or (a.name == b.name and a.id < b.id)
 end
 
+---@param data JsonObject
 local function modRows(data)
   local groups, sorted = {}, {}
-  for id, group in pairs(data.groups or {}) do
+  ---@type table<string, any>
+  local groupData = data.groups or {}
+  for id, group in pairs(groupData) do
     groups[id] = {id = id, name = group.name or id, rows = {}}
   end
   groups.unsorted = groups.unsorted or {id = "unsorted", name = "Unsorted", rows = {}}
-  for id, bind in pairs(data.binds or {}) do
+  ---@type table<string, any>
+  local bindData = data.binds or {}
+  for id, bind in pairs(bindData) do
     if type(bind) == "table" then
       local rows = (groups[bind.group] or groups.unsorted).rows
       rows[#rows + 1] = {id = id, name = bind.name or id}
@@ -224,7 +264,9 @@ end
 local function addModCategories()
   local definitions, sorted = {}, {}
   for _, path in ipairs(root.assetsByExtension("binds")) do
-    for id, data in pairs(root.assetJson(path)) do
+    local asset = assert(root.assetJson(path))
+    ---@cast asset JsonObject
+    for id, data in pairs(asset) do
       definitions[id] = definitions[id] and sb.jsonMerge(definitions[id], data) or data
     end
   end
@@ -284,7 +326,8 @@ function init()
   currentGame = jobject()
   for id, binds in pairs(openingGame) do currentGame[id] = binds end
 
-  local menu = root.assetJson("/interface/windowconfig/keybindingsmenu.config")
+  local menu = assert(root.assetJson("/interface/windowconfig/keybindingsmenu.config"))
+  ---@cast menu KeybindingsMenuConfig
   maxBindings = menu.maxBindings
   local names = {player = "Player", toolbar = "Toolbar", game = "Game"}
   local tabs = menu.paneLayout and menu.paneLayout.categories

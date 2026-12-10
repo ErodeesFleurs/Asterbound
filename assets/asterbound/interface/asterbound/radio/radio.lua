@@ -1,5 +1,17 @@
 require "/interface/asterbound/ui/geometry.lua"
 
+---@class RadioSettings
+---@field slideTime number
+---@field chatOffset number
+---@field animateOutTime number
+---@field animateInTime number
+---@field backgroundImage string
+---@field animateInImage string
+---@field animateInFrames number
+---@field animateOutImage string
+---@field animateOutFrames number
+
+---@type RadioSettings
 local settings
 local state
 local rendered = {}
@@ -126,7 +138,9 @@ local function enterStage(stage)
 end
 
 function init()
-  settings = root.assetJson("/interface/radiomessage/radiomessage.config")
+  local radioSettings = assert(root.assetJson("/interface/radiomessage/radiomessage.config"))
+  ---@cast radioSettings RadioSettings
+  settings = radioSettings
   settings.slideTime = f32(settings.slideTime)
   if not storage.radio then
     storage.radio = {
@@ -182,7 +196,7 @@ function update(dt)
   end
 
   local height = 0
-  if interface.paneVisible("chat") then height = interface.callPane("chat", "layoutHeight", {}) or 0 end
+  if interface.paneVisible("chat") then height = tonumber(interface.callPane("chat", "layoutHeight", {})) or 0 end
   setChatHeight(height)
   if not interface.cinematicActive() and interface.session().hasPlayer then
     if player.interruptRadioMessage() then interrupt() end

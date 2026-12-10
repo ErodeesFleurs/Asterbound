@@ -41,7 +41,7 @@ function onEvent(event, payload)
   pane.show()
 end
 
-function update(dt)
+function update(_dt)
   if not storage.memberUuid then return end
   local member = selectedMember()
   if not member then

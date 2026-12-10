@@ -17,7 +17,8 @@ function showPopup(payload)
   }
   displayContent()
   pane.show()
-  local sounds = root.assetJson("/interface/windowconfig/popup.config:onShowSound")
+  local sounds = assert(root.assetJson("/interface/windowconfig/popup.config:onShowSound"))
+  ---@cast sounds string[]
   local sound = #sounds > 0 and sounds[math.random(#sounds)] or ""
   if payload.sound ~= nil then sound = payload.sound end
   if sound ~= "" then pane.playSound(sound) end

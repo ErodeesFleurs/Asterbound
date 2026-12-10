@@ -1,7 +1,23 @@
+---@class QuestDialogRequest
+---@field title string
+---@field text string
+---@field portrait table
+---@field portraitTitle string
+---@field rewards table
+---@field kind string
+---@field canDecline boolean
+---@field objectivePortrait table
+---@field objectivePortraitTitle string
+---@field money? number
+---@field token integer
+
+---@type QuestDialogRequest
 local request
 
 function init()
-  request = config.getParameter("questDialog")
+  local dialog = config.getParameter("questDialog")
+  ---@cast dialog QuestDialogRequest
+  request = dialog
   widget.setText("lblQuestTitle", request.title)
   widget.setText("lblQuestBody", request.text)
   widget.setImageDrawables("portraitImage", request.portrait)

@@ -49,6 +49,7 @@ for _, tier in ipairs({2, 3}) do
     "Starbound 1.0 - Stable (Mod Version 1.5)")
   if source then
     local data = sb.parseJson(assets.sourceBytes(source, path))
+    ---@cast data JsonObject
     if data.elementalType == "fire" and data.animation == "/items/active/weapons/staff/staff.animation" then
       replace(path, "Draconis Race(Humanoid Dragon Race)",
         "Starbound 1.0 - Stable (Mod Version 1.5)",
@@ -158,6 +159,7 @@ for _, entry in ipairs({
   local source = provider(entry[1], entry[2], entry[3])
   if source then
     local data = sb.parseJson(assets.sourceBytes(source, entry[1]))
+    ---@cast data JsonObject
     local names = data.frameGrid and data.frameGrid.names
     if names and names[1] and names[1][1] == entry[5] and not data.aliases then
       data.aliases = {[entry[4]] = entry[5]}

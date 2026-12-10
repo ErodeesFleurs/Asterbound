@@ -90,7 +90,7 @@ function init()
   refresh()
 end
 
-function update(dt)
+function update(_dt)
   refresh()
 end
 

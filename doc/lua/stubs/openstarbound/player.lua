@@ -297,8 +297,8 @@ function player.setSelectedActionBarSlot(slot) end
 ---@class ActionBarItemView
 ---@field handle? NativeItemHandle Opaque actual shared native Item; never persist in JSON/storage.
 ---@field identity? integer First 1-based snapshot entry sharing this native item pointer.
----@field twoHanded boolean
----@field secondaryDrawables boolean
+---@field twoHanded? boolean
+---@field secondaryDrawables? boolean
 
 ---@class ActionBarView
 ---@field revision integer Process-unique across callback rebinding.

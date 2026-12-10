@@ -1,6 +1,13 @@
 require "/interface/asterbound/ui/geometry.lua"
 
-local style, previous, visible, layoutExpanded
+---@class QuestTrackerStyle
+---@field compassAcceleration number
+---@field compassFriction number
+---@field [string] any
+
+---@type QuestTrackerStyle
+local style
+local previous, visible, layoutExpanded
 local frameHeight, progressPresent, compassPresent, progressValue, compassRotation
 local widgets = {"imgFrame", "imgFrameExpanded", "lblQuestObjectiveList", "imgProgressFrame",
     "questProgress", "imgCompassFrame", "imgCompass"}
@@ -136,7 +143,9 @@ local function refresh(advance)
 end
 
 function init()
-  style = root.assetJson("/interface/questtracker/questtracker.config")
+  local trackerStyle = assert(root.assetJson("/interface/questtracker/questtracker.config"))
+  ---@cast trackerStyle QuestTrackerStyle
+  style = trackerStyle
   style.compassAcceleration = float(style.compassAcceleration)
   style.compassFriction = float(style.compassFriction)
   storage.expanded = storage.expanded or false

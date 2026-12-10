@@ -217,7 +217,7 @@ Returns the index of the selected option in a ButtonGroupWidget.
 
 ---
 
-#### `int` widget.getSelectedData(`String` widgetName)
+#### `Json` widget.getSelectedData(`String` widgetName)
 
 Returns the data of the selected option in a ButtonGroupWidget. Nil if no option is selected.
 

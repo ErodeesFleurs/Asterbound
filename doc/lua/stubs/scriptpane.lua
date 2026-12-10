@@ -13,8 +13,8 @@ function pane.dismiss() end
 
 --- Plays the specified sound asset, optionally looping the specified number of times or at the specified volume. ---
 ---@param sound string
----@param loops number
----@param volume number
+---@param loops? number
+---@param volume? number
 function pane.playSound(sound, loops, volume) end
 
 --- Stops all instances of the given sound asset, and returns `true` if any sounds were stopped and `false` otherwise. ---

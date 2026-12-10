@@ -10,8 +10,8 @@ assets = {}
 function assets.byExtension(extension) end
 
 --- If `b` is not specified, `a` is a suffix. If both are specified, `a` is a prefix and `b` is a suffix. Returns a list of all asset paths with with the prefix, if specified, and the suffix, if specified. This is case insensitive. The prefix and suffix are checked against the entire path, including directories and extensions. If neither are specified, returns ALL asset paths. ---
----@param a string
----@param b string
+---@param a? string
+---@param b? string
 ---@return StringList
 function assets.scan(a, b) end
 
@@ -79,7 +79,7 @@ function assets.loadScriptReplace(sourcePath, originalScriptPath, replacementScr
 function assets.erase(path) end
 
 --- If withMetadata is false or unspecified, returns a list of the paths of all asset sources relative to the game executables. If withMetadata is true, returns a map of all asset source paths to the contents of their metadatas or an empty table if the source has no metadata. --- #### Maybe<`JsonObject`> assets.sourceMetadata(`String` sourcePath) Returns the metadata of the specified sourcePath, an empty table if the sourcePath lacks a metadata, or `nil` if it doesn't exist.
----@param withMetadata boolean
+---@param withMetadata? boolean
 ---@return LuaTable
 function assets.sourcePaths(withMetadata) end
 

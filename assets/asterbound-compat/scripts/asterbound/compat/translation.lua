@@ -201,7 +201,7 @@ end)
 
 local function knownJson(path, name, version, length, hash)
   if not provider(path, name, version) then return end
-  local bytes = assets.sourceBytes(assets.origin(path), path)
+  local bytes = assets.sourceBytes(assert(assets.origin(path)), path)
   if #bytes ~= length or fingerprint(bytes) ~= hash then return end
   return sb.parseJson((bytes:gsub("^\239\187\191", "")))
 end

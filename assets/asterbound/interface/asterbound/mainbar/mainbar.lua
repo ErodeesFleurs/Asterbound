@@ -31,7 +31,7 @@ function init()
   layout()
 end
 
-function update(dt)
+function update(_dt)
   layout()
 end
 

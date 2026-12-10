@@ -160,7 +160,7 @@ function widget.getSelectedOption(widgetName) end
 
 --- Returns the data of the selected option in a ButtonGroupWidget. Nil if no option is selected. ---
 ---@param widgetName string
----@return number
+---@return Json
 function widget.getSelectedData(widgetName) end
 
 --- Sets the selected option index of a ButtonGroupWidget. ---

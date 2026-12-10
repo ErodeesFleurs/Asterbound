@@ -9,16 +9,16 @@ local function lower(text)
 end
 
 local function scanSongs()
-  local files = {}
+  local found = {}
   for _, path in ipairs(root.assetsByExtension(".abc")) do
     if lower(path:sub(1, #songPathPrefix)) == songPathPrefix then
-      files[#files + 1] = {path = path, name = path:sub(#songPathPrefix + 1, -5), key = lower(path)}
+      found[#found + 1] = {path = path, name = path:sub(#songPathPrefix + 1, -5), key = lower(path)}
     else
       sb.logWarn("Song '%s' isn't in %s, ignoring", path, songPathPrefix)
     end
   end
-  table.sort(files, function(a, b) return a.key < b.key end)
-  return files
+  table.sort(found, function(a, b) return a.key < b.key end)
+  return found
 end
 
 local function highlighted(name, query)
@@ -95,7 +95,8 @@ end
 function btnPlay()
   local selected = widget.getListSelected(songList)
   if not selected then return end
-  local path = widget.getData(songList .. "." .. selected)
+  local path = assert(widget.getData(songList .. "." .. selected))
+  ---@cast path string
   songbook.play({resource = path, abc = root.assetData(path)}, widget.getText("group"))
   pane.dismiss()
 end

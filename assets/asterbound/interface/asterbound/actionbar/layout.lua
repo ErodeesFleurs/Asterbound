@@ -2,12 +2,16 @@ ActionBarLayout = {}
 
 function ActionBarLayout.config(source)
   local wrapper = type(source) == "string" and root.assetJson(source) or source
-  local original = root.assetJson("/interface/windowconfig/actionbar.config")
+  local original = assert(root.assetJson("/interface/windowconfig/actionbar.config"))
+  ---@cast original JsonObject
   local bottom = root.getConfigurationPath("inventory.bottomActionBar") or false
   if bottom then
-    original = sb.jsonMerge(original, root.assetJson("/interface/windowconfig/actionbarbottom.config"))
+    local merged = sb.jsonMerge(original, root.assetJson("/interface/windowconfig/actionbarbottom.config"))
+    ---@cast merged JsonObject
+    original = merged
   end
-  local layout = original.paneLayout
+  local layout = assert(original.paneLayout)
+  ---@cast layout table
   wrapper.actionBar = original
   wrapper.bottomActionBar = bottom
   wrapper.gui = layout

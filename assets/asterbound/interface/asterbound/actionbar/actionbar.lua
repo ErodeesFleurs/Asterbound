@@ -1,5 +1,14 @@
 local essentialNames = {"beamaxe", "wiretool", "painttool", "inspectiontool"}
-local view, hover, dirty, style
+
+---@class ActionBarStyle
+---@field countMidAnchor Vec2F
+---@field actionBarSelectOffset Vec2F
+---@field sounds table<string, string[]>
+---@field [string] any
+
+local view, hover, dirty
+---@type ActionBarStyle
+local style
 local itemStates, overlays = {}, {}
 
 local function within(name, screenPosition)
@@ -83,10 +92,13 @@ local function refresh()
 end
 
 function init()
-  style = config.getParameter("actionBar")
+  local styleValue = config.getParameter("actionBar")
+  ---@cast styleValue ActionBarStyle
+  style = styleValue
   view, hover, dirty = nil, nil, true
   itemStates, overlays = {}, {}
   local layout = config.getParameter("gui")
+  ---@cast layout table
   if config.getParameter("bottomActionBar", false) then
     local height = config.getParameter("actionBarBodyHeight")
     for name, member in pairs(layout) do
@@ -109,20 +121,24 @@ function update()
   local pickup = root.getConfigurationPath("inventory.pickupToActionBar")
   if pickup ~= storage.pickup then
     storage.pickup = pickup
-    widget.setChecked("pickupToActionBar", pickup)
+    widget.setChecked("pickupToActionBar", pickup == true)
   end
 end
 
 function customClick(name)
   local index, hand = name:match("^customBar(%d+)([LR])$")
-  player.linkActionBarSwap(tonumber(index), hand == "L")
+  local slot = assert(tonumber(index))
+  ---@cast slot integer
+  player.linkActionBarSwap(slot, hand == "L")
   refresh()
 end
 
 function customRight(name)
   if not interface.paneDisplayed("Inventory") then return end
   local index, hand = name:match("^customBar(%d+)([LR])$")
-  player.clearActionBarLink(tonumber(index), hand == "L")
+  local slot = assert(tonumber(index))
+  ---@cast slot integer
+  player.clearActionBarLink(slot, hand == "L")
   refresh()
 end
 

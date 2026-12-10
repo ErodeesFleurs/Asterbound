@@ -10,7 +10,9 @@ function patch(data)
       known[blueprint.item] = true
     end
   end
-  for _, item in ipairs(assets.json("/scripts/asterbound/compat/collection_blueprints.config")) do
+  local blueprintItems = assets.json("/scripts/asterbound/compat/collection_blueprints.config")
+  ---@cast blueprintItems any[]
+  for _, item in ipairs(blueprintItems) do
     if not known[item] then
       tier[#tier + 1] = {item = item}
       known[item] = true

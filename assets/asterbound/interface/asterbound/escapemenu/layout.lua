@@ -4,6 +4,7 @@ function EscapeMenu.config(source)
   local config = type(source) == "string" and root.assetJson(source) or source
   if config.size then return config end
   local layout = type(config.gui) == "string" and root.assetJson(config.gui) or config.gui
+  ---@cast layout table
   -- Legacy Pane bounds came only from its background, not the child union.
   -- Resolve them before display so the original modal centers identically.
   config.size = {0, 0}

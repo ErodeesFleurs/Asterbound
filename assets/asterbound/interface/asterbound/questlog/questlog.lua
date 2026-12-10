@@ -1,3 +1,6 @@
+---@class QuestLogEntryRow: QuestLogEntry
+---@field name string
+
 local layout = "scrollArea.verticalLayout."
 local mainList, sideList = layout .. "mainQuestList", layout .. "sideQuestList"
 local rows, detailsId, detailsRevision, refreshTimer, trackLabel, untrackLabel
@@ -10,9 +13,12 @@ local function details()
   local same = detailsId == id
   local view = id and player.questLogDetails(id, same and detailsRevision or nil,
       same and portraitRevision or nil, same and rewardsRevision or nil)
-  local nextActive = view ~= nil and view.active or false
-  local nextTracked = nextActive and view.tracked or false
-  local nextAbandonable = view ~= nil and view.canAbandon or false
+  local nextActive, nextTracked, nextAbandonable = false, false, false
+  if view then
+    nextActive = view.active or false
+    nextTracked = nextActive and view.tracked or false
+    nextAbandonable = view.canAbandon or false
+  end
   if active ~= nextActive then widget.setButtonEnabled("btnToggleTracking", nextActive) end
   if tracked ~= nextTracked then widget.setText("btnToggleTracking", nextTracked and untrackLabel or trackLabel) end
   if abandonable ~= nextAbandonable then widget.setButtonEnabled("btnAbandon", nextAbandonable) end
@@ -50,11 +56,12 @@ local function details()
 end
 
 local function refresh(force)
-  local selectedFilter = widget.getSelectedData("filter") or "inProgress"
+  local selectedFilter = tostring(widget.getSelectedData("filter") or "inProgress")
   local completed = selectedFilter:lower() == "completed"
   if not completed and selectedFilter:lower() ~= "inprogress" then error("Unknown quest filter '" .. selectedFilter .. "'") end
   local snapshot = player.questLogEntries(completed)
   local entries, present = snapshot.entries, {}
+  ---@cast entries QuestLogEntryRow[]
   local rebuild = force or not rows or #rows ~= #entries
   for index, entry in ipairs(entries) do
     present[entry.id] = true
@@ -125,7 +132,8 @@ function btnAbandon()
 end
 
 function init()
-  local config = root.assetJson("/interface/windowconfig/questlog.config")
+  local config = assert(root.assetJson("/interface/windowconfig/questlog.config"))
+  ---@cast config JsonObject
   trackLabel, untrackLabel = config.trackLabel, config.untrackLabel
   rows, detailsId, detailsRevision = nil, nil, nil
   portraitRevision, rewardsRevision = nil, nil

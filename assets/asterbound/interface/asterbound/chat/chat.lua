@@ -1,6 +1,14 @@
 -- Chat is an ordinary Lua-managed Pane using Canvas and the native text editor.
 -- Messages stay raw; wrapping/portrait layout is cached independently of storage.
-local state, chrome, log, inputPaint, appearance, style, inputStyle, tabs, layouts, images
+local state, chrome, log, inputPaint, layouts, images
+---@type JsonObject
+local appearance
+---@type TextStyle
+local style
+---@type TextStyle
+local inputStyle
+---@type table
+local tabs
 local elapsed, dirty, lastAlpha, editorSnapshot, restoring, party, dragging, hover, clientStorage
 
 local function copy(t)
@@ -34,7 +42,7 @@ end
 
 local function checkpoint()
   if not state or restoring then return end
-  local editor = widget.getTextEditorState("input")
+  local editor = assert(widget.getTextEditorState("input"))
   state.input = editor.text
   state.cursor = editor.cursor
   state.anchor = editor.anchor
@@ -58,15 +66,21 @@ local function resize()
 end
 
 function init()
-  local original = root.assetJson("/interface/chat/chat.config")
+  local original = assert(root.assetJson("/interface/chat/chat.config"))
+  ---@cast original JsonObject
   appearance = original.config
+  ---@cast appearance JsonObject
   style = copy(appearance.textStyle or {})
+  ---@cast style TextStyle
   style.fontSize = style.fontSize or 8
   style.lineSpacing = appearance.lineHeight or 1
-  inputStyle = root.assetJson("/interface.config:textBoxTextStyle")
+  local styleValue = assert(root.assetJson("/interface.config:textBoxTextStyle"))
+  ---@cast styleValue TextStyle
+  inputStyle = styleValue
   inputStyle.fontSize = 8
   inputStyle.color = "green"
   tabs = original.gui.filterGroup.buttons
+  ---@cast tabs table
   images = {}
   for _, name in ipairs({"header", "body", "footer", "chat", "up", "upOver", "down", "downOver", "bottom", "bottomOver", "atbottom"}) do
     local path = "/interface/chat/" .. name .. ".png"
@@ -127,14 +141,15 @@ function currentChat()
 end
 
 function setCurrentChat(text, moveCursor)
-  local before = widget.getTextEditorState("input")
+  local before = assert(widget.getTextEditorState("input"))
   restoring = true
   widget.setText("input", text)
   local actual = widget.getText("input")
+  local length = assert(utf8.len(actual))
   if moveCursor then
-    widget.setCursorPosition("input", utf8.len(actual))
+    widget.setCursorPosition("input", length)
   else
-    widget.setCursorPosition("input", math.min(before.cursor, utf8.len(actual)))
+    widget.setCursorPosition("input", math.min(before.cursor, length))
   end
   restoring = false
   dirty = true
@@ -177,10 +192,12 @@ end
 
 function addHistory(text)
   if text == "" then return end
-  if state.history[1] ~= text then
-    table.insert(state.history, 1, text)
-    while #state.history > appearance.chatHistoryLimit do table.remove(state.history) end
-    clientStorage.set(state.history)
+  local history = state.history
+  ---@cast history any[]
+  if history[1] ~= text then
+    table.insert(history, 1, text)
+    while #history > appearance.chatHistoryLimit do table.remove(history) end
+    clientStorage.set(history)
   end
   state.historyIndex = 0
   wake()
@@ -316,7 +333,7 @@ local function inside(p, rect)
 end
 
 local function cursorAt(x)
-  local editor = widget.getTextEditorState("input")
+  local editor = assert(widget.getTextEditorState("input"))
   local target = x - 44 + math.max(0, editor.cursorOffset - 241)
   local text = editor.displayText
   local best, distance = 0, math.abs(target)
@@ -386,7 +403,7 @@ function update(dt)
     dirty = true
     checkpoint()
   end
-  local editor = widget.getTextEditorState("input")
+  local editor = assert(widget.getTextEditorState("input"))
   local snapshot = editor.text .. ":" .. editor.cursor .. ":" .. editor.anchor .. ":" .. tostring(hasFocus())
   if snapshot ~= editorSnapshot then editorSnapshot = snapshot; dirty = true; checkpoint() end
 end
@@ -417,7 +434,7 @@ local function drawChrome(alpha)
   local green = {0, 255, 0, alpha}
   chrome:drawText("Say:", {position = {24, 13}, horizontalAnchor = "left", verticalAnchor = "bottom"}, 8, green)
   inputPaint:clear()
-  local editor = widget.getTextEditorState("input")
+  local editor = assert(widget.getTextEditorState("input"))
   local offset = math.max(0, editor.cursorOffset - 241)
   local x = -offset
   local textStyle = copy(inputStyle)

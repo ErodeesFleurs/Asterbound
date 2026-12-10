@@ -16,8 +16,12 @@ function init()
   duration = float(root.assetJson("/interface.config:planetNameTime"))
   fadeTime = float(root.assetJson("/interface.config:planetNameFadeTime"))
   format = root.assetJson("/interface.config:planetNameFormatString")
-  offset = root.assetJson("/interface.config:planetTextOffset")
-  widget.setTextStyle("planetText", root.assetJson("/interface.config:planetTextStyle"))
+  local offsetValue = assert(root.assetJson("/interface.config:planetTextOffset"))
+  ---@cast offsetValue Vec2I
+  offset = offsetValue
+  local textStyle = assert(root.assetJson("/interface.config:planetTextStyle"))
+  ---@cast textStyle TextStyle
+  widget.setTextStyle("planetText", textStyle)
   pane.setScissoringEnabled(false)
   if storage.timer == nil then
     storage.timer = duration

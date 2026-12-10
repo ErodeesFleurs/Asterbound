@@ -51,3 +51,7 @@ function vec2.sub(a, b) end
 ---@param b Vec2F|number
 ---@return Vec2F
 function vec2.mul(a, b) end
+---@param a Vec2F
+---@param b Vec2F|number
+---@return Vec2F
+function vec2.div(a, b) end

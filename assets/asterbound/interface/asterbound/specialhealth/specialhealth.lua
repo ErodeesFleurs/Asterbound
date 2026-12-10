@@ -1,5 +1,24 @@
 require "/interface/asterbound/ui/geometry.lua"
 
+---@class SpecialHealthConfig
+---@field background string
+---@field fill string
+---@field fillTime number
+---@field nameStyle? TextStyle
+---@field nameSize? integer
+---@field nameColor? Color
+---@field maxCount? integer
+---@field multibarSpacing? number
+---@field multibarScreenEdgeOffset? number
+---@field backgroundOffset number[]
+---@field fillOffset number[]
+---@field nameOffset number[]
+---@field [string] any
+
+---@class SpecialCandidate: DamageBarDiscovery
+---@field difference Vec2F
+---@field order integer
+
 local canvas, config, sizes, entries, textStyle
 local screen, scale, paintStyle, dirty, previousCount
 local renderViews, previousSlots
@@ -27,6 +46,7 @@ function specialHealthPresentation.interpolate(current, health, maximum, fillTim
   return float(current + (sign and -step or step))
 end
 
+---@param barConfig JsonObject
 function specialHealthPresentation.layout(width, interfaceScale, count, barConfig)
   local spacing = float(barConfig.multibarSpacing or float(barConfig.backgroundOffset[1] * -2))
   local hSpacing = float(spacing * interfaceScale)
@@ -65,7 +85,8 @@ function init()
   canvas = widget.bindCanvas("specialHealth")
   pane.setScissoringEnabled(false)
   widget.setScissoringEnabled("specialHealth", false)
-  config = root.assetJson("/interface.config:specialDamageBar")
+  config = assert(root.assetJson("/interface.config:specialDamageBar"))
+  ---@cast config SpecialHealthConfig
   for _, key in ipairs({"backgroundOffset", "fillOffset", "nameOffset"}) do
     for index, value in ipairs(config[key]) do config[key][index] = float(value) end
   end
@@ -106,10 +127,11 @@ function update(dt)
   local maximum = config.maxCount or 10
   if #entries < maximum and player.inWorld() then
     local candidates = world.damageBarEntities(nil, "Special")
+    ---@cast candidates SpecialCandidate[]
     local position = player.position()
-    for index, candidate in ipairs(candidates) do
+    for candidateIndex, candidate in ipairs(candidates) do
       candidate.difference = world.distance(candidate.position, position)
-      candidate.order = index
+      candidate.order = candidateIndex
     end
     -- Native sorted Vec2F differences lexicographically, NOT by distance.
     -- Preserve discovery order for equal keys; live entries keep stable slots.

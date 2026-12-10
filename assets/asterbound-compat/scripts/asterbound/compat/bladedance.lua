@@ -15,7 +15,7 @@ for _, recipe in ipairs(recipes) do
   local source = assets.origin(recipe[1])
   local metadata = source and assets.sourceMetadata(source)
   if metadata and metadata.name == "BDR" and metadata.version == "0.7.1" then
-    local bytes = assets.sourceBytes(source, recipe[1])
+    local bytes = assets.sourceBytes(assert(source), recipe[1])
     local fingerprint = 0xcbf29ce484222325
     for i = 1, #bytes do
       fingerprint = (fingerprint ~ bytes:byte(i)) * 0x100000001b3

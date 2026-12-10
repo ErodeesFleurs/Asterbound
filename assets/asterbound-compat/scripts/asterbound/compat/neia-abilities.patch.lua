@@ -23,6 +23,7 @@ local function pinned(path, source, length, expected)
   end
   return fingerprint == expected
 end
+---@param data JsonObject
 function patch(data)
   if data.spearthrow ~= nil then return data end
   local ability = directory .. "spearthrow.weaponability"
@@ -40,6 +41,7 @@ function patch(data)
     local path = "/items/active/weapons/melee/harpoons/" .. name .. "/" .. name .. ".activeitem"
     if neiaSource(path) ~= source then return data end
     local item = sb.parseJson(assets.sourceBytes(source, path))
+    ---@cast item JsonObject
     if item.itemName ~= name or item.altAbilityType ~= "spearthrow" then return data end
   end
   data.spearthrow = ability

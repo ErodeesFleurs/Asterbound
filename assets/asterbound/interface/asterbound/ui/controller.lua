@@ -8,7 +8,8 @@ require "/interface/asterbound/actionbar/layout.lua"
 local manager
 
 function init()
-  local definitions = root.assetJson("/interface.config:panes")
+  local definitions = assert(root.assetJson("/interface.config:panes"))
+  ---@cast definitions table<string, any>
   if definitions.EscapeDialog then
     definitions.EscapeDialog.config = EscapeMenu.config(definitions.EscapeDialog.config)
   end
@@ -58,7 +59,7 @@ function cursorOverride(screenPosition)
 end
 
 
-function update(dt)
+function update(_dt)
   manager:update()
   QuestDialogs.update(manager)
   CodexUnread.update(manager)

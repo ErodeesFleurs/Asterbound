@@ -73,7 +73,9 @@ local function bindings()
           {"bindname",201,"d973dab9eca4a030"},{"categoryback",201,"6f64a5872c0b9a40"},{"groupname",209,"60b40a1c0988f23e"},
           {"reset",157,"f8942e192b8bb2c4"}}) then return end
   local ops = jarray()
-  for _, op in ipairs(sb.parseJson(original)) do
+  local parsed = sb.parseJson(original)
+  ---@cast parsed any[]
+  for _, op in ipairs(parsed) do
     if op.path == "/gui/title" then op.value.value = "CONTROL SETTINGS" end
     -- Asterbound's banner is a label, not a canvas. Its live source label
     -- distinguishes game/mod categories instead of the old static 'Mods' label.
@@ -196,7 +198,7 @@ end
 local function replaceMenu(target, name, ops)
   local path = private .. name .. ".patch"
   assets.add(path, ops)
-  assets.patchReplace(target, target .. ".patch", source, path)
+  assets.patchReplace(target, target .. ".patch", assert(source), path)
 end
 
 local function optionsMenu()
@@ -205,7 +207,9 @@ local function optionsMenu()
   if not original or not vanilla(target, 4854, "ca72b750ee033b9c")
       or not bytes(base, target .. ".patch", 2447, "9ccd60e0a68514a0", true) then return end
   local ops, retired, widened = jarray(), 0, 0
-  for _, op in ipairs(sb.parseJson(original)) do
+  local parsed = sb.parseJson(original)
+  ---@cast parsed any[]
+  for _, op in ipairs(parsed) do
     if op.path:find("/paneLayout/showModBindings/", 1, true) == 1 then
       retired = retired + 1
     else
@@ -237,6 +241,7 @@ local function graphicsMenu()
   wide:copyInto({0,0}, image:process("?crop=0;0;217;214"))
   wide:copyInto({453,0}, image:process("?crop=217;0;236;214"))
   local ops = sb.parseJson(original)
+  ---@cast ops any[]
   local body, hdr = 0, 0
   for _, op in ipairs(ops) do
     if op.path == "/paneLayout/background/fileBody" then

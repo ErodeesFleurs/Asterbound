@@ -54,7 +54,7 @@ function init()
   refreshLayout()
 end
 
-function update(dt)
+function update(_dt)
   refreshLayout()
 end
 

@@ -17,10 +17,12 @@ end
 
 function init()
   canvas = widget.bindCanvas("notifications")
-  config = root.assetJson("/interface.config:message")
+  local messageConfig = assert(root.assetJson("/interface.config:message"))
+  ---@cast messageConfig JsonObject
+  config = messageConfig
   config.showTime, config.hideTime = float(config.showTime), float(config.hideTime)
   config.windowSpring = float(config.windowSpring)
-  maximum = root.assetJson("/interface.config:maxMessageCount")
+  maximum = assert(tonumber(root.assetJson("/interface.config:maxMessageCount")))
   overflowText = root.assetJson("/interface.config:overflowMessageText")
   style = root.assetJson("/interface.config:textStyle") or {}
   if type(style) == "string" then style = {font = style} end
@@ -57,7 +59,8 @@ end
 
 function update(dt)
   layout()
-  local messages, overflow = storage.messages
+  local messages = storage.messages
+  local overflow = nil
   for _, message in ipairs(messages) do
     if message.overflow then overflow = message; break end
   end

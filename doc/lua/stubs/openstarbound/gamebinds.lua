@@ -5,11 +5,11 @@
 gameBinds = {}
 
 --- Returns the configured bindings object.
----@return Json
+---@return JsonObject
 function gameBinds.get() end
 
 --- Returns the default bindings object.
----@return Json
+---@return JsonObject
 function gameBinds.defaults() end
 
 --- Validates and stores a complete bindings object, then refreshes key bindings.

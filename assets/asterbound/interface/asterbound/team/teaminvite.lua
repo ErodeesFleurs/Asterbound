@@ -7,7 +7,7 @@ function init()
   end
 end
 
-function update(dt)
+function update(_dt)
   if team.currentTeam() and not team.isTeamLeader() then pane.dismiss() end
 end
 

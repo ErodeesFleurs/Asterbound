@@ -8,10 +8,12 @@ function QuestDialogs.update(manager)
       or interface.paneLayerOccupied("ModalWindow") then return end
   local request = player.nextQuestDialog(dialogPriority)
   if not request then return end
-  local defaults = root.assetJson("/quests/quests.config:defaultGuiConfigs")
+  local defaults = assert(root.assetJson("/quests/quests.config:defaultGuiConfigs"))
+  ---@cast defaults JsonObject
   local key = request.kind == "offer" and (#request.objectivePortrait > 0 and "newQuestPortrait" or "newQuest")
       or (request.kind == "complete" and "questComplete" or "questFailed")
-  local source = root.assetJson(request.guiConfig or defaults[key])
+  local source = assert(root.assetJson(request.guiConfig or defaults[key]))
+  ---@cast source JsonObject
   -- Legacy QuestPane bounds came from its background, not its children.
   -- Some authored layouts deliberately park unused controls far outside it.
   local size = {0, 0}

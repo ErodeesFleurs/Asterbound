@@ -1,6 +1,8 @@
 require "/interface/asterbound/ui/geometry.lua"
 
-local canvas, config, imageSize, style, screen, scale
+local canvas, imageSize, style, screen, scale
+---@type JsonObject
+local config
 
 local float, viewportBounds = UiGeometry.float32, UiGeometry.bounds
 
@@ -16,7 +18,9 @@ end
 
 function init()
   canvas = widget.bindCanvas("tooltip")
-  config = root.assetJson("/interface.config:cursorTooltip")
+  local tooltipConfig = assert(root.assetJson("/interface.config:cursorTooltip"))
+  ---@cast tooltipConfig JsonObject
+  config = tooltipConfig
   imageSize = root.imageSize(config.background)
   style = config.textStyle or {}
   if type(style) == "string" then style = {font = style} end

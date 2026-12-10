@@ -1,6 +1,22 @@
 require "/interface/asterbound/ui/geometry.lua"
 
-local canvas, config, sizes, textStyle, state
+---@class MonsterHealthConfig
+---@field container string
+---@field progressEmpty string
+---@field progressFilled string
+---@field showTime number
+---@field portraitScale number
+---@field portraitOffset number[]
+---@field portraitScissorRect number[]
+---@field portraitMaxSize number[]
+---@field offset number[]
+---@field nameTextOffset number[]
+---@field progressBarOffset number[]
+---@field [string] any
+
+local canvas, sizes, textStyle, state
+---@type MonsterHealthConfig
+local config
 local screen, scale, paintStyle, dirty
 local portraitRevision, portrait, portraitBounds
 local previousId, previousName, previousBlocks, previousRevision
@@ -61,7 +77,9 @@ function init()
   canvas = widget.bindCanvas("targetHealth")
   pane.setScissoringEnabled(false)
   widget.setScissoringEnabled("targetHealth", false)
-  config = root.assetJson("/interface.config:monsterHealth")
+  local healthConfig = assert(root.assetJson("/interface.config:monsterHealth"))
+  ---@cast healthConfig MonsterHealthConfig
+  config = healthConfig
   for _, key in ipairs({"offset", "nameTextOffset", "progressBarOffset", "portraitOffset", "portraitScissorRect"}) do
     for index, value in ipairs(config[key]) do config[key][index] = float(value) end
   end
@@ -163,12 +181,13 @@ function render()
     canvas:drawImage(config.progressFilled, {float(bar[1] + float(step * index)), bar[2]}, scale)
   end
   if portrait then
+    local bounds = assert(portraitBounds)
     local position = add(center, multiply(config.portraitOffset, scale))
     if state.portraitScale == 0 then
-      state.portraitScale = targetHealthPresentation.fit(portraitBounds, config.portraitMaxSize)
+      state.portraitScale = targetHealthPresentation.fit(bounds, config.portraitMaxSize)
     end
-    local width = float(portraitBounds[3] - portraitBounds[1])
-    local translation = {float(-portraitBounds[1] - float(width * 0.5)), -portraitBounds[2]}
+    local width = float(bounds[3] - bounds[1])
+    local translation = {float(-bounds[1] - float(width * 0.5)), -bounds[2]}
     canvas:pushClipRect(targetHealthPresentation.scissor(config.portraitScissorRect, position, scale))
     canvas:drawDrawables(portrait, position, float(1 / state.portraitScale), translation, float(config.portraitScale * scale))
     canvas:popClipRect()

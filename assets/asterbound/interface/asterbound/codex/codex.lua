@@ -73,7 +73,8 @@ end
 
 local function selectedSpecies()
   local selected = widget.getSelectedData("speciesTabs")
-  return selected and selected.species or "other"
+  if type(selected) == "table" then return selected.species or "other" end
+  return "other"
 end
 
 local function chooseSpecies(species)
@@ -99,7 +100,8 @@ end
 
 function init()
   summaries, revision, domain, rows, book, speciesOptions = nil, nil, nil, nil, nil, {}
-  local config = root.assetJson("/interface/windowconfig/codex.config")
+  local config = assert(root.assetJson("/interface/windowconfig/codex.config"))
+  ---@cast config JsonObject
   selectText = config.selectText
   -- Match ButtonGroup's auto-ID assignment while respecting modded explicit IDs.
   local used, highest = {}, nil

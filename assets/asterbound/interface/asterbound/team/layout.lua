@@ -4,6 +4,7 @@ function Team.config(source)
   local config = type(source) == "string" and root.assetJson(source) or source
   if config.size then return config end
   local layout = type(config.gui) == "string" and root.assetJson(config.gui) or config.gui
+  ---@cast layout table
   -- The native helpers sized their panes from the background alone. Preserve
   -- authored child coordinates without letting BaseScriptPane's child union
   -- change centering or the menu's outside-click rectangle.

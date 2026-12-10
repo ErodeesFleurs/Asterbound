@@ -1,6 +1,11 @@
 require "/interface/asterbound/ui/api.lua"
 require "/interface/asterbound/ui/geometry.lua"
 
+---@class TeamBarStyle
+---@field foodBarFlashTime number
+---@field [string] any
+
+---@type TeamBarStyle
 local style
 local cache
 local rows
@@ -23,7 +28,9 @@ local function resource(name)
 end
 
 function init()
-  style = root.assetJson("/interface/windowconfig/teambar.config")
+  local teamStyle = assert(root.assetJson("/interface/windowconfig/teambar.config"))
+  ---@cast teamStyle TeamBarStyle
+  style = teamStyle
   style.foodBarFlashTime = float(style.foodBarFlashTime)
   cache = {}
   rows = {}
@@ -31,7 +38,7 @@ function init()
   update(0)
 end
 
-function update(dt)
+function update(_dt)
   local session = interface.session()
   if not session.hasPlayer then
     pane.hide()
@@ -137,7 +144,7 @@ function showSelfMenu()
   end
 end
 
-function showMemberMenu(name, data)
+function showMemberMenu(_name, data)
   if interface.paneDisplayed("TeamMemberMenu") then return end
   local row = "list." .. data.row
   local position = add(pane.getScreenPosition(), widget.getPosition("list"))

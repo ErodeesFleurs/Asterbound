@@ -27,7 +27,7 @@ local fossilPath = "/interface/games/fossilgame/tileset.lua"
 local fossilSource = assets.origin(fossilPath)
 local fossilMetadata = fossilSource and assets.sourceMetadata(fossilSource)
 if fossilMetadata and fossilMetadata.name == "base" then
-  local bytes = assets.sourceBytes(fossilSource, fossilPath)
+  local bytes = assets.sourceBytes(assert(fossilSource), fossilPath)
   local normalized = bytes:gsub("\r\n", "\n")
   local hash = 0xcbf29ce484222325
   for i = 1, #normalized do
@@ -48,7 +48,7 @@ if cursorWidth == 64 then
   local path = "/cursors/asterbound/revert.frames.patch"
   assets.add(path, '{"frameGrid":{"size":[16,16]}}')
   assets.patch("/cursors/cursors.frames", path)
-elseif cursorWidth == 128 and assets.sourceMetadata(assets.origin(cursorAtlas)).name == "asterbound_base" then
+elseif cursorWidth == 128 and assets.sourceMetadata(assert(assets.origin(cursorAtlas))).name == "asterbound_base" then
   for _, name in ipairs({"pointer", "inspect", "link"}) do
     assets.patch("/cursors/" .. name .. ".cursor", "/cursors/asterbound/hdcursor.patch.lua")
   end

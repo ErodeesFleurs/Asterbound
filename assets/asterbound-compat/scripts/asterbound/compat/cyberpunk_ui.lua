@@ -5,7 +5,7 @@ local function known(path, owner, release, size, expected, binary)
   local source = assets.origin(path)
   local meta = source and assets.sourceMetadata(source)
   if not meta or meta.name ~= owner or meta.version ~= release then return end
-  local data = assets.sourceBytes(source, path)
+  local data = assets.sourceBytes(assert(source), path)
   if not binary then data = data:gsub("\r\n", "\n") end
   if #data ~= size then return end
   local hash = 0xcbf29ce484222325
