@@ -163,6 +163,36 @@ add_test(NAME fixed_scheduler_tests
   COMMAND fixed_scheduler_tests)
 set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS "NoAssets")
 
+if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$")
+  add_executable(standalone_update_tests
+    $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core>
+    standalone_update_test.cpp)
+  target_link_libraries(standalone_update_tests PRIVATE
+    GTest::gtest star_application_modules star_build_config ${STAR_SDL_TARGET}
+    $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
+  target_link_options(standalone_update_tests PRIVATE "LINKER:--wrap=SDL_WriteIO")
+  set(standalone_update_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/standalone-update/$<CONFIG>/linux")
+  set_target_properties(standalone_update_tests PROPERTIES
+    CXX_SCAN_FOR_MODULES ON
+    RUNTIME_OUTPUT_DIRECTORY "${standalone_update_fixture_dir}"
+    OUTPUT_NAME asterbound)
+  foreach(config IN LISTS CMAKE_CONFIGURATION_TYPES)
+    string(TOUPPER "${config}" config_upper)
+    set_property(TARGET standalone_update_tests PROPERTY
+      "RUNTIME_OUTPUT_DIRECTORY_${config_upper}" "${standalone_update_fixture_dir}")
+  endforeach()
+  # Use a private package layout; the same binary serves as the subprocess fixture.
+  add_custom_command(TARGET standalone_update_tests POST_BUILD
+    BYPRODUCTS "${standalone_update_fixture_dir}/asterbound-updater"
+    COMMAND "${CMAKE_COMMAND}" -E copy
+      "$<TARGET_FILE:standalone_update_tests>"
+      "$<TARGET_FILE_DIR:standalone_update_tests>/asterbound-updater"
+    VERBATIM)
+  add_test(NAME standalone_update_tests COMMAND standalone_update_tests)
+  set_tests_properties(standalone_update_tests PROPERTIES LABELS "NoAssets" TIMEOUT 15)
+endif()
+
 # Vulkan pixel readback and synchronization validation, without installed assets.
 # Run only on an isolated display explicitly leased by the test launcher.
 if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

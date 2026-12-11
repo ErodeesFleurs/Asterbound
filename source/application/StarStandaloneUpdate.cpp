@@ -4,6 +4,7 @@ module;
 #include <windows.h>
 #include <sddl.h>
 #else
+#include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef STAR_SYSTEM_MACOS
@@ -74,20 +75,29 @@ bool is_packaged_client(fs::path const& path) {
 #endif
 }
 
-bool regular_helper(fs::path const& helper) {
+std::error_code helper_error(fs::path const& helper) {
 #ifdef STAR_SYSTEM_WINDOWS
     auto attributes = GetFileAttributesW(helper.c_str());
-    return attributes != INVALID_FILE_ATTRIBUTES &&
-           !(attributes &
-             (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE));
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+        return {static_cast<int>(GetLastError()), std::system_category()};
+    if (!(attributes &
+          (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)))
+        return {};
 #else
     std::error_code error;
-    return fs::is_regular_file(fs::symlink_status(helper, error)) &&
-           access(helper.c_str(), X_OK) == 0;
+    auto status = fs::symlink_status(helper, error);
+    if (error)
+        return error;
+    if (fs::is_regular_file(status)) {
+        if (access(helper.c_str(), X_OK) == 0)
+            return {};
+        return {errno, std::generic_category()};
+    }
 #endif
+    return std::make_error_code(std::errc::invalid_argument);
 }
 
-bool create_private_directory(fs::path const& path) {
+std::error_code create_private_directory(fs::path const& path) {
 #ifdef STAR_SYSTEM_WINDOWS
     // Do not inherit a permissive DACL from a shared TEMP. Owner Rights also
     // applies to the copy subsequently created inside this directory.
@@ -95,13 +105,17 @@ bool create_private_directory(fs::path const& path) {
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;OW)",
                                                               SDDL_REVISION_1, &descriptor,
                                                               nullptr))
-        return false;
+        return {static_cast<int>(GetLastError()), std::system_category()};
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
-    bool created = CreateDirectoryW(path.c_str(), &attributes) != 0;
+    std::error_code error;
+    if (!CreateDirectoryW(path.c_str(), &attributes))
+        error = {static_cast<int>(GetLastError()), std::system_category()};
     LocalFree(descriptor);
-    return created;
+    return error;
 #else
-    return mkdir(path.c_str(), 0700) == 0;
+    if (mkdir(path.c_str(), 0700) != 0)
+        return {errno, std::generic_category()};
+    return {};
 #endif
 }
 
@@ -137,7 +151,7 @@ std::string windows_command_line(std::vector<char const*> const& args) {
 
 void StandaloneUpdate::capture_launch(StringList const& arguments) {
     auto client = executable_path();
-    if (!is_packaged_client(client) || !regular_helper(client.parent_path() / HELPER))
+    if (!is_packaged_client(client) || helper_error(client.parent_path() / HELPER))
         return;
     auto cwd = File::current_directory();
     if (!cwd)
@@ -153,22 +167,39 @@ void StandaloneUpdate::start(String const& targetVersion) {
         return;
     state_ = State::Failed;
     auto helper = client_.parent_path() / HELPER;
-    if (!regular_helper(helper))
+    if (auto error = helper_error(helper)) {
+        EmergencyLog::warn("Standalone updater: helper is unavailable: {}", error.message());
         return;
+    }
     std::error_code error;
 #ifdef STAR_SYSTEM_WINDOWS
     auto temp = fs::temp_directory_path(error);
+    if (error) {
+        EmergencyLog::warn("Standalone updater: cannot locate temporary directory: {}",
+                           error.message());
+        return;
+    }
 #else
     // Match os.TempDir() in the helper (libc++ also considers TMP and TEMP).
     auto tmpdir = std::getenv("TMPDIR");
     fs::path temp = tmpdir && *tmpdir ? tmpdir : "/tmp";
 #endif
     std::array<char, 16> nonce;
-    if (error || !temp.is_absolute() || !secure_random_fill(nonce))
+    if (!temp.is_absolute()) {
+        EmergencyLog::warn("Standalone updater: temporary directory must be absolute");
         return;
+    }
+    if (auto filled = secure_random_fill(nonce); !filled) {
+        EmergencyLog::warn("Standalone updater: cannot generate directory nonce: {}",
+                           filled.error().what());
+        return;
+    }
     auto dir = temp / ("asterbound-update-" + hex_encode(nonce).utf8());
-    if (!create_private_directory(dir))
+    if (auto creationError = create_private_directory(dir)) {
+        EmergencyLog::warn("Standalone updater: cannot create private directory: {}",
+                           creationError.message());
         return;
+    }
     auto copy = dir / HELPER;
     if (fs::copy_file(helper, copy, error)) {
         auto executable = copy.u8string();
@@ -197,12 +228,15 @@ void StandaloneUpdate::start(String const& targetVersion) {
             SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER,
                                   SDL_PROCESS_STDIO_APP))
             process_.reset(SDL_CreateProcessWithProperties(props));
+        if (!process_)
+            EmergencyLog::warn("Standalone updater: cannot start helper process: {}",
+                               SDL_GetError());
         if (props)
             SDL_DestroyProperties(props);
+    } else {
+        EmergencyLog::warn("Standalone updater: cannot copy helper: {}", error.message());
     }
     if (!process_) {
-        EmergencyLog::warn("Could not launch standalone updater: {}",
-                           error ? error.message() : std::string(SDL_GetError()));
         fs::remove(copy, error);
         fs::remove(dir, error);
         return;

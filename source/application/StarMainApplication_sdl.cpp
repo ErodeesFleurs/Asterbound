@@ -569,24 +569,28 @@ public:
         if (cmdLineArgs.empty())
             return std::unexpected(
                 ApplicationException("Application command line is missing its executable path"));
-        String applicationPath = cmdLineArgs[0];
+        String applicationPath = std::move(cmdLineArgs.front());
         cmdLineArgs.erase(cmdLineArgs.begin());
         // SDL changes cwd and the platform consumes flags below. Preserve the
         // original launch context only when a packaged updater is actually present.
         standaloneUpdate_.capture_launch(cmdLineArgs);
 
+        String const platformPrefix = "+platform";
         StringList platformArguments;
-        for (auto it = cmdLineArgs.begin(); it != cmdLineArgs.end();) {
-            auto platformArgument = it->starts_with("+platform");
+        auto nextApplicationArgument = cmdLineArgs.begin();
+        for (auto it = cmdLineArgs.begin(); it != cmdLineArgs.end(); ++it) {
+            auto platformArgument = it->starts_with(platformPrefix);
             if (!platformArgument)
                 return std::unexpected(std::move(platformArgument.error()));
             if (*platformArgument) {
                 platformArguments.push_back(std::move(*it));
-                it = cmdLineArgs.erase(it);
             } else {
-                ++it;
+                if (nextApplicationArgument != it)
+                    *nextApplicationArgument = std::move(*it);
+                ++nextApplicationArgument;
             }
         }
+        cmdLineArgs.erase(nextApplicationArgument, cmdLineArgs.end());
         if (auto result = cursorRandom_.seed(); !result)
             return std::unexpected(std::move(result.error()));
 
@@ -628,7 +632,7 @@ public:
         logger_ = std::ref(application_->logger());
 
         return dispatcher_.invoke(
-            [&] { return initialize_native(applicationPath, platformArguments); });
+            [&] { return initialize_native(applicationPath, std::move(platformArguments)); });
     }
 
 #ifdef STAR_SYSTEM_LINUX
@@ -708,7 +712,7 @@ public:
 #endif
 
     [[nodiscard]] std::expected<void, StarException>
-    initialize_native(String const& applicationPath, StringList const& platformArguments) {
+    initialize_native(String const& applicationPath, StringList platformArguments) {
 #ifdef STAR_SYSTEM_LINUX
         SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_SCALE_TO_DISPLAY, "1");
 #endif
@@ -750,7 +754,7 @@ public:
         }
 
         auto platformServices =
-            PcPlatformServices::create(logger_->get(), applicationPath, platformArguments);
+            PcPlatformServices::create(logger_->get(), applicationPath, std::move(platformArguments));
         if (!platformServices)
             return std::unexpected(std::move(platformServices.error()));
         platformServices_ = std::move(*platformServices);
