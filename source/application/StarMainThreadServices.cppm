@@ -39,7 +39,7 @@ public:
     bool report_event(String const& name, Json const& fields) override {
         return dispatcher_.invoke([&] { return service_->report_event(name, fields); });
     }
-    std::expected<bool, StarException> unlock_achievement(String const& name) override {
+    std::expected<UnlockResult, StarException> unlock_achievement(String const& name) override {
         return dispatcher_.invoke([&] { return service_->unlock_achievement(name); });
     }
     StringSet achievements_unlocked() const override {

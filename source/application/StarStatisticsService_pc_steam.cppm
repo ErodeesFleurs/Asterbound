@@ -1,31 +1,15 @@
 module;
 
-#ifdef STAR_ENABLE_STEAM_INTEGRATION
 #include "steam/steam_api.h"
-#include "steam/steam_api_flat.h"
-#endif
-#ifdef STAR_ENABLE_DISCORD_INTEGRATION
-#include "discord/discord.h"
-#endif
 import std;
 import star.format;
-import star.thread;
 import star.json;
 import star.string;
-import star.input_event;
-import star.application;
 import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-
-#ifdef STAR_ENABLE_STEAM_INTEGRATION
 import star.steam_dispatch;
-#endif
-
-import star.platform_services_pc;
 
 namespace Star {
+struct PcPlatformServicesState;
 
 class SteamStatisticsService : public StatisticsService {
     struct ConstructionKey {
@@ -45,7 +29,7 @@ public:
 
     bool report_event(String const& name, Json const& fields) override;
 
-    [[nodiscard]] std::expected<bool, StarException>
+    [[nodiscard]] std::expected<UnlockResult, StarException>
     unlock_achievement(String const& name) override;
     StringSet achievements_unlocked() const override;
 

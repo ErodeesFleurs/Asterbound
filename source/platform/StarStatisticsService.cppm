@@ -9,6 +9,8 @@ namespace Star {
 
 class StatisticsService {
 public:
+    enum class UnlockResult { Accepted, Retry, Rejected };
+
     virtual ~StatisticsService() = default;
 
     // An asynchronous service error takes precedence over readiness.
@@ -31,8 +33,9 @@ public:
     // False means the service did not handle the event.
     virtual bool report_event(String const& name, Json const& fields) = 0;
 
-    // True means the service accepted the unlock, not that it stored it remotely.
-    [[nodiscard]] virtual std::expected<bool, StarException>
+    // Accepted means queued by the service, not stored remotely. Retry leaves
+    // the unlock pending; Rejected means this service can never accept the name.
+    [[nodiscard]] virtual std::expected<UnlockResult, StarException>
     unlock_achievement(String const& name) = 0;
     virtual StringSet achievements_unlocked() const = 0;
 

@@ -265,7 +265,7 @@ std::expected<void, StarException> Statistics::set_stat_(String const& name, Str
 std::expected<void, StarException> Statistics::unlock_achievement_(String const& name) {
     if (!achievements_.add(name))
         return {};
-    if (platform_ && platform_->ready) {
+    if (platform_ && platform_->ready && !platform_->rejectedUnlocks.contains(name)) {
         platform_->unlocks.add(name);
         platform_->retryUnlocksAt.reset();
     }
@@ -374,7 +374,7 @@ std::expected<void, StarException> Statistics::prepare_platform_() {
         platform.unlocks.clear();
         platform.retryUnlocksAt.reset();
         for (auto const& name : achievements_)
-            if (!remote.contains(name))
+            if (!remote.contains(name) && !platform.rejectedUnlocks.contains(name))
                 platform.unlocks.add(name);
         achievements_.insert_range(remote);
         for (auto const& [name, value] : stats_)
@@ -405,14 +405,21 @@ std::expected<void, StarException> Statistics::submit_platform_() {
         (!platform.retryUnlocksAt ||
          std::chrono::steady_clock::now() >= *platform.retryUnlocksAt)) {
         for (auto it = platform.unlocks.begin(); it != platform.unlocks.end();) {
-            auto accepted = platform.service->unlock_achievement(*it);
-            if (!accepted)
-                return std::unexpected(std::move(accepted.error()));
-            if (*accepted) {
+            auto result = platform.service->unlock_achievement(*it);
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+            switch (*result) {
+            case StatisticsService::UnlockResult::Accepted:
                 platform.needsFlush = true;
                 it = platform.unlocks.erase(it);
-            } else {
+                break;
+            case StatisticsService::UnlockResult::Retry:
                 ++it;
+                break;
+            case StatisticsService::UnlockResult::Rejected:
+                platform.rejectedUnlocks.add(*it);
+                it = platform.unlocks.erase(it);
+                break;
             }
         }
         // Retry once next tick, then avoid hammering the backend for a modded

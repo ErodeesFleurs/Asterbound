@@ -4725,16 +4725,18 @@ public:
         return name == "accepted";
     }
 
-    std::expected<bool, StarException> unlock_achievement(String const& name) override {
+    std::expected<UnlockResult, StarException> unlock_achievement(String const& name) override {
         EXPECT_TRUE(ready && !failure);
         unlockAttempts.push_back(name);
+        if (rejectUnlockPermanently == name)
+            return UnlockResult::Rejected;
         if (std::exchange(rejectNextUnlock, false))
-            return false;
+            return UnlockResult::Retry;
         if (name == failUnlock) {
             failUnlock = {};
             return std::unexpected(StarException("test achievement submission failed"));
         }
-        return true;
+        return UnlockResult::Accepted;
     }
 
     StringSet achievements_unlocked() const override {
@@ -4765,6 +4767,7 @@ public:
     unsigned flushCalls = 0;
     unsigned resetCalls = 0;
     String failUnlock;
+    std::optional<String> rejectUnlockPermanently;
     StringSet remoteAchievements;
     std::optional<StarException> failure;
     std::vector<std::tuple<String, String, Json>> statAttempts;
@@ -5448,6 +5451,52 @@ const GameTestRegistration STATISTICS_ACHIEVEMENT_WAVES(
         EXPECT_EQ(statistics.stat("second_checks"), Json(2));
         EXPECT_EQ(std::ranges::count(service->unlockAttempts, String("first")), 2);
         EXPECT_EQ(std::ranges::count(service->unlockAttempts, String("second")), 2);
+    });
+
+const GameTestRegistration STATISTICS_PERMANENT_UNLOCK_REJECTION(
+    "StatisticsTest", "PermanentlyRejectedUnlockStaysLocalWithoutBlockingLaterUnlocks",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_statistics_wave_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        String malformed(std::string_view("first\0mod", 9));
+        VersionedJson saved{"Statistics",
+                            1,
+                            JsonObject{{"stats", JsonObject{}},
+                                       {"achievements", JsonArray{malformed}}},
+                            {}};
+        ASSERT_TRUE(VersionedJson::write_file(saved, File::relative_to(*directory, "statistics")));
+
+        auto service = std::make_shared<DeliveryTestStatisticsService>();
+        service->ready = true;
+        service->rejectUnlockPermanently = malformed;
+        auto created = Statistics::create(**root, *directory, service);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& statistics = **created;
+        ASSERT_TRUE(statistics.achievement_unlocked(malformed));
+        ASSERT_TRUE(statistics.update());
+        ASSERT_TRUE(statistics.update());
+        EXPECT_EQ(service->unlockAttempts, (StringList{malformed}));
+        EXPECT_EQ(service->flushCalls, 0u);
+        EXPECT_FALSE(statistics.achievement_unlocked("first"));
+
+        statistics.record_event("counter", JsonObject{{"amount", 1}, {"stat", "start_wave"}});
+        ASSERT_TRUE(statistics.update());
+        EXPECT_TRUE(statistics.achievement_unlocked("first"));
+        EXPECT_EQ(service->unlockAttempts, (StringList{malformed, "first"}));
+        EXPECT_EQ(service->flushCalls, 1u);
+
+        service->ready = false;
+        statistics.record_event("counter", JsonObject{{"amount", 3}});
+        ASSERT_TRUE(statistics.update());
+        EXPECT_TRUE(statistics.achievement_unlocked("second"));
+        service->remoteAchievements = {"first"};
+        service->ready = true;
+        ASSERT_TRUE(statistics.update());
+        EXPECT_EQ(service->unlockAttempts, (StringList{malformed, "first", "second"}));
+        EXPECT_TRUE(statistics.achievement_unlocked(malformed));
     });
 
 const GameTestRegistration STATISTICS_PENDING_RESET(

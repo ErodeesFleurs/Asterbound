@@ -56,6 +56,7 @@ private:
         std::optional<std::deque<Event>> events;
         StringSet stats;
         StringSet unlocks;
+        StringSet rejectedUnlocks;
         std::optional<std::chrono::steady_clock::time_point> retryUnlocksAt;
         bool ready = false;
         bool needsFlush = false;
