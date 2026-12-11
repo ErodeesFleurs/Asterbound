@@ -80,13 +80,20 @@ public:
                 }
             } callbackGuard{pipe_};
 
-            SteamAPICallCompleted_t completed{};
-            bool callResult = callback.m_iCallback == SteamAPICallCompleted_t::k_iCallback;
-            if (callResult) {
+            SteamAPICallCompleted_t completed;
+            auto callbackId = callback.m_iCallback;
+            SteamAPICall_t call = k_uAPICallInvalid;
+            SteamRegistration::Payload payload = std::cref(callback);
+            if (callbackId == SteamAPICallCompleted_t::k_iCallback) {
                 if (callback.m_cubParam != sizeof(completed))
                     return std::unexpected(
                         StarException("Invalid Steam asynchronous completion payload size"));
                 std::memcpy(&completed, callback.m_pubParam, sizeof(completed));
+                call = completed.m_hAsyncCall;
+                if (call == k_uAPICallInvalid)
+                    continue;  // No result registration can own this handle.
+                callbackId = completed.m_iCallback;
+                payload = std::cref(completed);
             }
 
             // Advance before delivery. Removal of the next registration updates the
@@ -95,17 +102,9 @@ public:
             while (cursor_) {
                 auto& registration = cursor_->get();
                 cursor_ = registration.next_;
-                std::expected<void, StarException> delivered;
-                if (callResult) {
-                    if (registration.call_ == completed.m_hAsyncCall &&
-                        registration.callback_ == completed.m_iCallback)
-                        delivered =
-                            registration.deliver_.get()(registration, std::cref(completed), pipe_);
-                } else if (registration.call_ == k_uAPICallInvalid &&
-                           registration.callback_ == callback.m_iCallback) {
-                    delivered =
-                        registration.deliver_.get()(registration, std::cref(callback), pipe_);
-                }
+                if (registration.callback_ != callbackId || registration.call_ != call)
+                    continue;
+                auto delivered = registration.deliver_.get()(registration, payload, pipe_);
                 if (!delivered)
                     return std::unexpected(std::move(delivered.error()));
             }

@@ -140,6 +140,62 @@ S_API bool S_CALLTYPE SteamAPI_ManualDispatch_GetAPICallResult(HSteamPipe, Steam
     return true;
 }
 
+TEST_F(SteamDispatchTest, InvalidCompletionHandleCannotSelectABroadcastSubscriber) {
+    StatsObserver observer;
+    Star::SteamCallback<StatsObserver, UserStatsReceived_t> subscription(dispatch, observer,
+                                                                         &StatsObserver::receive);
+    SteamAPICallCompleted_t completion{};
+    completion.m_hAsyncCall = k_uAPICallInvalid;
+    completion.m_iCallback = UserStatsReceived_t::k_iCallback;
+    completion.m_cubParam = sizeof(UserStatsReceived_t);
+    runtime.enqueue(completion);
+    runtime.stats(41);
+    ASSERT_TRUE(dispatch.run_callbacks());
+    EXPECT_EQ(observer.received, (std::vector<uint64>{41}));
+}
+
+TEST_F(SteamDispatchTest, NewSubscriptionStartsWithTheNextEvent) {
+    using Callback = Star::SteamCallback<StatsObserver, UserStatsReceived_t>;
+    StatsObserver older, newer, added;
+    std::optional<Callback> late;
+    std::vector<int> order;
+    older.action = [&] {
+        order.push_back(1);
+        return std::expected<void, Star::StarException>{};
+    };
+    newer.action = [&] {
+        order.push_back(2);
+        if (!late)
+            late.emplace(dispatch, added, &StatsObserver::receive);
+        return std::expected<void, Star::StarException>{};
+    };
+    added.action = [&] {
+        order.push_back(3);
+        return std::expected<void, Star::StarException>{};
+    };
+    Callback first(dispatch, older, &StatsObserver::receive);
+    Callback second(dispatch, newer, &StatsObserver::receive);
+    runtime.stats(41);
+    runtime.stats(42);
+    ASSERT_TRUE(dispatch.run_callbacks());
+    EXPECT_EQ(order, (std::vector<int>{2, 1, 3, 2, 1}));
+    EXPECT_EQ(added.received, (std::vector<uint64>{42}));
+}
+
+TEST_F(SteamDispatchTest, UnavailableCallResultDeliversFailureOnlyOnce) {
+    ResultObserver observer;
+    Star::SteamCallResult<ResultObserver, CreateItemResult_t> call(dispatch, 5, observer,
+                                                                   &ResultObserver::receive);
+    runtime.complete(5);
+    ASSERT_TRUE(dispatch.run_callbacks());
+    ASSERT_EQ(observer.received.size(), 1u);
+    EXPECT_TRUE(observer.received.front().second);
+    runtime.result(5, 505, false);
+    runtime.complete(5);
+    ASSERT_TRUE(dispatch.run_callbacks());
+    EXPECT_EQ(observer.received.size(), 1u);
+}
+
 TEST_F(SteamDispatchTest, CancellationDuringDeliveryPreservesRemainingCallbacks) {
     using Callback = Star::SteamCallback<StatsObserver, UserStatsReceived_t>;
     StatsObserver survivor, victim, controller;
