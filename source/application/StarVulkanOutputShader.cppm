@@ -60,7 +60,7 @@ void main() {
   vec4 c = texture(texture0, fragmentTextureCoordinate);
   vec3 rgb = max(c.rgb, vec3(0.0));
   if (starOutput.w == 1.0) {
-    rgb = mapScene(rgb * exp2(starOutput.x), starOutput.z);
+    rgb = mapScene(rgb * starOutput.x, starOutput.z);
     if (starOutput.y == 1.0) rgb = starLinearToSrgb(rgb);
   } else if (starOutput.w == 2.0) {
     rgb = encodePq(rgb, starOutput.y);

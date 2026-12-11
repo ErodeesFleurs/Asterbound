@@ -2518,7 +2518,7 @@ Result<void> VulkanRenderer::State::choose_effect(String const& name) {
             bool sdr = outputSettings.mode == RenderOutputMode::Sdr;
             RENDER_REQUIRE(
                 transform(framebuffer.targets[inputIndex], destinationTarget->get(),
-                          Vec4F(outputSettings.exposure, sdr ? 1.0f : 0.0f,
+                          Vec4F(std::exp2(outputSettings.exposure), sdr ? 1.0f : 0.0f,
                                 sdr ? 1.0f
                                     : outputSettings.peakNits / outputSettings.paperWhiteNits,
                                 1)));

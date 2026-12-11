@@ -215,7 +215,7 @@ double pq_reference(RgbF const& rgb, unsigned channel, double paperWhite) {
                     2523.0 / 32.0);
 }
 
-constexpr std::array<RgbF, 12> OUTPUT_SAMPLES{{{0.0f, 0.0f, 0.0f},
+constexpr std::array<RgbF, 16> OUTPUT_SAMPLES{{{0.0f, 0.0f, 0.0f},
                                                {0.00001f, 0.00313f, 0.005f},
                                                {0.75f, 0.75f, 0.75f},
                                                {0.751f, 0.751f, 0.751f},
@@ -226,7 +226,11 @@ constexpr std::array<RgbF, 12> OUTPUT_SAMPLES{{{0.0f, 0.0f, 0.0f},
                                                {-0.25f, 0.03f, 0.1f},
                                                {49.25f, 49.25f, 49.25f},
                                                {200.0f, 50.0f, 5.0f},
-                                               {65472.0f, 65504.0f, 65440.0f}}};
+                                               {65472.0f, 65504.0f, 65440.0f},
+                                               {0.74951171875f, 0.25f, 0.5f},
+                                               {0.75f, 0.25f, 0.5f},
+                                               {0.75048828125f, 0.25f, 0.5f},
+                                               {0.0f, 0.0f, 3.0f}}};
 static_assert(WIDTH % OUTPUT_SAMPLES.size() == 0);
 
 // Only active for this executable's explicitly opted-in Vulkan fixture. No
@@ -2432,7 +2436,7 @@ TEST_F(VulkanRendererRegression, BundledSdrMatchesLinearSceneAndTransferReferenc
     for (unsigned c = 0; c != midpoint.size(); ++c)
         midpoint[c] = (srgb_decode_reference(left[c]) + srgb_decode_reference(right[c])) * 0.5;
 
-    for (float ev : {-2.0f, 0.0f, 2.0f}) {
+    for (float ev : {-2.0f, -0.625f, 0.0f, 0.375f, 2.0f}) {
         SCOPED_TRACE(testing::Message() << "EV " << ev);
         checked(renderer->set_output_settings({RenderOutputMode::Sdr, ev}));
         checked(renderer->start_frame());
@@ -2482,23 +2486,53 @@ TEST_F(VulkanRendererRegression, EmbeddedPqMatchesBt2020AndSt2084Reference) {
       int code = int(clamp(texture(inputTexture, uv)[channel], 0.0, 1.0) * 1023.0 + 0.5);
       outColor = vec4(float(code / 256) / 255.0, float(code % 256) / 255.0, 0.0, 1.0);
     )");
-    auto scene =
-        checked(renderer->create_texture(float_image({OUTPUT_SAMPLES.size(), 1}, OUTPUT_SAMPLES)));
-    checked(renderer->start_frame());
-    select("pq");
-    renderer->render(RenderQuad(scene, RectF(0, 0, WIDTH, HEIGHT)));
-    select("readPq");
-    quad(WIDTH, HEIGHT);
-    auto image = pixels();
-    constexpr unsigned STEP = WIDTH / OUTPUT_SAMPLES.size();
-    for (unsigned i = 0; i != OUTPUT_SAMPLES.size(); ++i) {
-        for (unsigned c = 0; c != 3; ++c) {
-            SCOPED_TRACE(testing::Message() << "sample " << i << ", channel " << c);
-            auto sample = image[((2 * c + 1) * HEIGHT / 6) * WIDTH + i * STEP + STEP / 2];
-            int code = 256 * sample[0] + sample[1];
-            int expected =
-                static_cast<int>(std::lround(1023.0 * pq_reference(OUTPUT_SAMPLES[i], c, 203.0)));
-            EXPECT_LE(std::abs(code - expected), 1);
+    constexpr std::array BOUNDARIES{0, 63, 255, 511, 767, 1022};
+    constexpr unsigned SAMPLE_COUNT = OUTPUT_SAMPLES.size() + 2 * BOUNDARIES.size() + 4;
+    static_assert(WIDTH % SAMPLE_COUNT == 0);
+    constexpr unsigned STEP = WIDTH / SAMPLE_COUNT;
+    auto scene_level = [](double code, double paperWhite) {
+        double p = std::pow(code / 1023.0, 32.0 / 2523.0);
+        double normalized =
+            std::pow((p - 3424.0 / 4096.0) / (2413.0 / 128.0 - (2392.0 / 128.0) * p),
+                     16384.0 / 2610.0);
+        return static_cast<float>(normalized * 10000.0 / paperWhite);
+    };
+
+    for (float paperWhite : {80.0f, 203.0f, 500.0f}) {
+        SCOPED_TRACE(testing::Message() << "paper white " << paperWhite << " nits");
+        std::array<RgbF, SAMPLE_COUNT> samples;
+        auto extra = std::ranges::copy(OUTPUT_SAMPLES, samples.begin()).out;
+        // Invert ST 2084 for neutral inputs on each side of each rounding boundary.
+        for (int boundary : BOUNDARIES) {
+            for (double offset : {-0.125, 0.125}) {
+                float level = scene_level(boundary + 0.5 + offset, paperWhite);
+                *extra++ = {level, level, level};
+            }
+        }
+        // These clip only R, G, B, or R and G after the Rec. 2020 matrix.
+        float peak = 10000.0f / paperWhite;
+        *extra++ = {2.0f * peak, 0.0f, 0.0f};
+        *extra++ = {0.0f, 2.0f * peak, 0.0f};
+        *extra++ = {0.0f, 0.0f, 2.0f * peak};
+        *extra = {1.6f * peak, 1.2f * peak, 0.25f * peak};
+
+        auto scene = checked(renderer->create_texture(float_image({SAMPLE_COUNT, 1}, samples)));
+        checked(renderer->start_frame());
+        select("pq");
+        checked(renderer->set_effect_parameter("regressionOutput", Vec4F(0, paperWhite, 0, 2)));
+        renderer->render(RenderQuad(scene, RectF(0, 0, WIDTH, HEIGHT)));
+        select("readPq");
+        quad(WIDTH, HEIGHT);
+        auto image = pixels();
+        for (unsigned i = 0; i != samples.size(); ++i) {
+            for (unsigned c = 0; c != 3; ++c) {
+                SCOPED_TRACE(testing::Message() << "sample " << i << ", channel " << c);
+                auto sample = image[((2 * c + 1) * HEIGHT / 6) * WIDTH + i * STEP + STEP / 2];
+                int code = 256 * sample[0] + sample[1];
+                int expected =
+                    static_cast<int>(std::lround(1023.0 * pq_reference(samples[i], c, paperWhite)));
+                EXPECT_LE(std::abs(code - expected), 1);
+            }
         }
     }
 }
