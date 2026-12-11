@@ -46,6 +46,7 @@ import star.renderer_vulkan;
 import star.ordered_map;
 import star.lru_cache;
 import star.random;
+import star.hash;
 import star.ttl_cache;
 import star.list;
 import star.image_processing;
@@ -1447,7 +1448,28 @@ private:
         sdlInitialized_ = false;
     }
 
-    using CursorDescriptor = std::tuple<float, Vec2I, String>;
+    using CursorParameters = std::tuple<float, Vec2I, String>;
+
+    struct CursorDescriptor {
+        CursorParameters parameters;
+        // Keep the asset's identity even after its pixels have been released.
+        std::weak_ptr<Image const> image;
+
+        template <class Pointer>
+        bool has_image(Pointer const& other) const {
+            return !image.owner_before(other) && !other.owner_before(image);
+        }
+
+        bool operator==(CursorDescriptor const& other) const {
+            return has_image(other.image) && parameters == other.parameters;
+        }
+    };
+
+    struct CursorDescriptorHash {
+        std::size_t operator()(CursorDescriptor const& descriptor) const {
+            return ValueHash<CursorParameters>{}(descriptor.parameters);
+        }
+    };
 
     struct Controller : public ApplicationController {
         Controller(SdlPlatform& parent) : parent(parent) {}
@@ -1458,15 +1480,10 @@ private:
 
         std::optional<String> get_clipboard() override {
             return parent.dispatcher_.invoke([&]() -> std::optional<String> {
-                std::optional<String> string;
-                if (SDL_HasClipboardText()) {
-                    if (auto text = SDL_GetClipboardText()) {
-                        if (*text != '\0')
-                            string.emplace(std::string_view(text));
-                        SDL_free(text);
-                    }
-                }
-                return string;
+                std::unique_ptr<char, decltype(&SDL_free)> text {SDL_GetClipboardText(), &SDL_free};
+                if (!text || *text == '\0')
+                    return {};
+                return std::optional<String>{std::in_place, std::string_view(text.get())};
             });
         }
 
@@ -1588,72 +1605,39 @@ private:
 
         [[nodiscard]] std::expected<void, StarException>
         set_fullscreen_window(Vec2U fullScreenResolution) override {
-            std::optional<std::pair<WindowMode, Vec2U>> changed;
-            auto result = parent.dispatcher_.invoke([&]() -> std::expected<void, StarException> {
-                if (parent.windowMode_ != WindowMode::Fullscreen ||
-                    parent.windowSize_ != fullScreenResolution) {
-                    int currentDisplayIndex = SDL_GetDisplayForWindow(parent.sdlWindow_.get());
+            return change_window_mode_(WindowMode::Fullscreen, fullScreenResolution,
+                                       [&]() -> std::expected<Vec2U, StarException> {
+                auto* window = parent.sdlWindow_.get();
+                auto display = SDL_GetDisplayForWindow(window);
+                SDL_DisplayMode closestDisplayMode;
+                if (!display ||
+                    !SDL_GetClosestFullscreenDisplayMode(
+                        display, static_cast<int>(fullScreenResolution[0]),
+                        static_cast<int>(fullScreenResolution[1]), 0.f, true, &closestDisplayMode))
+                    return window_change_error_("find a fullscreen display mode");
 
-                    SDL_DisplayMode closestDisplayMode;
-                    if (SDL_GetClosestFullscreenDisplayMode(currentDisplayIndex,
-                                                            static_cast<int>(
-                                                                fullScreenResolution[0]),
-                                                            static_cast<int>(
-                                                                fullScreenResolution[1]),
-                                                            0.f, true, &closestDisplayMode)) {
-                        if (SDL_SetWindowFullscreenMode(parent.sdlWindow_.get(),
-                                                        &closestDisplayMode)) {
-                            if (parent.windowMode_ == WindowMode::Fullscreen)
-                                SDL_SetWindowFullscreen(parent.sdlWindow_.get(), 0);
-                            else if (parent.windowMode_ == WindowMode::Borderless)
-                                SDL_SetWindowBordered(parent.sdlWindow_.get(), true);
-                            else if (parent.windowMode_ == WindowMode::Maximized)
-                                SDL_RestoreWindow(parent.sdlWindow_.get());
-
-                            parent.windowMode_ = WindowMode::Fullscreen;
-                            SDL_SetWindowFullscreen(parent.sdlWindow_.get(), SDL_WINDOW_FULLSCREEN);
-                        } else {
-                            if (auto result =
-                                    parent.logger_->get()
-                                        .warn("Failed to set resolution {}, {}",
-                                              static_cast<unsigned>(closestDisplayMode.w),
-                                              static_cast<unsigned>(closestDisplayMode.h));
-                                !result)
-                                return std::unexpected(std::move(result.error()));
-                        }
-                    } else {
-                        if (auto result =
-                                parent.logger_->get()
-                                    .warn("Unable to set requested display resolution {}, {}",
-                                          static_cast<int>(fullScreenResolution[0]),
-                                          static_cast<int>(fullScreenResolution[1]));
-                            !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
-
-                    if (auto displayMode = SDL_GetWindowFullscreenMode(parent.sdlWindow_.get())) {
-                        parent.windowSize_ = {static_cast<unsigned>(displayMode->w),
-                                              static_cast<unsigned>(displayMode->h)};
-
-                        // call these manually since no SDL_WindowEvent is triggered when changing between fullscreen resolutions for some reason
-                        changed = std::pair{parent.windowMode_, parent.windowSize_};
-                    } else {
-                        if (auto result =
-                                parent.logger_->get().error("Couldn't get window display mode!");
-                            !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
+                switch (parent.windowMode_) {
+                    case WindowMode::Fullscreen:
+                        if (!SDL_SetWindowFullscreen(window, false))
+                            return window_change_error_("leave fullscreen");
+                        break;
+                    case WindowMode::Borderless:
+                        if (!SDL_SetWindowBordered(window, true))
+                            return window_change_error_("restore the window border");
+                        break;
+                    case WindowMode::Maximized:
+                        if (!SDL_RestoreWindow(window))
+                            return window_change_error_("restore the window");
+                        break;
+                    case WindowMode::Normal:
+                        break;
                 }
-                return {};
+                if (!SDL_SetWindowFullscreenMode(window, &closestDisplayMode))
+                    return window_change_error_("set the fullscreen display mode");
+                if (!SDL_SetWindowFullscreen(window, true))
+                    return window_change_error_("enter fullscreen");
+                return Vec2U(closestDisplayMode.w, closestDisplayMode.h);
             });
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-            if (changed) {
-                if (auto resized = parent.renderer_->set_screen_size(changed->second); !resized)
-                    return std::unexpected(std::move(resized.error()));
-                return parent.application_->window_changed(changed->first, changed->second);
-            }
-            return {};
         }
 
         void set_normal_window(Vec2U windowSize) override {
@@ -1694,56 +1678,100 @@ private:
         }
 
         [[nodiscard]] std::expected<void, StarException> set_borderless_window() override {
+            return change_window_mode_(WindowMode::Borderless, std::nullopt,
+                                       [&]() -> std::expected<Vec2U, StarException> {
+                auto* window = parent.sdlWindow_.get();
+                auto display = SDL_GetDisplayForWindow(window);
+                auto const* mode = display ? SDL_GetDesktopDisplayMode(display) : nullptr;
+                if (!mode)
+                    return window_change_error_("find the desktop display mode");
+                auto width = mode->w;
+                auto height = mode->h;
+
+                if (parent.windowMode_ == WindowMode::Fullscreen &&
+                    !SDL_SetWindowFullscreen(window, false))
+                    return window_change_error_("leave fullscreen");
+                if (parent.windowMode_ == WindowMode::Maximized && !SDL_RestoreWindow(window))
+                    return window_change_error_("restore the window");
+                if (!SDL_SetWindowBordered(window, false))
+                    return window_change_error_("remove the window border");
+#ifdef STAR_SYSTEM_WINDOWS
+                if (borderlessWorkaround) {
+                    auto handle = static_cast<HWND>(
+                        SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                                               SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+                    auto setStyle = [&](int index, LONG_PTR style) {
+                        SetLastError(ERROR_SUCCESS);
+                        return SetWindowLongPtr(handle, index, style) != 0 ||
+                               GetLastError() == ERROR_SUCCESS;
+                    };
+                    if (!setStyle(GWL_STYLE, WS_OVERLAPPED) ||
+                        !setStyle(GWL_EXSTYLE, WS_EX_APPWINDOW) ||
+                        !SetWindowPos(handle, HWND_TOP, 0, 0, width, height,
+                                      SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW))
+                        return std::unexpected(ApplicationException::format(
+                            "Couldn't apply the borderless workaround: Win32 error {}",
+                            GetLastError()));
+                }
+#endif
+                // Wayland does not let clients position ordinary top-level windows.
+                if (std::string_view(SDL_GetCurrentVideoDriver()) != "wayland" &&
+                    !SDL_SetWindowPosition(window, 0, 0))
+                    return window_change_error_("position the borderless window");
+                if (!SDL_SetWindowSize(window, width, height))
+                    return window_change_error_("resize the borderless window");
+                return Vec2U(width, height);
+            });
+        }
+
+        static std::unexpected<StarException> window_change_error_(std::string_view operation) {
+            return std::unexpected<StarException>(
+                ApplicationException::format("Couldn't {}: {}", operation, SDL_GetError()));
+        }
+
+        template <typename Apply>
+        [[nodiscard]] std::expected<void, StarException>
+        change_window_mode_(WindowMode requestedMode, std::optional<Vec2U> requestedSize,
+                            Apply&& apply) {
             std::optional<std::pair<WindowMode, Vec2U>> changed;
             auto result = parent.dispatcher_.invoke([&]() -> std::expected<void, StarException> {
-                if (parent.windowMode_ != WindowMode::Borderless) {
-                    if (parent.windowMode_ == WindowMode::Fullscreen)
-                        SDL_SetWindowFullscreen(parent.sdlWindow_.get(), 0);
-                    else if (parent.windowMode_ == WindowMode::Maximized)
-                        SDL_RestoreWindow(parent.sdlWindow_.get());
+                if (!windowModeRequestFailed && parent.windowMode_ == requestedMode &&
+                    (!requestedSize || parent.windowSize_ == *requestedSize))
+                    return {};
 
-                    SDL_SetWindowBordered(parent.sdlWindow_.get(), false);
-                    parent.windowMode_ = WindowMode::Borderless;
-
-                    if (auto displayMode = SDL_GetDesktopDisplayMode(
-                            SDL_GetDisplayForWindow(parent.sdlWindow_.get()))) {
-                        parent.windowSize_ = {static_cast<unsigned>(displayMode->w),
-                                              static_cast<unsigned>(displayMode->h)};
-#ifdef STAR_SYSTEM_WINDOWS
-                        if (borderlessWorkaround) {  // breaks brightness on some setups god what the fuck fuck microsoft fuck nvidia
-                            auto handle =
-                                (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(
-                                                                 parent.sdlWindow_.get()),
-                                                             SDL_PROP_WINDOW_WIN32_HWND_POINTER,
-                                                             NULL);
-                            SetWindowLongPtr(handle, GWL_STYLE, WS_OVERLAPPED);
-                            SetWindowLongPtr(handle, GWL_EXSTYLE, WS_EX_APPWINDOW);
-                            SetWindowPos(handle, HWND_TOP, 0, 0, displayMode->w, displayMode->h,
-                                         SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-                        }  // fuck everything dude it's all so fucked. everything is so fucked
-#endif
-                        SDL_SetWindowPosition(parent.sdlWindow_.get(), 0, 0);
-                        SDL_SetWindowSize(parent.sdlWindow_.get(), parent.windowSize_[0],
-                                          parent.windowSize_[1]);
-                        changed = std::pair{parent.windowMode_, parent.windowSize_};
-                    } else {
-                        if (auto result =
-                                parent.logger_->get().error("Couldn't get desktop display mode!");
-                            !result)
-                            return std::unexpected(std::move(result.error()));
-                    }
+                auto applied = apply();
+                windowModeRequestFailed = !applied;
+                if (applied) {
+                    parent.windowMode_ = requestedMode;
+                    parent.windowSize_ = *applied;
+                    // SDL does not always send resize events for fullscreen mode changes.
+                    changed.emplace(parent.windowMode_, parent.windowSize_);
+                    return {};
                 }
-                return {};
+
+                // A failed transition can still have changed the border, mode, or size.
+                auto observedMode = parent.native_window_mode_();
+                auto observedSize = parent.windowSize_;
+                int width;
+                int height;
+                if (SDL_GetWindowSizeInPixels(parent.sdlWindow_.get(), &width, &height))
+                    observedSize = Vec2U(width, height);
+                if (parent.windowMode_ != observedMode || parent.windowSize_ != observedSize) {
+                    parent.windowMode_ = observedMode;
+                    parent.windowSize_ = observedSize;
+                    changed.emplace(observedMode, observedSize);
+                }
+                return std::unexpected(std::move(applied.error()));
             });
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-            if (changed) {
-                if (auto resized = parent.renderer_->set_screen_size(changed->second); !resized)
-                    return std::unexpected(std::move(resized.error()));
-                return parent.application_->window_changed(changed->first, changed->second);
-            }
-            return {};
+            if (changed)
+                if (auto notified = parent.notify_window_changed_(changed->first, changed->second);
+                    !notified)
+                    return notified;
+            return result;
         }
+
+        // The native mode alone does not prove the whole request succeeded (e.g. borderless resize).
+        bool windowModeRequestFailed = false;
 
 #ifdef STAR_SYSTEM_WINDOWS
         bool borderlessWorkaround = false;
@@ -1797,14 +1825,15 @@ private:
         [[nodiscard]] std::expected<bool, StarException>
         set_cursor_image(const String& id, const std::shared_ptr<Image const>& image, float scale,
                          const Vec2I& offset) override {
-            if (cursorDescriptor && *cursorDescriptor == std::tie(scale, offset, id))
+            if (cursorDescriptor && cursorDescriptor->has_image(image) &&
+                cursorDescriptor->parameters == std::tie(scale, offset, id))
                 return cursorResult;
             auto result = parent.dispatcher_.invoke([&]() {
                 parent.apply_native_state_();
                 return parent.set_cursor_image_(id, image, scale, offset);
             });
             if (result) {
-                cursorDescriptor.emplace(scale, offset, id);
+                cursorDescriptor = CursorDescriptor{{scale, offset, id}, image};
                 cursorResult = *result;
                 requestedCursorVisible = *result;
             }
@@ -1948,18 +1977,15 @@ private:
             std::optional<InputEvent> starEvent;
             if (event.type == SDL_EVENT_WINDOW_MAXIMIZED ||
                 event.type == SDL_EVENT_WINDOW_RESTORED) {
-                auto windowFlags = SDL_GetWindowFlags(sdlWindow_.get());
-
-                if (windowFlags & SDL_WINDOW_MAXIMIZED)
-                    windowMode_ = WindowMode::Maximized;
-                else if (windowFlags & SDL_WINDOW_FULLSCREEN)
-                    windowMode_ = WindowMode::Fullscreen;
-                else if (windowFlags & SDL_WINDOW_BORDERLESS)
-                    windowMode_ = WindowMode::Borderless;
-                else
-                    windowMode_ = WindowMode::Normal;
+                windowMode_ = native_window_mode_();
 
                 queue_window_changed_();
+            } else if (event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+                       event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+                if (auto mode = native_window_mode_(); mode != windowMode_) {
+                    windowMode_ = mode;
+                    queue_window_changed_();
+                }
             } else if (event.type == SDL_EVENT_WINDOW_RESIZED ||
                        event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 windowSize_ = Vec2U(event.window.data1, event.window.data2);
@@ -2136,6 +2162,24 @@ private:
         imguiEvents_.clear();
     }
 
+    WindowMode native_window_mode_() const {
+        auto flags = SDL_GetWindowFlags(sdlWindow_.get());
+        if (flags & SDL_WINDOW_FULLSCREEN)
+            return WindowMode::Fullscreen;
+        if (flags & SDL_WINDOW_MAXIMIZED)
+            return WindowMode::Maximized;
+        if (flags & SDL_WINDOW_BORDERLESS)
+            return WindowMode::Borderless;
+        return WindowMode::Normal;
+    }
+
+    [[nodiscard]] std::expected<void, StarException> notify_window_changed_(WindowMode mode,
+                                                                          Vec2U size) {
+        if (auto resized = renderer_->set_screen_size(size); !resized)
+            return std::unexpected(std::move(resized.error()));
+        return application_->window_changed(mode, size);
+    }
+
     void queue_window_changed_() {
         std::lock_guard lock(eventMutex_);
         ownerEvents_.emplace_back(OwnerEvent{.window = std::pair{windowMode_, windowSize_}});
@@ -2156,13 +2200,10 @@ private:
             ownerEvents_.swap(ownerEventScratch_);
         }
         for (auto const& event : ownerEventScratch_) {
-            if (event.window) {
-                auto const& [mode, size] = *event.window;
-                if (auto resized = renderer_->set_screen_size(size); !resized)
-                    return std::unexpected(std::move(resized.error()));
-                if (auto changed = application_->window_changed(mode, size); !changed)
+            if (event.window)
+                if (auto changed = notify_window_changed_(event.window->first, event.window->second);
+                    !changed)
                     return std::unexpected(std::move(changed.error()));
-            }
             if (event.focusLost)
                 application_->window_focus_lost();
             if (event.input)
@@ -2326,7 +2367,7 @@ private:
         }
 
         auto entryResult = cursorCache_.get(
-            currentCursor_ = {scale, offset, id},
+            currentCursor_ = {{scale, offset, id}, image},
             [&](auto const&) -> std::expected<std::shared_ptr<CursorEntry>, StarException> {
                 auto entry = std::make_shared<CursorEntry>();
                 auto processed = rasterize_cursor_(*image, imageSize, scale);
@@ -2497,7 +2538,7 @@ private:
 
     // Native cursor-cache expiry jitter belongs to this platform, not gameplay.
     RandomService cursorRandom_{0};
-    HashTtlCache<CursorDescriptor, std::shared_ptr<CursorEntry>> cursorCache_;
+    HashTtlCache<CursorDescriptor, std::shared_ptr<CursorEntry>, CursorDescriptorHash> cursorCache_;
     CursorDescriptor currentCursor_;
 
     Vec2U windowSize_ = {800, 600};
