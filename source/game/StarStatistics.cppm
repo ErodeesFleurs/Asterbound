@@ -51,10 +51,9 @@ private:
     };
 
     struct Platform {
-        explicit Platform(std::shared_ptr<StatisticsService> backend)
-            : service(std::move(backend)) {}
+        explicit Platform(std::shared_ptr<StatisticsService> backend);
         std::shared_ptr<StatisticsService> service;
-        std::deque<Event> events;
+        std::optional<std::deque<Event>> events;
         StringSet stats;
         StringSet unlocks;
         std::optional<std::chrono::steady_clock::time_point> retryUnlocksAt;

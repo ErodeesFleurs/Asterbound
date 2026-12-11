@@ -49,12 +49,12 @@ SteamStatisticsService::create(std::shared_ptr<PcPlatformServicesState> state) {
     return service;
 }
 
-bool SteamStatisticsService::initialized() const {
-    return initialized_;
+std::expected<bool, StarException> SteamStatisticsService::status() const {
+    return status_;
 }
 
-std::optional<StarException> SteamStatisticsService::error() const {
-    return error_;
+bool SteamStatisticsService::supports_events() const {
+    return false;
 }
 
 std::expected<bool, StarException>
@@ -113,16 +113,13 @@ std::expected<bool, StarException> SteamStatisticsService::unlock_achievement(St
 
 StringSet SteamStatisticsService::achievements_unlocked() const {
     StringSet achievements;
-    auto const count = SteamAPI_ISteamUserStats_GetNumAchievements(SteamAPI_SteamUserStats());
+    auto const stats = SteamAPI_SteamUserStats();
+    auto const count = SteamAPI_ISteamUserStats_GetNumAchievements(stats);
     for (std::uint32_t i = 0; i < count; ++i) {
-        String achievement(std::string_view(
-            SteamAPI_ISteamUserStats_GetAchievementName(SteamAPI_SteamUserStats(), i)));
-
+        auto const name = SteamAPI_ISteamUserStats_GetAchievementName(stats, i);
         bool unlocked = false;
-        if (SteamAPI_ISteamUserStats_GetAchievement(SteamAPI_SteamUserStats(),
-                                                    achievement.utf8().c_str(), &unlocked) &&
-            unlocked) {
-            achievements.add(std::move(achievement));
+        if (SteamAPI_ISteamUserStats_GetAchievement(stats, name, &unlocked) && unlocked) {
+            achievements.add(String(std::string_view(name)));
         }
     }
     return achievements;
@@ -130,12 +127,11 @@ StringSet SteamStatisticsService::achievements_unlocked() const {
 
 std::expected<void, StarException> SteamStatisticsService::refresh() {
     if (!SteamAPI_ISteamUser_BLoggedOn(SteamAPI_SteamUser())) {
-        error_ = ApplicationException("Not logged in");
-        return std::unexpected(*error_);
+        status_ = std::unexpected(ApplicationException("Not logged in"));
+        return std::unexpected(status_.error());
     }
     // Steamworks 1.61+ preloads local stats and achievements before launch.
-    initialized_ = true;
-    error_.reset();
+    status_ = true;
     return {};
 }
 
@@ -163,8 +159,8 @@ SteamStatisticsService::on_user_stats_stored_(UserStatsStored_t& callback) {
         return state_->logger.info("Steam StoreStats: Some stats were rejected by Steam");
     }
 
-    error_ = ApplicationException::format("Steam StoreStats failed with code {}",
-                                          static_cast<int>(callback.m_eResult));
+    status_ = std::unexpected(ApplicationException::format("Steam StoreStats failed with code {}",
+                                                            static_cast<int>(callback.m_eResult)));
     return {};
 }
 

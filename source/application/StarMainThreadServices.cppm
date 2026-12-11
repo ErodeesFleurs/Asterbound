@@ -23,11 +23,11 @@ public:
         : dispatcher_(dispatcher),
           service_(std::move(service)) {}
 
-    bool initialized() const override {
-        return dispatcher_.invoke([&] { return service_->initialized(); });
+    std::expected<bool, StarException> status() const override {
+        return dispatcher_.invoke([&] { return service_->status(); });
     }
-    std::optional<StarException> error() const override {
-        return dispatcher_.invoke([&] { return service_->error(); });
+    bool supports_events() const override {
+        return dispatcher_.invoke([&] { return service_->supports_events(); });
     }
     std::expected<bool, StarException> set_stat(String const& name, String const& type,
                                                 Json const& value) override {

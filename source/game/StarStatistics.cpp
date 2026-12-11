@@ -44,6 +44,12 @@ auto invoke_script(LuaBaseComponent& script, Function&& call) -> std::invoke_res
 }
 }  // namespace
 
+Statistics::Platform::Platform(std::shared_ptr<StatisticsService> backend)
+    : service(std::move(backend)) {
+    if (service->supports_events())
+        events.emplace();
+}
+
 Statistics::Statistics(ConstructionKey, Root& root, String storageDirectory,
                        std::shared_ptr<StatisticsService> service)
     : root_(root),
@@ -126,10 +132,11 @@ void Statistics::record_event(String name, Json fields) {
 bool Statistics::reset() {
     if (platform_) {
         auto& platform = *platform_;
-        if (!platform.ready || platform.service->error() || !platform.service->initialized() ||
+        if (!platform.ready || !platform.service->status().value_or(false) ||
             !platform.service->reset())
             return false;
-        platform.events.clear();
+        if (platform.events)
+            platform.events->clear();
         platform.stats.clear();
         platform.unlocks.clear();
         platform.retryUnlocksAt.reset();
@@ -161,8 +168,8 @@ std::expected<void, StarException> Statistics::process_local_batch_() {
         bool enteredScript = false;
         auto processed = process_event_(event, enteredScript);
         if (processed || enteredScript) {
-            if (platform_)
-                platform_->events.push_back(std::move(event));
+            if (platform_ && platform_->events)
+                platform_->events->push_back(std::move(event));
             events_.pop_front();
         }
         if (!processed)
@@ -345,17 +352,18 @@ std::expected<void, StarException> Statistics::prepare_platform_() {
     if (!platform_)
         return {};
     auto& platform = *platform_;
-    if (auto error = platform.service->error()) {
+    auto status = platform.service->status();
+    if (!status) {
         platform_.reset();
         return root_.logger().error_exception("Statistics platform service error",
-                                              ExceptionDiagnostic(*error));
+                                              ExceptionDiagnostic(status.error()));
     }
-    // An idle initialized service only needs its asynchronous error polled.
-    // The PC service marshals each query synchronously to the main thread.
-    if (platform.ready && events_.empty() && pendingChecks_.empty() && platform.events.empty() &&
-        platform.stats.empty() && platform.unlocks.empty() && !platform.needsFlush)
+    // On an idle tick observe asynchronous errors, but don't change readiness.
+    if (platform.ready && events_.empty() && pendingChecks_.empty() &&
+        (!platform.events || platform.events->empty()) && platform.stats.empty() &&
+        platform.unlocks.empty() && !platform.needsFlush)
         return {};
-    if (!platform.service->initialized()) {
+    if (!*status) {
         platform.ready = false;
         return {};
     }
@@ -380,10 +388,10 @@ std::expected<void, StarException> Statistics::submit_platform_() {
     if (!platform_ || !platform_->ready)
         return {};
     auto& platform = *platform_;
-    while (!platform.events.empty()) {
-        auto const& event = platform.events.front();
+    while (platform.events && !platform.events->empty()) {
+        auto const& event = platform.events->front();
         platform.needsFlush |= platform.service->report_event(event.name, event.fields);
-        platform.events.pop_front();
+        platform.events->pop_front();
     }
     for (auto it = platform.stats.begin(); it != platform.stats.end();) {
         auto const& stat = stats_.find(*it)->second;

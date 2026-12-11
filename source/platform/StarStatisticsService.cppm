@@ -11,11 +11,13 @@ class StatisticsService {
 public:
     virtual ~StatisticsService() = default;
 
-    virtual bool initialized() const = 0;
-    virtual std::optional<StarException> error() const = 0;
+    // An asynchronous service error takes precedence over readiness.
+    [[nodiscard]] virtual std::expected<bool, StarException> status() const = 0;
+    // Fixed for the lifetime of the service, independent of readiness.
+    virtual bool supports_events() const = 0;
 
     // refresh() can be called to establish or recover readiness. Use the
-    // remaining operations only when initialized() is true and error() is empty.
+    // remaining operations only when status() reports true.
     [[nodiscard]] virtual std::expected<void, StarException> refresh() = 0;
 
     // False means the service did not accept this name, type, or value.

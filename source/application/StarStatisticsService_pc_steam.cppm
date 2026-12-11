@@ -36,8 +36,8 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<SteamStatisticsService>, StarException>
     create(std::shared_ptr<PcPlatformServicesState> state);
 
-    bool initialized() const override;
-    std::optional<StarException> error() const override;
+    [[nodiscard]] std::expected<bool, StarException> status() const override;
+    bool supports_events() const override;
 
     [[nodiscard]] std::expected<bool, StarException>
     set_stat(String const& name, String const& type, Json const& value) override;
@@ -58,8 +58,7 @@ private:
 
     std::shared_ptr<PcPlatformServicesState> state_;
     std::uint64_t appId_;
-    bool initialized_ = false;
-    std::optional<StarException> error_;
+    std::expected<bool, StarException> status_ = false;
     SteamCallback<SteamStatisticsService, UserStatsStored_t> callbackUserStatsStored_;
     SteamCallback<SteamStatisticsService, UserAchievementStored_t> callbackAchievementStored_;
 };

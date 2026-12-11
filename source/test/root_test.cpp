@@ -4691,12 +4691,16 @@ const GameTestRegistration DUNGEON_IMAGE_PAINT_PLAN(
 
 class DeliveryTestStatisticsService final : public StatisticsService {
 public:
-    bool initialized() const override {
+    std::expected<bool, StarException> status() const override {
+        if (failure)
+            return std::unexpected(*failure);
         return ready;
     }
-    std::optional<StarException> error() const override {
-        return failure;
+
+    bool supports_events() const override {
+        return supportsEvents;
     }
+
     std::expected<void, StarException> refresh() override {
         return {};
     }
@@ -4716,7 +4720,7 @@ public:
     }
 
     bool report_event(String const& name, Json const& fields) override {
-        EXPECT_TRUE(ready && !failure);
+        EXPECT_TRUE(ready && !failure && supportsEvents);
         eventAttempts.emplace_back(name, fields);
         return name == "accepted";
     }
@@ -4753,6 +4757,7 @@ public:
     }
 
     bool ready = false;
+    bool supportsEvents = true;
     bool acceptReset = false;
     bool failNextStat = false;
     bool rejectNextUnlock = false;
@@ -5314,6 +5319,99 @@ const GameTestRegistration STATISTICS_PLATFORM_DELIVERY(
         EXPECT_EQ(service->eventAttempts.size(), 4u);
         EXPECT_EQ(service->statAttempts.size(), 4u);
         EXPECT_EQ(service->flushCalls, flushes);
+    });
+
+const GameTestRegistration STATISTICS_LOCAL_EVENTS_WITHOUT_PLATFORM_SUPPORT(
+    "StatisticsTest", "UnsupportedPlatformEventsStillRunLocalScriptsAndSubmitProgress",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_statistics_wave_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto service = std::make_shared<DeliveryTestStatisticsService>();
+        service->supportsEvents = false;
+        auto created = Statistics::create(**root, *directory, service);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& statistics = **created;
+
+        statistics.record_event("counter", JsonObject{{"amount", 1}, {"stat", "start_wave"}});
+        ASSERT_TRUE(statistics.update());
+        EXPECT_EQ(statistics.stat("start_wave"), Json(1));
+        EXPECT_TRUE(statistics.achievement_unlocked("first"));
+        EXPECT_TRUE(service->statAttempts.empty());
+        EXPECT_TRUE(service->unlockAttempts.empty());
+
+        service->ready = true;
+        statistics.record_event("counter", JsonObject{{"amount", 3}});
+        ASSERT_TRUE(statistics.update());
+        EXPECT_EQ(statistics.stat("count"), Json(3));
+        EXPECT_TRUE(statistics.achievement_unlocked("second"));
+        EXPECT_TRUE(service->eventAttempts.empty());
+        EXPECT_NE(std::ranges::find(service->statAttempts,
+                                    std::tuple{String("count"), String("int"), Json(3)}),
+                  service->statAttempts.end());
+        EXPECT_NE(std::ranges::find(service->statAttempts,
+                                    std::tuple{String("start_wave"), String("int"), Json(1)}),
+                  service->statAttempts.end());
+        EXPECT_EQ(std::ranges::count(service->unlockAttempts, String("first")), 1);
+        EXPECT_EQ(std::ranges::count(service->unlockAttempts, String("second")), 1);
+        EXPECT_EQ(service->flushCalls, 1u);
+    });
+
+const GameTestRegistration STATISTICS_IDLE_PLATFORM_STATUS(
+    "StatisticsTest", "OnlyActiveNotReadyInvalidatesTheMergeAndIdleErrorsDetach",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = make_statistics_test_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto service = std::make_shared<DeliveryTestStatisticsService>();
+        service->ready = true;
+        auto created = Statistics::create(**root, *directory, service);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& statistics = **created;
+        statistics.record_event("counter", JsonObject{{"amount", 1}});
+        ASSERT_TRUE(statistics.update());
+        ASSERT_EQ(service->statAttempts.size(), 1u);
+
+        service->ready = false;
+        ASSERT_TRUE(statistics.update());
+        service->remoteAchievements = {"reconnected"};
+        service->ready = true;
+        ASSERT_TRUE(statistics.update());
+        EXPECT_FALSE(statistics.achievement_unlocked("reconnected"));
+        EXPECT_EQ(service->statAttempts.size(), 1u);
+
+        statistics.record_event("counter", JsonObject{{"amount", 1}});
+        ASSERT_TRUE(statistics.update());
+        EXPECT_FALSE(statistics.achievement_unlocked("reconnected"));
+        EXPECT_EQ(service->statAttempts.size(), 2u);
+
+        service->ready = false;
+        statistics.record_event("counter", JsonObject{{"amount", 2}});
+        ASSERT_TRUE(statistics.update());
+        EXPECT_EQ(statistics.stat("count"), Json(4));
+        EXPECT_EQ(service->eventAttempts.size(), 2u);
+        EXPECT_EQ(service->statAttempts.size(), 2u);
+
+        service->ready = true;
+        ASSERT_TRUE(statistics.update());
+        EXPECT_TRUE(statistics.achievement_unlocked("reconnected"));
+        EXPECT_EQ(service->eventAttempts.size(), 3u);
+        ASSERT_EQ(service->statAttempts.size(), 3u);
+        EXPECT_EQ(service->statAttempts.back(),
+                  (std::tuple{String("count"), String("int"), Json(4)}));
+
+        service->failure.emplace("test idle platform service detached");
+        ASSERT_TRUE(statistics.update());
+        service->failure.reset();
+        statistics.record_event("counter", JsonObject{{"amount", 4}});
+        ASSERT_TRUE(statistics.update());
+        EXPECT_EQ(statistics.stat("count"), Json(8));
+        EXPECT_EQ(service->eventAttempts.size(), 3u);
+        EXPECT_EQ(service->statAttempts.size(), 3u);
     });
 
 const GameTestRegistration STATISTICS_ACHIEVEMENT_WAVES(
