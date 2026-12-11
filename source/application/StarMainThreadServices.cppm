@@ -117,12 +117,8 @@ public:
         : dispatcher_(dispatcher),
           service_(std::move(service)) {}
 
-    StringList subscribed_content_ids() const override {
-        return dispatcher_.invoke([&] { return service_->subscribed_content_ids(); });
-    }
-    std::expected<std::optional<String>, StarException>
-    content_download_directory(String const& contentId) const override {
-        return dispatcher_.invoke([&] { return service_->content_download_directory(contentId); });
+    List<Content> subscribed_content() const override {
+        return dispatcher_.invoke([&] { return service_->subscribed_content(); });
     }
     std::expected<UGCState, StarException> trigger_content_download() override {
         return dispatcher_.invoke([&] { return service_->trigger_content_download(); });

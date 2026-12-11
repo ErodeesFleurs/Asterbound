@@ -2185,6 +2185,33 @@ ClientApplication::set_error_(String const& error, ExceptionDiagnostic const& di
     return recovered;
 }
 
+std::expected<StringList, StarException>
+ClientApplication::collect_ugc_directories_(UserGeneratedContentService const& service) {
+    StringList directories;
+    auto& logger = root_->logger();
+    for (auto& [id, directory] : service.subscribed_content()) {
+        if (!directory || !*directory) {
+            auto logged = directory
+                              ? logger.warn("User generated content with id '{}' is not available",
+                                            id)
+                              : logger.warn(
+                                    "User generated content with id '{}' is not available: {}", id,
+                                    Star::output_exception(ExceptionDiagnostic(directory.error()),
+                                                           true));
+            if (!logged)
+                return std::unexpected(std::move(logged.error()));
+            continue;
+        }
+        if (auto logged = logger.info("Loading mods from user generated content with id '{}' from "
+                                      "directory '{}'",
+                                      id, **directory);
+            !logged)
+            return std::unexpected(std::move(logged.error()));
+        directories.push_back(std::move(**directory));
+    }
+    return directories;
+}
+
 std::expected<void, StarException> ClientApplication::load_mods_() {
     auto service = app_controller()->user_generated_content_service();
     auto include = root_->configuration()
@@ -2196,38 +2223,14 @@ std::expected<void, StarException> ClientApplication::load_mods_() {
         return std::unexpected(std::move(include.error()));
     if (!service || !*include)
         return {};
-    StringList directories;
     if (auto logged = root_->logger().info("Checking for user generated content..."); !logged)
         return std::unexpected(std::move(logged.error()));
-    for (auto& id : service->subscribed_content_ids()) {
-        auto directory = service->content_download_directory(id);
-        if (!directory) {
-            if (auto logged =
-                    root_->logger()
-                        .warn("User generated content with id '{}' is not available: {}", id,
-                              Star::output_exception(ExceptionDiagnostic(directory.error()), true));
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-            continue;
-        }
-        if (*directory) {
-            if (auto logged = root_->logger().info("Loading mods from user generated content with "
-                                                   "id '{}' from directory '{}'",
-                                                   id, **directory);
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-            directories.push_back(**directory);
-        } else {
-            if (auto logged =
-                    root_->logger().warn("User generated content with id '{}' is not available",
-                                         id);
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-        }
-    }
-    if (directories.empty())
+    auto directories = collect_ugc_directories_(*service);
+    if (!directories)
+        return std::unexpected(std::move(directories.error()));
+    if (directories->empty())
         return root_->logger().info("No subscribed user generated content");
-    if (auto loaded = root_->load_mods(directories, false); !loaded)
+    if (auto loaded = root_->load_mods(std::move(*directories), false); !loaded)
         return std::unexpected(std::move(loaded.error()));
     auto assets = root_->assets();
     if (!assets)
@@ -2263,8 +2266,6 @@ std::expected<void, StarException> ClientApplication::update_mods_(float dt) {
     auto download = service->trigger_content_download();
     if (download && *download == UserGeneratedContentService::UGCState::NoDownload)
         return change_state_(MainAppState::Splash);
-    if (download)
-        download = service->trigger_content_download();
     if (download && *download != UserGeneratedContentService::UGCState::Finished)
         return {};
     const bool downloadFailed = !download;
@@ -2284,34 +2285,10 @@ std::expected<void, StarException> ClientApplication::update_mods_(float dt) {
                                            : "Loading updated user generated content...");
         !logged)
         return std::unexpected(std::move(logged.error()));
-    StringList directories;
-    for (auto& id : service->subscribed_content_ids()) {
-        auto directory = service->content_download_directory(id);
-        if (!directory) {
-            if (auto logged =
-                    root_->logger()
-                        .warn("User generated content with id '{}' is not available: {}", id,
-                              Star::output_exception(ExceptionDiagnostic(directory.error()), true));
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-            continue;
-        }
-        if (*directory) {
-            if (auto logged = root_->logger().info("Loading mods from user generated content with "
-                                                   "id '{}' from directory '{}'",
-                                                   id, **directory);
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-            directories.push_back(**directory);
-        } else {
-            if (auto logged =
-                    root_->logger().warn("User generated content with id '{}' is not available",
-                                         id);
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-        }
-    }
-    if (directories.empty()) {
+    auto directories = collect_ugc_directories_(*service);
+    if (!directories)
+        return std::unexpected(std::move(directories.error()));
+    if (directories->empty()) {
         if (auto changed = change_state_(MainAppState::Splash); !changed)
             return std::unexpected(std::move(changed.error()));
     } else {
@@ -2323,7 +2300,7 @@ std::expected<void, StarException> ClientApplication::update_mods_(float dt) {
                               : "Reloading to include updated user generated content");
             !logged)
             return std::unexpected(std::move(logged.error()));
-        if (auto loaded = root_->load_mods(directories); !loaded)
+        if (auto loaded = root_->load_mods(std::move(*directories)); !loaded)
             return std::unexpected(std::move(loaded.error()));
         // Reload replaces Configuration; write the warning acknowledgement to the new owner.
         config = root_->configuration();

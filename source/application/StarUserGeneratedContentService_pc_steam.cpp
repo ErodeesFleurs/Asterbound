@@ -1,139 +1,136 @@
-#ifdef STAR_ENABLE_STEAM_INTEGRATION
 #include "steam/steam_api.h"
 #include "steam/steam_api_flat.h"
-#endif
-#ifdef STAR_ENABLE_DISCORD_INTEGRATION
-#include "discord/discord.h"
-#endif
 import std;
-import star.thread;
-import star.input_event;
 import star.application;
 import star.string;
 import star.list;
 import star.format;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-
-#ifdef STAR_ENABLE_STEAM_INTEGRATION
-import star.steam_dispatch;
-#endif
-
 import star.platform_services_pc;
+import star.user_generated_content_service;
 import star.user_generated_content_service_pc_steam;
-import star.logging;
-import star.lexical_cast;
 
 namespace Star {
+namespace {
+
+List<PublishedFileId_t> query_subscriptions(ISteamUGC* ugc) {
+    auto capacity = SteamAPI_ISteamUGC_GetNumSubscribedItems(ugc, false);
+    if (capacity == 0)
+        return {};
+    List<PublishedFileId_t> ids(capacity);
+    ids.resize(SteamAPI_ISteamUGC_GetSubscribedItems(ugc, ids.data(), capacity, false));
+    return ids;
+}
+
+bool needs_download(uint32 itemState) {
+    return !(itemState & k_EItemStateInstalled) || (itemState & k_EItemStateNeedsUpdate);
+}
+
+}  // namespace
 
 SteamUserGeneratedContentService::SteamUserGeneratedContentService(
     std::shared_ptr<PcPlatformServicesState> state)
     : state_(std::move(state)),
+      appId_(SteamAPI_ISteamUtils_GetAppID(SteamAPI_SteamUtils())),
       callbackDownloadResult_(state_->steamDispatch, *this,
-                              &SteamUserGeneratedContentService::on_download_result_),
-      checkedUgc_(false) {};
+                              &SteamUserGeneratedContentService::on_download_result_) {}
 
-StringList SteamUserGeneratedContentService::subscribed_content_ids() const {
-    List<PublishedFileId_t> contentIds(SteamAPI_ISteamUGC_GetNumSubscribedItems(SteamAPI_SteamUGC(),
-                                                                                false),
-                                       {});
-    SteamAPI_ISteamUGC_GetSubscribedItems(SteamAPI_SteamUGC(), contentIds.data(), contentIds.size(),
-                                          false);
-    return contentIds.transformed([](PublishedFileId_t id) { return String(Star::to_string(id)); });
-}
-
-std::expected<std::optional<String>, StarException>
-SteamUserGeneratedContentService::content_download_directory(String const& contentId) const {
-    auto parsed = lexical_cast<PublishedFileId_t>(contentId);
-    if (!parsed)
-        return std::unexpected(std::move(parsed.error()));
-    PublishedFileId_t id = *parsed;
-    uint32 itemState = SteamAPI_ISteamUGC_GetItemState(SteamAPI_SteamUGC(), id);
-    if (itemState & k_EItemStateInstalled) {
-        char path[4096];
-        if (SteamAPI_ISteamUGC_GetItemInstallInfo(SteamAPI_SteamUGC(), id, nullptr, path,
-                                                  sizeof(path), nullptr))
-            return std::optional<String>(String(path));
-        return std::unexpected(
-            ApplicationException::format("Steam could not obtain installation info for content {}",
-                                         contentId));
+List<UserGeneratedContentService::Content>
+SteamUserGeneratedContentService::subscribed_content() const {
+    auto* ugc = SteamAPI_SteamUGC();
+    auto ids = query_subscriptions(ugc);
+    List<Content> content;
+    content.reserve(ids.size());
+    for (auto id : ids) {
+        auto& [contentId, directory] = content.emplace_back(String(Star::to_string(id)));
+        if (SteamAPI_ISteamUGC_GetItemState(ugc, id) & k_EItemStateInstalled) {
+            char path[4096];
+            if (SteamAPI_ISteamUGC_GetItemInstallInfo(ugc, id, nullptr, path, sizeof(path),
+                                                     nullptr)) {
+                directory->emplace(path);
+            } else {
+                directory = std::unexpected(ApplicationException::format(
+                    "Steam could not obtain installation info for content {}", contentId));
+            }
+        }
     }
-    return {};
+    return content;
 }
 
 std::expected<UserGeneratedContentService::UGCState, StarException>
 SteamUserGeneratedContentService::trigger_content_download() {
     if (downloadError_)
         return std::unexpected(*downloadError_);
-    List<PublishedFileId_t> contentIds(SteamAPI_ISteamUGC_GetNumSubscribedItems(SteamAPI_SteamUGC(),
-                                                                                false),
-                                       {});
-    SteamAPI_ISteamUGC_GetSubscribedItems(SteamAPI_SteamUGC(), contentIds.data(), contentIds.size(),
-                                          false);
+    auto* ugc = SteamAPI_SteamUGC();
+    auto ids = query_subscriptions(ugc);
 
-    if (!checkedUgc_) {
-        bool contentNeedsUpdate = false;
-        for (uint64 contentId : contentIds) {
-            uint32 itemState = SteamAPI_ISteamUGC_GetItemState(SteamAPI_SteamUGC(), contentId);
-            if (!(itemState & k_EItemStateInstalled) || itemState & k_EItemStateNeedsUpdate) {
-                // Download is needed
-                contentNeedsUpdate = true;
+    if (std::exchange(hasPendingFailure_, false)) {
+        // A failed callback can arrive before the next poll notices an unsubscribe.
+        for (auto id : ids) {
+            auto entry = downloadStates_.find(id);
+            if (entry == downloadStates_.end())
+                continue;
+            auto result = entry->second.result;
+            if (result && *result != k_EResultOK) {
+                downloadError_ = ApplicationException::format(
+                    "Steam download of content {} failed with code {}", id,
+                    static_cast<int>(*result));
+                return std::unexpected(*downloadError_);
             }
-        }
-        checkedUgc_ = true;
-        if (!contentNeedsUpdate) {
-            // No download was needed
-            return UserGeneratedContentService::UGCState::NoDownload;
         }
     }
 
-    for (uint64 contentId : contentIds) {
-        if (!currentDownloadState_.contains(contentId)) {
-            uint32 itemState = SteamAPI_ISteamUGC_GetItemState(SteamAPI_SteamUGC(), contentId);
-            if (!(itemState & k_EItemStateInstalled) || itemState & k_EItemStateNeedsUpdate) {
-                // DownloadItem has a return bool if it succeeds in attempting to download.
-                if (SteamAPI_ISteamUGC_DownloadItem(SteamAPI_SteamUGC(), contentId, true)) {
-                    itemState = SteamAPI_ISteamUGC_GetItemState(SteamAPI_SteamUGC(), contentId);
-                    currentDownloadState_[contentId] =
-                        (itemState & k_EItemStateInstalled) &&
-                        !(itemState & (k_EItemStateNeedsUpdate | k_EItemStateDownloading));
-                } else {
+    if (!std::exchange(checkedUgc_, true) &&
+        std::ranges::none_of(ids, [&](auto id) {
+            return needs_download(SteamAPI_ISteamUGC_GetItemState(ugc, id));
+        }))
+        return UGCState::NoDownload;
+
+    subscriptionMark_ = !subscriptionMark_;
+    bool waiting = false;
+    for (auto id : ids) {
+        auto [entry, inserted] = downloadStates_.try_emplace(id);
+        auto& [result, mark] = entry->second;
+        mark = subscriptionMark_;
+        if (inserted) {
+            auto itemState = SteamAPI_ISteamUGC_GetItemState(ugc, id);
+            if (needs_download(itemState)) {
+                if (!SteamAPI_ISteamUGC_DownloadItem(ugc, id, true)) {
                     downloadError_ =
-                        ApplicationException::format("Steam rejected download of content {}",
-                                                     contentId);
+                        ApplicationException::format("Steam rejected download of content {}", id);
                     return std::unexpected(*downloadError_);
                 }
+                itemState = SteamAPI_ISteamUGC_GetItemState(ugc, id);
+                if (!needs_download(itemState) &&
+                    !(itemState & (k_EItemStateDownloading | k_EItemStateDownloadPending)))
+                    result = k_EResultOK;
             } else {
-                currentDownloadState_[contentId] = true;
+                result = k_EResultOK;
             }
         }
+        waiting |= !result.has_value();
     }
 
-    bool allDownloaded = true;
-    for (auto const& p : currentDownloadState_) {
-        if (!p.second)
-            allDownloaded = false;
+    // The map contains the union of the previous and current subscription snapshots.
+    if (ids.size() < downloadStates_.size()) {
+        for (auto entry = downloadStates_.begin(); entry != downloadStates_.end();) {
+            if (entry->second.subscriptionMark != subscriptionMark_)
+                entry = downloadStates_.erase(entry);
+            else
+                ++entry;
+        }
     }
-
-    if (allDownloaded) {
-        return UserGeneratedContentService::UGCState::Finished;
-    } else {
-        return UserGeneratedContentService::UGCState::InProgress;
-    }
+    return waiting ? UGCState::InProgress : UGCState::Finished;
 }
 
 std::expected<void, StarException>
 SteamUserGeneratedContentService::on_download_result_(DownloadItemResult_t& result) {
-    PublishedFileId_t file = result.m_nPublishedFileId;
-    if (result.m_eResult != k_EResultOK) {
-        downloadError_ =
-            ApplicationException::format("Steam download of content {} failed with code {}", file,
-                                         (int)result.m_eResult);
+    if (result.m_unAppID != appId_ || downloadError_)
         return {};
-    }
-    currentDownloadState_[file] = true;
+    auto entry = downloadStates_.find(result.m_nPublishedFileId);
+    if (entry == downloadStates_.end() || entry->second.result)
+        return {};
+    entry->second.result = result.m_eResult;
+    hasPendingFailure_ |= result.m_eResult != k_EResultOK;
     return {};
 }
 

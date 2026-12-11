@@ -1,29 +1,13 @@
 module;
 
-#ifdef STAR_ENABLE_STEAM_INTEGRATION
 #include "steam/steam_api.h"
-#include "steam/steam_api_flat.h"
-#endif
-#ifdef STAR_ENABLE_DISCORD_INTEGRATION
-#include "discord/discord.h"
-#endif
 import std;
 import star.format;
-import star.thread;
-import star.input_event;
-import star.application;
-import star.string;
+import star.list;
 import star.map;
-import star.statistics_service;
-import star.p2p_networking_service;
 import star.user_generated_content_service;
-import star.desktop_service;
-
-#ifdef STAR_ENABLE_STEAM_INTEGRATION
-import star.steam_dispatch;
-#endif
-
 import star.platform_services_pc;
+import star.steam_dispatch;
 
 namespace Star {
 
@@ -31,21 +15,27 @@ class SteamUserGeneratedContentService final : public UserGeneratedContentServic
 public:
     SteamUserGeneratedContentService(std::shared_ptr<PcPlatformServicesState> state);
 
-    StringList subscribed_content_ids() const override;
-    [[nodiscard]] std::expected<std::optional<String>, StarException>
-    content_download_directory(String const& contentId) const override;
+    [[nodiscard]] List<Content> subscribed_content() const override;
     [[nodiscard]] std::expected<UserGeneratedContentService::UGCState, StarException>
     trigger_content_download() override;
 private:
     std::expected<void, StarException> on_download_result_(DownloadItemResult_t& result);
 
+    struct DownloadState {
+        std::optional<EResult> result;
+        bool subscriptionMark = false;
+    };
+
     std::shared_ptr<PcPlatformServicesState> state_;
+    AppId_t appId_;
     SteamCallback<SteamUserGeneratedContentService, DownloadItemResult_t> callbackDownloadResult_;
 
-    HashMap<PublishedFileId_t, bool> currentDownloadState_;
+    HashMap<PublishedFileId_t, DownloadState> downloadStates_;
     std::optional<StarException> downloadError_;
 
-    bool checkedUgc_;
+    bool checkedUgc_ = false;
+    bool subscriptionMark_ = false;
+    bool hasPendingFailure_ = false;
 };
 
 }  // namespace Star

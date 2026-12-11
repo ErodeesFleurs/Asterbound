@@ -2,6 +2,7 @@ module;
 
 import std;
 import star.format;
+import star.list;
 import star.string;
 
 namespace Star {
@@ -12,13 +13,13 @@ public:
 
     virtual ~UserGeneratedContentService() = default;
 
-    // Returns a list of the content the user is currently subscribed to.
-    virtual StringList subscribed_content_ids() const = 0;
+    struct Content {
+        String id;
+        std::expected<std::optional<String>, StarException> directory;
+    };
 
-    // If the content has been downloaded successfully, returns the path to the
-    // downloaded content directory on the filesystem, otherwise nothing.
-    [[nodiscard]] virtual std::expected<std::optional<String>, StarException>
-    content_download_directory(String const& contentId) const = 0;
+    // Subscription order; missing installations and lookup errors are per item.
+    [[nodiscard]] virtual List<Content> subscribed_content() const = 0;
 
     // Starts or polls background downloads; failures retain their real diagnostic.
     [[nodiscard]] virtual std::expected<UserGeneratedContentService::UGCState, StarException>

@@ -10,6 +10,7 @@ import star.application;
 import star.input_event;
 import star.host_address;
 import star.p2p_networking_service;
+import star.user_generated_content_service;
 import star.world_render_data;
 import star.key_bindings;
 import star.assets;
@@ -162,6 +163,8 @@ private:
                                                                 ExceptionDiagnostic const& e);
 
     [[nodiscard]] std::expected<void, StarException> load_mods_();
+    [[nodiscard]] std::expected<StringList, StarException>
+    collect_ugc_directories_(UserGeneratedContentService const& service);
     [[nodiscard]] std::expected<void, StarException> update_steam_flatpak_warning_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_mods_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_mods_warning_(float dt);
@@ -262,7 +265,7 @@ private:
 
     ByteArray immediateFont_;
 
-    bool loggedUgcCheck_;
+    bool loggedUgcCheck_ = false;
 };
 
 }  // namespace Star
