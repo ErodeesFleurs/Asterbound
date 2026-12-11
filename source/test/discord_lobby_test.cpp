@@ -9,6 +9,7 @@ import star.byte_array;
 import star.host_address;
 import star.rpc_promise;
 import star.p2p_networking_service;
+import star.p2p_networking_service_pc;
 import star.platform_services_pc;
 
 #include "gtest/gtest.h"
@@ -37,6 +38,7 @@ public:
         std::vector<std::tuple<DiscordLobbyId, uint8_t, bool>> channels;
         std::vector<DiscordLobbyId> disconnectedNetworks;
         std::vector<DiscordLobbyId> deletedLobbies;
+        std::vector<DiscordLobbyId> departedLobbies;
         std::vector<DiscordActivity> activities;
         std::vector<std::pair<DiscordUserId, EDiscordActivityJoinRequestReply>> replies;
     };
@@ -105,7 +107,7 @@ public:
         return true;
     }
 
-    bool fail_connection() {
+    bool complete_connection(EDiscordResult result) {
         LobbyCompletion connection;
         {
             std::lock_guard lock(mutex_);
@@ -114,9 +116,9 @@ public:
             connection = pendingConnections_.front();
             pendingConnections_.pop_front();
         }
-        enqueue([connection] {
+        enqueue([connection, result] {
             DiscordLobby value{};
-            connection.callback(connection.data, DiscordResult_InvalidCommand, &value);
+            connection.callback(connection.data, result, &value);
         });
         return true;
     }
@@ -221,9 +223,8 @@ private:
         return DiscordResult_Ok;
     }
     static EDiscordResult DISCORD_API set_capacity_(IDiscordLobbyTransaction*, uint32_t) {
-        return std::exchange(gActive->rejectNextCapacity, false)
-                   ? DiscordResult_InvalidPayload
-                   : DiscordResult_Ok;
+        return std::exchange(gActive->rejectNextCapacity, false) ? DiscordResult_InvalidPayload
+                                                                 : DiscordResult_Ok;
     }
     static EDiscordResult DISCORD_API set_type_(IDiscordLobbyTransaction*, EDiscordLobbyType) {
         return DiscordResult_Ok;
@@ -242,8 +243,12 @@ private:
         }
         gActive->enqueue([data, callback] { callback(data, DiscordResult_Ok); });
     }
-    static void DISCORD_API disconnect_lobby_(IDiscordLobbyManager*, DiscordLobbyId, void* data,
+    static void DISCORD_API disconnect_lobby_(IDiscordLobbyManager*, DiscordLobbyId id, void* data,
                                               void(DISCORD_API* callback)(void*, EDiscordResult)) {
+        {
+            std::lock_guard lock(gActive->mutex_);
+            gActive->calls_.departedLobbies.push_back(id);
+        }
         gActive->enqueue([data, callback] { callback(data, DiscordResult_Ok); });
     }
     static void DISCORD_API connect_lobby_(IDiscordLobbyManager*, DiscordLobbyId,
@@ -309,7 +314,7 @@ protected:
             EXPECT_TRUE(networking->withdraw_join_policy());
             // Drain every SDK-owned std::function before releasing its service/state.
             while (api.complete_creation(DiscordResult_InvalidCommand)) {}
-            while (api.fail_connection()) {}
+            while (api.complete_connection(DiscordResult_InvalidCommand)) {}
             while (api.complete_activity(DiscordResult_Ok)) {}
             EXPECT_TRUE(api.synchronize());
             EXPECT_TRUE(api.synchronize());
@@ -396,8 +401,8 @@ TEST_F(DiscordLobbyTest, UnsupportedCreationKeepsPlatformAndRichPresenceAliveWit
 
     for (unsigned capacity : {4u, 8u, 16u}) {
         ASSERT_TRUE(networking->set_join_policy(false, {}));
-        ASSERT_TRUE(networking->set_join_policy(
-            false, Star::P2PNetworkingService::JoinLocal{capacity}));
+        ASSERT_TRUE(
+            networking->set_join_policy(false, Star::P2PNetworkingService::JoinLocal{capacity}));
         ASSERT_TRUE(platform->update());
     }
     ASSERT_TRUE(networking->set_activity_data("Exploring", "After downgrade", 123, {}));
@@ -537,12 +542,76 @@ TEST_F(DiscordLobbyTest, InvalidInvitationsPreservePendingDestination) {
     EXPECT_TRUE(std::holds_alternative<std::monostate>(*empty));
 }
 
+TEST(DiscordUnavailable, PollStillDeliversPlatformAddressInvitation) {
+    ASSERT_EQ(DiscordApi::gActive, nullptr);
+    Star::Logger logger;
+    logger.remove_stdout_sink();
+    auto state = Star::PcPlatformServicesState::create(logger);
+    ASSERT_TRUE(state) << state.error().what();
+    Star::PcP2PNetworkingService service(std::move(*state));
+    ASSERT_TRUE(service.add_pending_join("+platform:connect:address_127.0.0.1:21025"));
+
+    for (auto phase : {Networking::PollPhase::Request, Networking::PollPhase::Update}) {
+        auto idle = service.poll(phase);
+        ASSERT_TRUE(idle) << idle.error().what();
+        EXPECT_TRUE(std::holds_alternative<std::monostate>(*idle));
+    }
+
+    auto event = service.poll(Networking::PollPhase::Join);
+    ASSERT_TRUE(event) << event.error().what();
+    auto join = std::get_if<Networking::JoinDestination>(&*event);
+    ASSERT_NE(join, nullptr);
+    auto address = std::get_if<Star::HostAddressWithPort>(join);
+    ASSERT_NE(address, nullptr);
+    EXPECT_EQ(address->port(), 21025);
+}
+
+TEST_F(DiscordLobbyTest, IdleAndPendingPollDoNotWaitForTheSdk) {
+    auto pollWhileSdkIsBusy = [&] {
+        auto entered = std::make_shared<std::promise<void>>();
+        auto enteredSdk = entered->get_future();
+        std::promise<void> release;
+        api.enqueue([entered, released = release.get_future().share()] {
+            entered->set_value();
+            released.wait();
+        });
+        if (enteredSdk.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+            release.set_value();
+            FAIL() << "The Discord callback thread did not enter the SDK gate";
+        }
+        auto completed = std::async(std::launch::async, [&] { return networking->poll(); });
+        auto finishedWithoutSdk = completed.wait_for(std::chrono::seconds(1));
+        release.set_value();
+        EXPECT_EQ(finishedWithoutSdk, std::future_status::ready);
+        auto event = completed.get();
+        ASSERT_TRUE(event) << event.error().what();
+        EXPECT_TRUE(std::holds_alternative<std::monostate>(*event));
+        EXPECT_TRUE(api.snapshot().replies.empty());
+        EXPECT_TRUE(api.synchronize());
+    };
+
+    pollWhileSdkIsBusy();
+    enqueue_request(9);
+    ASSERT_TRUE(api.synchronize());
+    auto event = networking->poll();
+    ASSERT_TRUE(event) << event.error().what();
+    auto request = std::get_if<Networking::JoinRequest>(&*event);
+    ASSERT_NE(request, nullptr);
+    pollWhileSdkIsBusy();
+
+    ASSERT_TRUE(request->second.fulfill(JoinDecision::No));
+    ASSERT_TRUE(networking->poll_events(unexpected_join, ignore_join_request));
+    ASSERT_TRUE(networking->poll_events(unexpected_join, ignore_join_request));
+    EXPECT_EQ(api.snapshot().replies,
+              (std::vector<SdkJoinReply>{{9, DiscordActivityJoinRequestReply_No}}));
+}
+
 TEST_F(DiscordLobbyTest, UndeliverableRepliesAreConsumedOnce) {
     for (auto decision : {JoinDecision::Yes, JoinDecision::Ignore}) {
         enqueue_request(9);
         ASSERT_TRUE(api.synchronize());
-        ASSERT_TRUE(networking->poll_events(
-            unexpected_join, [decision](Networking::JoinRequest&& request) {
+        ASSERT_TRUE(
+            networking->poll_events(unexpected_join, [decision](Networking::JoinRequest&& request) {
                 return request.second.fulfill(decision);
             }));
         ASSERT_TRUE(api.synchronize());
@@ -623,19 +692,19 @@ TEST_F(DiscordLobbyTest, PollDefersBackendUpdateWhenRequestHandlingFails) {
     enqueue_request(9);
     ASSERT_TRUE(api.synchronize());
     std::optional<Star::RpcPromiseKeeper<JoinDecision>> firstReply;
-    ASSERT_TRUE(networking->poll_events(
-        unexpected_join, [&](Networking::JoinRequest&& request) -> JoinResult {
-            firstReply = std::move(request.second);
-            return {};
-        }));
+    ASSERT_TRUE(networking->poll_events(unexpected_join,
+                                        [&](Networking::JoinRequest&& request) -> JoinResult {
+                                            firstReply = std::move(request.second);
+                                            return {};
+                                        }));
     ASSERT_TRUE(firstReply);
     ASSERT_TRUE(firstReply->fulfill(JoinDecision::Yes));
 
     enqueue_request(10);
     ASSERT_TRUE(api.synchronize());
     Star::StarException blocked("Could not queue join request", false);
-    auto failed = networking->poll_events(
-        unexpected_join, [&](Networking::JoinRequest&&) -> JoinResult {
+    auto failed =
+        networking->poll_events(unexpected_join, [&](Networking::JoinRequest&&) -> JoinResult {
             return std::unexpected(blocked);
         });
     ASSERT_FALSE(failed);
@@ -648,30 +717,45 @@ TEST_F(DiscordLobbyTest, PollDefersBackendUpdateWhenRequestHandlingFails) {
 }
 
 TEST_F(DiscordLobbyTest, PollPropagatesBackendErrorAndRetriesPendingReply) {
-    enqueue_request(9);
+    for (auto id : {8, 9, 10})
+        enqueue_request(id);
     ASSERT_TRUE(api.synchronize());
     bool ready = false;
     Star::StarException unavailable("Reply unavailable", false);
-    auto reply = Star::RpcPromise<JoinDecision>::make_fulfilled(JoinDecision::Yes)
-                     .wrap([&](JoinDecision decision) -> std::expected<JoinDecision,
-                                                                      Star::StarException> {
-                         if (!ready)
-                             return std::unexpected(unavailable);
-                         return decision;
-                     });
+    auto reply =
+        Star::RpcPromise<JoinDecision>::make_fulfilled(JoinDecision::Yes)
+            .wrap([&](JoinDecision decision) -> std::expected<JoinDecision, Star::StarException> {
+                if (!ready)
+                    return std::unexpected(unavailable);
+                return decision;
+            });
     ASSERT_TRUE(reply);
 
-    auto failed = networking->poll_events(unexpected_join, [&](Networking::JoinRequest&& request) {
-        return request.second.chain(std::move(*reply));
-    });
+    // Queue three pending decisions in LIFO delivery order. The middle one
+    // fails observation; its predecessor must not replay or let the last overtake it.
+    for (auto id : {10, 9, 8}) {
+        auto event = networking->poll(Networking::PollPhase::Request);
+        ASSERT_TRUE(event) << event.error().what();
+        auto request = std::get_if<Networking::JoinRequest>(&*event);
+        ASSERT_NE(request, nullptr);
+        if (id == 9)
+            ASSERT_TRUE(request->second.chain(std::move(*reply)));
+        else
+            ASSERT_TRUE(
+                request->second.fulfill(id == 10 ? JoinDecision::No : JoinDecision::Ignore));
+    }
+    auto failed = networking->poll_events(unexpected_join, ignore_join_request);
     ASSERT_FALSE(failed);
     EXPECT_EQ(failed.error().what(), unavailable.what());
-    EXPECT_TRUE(api.snapshot().replies.empty());
+    EXPECT_EQ(api.snapshot().replies,
+              (std::vector<SdkJoinReply>{{10, DiscordActivityJoinRequestReply_No}}));
 
     ready = true;
     ASSERT_TRUE(networking->poll_events(unexpected_join, ignore_join_request));
     EXPECT_EQ(api.snapshot().replies,
-              (std::vector<SdkJoinReply>{{9, DiscordActivityJoinRequestReply_Yes}}));
+              (std::vector<SdkJoinReply>{{10, DiscordActivityJoinRequestReply_No},
+                                         {9, DiscordActivityJoinRequestReply_Yes},
+                                         {8, DiscordActivityJoinRequestReply_Ignore}}));
 }
 
 TEST_F(DiscordLobbyTest, IdentityLossWithdrawsSecretWithoutDisconnectingPeer) {
@@ -850,7 +934,7 @@ TEST_F(DiscordLobbyTest, RemoteJoinFailureTakesPriorityOverBufferedMessages) {
     ASSERT_TRUE(received && *received);
     EXPECT_EQ(**received, Star::ByteArray::from_string("a"));
 
-    ASSERT_TRUE(api.fail_connection());
+    ASSERT_TRUE(api.complete_connection(DiscordResult_InvalidCommand));
     ASSERT_TRUE(api.synchronize());
     EXPECT_TRUE(platform->update());
     EXPECT_FALSE(socket.is_open());
@@ -860,4 +944,49 @@ TEST_F(DiscordLobbyTest, RemoteJoinFailureTakesPriorityOverBufferedMessages) {
         EXPECT_NE(std::string_view(failed.error().what()).find("connection failed"),
                   std::string_view::npos);
     }
+}
+
+TEST_F(DiscordLobbyTest, StaleSuccessfulJoinOnlyLeavesAnUnusedLobby) {
+    auto connect = [&](std::string_view id) {
+        return networking->connect_to_peer(Star::P2PNetworkingPeerId(id));
+    };
+    auto first = connect("discord_9_42_first");
+    auto replacement = connect("discord_9_42_second");
+    auto other = connect("discord_10_42_other");
+    ASSERT_TRUE(first && replacement && other);
+    ASSERT_TRUE(api.complete_connection(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+    EXPECT_TRUE(api.snapshot().departedLobbies.empty());
+    EXPECT_TRUE((*replacement)->is_open());
+
+    // Move both peers away before their old callbacks arrive. Only lobby 42 is unused.
+    auto moved = connect("discord_9_43_moved");
+    ASSERT_TRUE(moved);
+    other->reset();
+    ASSERT_TRUE(api.complete_connection(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+    EXPECT_EQ(api.snapshot().departedLobbies, (std::vector<DiscordLobbyId>{42}));
+    ASSERT_TRUE(api.complete_connection(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+    EXPECT_EQ(api.snapshot().departedLobbies, (std::vector<DiscordLobbyId>{42, 42}));
+    ASSERT_TRUE(api.complete_connection(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+    EXPECT_TRUE((*moved)->is_open());
+    EXPECT_EQ(api.snapshot().networks, (std::vector<DiscordLobbyId>{43}));
+}
+
+TEST_F(DiscordLobbyTest, StaleSuccessfulJoinDoesNotLeaveTheCurrentHostLobby) {
+    ASSERT_TRUE(networking->set_join_policy(true, Networking::JoinLocal{4}));
+    ASSERT_TRUE(api.complete_creation(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+    auto old = networking->connect_to_peer(Star::P2PNetworkingPeerId("discord_9_42_old"));
+    auto next = networking->connect_to_peer(Star::P2PNetworkingPeerId("discord_9_43_next"));
+    ASSERT_TRUE(old && next);
+    ASSERT_TRUE(api.complete_connection(DiscordResult_Ok));
+    ASSERT_TRUE(api.synchronize());
+    EXPECT_TRUE(api.snapshot().departedLobbies.empty());
+    EXPECT_TRUE(api.snapshot().disconnectedNetworks.empty());
+    ASSERT_TRUE(api.complete_connection(DiscordResult_InvalidCommand));
+    ASSERT_TRUE(api.synchronize());
+    EXPECT_FALSE((*next)->is_open());
 }

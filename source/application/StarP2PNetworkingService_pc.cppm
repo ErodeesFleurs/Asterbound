@@ -84,7 +84,8 @@ private:
     };
 
     enum class SteamSession { Outgoing, Accepted };
-    std::unique_ptr<SteamP2PSocket> create_steam_p2_p_socket_(CSteamID steamId, SteamSession session);
+    std::unique_ptr<SteamP2PSocket> create_steam_p2_p_socket_(
+        CSteamID steamId, SteamSession session, std::unique_ptr<P2PSocket>& retired);
 
     std::expected<void, StarException>
     steam_on_connection_failure_(P2PSessionConnectFail_t& callback);
@@ -157,12 +158,15 @@ private:
     std::mutex mutex_;
     JoinTarget joinLocation_;
     bool acceptingP2PConnections_ = false;
+#ifdef STAR_ENABLE_STEAM_INTEGRATION
+    // Pending socket destructors may unregister themselves, including during service teardown.
+    HashMap<uint64, SteamP2PSocket*> steamSockets_;
+#endif
     List<std::unique_ptr<P2PSocket>> pendingIncomingConnections_;
     std::optional<JoinDestination> pendingJoin_;
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 
-    HashMap<uint64, std::reference_wrapper<SteamP2PSocket>> steamOpenSockets_;
     std::string steamStatusText_;
     std::optional<std::pair<std::uint16_t, std::uint16_t>> steamStatusPlayers_;
     std::chrono::steady_clock::time_point steamStatusRetryAfter_{};
