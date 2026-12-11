@@ -6,7 +6,6 @@ import star.string;
 import star.list;
 
 import star.image;
-import star.poly;
 import star.bi_map;
 import star.ref_ptr;
 import star.type_identity;
@@ -71,8 +70,6 @@ public:
     RenderTriangle() = default;
     RenderTriangle(Vec2F posA, Vec2F posB, Vec2F posC, Vec4B color = Vec4B::filled(255),
                    float param1 = 0.0f);
-    RenderTriangle(TexturePtr tex, Vec2F posA, Vec2F uvA, Vec2F posB, Vec2F uvB, Vec2F posC,
-                   Vec2F uvC, Vec4B color = Vec4B::filled(255), float param1 = 0.0f);
 
     TexturePtr texture;
     RenderVertex a, b, c;
@@ -94,23 +91,21 @@ public:
 
     TexturePtr texture;
     RenderVertex a, b, c, d;
+
+private:
+    void set_textured_rectangle_(Vec2F screenA, Vec2F screenC, Vec2F textureSize, Vec4B color,
+                                 float param1);
 };
 
 class RenderPoly {
 public:
     RenderPoly() = default;
-    RenderPoly(List<Vec2F> const& verts, Vec4B color, float param1 = 0.0f);
 
     TexturePtr texture;
     List<RenderVertex> vertexes;
 };
 
-RenderQuad render_textured_rect(TexturePtr texture, Vec2F minScreen, float textureScale = 1.0f,
-                                Vec4B color = Vec4B::filled(255), float param1 = 0.0f);
-RenderQuad render_textured_rect(TexturePtr texture, RectF const& screenCoords,
-                                Vec4B color = Vec4B::filled(255), float param1 = 0.0f);
 RenderQuad render_flat_rect(RectF const& rect, Vec4B color, float param1 = 0.0f);
-RenderPoly render_flat_poly(PolyF const& poly, Vec4B color, float param1 = 0.0f);
 
 using RenderPrimitive = std::variant<RenderTriangle, RenderQuad, RenderPoly>;
 
@@ -332,9 +327,7 @@ using ::Star::RenderVertex;
 using ::Star::RenderTriangle;
 using ::Star::RenderQuad;
 using ::Star::RenderPoly;
-using ::Star::render_textured_rect;
 using ::Star::render_flat_rect;
-using ::Star::render_flat_poly;
 using ::Star::RenderPrimitive;
 using ::Star::DetachedRenderPrimitive;
 using ::Star::DetachedRenderGeometry;

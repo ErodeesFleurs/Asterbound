@@ -5,7 +5,6 @@ import star.string;
 import star.list;
 import star.map;
 import star.image;
-import star.poly;
 import star.bi_map;
 import star.ref_ptr;
 import star.renderer;
@@ -82,28 +81,46 @@ std::expected<double, StarException> validated_render_fps_limit(Json const& valu
     auto rate = value.to_double();
     if (!rate)
         return std::unexpected(std::move(rate.error()));
-    if (!is_finite(*rate) || *rate < 0 || *rate > std::numeric_limits<float>::max())
-        return std::unexpected(RendererException(
-            "renderFpsLimit must be finite, nonnegative and representable as a float"));
-    return *rate;
+    // Exact signed zero is unlimited. Positive values must survive the
+    // controller's double-to-float-to-double path, including denormal flushing.
+    auto bits = std::bit_cast<std::uint64_t>(*rate);
+    constexpr auto MAX_RATE =
+        std::bit_cast<std::uint64_t>(static_cast<double>(std::numeric_limits<float>::max()));
+    if ((bits << 1) == 0)
+        return *rate;
+    if (bits <= MAX_RATE) {
+        constexpr auto MIN_NORMAL_RATE =
+            std::bit_cast<std::uint64_t>(static_cast<double>(std::numeric_limits<float>::min()));
+        if (bits >= MIN_NORMAL_RATE)
+            return *rate;
+        // Materialize the float; otherwise the compiler can replace the
+        // round trip with a double comparison that ignores denormal flushing.
+        float const volatile controllerRate = static_cast<float>(*rate);
+        if (static_cast<double>(controllerRate) > 0.0)
+            return *rate;
+    }
+    return std::unexpected(RendererException(
+        "renderFpsLimit must be zero (unlimited) or a finite positive rate that remains "
+        "positive after conversion to float"));
 }
 
 std::expected<List<std::string_view>, StarException>
 RenderPreferences::observe(Json const& config) {
-    auto snapshot = config.object_ptr();
+    auto snapshot = config.object_ref();
     if (!snapshot)
         return std::unexpected(std::move(snapshot.error()));
     List<std::string_view> rejected;
-    if (*snapshot == observed_)
+    auto const& currentObject = snapshot->get();
+    if (std::addressof(currentObject) == observed_.get())
         return rejected;
 
     auto changed = [&](std::string_view key) {
         if (!observed_)
             return true;
-        auto current = (*snapshot)->find(key);
+        auto current = currentObject.find(key);
         auto old = observed_->find(key);
-        if (current == (*snapshot)->end() || old == observed_->end())
-            return (current == (*snapshot)->end()) != (old == observed_->end());
+        if (current == currentObject.end() || old == observed_->end())
+            return (current == currentObject.end()) != (old == observed_->end());
         auto const& value = current->second;
         if (value.type() != old->second.type())
             return true;
@@ -159,7 +176,7 @@ RenderPreferences::observe(Json const& config) {
     scale("interfaceScale", 0, 0.25, 64, interfaceScale, true);
     scale("zoomLevel", 3, 0.25, 1000000, zoomLevel);
     scale("cameraSpeedFactor", 1, 0.01, 30, cameraSpeedFactor);
-    observed_ = std::move(*snapshot);
+    observed_ = *config.object_ptr();
     return rejected;
 }
 
@@ -193,45 +210,23 @@ RenderQuad::RenderQuad(Vec2F posA, Vec2F posB, Vec2F posC, Vec2F posD, Vec4B col
 RenderQuad::RenderQuad(TexturePtr tex, Vec2F minPosition, float textureScale, Vec4B color,
                        float param1)
     : texture(std::move(tex)) {
-    Vec2F size = Vec2F(texture->size());
-    a = {minPosition, {0, 0}, color, param1};
-    b = {{(minPosition[0] + size[0] * textureScale), minPosition[1]}, {size[0], 0}, color, param1};
-    c = {{(minPosition[0] + size[0] * textureScale), (minPosition[1] + size[1] * textureScale)},
-         size,
-         color,
-         param1};
-    d = {{minPosition[0], (minPosition[1] + size[1] * textureScale)}, {0, size[1]}, color, param1};
+    Vec2F size(texture->size());
+    set_textured_rectangle_(minPosition, minPosition + size * textureScale, size, color, param1);
 }
 
 RenderQuad::RenderQuad(TexturePtr tex, RectF const& screenCoords, Vec4B color, float param1)
     : texture(std::move(tex)) {
-    Vec2F size = Vec2F(texture->size());
-    a = {screenCoords.min(), {0, 0}, color, param1};
-    b = {{
-             screenCoords.x_max(),
-             screenCoords.y_min(),
-         },
-         {size[0], 0.f},
-         color,
-         param1};
-    c = {screenCoords.max(), size, color, param1};
-    d = {{
-             screenCoords.x_min(),
-             screenCoords.y_max(),
-         },
-         {0.f, size[1]},
-         color,
-         param1};
+    Vec2F size(texture->size());
+    set_textured_rectangle_(screenCoords.min(), screenCoords.max(), size, color, param1);
 }
 
 RenderQuad::RenderQuad(TexturePtr tex, Vec2F posA, Vec2F uvA, Vec2F posB, Vec2F uvB, Vec2F posC,
                        Vec2F uvC, Vec2F posD, Vec2F uvD, Vec4B color, float param1)
-    : texture(std::move(tex)) {
-    a = {posA, uvA, color, param1};
-    b = {posB, uvB, color, param1};
-    c = {posC, uvC, color, param1};
-    d = {posD, uvD, color, param1};
-}
+    : texture(std::move(tex)),
+      a{posA, uvA, color, param1},
+      b{posB, uvB, color, param1},
+      c{posC, uvC, color, param1},
+      d{posD, uvD, color, param1} {}
 
 RenderQuad::RenderQuad(TexturePtr tex, RenderVertex vA, RenderVertex vB, RenderVertex vC,
                        RenderVertex vD)
@@ -245,12 +240,14 @@ RenderQuad::RenderQuad(RectF const& rect, Vec4B color, float param1)
     : a{rect.min(), {}, color, param1},
       b{{rect.x_max(), rect.y_min()}, {}, color, param1},
       c{rect.max(), {}, color, param1},
-      d{{rect.x_min(), rect.y_max()}, {}, color, param1} {};
+      d{{rect.x_min(), rect.y_max()}, {}, color, param1} {}
 
-RenderPoly::RenderPoly(List<Vec2F> const& verts, Vec4B color, float param1) {
-    vertexes.reserve(verts.size());
-    for (Vec2F const& v : verts)
-        vertexes.push_back({v, {0, 0}, color, param1});
+void RenderQuad::set_textured_rectangle_(Vec2F screenA, Vec2F screenC, Vec2F textureSize, Vec4B color,
+                                         float param1) {
+    a = {screenA, {}, color, param1};
+    b = {{screenC.x(), screenA.y()}, {textureSize.x(), 0}, color, param1};
+    c = {screenC, textureSize, color, param1};
+    d = {{screenA.x(), screenC.y()}, {0, textureSize.y()}, color, param1};
 }
 
 RenderTriangle::RenderTriangle(Vec2F posA, Vec2F posB, Vec2F posC, Vec4B color, float param1)
@@ -260,30 +257,8 @@ RenderTriangle::RenderTriangle(Vec2F posA, Vec2F posB, Vec2F posC, Vec4B color, 
     c = {posC, {0, 0}, color, param1};
 }
 
-RenderTriangle::RenderTriangle(TexturePtr tex, Vec2F posA, Vec2F uvA, Vec2F posB, Vec2F uvB,
-                               Vec2F posC, Vec2F uvC, Vec4B color, float param1)
-    : texture(std::move(tex)) {
-    a = {posA, uvA, color, param1};
-    b = {posB, uvB, color, param1};
-    c = {posC, uvC, color, param1};
-}
-
-RenderQuad render_textured_rect(TexturePtr texture, Vec2F minPosition, float textureScale,
-                                Vec4B color, float param1) {
-    return RenderQuad(std::move(texture), minPosition, textureScale, color, param1);
-}
-
-RenderQuad render_textured_rect(TexturePtr texture, RectF const& screenCoords, Vec4B color,
-                                float param1) {
-    return RenderQuad(std::move(texture), screenCoords, color, param1);
-}
-
 RenderQuad render_flat_rect(RectF const& rect, Vec4B color, float param1) {
     return RenderQuad(rect, color, param1);
-}
-
-RenderPoly render_flat_poly(PolyF const& poly, Vec4B color, float param1) {
-    return RenderPoly(poly.vertices(), color, param1);
 }
 
 }  // namespace Star

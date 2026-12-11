@@ -1,4 +1,6 @@
 import std;
+import star.algorithm;
+import star.fixed_scheduler;
 import star.format;
 import star.list;
 import star.map;
@@ -7,6 +9,10 @@ import star.json;
 import star.renderer;
 
 #include "gtest/gtest.h"
+
+#if defined(__SSE__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 
 using namespace Star;
 
@@ -55,6 +61,78 @@ TEST(RenderPreferences, RejectsMalformedFieldsIndependentlyAndRemembersThem) {
     EXPECT_EQ(prefs.fpsLimit, 60);
     EXPECT_TRUE(prefs.hdr);
     EXPECT_TRUE(prefs.vsync);
+}
+
+TEST(RenderPreferences, OnlyExactZeroIsUnlimitedAtTheFloatSchedulingBoundary) {
+    RenderPreferences prefs;
+    JsonObject config{{"renderOutput", "legacy"},
+                      {"renderExposure", 0},
+                      {"hdrPaperWhite", 203},
+                      {"hdrPeakLuminance", 1000},
+                      {"vsync", false}};
+    auto observe = [&](double rate) {
+        config.set("renderFpsLimit", rate);
+        return prefs.observe(config);
+    };
+    auto checkSchedule = [&](bool unlimited) {
+        auto now = std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>{
+            std::chrono::seconds(1)};
+        FixedScheduler scheduler;
+        float const volatile controllerRate = static_cast<float>(prefs.fpsLimit);
+        scheduler.set_render_rate(controllerRate, now);
+        ASSERT_TRUE(scheduler.begin_render(now));
+        EXPECT_EQ(scheduler.begin_render(now), unlimited);
+    };
+    constexpr double MIN_CAP = std::numeric_limits<float>::min();
+    constexpr double CUSTOM_CAP = 59.94;
+    auto accepts = [&](double rate, bool unlimited = false) {
+        auto accepted = observe(rate);
+        ASSERT_TRUE(accepted && accepted->empty());
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(prefs.fpsLimit), std::bit_cast<std::uint64_t>(rate));
+        checkSchedule(unlimited);
+    };
+    auto rejects = [&](std::uint64_t bits) {
+        volatile auto runtimeBits = bits;
+        SCOPED_TRACE(bits);
+        auto rejected = observe(std::bit_cast<double>(static_cast<std::uint64_t>(runtimeBits)));
+        ASSERT_TRUE(rejected);
+        EXPECT_EQ(*rejected, (List<std::string_view>{"renderFpsLimit"}));
+        EXPECT_EQ(prefs.fpsLimit, CUSTOM_CAP);
+        checkSchedule(false);
+    };
+
+    accepts(0.0, true);
+    accepts(-0.0, true);
+    accepts(MIN_CAP);
+    accepts(CUSTOM_CAP);
+    constexpr double FLOAT_SUBNORMAL = std::numeric_limits<float>::denorm_min();
+    rejects(1);                     // Smallest positive binary64.
+    rejects(0x8000000000000001ull);  // DAZ must not accept it as signed zero.
+    rejects(std::bit_cast<std::uint64_t>(FLOAT_SUBNORMAL / 4));
+
+#if defined(__SSE__) || defined(_M_X64)
+    auto floatingMode = _mm_getcsr();
+    auto restoreMode = make_scope_exit([floatingMode] { _mm_setcsr(floatingMode); });
+    constexpr unsigned DAZ = 0x0040, FTZ = 0x8000;
+    constexpr auto MIN_CAP_BITS = std::bit_cast<std::uint64_t>(MIN_CAP);
+    for (auto flush : {0u, DAZ, FTZ, DAZ | FTZ}) {
+        SCOPED_TRACE(flush);
+        _mm_setcsr((floatingMode & ~(DAZ | FTZ)) | flush);
+        accepts(std::bit_cast<double>(MIN_CAP_BITS - 1));  // Rounds up to normal.
+        accepts(MIN_CAP);
+        if (!flush) {
+            accepts(FLOAT_SUBNORMAL);
+            accepts(CUSTOM_CAP);
+        } else {
+            accepts(CUSTOM_CAP);
+            rejects(std::bit_cast<std::uint64_t>(FLOAT_SUBNORMAL));
+            rejects(1);
+            rejects(0x8000000000000001ull);
+        }
+        // Recover from rejection and make sure exact zero still uncaps.
+        accepts(0.0, true);
+    }
+#endif
 }
 
 TEST(RenderPreferences, InvalidColdConfigurationUsesDefaultsWithoutMaskingInvalidRoot) {

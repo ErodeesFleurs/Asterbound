@@ -1862,6 +1862,74 @@ TEST_F(VulkanRendererRegression, NativeReadbackReturnsCoherentRgbaPixels) {
     EXPECT_EQ(image.get32(WIDTH * 3 / 4, HEIGHT * 3 / 4), Vec4B(0, 0, 255, 255));
 }
 
+TEST_F(VulkanRendererRegression, PrimitiveCornersKeepPixelUvsVertexColorsAndBlendOrder) {
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
+    bundled_effect("interface", bundled_effect_config("interface"));
+
+    constexpr std::array<Vec4B, 6> TEXELS{{
+        {255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255},
+        {0, 255, 255, 255}, {255, 0, 255, 255}, {255, 255, 0, 255},
+    }};
+    Image image(3, 2);
+    for (unsigned y = 0; y < 2; ++y)
+        for (unsigned x = 0; x < 3; ++x)
+            image.set32(x, y, TEXELS[y * 3 + x]);
+    auto texture = checked(renderer->create_texture(image));
+    constexpr Vec4B TINT{128, 192, 255, 255};
+    constexpr Vec4B BACKGROUND{16, 32, 64, 255};
+
+    checked(renderer->start_frame());
+    select("interface");
+    renderer->render(render_flat_rect(RectF(0, 0, WIDTH, HEIGHT), BACKGROUND));
+    renderer->render(RenderQuad(texture, Vec2F(4, 6), 8.0f, TINT));
+    renderer->render(RenderQuad(texture, Vec2F(30, 58), -8.0f, TINT));
+    renderer->render(RenderQuad(texture, RectF(34, 8, 70, 28), TINT));
+    // Crop the right two columns and mirror them horizontally.
+    renderer->render(RenderQuad(std::move(texture), {40, 40}, {3, 0}, {64, 40}, {1, 0},
+                                {64, 56}, {1, 2}, {40, 56}, {3, 2}, TINT));
+    constexpr Vec4B RED{255, 0, 0, 128}, GREEN{0, 255, 0, 128};
+    renderer->render(RenderQuad({}, RenderVertex{{58, 14}, {}, RED, 0.0f},
+                                RenderVertex{{82, 14}, {}, GREEN, 0.0f},
+                                RenderVertex{{82, 24}, {}, GREEN, 0.0f},
+                                RenderVertex{{58, 24}, {}, RED, 0.0f}));
+    renderer->render(RenderTriangle({82, 40}, {94, 40}, {82, 56}, {61, 97, 149, 255}));
+
+    auto frame = pixels();
+    auto texel = [&](unsigned x, unsigned y) -> Pixel {
+        auto color = TEXELS[y * 3 + x];
+        constexpr std::uint8_t ZERO = 0;
+        return {color[0] ? TINT[0] : ZERO, color[1] ? TINT[1] : ZERO, color[2] ? TINT[2] : ZERO,
+                255};
+    };
+    for (unsigned y = 0; y < 2; ++y) {
+        for (unsigned x = 0; x < 3; ++x) {
+            expect_pixel(frame, WIDTH, 8 + x * 8, 10 + y * 8, texel(x, y));
+            expect_pixel(frame, WIDTH, 25 - x * 8, 53 - y * 8, texel(x, y));
+            expect_pixel(frame, WIDTH, 40 + x * 12, 10 + y * 16, texel(x, y));
+        }
+        expect_pixel(frame, WIDTH, 46, 44 + y * 8, texel(2, y));
+        expect_pixel(frame, WIDTH, 58, 44 + y * 8, texel(1, y));
+    }
+    constexpr Pixel BACKGROUND_PIXEL{BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], BACKGROUND[3]};
+    for (auto [x, y] : std::array{std::pair{3u, 10u}, std::pair{28u, 10u},
+                                  std::pair{30u, 50u}, std::pair{70u, 10u},
+                                  std::pair{64u, 44u}, std::pair{92u, 54u}})
+        expect_pixel(frame, WIDTH, x, y, BACKGROUND_PIXEL);
+    expect_pixel(frame, WIDTH, 84, 42, {61, 97, 149, 255});
+
+    // Compare interpolation and source-over independently both on the blue
+    // bottom-right texel and over background beyond the textured rectangle.
+    auto blended = [](unsigned x, Pixel dst) -> Pixel {
+        double fraction = (x + 0.5 - 58) / 24;
+        constexpr double ALPHA = 128.0 / 255.0;
+        return {quantize_byte((1 - fraction) * ALPHA + dst[0] / 255.0 * (1 - ALPHA)),
+                quantize_byte(fraction * ALPHA + dst[1] / 255.0 * (1 - ALPHA)),
+                quantize_byte(dst[2] / 255.0 * (1 - ALPHA)), 255};
+    };
+    expect_pixel(frame, WIDTH, 65, 16, blended(65, texel(2, 0)));
+    expect_pixel(frame, WIDTH, 76, 16, blended(76, BACKGROUND_PIXEL));
+}
+
 TEST_F(VulkanRendererRegression, RepeatedPingPongPassesSamplePreviousResult) {
     repeated_passes();
 }
