@@ -24,8 +24,9 @@ struct ThreadedRendererState;
 // frontend calls; no commands except retirement execute after that failure.
 // Config/shader loading, scriptable setters, MSAA, float buffers and output
 // settings are synchronous barriers: recoverable errors return to the caller.
-// Shader getters perform an ordered barrier and return the actual backend
-// result, retaining any preceding asynchronous error for the fallible channel.
+// Shader getters return no value if the backend is released or a pending frame
+// prevents the ordered barrier. Otherwise they return the backend result,
+// retaining any preceding asynchronous error for the fallible channel.
 class ThreadedRenderer final : public Renderer {
 public:
     struct FrameTicket {

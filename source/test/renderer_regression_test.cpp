@@ -541,14 +541,18 @@ protected:
     }
 
     void effect(char const* name, Json const& config, char const* body) {
+        effect(*renderer, name, config, body);
+    }
+
+    void effect(Renderer& target, char const* name, Json const& config, char const* body) {
         std::string fragment = "#version 450\nlayout(location=0) in vec2 uv;\nlayout(location=1) "
                                "in vec4 color;\nlayout(location=0) out vec4 outColor;\n";
         fragment += "void main() { ";
         fragment += body;
         fragment += " }\n";
-        checked(renderer->load_effect_config(String(std::string_view(name)), config,
-                                             {{"vertex", String(std::string_view(gVkVertex))},
-                                              {"fragment", String(fragment)}}));
+        checked(target.load_effect_config(String(std::string_view(name)), config,
+                                          {{"vertex", String(std::string_view(gVkVertex))},
+                                           {"fragment", String(fragment)}}));
     }
 
     void bundled_effect(String const& name, Json const& config) {
@@ -632,6 +636,10 @@ protected:
 
     std::vector<Pixel> pixels(unsigned width = WIDTH, unsigned height = HEIGHT) {
         checked(renderer->finish_frame());
+        return present_pixels(width, height);
+    }
+
+    std::vector<Pixel> present_pixels(unsigned width = WIDTH, unsigned height = HEIGHT) {
         ImDrawData empty;
         auto& native = static_cast<VulkanRenderer&>(*renderer);
         EXPECT_TRUE(checked(native.present(empty)));
@@ -785,6 +793,92 @@ protected:
         }
     }
 };
+
+TEST_F(VulkanRendererRegression, ThreadedShaderLoadReportsFailureAndAllowsOrderedRetry) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    StringMap<String> stages{{"vertex", String(std::string_view(gVkVertex))}};
+    auto config = json("{}");
+    checked(frontend.set_scissor_rect(RectI(2, 3, 14, 17)));
+    EXPECT_FALSE(frontend.load_effect_config("retry", config, stages));
+    EXPECT_EQ(renderer->scissor_rect(), RectI(2, 3, 14, 17));
+    EXPECT_FALSE(checked(frontend.switch_effect_config("retry")));
+    stages["fragment"] = "#version 450\nlayout(location=0) out vec4 outColor;"
+                         "void main(){outColor=vec4(1);}";
+    auto retry = std::async(std::launch::async,
+                            [&] { return frontend.load_effect_config("retry", config, stages); });
+    while (retry.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+        dispatcher.drain();
+        std::this_thread::yield();
+    }
+    checked(retry.get());
+    EXPECT_TRUE(checked(frontend.switch_effect_config("retry")));
+    checked(frontend.set_scissor_rect({}));
+    checked(frontend.load_effect_config("again", config, stages));
+    EXPECT_FALSE(renderer->scissor_rect());
+}
+
+TEST_F(VulkanRendererRegression, ThreadedGetterRetainsAsynchronousFailure) {
+    effect("probe", json(R"({
+        "effectParameters":{
+            "value":{"type":"int","uniform":"probeValue","default":37,"scriptable":true},
+            "mode":{"type":"int","uniform":"probeMode","default":1}
+        }
+    })"),
+           "outColor = vec4(float(probeValue + probeMode));");
+    select("probe");
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    auto const value = std::optional<RenderEffectParameter>{37};
+    auto const rect = RectI(2, 3, 14, 17);
+    checked(frontend.set_scissor_rect(rect));
+    EXPECT_EQ(frontend.get_effect_scriptable_parameter("probe", "value"), value);
+    EXPECT_EQ(renderer->scissor_rect(), rect);
+    EXPECT_FALSE(frontend.get_effect_scriptable_parameter("probe", "missing"));
+
+    checked(frontend.set_effect_parameter("mode", false));
+    auto failure = frontend.drain();
+    ASSERT_FALSE(failure);
+    auto const firstError = failure.error().what();
+    EXPECT_NE(firstError.find("'mode' parameter type mismatch"), std::string::npos);
+
+    EXPECT_EQ(frontend.get_effect_scriptable_parameter("probe", "value"), value);
+    auto next = frontend.set_main_hdr(false);
+    ASSERT_FALSE(next);
+    EXPECT_EQ(next.error().what(), firstError);
+}
+
+TEST_F(VulkanRendererRegression, ThreadedGetterRejectsPendingFrame) {
+    effect("probe", json(R"({
+        "effectParameters":{
+            "value":{"type":"int","uniform":"probeValue","default":37,"scriptable":true}
+        }
+    })"),
+           "outColor = vec4(float(probeValue));");
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    checked(frontend.start_frame());
+    checked(frontend.finish_frame());
+    auto const ticket = frontend.frame_ticket();
+
+    EXPECT_FALSE(frontend.get_effect_scriptable_parameter("probe", "value"));
+    auto result = frontend.consume_frame(ticket);
+    ASSERT_FALSE(result);
+    auto const firstError = result.error().what();
+    EXPECT_NE(firstError.find("before pending frame consumption"), std::string::npos);
+    EXPECT_FALSE(frontend.retire(ticket));
+}
+
+TEST_F(VulkanRendererRegression, ThreadedGetterAfterReleaseReturnsNoValue) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    checked(frontend.release_resources());
+
+    EXPECT_FALSE(frontend.get_effect_scriptable_parameter("probe", "value"));
+    auto next = frontend.set_main_hdr(false);
+    ASSERT_FALSE(next);
+    EXPECT_NE(next.error().what().find("renderer has been released"), std::string::npos);
+}
 
 TEST_F(VulkanRendererRegression, ApplicationRebindsRendererBeforeFallibleInitialization) {
     MainThreadDispatcher dispatcher;
@@ -2118,6 +2212,112 @@ TEST_F(VulkanRendererRegression, AtlasAcceptsNewPixelsBetweenBatchesInOneFrame) 
     auto image = pixels();
     expect_pixel(image, WIDTH, WIDTH / 4, HEIGHT / 2, {255, 0, 0, 255});
     expect_pixel(image, WIDTH, 3 * WIDTH / 4, HEIGHT / 2, {0, 255, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, ThreadedEffectTextureRejectsMalformedViewsInOrder) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    effect(threaded, "upload", json(R"({
+        "effectTextures":{"map":{"textureUniform":"sampleMap"}},
+        "effectParameters":{"mode":{"type":"int","uniform":"probeMode","default":1}}
+    })"),
+           R"(
+        vec4 sampleValue = texelFetch(sampleMap, ivec2(0), 0);
+        outColor = vec4(sampleValue.rgb + (1.0 - sampleValue.a) * vec3(1, 0, 1), 1);
+    )");
+    constexpr unsigned STRIPE = WIDTH / 4;
+    auto draw = [&](unsigned stripe) {
+        threaded.render(RenderQuad(RectF(stripe * STRIPE, 0, (stripe + 1) * STRIPE, HEIGHT),
+                                   Vec4B::filled(255)));
+    };
+    auto red = Image::filled({1, 1}, {255, 0, 0, 255});
+    auto green = Image::filled({1, 1}, {0, 255, 0, 255});
+    checked(threaded.start_frame());
+    ASSERT_TRUE(checked(threaded.switch_effect_config("upload")));
+    checked(threaded.set_effect_texture("map", red));
+    draw(0);
+
+    constexpr std::array<std::uint8_t, 5> BROKEN{0, 0, 255, 255, 0};
+    ImageView invalid(red);
+    invalid.data = BROKEN;
+    auto oversized = threaded.set_effect_texture("map", invalid);
+    ASSERT_FALSE(oversized);
+    EXPECT_NE(oversized.error().what().find("byte count"), std::string::npos);
+    invalid.data = std::span(BROKEN).first(3);
+    EXPECT_FALSE(threaded.set_effect_texture("map", invalid));
+    invalid.size = {0, 1};
+    EXPECT_FALSE(threaded.set_effect_texture("map", invalid));
+    invalid.data = {};
+    constexpr unsigned MAX = std::numeric_limits<unsigned>::max();
+    invalid.size = {MAX, MAX};
+    auto overflow = threaded.set_effect_texture("map", invalid);
+    ASSERT_FALSE(overflow);
+    EXPECT_NE(overflow.error().what().find("addressable storage"), std::string::npos);
+    draw(1);
+
+    checked(threaded.set_effect_texture("map", green));
+    draw(2);
+    ImageView empty;
+    empty.size = {0, 3};
+    checked(threaded.set_effect_texture("map", empty));
+    draw(3);
+    checked(threaded.finish_frame());
+    auto ticket = threaded.frame_ticket();
+    checked(threaded.consume_frame(ticket));
+    auto frame = present_pixels();
+    checked(threaded.retire(ticket));
+    expect_pixel(frame, WIDTH, STRIPE / 2, HEIGHT / 2, {255, 0, 0, 255});
+    expect_pixel(frame, WIDTH, 3 * STRIPE / 2, HEIGHT / 2, {255, 0, 0, 255});
+    expect_pixel(frame, WIDTH, 5 * STRIPE / 2, HEIGHT / 2, {0, 255, 0, 255});
+    expect_pixel(frame, WIDTH, 7 * STRIPE / 2, HEIGHT / 2, {255, 0, 255, 255});
+
+    ASSERT_TRUE(checked(threaded.switch_effect_config("upload")));
+    checked(threaded.set_effect_parameter("mode", 1.5f));
+    auto failure = threaded.drain();
+    ASSERT_FALSE(failure);
+    ASSERT_NE(failure.error().what().find("parameter type mismatch"), std::string::npos);
+    auto rejectedAfterFailure = threaded.set_effect_texture("map", invalid);
+    ASSERT_FALSE(rejectedAfterFailure);
+    EXPECT_EQ(rejectedAfterFailure.error().what(), failure.error().what());
+
+    ThreadedRenderer released(renderer, dispatcher);
+    checked(released.release_resources());
+    auto rejectedAfterRelease = released.set_effect_texture("map", invalid);
+    ASSERT_FALSE(rejectedAfterRelease);
+    EXPECT_NE(rejectedAfterRelease.error().what().find("released"), std::string::npos);
+}
+
+TEST_F(VulkanRendererRegression, ThreadedEffectTextureSnapshotsSlotLayoutChanges) {
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    effect(threaded, "upload", json(R"({"effectTextures":{"map":{"textureUniform":"sampleMap"}}})"),
+           R"(
+        ivec2 point = ivec2(textureSize(sampleMap, 0).x - 1, 0);
+        outColor = texelFetch(sampleMap, point, 0);
+    )");
+    auto verify_upload = [&](Image source, Pixel expected) {
+        checked(threaded.start_frame());
+        ASSERT_TRUE(checked(threaded.switch_effect_config("upload")));
+        checked(threaded.set_effect_texture("map", source));
+        threaded.render(RenderQuad(RectF(0, 0, WIDTH, HEIGHT), Vec4B::filled(255)));
+        checked(threaded.finish_frame());
+        // Reuse and then free the producer's memory before main replays the command.
+        std::ranges::fill(source.span(), 0);
+        source = Image();
+        auto ticket = threaded.frame_ticket();
+        checked(threaded.consume_frame(ticket));
+        auto frame = present_pixels();
+        checked(threaded.retire(ticket));
+        expect_pixel(frame, WIDTH, WIDTH / 2, HEIGHT / 2, expected);
+    };
+    auto wide = Image::filled({2, 1}, {255, 0, 0, 255});
+    wide.set32(1, 0, {0, 255, 0, 255});
+    verify_upload(Image::filled({1, 1}, {255, 0, 0, 255}), {255, 0, 0, 255});
+    verify_upload(std::move(wide), {0, 255, 0, 255});
+    verify_upload(Image::filled({1, 1}, {0, 0, 255, 255}), {0, 0, 255, 255});
+    verify_upload(Image::filled({1, 1}, {255, 255, 0, 255}), {255, 255, 0, 255});
+    verify_upload(float_image({1, 1}, std::array<RgbF, 1>{RgbF{0, 1, 1}}), {0, 255, 255, 255});
+    verify_upload(Image::filled({1, 1}, {255, 0, 0, 255}, PixelFormat::BGRA32), {0, 0, 255, 255});
 }
 
 TEST_F(VulkanRendererRegression, EffectTextureReplacementPreservesTheEarlierBatch) {

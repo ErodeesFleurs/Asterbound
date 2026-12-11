@@ -22,7 +22,6 @@ enum class Operation {
     End,
     Resize,
     Config,
-    EffectConfig,
     Parameter,
     Scriptable,
     EffectTexture,
@@ -76,11 +75,6 @@ struct NamedValue {
     String effect;
     RenderEffectParameter parameter = 0.0f;
 };
-struct ShaderConfig {
-    String name;
-    Json config;
-    StringMap<String> shaders;
-};
 struct OwnedImage {
     OwnedImage() = default;
     explicit OwnedImage(Image const& source) : image(source) {}
@@ -92,7 +86,26 @@ struct OwnedImage {
 };
 struct EffectImage {
     String name;
-    OwnedImage pixels;
+    Vec2U size;
+    PixelFormat format = PixelFormat::RGBA32;
+    std::vector<std::uint8_t> pixels;
+
+    void capture(ImageView const& source) {
+        // Reuse by byte count, including equal-size changes in dimensions or format.
+        if (pixels.size() == source.data.size())
+            std::ranges::copy(source.data, pixels.begin());
+        else
+            pixels = std::vector(source.data.begin(), source.data.end());
+        size = source.size;
+        format = source.format;
+    }
+    ImageView view() const {
+        ImageView image;
+        image.size = size;
+        image.format = format;
+        image.data = pixels;
+        return image;
+    }
 };
 struct CommandSlot {
     std::vector<Command> commands;
@@ -102,7 +115,6 @@ struct CommandSlot {
     std::vector<NamedValue> namedValues;
     std::size_t namedCount = 0;
     std::vector<Json> configs;
-    std::vector<ShaderConfig> shaderConfigs;
     std::vector<RenderOutputSettings> outputSettings;
     // Creation uploads are released after consumption. Only recurring effect
     // uploads retain pixel storage, independently of the command high-water mark.
@@ -139,7 +151,6 @@ struct CommandSlot {
         namedCount = 0;
         effectImageCount = 0;
         configs.clear();
-        shaderConfigs.clear();
         outputSettings.clear();
         creationImages.clear();
     }
@@ -232,11 +243,6 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
             return std::unexpected(std::move(captured.error()));
         return std::ref(writing().append(operation));
     }
-    static void copy_image(Image& destination, ImageView source) {
-        if (destination.size() != source.size || destination.pixel_format() != source.format)
-            destination.reset(source.size, source.format);
-        std::copy_n(source.data.begin(), destination.span().size(), destination.span().begin());
-    }
     std::expected<TexturePtr, StarException> texture(Image const& image,
                                                      TextureAddressing addressing,
                                                      TextureFiltering filtering,
@@ -253,7 +259,9 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
         return captured;
     }
     std::expected<void, StarException> execute(CommandSlot& slot);
-    std::expected<void, StarException> synchronize() {
+    std::expected<void, StarException> check_synchronous_access() const {
+        if (!backend)
+            return std::unexpected(RendererException("Threaded renderer has been released"));
         // Main services update N+1 RPCs after pending N's backend/ImGui/swap.
         for (auto const& slot : slots) {
             auto state = slot.status.load(std::memory_order_acquire);
@@ -261,9 +269,18 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
                 return std::unexpected(RendererException(
                     "Renderer barrier serviced before pending frame consumption"));
         }
+        return {};
+    }
+    std::expected<void, StarException> flush_synchronous_commands() {
         auto result = execute(writing());
         writing().reset();
         return result;
+    }
+    std::expected<void, StarException> synchronize() {
+        auto access = check_synchronous_access();
+        if (!access)
+            return access;
+        return flush_synchronous_commands();
     }
     std::expected<void, StarException> barrier() {
         auto captured = capture_immediate();
@@ -272,14 +289,22 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
         return dispatcher.invoke([this] { return synchronize(); });
     }
     template <typename Function>
-    auto query(Function&& function) {
+    auto query(Function&& function) -> std::invoke_result_t<Function&, NativeRenderer&> {
+        using Result = std::invoke_result_t<Function&, NativeRenderer&>;
+        if (!active.load(std::memory_order_acquire))
+            return {};
         auto captured = capture_immediate();
         if (!captured)
             fail(std::move(captured.error()));
-        // function is a synchronous stack-owned request with owned string values.
-        // Execute the ordered barrier and actual getter in one main-thread visit.
-        return dispatcher.invoke([this, &function] {
-            auto result = synchronize();
+        // invoke waits for completion, so the request may borrow its caller's arguments.
+        return dispatcher.invoke([this, &function]() -> Result {
+            auto access = check_synchronous_access();
+            if (!access) {
+                fail(std::move(access.error()));
+                return {};
+            }
+            // A prior asynchronous failure must not mask the reachable backend's value.
+            auto result = flush_synchronous_commands();
             if (!result)
                 fail(std::move(result.error()));
             return std::invoke(function, *backend);
@@ -462,12 +487,6 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                     return backend->set_screen_size(command.size);
                 case Operation::Config:
                     return backend->load_config(slot.configs[command.payload]);
-                case Operation::EffectConfig:
-                    {
-                        auto const& payload = slot.shaderConfigs[command.payload];
-                        return backend->load_effect_config(payload.name, payload.config,
-                                                           payload.shaders);
-                    }
                 case Operation::Parameter:
                     {
                         auto const& payload = slot.namedValues[command.payload];
@@ -483,8 +502,7 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                 case Operation::EffectTexture:
                     {
                         auto const& payload = slot.effectImages[command.payload];
-                        return backend->set_effect_texture(payload.name,
-                                                           ImageView(payload.pixels.image));
+                        return backend->set_effect_texture(payload.name, payload.view());
                     }
                 case Operation::Switch:
                     {
@@ -722,14 +740,16 @@ std::expected<void, StarException> ThreadedRenderer::load_config(Json const& con
 std::expected<void, StarException>
 ThreadedRenderer::load_effect_config(String const& name, Json const& config,
                                      StringMap<String> const& shaders) {
-    auto command = state_->append(Operation::EffectConfig);
-    if (!command)
-        return std::unexpected(std::move(command.error()));
-    auto& payloads = state_->writing().shaderConfigs;
-    command->get().payload = payloads.size();
-    payloads.push_back(ShaderConfig{name, config, shaders});
-    command->get().synchronous = true;
-    auto result = state_->barrier();
+    if (auto ready = state_->status(); !ready)
+        return ready;
+    if (auto captured = state_->capture_immediate(); !captured)
+        return captured;
+    // The worker waits for invoke; no shader source needs to outlive this call.
+    auto result = state_->dispatcher.invoke([&] {
+        if (auto ordered = state_->synchronize(); !ordered)
+            return ordered;
+        return state_->backend->load_effect_config(name, config, shaders);
+    });
     if (result)
         state_->knownEffects[name] = true;
     return result;
@@ -760,18 +780,29 @@ ThreadedRenderer::set_effect_scriptable_parameter(String const& effect, String c
 }
 std::optional<RenderEffectParameter>
 ThreadedRenderer::get_effect_scriptable_parameter(String const& effect, String const& name) {
-    return state_->query([effect = String(effect), name = String(name)](NativeRenderer& backend) {
+    return state_->query([&effect, &name](NativeRenderer& backend) {
         return backend.get_effect_scriptable_parameter(effect, name);
     });
 }
 std::expected<void, StarException> ThreadedRenderer::set_effect_texture(String const& name,
                                                                         ImageView const& image) {
-    auto command = state_->append(Operation::EffectTexture);
-    if (!command)
-        return std::unexpected(std::move(command.error()));
-    auto& payload = state_->writing().effect_image(command->get());
+    auto ready = state_->status();
+    if (!ready)
+        return std::unexpected(std::move(ready.error()));
+
+    auto bytes = Image::size_bytes(image.size, image.format);
+    if (!bytes)
+        return std::unexpected(std::move(bytes.error()));
+    if (image.data.size() != *bytes)
+        return std::unexpected(RendererException("Invalid effect texture image byte count"));
+
+    auto captured = state_->capture_immediate();
+    if (!captured)
+        return std::unexpected(std::move(captured.error()));
+    auto& slot = state_->writing();
+    auto& payload = slot.effect_image(slot.append(Operation::EffectTexture));
     payload.name = name;
-    ThreadedRendererState::copy_image(payload.pixels.image, image);
+    payload.capture(image);
     return {};
 }
 std::expected<bool, StarException> ThreadedRenderer::switch_effect_config(String const& name) {
