@@ -9,21 +9,24 @@ export namespace Star {
 // Owner-thread deadline bookkeeping only; callers supply a monotonic time point.
 // Double-second deadlines preserve the original absolute-second rounding after
 // conversion from the caller's quantized microseconds. No clock reads live here.
+// Deadline comparisons must observe rounded sums, not fast-math reassociations.
+#pragma float_control(precise, on, push)
 class FixedScheduler {
+    using Duration = std::chrono::duration<double>;
+    using TimePoint = std::chrono::time_point<std::chrono::steady_clock, Duration>;
 public:
-    static constexpr std::chrono::duration<double> MAXIMUM_DEBT{0.25};
-    static constexpr std::chrono::duration<double> MAXIMUM_SLEEP{0.05};
+    static constexpr Duration MAXIMUM_DEBT{0.25};
+    static constexpr Duration MAXIMUM_SLEEP{0.05};
 
     explicit FixedScheduler(double updateRate = 60.0, double renderRate = 0.0)
-        : updatePeriod_(1.0 / updateRate),
-          renderPeriod_(renderRate > 0.0 ? 1.0 / renderRate : 0.0) {}
+        : updatePeriod_(period_for_(updateRate).value_or(Duration(1.0 / 60.0))),
+          renderPeriod_(period_for_(renderRate).value_or(Duration::zero())) {}
 
     // Start with no logic debt and an immediately eligible render. There is no
     // previous simulation sample until the first update, so initial alpha is 1.
-    void
-    reset(std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now) {
+    void reset(TimePoint now) {
         lastObserved_ = now;
-        nextUpdate_ = now + updatePeriod_;
+        nextUpdate_ = after_(now + updatePeriod_, now);
         nextRender_ = now;
         ++updateEpoch_;
         hasUpdated_ = false;
@@ -31,27 +34,23 @@ public:
         ++epoch_;
     }
 
-    void set_update_rate(
-        double rate,
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now) {
-        if (!is_finite(rate) || rate <= 0.0)
-            return;
-        std::chrono::duration<double> period(1.0 / rate);
-        if (period != updatePeriod_) {
-            updatePeriod_ = period;
+    void set_update_rate(double rate, TimePoint now) {
+        if (auto period = period_for_(rate); period && *period != updatePeriod_) {
+            updatePeriod_ = *period;
             reset(now);
         }
     }
 
-    void set_render_rate(
-        double rate,
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now) {
-        if (!is_finite(rate) || rate < 0.0)
+    void set_render_rate(double rate, TimePoint now) {
+        if (!is_finite(rate))
             return;
-        std::chrono::duration<double> period(rate > 0.0 ? 1.0 / rate : 0.0);
-        if (period != renderPeriod_) {
+        // Exact signed zero means uncapped; a subnormal with an overflowing reciprocal does not.
+        auto period = (std::bit_cast<std::uint64_t>(rate) << 1) == 0
+                          ? std::optional(Duration::zero())
+                          : period_for_(rate);
+        if (period && *period != renderPeriod_) {
             observe_(now);
-            renderPeriod_ = period;
+            renderPeriod_ = *period;
             nextRender_ = now;
             ++epoch_;
         }
@@ -60,17 +59,14 @@ public:
     // Reserve 0..maxFrameSkip+1 fixed updates. If the bounded batch cannot pay
     // the debt, discard whole overdue ticks while retaining the fractional phase
     // and invalidate presentation history. Never turn a stall into unbounded work.
-    unsigned updates_due(
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now,
-        unsigned maxFrameSkip) {
+    unsigned updates_due(TimePoint now, unsigned maxFrameSkip) {
         observe_(now);
         if (now < nextUpdate_)
             return 0;
-        double due = std::floor((now - nextUpdate_) / updatePeriod_) + 1.0;
+        double due = advance_(nextUpdate_, now, updatePeriod_);
         unsigned limit =
             maxFrameSkip == std::numeric_limits<unsigned>::max() ? maxFrameSkip : maxFrameSkip + 1;
         unsigned count = static_cast<unsigned>(std::min(due, static_cast<double>(limit)));
-        nextUpdate_ += due * updatePeriod_;
         hasUpdated_ = true;
         if (due > count)
             ++epoch_;
@@ -79,19 +75,17 @@ public:
 
     // Consume one render deadline at frame START, not after a potentially
     // blocking present. Missed render slots are skipped rather than caught up.
-    bool begin_render(
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now) {
+    bool begin_render(TimePoint now) {
         observe_(now);
-        if (renderPeriod_ > std::chrono::duration<double>::zero() && now < nextRender_)
-            return false;
-        if (renderPeriod_ > std::chrono::duration<double>::zero())
-            nextRender_ += (std::floor((now - nextRender_) / renderPeriod_) + 1.0) * renderPeriod_;
+        if (renderPeriod_ != Duration::zero()) {
+            if (now < nextRender_)
+                return false;
+            advance_(nextRender_, now, renderPeriod_);
+        }
         return true;
     }
 
-    float interpolation(
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now)
-        const {
+    float interpolation(TimePoint now) const {
         if (!hasUpdated_)
             return 1.0f;
         return static_cast<float>(std::clamp(1.0 - (nextUpdate_ - now) / updatePeriod_, 0.0, 1.0));
@@ -101,21 +95,18 @@ public:
     // deadline this returns zero, so VSync cannot incur a second frame delay.
     // Bound idle waits so events, audio errors, and quit remain serviced even
     // when both configured rates are low.
-    std::chrono::duration<double> sleep_time(
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now) {
+    Duration sleep_time(TimePoint now) {
         observe_(now);
-        auto next = renderPeriod_ > std::chrono::duration<double>::zero()
-                        ? std::min(nextUpdate_, nextRender_)
-                        : now;
-        return std::clamp(next - now, std::chrono::duration<double>::zero(), MAXIMUM_SLEEP);
+        if (renderPeriod_ == Duration::zero())
+            return Duration::zero();
+        return bounded_wait_(std::min(nextUpdate_, nextRender_), now);
     }
 
     // While a sealed frame is being presented, only simulation can become due.
     // An unlimited render rate must not turn that backpressure into a busy loop.
-    std::chrono::duration<double> update_sleep_time(
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now) {
+    Duration update_sleep_time(TimePoint now) {
         observe_(now);
-        return std::clamp(nextUpdate_ - now, std::chrono::duration<double>::zero(), MAXIMUM_SLEEP);
+        return bounded_wait_(nextUpdate_, now);
     }
 
     std::uint64_t epoch() const {
@@ -125,8 +116,40 @@ public:
         return updateEpoch_;
     }
 private:
-    void observe_(
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> now) {
+    static std::optional<Duration> period_for_(double rate) {
+        if (!is_finite(rate) || rate <= 0.0)
+            return {};
+        Duration period(1.0 / rate);
+        if (!is_finite(period.count()))
+            return {};
+        return period;
+    }
+
+    static Duration bounded_wait_(TimePoint deadline, TimePoint now) {
+        return std::clamp(deadline - now, Duration::zero(), MAXIMUM_SLEEP);
+    }
+
+    static TimePoint after_(TimePoint deadline, TimePoint now) {
+        if (deadline > now)
+            return deadline;
+        // A sub-ULP period can round an absolute deadline back onto the sampled instant.
+        return TimePoint(Duration(
+            std::nextafter(now.time_since_epoch().count(), std::numeric_limits<double>::max())));
+    }
+
+    static double advance_(TimePoint& deadline, TimePoint now, Duration period) {
+        auto elapsed = now - deadline;
+        if (elapsed < period) {
+            deadline = after_(deadline + period, now);
+            return 1.0;
+        }
+        double due = std::floor(elapsed / period) + 1.0;
+        // A capped render may remain suspended long enough for the quotient to overflow.
+        deadline = after_(is_finite(due) ? deadline + due * period : now, now);
+        return due;
+    }
+
+    void observe_(TimePoint now) {
         if (!initialized_) {
             reset(now);
         } else if (now < lastObserved_ || now - lastObserved_ > MAXIMUM_DEBT ||
@@ -139,16 +162,16 @@ private:
         lastObserved_ = now;
     }
 
-    std::chrono::duration<double> updatePeriod_;
-    std::chrono::duration<double> renderPeriod_;
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>
-        lastObserved_{};
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> nextUpdate_{};
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> nextRender_{};
+    Duration updatePeriod_;
+    Duration renderPeriod_;
+    TimePoint lastObserved_{};
+    TimePoint nextUpdate_{};
+    TimePoint nextRender_{};
     std::uint64_t epoch_ = 0;
     std::uint64_t updateEpoch_ = 0;
     bool initialized_ = false;
     bool hasUpdated_ = false;
 };
+#pragma float_control(pop)
 
 }  // namespace Star

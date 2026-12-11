@@ -86,6 +86,21 @@ TEST(FixedSchedulerTest, BoundedCatchupDropsOnlyWholeOverdueTicks) {
     EXPECT_EQ(scheduler.epoch(), 4u);
 }
 
+TEST(FixedSchedulerTest, MaximumFrameSkipSaturatesAndConsumesOverdueTicks) {
+    constexpr double RATE{0x1p36};
+    constexpr unsigned MAX_FRAME_SKIP{std::numeric_limits<unsigned>::max()};
+    FixedScheduler scheduler{RATE, 0.0};
+    scheduler.reset(scheduler_time(0.0));
+    auto updateEpoch = scheduler.update_epoch();
+
+    // An eighth of a second accumulates 2^33 ticks without a clock-gap reset.
+    auto now = scheduler_time(0.125);
+    EXPECT_EQ(scheduler.updates_due(now, MAX_FRAME_SKIP), MAX_FRAME_SKIP);
+    EXPECT_EQ(scheduler.update_epoch(), updateEpoch);
+    EXPECT_EQ(scheduler.updates_due(now, MAX_FRAME_SKIP), 0u);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.125 + 1.0 / RATE), MAX_FRAME_SKIP), 1u);
+}
+
 TEST(FixedSchedulerTest, RenderCapSwitchPreservesLogicDeadlineAndPhase) {
     FixedScheduler scheduler(64.0, 128.0);
     scheduler.reset(scheduler_time(0.0));
@@ -111,6 +126,7 @@ TEST(FixedSchedulerTest, RenderCapSwitchPreservesLogicDeadlineAndPhase) {
     EXPECT_TRUE(scheduler.begin_render(scheduler_time(now)));
     EXPECT_TRUE(scheduler.begin_render(scheduler_time(now)));
     EXPECT_DOUBLE_EQ(scheduler.sleep_time(scheduler_time(now)).count(), 0.0);
+    EXPECT_DOUBLE_EQ(scheduler.update_sleep_time(scheduler_time(now)).count(), 1.0 / 128.0);
     EXPECT_EQ(scheduler.updates_due(scheduler_time(4.0 / 128.0), 5), 1u);
     EXPECT_FLOAT_EQ(scheduler.interpolation(scheduler_time(4.0 / 128.0)), 0.0f);
 }
@@ -122,6 +138,7 @@ TEST(FixedSchedulerTest, LongClockGapAndClockReversalResetPresentation) {
     EXPECT_FLOAT_EQ(scheduler.interpolation(scheduler_time(1.0 + 1.0 / 64.0)), 0.0f);
 
     EXPECT_EQ(scheduler.updates_due(scheduler_time(2.0), 5), 1u);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(2.0), 5), 0u);
     EXPECT_EQ(scheduler.epoch(), 2u);
     EXPECT_EQ(scheduler.update_epoch(), 2u);
     EXPECT_FLOAT_EQ(scheduler.interpolation(scheduler_time(2.0)), 0.0f);
@@ -176,17 +193,71 @@ TEST(FixedSchedulerTest, UpdateRateChangeRebasesWithoutAnImmediateExtraTick) {
     EXPECT_FLOAT_EQ(scheduler.interpolation(scheduler_time(4.0 / 128.0)), 0.0f);
 }
 
-TEST(FixedSchedulerTest, InvalidRateChangesLeaveTheScheduleUntouched) {
-    FixedScheduler scheduler(64.0, 128.0);
-    scheduler.reset(scheduler_time(0.0));
-    for (double invalid : {-1.0, std::numeric_limits<double>::infinity(),
-                           std::numeric_limits<double>::quiet_NaN()}) {
-        scheduler.set_render_rate(invalid, scheduler_time(0.0));
-        scheduler.set_update_rate(invalid, scheduler_time(0.0));
+TEST(FixedSchedulerTest, InvalidConstructorRatesFallBackIndependently) {
+    auto start = scheduler_time(0.0);
+    for (double invalid :
+         {0.0, -1.0, std::numeric_limits<double>::infinity(),
+          std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::denorm_min()}) {
+        SCOPED_TRACE(invalid);
+
+        FixedScheduler invalidUpdate{invalid, 128.0};
+        invalidUpdate.reset(start);
+        EXPECT_TRUE(invalidUpdate.begin_render(start));
+        EXPECT_FALSE(invalidUpdate.begin_render(start));
+        EXPECT_EQ(invalidUpdate.updates_due(scheduler_time(1.0 / 64.0), 5), 0u);
+        EXPECT_EQ(invalidUpdate.updates_due(scheduler_time(1.0 / 60.0), 5), 1u);
+
+        FixedScheduler invalidRender{64.0, invalid};
+        invalidRender.reset(start);
+        EXPECT_TRUE(invalidRender.begin_render(start));
+        EXPECT_TRUE(invalidRender.begin_render(start));
+        EXPECT_EQ(invalidRender.updates_due(scheduler_time(1.0 / 64.0), 5), 1u);
     }
-    scheduler.set_update_rate(0.0, scheduler_time(0.0));
-    EXPECT_EQ(scheduler.epoch(), 1u);
-    EXPECT_EQ(scheduler.updates_due(scheduler_time(1.0 / 64.0), 5), 1u);
+}
+
+TEST(FixedSchedulerTest, SubUlpPeriodsDoNotMakeTheSameInstantDueTwice) {
+    constexpr double ORIGIN{0x1p40};
+    constexpr double RATE{0x1p900};
+    FixedScheduler scheduler{RATE, RATE};
+    auto start = scheduler_time(ORIGIN);
+    scheduler.reset(start);
+
+    EXPECT_EQ(scheduler.updates_due(start, 5), 0u);
+    EXPECT_EQ(scheduler.updates_due(start, 5), 0u);
+    EXPECT_TRUE(scheduler.begin_render(start));
+    EXPECT_FALSE(scheduler.begin_render(start));
+
+    auto later = scheduler_time(std::nextafter(ORIGIN, std::numeric_limits<double>::max()));
+    EXPECT_GT(scheduler.updates_due(later, 5), 0u);
+    EXPECT_EQ(scheduler.updates_due(later, 5), 0u);
+    EXPECT_TRUE(scheduler.begin_render(later));
+    EXPECT_FALSE(scheduler.begin_render(later));
+}
+
+TEST(FixedSchedulerTest, InvalidRateChangesLeaveTheScheduleUntouched) {
+    FixedScheduler scheduler{64.0, 128.0};
+    scheduler.reset(scheduler_time(0.0));
+    auto tick = scheduler_time(1.0 / 64.0);
+    ASSERT_EQ(scheduler.updates_due(tick, 5), 1u);
+    ASSERT_TRUE(scheduler.begin_render(tick));
+    auto epoch = scheduler.epoch();
+    auto updateEpoch = scheduler.update_epoch();
+    auto now = scheduler_time(5.0 / 256.0);
+
+    for (double invalid :
+         {-1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN(),
+          std::numeric_limits<double>::denorm_min()}) {
+        scheduler.set_render_rate(invalid, now);
+        scheduler.set_update_rate(invalid, now);
+    }
+    scheduler.set_update_rate(0.0, now);
+
+    EXPECT_EQ(scheduler.epoch(), epoch);
+    EXPECT_EQ(scheduler.update_epoch(), updateEpoch);
+    EXPECT_FLOAT_EQ(scheduler.interpolation(now), 0.25f);
+    EXPECT_FALSE(scheduler.begin_render(now));
+    EXPECT_TRUE(scheduler.begin_render(scheduler_time(3.0 / 128.0)));
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(2.0 / 64.0), 5), 1u);
 }
 
 TEST(FixedSchedulerTest, LowRateIdleWaitStillServicesTheOuterLoop) {
@@ -219,4 +290,25 @@ TEST(FixedSchedulerTest, QuantizedMicrosecondInputsKeepAbsoluteDeadlines) {
     EXPECT_TRUE(scheduler.begin_render(start + std::chrono::microseconds(31'250)));
     EXPECT_EQ(scheduler.updates_due(start + std::chrono::microseconds(31'250), 5), 1u);
     EXPECT_EQ(scheduler.epoch(), 1u);
+}
+
+TEST(FixedSchedulerTest, NonBinaryPeriodsRetainTheirDeadlinesAfterLatePolls) {
+    FixedScheduler scheduler{60.0, 144.0};
+    auto start = scheduler_time(0.0);
+    scheduler.reset(start);
+    ASSERT_TRUE(scheduler.begin_render(start));
+
+    // Poll a microsecond either side of the rounded deadlines. The first late
+    // poll must consume only one slot and leave the second slot on schedule.
+    EXPECT_FALSE(scheduler.begin_render(scheduler_time(0.006944)));
+    EXPECT_TRUE(scheduler.begin_render(scheduler_time(0.013888)));
+    EXPECT_FALSE(scheduler.begin_render(scheduler_time(0.013888)));
+    EXPECT_TRUE(scheduler.begin_render(scheduler_time(0.013889)));
+
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.016666), 5), 0u);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.033333), 5), 1u);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.033333), 5), 0u);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.033334), 5), 1u);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.049999), 5), 0u);
+    EXPECT_EQ(scheduler.updates_due(scheduler_time(0.050000), 5), 1u);
 }
