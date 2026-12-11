@@ -38,6 +38,70 @@ import star.desktop_service_pc_steam;
 
 namespace Star {
 
+#if defined(STAR_ENABLE_STEAM_INTEGRATION) && defined(STAR_SYSTEM_LINUX)
+namespace {
+
+struct SteamLinuxProbe {
+    bool attemptSdk;
+    bool warnFlatpak;
+};
+
+std::expected<SteamLinuxProbe, StarException> probe_linux_steam(Logger& logger) {
+    auto flatpakDirectory = File::is_directory("/var/lib/flatpak/app/com.valvesoftware.Steam");
+    if (!flatpakDirectory)
+        return std::unexpected(std::move(flatpakDirectory.error()));
+    if (*flatpakDirectory) {
+        if (auto logged = logger.info("Steam flatpak is installed"); !logged)
+            return std::unexpected(std::move(logged.error()));
+    }
+
+    if (auto const* home = std::getenv("HOME"); home && *home) {
+        auto steamRoot = String::join_with("", String(std::string_view(home)), "/.steam");
+        if (!steamRoot)
+            return std::unexpected(std::move(steamRoot.error()));
+        auto steamDirectory = File::is_directory(*steamRoot);
+        if (!steamDirectory)
+            return std::unexpected(std::move(steamDirectory.error()));
+        if (*steamDirectory) {
+            if (!*flatpakDirectory)
+                return SteamLinuxProbe{.attemptSdk = true, .warnFlatpak = false};
+
+            // Native Steam can coexist with the system Flatpak. Resolve ~/.steam before
+            // deciding whether loading the SDK would follow a link into the Flatpak.
+            auto canonicalRoot = File::full_path(*steamRoot);
+            if (!canonicalRoot)
+                return std::unexpected(std::move(canonicalRoot.error()));
+            constexpr std::string_view FLATPAK_STEAM_APP_ID = "com.valvesoftware.Steam";
+            // Preserve the path search's UTF-8 errors before checking component boundaries.
+            auto hasAppId = canonicalRoot->contains(FLATPAK_STEAM_APP_ID);
+            if (!hasAppId)
+                return std::unexpected(std::move(hasAppId.error()));
+            bool pointsToFlatpak = *hasAppId && std::ranges::contains(
+                std::string_view(canonicalRoot->utf8()) | std::views::split('/'),
+                FLATPAK_STEAM_APP_ID, [](auto component) { return std::string_view(component); });
+            auto logged = pointsToFlatpak
+                ? logger.info("~/.steam points towards the installed flatpak")
+                : logger.info("~/.steam does not point towards the installed flatpak");
+            if (!logged)
+                return std::unexpected(std::move(logged.error()));
+            return SteamLinuxProbe{.attemptSdk = !pointsToFlatpak, .warnFlatpak = pointsToFlatpak};
+        }
+    }
+
+    // Flatpak does not create ~/.steam by default. Still attempt the SDK, but show the warning.
+    if (*flatpakDirectory)
+        return SteamLinuxProbe{.attemptSdk = true, .warnFlatpak = true};
+
+    if (auto logged =
+            logger.info("Could not find ~/.steam; Steam platform services will be unavailable!");
+        !logged)
+        return std::unexpected(std::move(logged.error()));
+    return SteamLinuxProbe{.attemptSdk = false, .warnFlatpak = false};
+}
+
+}  // namespace
+#endif
+
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
 std::uint64_t const DISCORD_CLIENT_ID = STAR_DISCORD_APPLICATION_ID;
 #endif
@@ -67,70 +131,11 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
     bool shouldLoadSteam = true;
 
 #ifdef STAR_SYSTEM_LINUX
-    // Flatpak doesn't create ~/.steam by default, which prevents
-    // SteamAPI from initializing...
-    //
-    // Flatpak also causes crashes should the user rectify this by
-    // symlinking.
-    //
-    // We'll determine if the user is using Flatpak for Steam here,
-    // so we can warn them about such issues.
-    shouldLoadSteam = true;
-
-    bool steamFlatpakInstalled = false;
-
-    auto flatpakDirectory = File::is_directory("/var/lib/flatpak/app/com.valvesoftware.Steam");
-    if (!flatpakDirectory)
-        return std::unexpected(std::move(flatpakDirectory.error()));
-    if (*flatpakDirectory) {
-        if (auto logged = logger.info("Steam flatpak is installed"); !logged)
-            return std::unexpected(std::move(logged.error()));
-        steamFlatpakInstalled = true;
-    }
-
-    auto steamRoot =
-        String::join_with("", String(std::string_view(std::getenv("HOME"))), "/.steam");
-    if (!steamRoot)
-        return std::unexpected(std::move(steamRoot.error()));
-    String steamRootPath = std::move(*steamRoot);
-    auto steamDirectory = File::is_directory(steamRootPath);
-    if (!steamDirectory)
-        return std::unexpected(std::move(steamDirectory.error()));
-    if (!*steamDirectory) {
-        if (steamFlatpakInstalled) {
-            steamIsFlatpak = true;
-        } else {
-            if (auto logged = logger.info(
-                    "Could not find ~/.steam; Steam platform services will be unavailable!");
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-            shouldLoadSteam = false;
-        }
-    } else {
-        // Account for the user having Steam installed as both a flatpak
-        // and normal.
-        if (steamFlatpakInstalled) {
-            // Check if ~/.steam points to a flatpak installation
-            auto steamAbsRootPath = File::full_path(steamRootPath);
-            if (!steamAbsRootPath)
-                return std::unexpected(std::move(steamAbsRootPath.error()));
-            auto isFlatpak = steamAbsRootPath->contains("com.valvesoftware.Steam");
-            if (!isFlatpak)
-                return std::unexpected(std::move(isFlatpak.error()));
-            if (*isFlatpak) {
-                if (auto logged = logger.info("~/.steam points towards the installed flatpak");
-                    !logged)
-                    return std::unexpected(std::move(logged.error()));
-                steamIsFlatpak = true;
-                shouldLoadSteam = false;
-            } else {
-                if (auto logged =
-                        logger.info("~/.steam does not point towards the installed flatpak");
-                    !logged)
-                    return std::unexpected(std::move(logged.error()));
-            }
-        }
-    }
+    auto probe = probe_linux_steam(logger);
+    if (!probe)
+        return std::unexpected(std::move(probe.error()));
+    shouldLoadSteam = probe->attemptSdk;
+    steamIsFlatpak = probe->warnFlatpak;
 #endif
 
     if (shouldLoadSteam) {
@@ -166,8 +171,6 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
 #endif
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    static std::int64_t const discordEventSleep = 3;
-
     discord::Core* discordCorePtr = nullptr;
     discord::Result res =
         discord::Core::Create(DISCORD_CLIENT_ID, DiscordCreateFlags_NoRequireDiscord,
@@ -186,7 +189,7 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
                                           "omit identity-dependent invitations",
                                           (int)res);
                     !logged)
-                    discordError = std::move(logged.error());
+                    publish_discord_error(std::move(logged.error()));
             } else {
                 discordCurrentUser = user;
             }
@@ -196,8 +199,8 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
         if (auto logged = logger.error("Failed to instantiate Discord core (err {})", (int)res);
             !logged)
             return std::unexpected(std::move(logged.error()));
-        discordError =
-            ApplicationException::format("Failed to instantiate Discord core (err {})", (int)res);
+        publish_discord_error(
+            ApplicationException::format("Failed to instantiate Discord core (err {})", (int)res));
     }
 
     if (discordAvailable) {
@@ -214,45 +217,43 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
                                     else if (level == discord::LogLevel::Warn)
                                         logged = state.logger.warn("[Discord]: {}", msg);
                                     if (!logged)
-                                        state.discordError = std::move(logged.error());
+                                        state.publish_discord_error(std::move(logged.error()));
                                 });
-        discordEventStopSource = std::stop_source{};
         auto eventThread =
             Thread::invoke("PcPlatformServices::discordEventThread",
-                           [&state = *this, stopToken = discordEventStopSource.get_token()]()
+                           [&state = *this, stop = discordEventStop.emplace().get_future()]()
                                -> std::expected<void, StarException> {
-                               while (!stopToken.stop_requested()) {
+                               // Poll immediately, then wait from the end of each SDK batch.
+                               for (auto delay = std::chrono::milliseconds::zero();
+                                    stop.wait_for(delay) == std::future_status::timeout;
+                                    delay = std::chrono::milliseconds(3)) {
                                    {
                                        std::lock_guard locker(state.discordMutex);
                                        auto result = state.discordCore->RunCallbacks();
                                        if (result != discord::Result::Ok) {
-                                           state.discordError = ApplicationException::
+                                           auto error = ApplicationException::
                                                format("Discord callback dispatch failed (err {})",
                                                       (int)result);
-                                           if (auto logged =
-                                                   state.logger.error("{}",
-                                                                      state.discordError->what());
+                                           if (auto logged = state.logger.error("{}", error.what());
                                                !logged) {
-                                               state.discordError = logged.error();
+                                               state.publish_discord_error(logged.error());
                                                return std::unexpected(std::move(logged.error()));
                                            }
+                                           state.publish_discord_error(std::move(error));
                                        }
                                        result = state.discordCore->LobbyManager().FlushNetwork();
                                        if (result != discord::Result::Ok) {
-                                           state.discordError = ApplicationException::
+                                           auto error = ApplicationException::
                                                format("Discord network flush failed (err {})",
                                                       (int)result);
-                                           if (auto logged =
-                                                   state.logger.error("{}",
-                                                                      state.discordError->what());
+                                           if (auto logged = state.logger.error("{}", error.what());
                                                !logged) {
-                                               state.discordError = logged.error();
+                                               state.publish_discord_error(logged.error());
                                                return std::unexpected(std::move(logged.error()));
                                            }
+                                           state.publish_discord_error(std::move(error));
                                        }
                                    }
-                                   std::this_thread::sleep_for(
-                                       std::chrono::milliseconds(discordEventSleep));
                                }
                                return {};
                            });
@@ -275,20 +276,34 @@ std::expected<void, StarException> PcPlatformServicesState::initialize_() {
 PcPlatformServicesState::~PcPlatformServicesState() {
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
     if (discordEventThread) {
-        discordEventStopSource.request_stop();
+        discordEventStop->set_value();
         auto finished = discordEventThread.finish();
         if (!finished)
             EmergencyLog::error("Could not finish Discord event thread: {}",
                                 finished.error().what());
     }
-    if (discordAvailable && discordError)
-        EmergencyLog::error("Unobserved Discord failure during shutdown: {}", discordError->what());
+    if (discordAvailable) {
+        if (auto error = take_discord_error())
+            EmergencyLog::error("Unobserved Discord failure during shutdown: {}", error->what());
+    }
 #endif
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
     if (steamAvailable)
         SteamAPI_Shutdown();
 #endif
 }
+
+#ifdef STAR_ENABLE_DISCORD_INTEGRATION
+void PcPlatformServicesState::publish_discord_error(StarException error) {
+    std::lock_guard lock(discordErrorMutex_);
+    discordError_ = std::move(error);
+}
+
+std::optional<StarException> PcPlatformServicesState::take_discord_error() {
+    std::lock_guard lock(discordErrorMutex_);
+    return std::exchange(discordError_, {});
+}
+#endif
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 std::expected<void, StarException>
@@ -393,9 +408,10 @@ std::expected<void, StarException> PcPlatformServices::update() {
     }
 #endif
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    std::lock_guard discordLocker(state_->discordMutex);
-    if (state_->discordAvailable && state_->discordError)
-        return std::unexpected(std::move(*std::exchange(state_->discordError, {})));
+    if (state_->discordAvailable) {
+        if (auto error = state_->take_discord_error())
+            return std::unexpected(std::move(*error));
+    }
 #endif
     return {};
 }

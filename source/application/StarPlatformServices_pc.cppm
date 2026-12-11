@@ -28,6 +28,13 @@ namespace Star {
 class PcPlatformServices;
 
 struct PcPlatformServicesState {
+#ifdef STAR_ENABLE_DISCORD_INTEGRATION
+private:
+    // The SDK can log during core destruction, so the mailbox outlives the core.
+    std::mutex discordErrorMutex_;
+    std::optional<StarException> discordError_;
+public:
+#endif
     [[nodiscard]] static std::expected<std::shared_ptr<PcPlatformServicesState>, StarException>
     create(Logger& logger);
     ~PcPlatformServicesState();
@@ -46,7 +53,8 @@ struct PcPlatformServicesState {
 
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
     bool discordAvailable = false;
-    std::optional<StarException> discordError;
+    void publish_discord_error(StarException error);
+    [[nodiscard]] std::optional<StarException> take_discord_error();
 
     // Must lock discordMutex before accessing any of the managers when not inside
     // a discord callback.
@@ -56,7 +64,7 @@ struct PcPlatformServicesState {
 
     std::optional<discord::User> discordCurrentUser;
     ThreadFunction<void> discordEventThread;
-    std::stop_source discordEventStopSource{std::nostopstate};
+    std::optional<std::promise<void>> discordEventStop;
 #endif
 
     bool overlayActive = false;

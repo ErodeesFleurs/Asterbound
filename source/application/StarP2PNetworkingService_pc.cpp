@@ -59,7 +59,7 @@ static void record_discord_callback_error(PcPlatformServicesState& state, StarEx
         error = StarException(Star::format("Discord callback logging failed: {}",
                                            logged.error().what()),
                               ExceptionDiagnostic(error));
-    state.discordError = std::move(error);
+    state.publish_discord_error(std::move(error));
 }
 
 static void delete_discord_lobby(PcPlatformServicesState& state, discord::LobbyId lobbyId) {
@@ -108,7 +108,7 @@ PcP2PNetworkingService::PcP2PNetworkingService(std::shared_ptr<PcPlatformService
         discordOnActivityJoinToken_ = state_->discordCore->ActivityManager().OnActivityJoin.Connect(
             [&service = *this](char const* peerId) {
                 if (auto joined = service.queue_invitation_(peerId); !joined)
-                    service.state_->discordError = std::move(joined.error());
+                    service.state_->publish_discord_error(std::move(joined.error()));
             });
         discordOnActivityRequestToken_ =
             state_->discordCore->ActivityManager().OnActivityJoinRequest.Connect(
@@ -119,7 +119,7 @@ PcP2PNetworkingService::PcP2PNetworkingService(std::shared_ptr<PcPlatformService
                             service.state_->logger.info("Received join request from user '{}'",
                                                         userName);
                         !logged) {
-                        service.state_->discordError = std::move(logged.error());
+                        service.state_->publish_discord_error(std::move(logged.error()));
                         return;
                     }
                     service.discordJoinRequests_.emplace_back(user.GetId(), std::move(userName));
@@ -308,14 +308,14 @@ std::expected<void, StarException> Star::PcP2PNetworkingService::set_activity_da
                     if (auto logged =
                             state.logger.warn("Failed to set Discord activity (err {})", (int)res);
                         !logged)
-                        state.discordError =
+                        state.publish_discord_error(
                             StarException(Star::
                                               format("Discord activity failure logging failed: {}",
                                                      logged.error().what()),
                                           ExceptionDiagnostic(
                                               ApplicationException::
                                                   format("Failed to set Discord activity (err {})",
-                                                         (int)res)));
+                                                         (int)res))));
                 }
             });
         }
@@ -400,7 +400,7 @@ PcP2PNetworkingService::poll(PollPhase phase) {
                             state.logger.warn("Could not deliver Discord join response (err {})",
                                               (int)res);
                         !logged)
-                        state.discordError = std::move(logged.error());
+                        state.publish_discord_error(std::move(logged.error()));
                 }
             });
     }
@@ -855,7 +855,7 @@ PcP2PNetworkingService::discord_connect_remote_(DiscordPeer const& peer) {
                                                               "remote user {} via lobby {}",
                                                               remoteUserId, lobbyId);
                               !logged)
-                              state.discordError = std::move(logged.error());
+                              state.publish_discord_error(std::move(logged.error()));
                           service->get().discordServerLobby_ = DiscordLobby{lobbyId, {}, {}};
                           service->get().discordForceUpdateActivity_ = true;
                       });
@@ -913,7 +913,7 @@ void PcP2PNetworkingService::discord_on_lobby_member_connect_(discord::LobbyId l
                     state_->logger.info("Accepted new Discord connection from remote user {}",
                                         userId);
                 !logged)
-                state_->discordError = std::move(logged.error());
+                state_->publish_discord_error(std::move(logged.error()));
         }
     }
 }
@@ -1055,7 +1055,7 @@ PcP2PNetworkingService::set_join_location_(JoinTarget const& location) {
                                 "Discord lobbies for this session (Rich Presence and other "
                                 "networking remain available)");
                             !logged)
-                            state.discordError = std::move(logged.error());
+                            state.publish_discord_error(std::move(logged.error()));
                         return;
                     }
                     if (res != discord::Result::Ok) {

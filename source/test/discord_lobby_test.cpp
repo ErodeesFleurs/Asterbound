@@ -79,6 +79,14 @@ public:
         return future.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
     }
 
+    void fail_cycle(std::function<void()> nextCycle) {
+        enqueue([this, nextCycle = std::move(nextCycle)]() mutable {
+            callbackResult_ = DiscordResult_InternalError;
+            flushResult_ = DiscordResult_NotFound;
+            afterFailedFlush_ = std::move(nextCycle);
+        });
+    }
+
     void publish_user(EDiscordResult result = DiscordResult_Ok, DiscordUserId id = 7) {
         enqueue([this, result, id] {
             userResult_ = result;
@@ -151,6 +159,9 @@ private:
     // Used exclusively inside the SDK callback thread.
     EDiscordResult userResult_ = DiscordResult_Ok;
     DiscordUserId userId_ = 7;
+    EDiscordResult callbackResult_ = DiscordResult_Ok;
+    EDiscordResult flushResult_ = DiscordResult_Ok;
+    std::function<void()> afterFailedFlush_;
     static void DISCORD_API destroy_(IDiscordCore*) {
         std::lock_guard lock(gActive->mutex_);
         EXPECT_TRUE(gActive->callbacks_.empty());
@@ -172,7 +183,7 @@ private:
             }
             callback();
         }
-        return DiscordResult_Ok;
+        return std::exchange(gActive->callbackResult_, DiscordResult_Ok);
     }
 
     static void DISCORD_API set_log_hook_(IDiscordCore*, EDiscordLogLevel, void*,
@@ -276,7 +287,10 @@ private:
         return DiscordResult_Ok;
     }
     static EDiscordResult DISCORD_API flush_network_(IDiscordLobbyManager*) {
-        return DiscordResult_Ok;
+        auto result = std::exchange(gActive->flushResult_, DiscordResult_Ok);
+        if (result != DiscordResult_Ok)
+            gActive->enqueue(std::move(gActive->afterFailedFlush_));
+        return result;
     }
 
     IDiscordUserManager user_{};
@@ -517,6 +531,57 @@ TEST_F(DiscordLobbyTest, OtherCreationFailuresRemainDiagnosedAtThePlatformBounda
     ASSERT_TRUE(api.synchronize());
     auto updated = platform->update();
     ASSERT_FALSE(updated);
+    EXPECT_NE(std::string_view(updated.error().what()).find("Failed to create Discord lobby"),
+              std::string_view::npos);
+    EXPECT_TRUE(platform->update());
+}
+
+TEST_F(DiscordLobbyTest, UpdateTakesOnlyTheLatestFailureWhileTheSdkIsBusy) {
+    auto entered = std::make_shared<std::promise<void>>();
+    auto enteredSdk = entered->get_future();
+    std::promise<void> release;
+    // The next callback cycle cannot enter until the worker has published both errors.
+    api.fail_cycle([entered, released = release.get_future().share()] {
+        entered->set_value();
+        released.wait();
+    });
+    if (enteredSdk.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+        release.set_value();
+        FAIL() << "The Discord callback thread did not enter the SDK gate";
+    }
+    auto completed = std::async(std::launch::async,
+                                [&] { return std::pair{platform->update(), platform->update()}; });
+    auto finishedWithoutSdk = completed.wait_for(std::chrono::seconds(1));
+    release.set_value();
+    EXPECT_EQ(finishedWithoutSdk, std::future_status::ready);
+    auto [latest, drained] = completed.get();
+    ASSERT_FALSE(latest);
+    EXPECT_NE(std::string_view(latest.error().what())
+                  .find(std::format("Discord network flush failed (err {})",
+                                    static_cast<int>(DiscordResult_NotFound))),
+              std::string_view::npos);
+    EXPECT_TRUE(drained);
+}
+
+TEST_F(DiscordLobbyTest, IdentityWarningSinkFailureIsReportedOnce) {
+    class FailingIdentityWarningSink final : public Star::LogSink {
+    public:
+        std::expected<void, Star::StarException> log(std::string_view message,
+                                                    Star::LogLevel) override {
+            if (message.contains("Discord identity unavailable"))
+                return std::unexpected(Star::StarException("Could not log Discord identity", false));
+            return {};
+        }
+    };
+    logger.add_sink(std::make_shared<FailingIdentityWarningSink>());
+    api.publish_user(DiscordResult_NotFound);
+    ASSERT_TRUE(api.synchronize());
+    auto updated = platform->update();
+    ASSERT_FALSE(updated);
+    EXPECT_NE(std::string_view(updated.error().what()).find("Could not log Discord identity"),
+              std::string_view::npos);
+    api.publish_user();
+    ASSERT_TRUE(api.synchronize());
     EXPECT_TRUE(platform->update());
 }
 
@@ -564,6 +629,16 @@ TEST(DiscordUnavailable, PollStillDeliversPlatformAddressInvitation) {
     auto address = std::get_if<Star::HostAddressWithPort>(join);
     ASSERT_NE(address, nullptr);
     EXPECT_EQ(address->port(), 21025);
+}
+
+TEST(DiscordUnavailable, InitializationFailureDoesNotFailPlatformUpdates) {
+    ASSERT_EQ(DiscordApi::gActive, nullptr);
+    Star::Logger logger;
+    logger.remove_stdout_sink();
+    auto platform = Star::PcPlatformServices::create(logger, "test-starbound", {});
+    ASSERT_TRUE(platform) << platform.error().what();
+    EXPECT_FALSE((*platform)->p2p_networking_service());
+    EXPECT_TRUE((*platform)->update());
 }
 
 TEST_F(DiscordLobbyTest, IdleAndPendingPollDoNotWaitForTheSdk) {
