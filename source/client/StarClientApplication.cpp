@@ -759,8 +759,21 @@ std::expected<void, StarException> ClientApplication::window_changed(WindowMode 
     return {};
 }
 
-void ClientApplication::window_focus_lost() {
+std::expected<void, StarException> ClientApplication::window_focus_lost() {
     clear_local_input_();
+    if (guiContext_)
+        guiContext_->set_shift_held(false);
+    if (player_)
+        player_->clear_local_controls();
+    if (errorScreen_)
+        if (auto reset = errorScreen_->cancel_pointer_input(); !reset)
+            return reset;
+    if (titleScreen_)
+        if (auto reset = titleScreen_->pane_manager().cancel_pointer_input(); !reset)
+            return reset;
+    if (mainInterface_)
+        return mainInterface_->cancel_pointer_input();
+    return {};
 }
 
 void ClientApplication::clear_local_input_() {

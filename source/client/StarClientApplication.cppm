@@ -63,7 +63,7 @@ protected:
 
     [[nodiscard]] std::expected<void, StarException> window_changed(WindowMode windowMode,
                                                                     Vec2U screenSize) override;
-    void window_focus_lost() override;
+    [[nodiscard]] std::expected<void, StarException> window_focus_lost() override;
 
     [[nodiscard]] std::expected<void, StarException>
     process_input(InputEvent const& event) override;

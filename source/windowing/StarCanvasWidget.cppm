@@ -73,6 +73,7 @@ public:
     List<KeyEvent> pull_key_events();
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
     [[nodiscard]] std::expected<KeyboardCaptureMode, StarException>
     keyboard_capture_mode() const override;
 

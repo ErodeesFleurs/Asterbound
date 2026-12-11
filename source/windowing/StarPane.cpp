@@ -280,7 +280,7 @@ std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
                 if (child->active() && child->interactive()) {
                     if (buttonDown && (buttonDown->mouseButton == MouseButton::Left ||
                                        buttonDown->mouseButton == MouseButton::Right)) {
-                        if (!newClickDown)
+                        if (!newClickDown && buttonDown->mouseButton == MouseButton::Left)
                             newClickDown = child;
 
                         if (!newFocusWidget)
@@ -352,6 +352,13 @@ std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
         }
     }
     return false;
+}
+
+std::expected<void, StarException> Pane::cancel_pointer_input() {
+    set_drag_active(false, {});
+    clickDown.reset();
+    mouseOver.reset();
+    return Widget::cancel_pointer_input();
 }
 
 std::expected<void, StarException> Pane::set_focus(Widget const& focus) {

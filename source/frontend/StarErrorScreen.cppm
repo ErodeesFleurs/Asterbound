@@ -40,6 +40,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> render();
 
     [[nodiscard]] std::expected<bool, StarException> handle_input_event(InputEvent const& event);
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input();
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 private:
     explicit ErrorScreen(GuiContext& context);

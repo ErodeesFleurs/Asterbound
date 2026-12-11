@@ -254,7 +254,8 @@ std::expected<bool, StarException> ButtonWidget::send_event(InputEvent const& ev
                     return std::unexpected(std::move(blurred.error()));
                 return false;
             }
-        } else if (std::holds_alternative<MouseButtonUpEvent>(event)) {
+        } else if (auto up = std::get_if<MouseButtonUpEvent>(&event);
+                   up && up->mouseButton == MouseButton::Left) {
             if (is_pressed()) {
                 if (auto played = play_button_sound(context(), releaseSounds); !played)
                     return std::unexpected(std::move(played.error()));
@@ -267,6 +268,12 @@ std::expected<bool, StarException> ButtonWidget::send_event(InputEvent const& ev
     }
 
     return false;
+}
+
+std::expected<void, StarException> ButtonWidget::cancel_pointer_input() {
+    hovered = false;
+    pressed = false;
+    return Widget::cancel_pointer_input();
 }
 
 std::expected<void, StarException> ButtonWidget::mouse_over() {

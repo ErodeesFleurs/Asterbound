@@ -279,6 +279,13 @@ std::expected<bool, StarException> Widget::send_event(InputEvent const& event) {
     return false;
 }
 
+std::expected<void, StarException> Widget::cancel_pointer_input() {
+    for (auto const& child : members)
+        if (auto reset = child->cancel_pointer_input(); !reset)
+            return reset;
+    return {};
+}
+
 std::expected<void, StarException> Widget::mouse_over() {
     return {};
 }

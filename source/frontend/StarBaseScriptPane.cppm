@@ -83,6 +83,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> tick(float dt) override;
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
 
     Json const& config() const;
     Json const& raw_config() const;

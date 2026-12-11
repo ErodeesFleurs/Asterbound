@@ -69,6 +69,7 @@ public:
     ~ButtonWidget() override;
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
     [[nodiscard]] std::expected<void, StarException> mouse_over() override;
     [[nodiscard]] std::expected<void, StarException> mouse_out() override;
     [[nodiscard]] std::expected<void, StarException> mouse_return_still_down() override;

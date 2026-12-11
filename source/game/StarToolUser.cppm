@@ -96,6 +96,7 @@ public:
     void begin_alt_fire();
     void end_primary_fire();
     void end_alt_fire();
+    void cancel_firing();
 
     bool firing_primary() const;
     bool firing_alt() const;

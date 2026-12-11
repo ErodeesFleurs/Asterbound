@@ -267,6 +267,13 @@ std::expected<void, StarException> SliderBarWidget::update(float dt) {
     return Widget::update(dt);
 }
 
+std::expected<void, StarException> SliderBarWidget::cancel_pointer_input() {
+    if (std::exchange(jogDragActive_, false))
+        if (auto blurred = blur(); !blurred)
+            return blurred;
+    return Widget::cancel_pointer_input();
+}
+
 std::expected<bool, StarException> SliderBarWidget::send_event(InputEvent const& event) {
     if (std::holds_alternative<MouseButtonUpEvent>(event)) {
         auto blurred = blur();

@@ -106,6 +106,7 @@ public:
     // so add them in the correct order.
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
     [[nodiscard]] virtual std::expected<void, StarException> set_focus(Widget const& focus);
     virtual void remove_focus(Widget const& focus);
     virtual void remove_focus();

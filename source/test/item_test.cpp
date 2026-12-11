@@ -4567,6 +4567,12 @@ end
             expectTick({{'t', Update, None}, {'t', End, Primary}});
             EXPECT_EQ(twoHanded->count(), 3u);
 
+            tools.begin_primary_fire();
+            expectTick({{'t', Update, Primary}, {'t', Fire, Primary, true}, {'t', Activate}});
+            tools.begin_alt_fire();
+            tools.cancel_firing();
+            expectTick({{'t', Update, None}});
+
             ASSERT_TRUE(tools.set_items(primary, alt));
             tools.begin_primary_fire();
             tools.begin_alt_fire();

@@ -554,6 +554,16 @@ void ScrollArea::set_vertical_scroll(bool vertical) {
     verticalScroll_ = vertical;
 }
 
+std::expected<void, StarException> ScrollArea::cancel_pointer_input() {
+    if (std::exchange(dragActive_, false)) {
+        vBar_->thumb()->set_pressed(false);
+        hBar_->thumb()->set_pressed(false);
+        if (auto blurred = blur(); !blurred)
+            return blurred;
+    }
+    return Widget::cancel_pointer_input();
+}
+
 std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& event) {
     if (!visible)
         return false;

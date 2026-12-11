@@ -169,6 +169,7 @@ public:
     void set_updates_children(bool slop);
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
     [[nodiscard]] std::expected<void, StarException> draw_children() override;

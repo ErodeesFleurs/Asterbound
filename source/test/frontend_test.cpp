@@ -1526,10 +1526,20 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     });
     ASSERT_TRUE((*button)->mouse_over());
     ASSERT_TRUE((*button)->mouse_out());
+    auto cancelled = (*button)->send_event(MouseButtonDownEvent{MouseButton::Left, {1, 1}});
+    ASSERT_TRUE(cancelled && *cancelled);
+    ASSERT_TRUE((*button)->cancel_pointer_input());
+    EXPECT_FALSE((*button)->is_pressed());
+    ASSERT_TRUE((*button)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_EQ(releases, 0);
+
     for (int n = 1; n <= 2; ++n) {
         auto down = (*button)->send_event(MouseButtonDownEvent{MouseButton::Left, {1, 1}});
         ASSERT_TRUE(down && *down);
         ASSERT_TRUE((*button)->is_pressed());
+        ASSERT_TRUE((*button)->send_event(MouseButtonUpEvent{MouseButton::Right, {1, 1}}));
+        EXPECT_TRUE((*button)->is_pressed());
+        EXPECT_EQ(releases, n - 1);
         auto up = (*button)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}});
         EXPECT_EQ(up.has_value(), n == 1);
         EXPECT_EQ(releases, n);

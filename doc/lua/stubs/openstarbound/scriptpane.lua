@@ -108,6 +108,9 @@ function pane.removeWidget(widgetName) end
 ---@return boolean
 function onInput(event) end
 
+--- Optional script hook to cancel any pointer gesture on window focus loss.
+function onPointerCancel() end
+
 --- Optional custom tooltip hook; non-nil string/GUI JSON takes priority over tooltipItem/native fallback.
 ---@param screenPosition Vec2I Interface pixels, not physical pixels.
 ---@return string|Json?

@@ -139,6 +139,10 @@ std::expected<bool, StarException> ErrorScreen::handle_input_event(InputEvent co
     return paneManager_->send_input_event(event);
 }
 
+std::expected<void, StarException> ErrorScreen::cancel_pointer_input() {
+    return paneManager_->cancel_pointer_input();
+}
+
 std::expected<void, StarException> ErrorScreen::update(float dt) {
     auto updated = paneManager_->update(dt);
     if (!updated)

@@ -12,6 +12,7 @@
 #include <shlobj.h>
 #endif
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_lua_bindings.hpp"
 import std;
@@ -1965,15 +1966,16 @@ private:
         if (platformServices_)
             if (auto updated = platformServices_->update(); !updated)
                 record_native_error_(std::move(updated.error()));
-        focused_.store((SDL_GetWindowFlags(sdlWindow_.get()) & SDL_WINDOW_INPUT_FOCUS) != 0,
-                       std::memory_order_relaxed);
+        auto windowId = SDL_GetWindowID(sdlWindow_.get());
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (!gamepadsAvailable_ && event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION &&
                 event.type <= SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
                 continue;
-            SDL_ConvertEventToRenderCoordinates(SDL_GetRenderer(sdlWindow_.get()), &event);
-            queue_imgui_event_(event);
+            bool buttonEvent = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                               event.type == SDL_EVENT_MOUSE_BUTTON_UP;
+            if (!buttonEvent)
+                queue_imgui_event_(event);
             std::optional<InputEvent> starEvent;
             if (event.type == SDL_EVENT_WINDOW_MAXIMIZED ||
                 event.type == SDL_EVENT_WINDOW_RESTORED) {
@@ -2017,16 +2019,29 @@ private:
                 starEvent.emplace(MouseMoveEvent{{event.motion.xrel, -event.motion.yrel},
                                                  {event.motion.x, static_cast<int>(windowSize_[1]) -
                                                                       event.motion.y}});
-            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !captureMouse_) {
-                starEvent.emplace(
-                    MouseButtonDownEvent{mouse_button_from_sdl_mouse_button(event.button.button),
-                                         {event.button.x,
-                                          static_cast<int>(windowSize_[1]) - event.button.y}});
-            } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && !captureMouse_) {
-                starEvent.emplace(
-                    MouseButtonUpEvent{mouse_button_from_sdl_mouse_button(event.button.button),
-                                       {event.button.x,
-                                        static_cast<int>(windowSize_[1]) - event.button.y}});
+            } else if (buttonEvent && event.button.windowID == windowId) {
+                auto button = event.button.button;
+                if (button < SDL_BUTTON_LEFT || button > SDL_BUTTON_X2)
+                    continue;
+                auto& heldBy = mouseButtonOwners_[button];
+                bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                if (down) {
+                    if (heldBy != MouseButtonOwner::None || !focused_.load(std::memory_order_relaxed))
+                        continue;
+                    heldBy = captureMouse_ ? MouseButtonOwner::Imgui : MouseButtonOwner::Game;
+                }
+                // The press chooses the recipient for the entire gesture.
+                auto owner = down ? heldBy : std::exchange(heldBy, MouseButtonOwner::None);
+                if (owner == MouseButtonOwner::Imgui) {
+                    queue_imgui_event_(event);
+                } else if (owner == MouseButtonOwner::Game) {
+                    auto mapped = mouse_button_from_sdl_mouse_button(button);
+                    Vec2F position{event.button.x, static_cast<int>(windowSize_[1]) - event.button.y};
+                    if (down)
+                        starEvent.emplace(MouseButtonDownEvent{mapped, position});
+                    else
+                        starEvent.emplace(MouseButtonUpEvent{mapped, position});
+                }
             } else if (event.type == SDL_EVENT_MOUSE_WHEEL && !captureMouse_) {
                 starEvent.emplace(
                     MouseWheelEvent{event.wheel.y < 0 ? MouseWheel::Down : MouseWheel::Up,
@@ -2071,8 +2086,13 @@ private:
                             record_native_error_(std::move(result.error()));
                     sdlControllers_.erase(event.gdevice.which);
                 }
+            } else if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED &&
+                       event.window.windowID == windowId) {
+                focused_.store(true, std::memory_order_relaxed);
             } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST &&
-                       event.window.windowID == SDL_GetWindowID(sdlWindow_.get())) {
+                       event.window.windowID == windowId) {
+                focused_.store(false, std::memory_order_relaxed);
+                mouseButtonOwners_.fill(MouseButtonOwner::None);
                 std::lock_guard lock(eventMutex_);
                 ownerEvents_.emplace_back(OwnerEvent{.focusLost = true});
             } else if (event.type == SDL_EVENT_QUIT) {
@@ -2155,11 +2175,50 @@ private:
 
     void process_imgui_events_() {
         for (auto& queued : imguiEvents_) {
-            if (queued.event.type == SDL_EVENT_TEXT_INPUT)
+            if (queued.event.type == SDL_EVENT_TEXT_INPUT) {
                 queued.event.text.text = queued.text.c_str();
-            ImGui_ImplSDL3_ProcessEvent(&queued.event);
+            } else if (queued.event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                       queued.event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                // The backend button event carries no position into ImGui. After
+                // refocus the first click can arrive without any preceding motion.
+                auto const& button = queued.event.button;
+                auto& io = ImGui::GetIO();
+                io.AddMouseSourceEvent(button.which == SDL_TOUCH_MOUSEID
+                                           ? ImGuiMouseSource_TouchScreen
+                                           : ImGuiMouseSource_Mouse);
+                io.AddMousePosEvent(button.x, button.y);
+            }
+            if (ImGui_ImplSDL3_ProcessEvent(&queued.event) &&
+                queued.event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+                cancel_imgui_mouse_(queued.event.window.windowID);
         }
         imguiEvents_.clear();
+    }
+
+    void cancel_imgui_mouse_(SDL_WindowID windowId) {
+        // The SDL backend keeps its own button mask for native mouse capture.
+        // Reset the mask without letting ImGui see the resulting releases.
+        SDL_Event release{};
+        release.button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        release.button.windowID = windowId;
+        for (std::uint8_t button = SDL_BUTTON_LEFT; button <= SDL_BUTTON_X2; ++button) {
+            release.button.button = button;
+            ImGui_ImplSDL3_ProcessEvent(&release);
+        }
+        auto& imgui = *ImGui::GetCurrentContext();
+        for (auto it = imgui.InputEventsQueue.begin(); it != imgui.InputEventsQueue.end();) {
+            if (it->Type == ImGuiInputEventType_MouseButton)
+                it = imgui.InputEventsQueue.erase(it);
+            else
+                ++it;
+        }
+        // Also cancel a gesture if the window regained focus before NewFrame.
+        if (imgui.ActiveIdSource == ImGuiInputSource_Mouse)
+            ImGui::ClearActiveID();
+        imgui.MovingWindow = nullptr;
+        if (imgui.DragDropActive)
+            ImGui::ClearDragDrop();
+        imgui.IO.ClearInputMouse();
     }
 
     WindowMode native_window_mode_() const {
@@ -2205,7 +2264,8 @@ private:
                     !changed)
                     return std::unexpected(std::move(changed.error()));
             if (event.focusLost)
-                application_->window_focus_lost();
+                if (auto lost = application_->window_focus_lost(); !lost)
+                    return std::unexpected(std::move(lost.error()));
             if (event.input)
                 if (auto processed = application_->process_input(*event.input); !processed)
                     return std::unexpected(std::move(processed.error()));
@@ -2569,6 +2629,8 @@ private:
     bool captureKeyboard_ = false;
     bool captureText_ = false;
     bool captureMouse_ = false;
+    enum class MouseButtonOwner : std::uint8_t { None, Game, Imgui };
+    std::array<MouseButtonOwner, SDL_BUTTON_X2 + 1> mouseButtonOwners_{};
     std::mutex pipelineMutex_;
     std::optional<PresentedFrame> pendingFrame_;
     std::optional<ThreadedRenderer::FrameTicket> ownerFrame_;

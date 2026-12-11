@@ -473,6 +473,12 @@ void TextBoxWidget::set_prev_focus(std::optional<String> prevFocus) {
     prevFocus_ = std::move(prevFocus);
 }
 
+std::expected<void, StarException> TextBoxWidget::cancel_pointer_input() {
+    isHover_ = false;
+    isPressed_ = false;
+    return Widget::cancel_pointer_input();
+}
+
 std::expected<void, StarException> TextBoxWidget::mouse_over() {
     auto over = Widget::mouse_over();
     if (!over)

@@ -74,6 +74,8 @@ public:
     virtual bool in_member(Vec2I const& position) const;
 
     [[nodiscard]] virtual std::expected<bool, StarException> send_event(InputEvent const& event);
+    // Cancel an in-flight pointer gesture without delivering a release or a click.
+    [[nodiscard]] virtual std::expected<void, StarException> cancel_pointer_input();
 
     [[nodiscard]] virtual std::expected<void, StarException> show();
     [[nodiscard]] virtual std::expected<void, StarException> hide();

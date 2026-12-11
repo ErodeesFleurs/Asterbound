@@ -346,6 +346,11 @@ local function cursorAt(x)
   return best
 end
 
+function onPointerCancel()
+  dragging = nil
+  if hover then hover = nil; dirty = true end
+end
+
 function onPointer(event)
   local p = event.position
   if not p then return false end

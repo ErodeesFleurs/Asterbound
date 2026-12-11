@@ -770,6 +770,12 @@ void ToolUser::end_alt_fire() {
     fireAlt_ = false;
 }
 
+void ToolUser::cancel_firing() {
+    fireMain_ = fireAlt_ = false;
+    edgeTriggeredMain_ = edgeTriggeredAlt_ = false;
+    edgeSuppressedMain_ = edgeSuppressedAlt_ = false;
+}
+
 bool ToolUser::firing_primary() const {
     return fireMain_;
 }

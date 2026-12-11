@@ -1460,6 +1460,13 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
     return captured;
 }
 
+std::expected<void, StarException> MainInterface::cancel_pointer_input() {
+    for (auto const& entry : canvases_)
+        if (auto reset = entry.second->cancel_pointer_input(); !reset)
+            return reset;
+    return paneManager_.cancel_pointer_input();
+}
+
 std::expected<bool, StarException> MainInterface::input_focus() const {
     auto widget = paneManager_.keyboard_captured_widget();
     if (!widget)

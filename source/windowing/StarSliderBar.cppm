@@ -83,6 +83,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
 private:
     explicit SliderBarWidget(GuiContext& context);
     [[nodiscard]] std::expected<void, StarException> initialize_(String const& grid,

@@ -226,6 +226,10 @@ Missing hooks do not consume input. This lets Lua handle submit/cancel actions
 while keeping real TextBox editing, keyboard capture, selection, and
 committed-text IME input.
 
+The optional `onPointerCancel()` hook runs on window focus loss while the pane is
+visible and interactive. Clear any held pointer gesture such as a drag there.
+Focus loss does not generate a `buttonUp` event or complete a click.
+
 Every event has an `actions` array containing the engine's interface-action
 names for that event, without a pane-specific semantic mapping. Key releases
 have no resolved actions; scripts that require press/release pairing retain the

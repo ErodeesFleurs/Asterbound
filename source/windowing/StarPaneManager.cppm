@@ -138,6 +138,7 @@ public:
     input_target_panes() const;
 
     [[nodiscard]] std::expected<bool, StarException> send_input_event(InputEvent const& event);
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input();
 
     [[nodiscard]] std::expected<void, StarException> render();
     // Draw an inclusive front-to-back layer range, without the background widget.

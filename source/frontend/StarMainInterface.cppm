@@ -165,6 +165,7 @@ public:
 
     // Return true if this event was consumed or should be handled elsewhere.
     [[nodiscard]] std::expected<bool, StarException> handle_input_event(InputEvent const& event);
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input();
     // Return true if mouse / keyboard events are currently locked here
     [[nodiscard]] std::expected<bool, StarException> input_focus() const;
     // If input is focused, should MainInterface also accept text input events?

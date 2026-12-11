@@ -261,6 +261,11 @@ std::expected<bool, StarException> CanvasWidget::send_event(InputEvent const& ev
     return Widget::send_event(event);
 }
 
+std::expected<void, StarException> CanvasWidget::cancel_pointer_input() {
+    clickEvents_.clear();
+    return Widget::cancel_pointer_input();
+}
+
 std::expected<KeyboardCaptureMode, StarException> CanvasWidget::keyboard_capture_mode() const {
     return captureKeyboard_ ? KeyboardCaptureMode::KeyEvents : KeyboardCaptureMode::None;
 }

@@ -103,6 +103,7 @@ public:
     void set_font(String const& font);
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
 
     void set_draw_border(bool drawBorder);
     void set_text_align(HorizontalAnchor hAnchor);

@@ -289,6 +289,17 @@ std::expected<bool, StarException> BaseScriptPane::send_event(InputEvent const& 
     return Pane::send_event(event);
 }
 
+std::expected<void, StarException> BaseScriptPane::cancel_pointer_input() {
+    if (auto reset = Pane::cancel_pointer_input(); !reset)
+        return reset;
+    if (!visibility() || !interactive())
+        return {};
+    auto result = recover_lua_script_error(script.invoke("onPointerCancel"));
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return {};
+}
+
 Json const& BaseScriptPane::config() const {
     return resolvedConfig;
 }

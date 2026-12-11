@@ -470,6 +470,13 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
     return false;
 }
 
+std::expected<void, StarException> PaneManager::cancel_pointer_input() {
+    for (auto const& pane : get_all_panes())
+        if (auto reset = pane->cancel_pointer_input(); !reset)
+            return reset;
+    return {};
+}
+
 std::expected<void, StarException> PaneManager::render() {
     auto bounds = window_size_();
     if (!bounds)

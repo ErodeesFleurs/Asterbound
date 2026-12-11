@@ -3310,8 +3310,10 @@ void Player::end_trigger() {
 }
 
 void Player::clear_local_controls() {
-    end_primary_fire();
-    end_alt_fire();
+    techController_->end_primary_fire();
+    techController_->end_alt_fire();
+    // A focus loss or handoff is not a release that can fire a charged tool.
+    tools_->cancel_firing();
     end_trigger();
     useEdgePending_ = false;
     useEdgeReady_ = false;
