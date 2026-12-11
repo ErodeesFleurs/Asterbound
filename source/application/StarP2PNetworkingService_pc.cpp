@@ -182,17 +182,16 @@ void PcP2PNetworkingService::discord_disconnect_callbacks_() {
 }
 #endif
 
-std::expected<void, StarException> PcP2PNetworkingService::set_join_unavailable() {
-    return set_join_location_(JoinUnavailable());
-}
-
-std::expected<void, StarException> PcP2PNetworkingService::set_join_local(std::uint32_t capacity) {
-    return set_join_location_(JoinLocal{capacity});
-}
-
 std::expected<void, StarException>
-PcP2PNetworkingService::set_join_remote(HostAddressWithPort location) {
-    return set_join_location_(std::move(location));
+PcP2PNetworkingService::set_join_policy(bool accepting, JoinTarget const& target) {
+    set_accepting_p2_p_connections_(accepting);
+    return set_join_location_(target);
+}
+
+std::expected<void, StarException> PcP2PNetworkingService::withdraw_join_policy() {
+    auto result = set_join_location_(JoinUnavailable{});
+    set_accepting_p2_p_connections_(false);
+    return result;
 }
 
 std::expected<void, StarException> Star::PcP2PNetworkingService::set_activity_data(
@@ -325,29 +324,7 @@ std::expected<void, StarException> Star::PcP2PNetworkingService::set_activity_da
     return {};
 }
 
-std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort>
-PcP2PNetworkingService::pull_pending_join() {
-    std::lock_guard serviceLocker(mutex_);
-    auto join = std::move(pendingJoin_);
-    pendingJoin_.emplace<0>();
-    return join;
-}
-
-std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>>
-Star::PcP2PNetworkingService::pull_join_request() {
-#ifdef STAR_ENABLE_DISCORD_INTEGRATION
-    std::lock_guard serviceLocker(mutex_);
-    if (auto request = discordJoinRequests_.try_take_back()) {
-        auto promisePair = RpcPromise<P2PJoinRequestReply>::make_pair();
-        pendingDiscordJoinRequests_.push_back(std::make_pair(request->first, promisePair.first));
-        return std::make_pair(request->second, promisePair.second);
-    }
-#endif
-
-    return {};
-}
-
-void PcP2PNetworkingService::set_accepting_p2_p_connections(bool acceptingP2PConnections) {
+void PcP2PNetworkingService::set_accepting_p2_p_connections_(bool acceptingP2PConnections) {
     List<std::unique_ptr<P2PSocket>> rejectedConnections;
     {
         std::lock_guard serviceLocker(mutex_);
@@ -363,8 +340,26 @@ List<std::unique_ptr<P2PSocket>> PcP2PNetworkingService::accept_p2_p_connections
     return std::exchange(pendingIncomingConnections_, {});
 }
 
-std::expected<void, StarException> Star::PcP2PNetworkingService::update() {
+std::expected<P2PNetworkingService::PollEvent, StarException>
+PcP2PNetworkingService::poll(PollPhase phase) {
+    if (phase == PollPhase::Join) {
+        std::lock_guard serviceLocker(mutex_);
+        if (pendingJoin_) {
+            auto join = std::move(*pendingJoin_);
+            pendingJoin_.reset();
+            return join;
+        }
+    }
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
+    if (phase != PollPhase::Update) {
+        std::lock_guard serviceLocker(mutex_);
+        if (auto request = discordJoinRequests_.try_take_back()) {
+            auto [promise, reply] = RpcPromise<P2PJoinRequestReply>::make_pair();
+            pendingDiscordJoinRequests_.push_back({request->first, std::move(promise)});
+            return JoinRequest(std::move(request->second), std::move(reply));
+        }
+    }
+
     std::lock_guard discordLocker(state_->discordMutex);
     std::lock_guard serviceLocker(mutex_);
     for (auto it = pendingDiscordJoinRequests_.begin(); it != pendingDiscordJoinRequests_.end();) {
@@ -909,7 +904,7 @@ void PcP2PNetworkingService::discord_on_lobby_member_disconnect_(discord::LobbyI
 #endif
 
 std::expected<void, StarException>
-PcP2PNetworkingService::set_join_location_(JoinLocation location) {
+PcP2PNetworkingService::set_join_location_(JoinTarget const& location) {
 #ifdef STAR_ENABLE_DISCORD_INTEGRATION
     std::lock_guard discordLocker(state_->discordMutex);
 #endif

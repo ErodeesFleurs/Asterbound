@@ -37,40 +37,22 @@ public:
     PcP2PNetworkingService(std::shared_ptr<PcPlatformServicesState> state);
     ~PcP2PNetworkingService() override;
 
-    [[nodiscard]] std::expected<void, StarException> set_join_unavailable() override;
     [[nodiscard]] std::expected<void, StarException>
-    set_join_local(std::uint32_t capacity) override;
-    [[nodiscard]] std::expected<void, StarException>
-    set_join_remote(HostAddressWithPort location) override;
+    set_join_policy(bool accepting, JoinTarget const& target) override;
+    [[nodiscard]] std::expected<void, StarException> withdraw_join_policy() override;
     [[nodiscard]] std::expected<void, StarException>
     set_activity_data(std::string_view title, std::string_view details, std::int64_t startTime,
                       std::optional<std::pair<std::uint16_t, std::uint16_t>>) override;
 
-    std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort>
-    pull_pending_join() override;
-    std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>>
-    pull_join_request() override;
+    [[nodiscard]] std::expected<PollEvent, StarException> poll(PollPhase phase) override;
 
-    void set_accepting_p2_p_connections(bool acceptingP2PConnections) override;
     List<std::unique_ptr<P2PSocket>> accept_p2_p_connections() override;
-    [[nodiscard]] std::expected<void, StarException> update() override;
     [[nodiscard]] std::expected<std::unique_ptr<P2PSocket>, StarException>
     connect_to_peer(P2PNetworkingPeerId peerId) override;
 
     [[nodiscard]] std::expected<void, StarException>
     add_pending_join(std::string_view connectionString);
 private:
-    struct JoinUnavailable {
-        auto operator<=>(JoinUnavailable const&) const = default;
-    };
-    struct JoinLocal {
-        bool operator==(JoinLocal const& rhs) const {
-            return capacity == rhs.capacity;
-        };
-        std::uint32_t capacity;
-    };
-    using JoinLocation = std::variant<JoinUnavailable, JoinLocal, HostAddressWithPort>;
-
     struct DiscordPeer {
         std::int64_t user;
         std::int64_t lobby;
@@ -162,7 +144,8 @@ private:
 
 #endif
 
-    std::expected<void, StarException> set_join_location_(JoinLocation joinLocation);
+    void set_accepting_p2_p_connections_(bool accepting);
+    std::expected<void, StarException> set_join_location_(JoinTarget const& location);
 
     std::shared_ptr<PcPlatformServicesState> state_;
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
@@ -172,10 +155,10 @@ private:
 #endif
 
     std::mutex mutex_;
-    JoinLocation joinLocation_;
+    JoinTarget joinLocation_;
     bool acceptingP2PConnections_ = false;
     List<std::unique_ptr<P2PSocket>> pendingIncomingConnections_;
-    std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort> pendingJoin_;
+    std::optional<JoinDestination> pendingJoin_;
 
 #ifdef STAR_ENABLE_STEAM_INTEGRATION
 

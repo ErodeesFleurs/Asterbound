@@ -6,7 +6,6 @@ import star.json;
 import star.list;
 import star.set;
 import star.host_address;
-import star.rpc_promise;
 import star.statistics_service;
 import star.p2p_networking_service;
 import star.user_generated_content_service;
@@ -67,14 +66,12 @@ public:
         : dispatcher_(dispatcher),
           service_(std::move(service)) {}
 
-    std::expected<void, StarException> set_join_unavailable() override {
-        return dispatcher_.invoke([&] { return service_->set_join_unavailable(); });
+    std::expected<void, StarException>
+    set_join_policy(bool accepting, JoinTarget const& target) override {
+        return dispatcher_.invoke([&] { return service_->set_join_policy(accepting, target); });
     }
-    std::expected<void, StarException> set_join_local(std::uint32_t capacity) override {
-        return dispatcher_.invoke([&] { return service_->set_join_local(capacity); });
-    }
-    std::expected<void, StarException> set_join_remote(HostAddressWithPort location) override {
-        return dispatcher_.invoke([&] { return service_->set_join_remote(std::move(location)); });
+    std::expected<void, StarException> withdraw_join_policy() override {
+        return dispatcher_.invoke([&] { return service_->withdraw_join_policy(); });
     }
     std::expected<void, StarException>
     set_activity_data(std::string_view title, std::string_view details, std::int64_t startTime,
@@ -82,24 +79,13 @@ public:
         return dispatcher_.invoke(
             [&] { return service_->set_activity_data(title, details, startTime, players); });
     }
-    std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort>
-    pull_pending_join() override {
-        return dispatcher_.invoke([&] { return service_->pull_pending_join(); });
-    }
-    std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>>
-    pull_join_request() override {
-        return dispatcher_.invoke([&] { return service_->pull_join_request(); });
-    }
-    void set_accepting_p2_p_connections(bool accepting) override {
-        dispatcher_.invoke([&] { service_->set_accepting_p2_p_connections(accepting); });
+    std::expected<PollEvent, StarException> poll(PollPhase phase) override {
+        return dispatcher_.invoke([&] { return service_->poll(phase); });
     }
     List<std::unique_ptr<P2PSocket>> accept_p2_p_connections() override {
         // Socket ownership is transferable: the service contract explicitly permits
         // a socket and its service to be used on different threads.
         return dispatcher_.invoke([&] { return service_->accept_p2_p_connections(); });
-    }
-    std::expected<void, StarException> update() override {
-        return dispatcher_.invoke([&] { return service_->update(); });
     }
     std::expected<std::unique_ptr<P2PSocket>, StarException>
     connect_to_peer(P2PNetworkingPeerId peerId) override {
@@ -142,6 +128,12 @@ private:
     std::shared_ptr<DesktopService> service_;
 };
 
+template <typename Proxy, typename Service>
+std::shared_ptr<Service> make_proxy(MainThreadDispatcher& dispatcher,
+                                    std::shared_ptr<Service> service) {
+    return service ? std::make_shared<Proxy>(dispatcher, std::move(service)) : nullptr;
+}
+
 }  // namespace
 
 // Keep this container on main until the application and its sockets have shut
@@ -157,18 +149,10 @@ struct MainThreadServices {
                                      std::shared_ptr<P2PNetworkingService> p2p,
                                      std::shared_ptr<UserGeneratedContentService> ugc,
                                      std::shared_ptr<DesktopService> desktop) {
-        MainThreadServices result;
-        if (statistics)
-            result.statistics =
-                std::make_shared<MainStatisticsService>(dispatcher, std::move(statistics));
-        if (p2p)
-            result.p2p = std::make_shared<MainP2PNetworkingService>(dispatcher, std::move(p2p));
-        if (ugc)
-            result.ugc =
-                std::make_shared<MainUserGeneratedContentService>(dispatcher, std::move(ugc));
-        if (desktop)
-            result.desktop = std::make_shared<MainDesktopService>(dispatcher, std::move(desktop));
-        return result;
+        return {make_proxy<MainStatisticsService>(dispatcher, std::move(statistics)),
+                make_proxy<MainP2PNetworkingService>(dispatcher, std::move(p2p)),
+                make_proxy<MainUserGeneratedContentService>(dispatcher, std::move(ugc)),
+                make_proxy<MainDesktopService>(dispatcher, std::move(desktop))};
     }
 };
 

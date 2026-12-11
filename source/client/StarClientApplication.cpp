@@ -867,37 +867,21 @@ std::expected<void, StarException> ClientApplication::update() {
     auto& app = app_controller();
     if (state_ >= MainAppState::Title) {
         if (auto service = app->p2p_networking_service()) {
-            auto join = service->pull_pending_join();
-            if (!std::holds_alternative<std::monostate>(join)) {
-                if (std::holds_alternative<P2PNetworkingPeerId>(join))
+            auto polled = service->poll_events(
+                [this](P2PNetworkingService::JoinDestination&& join) {
                     pendingMultiPlayerConnection_ =
-                        PendingMultiPlayerConnection{.server = std::move(
-                                                         std::get<P2PNetworkingPeerId>(join)),
+                        PendingMultiPlayerConnection{.server = std::move(join),
                                                      .account = {},
                                                      .password = {},
                                                      .forceLegacy = false};
-                else
-                    pendingMultiPlayerConnection_ =
-                        PendingMultiPlayerConnection{.server = std::move(
-                                                         std::get<HostAddressWithPort>(join)),
-                                                     .account = {},
-                                                     .password = {},
-                                                     .forceLegacy = false};
-                join.emplace<0>();
-                auto changed = change_state_(MainAppState::Title);
-                if (!changed)
-                    return std::unexpected(std::move(changed.error()));
-            }
-            if (auto request = service->pull_join_request()) {
-                auto handled = mainInterface_
-                                   ? mainInterface_->queue_join_request(std::move(*request))
-                                   : request->second.fulfill(P2PJoinRequestReply::Ignore);
-                if (!handled)
-                    return std::unexpected(std::move(handled.error()));
-            }
-            auto updated = service->update();
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
+                    return change_state_(MainAppState::Title);
+                },
+                [this](P2PNetworkingService::JoinRequest&& request) {
+                    return mainInterface_ ? mainInterface_->queue_join_request(std::move(request))
+                                          : request.second.fulfill(P2PJoinRequestReply::Ignore);
+                });
+            if (!polled)
+                return polled;
         }
     }
     if (!errorScreen_->accepted()) {
@@ -1693,10 +1677,8 @@ std::expected<void, StarException> ClientApplication::teardown_transition_(MainA
             player_.reset();
         }
         voice_->clear_speakers();
-        if (auto service = app->p2p_networking_service()) {
-            remember(service->set_join_unavailable());
-            service->set_accepting_p2_p_connections(false);
-        }
+        if (auto service = app->p2p_networking_service())
+            remember(service->withdraw_join_policy());
     }
     if (oldState > MainAppState::Title && newState == MainAppState::Title) {
         currentRemoteJoin_.reset();
@@ -2510,30 +2492,23 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
     std::optional<std::pair<std::uint16_t, std::uint16_t>> party =
         std::make_pair(universeClient_->players(), universeClient_->max_players());
 
-    if (state_ == MainAppState::MultiPlayer) {
-        if (p2pNetworkingService) {
-            p2pNetworkingService->set_accepting_p2_p_connections(false);
-            auto join = clientP2PJoinable && currentRemoteJoin_
-                            ? p2pNetworkingService->set_join_remote(*currentRemoteJoin_)
-                            : p2pNetworkingService->set_join_unavailable();
-            if (!join)
-                return std::unexpected(std::move(join.error()));
-        }
-    } else {
+    bool const hosting = state_ != MainAppState::MultiPlayer;
+    if (hosting)
         universeServer_->set_listening_tcp(clientIPJoinable);
-        if (p2pNetworkingService) {
-            p2pNetworkingService->set_accepting_p2_p_connections(clientP2PJoinable);
-            if (clientP2PJoinable) {
-                if (auto join =
-                        p2pNetworkingService->set_join_local(universeServer_->max_clients());
-                    !join)
-                    return std::unexpected(std::move(join.error()));
-            } else {
-                if (auto join = p2pNetworkingService->set_join_unavailable(); !join)
-                    return std::unexpected(std::move(join.error()));
-                party = {};
-            }
+
+    if (p2pNetworkingService) {
+        P2PNetworkingService::JoinTarget target;
+        if (clientP2PJoinable) {
+            if (hosting)
+                target = P2PNetworkingService::JoinLocal{universeServer_->max_clients()};
+            else if (currentRemoteJoin_)
+                target = *currentRemoteJoin_;
         }
+        auto join = p2pNetworkingService->set_join_policy(hosting && clientP2PJoinable, target);
+        if (!join)
+            return std::unexpected(std::move(join.error()));
+        if (hosting && !clientP2PJoinable)
+            party = {};
     }
 
     if (p2pNetworkingService) {

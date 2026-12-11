@@ -77,30 +77,58 @@ class P2PNetworkingService {
 public:
     virtual ~P2PNetworkingService() = default;
 
-    // P2P friends cannot join this player
-    [[nodiscard]] virtual std::expected<void, StarException> set_join_unavailable() = 0;
-    // P2P friends can join this player's local game
+    struct JoinUnavailable {
+        bool operator==(JoinUnavailable const&) const = default;
+    };
+    struct JoinLocal {
+        std::uint32_t capacity;
+        bool operator==(JoinLocal const&) const = default;
+    };
+    using JoinTarget = std::variant<JoinUnavailable, JoinLocal, HostAddressWithPort>;
+
+    // Update direct admission (including rejecting pending sockets) before publishing the target.
     [[nodiscard]] virtual std::expected<void, StarException>
-    set_join_local(std::uint32_t capacity) = 0;
-    // P2P friends can join this player at the given remote server
-    [[nodiscard]] virtual std::expected<void, StarException>
-    set_join_remote(HostAddressWithPort location) = 0;
+    set_join_policy(bool accepting, JoinTarget const& target) = 0;
+    // On exit, withdraw the advertised target first, then close admission even on failure.
+    [[nodiscard]] virtual std::expected<void, StarException> withdraw_join_policy() = 0;
+
     // Updates rich presence activity info
     [[nodiscard]] virtual std::expected<void, StarException>
     set_activity_data(std::string_view title, std::string_view details, std::int64_t startTime,
                       std::optional<std::pair<std::uint16_t, std::uint16_t>>) = 0;
 
-    // If this player joins another peer's game using the P2P UI, this will return
-    // a pending join location
-    virtual std::variant<std::monostate, P2PNetworkingPeerId, HostAddressWithPort>
-    pull_pending_join() = 0;
-    // This will return a username and a promise keeper to respond to the join request
-    virtual std::optional<std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>>
-    pull_join_request() = 0;
+    using JoinDestination = std::variant<P2PNetworkingPeerId, HostAddressWithPort>;
+    using JoinRequest = std::pair<String, RpcPromiseKeeper<P2PJoinRequestReply>>;
+    using PollEvent = std::variant<std::monostate, JoinDestination, JoinRequest>;
+    enum class PollPhase { Join, Request, Update };
 
-    virtual void set_accepting_p2_p_connections(bool acceptingP2PConnections) = 0;
+    // Run from the given phase until the first event or the end of the update.
+    // The owner handles an event before polling again from the following phase.
+    [[nodiscard]] virtual std::expected<PollEvent, StarException>
+    poll(PollPhase phase = PollPhase::Join) = 0;
+
+    template <typename HandleJoin, typename HandleRequest>
+    [[nodiscard]] std::expected<void, StarException> poll_events(HandleJoin&& handleJoin,
+                                                                HandleRequest&& handleRequest) {
+        for (auto phase = PollPhase::Join;;) {
+            auto event = poll(phase);
+            if (!event)
+                return std::unexpected(std::move(event.error()));
+            if (auto join = std::get_if<JoinDestination>(&*event)) {
+                if (auto handled = handleJoin(std::move(*join)); !handled)
+                    return handled;
+                phase = PollPhase::Request;
+            } else if (auto request = std::get_if<JoinRequest>(&*event)) {
+                if (auto handled = handleRequest(std::move(*request)); !handled)
+                    return handled;
+                phase = PollPhase::Update;
+            } else {
+                return {};
+            }
+        }
+    }
+
     virtual List<std::unique_ptr<P2PSocket>> accept_p2_p_connections() = 0;
-    [[nodiscard]] virtual std::expected<void, StarException> update() = 0;
 
     [[nodiscard]] virtual std::expected<std::unique_ptr<P2PSocket>, StarException>
     connect_to_peer(P2PNetworkingPeerId peerId) = 0;
