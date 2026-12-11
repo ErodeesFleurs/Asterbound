@@ -17,11 +17,13 @@ import star.file;
 import star.format;
 import star.renderer;
 import star.renderer_vulkan;
+import star.texture_atlas;
 import star.vulkan_output_shader;
 import star.logging;
 import star.json;
 import star.string;
 import star.image;
+import star.texture_atlas;
 import star.vector;
 import star.rect;
 import star.matrix3;
@@ -65,6 +67,78 @@ T checked(std::expected<T, StarException> result) {
         GTEST_LOG_(FATAL) << result.error().what();
     if constexpr (!std::is_void_v<T>)
         return std::move(*result);
+}
+
+class AtlasBorderCapture final : public TextureAtlasSet<unsigned> {
+public:
+    using TextureAtlasSet::TextureAtlasSet;
+    Image upload;
+private:
+    std::expected<unsigned, StarException> create_atlas_texture(Vec2U const&,
+                                                                PixelFormat) override {
+        return 1;
+    }
+    void destroy_atlas_texture(unsigned const&) override {}
+    std::expected<void, StarException> copy_atlas_pixels(unsigned const&, Vec2U const&,
+                                                         Image const& image) override {
+        upload = image;
+        return {};
+    }
+};
+
+TEST(TextureAtlasBorder, ExtendsEveryPixelInNativeAndConvertedImages) {
+    constexpr Pixel PIXELS[] = {{17, 29, 43, 0},      {55, 67, 79, 81},     {93, 105, 117, 129},
+                                {131, 143, 155, 167}, {179, 191, 203, 215}, {227, 239, 251, 0}};
+    for (auto const& [size, format] :
+         {std::pair{Vec2U(1, 1), PixelFormat::RGBA32}, std::pair{Vec2U(1, 4), PixelFormat::RGBA32},
+          std::pair{Vec2U(4, 1), PixelFormat::RGBA32}, std::pair{Vec2U(3, 2), PixelFormat::RGBA32},
+          std::pair{Vec2U(3, 2), PixelFormat::RGB24}, std::pair{Vec2U(3, 2), PixelFormat::BGR24},
+          std::pair{Vec2U(3, 2), PixelFormat::BGRA32}, std::pair{Vec2U(3, 2), PixelFormat::RGB_F},
+          std::pair{Vec2U(3, 2), PixelFormat::RGBA_F}}) {
+        auto [width, height] = std::pair(size[0], size[1]);
+        SCOPED_TRACE(testing::Message() << width << 'x' << height << ", format " << int(format));
+        Image source(size, format);
+        auto channels = source.bytes_per_pixel();
+        if (channels > 4) {
+            // The byte-based atlas conversion reads float-format pixels as transparent black.
+            std::ranges::fill(source.span(), 0x3f);
+        } else {
+            for (unsigned i = 0; i < width * height; ++i) {
+                auto pixel = PIXELS[i];
+                if (format == PixelFormat::BGRA32 || format == PixelFormat::BGR24)
+                    std::swap(pixel[0], pixel[2]);
+                std::copy_n(pixel.begin(), channels, source.span().subspan(i * channels).begin());
+            }
+        }
+
+        AtlasBorderCapture atlas(8, 1);
+        auto added = atlas.add_texture(source);
+        ASSERT_TRUE(added) << added.error().what();
+        ASSERT_EQ(atlas.upload.pixel_format(), PixelFormat::RGBA32);
+        ASSERT_EQ(atlas.upload.size(), Vec2U(width + 2, height + 2));
+        std::vector<std::uint8_t> expected;
+        for (unsigned y = 0; y < height + 2; ++y) {
+            for (unsigned x = 0; x < width + 2; ++x) {
+                auto row = std::clamp(y, 1u, height) - 1;
+                auto column = std::clamp(x, 1u, width) - 1;
+                auto pixel = channels > 4 ? Pixel{} : PIXELS[row * width + column];
+                if (channels == 3)
+                    pixel[3] = 255;
+                expected.insert(expected.end(), pixel.begin(), pixel.end());
+            }
+        }
+        auto bytes = atlas.upload.span();
+        EXPECT_EQ(std::vector(bytes.begin(), bytes.end()), expected);
+    }
+}
+
+TEST(TextureAtlasBorder, RejectsEmptyInputAndImagesThatOnlyFitWithoutBorder) {
+    AtlasBorderCapture atlas(4, 1);
+    EXPECT_FALSE(atlas.add_texture(Image{}));
+    Image source(3, 1, PixelFormat::RGBA32);
+    EXPECT_FALSE(atlas.add_texture(source));
+    ASSERT_TRUE(atlas.add_texture(source, false));
+    EXPECT_EQ(atlas.upload.size(), source.size());
 }
 
 Json json(char const* text) {
@@ -1879,7 +1953,10 @@ TEST_F(VulkanRendererRegression, DeviceSamplersPreserveSamplingAndRetry) {
     constexpr std::array MODES{std::pair{TA::Clamp, TF::Nearest}, std::pair{TA::Wrap, TF::Nearest},
                                std::pair{TA::Clamp, TF::Linear}, std::pair{TA::Wrap, TF::Linear}};
     constexpr std::array<std::array<unsigned char, 3>, 4> EXPECTED{{
-        {0, 255, 255}, {0, 0, 0}, {64, 255, 255}, {64, 64, 128},
+        {0, 255, 255},
+        {0, 0, 0},
+        {64, 255, 255},
+        {64, 64, 128},
     }};
     constexpr unsigned STRIPE = WIDTH / MODES.size();
     Image image(2, 2);
@@ -1893,7 +1970,8 @@ TEST_F(VulkanRendererRegression, DeviceSamplersPreserveSamplingAndRetry) {
         vk.failNextSampler = true;
         auto failed = renderer->create_texture(image, TA::Wrap, TF::Linear);
         ASSERT_FALSE(failed);
-        EXPECT_TRUE(std::string_view(failed.error().what()).starts_with("(VulkanAllocationFailure)"))
+        EXPECT_TRUE(
+            std::string_view(failed.error().what()).starts_with("(VulkanAllocationFailure)"))
             << failed.error().what();
         EXPECT_EQ(vk.failedSamplers, generation + 1);
 
@@ -1913,8 +1991,8 @@ TEST_F(VulkanRendererRegression, DeviceSamplersPreserveSamplingAndRetry) {
         for (unsigned mode = 0; mode < MODES.size(); ++mode) {
             auto [addressing, filtering] = MODES[mode];
             retained = checked(renderer->create_texture(image, addressing, filtering));
-            renderer->render(RenderQuad(retained, RectF(mode * STRIPE, 0, (mode + 1) * STRIPE,
-                                                        HEIGHT)));
+            renderer->render(
+                RenderQuad(retained, RectF(mode * STRIPE, 0, (mode + 1) * STRIPE, HEIGHT)));
         }
         auto frame = pixels();
         for (unsigned mode = 0; mode < EXPECTED.size(); ++mode) {
@@ -2003,7 +2081,8 @@ TEST_F(VulkanRendererRegression, VertexTextureSlotsKeepWhiteFallbackAndDistinctP
     std::array<TexturePtr, COLORS.size()> textures;
     for (unsigned slot = 0; slot < COLORS.size(); ++slot) {
         auto const& [r, g, b, a] = COLORS[slot];
-        textures[slot] = checked(renderer->create_texture(Image::filled({1, 1}, Vec4B(r, g, b, a))));
+        textures[slot] =
+            checked(renderer->create_texture(Image::filled({1, 1}, Vec4B(r, g, b, a))));
     }
 
     checked(renderer->start_frame());
@@ -2042,8 +2121,7 @@ TEST_F(VulkanRendererRegression, AtlasAcceptsNewPixelsBetweenBatchesInOneFrame) 
 }
 
 TEST_F(VulkanRendererRegression, EffectTextureReplacementPreservesTheEarlierBatch) {
-    effect("replacement",
-           json(R"({"effectTextures":{"map":{"textureUniform":"sampleMap"}}})"),
+    effect("replacement", json(R"({"effectTextures":{"map":{"textureUniform":"sampleMap"}}})"),
            "outColor = texture(sampleMap, uv);");
     auto first = Image::filled({1, 1}, Vec4B(255, 0, 0, 255));
     auto second = Image::filled({1, 1}, Vec4B(0, 0, 255, 255));
@@ -2223,6 +2301,150 @@ TEST_F(VulkanRendererRegression, EmbeddedPqMatchesBt2020AndSt2084Reference) {
             EXPECT_LE(std::abs(code - expected), 1);
         }
     }
+}
+
+TEST_F(VulkanRendererRegression, GroupedTextureKeepsPixelsBeyondTheBorderedPageLimit) {
+    auto group = checked(renderer->create_texture_group(TextureGroupSize::Small));
+    for (unsigned width : {1022u, 1023u}) {
+        auto source = Image::filled({width, 1}, {255, 0, 0, 255});
+        source.set32(width - 1, 0, {0, 255, 0, 255});
+        auto texture = checked(group->create(source));
+        EXPECT_EQ(texture->size(), source.size());
+        checked(renderer->start_frame());
+        renderer->render(RenderQuad(texture, Vec2F(1.0f - width, 0), 1.0f));
+        expect_pixel(pixels(), WIDTH, 0, 0, {0, 255, 0, 255});
+    }
+}
+
+class CellTestAtlas final : public TextureAtlasSet<unsigned> {
+public:
+    using TextureAtlasSet::TextureAtlasSet;
+    unsigned created = 0;
+    bool rejectCopy = false;
+    Image* copiedPixels = nullptr;
+private:
+    std::expected<unsigned, StarException> create_atlas_texture(Vec2U const&,
+                                                                PixelFormat) override {
+        return ++created;
+    }
+    void destroy_atlas_texture(unsigned const&) override {}
+    std::expected<void, StarException> copy_atlas_pixels(unsigned const&, Vec2U const&,
+                                                         Image const& pixels) override {
+        if (rejectCopy)
+            return std::unexpected(StarException("Rejected pixel upload"));
+        if (copiedPixels)
+            *copiedPixels = pixels;
+        return {};
+    }
+};
+
+TEST(TextureAtlasCells, FailedPlacementLeavesTheNextRegionAvailable) {
+    CellTestAtlas atlas(2, 4), foreign(2, 4);
+    Image full(8, 8), bordered(6, 6), strip(2, 8);
+    EXPECT_FALSE(atlas.add_texture(Image(7, 6)));
+    EXPECT_EQ(atlas.created, 0u);
+    EXPECT_EQ(atlas.total_atlases(), 0u);
+    EXPECT_FALSE(atlas.fits_texture({std::numeric_limits<unsigned>::max(), 1}));
+    atlas.rejectCopy = true;
+    EXPECT_FALSE(atlas.add_texture(full, false));
+    EXPECT_EQ(atlas.total_atlases(), 0u);
+    atlas.rejectCopy = false;
+    auto first = checked(atlas.add_texture(strip, false));
+    EXPECT_EQ(first->atlas_texture_coordinates(), RectU(0, 0, 2, 8));
+    EXPECT_FLOAT_EQ(atlas.average_fill_level(), 0.25f);
+    atlas.rejectCopy = true;
+    EXPECT_FALSE(atlas.add_texture(strip, false));
+    EXPECT_FALSE(foreign.free_texture(first));
+    EXPECT_EQ(atlas.total_textures(), 1u);
+    EXPECT_FLOAT_EQ(atlas.average_fill_level(), 0.25f);
+    atlas.rejectCopy = false;
+    auto second = checked(atlas.add_texture(strip, false));
+    EXPECT_EQ(second->atlas_texture_coordinates(), RectU(2, 0, 4, 8));
+    checked(atlas.free_texture(first));
+    EXPECT_FALSE(atlas.free_texture(first));
+    checked(atlas.free_texture(second));
+    EXPECT_FLOAT_EQ(atlas.average_fill_level(), 0.0f);
+    auto filled = checked(atlas.add_texture(bordered));
+    EXPECT_EQ(filled->atlas_texture_coordinates(), RectU(1, 1, 7, 7));
+    EXPECT_FLOAT_EQ(atlas.average_fill_level(), 1.0f);
+    EXPECT_EQ(atlas.total_atlases(), 1u);
+}
+
+TEST(TextureAtlasCells, CandidateSuffixKeepsItsPageAndFirstFitOrder) {
+    CellTestAtlas atlas(1, 8);
+    atlas.set_texture_fit_tries(0);
+    for (unsigned width : {7u, 6u, 4u, 2u})
+        checked(atlas.add_texture(Image(width, 8), false));
+    atlas.set_texture_fit_tries(3);
+    auto first = checked(atlas.add_texture(Image(1, 8), false));
+    EXPECT_EQ(first->atlas_texture(), 2u);
+    EXPECT_EQ(first->atlas_texture_coordinates(), RectU(6, 0, 7, 8));
+    // Neither seven-column page can fit this strip; the four-column page can.
+    auto second = checked(atlas.add_texture(Image(3, 8), false));
+    EXPECT_EQ(second->atlas_texture(), 3u);
+    EXPECT_EQ(second->atlas_texture_coordinates(), RectU(4, 0, 7, 8));
+    EXPECT_EQ(atlas.total_atlases(), 4u);
+}
+
+TEST(TextureAtlasCells, UnlockingMovesOnlyMovableAllocationsWithTheirPixels) {
+    CellTestAtlas atlas(2, 6);
+    auto left = checked(atlas.add_texture(Image(6, 12), false));
+    auto right = checked(atlas.add_texture(Image(6, 12), false));
+    auto fixed = checked(atlas.add_texture(Image(2, 4), true, CellTestAtlas::Placement::Fixed));
+    constexpr std::array<Vec4B, 4> COLORS{Vec4B(255, 0, 0, 255), Vec4B(0, 255, 0, 255),
+                                          Vec4B(0, 0, 255, 255), Vec4B(255, 255, 0, 255)};
+    auto movable = [&] {
+        Image pixels(2, 2);
+        for (unsigned y = 0; y < 2; ++y)
+            for (unsigned x = 0; x < 2; ++x)
+                pixels.set32(x, y, COLORS[y * 2 + x]);
+        return checked(atlas.add_texture(pixels));
+    }();
+    ASSERT_NE(fixed->atlas_texture(), left->atlas_texture());
+    ASSERT_EQ(movable->atlas_texture(), fixed->atlas_texture());
+    auto fixedPage = fixed->atlas_texture();
+    auto fixedCoords = fixed->atlas_texture_coordinates();
+    auto originalCoords = movable->atlas_texture_coordinates();
+    checked(atlas.free_texture(right));
+
+    Image relocated;
+    atlas.copiedPixels = &relocated;
+    movable->set_locked(true);
+    fixed->set_locked(false);
+    checked(atlas.compression_pass());
+    EXPECT_EQ(movable->atlas_texture(), fixedPage);
+    EXPECT_EQ(movable->atlas_texture_coordinates(), originalCoords);
+    EXPECT_EQ(fixed->atlas_texture(), fixedPage);
+    EXPECT_EQ(fixed->atlas_texture_coordinates(), fixedCoords);
+    EXPECT_TRUE(relocated.empty());
+
+    movable->set_locked(false);
+    checked(atlas.compression_pass());
+    EXPECT_EQ(movable->atlas_texture(), left->atlas_texture());
+    EXPECT_EQ(movable->atlas_texture_coordinates(), RectU(7, 1, 9, 3));
+    EXPECT_EQ(movable->image_size(), Vec2U(2, 2));
+    EXPECT_EQ(fixed->atlas_texture(), fixedPage);
+    EXPECT_EQ(fixed->atlas_texture_coordinates(), fixedCoords);
+    ASSERT_EQ(relocated.size(), Vec2U(4, 4));
+    for (unsigned y = 0; y < 4; ++y)
+        for (unsigned x = 0; x < 4; ++x)
+            EXPECT_EQ(checked(relocated.get_rgb(x, y)), COLORS[(y >= 2) * 2 + (x >= 2)]);
+
+    checked(atlas.free_texture(fixed));
+    EXPECT_TRUE(fixed->expired());
+    EXPECT_EQ(fixed->image_size(), Vec2U(2, 4));
+    EXPECT_EQ(fixed->atlas_texture_coordinates(), fixedCoords);
+    atlas.set_texture_fit_tries(1);
+    auto replacement =
+        checked(atlas.add_texture(Image(2, 4), true, CellTestAtlas::Placement::Fixed));
+    EXPECT_EQ(replacement->atlas_texture(), fixedPage);
+    EXPECT_EQ(replacement->atlas_texture_coordinates(), fixedCoords);
+    atlas.reset();
+    EXPECT_TRUE(replacement->expired());
+    EXPECT_EQ(replacement->image_size(), Vec2U(2, 4));
+    EXPECT_TRUE(movable->expired());
+    EXPECT_EQ(movable->image_size(), Vec2U(2, 2));
+    EXPECT_EQ(right->image_size(), Vec2U(6, 12));
 }
 
 TEST_F(VulkanRendererRegression, ReleasedAtlasUploadsDoNotOverwriteReusedCells) {

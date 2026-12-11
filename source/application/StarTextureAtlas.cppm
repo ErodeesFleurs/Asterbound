@@ -40,8 +40,8 @@ public:
         virtual AtlasTextureHandle const& atlas_texture() const = 0;
         virtual RectU atlas_texture_coordinates() const = 0;
 
-        // A locked texture will never be moved during compression, so its
-        // atlasTexture and textureCoordinates will not change.
+        // Temporarily prevents a movable texture from moving during compression.
+        // A fixed texture stays fixed regardless of this setting.
         virtual void set_locked(bool locked) = 0;
 
         // Returns true if this texture has been freed or the parent
@@ -60,17 +60,26 @@ public:
 
     // The constant square size of all atlas textures
     Vec2U atlas_texture_size() const;
+    bool fits_texture(Vec2U size, bool borderPixels = true) const {
+        auto extent = atlas_texture_size()[0];
+        unsigned padding = borderPixels ? 2 : 0;
+        return size[0] && size[1] && extent >= padding &&
+               std::max(size[0], size[1]) <= extent - padding;
+    }
 
     // Removes all existing textures and destroys all texture atlases.
     void reset();
+
+    enum class Placement { Movable, Fixed };
 
     // Adds texture to some TextureAtlas.  Texture must fit in a single atlas
     // texture, otherwise an error is returned. Returns an owning handle to the
     // texture. If borderPixels is true, then fills a 1px border around the
     // given image in the atlas with the nearest color value, to prevent
-    // bleeding.
-    [[nodiscard]] std::expected<TextureHandle, StarException> add_texture(Image const& image,
-                                                                          bool borderPixels = true);
+    // bleeding. Fixed allocations never move and do not retain relocation pixels.
+    [[nodiscard]] std::expected<TextureHandle, StarException>
+    add_texture(Image const& image, bool borderPixels = true,
+                Placement placementPolicy = Placement::Movable);
 
     // Removes the given texture from the TextureAtlasSet and expires its handle.
     [[nodiscard]] std::expected<void, StarException> free_texture(TextureHandle const& texture);
@@ -89,8 +98,8 @@ public:
     compression_pass(std::size_t textureCount = npos);
 
     // The number of atlases that the AtlasSet will attempt to fit a texture in
-    // before giving up and creating a new atlas.  Tries in order of least full
-    // to most full.  Defaults to 3.
+    // before creating a new atlas. Among the least-full candidate pages, try
+    // the fullest first. Defaults to 3.
     unsigned texture_fit_tries() const;
     void set_texture_fit_tries(unsigned textureFitTries);
 protected:
@@ -129,13 +138,11 @@ private:
         AtlasTextureHandle const& atlas_texture() const override;
         RectU atlas_texture_coordinates() const override;
 
-        // A locked texture will never be moved during compression, so its
-        // atlasTexture and textureCoordinates will not change.
         void set_locked(bool locked) override;
 
         bool expired() const override;
 
-        Image textureImage;
+        Image relocationImage;  // Empty for a permanently fixed allocation.
         AtlasPlacement atlasPlacement;
         bool placementLocked = false;
     };
@@ -178,27 +185,54 @@ void TextureAtlasSet<AtlasTextureHandle>::reset() {
 
 template <typename AtlasTextureHandle>
 [[nodiscard]] auto TextureAtlasSet<AtlasTextureHandle>::add_texture(Image const& image,
-                                                                    bool borderPixels)
+                                                                    bool borderPixels,
+                                                                    Placement placementPolicy)
     -> std::expected<TextureHandle, StarException> {
     if (image.empty())
         return std::unexpected(
             TextureAtlasException("Empty image given in TextureAtlasSet::addTexture"));
+    if (!fits_texture(image.size(), borderPixels))
+        return std::unexpected(TextureAtlasException("Texture exceeds atlas dimensions"));
 
     Image finalImage;
     if (borderPixels) {
         Vec2U imageSize = image.size();
         Vec2U finalImageSize = imageSize + Vec2U(2, 2);
-        finalImage = Image(finalImageSize, PixelFormat::RGBA32);
+        if (image.pixel_format() == PixelFormat::RGBA32) {
+            constexpr std::size_t PIXEL_BYTES = bytes_per_pixel(PixelFormat::RGBA32);
+            std::size_t sourceStride = std::size_t(imageSize[0]) * PIXEL_BYTES;
+            std::size_t paddedStride = std::size_t(finalImageSize[0]) * PIXEL_BYTES;
+            finalImage = Image::for_overwrite(finalImageSize, PixelFormat::RGBA32);
+            auto source = image.span();
+            auto padded = finalImage.span();
 
-        // Fill 1px border on all sides of the image
-        for (unsigned y = 0; y < finalImageSize[1]; ++y) {
-            for (unsigned x = 0; x < finalImageSize[0]; ++x) {
-                unsigned xind = std::clamp<unsigned>(x, 1, imageSize[0]) - 1;
-                unsigned yind = std::clamp<unsigned>(y, 1, imageSize[1]) - 1;
-                auto pixel = image.get_rgb(xind, yind);
-                if (!pixel)
-                    return std::unexpected(std::move(pixel.error()));
-                finalImage.set32(x, y, *pixel);
+            for (std::size_t y = 0; y < imageSize[1]; ++y) {
+                auto sourceRow = source.subspan(y * sourceStride, sourceStride);
+                auto paddedRow = padded.subspan((y + 1) * paddedStride, paddedStride);
+                std::memcpy(paddedRow.first<PIXEL_BYTES>().data(),
+                            sourceRow.first<PIXEL_BYTES>().data(), PIXEL_BYTES);
+                std::memcpy(paddedRow.subspan<PIXEL_BYTES>().data(), sourceRow.data(),
+                            sourceStride);
+                std::memcpy(paddedRow.last<PIXEL_BYTES>().data(),
+                            sourceRow.last<PIXEL_BYTES>().data(), PIXEL_BYTES);
+            }
+            // Copy the already extended rows to include all four corners.
+            std::memcpy(padded.data(), padded.subspan(paddedStride).data(), paddedStride);
+            std::memcpy(padded.last(paddedStride).data(),
+                        padded.subspan(std::size_t(imageSize[1]) * paddedStride).data(),
+                        paddedStride);
+        } else {
+            // Preserve per-pixel conversion for other formats.
+            finalImage = Image(finalImageSize, PixelFormat::RGBA32);
+            for (unsigned y = 0; y < finalImageSize[1]; ++y) {
+                for (unsigned x = 0; x < finalImageSize[0]; ++x) {
+                    unsigned xind = std::clamp<unsigned>(x, 1, imageSize[0]) - 1;
+                    unsigned yind = std::clamp<unsigned>(y, 1, imageSize[1]) - 1;
+                    auto pixel = image.get_rgb(xind, yind);
+                    if (!pixel)
+                        return std::unexpected(std::move(pixel.error()));
+                    finalImage.set32(x, y, *pixel);
+                }
             }
         }
     } else {
@@ -213,7 +247,8 @@ template <typename AtlasTextureHandle>
             return TextureHandle{};
 
         auto textureEntry = std::make_shared<TextureEntry>();
-        textureEntry->textureImage = std::move(finalImage);
+        if (placementPolicy == Placement::Movable)
+            textureEntry->relocationImage = std::move(finalImage);
         textureEntry->atlasPlacement = **placement;
 
         textures_.add(textureEntry);
@@ -221,9 +256,7 @@ template <typename AtlasTextureHandle>
         return textureEntry;
     };
 
-    // Try the first 'm_textureFitTries' atlases to see if we can fit a given
-    // texture in an existing atlas.  Do this from the most full to the least
-    // full atlas to maximize compression.
+    // Pages are sorted by decreasing occupancy; search only the candidate suffix.
     std::size_t startAtlas =
         atlases_.size() - std::min<std::size_t>(atlases_.size(), textureFitTries_);
     for (std::size_t i = startAtlas; i < atlases_.size(); ++i) {
@@ -307,25 +340,19 @@ TextureAtlasSet<AtlasTextureHandle>::compression_pass(std::size_t textureCount) 
             continue;
         }
 
-        // Loop over the currently loaded textures to find the smallest texture in
-        // the smallest atlas that is not locked.
+        // Find the smallest movable texture in the least occupied atlas.
         std::optional<std::reference_wrapper<TextureEntry>> smallestTexture;
         for (auto const& texture : textures_) {
-            if (std::addressof(texture->atlasPlacement.atlas->get()) ==
-                std::addressof(*smallestAtlas)) {
-                if (!texture->placementLocked) {
-                    if (!smallestTexture ||
-                        texture->atlasPlacement.occupiedCells.volume() <
-                            smallestTexture->get().atlasPlacement.occupiedCells.volume())
-                        smallestTexture = std::ref(*texture);
-                }
-            }
+            if (texture->placementLocked || texture->relocationImage.empty() ||
+                std::addressof(texture->atlasPlacement.atlas->get()) != smallestAtlas.get())
+                continue;
+            if (!smallestTexture ||
+                texture->atlasPlacement.occupiedCells.volume() <
+                    smallestTexture->get().atlasPlacement.occupiedCells.volume())
+                smallestTexture = std::ref(*texture);
         }
 
-        // If we were not able to find a smallest texture because the texture is
-        // locked, then simply stop.  TODO: This could be done better, this will
-        // prevent compressing textures that are not from the smallest atlas if the
-        // smallest atlas has only locked textures.
+        // Stop if this page contains only fixed or temporarily locked textures.
         if (!smallestTexture)
             break;
 
@@ -334,7 +361,7 @@ TextureAtlasSet<AtlasTextureHandle>::compression_pass(std::size_t textureCount) 
             atlases_.size() - 1 - std::min<std::size_t>(atlases_.size() - 1, textureFitTries_);
         for (std::size_t i = startAtlas; i < atlases_.size() - 1; ++i) {
             auto& entry = smallestTexture->get();
-            auto placement = add_texture_to_atlas_(*atlases_[i], entry.textureImage,
+            auto placement = add_texture_to_atlas_(*atlases_[i], entry.relocationImage,
                                                    entry.atlasPlacement.borderPixels);
             if (!placement)
                 return std::unexpected(std::move(placement.error()));
@@ -370,10 +397,7 @@ void TextureAtlasSet<AtlasTextureHandle>::set_texture_fit_tries(unsigned texture
 
 template <typename AtlasTextureHandle>
 Vec2U TextureAtlasSet<AtlasTextureHandle>::TextureEntry::image_size() const {
-    if (atlasPlacement.borderPixels)
-        return textureImage.size() - Vec2U(2, 2);
-    else
-        return textureImage.size();
+    return atlasPlacement.textureCoords.size();
 }
 
 template <typename AtlasTextureHandle>
@@ -388,7 +412,8 @@ RectU TextureAtlasSet<AtlasTextureHandle>::TextureEntry::atlas_texture_coordinat
 
 template <typename AtlasTextureHandle>
 void TextureAtlasSet<AtlasTextureHandle>::TextureEntry::set_locked(bool locked) {
-    placementLocked = locked;
+    if (!relocationImage.empty())
+        placementLocked = locked;
 }
 
 template <typename AtlasTextureHandle>
@@ -400,25 +425,23 @@ template <typename AtlasTextureHandle>
 void TextureAtlasSet<AtlasTextureHandle>::set_atlas_region_used_(TextureAtlas& textureAtlas,
                                                                  RectU const& region,
                                                                  bool used) const {
+    auto width = region.width();
     for (unsigned y = region.y_min(); y < region.y_max(); ++y) {
-        for (unsigned x = region.x_min(); x < region.x_max(); ++x) {
-            auto& val = textureAtlas.usedCells[y * atlasNumCells_ + x];
-            bool oldVal = val;
-            val = used;
-            if (oldVal && !val) {
-                if constexpr (Star::DEBUG_ENABLED) {
-                    Star::star_assert_failed((textureAtlas.usedCellCount != 0));
-                }
-                textureAtlas.usedCellCount -= 1;
-            } else if (!oldVal && used) {
-                textureAtlas.usedCellCount += 1;
-                if constexpr (Star::DEBUG_ENABLED) {
-                    Star::star_assert_failed(
-                        (textureAtlas.usedCellCount <= square(atlasNumCells_)));
-                }
-            }
-        }
+        auto& first = textureAtlas.usedCells[std::size_t(y) * atlasNumCells_ + region.x_min()];
+        auto row = std::span(std::addressof(first), width);
+        if constexpr (Star::DEBUG_ENABLED)
+            Star::star_assert_failed(
+                std::ranges::none_of(row, [used](bool value) { return value == used; }));
+        if (width == 1)
+            first = used;
+        else
+            std::ranges::fill(row, used);
     }
+    auto count = width * region.height();
+    if (used)
+        textureAtlas.usedCellCount += count;
+    else
+        textureAtlas.usedCellCount -= count;
 }
 
 template <typename AtlasTextureHandle>
@@ -440,11 +463,8 @@ template <typename AtlasTextureHandle>
     Vec2U imageSize = image.size();
 
     // Number of cells this image will take.
-    std::size_t numCellsX = (imageSize[0] + atlasCellSize_ - 1) / atlasCellSize_;
-    std::size_t numCellsY = (imageSize[1] + atlasCellSize_ - 1) / atlasCellSize_;
-
-    if (numCellsX > atlasNumCells_ || numCellsY > atlasNumCells_)
-        return std::nullopt;
+    unsigned numCellsX = 1 + (imageSize[0] - 1) / atlasCellSize_;
+    unsigned numCellsY = 1 + (imageSize[1] - 1) / atlasCellSize_;
 
     for (std::size_t cellY = 0; cellY <= atlasNumCells_ - numCellsY; ++cellY) {
         for (std::size_t cellX = 0; cellX <= atlasNumCells_ - numCellsX; ++cellX) {
@@ -479,27 +499,15 @@ template <typename AtlasTextureHandle>
     if (!found)
         return std::nullopt;
 
-    auto copied =
-        copy_atlas_pixels(atlas.atlasTexture,
-                          Vec2U(fitCellX * atlasCellSize_, fitCellY * atlasCellSize_), image);
+    Vec2U offset{fitCellX * atlasCellSize_, fitCellY * atlasCellSize_};
+    auto copied = copy_atlas_pixels(atlas.atlasTexture, offset, image);
     if (!copied)
         return std::unexpected(std::move(copied.error()));
-    set_atlas_region_used_(atlas,
-                           RectU::with_size({fitCellX, fitCellY},
-                                            {(unsigned)numCellsX, (unsigned)numCellsY}),
-                           true);
-
-    AtlasPlacement atlasPlacement{std::ref(atlas), borderPixels, {}, {}};
-    atlasPlacement.occupiedCells =
-        RectU::with_size(Vec2U(fitCellX, fitCellY), Vec2U(numCellsX, numCellsY));
-    if (borderPixels)
-        atlasPlacement.textureCoords =
-            RectU::with_size(Vec2U(fitCellX * atlasCellSize_ + 1, fitCellY * atlasCellSize_ + 1),
-                             imageSize - Vec2U(2, 2));
-    else
-        atlasPlacement.textureCoords =
-            RectU::with_size(Vec2U(fitCellX * atlasCellSize_, fitCellY * atlasCellSize_),
-                             imageSize);
+    auto occupied = RectU::with_size({fitCellX, fitCellY}, {numCellsX, numCellsY});
+    set_atlas_region_used_(atlas, occupied, true);
+    auto inset = Vec2U::filled(borderPixels ? 1u : 0u);
+    AtlasPlacement atlasPlacement{std::ref(atlas), borderPixels, occupied,
+                                  RectU::with_size(offset + inset, imageSize - inset - inset)};
     return atlasPlacement;
 }
 

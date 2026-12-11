@@ -380,7 +380,7 @@ struct Atlas final : TextureAtlasSet<std::shared_ptr<GpuImage>> {
 };
 VkTexture::~VkTexture() {
     if (allocation) {
-        // Allocations have a one-pixel border and are locked against compaction.
+        // Fixed allocations have a one-pixel border.
         // Cancel an unsubmitted upload before freeing its cells for another texture;
         // otherwise reused cells can receive overlapping, unordered transfer writes.
         // Draw/frame texture pins keep submitted allocations alive until completion.
@@ -400,18 +400,16 @@ struct VkTextureGroup final : TextureGroup {
     Result<TexturePtr> create(Image const& pixels) override {
         auto texture = make_ref<VkTexture>();
         texture->dimensions = pixels.size();
-        auto size = atlas->atlas_texture_size();
-        if (pixels.empty() || pixels.width() + 2 > size[0] || pixels.height() + 2 > size[1]) {
+        if (!atlas->fits_texture(pixels.size())) {
             auto image = image_from_pixels(atlas->device, ImageView(pixels),
                                            TextureAddressing::Clamp, filtering());
             if (!image)
                 return std::unexpected(std::move(image.error()));
             texture->image = std::move(*image);
         } else {
-            auto allocation = atlas->add_texture(pixels);
+            auto allocation = atlas->add_texture(pixels, true, Atlas::Placement::Fixed);
             if (!allocation)
                 return std::unexpected(std::move(allocation.error()));
-            (*allocation)->set_locked(true);
             texture->image = (*allocation)->atlas_texture();
             texture->offset = (*allocation)->atlas_texture_coordinates().min();
             texture->atlas = atlas;
