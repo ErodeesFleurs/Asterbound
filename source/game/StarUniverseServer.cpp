@@ -348,7 +348,7 @@ Root& UniverseServer::root() const {
 }
 
 UniverseServer::~UniverseServer() {
-    if (auto result = close(); !result)
+    if (auto result = close(); !result && (!is_joined() || !closed_))
         EmergencyLog::error("UniverseServer: final shutdown failed: {}",
                             Star::output_exception(ExceptionDiagnostic(result.error()), true));
     if (!shutdown_threads_joined_())
@@ -357,24 +357,29 @@ UniverseServer::~UniverseServer() {
 }
 
 std::expected<void, StarException> UniverseServer::close() {
-    if (closed_)
-        return {};
     stopSource_.request_stop();
     auto joined = join();
-    // A failed native join still owns a running runLoop/shutdown: do not race it.
+    // A native join failure can leave shutdown running on the worker.
     if (!joined && !is_joined())
         return std::unexpected(std::move(joined.error()));
-    auto stopped = shutdown_();
-    if (stopped)
-        closed_ = true;
-    if (!joined) {
-        if (!stopped)
-            return std::unexpected(
-                joined.error().with_related(stopped.error(),
-                                            "Additional universe shutdown failure"));
-        return std::unexpected(std::move(joined.error()));
+    if (!joined)
+        record_lifecycle_error_(std::move(joined.error()));
+    if (!closed_) {
+        if (auto stopped = shutdown_(); !stopped)
+            record_lifecycle_error_(std::move(stopped.error()));
     }
-    return stopped;
+    if (lifecycleError_)
+        return std::unexpected(*lifecycleError_);
+    return {};
+}
+
+void UniverseServer::record_lifecycle_error_(StarException error) {
+    if (lifecycleError_) {
+        *lifecycleError_ = std::move(*lifecycleError_)
+                               .with_related(error, "Additional universe shutdown failure");
+    } else {
+        lifecycleError_ = std::move(error);
+    }
 }
 
 void UniverseServer::set_listening_tcp(bool listenTcp) {
@@ -993,15 +998,13 @@ std::expected<bool, StarException> UniverseServer::send_packet(ConnectionId clie
 }
 
 std::expected<void, StarException> UniverseServer::run() {
-    auto result = run_loop_(stopSource_.get_token());
-    auto stopped = shutdown_();
-    if (!result) {
-        if (!stopped)
-            return std::unexpected(
-                result.error().with_related(stopped.error(), "Additional shutdown failure"));
-        return std::unexpected(std::move(result.error()));
-    }
-    return stopped;
+    if (auto result = run_loop_(stopSource_.get_token()); !result)
+        record_lifecycle_error_(std::move(result.error()));
+    if (auto stopped = shutdown_(); !stopped)
+        record_lifecycle_error_(std::move(stopped.error()));
+    if (lifecycleError_)
+        return std::unexpected(*lifecycleError_);
+    return {};
 }
 
 std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token stopToken) {
@@ -1367,6 +1370,7 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
     if (error)
         return std::unexpected(std::move(*error));
     initialized_ = false;
+    closed_ = true;
     return {};
 }
 

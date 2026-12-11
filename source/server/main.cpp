@@ -2,145 +2,23 @@
 #include <windows.h>
 #endif
 
-import star.xx_hash;
-import star.native_runtime;
-import star.json;
-import star.file;
-import star.random;
-import star.logging;
-import star.id_map;
-import star.format;
-import star.string;
-import star.game_types;
-import star.data_stream;
-import star.rpc_promise;
-import star.io_device;
-import star.byte_array;
-import star.data_stream_devices;
-
 import std;
-// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
-typedef struct ZSTD_CCtx_s ZSTD_CCtx;
-// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
-typedef struct ZSTD_DCtx_s ZSTD_DCtx;
-// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
-typedef ZSTD_DCtx ZSTD_DStream;
-// NOLINTNEXTLINE(readability-identifier-naming): zstd C API.
-typedef ZSTD_CCtx ZSTD_CStream;
-import star.zstd_compression;
-import star.net_compatibility;
-import star.set;
-import star.btree;
-import star.ordered_map;
-import star.lru_cache;
-import star.thread;
-import star.btree_database;
-import star.casting;
-import star.list;
-import star.bi_map;
-import star.perlin;
-import star.weighted_pool;
-import star.strong_typedef;
-import star.worker_pool;
-
-import star.sector_array_2d;
-import star.color;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.image;
-import star.map;
-import star.ref_ptr;
-import star.listener;
-import star.ordered_set;
-
-import star.lua_root;
-import star.universe;
-import star.celestial_coordinate;
+import star.math_common;
+import star.configuration;
+import star.format;
+import star.game_types;
 import star.host_address;
-import star.uuid;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.collision_block;
-import star.liquid_types;
-import star.tile_damage;
-import star.tile_sector_array;
-import star.animation;
-import star.particle;
-import star.weather_types;
-import star.sky_types;
-import star.force_regions;
-import star.world_parameters;
-import star.celestial_parameters;
-import star.world_layout;
-import star.collision_generator;
-import star.world_tiles;
-import star.interaction_types;
-import star.item_descriptor;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.tile_entity;
-import star.inspectable_entity;
-import star.plant;
-import star.plant_database;
-import star.biome_placement;
-import star.versioning_database;
-import star.world_storage;
-import star.tile_modification;
-import star.world;
-import star.celestial_types;
-import star.chat_types;
-import star.warping;
-import star.wiring;
-import star.player_types;
-import star.sky_parameters;
-import star.system_world;
-import star.damage_manager;
-import star.net_packets;
-import star.cellular_light_array;
-import star.cellular_lighting;
-import star.cellular_liquid;
-import star.world_structure;
-import star.lua_components;
-import star.drawable;
-import star.entity_rendering_types;
-import star.sky_render_data;
-import star.parallax;
-import star.world_render_data;
-import star.world_client_state;
-import star.interpolation_tracker;
-import star.spawn_type_database;
-import star.spawner;
-import star.world_server;
-import star.world_server_thread;
-import star.world_template;
-import star.system_world_server;
-import star.system_world_server_thread;
-import star.socket;
-import star.tcp;
-import star.p2p_networking_service;
-import star.net_packet_socket;
-import star.universe_connection;
-import star.universe_settings;
-import star.universe_server;
-import star.asset_source;
-import star.assets;
-import star.root_base;
+import star.json;
+import star.logging;
+import star.native_runtime;
 import star.root;
 import star.root_loader;
-import star.configuration;
-import star.option_parser;
-import star.version_option_parser;
-
-import star.signal_handler;
 import star.server_query;
 import star.server_rcon;
+import star.signal_handler;
+import star.string;
+import star.universe_server;
+import star.version_option_parser;
 
 using namespace Star;
 
@@ -198,8 +76,13 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
             if (*rateSetting) {
                 auto updateRate = rateSetting->to_float();
                 if (!updateRate)
-                    return std::unexpected(std::move(updateRate.error()));
+                    return std::unexpected(updateRate.error().with_context("Invalid updateRate"));
+                if (!is_finite(*updateRate) || *updateRate <= 0)
+                    return std::unexpected(StarException("updateRate must be finite and positive"));
                 float const timeStep = 1.0f / *updateRate;
+                if (!is_finite(timeStep) || timeStep <= 0)
+                    return std::unexpected(
+                        StarException("updateRate produces an invalid time step"));
                 root->timing().set_time_step(timeStep);
                 root->timing().set_server_time_step(timeStep);
                 auto rateLogged =
@@ -255,43 +138,34 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                     return HostAddressWithPort::lookup(*host, static_cast<std::uint16_t>(*number));
                 };
 
-                auto querySetting = (*configuration)->get("runQueryServer");
-                if (!querySetting)
-                    return std::unexpected(std::move(querySetting.error()));
-                auto queryEnabled = querySetting->to_bool();
-                if (!queryEnabled)
-                    return std::unexpected(std::move(queryEnabled.error()));
-                if (*queryEnabled) {
-                    auto address = bindAddress("queryServerBind", "queryServerPort");
+                auto start_service =
+                    [&]<typename Service>(std::unique_ptr<Service>& owner, String const& enabledKey,
+                                          String const& bindKey, String const& portKey)
+                    -> std::expected<void, StarException> {
+                    auto enabled = (*configuration)->get(enabledKey).and_then([](Json value) {
+                        return value.to_bool();
+                    });
+                    if (!enabled)
+                        return std::unexpected(std::move(enabled.error()));
+                    if (!*enabled)
+                        return {};
+                    auto address = bindAddress(bindKey, portKey);
                     if (!address)
                         return std::unexpected(std::move(address.error()));
-                    auto query = ServerQueryThread::create(*server, *address);
-                    if (!query)
-                        return std::unexpected(std::move(query.error()));
-                    queryServer = std::move(*query);
-                    auto queryStarted = queryServer->start();
-                    if (!queryStarted)
-                        return std::unexpected(std::move(queryStarted.error()));
-                }
-
-                auto rconSetting = (*configuration)->get("runRconServer");
-                if (!rconSetting)
-                    return std::unexpected(std::move(rconSetting.error()));
-                auto rconEnabled = rconSetting->to_bool();
-                if (!rconEnabled)
-                    return std::unexpected(std::move(rconEnabled.error()));
-                if (*rconEnabled) {
-                    auto address = bindAddress("rconServerBind", "rconServerPort");
-                    if (!address)
-                        return std::unexpected(std::move(address.error()));
-                    auto rcon = ServerRconThread::create(*server, *address);
-                    if (!rcon)
-                        return std::unexpected(std::move(rcon.error()));
-                    rconServer = std::move(*rcon);
-                    auto rconStarted = rconServer->start();
-                    if (!rconStarted)
-                        return std::unexpected(std::move(rconStarted.error()));
-                }
+                    auto service = Service::create(*server, *address);
+                    if (!service)
+                        return std::unexpected(std::move(service.error()));
+                    owner = std::move(*service);
+                    return owner->start();
+                };
+                if (auto query = start_service(queryServer, "runQueryServer", "queryServerBind",
+                                               "queryServerPort");
+                    !query)
+                    return query;
+                if (auto rcon = start_service(rconServer, "runRconServer", "rconServerBind",
+                                              "rconServerPort");
+                    !rcon)
+                    return rcon;
 
                 while (server->is_running()) {
                     if (signalHandler->interrupted()) {

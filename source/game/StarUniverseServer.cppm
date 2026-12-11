@@ -163,6 +163,7 @@ public:
     create(Root& root, String const& storageDir, bool isLocal = false);
     UniverseServer(ConstructionKey, Root& root, String const& storageDir, bool isLocal,
                    LockFile&& directoryLock);
+    // Retries incomplete cleanup, but still reports the first lifecycle error and related errors.
     [[nodiscard]] std::expected<void, StarException> close();
     ~UniverseServer() override;
 
@@ -302,6 +303,9 @@ private:
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<void, StarException> run_loop_(std::stop_token stopToken);
     [[nodiscard]] std::expected<void, StarException> shutdown_();
+    void record_lifecycle_error_(StarException error);
+    // After start, only the worker accesses these until native join completes.
+    std::optional<StarException> lifecycleError_;
     bool closed_ = false;
     bool initialized_ = false;
     bool shutdown_threads_joined_() const;

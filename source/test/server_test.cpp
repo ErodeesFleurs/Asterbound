@@ -3225,11 +3225,15 @@ const GameTestRegistration SERVER_RUN("ServerTest", "Run", [](GameTest& fixture)
         UniverseServer::create(fixture.root(), fixture.root().to_storage_path("universe"));
     ASSERT_TRUE(server) << server.error().what();
     auto started = (*server)->start();
-    ASSERT_TRUE(started) << started.error().what();
+    ASSERT_TRUE(started && *started);
     auto stopped = (*server)->stop();
     EXPECT_TRUE(stopped) << (stopped ? "" : stopped.error().what());
     auto joined = (*server)->join();
-    ASSERT_TRUE(joined) << joined.error().what();
+    ASSERT_TRUE(joined && !*joined);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        auto closed = (*server)->close();
+        ASSERT_TRUE(closed) << closed.error().what();
+    }
 });
 
 const GameTestRegistration
@@ -3407,6 +3411,66 @@ universe_settings_test_root(GameTest& fixture, String const& directory,
         return std::unexpected(std::move(result.error()));
     return root;
 }
+
+const GameTestRegistration WORKER_ERROR_SURVIVES_CLOSE(
+    "ServerTest", "WorkerErrorSurvivesCloseAndCleanupRetry", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"op":"replace","path":"/mainWakeupInterval","value":"invalid interval"}])"),
+            File::relative_to(overlay, "universe_server.config.patch")));
+        auto root = universe_settings_test_root(fixture, File::relative_to(*directory, "storage"),
+                                                overlay);
+        ASSERT_TRUE(root) << root.error().what();
+
+        {
+            auto server = UniverseServer::create(**root, File::relative_to(*directory, "clean"));
+            ASSERT_TRUE(server) << server.error().what();
+            auto started = (*server)->start();
+            ASSERT_TRUE(started && *started);
+            auto closed = (*server)->close();
+            ASSERT_FALSE(closed);
+            EXPECT_TRUE(closed.error().is<JsonException>()) << closed.error().what();
+            EXPECT_NE(closed.error().what().find("Improper conversion to int"), std::string::npos);
+        }
+
+        auto universe = File::relative_to(*directory, "retry");
+        auto server = UniverseServer::create(**root, universe);
+        ASSERT_TRUE(server) << server.error().what();
+        // Exclusive staging-file creation fails without changing the save itself.
+        auto settingsStage = File::relative_to(universe, "universe.dat.new");
+        auto indexPath = File::relative_to(universe, "tempworlds.index");
+        auto indexStage = indexPath + ".new";
+        ASSERT_TRUE(File::write_file(String("occupied"), settingsStage));
+        auto started = (*server)->start();
+        ASSERT_TRUE(started && *started);
+        auto joined = (*server)->join();
+        ASSERT_TRUE(joined && *joined);
+        ASSERT_TRUE(File::remove(settingsStage));
+        ASSERT_TRUE(File::remove(indexPath));
+        ASSERT_TRUE(File::write_file(String("occupied"), indexStage));
+
+        auto failed = (*server)->close();
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<JsonException>()) << failed.error().what();
+        auto const& report = failed.error().what();
+        EXPECT_NE(report.find("Improper conversion to int"), std::string::npos);
+        EXPECT_NE(report.find("universe.dat.new"), std::string::npos);
+        EXPECT_NE(report.find("tempworlds.index.new"), std::string::npos);
+        ASSERT_TRUE(VersionedJson::read_file(File::relative_to(universe, "universe.dat")));
+        ASSERT_TRUE(File::remove(indexStage));
+
+        auto recovered = (*server)->close();
+        ASSERT_FALSE(recovered);
+        EXPECT_EQ(recovered.error().what(), report);
+        ASSERT_TRUE(VersionedJson::read_file(indexPath));
+        auto repeated = (*server)->close();
+        ASSERT_FALSE(repeated);
+        EXPECT_EQ(repeated.error().what(), report);
+    });
 
 std::expected<void, StarException> write_universe_settings_test_save(Root& root, String const& path,
                                                                      Json savedTime) {
