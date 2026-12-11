@@ -80,9 +80,33 @@ struct Device {
     bool portability = false;
     bool swapchainColorspace = false;
     bool hdrMetadata = false;
+    std::array<VkSampler, 4> samplers{};
+
+    Result<VkSampler> sampler_for(TextureAddressing addressing, TextureFiltering filtering) {
+        // Image creation, including atlas allocation, runs on the native renderer thread.
+        bool linear = filtering == TextureFiltering::Linear;
+        bool wrap = addressing == TextureAddressing::Wrap;
+        auto& cached = samplers[2 * linear + wrap];
+        if (!cached) {
+            VkSamplerCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+            info.magFilter = info.minFilter = linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+            info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+            info.addressModeU = info.addressModeV = info.addressModeW =
+                wrap ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            VkSampler sampler = VK_NULL_HANDLE;
+            VK_REQUIRE(vkCreateSampler(logical, &info, nullptr, &sampler));
+            cached = sampler;
+        }
+        return cached;
+    }
+
     ~Device() {
         if (logical) {
             vkDeviceWaitIdle(logical);
+            for (auto sampler : samplers)
+                if (sampler)
+                    vkDestroySampler(logical, sampler, nullptr);
             if (allocator)
                 vmaDestroyAllocator(allocator);
             vkDestroyDevice(logical, nullptr);
@@ -152,8 +176,6 @@ struct GpuImage {
     TextureAddressing addressing = TextureAddressing::Clamp;
     std::vector<Upload> pending;
     ~GpuImage() {
-        if (sampler)
-            vkDestroySampler(device->logical, sampler, nullptr);
         if (sampledView)
             vkDestroyImageView(device->logical, sampledView, nullptr);
         if (srgbView)
@@ -225,16 +247,10 @@ Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& devi
     view.format = format;
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VK_REQUIRE(vkCreateImageView(device->logical, &view, nullptr, &image->view));
-    VkSamplerCreateInfo sampler{};
-    sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    sampler.magFilter = sampler.minFilter =
-        filtering == TextureFiltering::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW =
-        addressing == TextureAddressing::Wrap ? VK_SAMPLER_ADDRESS_MODE_REPEAT
-                                              : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    sampler.maxLod = 0;
-    VK_REQUIRE(vkCreateSampler(device->logical, &sampler, nullptr, &image->sampler));
+    auto sampler = device->sampler_for(addressing, filtering);
+    if (!sampler)
+        return std::unexpected(std::move(sampler.error()));
+    image->sampler = *sampler;
     return image;
 }
 Result<void> copy_pixels(ImageView const& source, std::span<std::uint8_t> destination) {
@@ -274,6 +290,11 @@ Result<Upload> pack_pixels(ImageView const& source, Vec2U offset = Vec2U(0, 0)) 
         source.format == PixelFormat::RGB_F || source.format == PixelFormat::RGBA_F ? 16u : 4u;
     if (count > std::numeric_limits<std::size_t>::max() / stride)
         return std::unexpected(RendererException("Vulkan texture byte count overflow"));
+    if (source.format == PixelFormat::RGBA32 || source.format == PixelFormat::RGBA_F) {
+        if (source.data.size() != count * stride)
+            return std::unexpected(RendererException("Invalid Vulkan texture image byte count"));
+        return Upload{offset, source.size, {source.data.begin(), source.data.end()}};
+    }
     Upload upload{offset, source.size, std::vector<std::uint8_t>(count * stride)};
     RENDER_REQUIRE(copy_pixels(source, upload.bytes));
     return upload;
@@ -892,9 +913,8 @@ struct VulkanRenderer::State {
     Result<void> replace_pixels(std::shared_ptr<GpuImage> const&, ImageView const&);
     void barrier(GpuImage&, VkImageLayout);
     void end_rendering();
-    Result<void> begin_rendering(
-        Target const&, bool alpha,
-        std::optional<std::reference_wrapper<Target const>> emission = {});
+    Result<void> begin_rendering(Target const&, bool alpha,
+                                 std::optional<std::reference_wrapper<Target const>> emission = {});
     Result<void> clear(Target const&, bool alpha);
     Result<void> blit(Target const&, Target const&, bool flip = false);
     Result<void> transform(Target const&, Target const&, Vec4F const&, bool flip = false);
@@ -1636,8 +1656,8 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
     // config, but never write into the visible world's emission attachment.
     bool writeEmission = name == "world" && effect->output == String("main") && *emissionOutput;
     if (writeEmission && *emissionInput)
-        return std::unexpected(RendererException(
-            "The Vulkan world effect cannot read its own emission attachment"));
+        return std::unexpected(
+            RendererException("The Vulkan world effect cannot read its own emission attachment"));
     JSON_REQUIRE(inputs, definition.get_array("frameBufferTextures", {}));
     for (auto const& input : *inputs) {
         JSON_REQUIRE(framebuffer, input.opt_string("framebuffer"));
@@ -1786,8 +1806,9 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     effect->fragment = *fragment;
     if (writeEmission) {
         declarations += "#define STAR_WORLD_EMISSION_OUTPUT 1\n";
-        effect->emissionWriter.emplace(Effect::EmissionWriter{
-            vertexSource->get(), fragmentSource->get(), std::move(declarations)});
+        effect->emissionWriter.emplace(Effect::EmissionWriter{vertexSource->get(),
+                                                              fragmentSource->get(),
+                                                              std::move(declarations)});
     }
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.push_back({0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
@@ -2192,9 +2213,9 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
     bool writeEmission = effect->emissionWriter && effect->emissionWriter->enabled;
     if (writeEmission && !worldEmissionReady) {
         if (!worldEmission.color) {
-            auto created = make_target(target.color->size, target.color->format,
-                                       target.color->samples, TextureAddressing::Clamp,
-                                       TextureFiltering::Nearest);
+            auto created =
+                make_target(target.color->size, target.color->format, target.color->samples,
+                            TextureAddressing::Clamp, TextureFiltering::Nearest);
             if (!created)
                 return std::unexpected(std::move(created.error()));
             worldEmission = std::move(*created);
@@ -2202,8 +2223,8 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
         RENDER_REQUIRE(clear(worldEmission, alpha));
         worldEmissionReady = true;
     }
-    auto selectedPipeline = pipeline(
-        *effect, {target.color->format, target.color->samples, alpha, !copying, writeEmission});
+    auto selectedPipeline = pipeline(*effect, {target.color->format, target.color->samples, alpha,
+                                               !copying, writeEmission});
     if (!selectedPipeline)
         return std::unexpected(std::move(selectedPipeline.error()));
     auto& frame = active->get();
@@ -2244,10 +2265,13 @@ Result<void> VulkanRenderer::State::draw(std::shared_ptr<Geometry> const& geomet
             images.push_back(texture.image ? texture.image : whiteImage);
         if (effect->emissionReader)
             images.push_back(readEmission ? worldEmission.resolve : whiteImage);
+        bool whitePrepared = false;
         for (auto const& image : images) {
             if (image == target.color || image == target.resolve)
                 return std::unexpected(
                     RendererException("Vulkan framebuffer feedback requires ping-pong images"));
+            if (image == whiteImage && std::exchange(whitePrepared, true))
+                continue;
             RENDER_REQUIRE(upload(image));
         }
         auto uniformSlice =
@@ -2576,14 +2600,14 @@ Result<void> VulkanRenderer::set_effect_parameter(String const& name,
             return {};
         RENDER_REQUIRE(state_->flush());
         if (enabled && !writer.fragment) {
-            auto fragment = compile_shader(state_->device, "world.emission.fragment",
-                                            writer.fragmentSource, writer.declarations,
-                                            shaderc_fragment_shader);
+            auto fragment =
+                compile_shader(state_->device, "world.emission.fragment", writer.fragmentSource,
+                               writer.declarations, shaderc_fragment_shader);
             if (!fragment)
                 return std::unexpected(std::move(fragment.error()));
-            auto vertex = compile_shader(state_->device, "world.emission.vertex",
-                                          writer.vertexSource, writer.declarations,
-                                          shaderc_vertex_shader);
+            auto vertex =
+                compile_shader(state_->device, "world.emission.vertex", writer.vertexSource,
+                               writer.declarations, shaderc_vertex_shader);
             if (!vertex) {
                 vkDestroyShaderModule(state_->device->logical, *fragment, nullptr);
                 return std::unexpected(std::move(vertex.error()));

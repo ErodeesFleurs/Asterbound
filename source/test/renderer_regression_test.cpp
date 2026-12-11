@@ -171,6 +171,8 @@ struct VulkanCapture {
     std::string failure;
     bool failDeviceAllocations = false;
     unsigned failedDeviceAllocations = 0;
+    bool failNextSampler = false;
+    unsigned failedSamplers = 0, createdSamplers = 0, destroyedSamplers = 0;
 
     bool allocate() {
         VkBufferCreateInfo info{};
@@ -237,6 +239,10 @@ VKAPI_ATTR void VKAPI_CALL __real_vkDestroyDevice(VkDevice, VkAllocationCallback
 VKAPI_ATTR VkResult VKAPI_CALL __real_vkAllocateMemory(VkDevice, VkMemoryAllocateInfo const*,
                                                        VkAllocationCallbacks const*,
                                                        VkDeviceMemory*);
+VKAPI_ATTR VkResult VKAPI_CALL __real_vkCreateSampler(VkDevice, VkSamplerCreateInfo const*,
+                                                      VkAllocationCallbacks const*, VkSampler*);
+VKAPI_ATTR void VKAPI_CALL __real_vkDestroySampler(VkDevice, VkSampler,
+                                                   VkAllocationCallbacks const*);
 VKAPI_ATTR void VKAPI_CALL __real_vkCmdBlitImage(VkCommandBuffer, VkImage, VkImageLayout, VkImage,
                                                  VkImageLayout, uint32_t, VkImageBlit const*,
                                                  VkFilter);
@@ -334,6 +340,28 @@ VKAPI_ATTR VkResult VKAPI_CALL __wrap_vkAllocateMemory(VkDevice device,
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
     return __real_vkAllocateMemory(device, info, allocator, memory);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL __wrap_vkCreateSampler(VkDevice device,
+                                                      VkSamplerCreateInfo const* info,
+                                                      VkAllocationCallbacks const* allocator,
+                                                      VkSampler* sampler) {
+    bool capture = gCapture && gCapture->device == device;
+    if (capture && std::exchange(gCapture->failNextSampler, false)) {
+        ++gCapture->failedSamplers;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    auto result = __real_vkCreateSampler(device, info, allocator, sampler);
+    if (capture && result == VK_SUCCESS)
+        ++gCapture->createdSamplers;
+    return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL __wrap_vkDestroySampler(VkDevice device, VkSampler sampler,
+                                                   VkAllocationCallbacks const* allocator) {
+    if (gCapture && gCapture->device == device && sampler)
+        ++gCapture->destroyedSamplers;
+    __real_vkDestroySampler(device, sampler, allocator);
 }
 
 VKAPI_ATTR void VKAPI_CALL __wrap_vkCmdBlitImage(VkCommandBuffer command, VkImage source,
@@ -697,7 +725,6 @@ TEST_F(VulkanRendererRegression, ApplicationRebindsRendererBeforeFallibleInitial
         }
         Renderer const* initialized = nullptr;
         bool fail = false;
-
     private:
         std::expected<void, StarException> render_init_() override {
             initialized = renderer().get();
@@ -1846,6 +1873,72 @@ TEST_F(VulkanRendererRegression, NativeAllocationFailureCleansUpAndAllowsRecreat
     expect_pixel(pixels(), WIDTH, 2, 2, {255, 0, 0, 255});
 }
 
+TEST_F(VulkanRendererRegression, DeviceSamplersPreserveSamplingAndRetry) {
+    using TA = TextureAddressing;
+    using TF = TextureFiltering;
+    constexpr std::array MODES{std::pair{TA::Clamp, TF::Nearest}, std::pair{TA::Wrap, TF::Nearest},
+                               std::pair{TA::Clamp, TF::Linear}, std::pair{TA::Wrap, TF::Linear}};
+    constexpr std::array<std::array<unsigned char, 3>, 4> EXPECTED{{
+        {0, 255, 255}, {0, 0, 0}, {64, 255, 255}, {64, 64, 128},
+    }};
+    constexpr unsigned STRIPE = WIDTH / MODES.size();
+    Image image(2, 2);
+    for (unsigned y = 0; y < 2; ++y)
+        for (unsigned x = 0; x < 2; ++x)
+            image.set32(x, y, Vec4B(x * 255, y * 255, 73, 255));
+
+    for (unsigned generation = 0; generation < 2; ++generation) {
+        SCOPED_TRACE(generation);
+        EXPECT_EQ(vk.createdSamplers, generation * 4 + 1);
+        vk.failNextSampler = true;
+        auto failed = renderer->create_texture(image, TA::Wrap, TF::Linear);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).starts_with("(VulkanAllocationFailure)"))
+            << failed.error().what();
+        EXPECT_EQ(vk.failedSamplers, generation + 1);
+
+        for (unsigned repeat = 0; repeat < 64; ++repeat)
+            for (auto [addressing, filtering] : MODES)
+                checked(renderer->create_texture(image, addressing, filtering));
+
+        renderer->set_multi_texturing_enabled(false);
+        effect("samplerPixels", json("{}"), R"(
+            float stripe = fract(uv.x * 4.0);
+            float coord = stripe < 0.333333 ? 0.375 : stripe < 0.666667 ? 1.375 : 1.0;
+            outColor = texture(texture0, vec2(coord));
+        )");
+        checked(renderer->start_frame());
+        select("samplerPixels");
+        TexturePtr retained;
+        for (unsigned mode = 0; mode < MODES.size(); ++mode) {
+            auto [addressing, filtering] = MODES[mode];
+            retained = checked(renderer->create_texture(image, addressing, filtering));
+            renderer->render(RenderQuad(retained, RectF(mode * STRIPE, 0, (mode + 1) * STRIPE,
+                                                        HEIGHT)));
+        }
+        auto frame = pixels();
+        for (unsigned mode = 0; mode < EXPECTED.size(); ++mode) {
+            for (unsigned sample = 0; sample < EXPECTED[mode].size(); ++sample) {
+                auto value = EXPECTED[mode][sample];
+                unsigned x = mode * STRIPE + (2 * sample + 1) * STRIPE / 6;
+                expect_pixel(frame, WIDTH, x, HEIGHT / 2, {value, value, 73, 255});
+            }
+        }
+
+        EXPECT_EQ(vk.createdSamplers, (generation + 1) * 4);
+        renderer.reset();
+        EXPECT_NE(vk.device, VK_NULL_HANDLE);  // The outstanding image still owns the device.
+        EXPECT_EQ(vk.destroyedSamplers, generation * 4);
+        retained.reset();
+        EXPECT_EQ(vk.device, VK_NULL_HANDLE);
+        EXPECT_EQ(vk.destroyedSamplers, (generation + 1) * 4);
+        if (generation == 0) {
+            renderer = checked(VulkanRenderer::create(logger, *window, false));
+            checked(renderer->set_screen_size({WIDTH, HEIGHT}));
+        }
+    }
+}
+
 TEST_F(VulkanRendererRegression, NativeReadbackReturnsCoherentRgbaPixels) {
     checked(renderer->load_config(json(R"({})")));
     solid("window", R"({"includeVBTextures":false})");
@@ -1862,13 +1955,120 @@ TEST_F(VulkanRendererRegression, NativeReadbackReturnsCoherentRgbaPixels) {
     EXPECT_EQ(image.get32(WIDTH * 3 / 4, HEIGHT * 3 / 4), Vec4B(0, 0, 255, 255));
 }
 
+TEST_F(VulkanRendererRegression, DeferredTextureUploadsOwnTheirPixelData) {
+    for (auto format : {PixelFormat::RGBA32, PixelFormat::RGBA_F, PixelFormat::RGB24,
+                        PixelFormat::BGR24, PixelFormat::BGRA32, PixelFormat::RGB_F}) {
+        Image source(1, 1, format);
+        auto bytes = source.span();
+        if (format == PixelFormat::RGB_F || format == PixelFormat::RGBA_F) {
+            constexpr std::array<float, 4> COLOR{1, 0, 0, 1};
+            std::memcpy(bytes.data(), COLOR.data(), bytes.size());
+        } else {
+            std::ranges::fill(bytes, 0);
+            bytes[format == PixelFormat::BGR24 || format == PixelFormat::BGRA32 ? 2 : 0] = 255;
+            if (bytes.size() == 4)
+                bytes[3] = 255;
+        }
+        auto texture = checked(renderer->create_texture(source));
+        std::ranges::fill(bytes, 0);
+        checked(renderer->start_frame());
+        renderer->render(RenderQuad(texture, RectF(0, 0, WIDTH, HEIGHT)));
+        expect_pixel(pixels(), WIDTH, WIDTH / 2, HEIGHT / 2, {255, 0, 0, 255});
+    }
+    auto empty = checked(renderer->create_texture(Image{}));
+    checked(renderer->start_frame());
+    renderer->render(render_flat_rect(RectF(0, 0, WIDTH, HEIGHT), {0, 255, 0, 255}));
+    renderer->render(RenderQuad(empty, RectF(0, 0, WIDTH, HEIGHT)));
+    expect_pixel(pixels(), WIDTH, WIDTH / 2, HEIGHT / 2, {0, 255, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, VertexTextureSlotsKeepWhiteFallbackAndDistinctPixels) {
+    constexpr Pixel WHITE{255, 255, 255, 255};
+    constexpr std::array<Pixel, 4> COLORS{{
+        {255, 0, 0, 255},
+        {0, 255, 0, 255},
+        {0, 0, 255, 255},
+        {255, 255, 0, 255},
+    }};
+    constexpr unsigned STRIPE = WIDTH / COLORS.size();
+    renderer->set_multi_texturing_enabled(true);
+    effect("slots", json("{}"), R"(
+        int slot = int(uv.x * 4.0);
+        vec2 point = vec2(0.5);
+        outColor = slot == 0 ? texture(texture0, point)
+                 : slot == 1 ? texture(texture1, point)
+                 : slot == 2 ? texture(texture2, point)
+                             : texture(texture3, point);
+    )");
+    std::array<TexturePtr, COLORS.size()> textures;
+    for (unsigned slot = 0; slot < COLORS.size(); ++slot) {
+        auto const& [r, g, b, a] = COLORS[slot];
+        textures[slot] = checked(renderer->create_texture(Image::filled({1, 1}, Vec4B(r, g, b, a))));
+    }
+
+    checked(renderer->start_frame());
+    select("slots");
+    quad(WIDTH, HEIGHT / 4);
+    checked(renderer->flush());
+    renderer->render(RenderQuad(textures[0], RectF(0, HEIGHT / 4, WIDTH, HEIGHT / 2)));
+    checked(renderer->flush());
+    for (unsigned slot = 0; slot < COLORS.size(); ++slot)
+        renderer->render(RenderQuad(textures[slot],
+                                    RectF(slot * STRIPE, HEIGHT / 2, (slot + 1) * STRIPE, HEIGHT)));
+
+    auto image = pixels();
+    for (unsigned slot = 0; slot < COLORS.size(); ++slot) {
+        auto x = slot * STRIPE + STRIPE / 2;
+        expect_pixel(image, WIDTH, x, HEIGHT / 8, WHITE);
+        expect_pixel(image, WIDTH, x, 3 * HEIGHT / 8, slot == 0 ? COLORS[0] : WHITE);
+        expect_pixel(image, WIDTH, x, 3 * HEIGHT / 4, COLORS[slot]);
+    }
+}
+
+TEST_F(VulkanRendererRegression, AtlasAcceptsNewPixelsBetweenBatchesInOneFrame) {
+    auto group =
+        checked(renderer->create_texture_group(TextureGroupSize::Small, TextureFiltering::Nearest));
+    auto first = checked(group->create(Image::filled({8, 8}, Vec4B(255, 0, 0, 255))));
+    checked(renderer->start_frame());
+    renderer->render(RenderQuad(first, RectF(0, 0, WIDTH / 2, HEIGHT)));
+    checked(renderer->flush());
+
+    // This queues another patch on the same atlas page after the first draw.
+    auto second = checked(group->create(Image::filled({8, 8}, Vec4B(0, 255, 0, 255))));
+    renderer->render(RenderQuad(second, RectF(WIDTH / 2, 0, WIDTH, HEIGHT)));
+    auto image = pixels();
+    expect_pixel(image, WIDTH, WIDTH / 4, HEIGHT / 2, {255, 0, 0, 255});
+    expect_pixel(image, WIDTH, 3 * WIDTH / 4, HEIGHT / 2, {0, 255, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, EffectTextureReplacementPreservesTheEarlierBatch) {
+    effect("replacement",
+           json(R"({"effectTextures":{"map":{"textureUniform":"sampleMap"}}})"),
+           "outColor = texture(sampleMap, uv);");
+    auto first = Image::filled({1, 1}, Vec4B(255, 0, 0, 255));
+    auto second = Image::filled({1, 1}, Vec4B(0, 0, 255, 255));
+    checked(renderer->start_frame());
+    select("replacement");
+    checked(renderer->set_effect_texture("map", ImageView(first)));
+    renderer->render(RenderQuad(RectF(0, 0, WIDTH / 2, HEIGHT), Vec4B::filled(255)));
+    checked(renderer->set_effect_texture("map", ImageView(second)));
+    renderer->render(RenderQuad(RectF(WIDTH / 2, 0, WIDTH, HEIGHT), Vec4B::filled(255)));
+    auto image = pixels();
+    expect_pixel(image, WIDTH, WIDTH / 4, HEIGHT / 2, {255, 0, 0, 255});
+    expect_pixel(image, WIDTH, 3 * WIDTH / 4, HEIGHT / 2, {0, 0, 255, 255});
+}
+
 TEST_F(VulkanRendererRegression, PrimitiveCornersKeepPixelUvsVertexColorsAndBlendOrder) {
     checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"Disabled"}}})")));
     bundled_effect("interface", bundled_effect_config("interface"));
 
     constexpr std::array<Vec4B, 6> TEXELS{{
-        {255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255},
-        {0, 255, 255, 255}, {255, 0, 255, 255}, {255, 255, 0, 255},
+        {255, 0, 0, 255},
+        {0, 255, 0, 255},
+        {0, 0, 255, 255},
+        {0, 255, 255, 255},
+        {255, 0, 255, 255},
+        {255, 255, 0, 255},
     }};
     Image image(3, 2);
     for (unsigned y = 0; y < 2; ++y)
@@ -1885,8 +2085,8 @@ TEST_F(VulkanRendererRegression, PrimitiveCornersKeepPixelUvsVertexColorsAndBlen
     renderer->render(RenderQuad(texture, Vec2F(30, 58), -8.0f, TINT));
     renderer->render(RenderQuad(texture, RectF(34, 8, 70, 28), TINT));
     // Crop the right two columns and mirror them horizontally.
-    renderer->render(RenderQuad(std::move(texture), {40, 40}, {3, 0}, {64, 40}, {1, 0},
-                                {64, 56}, {1, 2}, {40, 56}, {3, 2}, TINT));
+    renderer->render(RenderQuad(std::move(texture), {40, 40}, {3, 0}, {64, 40}, {1, 0}, {64, 56},
+                                {1, 2}, {40, 56}, {3, 2}, TINT));
     constexpr Vec4B RED{255, 0, 0, 128}, GREEN{0, 255, 0, 128};
     renderer->render(RenderQuad({}, RenderVertex{{58, 14}, {}, RED, 0.0f},
                                 RenderVertex{{82, 14}, {}, GREEN, 0.0f},
@@ -1911,9 +2111,8 @@ TEST_F(VulkanRendererRegression, PrimitiveCornersKeepPixelUvsVertexColorsAndBlen
         expect_pixel(frame, WIDTH, 58, 44 + y * 8, texel(1, y));
     }
     constexpr Pixel BACKGROUND_PIXEL{BACKGROUND[0], BACKGROUND[1], BACKGROUND[2], BACKGROUND[3]};
-    for (auto [x, y] : std::array{std::pair{3u, 10u}, std::pair{28u, 10u},
-                                  std::pair{30u, 50u}, std::pair{70u, 10u},
-                                  std::pair{64u, 44u}, std::pair{92u, 54u}})
+    for (auto [x, y] : std::array{std::pair{3u, 10u}, std::pair{28u, 10u}, std::pair{30u, 50u},
+                                  std::pair{70u, 10u}, std::pair{64u, 44u}, std::pair{92u, 54u}})
         expect_pixel(frame, WIDTH, x, y, BACKGROUND_PIXEL);
     expect_pixel(frame, WIDTH, 84, 42, {61, 97, 149, 255});
 
@@ -2111,10 +2310,11 @@ TEST_F(VulkanRendererRegression, BlitsScaleBothDirectionsAndRetainMsaaHdr) {
                 SCOPED_TRACE(testing::Message()
                              << "samples=" << samples << " hdr=" << hdr << " fixed=" << fixed);
                 checked(renderer->set_multi_sampling(samples));
-                auto config = std::string("{\"frameBuffers\":{\"small\":{") +
-                              (fixed ? "\"size\":[24,16]," : "\"sizeDiv\":2,") + "\"hdr\":\"" +
-                              (hdr ? "Enabled" : "Disabled") + "\"},\"large\":{\"hdr\":\"" +
-                              (hdr ? "Enabled" : "Disabled") + "\"}}}";
+                auto config =
+                    std::string("{\"frameBuffers\":{\"small\":{\"textureFiltering\":\"linear\",") +
+                    (fixed ? "\"size\":[24,16]," : "\"sizeDiv\":2,") + "\"hdr\":\"" +
+                    (hdr ? "Enabled" : "Disabled") + "\"},\"large\":{\"hdr\":\"" +
+                    (hdr ? "Enabled" : "Disabled") + "\"}}}";
                 checked(renderer->load_config(checked(Json::parse(String(config)))));
                 solid("small", R"({"includeVBTextures":false,"frameBuffer":"small"})");
                 solid("large", R"({"includeVBTextures":false,"frameBuffer":"large"})");
@@ -2127,7 +2327,11 @@ TEST_F(VulkanRendererRegression, BlitsScaleBothDirectionsAndRetainMsaaHdr) {
                 select("small");
                 pattern(fixed ? 24 : 48, fixed ? 16 : 32);
                 select("smallToWindow");
-                expect_pattern(pixels());
+                auto enlarged = pixels();
+                expect_pattern(enlarged);
+                // Copy passes use the white image's nearest sampler, not the source's linear one.
+                expect_pixel(enlarged, WIDTH, WIDTH / 2 - 1, HEIGHT / 4, {255, 0, 0, 255});
+                expect_pixel(enlarged, WIDTH, WIDTH / 2, HEIGHT / 4, {0, 255, 0, 255});
                 checked(renderer->start_frame());
                 select("large");
                 pattern(WIDTH, HEIGHT);
@@ -2962,7 +3166,8 @@ TEST_F(VulkanRendererRegression, SourceAwareBloomSeparatesEquallyBrightWorldPixe
         "worldEmissionTexture": "emission",
         "frameBufferTextures": [{"framebuffer": "main", "texture": "scene"}],
         "effectTextures": {"scene": {"textureUniform": "scene"}}
-    })"), R"(
+    })"),
+           R"(
         ivec2 pixel = ivec2(gl_FragCoord.xy);
         vec3 glow = vec3(0.0);
         for (int i = -2; i <= 2; ++i) {
@@ -2975,8 +3180,8 @@ TEST_F(VulkanRendererRegression, SourceAwareBloomSeparatesEquallyBrightWorldPixe
     )");
     auto lamp = checked(renderer->create_texture(
         Image::filled({1, 1}, Vec4B(255, 255, 255, 254), PixelFormat::RGBA32)));
-    auto white = checked(renderer->create_texture(
-        Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGBA32)));
+    auto white = checked(
+        renderer->create_texture(Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGBA32)));
     constexpr RectF LAMP_RECT(24, 20, 32, 28);
     constexpr RectF COVERED_RECT(48, 20, 56, 28);
     constexpr RectF WALL_RECT(68, 20, 76, 28);
@@ -2986,12 +3191,14 @@ TEST_F(VulkanRendererRegression, SourceAwareBloomSeparatesEquallyBrightWorldPixe
     assets.write_png(logger, "white.png", Image::filled({1, 1}, Vec4B::filled(255)));
     auto root = assets.open_root();
     auto metadata = checked(root->image_metadata_database());
-    DrawablePainter painter(renderer, std::make_shared<AssetTextureGroup>(
-                                          *root, checked(renderer->create_texture_group())));
-    auto fullbright = checked(
-        Drawable::make_image(*metadata, AssetPath("/white.png"), 8.0f, false, {8, 20}));
-    auto legacyLight = checked(
-        Drawable::make_image(*metadata, AssetPath("/white.png"), 6.0f, false, {58, 20}));
+    DrawablePainter
+        painter(renderer,
+                std::make_shared<AssetTextureGroup>(*root,
+                                                    checked(renderer->create_texture_group())));
+    auto fullbright =
+        checked(Drawable::make_image(*metadata, AssetPath("/white.png"), 8.0f, false, {8, 20}));
+    auto legacyLight =
+        checked(Drawable::make_image(*metadata, AssetPath("/white.png"), 6.0f, false, {58, 20}));
 
     auto paint = [&](Vec2U size, bool sourceAware, bool bloom, bool authoredLamp = true) {
         checked(renderer->start_frame());

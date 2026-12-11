@@ -183,6 +183,7 @@ if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(renderer_regression_tests PRIVATE
     "LINKER:--wrap=vkCreateInstance" "LINKER:--wrap=vkDestroyInstance"
     "LINKER:--wrap=vkCreateDevice" "LINKER:--wrap=vkDestroyDevice"
+    "LINKER:--wrap=vkCreateSampler" "LINKER:--wrap=vkDestroySampler"
     "LINKER:--wrap=vkAllocateMemory" "LINKER:--wrap=vkCmdBlitImage")
   set_target_properties(renderer_regression_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
   add_test(NAME renderer_regression_tests
