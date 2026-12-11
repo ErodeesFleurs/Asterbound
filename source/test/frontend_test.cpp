@@ -335,6 +335,63 @@ TEST(MainThreadDispatcher, ConsumerOwnsExecutionAndMoveOnlyResults) {
     EXPECT_EQ(destroyed.load(), 1u);
 }
 
+#if GTEST_HAS_DEATH_TEST
+TEST(MainThreadDispatcher, ProducerCanReadGenerationWhileMovingResult) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(
+        ([] {
+            // A recursive lock in the producer must fail only this child.
+            std::thread([] {
+                std::this_thread::sleep_for(std::chrono::seconds(5));
+                std::_Exit(124);
+            }).detach();
+
+            struct Result {
+                MainThreadDispatcher& dispatcher;
+                std::thread::id producerThread;
+                std::unique_ptr<int> payload;
+                std::optional<std::uint64_t> observed;
+
+                Result(MainThreadDispatcher& dispatcher, std::thread::id producerThread,
+                       std::unique_ptr<int> payload)
+                    : dispatcher(dispatcher),
+                      producerThread(producerThread),
+                      payload(std::move(payload)) {}
+
+                Result(Result&& other)
+                    : dispatcher(other.dispatcher),
+                      producerThread(other.producerThread),
+                      payload(std::move(other.payload)) {
+                    // Moving into result storage on the consumer must not reenter.
+                    if (std::this_thread::get_id() == producerThread)
+                        observed = dispatcher.generation();
+                }
+            };
+
+            MainThreadDispatcher dispatcher;
+            auto before = dispatcher.generation();
+            std::thread producer([&] {
+                auto producerThread = std::this_thread::get_id();
+                auto payload = std::make_unique<int>(42);
+                auto* original = payload.get();
+                auto result = dispatcher.invoke([&] {
+                    return Result(dispatcher, producerThread, std::move(payload));
+                });
+                EXPECT_EQ(result.observed, dispatcher.generation());
+                EXPECT_FALSE(payload);
+                EXPECT_EQ(result.payload.get(), original);
+                if (result.payload)
+                    EXPECT_EQ(*result.payload, 42);
+            });
+            dispatcher.wait(before, std::chrono::seconds(5));
+            dispatcher.drain();
+            producer.join();
+            std::_Exit(testing::Test::HasFailure() ? 1 : 0);
+        }()),
+        testing::ExitedWithCode(0), "");
+}
+#endif
+
 TEST(MainThreadDispatcher, OrderedCallsCanNestOnConsumerAndReturnReferences) {
     MainThreadDispatcher dispatcher;
     std::array<int, 128> slots{};

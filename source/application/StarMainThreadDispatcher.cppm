@@ -26,15 +26,15 @@ public:
         using Value =
             std::conditional_t<std::is_reference_v<Result>,
                                std::reference_wrapper<std::remove_reference_t<Result>>, Result>;
-        using Stored = std::conditional_t<std::is_void_v<Result>, std::monostate, Value>;
+        using Storage =
+            std::conditional_t<std::is_void_v<Result>, std::monostate, std::optional<Value>>;
         struct Call : Task {
             Function& function;
-            std::optional<Stored> result;
+            [[no_unique_address]] Storage result;
             explicit Call(Function& f) : function(f) {}
             void execute() override {
                 if constexpr (std::is_void_v<Result>) {
                     std::invoke(function);
-                    result.emplace();
                 } else if constexpr (std::is_reference_v<Result>) {
                     auto&& value = std::invoke(function);
                     result.emplace(value);
@@ -43,15 +43,17 @@ public:
                 }
             }
         } call(function);
-        std::unique_lock lock(mutex_);
-        if (last_)
-            last_->get().next = std::ref<Task>(call);
-        else
-            first_ = std::ref<Task>(call);
-        last_ = std::ref<Task>(call);
-        ++generation_;
-        changed_.notify_all();
-        changed_.wait(lock, [&] { return call.completed; });
+        {
+            std::unique_lock lock(mutex_);
+            if (last_)
+                last_->get().next = std::ref<Task>(call);
+            else
+                first_ = std::ref<Task>(call);
+            last_ = std::ref<Task>(call);
+            ++generation_;
+            changed_.notify_all();
+            call.finished.wait(lock, [&] { return call.completed; });
+        }
         if constexpr (std::is_reference_v<Result>)
             return static_cast<Result>(call.result->get());
         else if constexpr (!std::is_void_v<Result>)
@@ -73,6 +75,8 @@ public:
             lock.lock();
             task.completed = true;
             ++generation_;
+            // Notify under the lock: the producer owns this condition variable on its stack.
+            task.finished.notify_one();
             changed_.notify_all();
         }
     }
@@ -99,6 +103,7 @@ private:
     struct Task {
         std::optional<std::reference_wrapper<Task>> next;
         virtual void execute() = 0;
+        std::condition_variable finished;
         bool completed = false;
     protected:
         ~Task() = default;
