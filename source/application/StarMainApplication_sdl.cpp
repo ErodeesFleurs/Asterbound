@@ -1257,10 +1257,10 @@ private:
         bool imguiFrameActive = false;
         auto result = [&]() -> std::expected<void, StarException> {
             if (auto initialized =
-                    application_->application_init(std::make_shared<Controller>(*this));
+                    application_->initialize_application(std::make_shared<Controller>(*this));
                 !initialized)
                 return std::unexpected(std::move(initialized.error()));
-            if (auto initialized = application_->render_init(renderer_); !initialized)
+            if (auto initialized = application_->initialize_renderer(renderer_); !initialized)
                 return std::unexpected(std::move(initialized.error()));
             updateTicker_.reset();
             scheduler_.reset(std::chrono::time_point_cast<std::chrono::microseconds>(
@@ -1829,7 +1829,7 @@ private:
             requestedTextArea = area;
             {
                 std::lock_guard lock(parent.eventMutex_);
-                parent.nativeState_.textInputArea.emplace(std::move(area));
+                parent.pendingTextInputArea_.emplace(std::move(area));
             }
             parent.dispatcher_.wake();
         }
@@ -2072,11 +2072,19 @@ private:
             SDL_HideCursor();
         if (auto cleaned = cleanup(); !cleaned)
             record_native_error_(std::move(cleaned.error()));
+        bool textInputAreaChanged;
         {
             std::lock_guard lock(eventMutex_);
+            textInputAreaChanged = pendingTextInputArea_.has_value();
+            if (textInputAreaChanged) {
+                textInputArea_ = *pendingTextInputArea_;
+                pendingTextInputArea_.reset();
+            }
             if (!ownerEvents_.empty() || nativeError_)
                 dispatcher_.wake();
         }
+        // Pair the latest request with the final height from the event batch.
+        apply_text_input_area_(textInputAreaChanged);
     }
 
     struct OwnerEvent {
@@ -2172,7 +2180,6 @@ private:
         std::optional<bool> cursorHardware;
         std::optional<Vec2I> cursorPosition;
         std::optional<bool> acceptingTextInput;
-        std::optional<std::optional<std::pair<RectI, int>>> textInputArea;
     };
 
     void apply_native_state_() {
@@ -2195,19 +2202,42 @@ private:
             else
                 SDL_StopTextInput(sdlWindow_.get());
         }
-        if (state.textInputArea && *state.textInputArea != textInputArea_) {
-            textInputArea_ = std::move(*state.textInputArea);
-            if (textInputArea_) {
-                auto const& [r, cursor] = *textInputArea_;
-                SDL_Rect rect{.x = r.x_min(),
-                              .y = static_cast<int>(windowSize_.y()) - r.y_max(),
-                              .w = r.width(),
-                              .h = r.height()};
-                SDL_SetTextInputArea(sdlWindow_.get(), &rect, cursor);
-            } else {
+    }
+
+    struct NativeTextInputArea {
+        Vec2I position;
+        Vec2I size;
+        int cursor;
+
+        bool operator==(NativeTextInputArea const&) const = default;
+    };
+
+    void apply_text_input_area_(bool areaChanged) {
+        auto height = windowSize_.y();
+        if (!areaChanged && (!textInputArea_ || textInputAreaHeight_ == height))
+            return;
+        textInputAreaHeight_ = height;
+
+        if (!textInputArea_) {
+            if (appliedTextInputArea_) {
                 SDL_SetTextInputArea(sdlWindow_.get(), nullptr, 0);
+                appliedTextInputArea_.reset();
             }
+            return;
         }
+
+        auto const& [r, cursor] = *textInputArea_;
+        NativeTextInputArea nativeArea{
+            {r.x_min(), static_cast<int>(height) - r.y_max()}, r.size(), cursor};
+        if (appliedTextInputArea_ == nativeArea)
+            return;
+
+        SDL_Rect rect{.x = nativeArea.position.x(),
+                      .y = nativeArea.position.y(),
+                      .w = nativeArea.size.x(),
+                      .h = nativeArea.size.y()};
+        SDL_SetTextInputArea(sdlWindow_.get(), &rect, cursor);
+        appliedTextInputArea_ = nativeArea;
     }
 
     [[nodiscard]] std::expected<void, StarException>
@@ -2449,6 +2479,8 @@ private:
     std::mutex audioErrorMutex_;
     std::optional<StarException> audioError_;
     std::optional<std::pair<RectI, int>> textInputArea_;
+    std::optional<NativeTextInputArea> appliedTextInputArea_;
+    unsigned textInputAreaHeight_ = 0;
 
     StableHashMap<int, std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>> sdlControllers_;
 
@@ -2510,6 +2542,7 @@ private:
     std::vector<ImguiEvent> imguiEvents_;
     std::optional<StarException> nativeError_;
     NativeState nativeState_;
+    std::optional<std::optional<std::pair<RectI, int>>> pendingTextInputArea_;
     std::optional<MainThreadServices> mainThreadServices_;
     ImguiPlatformCallbacks originalImguiCallbacks_;
     ImGuiContext* imguiCallbackContext_ = nullptr;

@@ -481,11 +481,8 @@ std::expected<void, StarException> ClientApplication::shutdown() {
     return {};
 }
 
-std::expected<void, StarException>
-ClientApplication::application_init(std::shared_ptr<ApplicationController> appController) {
-    auto base = Application::application_init(appController);
-    if (!base)
-        return std::unexpected(std::move(base.error()));
+std::expected<void, StarException> ClientApplication::application_init_() {
+    auto const& appController = app_controller();
     appController->set_cursor_visible(true);
     auto configResult = root_->configuration();
     if (!configResult)
@@ -653,11 +650,8 @@ ClientApplication::application_init(std::shared_ptr<ApplicationController> appCo
     return {};
 }
 
-std::expected<void, StarException>
-ClientApplication::render_init(std::shared_ptr<Renderer> renderer) {
-    auto base = Application::render_init(renderer);
-    if (!base)
-        return std::unexpected(std::move(base.error()));
+std::expected<void, StarException> ClientApplication::render_init_() {
+    auto const& renderer = this->renderer();
     auto reloaded = render_reload_();
     if (!reloaded)
         return std::unexpected(std::move(reloaded.error()));
@@ -2904,37 +2898,38 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
     if (!aimResult)
         return std::unexpected(std::move(aimResult.error()));
     Vec2F aimPosition = *aimResult;
+    auto& logMap = root_->log_map();
     float fps = app->render_fps();
-    root_->log_map().set("client_render_rate", Star::format("{:4.2f} FPS ({:4.2f}ms)", fps,
-                                                            (1.0f / app->render_fps()) * 1000.0f));
-    root_->log_map().set("client_update_rate", Star::format("{:4.2f}Hz", app->update_rate()));
+    logMap.set_value("client_render_rate",
+                     Star::format("{:4.2f} FPS ({:4.2f}ms)", fps, (1.0f / fps) * 1000.0f));
+    logMap.set_value("client_update_rate", Star::format("{:4.2f}Hz", app->update_rate()));
     if (mainInterface_->is_debug_displayed()) {
         auto const& frame = frame_timings();
-        root_->log_map().set("client_frame_previous",
-                             Star::format("{}us; events={}us; updates={}us/{}; throttle={}us",
-                                          frame.total, frame.events, frame.updates,
-                                          frame.updateCount, frame.throttle));
-        root_->log_map()
-            .set("client_frame_submission",
-                 Star::format("render={}us; finish={}us; ImGui={}us; present={}us (CPU, not GPU)",
-                              frame.render, frame.finish, frame.gui, frame.present));
+        logMap.set_value("client_frame_previous",
+                         Star::format("{}us; events={}us; updates={}us/{}; throttle={}us",
+                                      frame.total, frame.events, frame.updates, frame.updateCount,
+                                      frame.throttle));
+        logMap.set_value(
+            "client_frame_submission",
+            Star::format("render={}us; finish={}us; ImGui={}us; present={}us (CPU, not GPU)",
+                         frame.render, frame.finish, frame.gui, frame.present));
     }
-    root_->log_map().set("player_pos",
-                         Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                      player_->position()[0], player_->position()[1]));
-    root_->log_map().set("player_vel",
-                         Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                      player_->velocity()[0], player_->velocity()[1]));
-    root_->log_map().set("player_aim",
-                         Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                      aimPosition[0], aimPosition[1]));
+    logMap.set_value("player_pos",
+                     Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                  player_->position()[0], player_->position()[1]));
+    logMap.set_value("player_vel",
+                     Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                  player_->velocity()[0], player_->velocity()[1]));
+    logMap.set_value("player_aim",
+                     Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                  aimPosition[0], aimPosition[1]));
     if (auto world = universeClient_->world_client()) {
         auto aim = Vec2I::floor(aimPosition);
-        root_->log_map().set("tile_liquid_level", Star::to_string(world->liquid_level(aim).level));
-        root_->log_map().set("tile_dungeon_id",
-                             world->is_tile_protected(aim)
-                                 ? Star::format("^red;{}", world->dungeon_id(aim))
-                                 : Star::to_string(world->dungeon_id(aim)));
+        logMap.set("tile_liquid_level", world->liquid_level(aim).level);
+        logMap.set_value("tile_dungeon_id",
+                         world->is_tile_protected(aim)
+                             ? Star::format("^red;{}", world->dungeon_id(aim))
+                             : Star::to_string(world->dungeon_id(aim)));
     }
 
     if (mainInterface_->current_state() == MainInterface::ReturnToTitle)

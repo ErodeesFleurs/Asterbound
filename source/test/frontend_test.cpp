@@ -825,6 +825,92 @@ void run_surface_scenario(GameTest& fixture, SurfaceScenario& scenario,
         testing::ExitedWithCode(0), "");
 }
 
+class FailingBindingApplication final : public Application {
+public:
+    enum class Event { Controller, Renderer, Update, Shutdown, Destroy };
+
+    FailingBindingApplication(std::vector<Event>& events, bool failController)
+        : events_(events), failController_(failController) {}
+    ~FailingBindingApplication() override {
+        events_.push_back(Event::Destroy);
+    }
+    Logger& logger() const override {
+        return logger_;
+    }
+
+private:
+    std::expected<void, StarException> application_init_() override {
+        events_.push_back(Event::Controller);
+        EXPECT_TRUE(app_controller());
+        EXPECT_FALSE(renderer());
+        if (failController_)
+            return std::unexpected(StarException("expected controller initialization failure"));
+        return {};
+    }
+    std::expected<void, StarException> render_init_() override {
+        events_.push_back(Event::Renderer);
+        EXPECT_TRUE(app_controller());
+        EXPECT_TRUE(renderer());
+        boundRenderer_ = renderer().get();
+        return std::unexpected(StarException("expected renderer initialization failure"));
+    }
+    std::expected<void, StarException> update() override {
+        events_.push_back(Event::Update);
+        app_controller()->quit();
+        return {};
+    }
+    std::expected<void, StarException> shutdown() override {
+        events_.push_back(Event::Shutdown);
+        EXPECT_TRUE(app_controller());
+        EXPECT_EQ(renderer().get(), boundRenderer_);
+        return std::unexpected(StarException("secondary shutdown failure"));
+    }
+
+    mutable Logger logger_;
+    std::vector<Event>& events_;
+    bool failController_;
+    Renderer const* boundRenderer_ = nullptr;
+};
+
+void run_binding_failure(bool failController) {
+    auto lease = std::getenv("ASTERBOUND_RENDER_TEST_DISPLAY");
+    if (!lease)
+        GTEST_SKIP() << "Requires scripts/ci/linux/with-test-display.py";
+    ASSERT_TRUE(matches_test_display(lease)) << "Stale or invalid isolated test display: " << lease;
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(
+        {
+            ASSERT_TRUE(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_OVERRIDE));
+            ASSERT_TRUE(SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
+            using Event = FailingBindingApplication::Event;
+            std::vector<Event> events;
+            int exitCode;
+            EXPECT_NONFATAL_FAILURE(
+                exitCode = run_main_application(
+                    std::make_unique<FailingBindingApplication>(events, failController),
+                    {"frontend_tests"}),
+                failController ? "expected controller initialization failure"
+                               : "expected renderer initialization failure");
+            EXPECT_EQ(exitCode, 1);
+            std::vector<Event> expected{Event::Controller};
+            if (!failController)
+                expected.push_back(Event::Renderer);
+            expected.push_back(Event::Shutdown);
+            expected.push_back(Event::Destroy);
+            EXPECT_EQ(events, expected);
+            std::_Exit(testing::Test::HasFailure() ? 1 : 0);
+        },
+        testing::ExitedWithCode(0), "");
+}
+
+TEST(ApplicationBinding, ControllerFailureSkipsRendererAndShutsDown) {
+    run_binding_failure(true);
+}
+
+TEST(ApplicationBinding, RendererFailureShutsDownWithBinding) {
+    run_binding_failure(false);
+}
+
 std::expected<std::shared_ptr<GuiContext>, StarException>
 make_creation_context(Root& root, Application const& application, Input& input) {
     auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),

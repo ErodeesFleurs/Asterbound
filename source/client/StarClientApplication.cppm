@@ -61,11 +61,6 @@ protected:
     startup(StringList const& cmdLineArgs) override;
     [[nodiscard]] std::expected<void, StarException> shutdown() override;
 
-    [[nodiscard]] std::expected<void, StarException>
-    application_init(std::shared_ptr<ApplicationController> appController) override;
-    [[nodiscard]] std::expected<void, StarException>
-    render_init(std::shared_ptr<Renderer> renderer) override;
-
     [[nodiscard]] std::expected<void, StarException> window_changed(WindowMode windowMode,
                                                                     Vec2U screenSize) override;
     void window_focus_lost() override;
@@ -80,6 +75,9 @@ protected:
     [[nodiscard]] std::expected<void, StarException> get_audio_data(std::span<std::int16_t> stream,
                                                                     std::size_t len) override;
 private:
+    [[nodiscard]] std::expected<void, StarException> application_init_() override;
+    [[nodiscard]] std::expected<void, StarException> render_init_() override;
+
     enum class MainAppState {
         Quit,
         Startup,

@@ -47,16 +47,15 @@ public:
     // Available after startup and until this application is destroyed.
     virtual Logger& logger() const = 0;
 
-    // Called on application initialization, before rendering initialization.  If
-    // overriden, must call base class instance.
-    [[nodiscard]] virtual std::expected<void, StarException>
-    application_init(std::shared_ptr<ApplicationController> appController);
+    // Called before rendering initialization. The controller remains bound
+    // even if the initialization hook fails, including during shutdown.
+    [[nodiscard]] std::expected<void, StarException>
+    initialize_application(std::shared_ptr<ApplicationController> appController);
 
-    // Called immediately after application initialization on startup, and then
-    // also whenever the renderer invalidated and recreated.  If overridden, must
-    // call base class instance.
-    [[nodiscard]] virtual std::expected<void, StarException>
-    render_init(std::shared_ptr<Renderer> renderer);
+    // Called at startup and whenever the renderer is recreated. The hook
+    // and subsequent shutdown see the newly bound renderer even on failure.
+    [[nodiscard]] std::expected<void, StarException>
+    initialize_renderer(std::shared_ptr<Renderer> renderer);
 
     // Called when the window mode or size is changed.
     [[nodiscard]] virtual std::expected<void, StarException> window_changed(WindowMode windowMode,
@@ -102,6 +101,10 @@ public:
     void record_frame_timings(FrameTimings timings) {
         frameTimings_ = timings;
     }
+protected:
+    [[nodiscard]] virtual std::expected<void, StarException> application_init_();
+    [[nodiscard]] virtual std::expected<void, StarException> render_init_();
+
 private:
     std::shared_ptr<ApplicationController> appController_;
     std::shared_ptr<Renderer> renderer_;

@@ -8,6 +8,7 @@ import std;
 import star.algorithm;
 import star.assets;
 import star.animation;
+import star.application;
 import star.asset_path;
 import star.asset_texture_group;
 import star.buffer;
@@ -49,6 +50,8 @@ import star.world_geometry;
 import star.world_painter;
 import star.world_render_data;
 import star.world_tiles;
+import star.main_thread_dispatcher;
+import star.threaded_renderer;
 
 using namespace Star;
 
@@ -680,6 +683,45 @@ protected:
         }
     }
 };
+
+TEST_F(VulkanRendererRegression, ApplicationRebindsRendererBeforeFallibleInitialization) {
+    MainThreadDispatcher dispatcher;
+    auto first = std::make_shared<ThreadedRenderer>(renderer, dispatcher);
+    auto second = std::make_shared<ThreadedRenderer>(renderer, dispatcher);
+    class BindingApplication final : public Application {
+    public:
+        explicit BindingApplication(Logger& logger) : logger_(logger) {}
+
+        Logger& logger() const override {
+            return logger_;
+        }
+        Renderer const* initialized = nullptr;
+        bool fail = false;
+
+    private:
+        std::expected<void, StarException> render_init_() override {
+            initialized = renderer().get();
+            if (fail)
+                return std::unexpected(StarException("renderer binding failure"));
+            return {};
+        }
+
+        Logger& logger_;
+    } application(logger);
+
+    ASSERT_TRUE(application.initialize_renderer(first));
+    EXPECT_EQ(application.initialized, first.get());
+    std::weak_ptr<Renderer> previous = first;
+    first.reset();
+
+    application.fail = true;
+    auto result = application.initialize_renderer(second);
+    ASSERT_FALSE(result);
+    EXPECT_NE(result.error().what().find("renderer binding failure"), std::string::npos);
+    EXPECT_EQ(application.initialized, second.get());
+    EXPECT_EQ(application.renderer(), second);
+    EXPECT_TRUE(previous.expired());
+}
 
 class TileTestAssets {
 public:
