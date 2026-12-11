@@ -30,6 +30,7 @@ private:
     AppId_t appId_;
     SteamCallback<SteamUserGeneratedContentService, DownloadItemResult_t> callbackDownloadResult_;
 
+    List<PublishedFileId_t> subscriptionIds_;
     HashMap<PublishedFileId_t, DownloadState> downloadStates_;
     std::optional<StarException> downloadError_;
 
