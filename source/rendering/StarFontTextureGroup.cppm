@@ -15,6 +15,7 @@ enum class GlyphDirectivePolicy : std::uint8_t { Default, Text };
 
 class TextPainter;
 class FontTextureGroup {
+    using GlyphTime = std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
 public:
     // Build the complete case-insensitive registry before replacing the live set.
     class FontSet {
@@ -29,9 +30,10 @@ public:
     };
 
     struct GlyphTexture {
+        // Empty final bitmaps have an advance but no texture to draw.
         TexturePtr texture;
         bool colored = false;
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> time{};
+        GlyphTime time{};
         Vec2F offset;
     };
 
@@ -54,34 +56,39 @@ public:
 private:
     friend class TextPainter;
     struct GlyphLookup {
+        Font& font;
+        Directives const& directives;
         String::Char c;
         unsigned size;
-        Directives const& directives;
         GlyphDirectivePolicy policy;
-        std::shared_ptr<Font> const& font;
+        std::uint8_t alphaThreshold;
     };
     struct GlyphKey {
+        // The registry owns every face, and glyphs are cleared before it is replaced.
+        std::reference_wrapper<Font> font;
+        Directives directives;
         String::Char c;
         unsigned size;
-        Directives directives;
         GlyphDirectivePolicy policy;
-        std::shared_ptr<Font> font;
+        std::uint8_t alphaThreshold;
         operator GlyphLookup() const {
-            return {c, size, directives, policy, font};
+            return {font.get(), directives, c, size, policy, alphaThreshold};
         }
     };
     struct GlyphHash {
         using is_transparent = void;
         std::size_t operator()(GlyphLookup key) const {
-            return hash_of(key.c, key.size, key.directives.hash(), key.policy,
-                           std::hash<std::shared_ptr<Font>>{}(key.font));
+            return hash_of(key.c, key.size, key.directives.hash(), key.policy, key.alphaThreshold,
+                           std::addressof(key.font));
         }
     };
     struct GlyphEqual {
         using is_transparent = void;
         bool operator()(GlyphLookup lhs, GlyphLookup rhs) const {
             return lhs.c == rhs.c && lhs.size == rhs.size && lhs.policy == rhs.policy &&
-                   lhs.font == rhs.font && lhs.directives.equals(rhs.directives);
+                   lhs.alphaThreshold == rhs.alphaThreshold &&
+                   std::addressof(lhs.font) == std::addressof(rhs.font) &&
+                   lhs.directives.equals(rhs.directives);
         }
     };
     [[nodiscard]] std::expected<std::shared_ptr<Font>, StarException>
@@ -94,6 +101,19 @@ private:
     glyph_texture_(std::shared_ptr<Font> const& font, String::Char c, unsigned size,
                    std::optional<std::reference_wrapper<Directives const>> directives,
                    GlyphDirectivePolicy policy);
+    [[nodiscard]] std::expected<std::reference_wrapper<GlyphTexture const>, StarException>
+    rasterize_glyph_(GlyphLookup const& lookup);
+    [[nodiscard]] std::expected<void, StarException>
+    apply_glyph_directives_(GlyphKey const& key, RenderedGlyph& glyph);
+
+    void begin_batch_() noexcept {
+        batching_ = true;
+    }
+    void end_batch_() noexcept {
+        batchTime_.reset();
+        batching_ = false;
+    }
+    GlyphTime glyph_time_(bool refresh);
 
     Root& root_;
     FontSet fonts_;
@@ -104,6 +124,9 @@ private:
     std::shared_ptr<Font> emojiFont_;
     std::shared_ptr<TextureGroup> textureGroup_;
     HashMap<GlyphKey, GlyphTexture, GlyphHash, GlyphEqual> glyphs_;
+    GlyphTime oldest_ = GlyphTime::max();
+    std::optional<GlyphTime> batchTime_;
+    bool batching_ = false;
 };
 
 }  // namespace Star

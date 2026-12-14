@@ -14,6 +14,9 @@ import star.asset_texture_group;
 import star.buffer;
 import star.byte_array;
 import star.file;
+import star.font;
+import star.font_texture_group;
+import star.text_painter;
 import star.format;
 import star.renderer;
 import star.renderer_vulkan;
@@ -961,6 +964,13 @@ public:
         checked(File::write_file(png.take_data(), File::relative_to(overlay_, name)));
     }
 
+    void install_font() const {
+        write_asset("interface.config",
+                    R"({"font":{"defaultFont":"mono","fallbackFont":"","emojiFont":""}})");
+        checked(File::copy(STAR_BUNDLED_FONTS "/font/spacemono/spacemono.woff2",
+                           File::relative_to(overlay_, "mono.woff2")));
+    }
+
     auto open_root() const {
         Root::Settings settings{};
         settings.assetSources = {overlay_};
@@ -1848,6 +1858,74 @@ TEST_F(VulkanRendererRegression, EnvironmentPreservesOrbiterOrderAndFlash) {
     expect_pixel(draw(Order::InFrontOfSky), WIDTH, WIDTH / 2, HEIGHT / 2, {0, 255, 0, 255});
     sky.flashColor = Color::rgb(255, 0, 0);
     expect_pixel(draw(Order::BehindHorizon), WIDTH, WIDTH / 2, HEIGHT / 2, {255, 0, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, FailedGlyphDoesNotLeakIntoTheNextLine) {
+    TileTestAssets fixture;
+    fixture.install_font();
+    auto root = fixture.open_root();
+    auto painter =
+        checked(TextPainter::create(*root, renderer, checked(renderer->create_texture_group())));
+    painter->set_font_size(20);
+    painter->set_font_color(Vec4B::filled(255));
+    checked(renderer->start_frame());
+    select("internal");
+    renderer->render(RenderQuad(RectF(0, 0, 4, 4), Vec4B::filled(255)));
+    auto const prior = renderer->immediate_primitives().size();
+    TextPositioning origin({8, 8});
+    checked(painter->apply_commands("noshadow"));
+    EXPECT_FALSE(painter->render_line("A☀", origin));
+    EXPECT_EQ(renderer->immediate_primitives().size(), prior);
+    checked(painter->apply_commands("shadow"));
+    EXPECT_FALSE(painter->render_line("B☀", origin));
+    checked(painter->render_line(" C", TextPositioning({48, 8})));
+    EXPECT_EQ(renderer->immediate_primitives().size(), prior + 2);
+    auto frame = pixels();
+    expect_pixel(frame, WIDTH, 2, 2, {255, 255, 255, 255});
+    for (unsigned y = 0; y < HEIGHT; ++y)
+        for (unsigned x = 8; x < 48; ++x)
+            EXPECT_EQ(frame[y * WIDTH + x][0], 0);
+}
+
+TEST_F(VulkanRendererRegression, GlyphCacheTracksCoverageAndSkipsEmptyBitmaps) {
+    TileTestAssets fixture;
+    auto root = fixture.open_root();
+    auto library = checked(FontLibrary::create());
+    auto face =
+        checked(Font::load(library, String(STAR_BUNDLED_FONTS "/font/spacemono/spacemono.woff2")));
+    FontTextureGroup group(*root, checked(renderer->create_texture_group(TextureGroupSize::Small)));
+    FontTextureGroup::FontSet fonts;
+    checked(fonts.insert_or_assign("mono", face));
+    checked(group.replace_fonts(std::move(fonts), "mono", "", ""));
+    checked(renderer->start_frame());
+    select("internal");
+    auto glyph = [&](char32_t c, unsigned size) {
+        return checked(group.glyph_texture(c, size)).get().texture;
+    };
+    EXPECT_GT(checked(group.glyph_width(U' ', 24)), 0u);
+    EXPECT_FALSE(glyph(U' ', 24));
+    auto tiny = glyph(U'A', 0);
+    EXPECT_EQ(tiny, glyph(U'A', 1));
+    auto smooth = glyph(U'A', 24);
+    face->set_alpha_threshold(128);
+    auto binary = glyph(U'A', 24);
+    ASSERT_NE(smooth, binary);
+    group.cleanup(std::numeric_limits<std::int64_t>::max());
+    EXPECT_EQ(binary, glyph(U'A', 24));
+    group.cleanup(-1);
+    EXPECT_NE(binary, glyph(U'A', 24));
+    renderer->render(RenderQuad(smooth, Vec2F(8, 16), 1.f, Vec4B::filled(255), 0.f));
+    renderer->render(RenderQuad(binary, Vec2F(56, 16), 1.f, Vec4B::filled(255), 0.f));
+    auto image = pixels();
+    bool antialiased = false;
+    for (unsigned y = 0; y < HEIGHT; ++y) {
+        for (unsigned x = 0; x < WIDTH / 2; ++x) {
+            auto value = image[y * WIDTH + x][0];
+            antialiased |= value != 0 && value != 255;
+            EXPECT_EQ(image[y * WIDTH + x + WIDTH / 2][0], value >= 128 ? 255 : 0);
+        }
+    }
+    EXPECT_TRUE(antialiased);
 }
 
 void write_world_painter_assets(String const& overlay) {

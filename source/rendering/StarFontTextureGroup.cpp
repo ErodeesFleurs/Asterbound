@@ -19,17 +19,61 @@ auto glyph_time() {
     return std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
 }
+
+constexpr bool is_emoji_candidate(String::Char c) {
+    if (c < 0x20D0)
+        return false;
+    return c <= 0x20FF ||                      // Combining marks for symbols
+           (c >= 0x238C && c <= 0x2454) ||    // Miscellaneous items
+           (c >= 0x2600 && c <= 0x27BF) ||    // Miscellaneous symbols and dingbats
+           (c >= 0xFE00 && c <= 0xFE0F) ||    // Variation selectors
+           (c >= 0x1F018 && c <= 0x1F270) ||  // Includes regional flags
+           (c >= 0x1F300 && c <= 0x1F64F) ||  // Pictographs and emoticons
+           (c >= 0x1F680 && c <= 0x1F6FF) ||  // Transport and map
+           (c >= 0x1F900 && c <= 0x1F9FF);    // Supplemental symbols and pictographs
+}
+
+std::expected<void, StarException> process_glyph_operation(ImageOperation const& operation,
+                                                           Image& image,
+                                                           GlyphDirectivePolicy policy) {
+    if (policy == GlyphDirectivePolicy::Text &&
+        std::holds_alternative<BorderImageOperation>(operation)) {
+        auto border = std::get<BorderImageOperation>(operation);
+        border.includeTransparent = true;
+        return process_image_operation(border, image);
+    }
+    return process_image_operation(operation, image);
+}
 }  // namespace
 
 FontTextureGroup::FontTextureGroup(Root& root, std::shared_ptr<TextureGroup> textureGroup)
     : root_(root),
       textureGroup_(std::move(textureGroup)) {}
 
+FontTextureGroup::GlyphTime FontTextureGroup::glyph_time_(bool refresh) {
+    if (!refresh && batchTime_)
+        return *batchTime_;
+    auto now = glyph_time();
+    if (batching_)
+        batchTime_ = now;
+    return now;
+}
+
 void FontTextureGroup::cleanup(std::int64_t timeout) {
+    if (glyphs_.empty())
+        return;
     auto now = glyph_time();
     auto age = std::chrono::milliseconds(timeout);
+    // Hits only advance timestamps, so the previous minimum remains a lower bound.
+    if (now - oldest_ <= age)
+        return;
+
+    oldest_ = GlyphTime::max();
     Star::erase_if(glyphs_, [&](decltype(glyphs_)::value_type const& entry) {
-        return now - entry.second.time > age;
+        if (now - entry.second.time > age)
+            return true;
+        oldest_ = std::min(oldest_, entry.second.time);
+        return false;
     });
 }
 
@@ -95,6 +139,7 @@ std::expected<void, StarException> FontTextureGroup::replace_fonts(FontSet&& fon
     // Missing named selections use this generation's default. Missing fallback
     // and emoji fonts are never inherited from the previous registry.
     glyphs_.clear();
+    oldest_ = GlyphTime::max();
     fonts_ = std::move(fonts);
     activeFont_ = *selected ? std::move(*selected) : *defaultFont;
     defaultFont_ = std::move(*defaultFont);
@@ -121,82 +166,89 @@ FontTextureGroup::glyph_texture_(
     static Directives const empty;
     auto const& source =
         font != emojiFont_ && processingDirectives ? processingDirectives->get() : empty;
-    bool applyDirectives = !source.empty();
-    if (!applyDirectives)
+    if (source.empty())
         policy = GlyphDirectivePolicy::Default;
-    GlyphLookup lookup{c, size, source, policy, font};
+    GlyphLookup lookup{*font, source, c, std::max(1u, size), policy, font->alpha_threshold()};
     if (auto cached = glyphs_.find_ref(lookup)) {
-        cached->get().time = glyph_time();
+        cached->get().time = glyph_time_(false);
         return std::cref(cached->get());
     }
+    return rasterize_glyph_(lookup);
+}
 
-    auto pixelSize = font->set_pixel_size(size);
+std::expected<std::reference_wrapper<FontTextureGroup::GlyphTexture const>, StarException>
+FontTextureGroup::rasterize_glyph_(GlyphLookup const& lookup) {
+    auto pixelSize = lookup.font.set_pixel_size(lookup.size);
     if (!pixelSize)
         return std::unexpected(std::move(pixelSize.error()));
-    auto rendered = font->render(c);
+    auto rendered = lookup.font.render(lookup.c);
     if (!rendered)
         return std::unexpected(std::move(rendered.error()));
+
+    GlyphKey key{lookup.font, lookup.directives, lookup.c, lookup.size, lookup.policy,
+                 lookup.alphaThreshold};
     auto& image = rendered->image;
     GlyphTexture glyphTexture;
-    GlyphKey key{c, size, source, policy, font};
-    if (applyDirectives) {
-        auto const& directives = key.directives;
+    if (!key.directives.empty()) {
         Vec2F preSize(image.size());
-        bool broken = false;
-        for (auto const& entry : directives.entries()) {
-            auto const& operation = directives.entry_operation(entry);
-            if (std::holds_alternative<ErrorImageOperation>(operation)) {
-                auto const& error = std::get<ErrorImageOperation>(operation);
-                auto reported =
-                    directives.report_error(entry, [&]() -> std::expected<void, StarException> {
-                        return root_.logger().error("Error in parsed font directives: {}",
-                                                    error.cause.what());
-                    });
-                if (!reported)
-                    return std::unexpected(std::move(reported.error()));
-                broken = true;
-            } else {
-                auto processed = [&]() -> std::expected<void, StarException> {
-                    if (policy == GlyphDirectivePolicy::Text &&
-                        std::holds_alternative<BorderImageOperation>(operation)) {
-                        ImageOperation textOperation = std::get<BorderImageOperation>(operation);
-                        std::get<BorderImageOperation>(textOperation).includeTransparent = true;
-                        return process_image_operation(textOperation, image);
-                    }
-                    return process_image_operation(operation, image);
-                }();
-                if (!processed) {
-                    broken = true;
-                    auto character = String::create(c);
-                    if (!character)
-                        return std::unexpected(std::move(character.error()));
-                    auto logged =
-                        root_.logger()
-                            .error("Exception processing font directives for {}px '{}': {}", size,
-                                   *character, processed.error().what());
-                    if (!logged)
-                        return std::unexpected(std::move(logged.error()));
-                }
-            }
-        }
-        if (broken) {
-            glyphTexture.colored = true;
-            image.for_each_pixel([](unsigned x, unsigned y, Vec4B& pixel) {
-                pixel =
-                    ((x + y) % 2 == 0) ? Vec4B(255, 0, 255, pixel[3]) : Vec4B(0, 0, 0, pixel[3]);
-            });
-        }
+        auto applied = apply_glyph_directives_(key, *rendered);
+        if (!applied)
+            return std::unexpected(std::move(applied.error()));
         glyphTexture.offset = (preSize - Vec2F(image.size())) / 2;
     }
-    glyphTexture.colored |= rendered->colored;
+    glyphTexture.colored = rendered->colored;
     glyphTexture.offset += Vec2F(rendered->offset);
-    auto texture = textureGroup_->create(image);
-    if (!texture)
-        return std::unexpected(std::move(texture.error()));
-    glyphTexture.texture = std::move(*texture);
-    glyphTexture.time = glyph_time();
+    if (!image.span().empty()) {
+        auto texture = textureGroup_->create(image);
+        if (!texture)
+            return std::unexpected(std::move(texture.error()));
+        glyphTexture.texture = std::move(*texture);
+    }
+    // Rasterization and upload can outlast the previous batch timestamp.
+    glyphTexture.time = glyph_time_(true);
+    oldest_ = std::min(oldest_, glyphTexture.time);
     auto entry = glyphs_.try_emplace(std::move(key), std::move(glyphTexture)).first;
     return std::cref(entry->second);
+}
+
+std::expected<void, StarException>
+FontTextureGroup::apply_glyph_directives_(GlyphKey const& key, RenderedGlyph& glyph) {
+    auto const& directives = key.directives;
+    bool broken = false;
+    for (auto const& entry : directives.entries()) {
+        auto const& operation = directives.entry_operation(entry);
+        if (std::holds_alternative<ErrorImageOperation>(operation)) {
+            auto const& error = std::get<ErrorImageOperation>(operation);
+            auto reported =
+                directives.report_error(entry, [&]() -> std::expected<void, StarException> {
+                    return root_.logger().error("Error in parsed font directives: {}",
+                                                error.cause.what());
+                });
+            if (!reported)
+                return std::unexpected(std::move(reported.error()));
+            broken = true;
+            continue;
+        }
+        auto processed = process_glyph_operation(operation, glyph.image, key.policy);
+        if (!processed) {
+            broken = true;
+            auto character = String::create(key.c);
+            if (!character)
+                return std::unexpected(std::move(character.error()));
+            auto logged = root_.logger().error(
+                "Exception processing font directives for {}px '{}': {}", key.size, *character,
+                processed.error().what());
+            if (!logged)
+                return std::unexpected(std::move(logged.error()));
+        }
+    }
+    if (broken) {
+        glyph.colored = true;
+        glyph.image.for_each_pixel([](unsigned x, unsigned y, Vec4B& pixel) {
+            pixel = ((x + y) % 2 == 0) ? Vec4B(255, 0, 255, pixel[3]) : Vec4B(0, 0, 0, pixel[3]);
+        });
+    }
+    return {};
 }
 
 std::expected<unsigned, StarException> FontTextureGroup::glyph_width(String::Char c,
@@ -217,17 +269,7 @@ std::expected<std::reference_wrapper<std::shared_ptr<Font> const>, StarException
 FontTextureGroup::resolve_font_(std::shared_ptr<Font> const& active, String::Char c) const {
     if (!active)
         return std::unexpected(FontException("No default font is configured"));
-    if (((c >= 0x1F600 && c <= 0x1F64F) ||  // Emoticons
-         (c >= 0x1F300 && c <= 0x1F5FF) ||  // Misc Symbols and Pictographs
-         (c >= 0x1F680 && c <= 0x1F6FF) ||  // Transport and Map
-         (c >= 0x1F1E6 && c <= 0x1F1FF) ||  // Regional country flags
-         (c >= 0x2600 && c <= 0x26FF) ||    // Misc symbols 9728 - 9983
-         (c >= 0x2700 && c <= 0x27BF) ||    // Dingbats
-         (c >= 0xFE00 && c <= 0xFE0F) ||    // Variation Selectors
-         (c >= 0x1F900 && c <= 0x1F9FF) ||  // Supplemental Symbols and Pictographs
-         (c >= 0x1F018 && c <= 0x1F270) ||  // Various asian characters
-         (c >= 9100 && c <= 9300) ||        // Misc items
-         (c >= 8400 && c <= 8447))) {       // Combining Diacritical Marks for Symbols
+    if (is_emoji_candidate(c)) {
         if (!emojiFont_)
             return std::unexpected(FontException("No emoji font is configured"));
         if (emojiFont_->exists(c))

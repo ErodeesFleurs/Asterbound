@@ -83,6 +83,9 @@ public:
         alphaThreshold_ = alphaThreshold;
     }
 
+    std::uint8_t alpha_threshold() const noexcept {
+        return alphaThreshold_;
+    }
     unsigned height() const noexcept {
         return pixelSize_;
     }
@@ -100,9 +103,14 @@ private:
     create_(std::shared_ptr<FontLibrary::Context> context, std::shared_ptr<ByteArray const> bytes,
             unsigned pixelSize, std::uint8_t alphaThreshold);
 
+    unsigned glyph_index_(String::Char c) const noexcept;
+    unsigned loaded_width_() const noexcept;
+
     Face face_;
     unsigned pixelSize_;
     std::uint8_t alphaThreshold_;
+    // Shared const asset faces can receive concurrent existence queries.
+    mutable std::array<std::atomic<std::uint64_t>, 256> glyphIndices_{};
     HashMap<std::pair<String::Char, unsigned>, unsigned> widthCache_;
 };
 

@@ -485,6 +485,32 @@ const GameTestRegistration FONT_CLONES_RETAIN_INDEPENDENT_FACES(
         EXPECT_EQ(first->height(), 24u);
     });
 
+const GameTestRegistration FONT_RENDER_SEEDS_ADVANCES(
+    "FontTest", "RenderedAdvancesPreserveActiveSizeIncludingMissingGlyphs", [](GameTest& fixture) {
+        auto assets = fixture.root().assets();
+        ASSERT_TRUE(assets);
+        auto source = (*assets)->font("/font/spacemono/spacemono.woff2");
+        ASSERT_TRUE(source) << source.error().what();
+        auto face = (*source)->clone();
+        auto reference = (*source)->clone();
+        ASSERT_TRUE(face);
+        ASSERT_TRUE(reference);
+        for (auto c : {U'A', U'\U0010ff41', U' '}) {
+            EXPECT_EQ((*face)->exists(c), c != U'\U0010ff41');
+            ASSERT_TRUE((*face)->set_pixel_size(23));
+            auto glyph = (*face)->render(c);
+            ASSERT_TRUE(glyph) << glyph.error().what();
+            auto measured = (*reference)->width(c, 23);
+            ASSERT_TRUE(measured);
+            ASSERT_TRUE((*face)->set_pixel_size(37));
+            auto cached = (*face)->width(c, 23);
+            ASSERT_TRUE(cached);
+            EXPECT_EQ(*cached, *measured);
+            EXPECT_EQ((*face)->height(), 37u);
+        }
+        EXPECT_TRUE((*face)->exists(U'A'));
+    });
+
 const GameTestRegistration FONT_CLONE_THRESHOLD_AND_CACHED_SIZE(
     "FontTest", "ClonedThresholdIsIndependentAndCachedWidthsPreserveRenderSize",
     [](GameTest& fixture) {
@@ -513,6 +539,8 @@ const GameTestRegistration FONT_CLONE_THRESHOLD_AND_CACHED_SIZE(
         ASSERT_TRUE(clone) << clone.error().what();
         EXPECT_EQ((*clone)->height(), 23u);
         (*face)->set_alpha_threshold(0);
+        EXPECT_EQ((*clone)->alpha_threshold(), 128);
+        EXPECT_EQ((*face)->alpha_threshold(), 0);
         auto smooth = (*face)->render(U'A');
         auto binary = (*clone)->render(U'A');
         ASSERT_TRUE(smooth) << smooth.error().what();

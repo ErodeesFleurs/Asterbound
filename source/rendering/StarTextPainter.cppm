@@ -5,35 +5,22 @@ import star.json;
 import star.color;
 import star.font;
 import star.list;
+import star.small_vector;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
 import star.string_view;
-import star.thread;
 import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.asset_path;
-import star.ref_ptr;
-import star.logging;
 import star.listener;
 import star.string;
 import star.vector;
 import star.text;
 
-import star.image;
 import star.renderer;
 import star.font_texture_group;
 import star.anchor_types;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
 
 namespace Star {
+
+class Root;
 
 // deprecated in favor of explicit shadow color
 enum class FontMode : std::uint8_t { Normal, Shadow };
@@ -115,6 +102,7 @@ public:
     void cleanup(std::int64_t textureTimeout);
     [[nodiscard]] std::expected<void, StarException> apply_commands(StringView unsplitCommands);
 private:
+    struct GlyphRun;
     struct MeasurementFonts {
         std::shared_ptr<Font> current;
         std::shared_ptr<Font> saved;
@@ -127,6 +115,13 @@ private:
     string_width_(StringView text, unsigned charLimit, MeasurementFonts fonts) const;
     TextPainter(Root& root, std::shared_ptr<Renderer> renderer,
                 std::shared_ptr<TextureGroup> textureGroup);
+    [[nodiscard]] std::expected<bool, StarException>
+    split_lines_(StringView text, std::optional<std::reference_wrapper<unsigned>> wrapWidth,
+                 WrapTextCallback const& textFunc, std::optional<unsigned> deferredWidths);
+    [[nodiscard]] std::expected<SmallVector<StringView, 4>, StarException>
+    layout_lines_(StringView text, TextPositioning const& position);
+    template <typename Draw>
+    [[nodiscard]] std::expected<RectF, StarException> render_batch_(Draw&& draw);
     [[nodiscard]] std::expected<RectF, StarException>
     do_render_text_(StringView s, TextPositioning const& position, bool reallyRender,
                     std::optional<std::reference_wrapper<unsigned>> charLimit);
@@ -150,6 +145,7 @@ private:
     TextStyle renderSettings_;
     TextStyle savedRenderSettings_;
 
+    bool reloadPending_ = false;
     std::shared_ptr<TrackerListener> reloadTracker_;
     ListenerSubscription reloadSubscription_;
 };

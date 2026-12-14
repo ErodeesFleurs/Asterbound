@@ -96,6 +96,7 @@ import star.text;
 import star.font;
 import star.font_texture_group;
 import star.string_view;
+import star.anchor_types;
 import star.text_painter;
 import star.renderer;
 
@@ -134,7 +135,6 @@ import star.input;
 import star.options_menu;
 import star.graphics_menu;
 import star.label_widget;
-import star.anchor_types;
 import star.gui_reader;
 import star.large_char_plate_widget;
 import star.ordered_set;
@@ -4781,6 +4781,112 @@ const GameTestRegistration REPLACE_FIXED_FONTS(
         ASSERT_TRUE(missing);
         EXPECT_EQ(group.glyph_width(U'中', 32).value_or(~0u), *missing);
         EXPECT_FALSE(group.glyph_width(U'☀', 32));  // Cold-start missing-emoji behavior.
+    });
+
+const GameTestRegistration TEXT_FONT_RELOAD_RETRY(
+    "TextPainter", "RetriesFailedFontReloadWithoutAnotherRootNotification", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto patch = File::relative_to(overlay, "interface.config.patch");
+        auto face = File::relative_to(overlay, "replacement.woff2");
+        auto original = fixture.root().assets();
+        ASSERT_TRUE(original);
+        auto replacement = (*original)->bytes("/font/unifont.woff2");
+        ASSERT_TRUE(replacement) << replacement.error().what();
+        ASSERT_TRUE(File::write_file(**replacement, face));
+        ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"hobo"}})"), patch));
+        auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                                 "font-reload.config");
+        ASSERT_TRUE(owned) << owned.error().what();
+        auto& root = **owned;
+        auto assets = root.assets();
+        ASSERT_TRUE(assets);
+        auto painter = TextPainter::create(root, {}, {});
+        ASSERT_TRUE(painter) << painter.error().what();
+        (*painter)->set_font_size(32);
+        auto before = (*painter)->glyph_width(U'i');
+        auto after = (*painter)->string_width("^font=replacement;i");
+        ASSERT_TRUE(before);
+        ASSERT_TRUE(after);
+        ASSERT_NE(*before, *after);
+
+        ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"missing"}})"), patch));
+        ASSERT_TRUE(root.hot_reload());
+        EXPECT_FALSE((*painter)->glyph_width(U'i'));
+        EXPECT_FALSE((*painter)->determine_text_size("i", {}));
+
+        // Invalidate only the underlying assets; the painter gets no new notification.
+        ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":false}})"), patch));
+        (*assets)->hot_reload();
+        EXPECT_FALSE((*painter)->string_width("i"));
+        ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"replacement"}})"), patch));
+        ASSERT_TRUE(File::write_file(String("invalid font"), face));
+        (*assets)->hot_reload();
+        EXPECT_FALSE((*painter)->determine_line_size("i", {}));
+        ASSERT_TRUE(File::write_file(**replacement, face));
+        (*assets)->hot_reload();
+        EXPECT_EQ((*painter)->glyph_width(U'i').value_or(-1), *after);
+    });
+
+const GameTestRegistration TEXT_VISIBLE_ALIGNMENT(
+    "TextPainter", "VisibleLimitAlignsRichTextWithSavedAndSwitchedFonts", [](GameTest& fixture) {
+        auto painter = TextPainter::create(fixture.root(), {}, {});
+        ASSERT_TRUE(painter) << painter.error().what();
+        auto& text = **painter;
+        text.set_font_size(32);
+        ASSERT_TRUE(text.set_font("hobo"));
+        ASSERT_TRUE(text.apply_commands("set"));
+        auto narrow = text.glyph_width(U'i');
+        ASSERT_TRUE(text.set_font("unifont"));
+        auto wide = text.glyph_width(U'i');
+        auto ideograph = text.glyph_width(U'界');
+        ASSERT_TRUE(narrow);
+        ASSERT_TRUE(wide);
+        ASSERT_TRUE(ideograph);
+        ASSERT_NE(*narrow, *wide);
+        StringView rich("^red;i^reset;i\x1b" "font=unifont,set;界^font=hobo,reset;iWWW");
+        int width = *narrow + 2 * *wide + *ideograph;
+        for (auto anchor : {HorizontalAnchor::HMidAnchor, HorizontalAnchor::RightAnchor}) {
+            TextPositioning position({200, 40}, anchor, VerticalAnchor::BottomAnchor, {}, 4);
+            auto line = text.determine_line_size(rich, position);
+            ASSERT_TRUE(line) << line.error().what();
+            int offset = anchor == HorizontalAnchor::RightAnchor ? width : width / 2;
+            EXPECT_EQ(*line, RectF::with_size(Vec2F(200 - offset, 40), Vec2F(width, 32)));
+            position.charLimit = 0;
+            auto empty = text.determine_line_size(rich, position);
+            ASSERT_TRUE(empty);
+            EXPECT_EQ(*empty, RectF(position.pos, position.pos));
+        }
+    });
+
+const GameTestRegistration TEXT_EXPLICIT_BREAKS(
+    "TextPainter", "UnwrappedLayoutValidatesHiddenTextAndRespectsCommandBoundaries",
+    [](GameTest& fixture) {
+        auto painter = TextPainter::create(fixture.root(), {}, {});
+        ASSERT_TRUE(painter) << painter.error().what();
+        auto& text = **painter;
+        text.set_line_spacing(1.0f);
+        auto block = text.determine_text_size("A^ignored\ncommand;\v\nA\n", {});
+        auto line = text.determine_line_size("A", {});
+        ASSERT_TRUE(block) << block.error().what();
+        ASSERT_TRUE(line);
+        EXPECT_EQ(block->width(), line->width());
+        EXPECT_EQ(block->height(), 3 * line->height());
+
+        TextPositioning position;
+        position.charLimit = 1;
+        EXPECT_FALSE(text.determine_text_size("A\nB\xff", position));
+        EXPECT_FALSE(text.determine_text_size("A\n^font=\xff;B", position));
+        auto stopped = text.process_wrap_text("A\nB\xff", {}, [](StringView line, unsigned index) {
+            EXPECT_EQ(line.utf8(), "A");
+            EXPECT_EQ(index, 0u);
+            return false;
+        });
+        ASSERT_TRUE(stopped) << stopped.error().what();
+        EXPECT_FALSE(*stopped);
     });
 
 const GameTestRegistration TRAILING_WRAP_SEPARATOR(

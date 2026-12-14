@@ -128,6 +128,23 @@ std::expected<void, StarException> Font::set_pixel_size(unsigned pixelSize) {
     return {};
 }
 
+unsigned Font::glyph_index_(String::Char c) const noexcept {
+    // Direct mapped, size independent. Reserve a zero tag for unused slots,
+    // not a zero index: missing characters also benefit from caching.
+    auto tag = (std::uint64_t{c} + 1) << 32;
+    auto& entry = glyphIndices_[c % glyphIndices_.size()];
+    auto cached = entry.load(std::memory_order_relaxed);
+    if ((cached >> 32) == (tag >> 32))
+        return static_cast<std::uint32_t>(cached);
+    auto index = FT_Get_Char_Index(face_.get(), c);
+    entry.store(tag | index, std::memory_order_relaxed);
+    return index;
+}
+
+unsigned Font::loaded_width_() const noexcept {
+    return (face_->glyph->linearHoriAdvance + 32768) / 65536;
+}
+
 std::expected<unsigned, StarException> Font::width(String::Char c, unsigned pixelSize) {
     pixelSize = std::max(1u, pixelSize);
     auto key = std::pair(c, pixelSize);
@@ -137,30 +154,36 @@ std::expected<unsigned, StarException> Font::width(String::Char c, unsigned pixe
     auto sized = set_pixel_size(pixelSize);
     if (!sized)
         return std::unexpected(std::move(sized.error()));
-    if (FT_Load_Char(face_.get(), c, FONT_LOAD_FLAGS))
+    // Without a charmap FT_Load_Char interprets the character as a glyph ID.
+    auto index = face_->charmap ? glyph_index_(c) : static_cast<unsigned>(c);
+    if (FT_Load_Glyph(face_.get(), index, FONT_LOAD_FLAGS))
         return std::unexpected(
             FontException::format("Cannot load font character: {}", static_cast<std::uint32_t>(c)));
-    unsigned width = (face_->glyph->linearHoriAdvance + 32768) / 65536;
+    auto width = loaded_width_();
     widthCache_.insert(key, width);
     return width;
 }
 
 std::expected<RenderedGlyph, StarException> Font::render(String::Char c) {
-    if (FT_Load_Glyph(face_.get(), FT_Get_Char_Index(face_.get(), c), FONT_LOAD_FLAGS))
+    if (FT_Load_Glyph(face_.get(), glyph_index_(c), FONT_LOAD_FLAGS))
         return std::unexpected(
             FontException::format("Cannot load font glyph: {}", static_cast<std::uint32_t>(c)));
 
+    auto width = loaded_width_();
     if (FT_Render_Glyph(face_->glyph, FT_RENDER_MODE_NORMAL))
         return std::unexpected(
             FontException::format("Cannot render font glyph: {}", static_cast<std::uint32_t>(c)));
 
     auto const& slot = *face_->glyph;
-    return render_font_bitmap(slot.bitmap, slot.bitmap_left, slot.bitmap_top, pixelSize_,
-                              alphaThreshold_);
+    auto glyph = render_font_bitmap(slot.bitmap, slot.bitmap_left, slot.bitmap_top, pixelSize_,
+                                    alphaThreshold_);
+    if (glyph && face_->charmap)
+        widthCache_.insert(std::pair(c, pixelSize_), width);
+    return glyph;
 }
 
 bool Font::exists(String::Char c) const noexcept {
-    return FT_Get_Char_Index(face_.get(), c) != 0;
+    return glyph_index_(c) != 0;
 }
 
 }  // namespace Star
