@@ -2914,6 +2914,21 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         !succeeded(inventory, "get the registered inventory pane"))
         return;
     auto& pane = **inventory;
+    auto tabs = pane.require_child<ButtonGroupWidget>("gridModeSelector");
+    if (!succeeded(tabs, "find inventory tabs"))
+        return;
+    auto initialTab = (*tabs)->checked_id();
+    for (auto button : (*tabs)->buttons()) {
+        if (button.get().is_checked())
+            continue;
+        auto id = button.get().button_group_id();
+        if (!succeeded(button.get().check(), "switch inventory via button callback") ||
+            !fixture.check((*tabs)->checked_id() == id, "inventory retains the clicked tab") ||
+            !succeeded((*tabs)->select(initialTab), "restore inventory tab") ||
+            !fixture.check((*tabs)->checked_id() == initialTab, "inventory restores original tab"))
+            return;
+        break;
+    }
     auto head = pane.require_child<ImageWidget>("techHead");
     auto body = pane.require_child<ImageWidget>("techBody");
     auto legs = pane.require_child<ImageWidget>("techLegs");
@@ -4135,6 +4150,126 @@ const GameTestRegistration ITEM_SLOT_INDICATOR(
     });
 
 #if defined(__linux__)
+void exercise_radio_images(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    auto icon = [&](String const& name, Vec2U size, Vec4B color) {
+        Buffer png;
+        return Image::filled(size, color).write_png(fixture.root().logger(), png) &&
+               File::write_file(png.data(), File::relative_to(overlay, name));
+    };
+    ASSERT_TRUE(icon("base.png", {6, 4}, {255, 255, 255, 255}));
+    ASSERT_TRUE(icon("hover.png", {6, 4}, {255, 255, 0, 255}));
+    ASSERT_TRUE(icon("disabled.png", {14, 8}, {255, 0, 0, 255}));
+    ASSERT_TRUE(icon("group.png", {8, 10}, {0, 255, 0, 255}));
+    ASSERT_TRUE(icon("child.png", {10, 12}, {0, 0, 255, 255}));
+    auto owned =
+        create_private_overlay_root(fixture.root_settings(), *directory, overlay, "radio.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto config = root.configuration();
+    ASSERT_TRUE(config && (*config)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    auto textures = gui.asset_texture_group();
+    ASSERT_TRUE(textures);
+    GuiReader reader(gui);
+    unsigned calls = 0;
+    reader.register_callback("options", [&](Widget&) -> std::expected<void, StarException> {
+        ++calls;
+        return {};
+    });
+    auto spec = Json::parse(R"({
+        "type":"radioGroup", "baseImage":"/base.png", "disabledImage":"/disabled.png",
+        "baseImageChecked":"/base.png", "disabledImageChecked":"/group.png",
+        "buttons":[
+            {"id":2,"disabled":true,"selected":true,"hoverImageChecked":"/hover.png",
+             "disabledImageChecked":"/child.png","pressedOffset":[1,3]},
+            {"id":5,"disabled":true,"hoverImageChecked":"/hover.png","position":[20,0]}
+        ]
+    })");
+    ASSERT_TRUE(spec);
+    auto group = reader.make_single("options", *spec);
+    ASSERT_TRUE(group) << group.error().what();
+    EXPECT_EQ(calls, 0u);
+    auto first = (*group)->require_child<ButtonWidget>("2");
+    auto second = (*group)->require_child<ButtonWidget>("5");
+    ASSERT_TRUE(first && second);
+    EXPECT_EQ((*first)->pressed_offset(), Vec2I(1, 3));
+    EXPECT_EQ((*first)->size(), Vec2I(14, 12));
+    EXPECT_EQ((*second)->size(), Vec2I(14, 10));
+    auto expectImage = [&](ButtonWidget& button, String const& path, Vec2I offset) {
+        SCOPED_TRACE(path.utf8());
+        auto expected = textures->get().load_texture(path);
+        ASSERT_TRUE(expected) << expected.error().what();
+        ASSERT_TRUE(renderer.flush());
+        auto bounds = button.screen_bound_rect();
+        ASSERT_TRUE(button.render(bounds));
+        auto const& draws = renderer.immediate_primitives();
+        ASSERT_EQ(draws.size(), 1u);
+        auto quad = std::get_if<RenderQuad>(&draws.front());
+        ASSERT_TRUE(quad);
+        EXPECT_EQ(quad->texture, *expected);
+        auto scale = gui.interface_scale();
+        EXPECT_EQ(quad->a.screenCoordinate, Vec2F(bounds.min() + offset) * scale);
+        EXPECT_EQ(quad->c.screenCoordinate, Vec2F(bounds.max() - offset) * scale);
+        EXPECT_TRUE(button.in_member(bounds.max() - Vec2I(1, 1)));
+        EXPECT_FALSE(button.in_member(bounds.max() + Vec2I(1, 1)));
+    };
+    expectImage(**first, "/child.png", {2, 0});
+    expectImage(**second, "/disabled.png", {0, 1});
+    ASSERT_TRUE((*second)->check());
+    EXPECT_EQ(calls, 1u);
+    expectImage(**first, "/disabled.png", {0, 2});
+    expectImage(**second, "/group.png", {3, 0});
+
+    auto parseButton = [&](JsonObject button) {
+        return reader.make_single("options", JsonObject{{"type", "radioGroup"},
+                                                        {"buttons", JsonArray{std::move(button)}}});
+    };
+    for (auto id : {std::numeric_limits<int>::min(), std::numeric_limits<int>::max()}) {
+        auto valid = parseButton({{"id", id}});
+        ASSERT_TRUE(valid) << valid.error().what();
+        EXPECT_TRUE((*valid)->require_child<ButtonWidget>(Star::to_string(id)));
+    }
+    for (auto id : {std::int64_t(std::numeric_limits<int>::min()) - 1,
+                    std::int64_t(std::numeric_limits<int>::max()) + 1}) {
+        auto invalid = parseButton({{"id", id}});
+        ASSERT_FALSE(invalid);
+        EXPECT_TRUE(std::string_view(invalid.error().what()).contains("out of range"));
+    }
+    JsonObject last{{"id", std::numeric_limits<int>::max()}, {"selected", true}};
+    auto overflow = reader.make_single("options", JsonObject{{"type", "radioGroup"},
+                                                             {"buttons", JsonArray{last, last}}});
+    ASSERT_FALSE(overflow);
+    EXPECT_TRUE(overflow.error().is<GuiException>()) << overflow.error().what();
+    for (auto const& bad : {JsonObject{{"disabledImageChecked", false}},
+                            JsonObject{{"fontSize", Json()}}, JsonObject{{"text", Json()}}}) {
+        auto invalid = parseButton(bad);
+        ASSERT_FALSE(invalid);
+        EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
+    }
+    EXPECT_EQ(calls, 1u);
+
+    // Defaults belong to this construction only. Empty groups don't require them.
+    ASSERT_TRUE(File::write_file(String(R"({"buttonPressedOffset":false})"),
+                                 File::relative_to(overlay, "interface.config.patch")));
+    ASSERT_TRUE(root.reload());
+    EXPECT_TRUE(reader.make_single("options", JsonObject{{"type", "radioGroup"},
+                                                         {"buttons", JsonArray{}}}));
+    EXPECT_FALSE(parseButton({}));
+}
+
+const GameTestRegistration RADIO_IMAGES("ButtonGroup", "RadioImagesAndIds", [](GameTest& fixture) {
+    run_surface_scenario(fixture, exercise_radio_images);
+});
+
 void exercise_widget_anchors(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
     ASSERT_TRUE(directory);
@@ -4580,8 +4715,8 @@ const GameTestRegistration
                               ASSERT_TRUE(first) << first.error().what();
                               ASSERT_TRUE(second) << second.error().what();
                               auto group = std::make_shared<ButtonGroup>();
-                              (*first)->set_button_group(group, 10);
-                              (*second)->set_button_group(group, 20);
+                              ASSERT_TRUE((*first)->set_button_group(group, 10));
+                              ASSERT_TRUE((*second)->set_button_group(group, 20));
                               ASSERT_TRUE(group->select(10));
                               EXPECT_TRUE((*first)->is_checked());
                               EXPECT_FALSE((*second)->is_checked());
@@ -4597,6 +4732,71 @@ const GameTestRegistration
                               EXPECT_EQ(0u, group->button_count());
                               EXPECT_EQ(group->checked_id(), ButtonGroup::NO_BUTTON);
                           });
+
+const GameTestRegistration BUTTON_GROUP_SELECTION(
+    "WidgetBorrow", "GroupIdsSelectionAndCallbackRecovery", [](GameTest& fixture) {
+        auto configuration = fixture.root().configuration();
+        ASSERT_TRUE(configuration);
+        ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+        auto context = GuiContext::create(fixture.root(), {}, {});
+        ASSERT_TRUE(context);
+        auto a = ButtonWidget::create(**context);
+        auto b = ButtonWidget::create(**context);
+        auto c = ButtonWidget::create(**context);
+        ASSERT_TRUE(a && b && c);
+        auto group = std::make_shared<ButtonGroup>();
+        ASSERT_TRUE((*a)->set_button_group(group));
+        ASSERT_TRUE((*a)->set_button_group(group, 12));
+        ASSERT_TRUE((*b)->set_button_group(group));
+        ASSERT_TRUE((*c)->set_button_group(group, 0));
+        ASSERT_EQ(group->button_count(), 3u);
+        ASSERT_TRUE(group->select(-1));
+        EXPECT_TRUE((*a)->is_checked());
+        EXPECT_EQ((*b)->button_group_id(), 0);
+        EXPECT_EQ((*c)->button_group_id(), 1);
+        (*b)->set_checked(true);
+        ASSERT_TRUE(group->checked_button());
+        EXPECT_EQ(&group->checked_button()->get(), a->get());
+        ASSERT_TRUE(group->select(1));
+        EXPECT_FALSE((*a)->is_checked());
+        EXPECT_FALSE((*b)->is_checked());
+        EXPECT_EQ(group->checked_id(), 1);
+        auto full = std::make_shared<ButtonGroup>();
+        constexpr int MAX_ID = std::numeric_limits<int>::max();
+        ASSERT_TRUE((*a)->set_button_group(full, MAX_ID));
+        EXPECT_FALSE((*c)->set_button_group(full));
+        EXPECT_FALSE((*c)->set_button_group(full, MAX_ID));
+        EXPECT_EQ(group->checked_id(), 1);
+        EXPECT_EQ((*c)->button_group(), group);
+        ASSERT_TRUE((*c)->set_button_group(full, std::numeric_limits<int>::min()));
+        EXPECT_FALSE(group->checked_button());
+        EXPECT_EQ(full->checked_id(), std::numeric_limits<int>::min());
+        full.reset();
+        EXPECT_FALSE((*c)->button_group());
+        ASSERT_TRUE((*c)->set_button_group(group, 1));
+        group->set_toggle(true);
+        int calls = 0;
+        group->set_callback([&](Widget&) -> std::expected<void, StarException> {
+            ++calls;
+            if (calls == 1)
+                return std::unexpected(GuiException("selection failed"));
+            if (calls == 2)
+                return group->select(1);
+            return {};
+        });
+        ASSERT_TRUE((*b)->set_pressed(true));
+        EXPECT_FALSE((*b)->set_pressed(false));
+        EXPECT_FALSE((*b)->is_pressed());
+        EXPECT_EQ(group->checked_id(), 0);
+        ASSERT_TRUE(group->select(0));
+        EXPECT_EQ(calls, 1);
+        ASSERT_TRUE((*b)->check());
+        EXPECT_EQ(calls, 3);
+        EXPECT_EQ(group->checked_id(), 1);
+        ASSERT_TRUE((*c)->check());
+        EXPECT_FALSE(group->checked_button());
+        EXPECT_EQ(calls, 4);
+    });
 
 std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture) {
     auto configuration = fixture.root().configuration();
@@ -8318,7 +8518,7 @@ const GameTestRegistration CODEX_PRESENTATION(
             auto button = ButtonWidget::create(**context);
             ASSERT_TRUE(button) << button.error().what();
             (*button)->set_data(JsonObject{{"species", entry.second}});
-            (*button)->set_button_group(group, entry.first);
+            ASSERT_TRUE((*button)->set_button_group(group, entry.first));
             ASSERT_TRUE(group->add_child(entry.second, *button));
         }
         ASSERT_TRUE(group->select(-1));
@@ -9163,7 +9363,7 @@ const GameTestRegistration QUEST_LOG_PRESENTATION(
             auto button = ButtonWidget::create(**context);
             ASSERT_TRUE(button);
             (*button)->set_data(entry.second);
-            (*button)->set_button_group(group, entry.first);
+            ASSERT_TRUE((*button)->set_button_group(group, entry.first));
             ASSERT_TRUE(group->add_child(entry.second, *button));
         }
         ASSERT_TRUE(group->select(0));

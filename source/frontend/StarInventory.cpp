@@ -475,6 +475,8 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     if (!toObjectResult38)
         return std::unexpected(std::move(toObjectResult38.error()));
     auto bagOrder = std::move(*toObjectResult38).keys();
+    if (bagOrder.empty())
+        return std::unexpected(GuiException("Inventory needs at least one item bag"));
     auto sortByComputedValueResult41 =
         sort_by_key(bagOrder,
                     [&itemBagConfig](
@@ -526,34 +528,37 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
             if (!sortedBag)
                 return std::unexpected(std::move(sortedBag.error()));
             // Don't show sorted items as new items
-            auto updateItemStateResult46 = itemGrids_[selectedTab_]->update_item_state();
-            if (!updateItemStateResult46)
-                return std::unexpected(std::move(updateItemStateResult46.error()));
-            itemGrids_[selectedTab_]->clear_changed_slots();
+            auto& grid = *itemGrids_[selectedTab_];
+            auto updated = grid.update_item_state();
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+            grid.clear_changed_slots();
 
             return {};
         });
 
-    invWindowReader.register_callback("gridModeSelector",
-                                      [this](Widget& widget) -> std::expected<void, StarException> {
-                                          auto button = convert_ref<ButtonWidget>(widget);
-                                          if (!button)
-                                              return std::unexpected(std::move(button.error()));
-                                          auto selectedValue = button->get().data().to_string();
-                                          if (!selectedValue)
-                                              return std::unexpected(
-                                                  std::move(selectedValue.error()));
-                                          auto selected = std::move(*selectedValue);
-                                          auto tabLookup = tabButtonData_.key_of(selected);
-                                          if (!tabLookup)
-                                              return std::unexpected(std::move(tabLookup.error()));
-                                          auto tabSelected = select_tab(std::move(*tabLookup));
-                                          if (!tabSelected)
-                                              return std::unexpected(
-                                                  std::move(tabSelected.error()));
-
-                                          return {};
-                                      });
+    invWindowReader.register_callback(
+        "gridModeSelector", [this](Widget& widget) -> std::expected<void, StarException> {
+            if (syncingTabButton_)
+                return {};
+            auto data = widget.data().string_ref();
+            if (!data)
+                return std::unexpected(std::move(data.error()));
+            for (auto const& [name, value] : tabButtonData_) {
+                if (value == data->get())
+                    return apply_tab_(name);
+            }
+            // Modded button data may differ in case; prefer exact names when both exist.
+            for (auto const& [name, value] : tabButtonData_) {
+                auto matches = value.equals_ignore_case(data->get());
+                if (!matches)
+                    return std::unexpected(std::move(matches.error()));
+                if (*matches)
+                    return apply_tab_(name);
+            }
+            return std::unexpected(
+                GuiException::format("Unknown inventory tab data '{}'", data->get()));
+        });
 
     auto registerSlotCallbacks = [&](String name,
                                      InventorySlot slot) -> std::expected<void, StarException> {
@@ -693,14 +698,10 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
         auto fetchChildResult72 = fetch_child<ItemGridWidget>(std::move(*getStringResult71));
         if (!fetchChildResult72)
             return std::unexpected(std::move(fetchChildResult72.error()));
+        auto bagSet = (*fetchChildResult72)->set_item_bag(player_->inventory()->bag_contents(name));
+        if (!bagSet)
+            return std::unexpected(std::move(bagSet.error()));
         itemGrids_[name] = std::move(*fetchChildResult72);
-        auto setItemBagResult73 =
-            itemGrids_[name]->set_item_bag(player_->inventory()->bag_contents(name));
-        if (!setItemBagResult73)
-            return std::unexpected(std::move(setItemBagResult73.error()));
-        auto hideResult74 = itemGrids_[name]->hide();
-        if (!hideResult74)
-            return std::unexpected(std::move(hideResult74.error()));
         auto getStringResult75 = itemTab.get_string("newItemMarker");
         if (!getStringResult75)
             return std::unexpected(std::move(getStringResult75.error()));
@@ -822,7 +823,7 @@ std::expected<void, StarException> InventoryPane::displayed() {
         return std::unexpected(std::move(displayedResult102.error()));
     expectingSwap_ = false;
 
-    for (auto grid : itemGrids_) {
+    for (auto const& grid : itemGrids_) {
         auto updateItemStateResult103 = grid.second->update_item_state();
         if (!updateItemStateResult103)
             return std::unexpected(std::move(updateItemStateResult103.error()));
@@ -1278,7 +1279,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
         }
     }
 
-    for (auto p : itemGrids_) {
+    for (auto const& p : itemGrids_) {
         auto updateItemStateResult146 = p.second->update_item_state();
         if (!updateItemStateResult146)
             return std::unexpected(std::move(updateItemStateResult146.error()));
@@ -1466,38 +1467,66 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
     return {};
 }
 
-std::expected<void, StarException> InventoryPane::select_tab(String const& selected) {
-    for (auto grid : itemGrids_) {
-        auto hideResult220 = grid.second->hide();
-        if (!hideResult220)
-            return std::unexpected(std::move(hideResult220.error()));
+std::expected<void, StarException> InventoryPane::apply_tab_(String const& selected) {
+    auto target = itemGrids_.find(selected);
+    if (target == itemGrids_.end())
+        return std::unexpected(GuiException::format("Unknown inventory grid '{}'", selected));
+
+    for (auto const& [name, grid] : itemGrids_) {
+        if (grid == target->second)
+            continue;
+        auto hidden = grid->hide();
+        if (!hidden)
+            return std::unexpected(std::move(hidden.error()));
     }
+    auto shown = target->second->show();
+    if (!shown)
+        return std::unexpected(std::move(shown.error()));
     selectedTab_ = selected;
-    auto showResult221 = itemGrids_[selectedTab_]->show();
-    if (!showResult221)
-        return std::unexpected(std::move(showResult221.error()));
-    itemGrids_[selectedTab_]->indicate_changed_slots();
-
-    auto fetchChildResult222 = fetch_child<ButtonGroupWidget>("gridModeSelector");
-    if (!fetchChildResult222)
-        return std::unexpected(std::move(fetchChildResult222.error()));
-    auto tabs = std::move(*fetchChildResult222);
-    for (auto button : tabs->buttons()) {
-        auto toStringResult223 = button.get().data().to_string();
-        if (!toStringResult223)
-            return std::unexpected(std::move(toStringResult223.error()));
-        auto equalsIgnoreCaseResult224 =
-            std::move(*toStringResult223).equals_ignore_case(tabButtonData_[selected]);
-        if (!equalsIgnoreCaseResult224)
-            return std::unexpected(std::move(equalsIgnoreCaseResult224.error()));
-        if (std::move(*equalsIgnoreCaseResult224)) {
-            auto selectResult225 = tabs->select(tabs->id(button));
-            if (!selectResult225)
-                return std::unexpected(std::move(selectResult225.error()));
-        }
-    }
-
+    target->second->indicate_changed_slots();
     return {};
+}
+
+std::expected<void, StarException> InventoryPane::select_tab(String const& selected) {
+    auto tab = tabButtonData_.find(selected);
+    if (tab == tabButtonData_.end())
+        return std::unexpected(GuiException::format("Unknown inventory tab '{}'", selected));
+    auto tabs = fetch_child<ButtonGroupWidget>("gridModeSelector");
+    if (!tabs)
+        return std::unexpected(std::move(tabs.error()));
+
+    std::optional<int> caseInsensitiveMatch;
+    auto match = (*tabs)->find_button_id(
+        [&](ButtonWidget& button) -> std::expected<bool, StarException> {
+            auto data = button.data().string_ref();
+            if (!data)
+                return std::unexpected(std::move(data.error()));
+            if (data->get() == tab->second)
+                return true;
+            if (!caseInsensitiveMatch) {
+                auto matches = data->get().equals_ignore_case(tab->second);
+                if (!matches)
+                    return std::unexpected(std::move(matches.error()));
+                if (*matches)
+                    caseInsensitiveMatch = button.button_group_id();
+            }
+            return false;
+        });
+    if (!match)
+        return std::unexpected(std::move(match.error()));
+
+    auto applied = apply_tab_(selected);
+    if (!applied)
+        return applied;
+    auto id = *match ? *match : caseInsensitiveMatch;
+    if (!id)
+        return {};
+
+    // select() synchronously notifies gridModeSelector. The requested grid is already shown.
+    syncingTabButton_ = true;
+    auto result = (*tabs)->select(*id);
+    syncingTabButton_ = false;
+    return result;
 }
 
 }  // namespace Star

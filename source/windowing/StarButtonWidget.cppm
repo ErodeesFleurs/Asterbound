@@ -5,54 +5,37 @@ import star.type_identity;
 import star.json;
 
 import star.vector;
-import star.casting;
 import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
 import star.rect;
-import star.application_controller;
 import star.color;
-import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
 import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-
-import star.font_texture_group;
 import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
-import star.gui_context;
 import star.widget;
 import star.button_group;
 
 namespace Star {
 
 class ButtonWidget : public Widget {
+    struct Sounds {
+        StringList click, release, hover, hoverOff;
+    };
 public:
+    struct Images {
+        String base, hover, pressed, disabled;
+    };
+
+    // One construction batch, never shared across readers or asset reloads.
+    class Defaults {
+        friend class ButtonWidget;
+        Vec2I pressedOffset_;
+        TextStyle textStyle_;
+        std::shared_ptr<Sounds const> sounds_;
+        std::optional<String> disabledSuffix_;
+
+        [[nodiscard]] std::expected<void, StarException> load_(GuiContext& context);
+    };
+
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ButtonWidget, Widget>(*this, query);
     }
@@ -62,6 +45,8 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<ButtonWidget>, StarException>
     create(GuiContext& context);
+    [[nodiscard]] static std::expected<std::shared_ptr<ButtonWidget>, StarException>
+    create(GuiContext& context, Defaults& defaults);
     [[nodiscard]] static std::expected<std::shared_ptr<ButtonWidget>, StarException>
     create(GuiContext& context, WidgetCallbackFunc callback, String const& baseImage,
            String const& hoverImage = "", String const& pressedImage = "",
@@ -78,13 +63,11 @@ public:
     // Callback is called when the checked / pressed state is changed.
     void set_callback(WidgetCallbackFunc callback);
 
-    std::shared_ptr<ButtonGroup> button_group() const;
-    // Sets the button group for this widget, and adds it to the button group if
-    // it is not already added.  Additionally, sets the button as checkable.
-    void set_button_group(std::shared_ptr<ButtonGroup> buttonGroup,
-                          int id = ButtonGroup::NO_BUTTON);
-    // If a button group is set, returns this button's id in the button group.
-    int button_group_id();
+    [[nodiscard]] std::shared_ptr<ButtonGroup> button_group() const;
+    // Register before leaving the old group so ID exhaustion preserves membership.
+    [[nodiscard]] std::expected<void, StarException>
+    set_button_group(std::shared_ptr<ButtonGroup> buttonGroup, int id = ButtonGroup::NO_BUTTON);
+    [[nodiscard]] int button_group_id() const;
 
     bool is_hovered() const;
 
@@ -97,7 +80,8 @@ public:
     bool is_highlighted() const;
     void set_highlighted(bool highlighted);
 
-    bool is_checked() const;
+    [[nodiscard]] bool is_checked() const;
+    // Silent write: does not enforce group exclusivity or notify callbacks.
     void set_checked(bool checked);
     // Either checks a button, or toggles the state, depending on whether the
     // button is part of an exclusive group or not.
@@ -106,6 +90,8 @@ public:
     bool sustain_callback_on_down_hold();
     void set_sustain_callback_on_down_hold(bool sustain);
 
+    [[nodiscard]] std::expected<void, StarException>
+    set_images(Images normal, Images selected, Defaults& defaults);
     [[nodiscard]] std::expected<void, StarException> set_images(String const& baseImage,
                                                                 String const& hoverImage = "",
                                                                 String const& pressedImage = "",
@@ -143,29 +129,32 @@ protected:
 
     [[nodiscard]] std::expected<void, StarException> draw_button_part(String const& image,
                                                                       Vec2F const& position);
-    [[nodiscard]] std::expected<void, StarException> update_size();
 
-    WidgetCallbackFunc callback;
-    std::weak_ptr<ButtonGroup> buttonGroup;
+private:
+    friend class ButtonGroup;
 
-    bool hovered;
-    bool pressed;
-    bool checkable;
+    [[nodiscard]] std::expected<void, StarException> invoke_callback_();
+    [[nodiscard]] std::expected<void, StarException> initialize_(Defaults& defaults);
+    [[nodiscard]] std::expected<void, StarException>
+    update_size_(Images const& normal, Images const& selected);
+
+    enum class PressState { Released, Pressed, Releasing };
+
+    std::shared_ptr<WidgetCallbackFunc const> callback_;
+    std::weak_ptr<ButtonGroup> buttonGroup_;
+    int buttonGroupId_ = ButtonGroup::NO_BUTTON;
+    PressState pressState_ = PressState::Released;
     bool checked;
+protected:
+    bool hovered;
+    bool checkable;
 
     bool disabled;
     bool highlighted;
 
-    String baseImage;
-    String hoverImage;
-    String pressedImage;
-    String disabledImage;
-
+    Images images_;
+    Images checkedImages_;
     bool hasCheckedImages;
-    String baseImageChecked;
-    String hoverImageChecked;
-    String pressedImageChecked;
-    String disabledImageChecked;
 
     String overlayImage;
 
@@ -178,10 +167,7 @@ protected:
     String text;
     Vec2I textOffset;
 
-    StringList clickSounds;
-    StringList releaseSounds;
-    StringList hoverSounds;
-    StringList hoverOffSounds;
+    std::shared_ptr<Sounds const> sounds_;
 
     bool sustain;
 protected:
@@ -195,8 +181,8 @@ private:
 };
 
 ButtonWidget::~ButtonWidget() {
-    if (auto group = buttonGroup.lock())
-        group->remove_button(*this);
+    if (auto group = buttonGroup_.lock())
+        group->unregister_button_(*this);
 }
 
 }  // namespace Star

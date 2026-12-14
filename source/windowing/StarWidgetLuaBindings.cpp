@@ -1268,35 +1268,30 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("getSelectedOption",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<int>, StarException> {
-                                       return with_widget<
-                                           ButtonGroupWidget>(parentWidget, widgetName,
-                                                              [&](std::shared_ptr<ButtonGroupWidget>
-                                                                      widget)
-                                                                  -> std::expected<
-                                                                      std::optional<int>,
-                                                                      StarException> {
-                                                                  return widget->checked_id();
-                                                              });
-                                   });
+            callbacks.register_callback("getSelectedOption",
+                                        [parentWidget](String const& name) {
+                                            return with_widget<
+                                                ButtonGroupWidget>(parentWidget, name,
+                                                                   [](auto const& group)
+                                                                       -> std::expected<
+                                                                           std::optional<int>,
+                                                                           StarException> {
+                                                                       return group->checked_id();
+                                                                   });
+                                        });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks
                 .register_callback("getSelectedData",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<Json, StarException> {
+                                   [parentWidget](String const& name) {
                                        return with_widget<
-                                           ButtonGroupWidget>(parentWidget, widgetName,
-                                                              [&](std::shared_ptr<ButtonGroupWidget>
-                                                                      widget)
+                                           ButtonGroupWidget>(parentWidget, name,
+                                                              [](auto const& group)
                                                                   -> std::expected<Json,
                                                                                    StarException> {
                                                                   if (auto button =
-                                                                          widget->checked_button())
+                                                                          group->checked_button())
                                                                       return button->get().data();
                                                                   return {};
                                                               });
@@ -1306,16 +1301,11 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
     if (auto registered =
             callbacks
                 .register_callback("setSelectedOption",
-                                   [parentWidget](String const& widgetName,
-                                                  std::optional<int> index)
-                                       -> std::expected<void, StarException> {
+                                   [parentWidget](String const& name, std::optional<int> index) {
                                        return with_widget<
-                                           ButtonGroupWidget>(parentWidget, widgetName,
-                                                              [&](std::shared_ptr<ButtonGroupWidget>
-                                                                      widget)
-                                                                  -> std::expected<void,
-                                                                                   StarException> {
-                                                                  return widget->select(
+                                           ButtonGroupWidget>(parentWidget, name,
+                                                              [&](auto const& group) {
+                                                                  return group->select(
                                                                       index.value_or(
                                                                           ButtonGroup::NO_BUTTON));
                                                               });
@@ -1325,16 +1315,14 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
     if (auto registered =
             callbacks
                 .register_callback("setOptionEnabled",
-                                   [parentWidget](String const& widgetName, int index, bool enabled)
-                                       -> std::expected<void, StarException> {
+                                   [parentWidget](String const& name, int index, bool enabled) {
                                        return with_widget<
-                                           ButtonGroupWidget>(parentWidget, widgetName,
-                                                              [&](std::shared_ptr<ButtonGroupWidget>
-                                                                      widget)
+                                           ButtonGroupWidget>(parentWidget, name,
+                                                              [&](auto const& group)
                                                                   -> std::expected<void,
                                                                                    StarException> {
                                                                   if (auto button =
-                                                                          widget->button(index))
+                                                                          group->button(index))
                                                                       button->get().set_enabled(
                                                                           enabled);
                                                                   return {};
@@ -1345,16 +1333,14 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
     if (auto registered =
             callbacks
                 .register_callback("setOptionVisible",
-                                   [parentWidget](String const& widgetName, int index, bool visible)
-                                       -> std::expected<void, StarException> {
+                                   [parentWidget](String const& name, int index, bool visible) {
                                        return with_widget<
-                                           ButtonGroupWidget>(parentWidget, widgetName,
-                                                              [&](std::shared_ptr<ButtonGroupWidget>
-                                                                      widget)
+                                           ButtonGroupWidget>(parentWidget, name,
+                                                              [&](auto const& group)
                                                                   -> std::expected<void,
                                                                                    StarException> {
                                                                   if (auto button =
-                                                                          widget->button(index))
+                                                                          group->button(index))
                                                                       return button->get()
                                                                           .set_visibility(visible);
                                                                   return {};

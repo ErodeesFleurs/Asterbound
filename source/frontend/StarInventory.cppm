@@ -112,6 +112,8 @@ private:
     initialize_(std::shared_ptr<Player> player,
                 std::shared_ptr<ContainerInteractor> containerInteractor);
 
+    [[nodiscard]] std::expected<void, StarException> apply_tab_(String const& selected);
+
     struct TechIconBinding {
         String widgetName;
         std::weak_ptr<ImageWidget> widget;
@@ -141,6 +143,7 @@ private:
 
     Map<String, std::shared_ptr<Widget>> newItemMarkers_;
     String selectedTab_;
+    bool syncingTabButton_{false};
 
     StringList pickUpSounds_;
     StringList putDownSounds_;

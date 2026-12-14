@@ -3,66 +3,29 @@ import star.format;
 import star.json;
 import star.json_extra;
 import star.vector;
-import star.casting;
 import star.input_event;
 import star.color;
-import star.font;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
 import star.logging;
 import star.string;
+import star.directives;
 import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
 import star.random;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
 import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
-import star.button_widget;
-import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.button_group;
+import star.button_widget;
 import star.input;
 
 namespace Star {
 
 ButtonWidget::ButtonWidget(GuiContext& context) : Widget(context) {
     hovered = false;
-    pressed = false;
     checkable = false;
     checked = false;
     disabled = false;
@@ -77,15 +40,37 @@ ButtonWidget::ButtonWidget(GuiContext& context) : Widget(context) {
 
 std::expected<std::shared_ptr<ButtonWidget>, StarException>
 ButtonWidget::create(GuiContext& context) {
+    Defaults defaults;
+    return create(context, defaults);
+}
+
+std::expected<std::shared_ptr<ButtonWidget>, StarException>
+ButtonWidget::create(GuiContext& context, Defaults& defaults) {
     auto button = std::shared_ptr<ButtonWidget>(new ButtonWidget(context));
-    auto initialized = button->initialize();
+    auto initialized = button->initialize_(defaults);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return button;
 }
 
 std::expected<void, StarException> ButtonWidget::initialize() {
-    auto assets = context().root().assets();
+    Defaults defaults;
+    return initialize_(defaults);
+}
+
+std::expected<void, StarException> ButtonWidget::initialize_(Defaults& defaults) {
+    if (!defaults.sounds_) {
+        if (auto loaded = defaults.load_(context()); !loaded)
+            return loaded;
+    }
+    pressedOffset = defaults.pressedOffset_;
+    textStyle = defaults.textStyle_;
+    sounds_ = defaults.sounds_;
+    return {};
+}
+
+std::expected<void, StarException> ButtonWidget::Defaults::load_(GuiContext& context) {
+    auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config");
@@ -97,31 +82,36 @@ std::expected<void, StarException> ButtonWidget::initialize() {
     auto offset = json_to_vec2i(*offsetJson);
     if (!offset)
         return std::unexpected(std::move(offset.error()));
-    pressedOffset = *offset;
+    pressedOffset_ = *offset;
     auto styleJson = config->get("buttonTextStyle");
     if (!styleJson)
         return std::unexpected(std::move(styleJson.error()));
     auto style = TextStyle::create(*styleJson);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    textStyle = std::move(*style);
-    for (auto entry :
-         {std::pair{std::string_view("buttonClickSound"), std::ref(clickSounds)},
-          std::pair{std::string_view("buttonReleaseSound"), std::ref(releaseSounds)},
-          std::pair{std::string_view("buttonHoverSound"), std::ref(hoverSounds)},
-          std::pair{std::string_view("buttonHoverOffSound"), std::ref(hoverOffSounds)}}) {
-        auto sounds = config->get(entry.first, JsonArray{}).and_then([](Json value) {
-            return json_to_string_list(value);
-        });
-        if (!sounds) {
-            auto logged = context().root().logger().warn("Ignoring malformed {}: {}", entry.first,
-                                                         sounds.error().what());
+    textStyle_ = std::move(*style);
+    auto sounds = std::make_shared<Sounds>();
+    for (auto [key, target] :
+         {std::pair{"buttonClickSound", &Sounds::click},
+          std::pair{"buttonReleaseSound", &Sounds::release},
+          std::pair{"buttonHoverSound", &Sounds::hover},
+          std::pair{"buttonHoverOffSound", &Sounds::hoverOff}}) {
+        auto value = config->find(std::string_view(key));
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (!*value)
+            continue;
+        auto list = json_to_string_list((*value)->get());
+        if (!list) {
+            auto logged = context.root().logger().warn("Ignoring malformed {}: {}", key,
+                                                       list.error().what());
             if (!logged)
                 return logged;
             continue;
         }
-        entry.second.get() = std::move(*sounds);
+        (*sounds).*target = std::move(*list);
     }
+    sounds_ = std::move(sounds);
     return {};
 }
 
@@ -136,20 +126,18 @@ ButtonWidget::create(GuiContext& context, WidgetCallbackFunc callback, String co
     auto images = (*button)->set_images(baseImage, hoverImage, pressedImage, disabledImage);
     if (!images)
         return std::unexpected(std::move(images.error()));
-    return *button;
+    return button;
 }
 
 std::expected<void, StarException> ButtonWidget::render_impl() {
-    if (is_pressed() && sustain_callback_on_down_hold() && callback) {
-        auto input = context().input();
-        if (!input)
-            return std::unexpected(std::move(input.error()));
-        auto unlocker = input->get().unlock_clipboard();
-        auto called = callback(*this);
-        if (!called)
-            return std::unexpected(std::move(called.error()));
+    std::shared_ptr<Widget> owner;
+    if (is_pressed() && sustain_callback_on_down_hold() && callback_) {
+        owner = weak_from_this().lock();
+        if (auto called = invoke_callback_(); !called)
+            return called;
     }
 
+    bool const pressed = is_pressed();
     Vec2F position = Vec2F(screen_position());
     Vec2F textPosition = position + Vec2F(textOffset);
     if (hTextAnchor_ == HorizontalAnchor::HMidAnchor)
@@ -166,26 +154,17 @@ std::expected<void, StarException> ButtonWidget::render_impl() {
         textPosition += Vec2F(pressedOffset);
     }
 
+    bool const selected = hasCheckedImages && checked;
+    auto const& images = selected ? checkedImages_ : images_;
     std::optional<std::reference_wrapper<String const>> image;
-    if (hasCheckedImages && checked) {
-        if (disabled)
-            image = std::cref(disabledImageChecked);
-        else if ((pressed || highlighted) && !pressedImageChecked.empty())
-            image = std::cref(pressedImageChecked);
-        else if ((pressed || hovered || highlighted) && !hoverImageChecked.empty())
-            image = std::cref(hoverImageChecked);
-        else
-            image = std::cref(baseImageChecked);
-    } else {
-        if (disabled)
-            image = std::cref(disabledImage);
-        else if ((pressed || highlighted) && !pressedImage.empty())
-            image = std::cref(pressedImage);
-        else if ((pressed || hovered || highlighted) && !hoverImage.empty())
-            image = std::cref(hoverImage);
-        else if (!invisible)
-            image = std::cref(baseImage);
-    }
+    if (disabled)
+        image = std::cref(images.disabled);
+    else if ((pressed || highlighted) && !images.pressed.empty())
+        image = std::cref(images.pressed);
+    else if ((pressed || hovered || highlighted) && !images.hover.empty())
+        image = std::cref(images.hover);
+    else if (selected || !invisible)
+        image = std::cref(images.base);
     if (image) {
         auto drawn = draw_button_part(image->get(), position);
         if (!drawn)
@@ -236,13 +215,13 @@ std::expected<bool, StarException> ButtonWidget::send_event(InputEvent const& ev
             std::get<MouseButtonDownEvent>(event).mouseButton == MouseButton::Left) {
             if (in_member(*context().mouse_position(event))) {
                 if (!is_pressed()) {
-                    if (auto played = play_button_sound(context(), clickSounds); !played)
+                    if (auto played = play_button_sound(context(), sounds_->click); !played)
                         return std::unexpected(std::move(played.error()));
                 }
                 auto pressed = set_pressed(true);
                 if (!pressed)
                     return std::unexpected(std::move(pressed.error()));
-                if (callback) {
+                if (callback_) {
                     auto focused = focus();
                     if (!focused)
                         return std::unexpected(std::move(focused.error()));
@@ -256,9 +235,11 @@ std::expected<bool, StarException> ButtonWidget::send_event(InputEvent const& ev
             }
         } else if (auto up = std::get_if<MouseButtonUpEvent>(&event);
                    up && up->mouseButton == MouseButton::Left) {
-            if (is_pressed()) {
-                if (auto played = play_button_sound(context(), releaseSounds); !played)
+            if (pressState_ == PressState::Pressed) {
+                if (auto played = play_button_sound(context(), sounds_->release); !played) {
+                    pressState_ = PressState::Released;
                     return std::unexpected(std::move(played.error()));
+                }
             }
             auto pressed = set_pressed(false);
             if (!pressed)
@@ -272,7 +253,7 @@ std::expected<bool, StarException> ButtonWidget::send_event(InputEvent const& ev
 
 std::expected<void, StarException> ButtonWidget::cancel_pointer_input() {
     hovered = false;
-    pressed = false;
+    pressState_ = PressState::Released;
     return Widget::cancel_pointer_input();
 }
 
@@ -282,7 +263,7 @@ std::expected<void, StarException> ButtonWidget::mouse_over() {
         return std::unexpected(std::move(over.error()));
     if (!disabled) {
         if (!hovered) {
-            if (auto played = play_button_sound(context(), hoverSounds); !played)
+            if (auto played = play_button_sound(context(), sounds_->hover); !played)
                 return played;
         }
         hovered = true;
@@ -295,11 +276,11 @@ std::expected<void, StarException> ButtonWidget::mouse_out() {
     if (!out)
         return std::unexpected(std::move(out.error()));
     if (!disabled && hovered) {
-        if (auto played = play_button_sound(context(), hoverOffSounds); !played)
+        if (auto played = play_button_sound(context(), sounds_->hoverOff); !played)
             return played;
     }
     hovered = false;
-    pressed = false;
+    pressState_ = PressState::Released;
     return {};
 }
 
@@ -308,11 +289,11 @@ std::expected<void, StarException> ButtonWidget::mouse_return_still_down() {
     if (!returned)
         return std::unexpected(std::move(returned.error()));
     if (!is_pressed()) {
-        if (auto played = play_button_sound(context(), clickSounds); !played)
+        if (auto played = play_button_sound(context(), sounds_->click); !played)
             return played;
     }
     hovered = true;
-    pressed = true;
+    pressState_ = PressState::Pressed;
     return {};
 }
 
@@ -320,38 +301,51 @@ std::expected<void, StarException> ButtonWidget::hide() {
     auto hidden = Widget::hide();
     if (!hidden)
         return std::unexpected(std::move(hidden.error()));
-    pressed = false;
+    pressState_ = PressState::Released;
     hovered = false;
     return {};
 }
 
 void ButtonWidget::set_callback(WidgetCallbackFunc newCallback) {
-    callback = std::move(newCallback);
+    callback_ = newCallback ? std::make_shared<WidgetCallbackFunc>(std::move(newCallback)) : nullptr;
+}
+
+std::expected<void, StarException> ButtonWidget::invoke_callback_() {
+    auto input = context().input();
+    if (!input)
+        return std::unexpected(std::move(input.error()));
+    auto unlocker = input->get().unlock_clipboard();
+    auto callback = callback_;
+    return (*callback)(*this);
 }
 
 std::shared_ptr<ButtonGroup> ButtonWidget::button_group() const {
-    return buttonGroup.lock();
+    return buttonGroup_.lock();
 }
 
-void ButtonWidget::set_button_group(std::shared_ptr<ButtonGroup> newGroup, int id) {
-    if (auto oldGroup = buttonGroup.lock()) {
-        if (oldGroup == newGroup)
-            return;
-        oldGroup->remove_button(*this);
-    }
+std::expected<void, StarException>
+ButtonWidget::set_button_group(std::shared_ptr<ButtonGroup> newGroup, int id) {
+    auto oldGroup = button_group();
+    if (oldGroup && oldGroup == newGroup)
+        return {};
 
-    buttonGroup = newGroup;
     if (newGroup) {
-        set_checkable(true);
-        newGroup->add_button(*this, id);
+        auto assigned = newGroup->register_button_(*this, id);
+        if (!assigned)
+            return std::unexpected(std::move(assigned.error()));
+        id = *assigned;
     }
+    if (oldGroup)
+        oldGroup->unregister_button_(*this);
+    buttonGroup_ = newGroup;
+    buttonGroupId_ = newGroup ? id : ButtonGroup::NO_BUTTON;
+    if (newGroup)
+        set_checkable(true);
+    return {};
 }
 
-int ButtonWidget::button_group_id() {
-    if (auto group = buttonGroup.lock())
-        return group->id(*this);
-    else
-        return ButtonGroup::NO_BUTTON;
+int ButtonWidget::button_group_id() const {
+    return buttonGroup_.expired() ? ButtonGroup::NO_BUTTON : buttonGroupId_;
 }
 
 bool ButtonWidget::is_hovered() const {
@@ -359,28 +353,27 @@ bool ButtonWidget::is_hovered() const {
 }
 
 bool ButtonWidget::is_pressed() const {
-    return pressed;
+    return pressState_ != PressState::Released;
 }
 
 std::expected<void, StarException> ButtonWidget::set_pressed(bool shouldBePressed) {
-    if (pressed != shouldBePressed) {
-        if (pressed) {
-            auto checked = check();
-            if (!checked)
-                return std::unexpected(std::move(checked.error()));
-            if (callback) {
-                auto input = context().input();
-                if (!input)
-                    return std::unexpected(std::move(input.error()));
-                auto unlocker = input->get().unlock_clipboard();
-                auto called = callback(*this);
-                if (!called)
-                    return std::unexpected(std::move(called.error()));
-            }
-        }
-        pressed = shouldBePressed;
+    if (shouldBePressed) {
+        pressState_ = PressState::Pressed;
+        return {};
     }
-    return {};
+    if (pressState_ != PressState::Pressed)
+        return {};
+
+    // Callbacks still observe a pressed button, but cannot release this press twice.
+    // A nested press or cancellation supersedes the release being dispatched.
+    auto owner = weak_from_this().lock();
+    pressState_ = PressState::Releasing;
+    auto result = check();
+    if (result && callback_)
+        result = invoke_callback_();
+    if (pressState_ == PressState::Releasing)
+        pressState_ = PressState::Released;
+    return result;
 }
 
 bool ButtonWidget::is_checkable() const {
@@ -404,21 +397,21 @@ bool ButtonWidget::is_checked() const {
 }
 
 void ButtonWidget::set_checked(bool shouldBeChecked) {
-    // might cause button groups to have multiple selected against its rules, be careful with direct poking, use check()
-    // instead.
+    if (checked == shouldBeChecked)
+        return;
     checked = shouldBeChecked;
+    if (auto group = button_group())
+        group->invalidate_selection_();
 }
 
 std::expected<void, StarException> ButtonWidget::check() {
-    if (checkable) {
-        if (auto group = buttonGroup.lock()) {
-            if (group->toggle() || !is_checked()) {
-                set_checked(!group->toggle() || !is_checked());
-                return group->was_checked(*this);
-            }
-        } else {
-            set_checked(!is_checked());
-        }
+    if (!checkable)
+        return {};
+    if (auto group = button_group()) {
+        if (group->toggle() || !checked)
+            return group->check_(std::static_pointer_cast<ButtonWidget>(shared_from_this()));
+    } else {
+        checked = !checked;
     }
     return {};
 }
@@ -431,53 +424,67 @@ void ButtonWidget::set_sustain_callback_on_down_hold(bool keepCalling) {
     sustain = keepCalling;
 }
 
-std::expected<void, StarException> ButtonWidget::set_images(String const& newBaseImage,
-                                                            String const& newHoverImage,
-                                                            String const& newPressedImage,
-                                                            String const& newDisabledImage) {
-    String disabled = newDisabledImage;
-    if (disabled.empty() && !newBaseImage.empty()) {
-        auto assets = context().root().assets();
+static std::expected<void, StarException> resolve_disabled_image(GuiContext& context,
+                                                                ButtonWidget::Images& images,
+                                                                std::optional<String>& suffix) {
+    if (images.base.empty() || !images.disabled.empty())
+        return {};
+    if (!suffix) {
+        auto assets = context.root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto json = (*assets)->json("/interface.config:disabledButton");
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto suffix = json->to_string();
-        if (!suffix)
-            return std::unexpected(std::move(suffix.error()));
-        disabled = newBaseImage + *suffix;
+        auto value = json->to_string();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        suffix = std::move(*value);
     }
-    baseImage = newBaseImage;
-    hoverImage = newHoverImage;
-    pressedImage = newPressedImage;
-    disabledImage = std::move(disabled);
-    return update_size();
+    images.disabled = images.base + *suffix;
+    return {};
 }
 
-std::expected<void, StarException> ButtonWidget::set_checked_images(String const& baseImage,
-                                                                    String const& hoverImage,
-                                                                    String const& pressedImage,
-                                                                    String const& disabledImage) {
-    String disabled = disabledImage;
-    if (!baseImage.empty() && disabled.empty()) {
-        auto assets = context().root().assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto json = (*assets)->json("/interface.config:disabledButton");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto suffix = json->to_string();
-        if (!suffix)
-            return std::unexpected(std::move(suffix.error()));
-        disabled = baseImage + *suffix;
+std::expected<void, StarException>
+ButtonWidget::set_images(Images normal, Images selected, Defaults& defaults) {
+    for (auto images : {std::ref(normal), std::ref(selected)}) {
+        if (auto resolved = resolve_disabled_image(context(), images, defaults.disabledSuffix_);
+            !resolved)
+            return resolved;
     }
-    hasCheckedImages = !baseImage.empty();
-    baseImageChecked = baseImage;
-    hoverImageChecked = hoverImage;
-    pressedImageChecked = pressedImage;
-    disabledImageChecked = std::move(disabled);
-    return update_size();
+    if (auto sized = update_size_(normal, selected); !sized)
+        return sized;
+    images_ = std::move(normal);
+    checkedImages_ = std::move(selected);
+    hasCheckedImages = !checkedImages_.base.empty();
+    return {};
+}
+
+std::expected<void, StarException> ButtonWidget::set_images(String const& base, String const& hover,
+                                                            String const& pressed,
+                                                            String const& disabled) {
+    Images normal{base, hover, pressed, disabled};
+    std::optional<String> suffix;
+    if (auto resolved = resolve_disabled_image(context(), normal, suffix); !resolved)
+        return resolved;
+    if (auto sized = update_size_(normal, checkedImages_); !sized)
+        return sized;
+    images_ = std::move(normal);
+    return {};
+}
+
+std::expected<void, StarException>
+ButtonWidget::set_checked_images(String const& base, String const& hover, String const& pressed,
+                                  String const& disabled) {
+    Images selected{base, hover, pressed, disabled};
+    std::optional<String> suffix;
+    if (auto resolved = resolve_disabled_image(context(), selected, suffix); !resolved)
+        return resolved;
+    if (auto sized = update_size_(images_, selected); !sized)
+        return sized;
+    checkedImages_ = std::move(selected);
+    hasCheckedImages = !checkedImages_.base.empty();
+    return {};
 }
 
 void ButtonWidget::set_overlay_image(String const& newOverlayImage) {
@@ -535,7 +542,7 @@ std::shared_ptr<Widget> ButtonWidget::get_child_at(Vec2I const&) {
 
 void ButtonWidget::disable() {
     disabled = true;
-    pressed = false;
+    pressState_ = PressState::Released;
 }
 
 void ButtonWidget::enable() {
@@ -544,7 +551,8 @@ void ButtonWidget::enable() {
 
 void ButtonWidget::set_enabled(bool enabled) {
     disabled = !enabled;
-    pressed &= enabled;  // and off the pressed flag if the button is no longer enabled.
+    if (!enabled)
+        pressState_ = PressState::Released;
 }
 
 void ButtonWidget::set_invisible(bool makeInvisible) {
@@ -552,7 +560,7 @@ void ButtonWidget::set_invisible(bool makeInvisible) {
 }
 
 RectI ButtonWidget::get_scissor_rect() const {
-    if (pressed || (checked && !hasCheckedImages)) {
+    if (is_pressed() || (checked && !hasCheckedImages)) {
         return RectI::with_size(screen_position() + pressedOffset, size());
     }
     return RectI::with_size(screen_position(), size());
@@ -563,20 +571,21 @@ std::expected<void, StarException> ButtonWidget::draw_button_part(String const& 
     auto imageSize = context().texture_size(image);
     if (!imageSize)
         return std::unexpected(std::move(imageSize.error()));
-    return context().draw_interface_quad(image, position + Vec2F(buttonBoundSize - *imageSize) / 2);
+    auto offset = (Vec2F(buttonBoundSize) - Vec2F(*imageSize)) / 2;
+    return context().draw_interface_quad(image, position + offset);
 }
 
-std::expected<void, StarException> ButtonWidget::update_size() {
-    if (invisible || baseImage.empty())
+std::expected<void, StarException>
+ButtonWidget::update_size_(Images const& normal, Images const& selected) {
+    if (invisible || normal.base.empty())
         return {};
-    auto baseSize = context().texture_size(baseImage);
-    if (!baseSize)
-        return std::unexpected(std::move(baseSize.error()));
-    auto bounds = *baseSize;
-    for (auto image : {std::cref(hoverImage), std::cref(pressedImage), std::cref(baseImageChecked),
-                       std::cref(hoverImageChecked), std::cref(pressedImageChecked),
-                       std::cref(disabledImageChecked)}) {
-        if (!image.get().empty()) {
+    Vec2U bounds{};
+    for (auto state : {std::cref(normal), std::cref(selected)}) {
+        auto const& images = state.get();
+        for (auto image : {std::cref(images.base), std::cref(images.hover),
+                           std::cref(images.pressed), std::cref(images.disabled)}) {
+            if (image.get().empty())
+                continue;
             auto imageSize = context().texture_size(image.get());
             if (!imageSize)
                 return std::unexpected(std::move(imageSize.error()));
