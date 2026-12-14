@@ -126,7 +126,6 @@ ItemGridWidget::ItemGridWidget(GuiContext& context, Vec2I const& dimensions,
       rowSpacing_(rowSpacing),
       columnSpacing_(columnSpacing),
       backingImage_(backingImage) {
-    selectedIndex_ = 0;
     progress_ = 1;
     drawBackingImageWhenFull_ = false;
     drawBackingImageWhenEmpty_ = true;
@@ -165,14 +164,11 @@ ItemGridWidget::item_widget_at(Vec2I const& position) const {
     auto pos = bag_location_at(position);
     if (pos == npos)
         return std::shared_ptr<ItemSlotWidget>{};
-    auto slot = slots_.at(pos);
-    if (!slot)
-        return std::unexpected(std::move(slot.error()));
-    return slot->get();
+    return item_widget_at(pos - bagOffset_);
 }
 
 std::shared_ptr<ItemSlotWidget> ItemGridWidget::item_widget_at(std::size_t index) const {
-    if (index < slots_.size())
+    if (index < slots_.size() && index < effective_size())
         return slots_[index];
     return {};
 }
@@ -193,21 +189,17 @@ std::size_t ItemGridWidget::bag_size() const {
 }
 
 std::size_t ItemGridWidget::effective_size() const {
-    return std::min(item_slots(), bag_size());
+    auto size = bag_size();
+    return size > bagOffset_ ? std::min(item_slots(), size - bagOffset_) : 0;
 }
 
 std::size_t ItemGridWidget::bag_location_at(Vec2I const& position) const {
-    if (bag_) {
-        for (std::size_t i = 0; i < (bag_->size() - bagOffset_) &&
-                                i < static_cast<unsigned>(dimensions_[0] * dimensions_[1]);
-             ++i) {
-            Vec2I loc = loc_of_item_slot_(i);
-            RectI bagItemArea = RectI(itemDraggableArea_).translated(screen_position() + loc);
-            if (bagItemArea.contains(position))
-                return i + bagOffset_;
-        }
+    auto count = std::min(effective_size(), slots_.size());
+    auto local = position - screen_position();
+    for (std::size_t i = 0; i < count; ++i) {
+        if (itemDraggableArea_.contains(local - slots_[i]->position()))
+            return bagOffset_ + i;
     }
-
     return npos;
 }
 
@@ -219,38 +211,26 @@ std::expected<Vec2I, StarException> ItemGridWidget::position_of_slot(std::size_t
 }
 
 std::expected<bool, StarException> ItemGridWidget::send_event(InputEvent const& event) {
-    if (visible) {
-        if (std::holds_alternative<MouseButtonDownEvent>(event)) {
-            auto const& mouseButton = std::get<MouseButtonDownEvent>(event);
-            if (mouseButton.mouseButton == MouseButton::Left ||
-                (rightClickCallback_ && mouseButton.mouseButton == MouseButton::Right) ||
-                (middleClickCallback_ && mouseButton.mouseButton == MouseButton::Middle)) {
-                Vec2I mousePos = *context().mouse_position(event);
-                for (std::size_t i = 0; i < (bag_->size() - bagOffset_) &&
-                                        i < static_cast<unsigned>(dimensions_[0] * dimensions_[1]);
-                     ++i) {
-                    Vec2I loc = loc_of_item_slot_(i);
-                    RectI bagItemArea =
-                        RectI(itemDraggableArea_).translated(screen_position() + loc);
+    if (!visible || !std::holds_alternative<MouseButtonDownEvent>(event))
+        return false;
+    auto button = std::get<MouseButtonDownEvent>(event).mouseButton;
+    if (button != MouseButton::Left && !(button == MouseButton::Right && rightClickCallback_) &&
+        !(button == MouseButton::Middle && middleClickCallback_))
+        return false;
+    auto index = bag_location_at(*context().mouse_position(event));
+    if (index == npos)
+        return false;
 
-                    if (bagItemArea.contains(mousePos)) {
-                        selectedIndex_ = i;
-                        auto const& callback =
-                            mouseButton.mouseButton == MouseButton::Right    ? rightClickCallback_
-                            : mouseButton.mouseButton == MouseButton::Middle ? middleClickCallback_
-                                                                             : callback_;
-                        if (!callback)
-                            return std::unexpected(GuiException("Item grid has no click callback"));
-                        auto result = callback(*this);
-                        if (!result)
-                            return std::unexpected(std::move(result.error()));
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    return false;
+    selectedIndex_ = index;
+    auto const& callback = button == MouseButton::Right    ? rightClickCallback_
+                           : button == MouseButton::Middle ? middleClickCallback_
+                                                           : callback_;
+    if (!callback)
+        return std::unexpected(GuiException("Item grid has no click callback"));
+    auto result = callback(*this);
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return true;
 }
 
 Vec2I ItemGridWidget::loc_of_item_slot_(unsigned slot) const {
@@ -284,14 +264,16 @@ void ItemGridWidget::set_middle_click_callback(WidgetCallbackFunc callback) {
 std::expected<void, StarException>
 ItemGridWidget::set_item_bag(std::shared_ptr<ItemBag const> bag) {
     bag_ = std::move(bag);
-    if (!bag_)
-        return {};
     remove_all_children();
     slots_.clear();
-    for (std::size_t i = 0; i < bag_->size() - bagOffset_ &&
-                            i < static_cast<unsigned>(dimensions_[0]) * dimensions_[1];
-         ++i) {
-        auto item = bag_->at(i);
+    itemNames_.clear();
+    changedSlots_.clear();
+    selectedIndex_ = bagOffset_;
+    auto count = effective_size();
+    slots_.reserve(count);
+    itemNames_.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        auto item = bag_->at(bagOffset_ + i);
         if (!item)
             return std::unexpected(std::move(item.error()));
         auto slot = ItemSlotWidget::create(context(), *item, backingImage_);
@@ -300,65 +282,62 @@ ItemGridWidget::set_item_bag(std::shared_ptr<ItemBag const> bag) {
         auto child = add_child(Star::to_string(i), *slot);
         if (!child)
             return std::unexpected(std::move(child.error()));
-        slots_.push_back(*slot);
+        itemNames_.push_back(*item ? (*item)->name() : String());
+        (*slot)->set_highlight_enabled(!*item && highlightEmpty_);
         (*slot)->set_backing_image_affinity(drawBackingImageWhenFull_, drawBackingImageWhenEmpty_);
         (*slot)->set_progress(progress_);
         (*slot)->set_position(loc_of_item_slot_(i));
         (*slot)->show_durability(showDurability_);
+        slots_.push_back(std::move(*slot));
     }
-    itemNames_ = slot_item_names();
     return {};
 }
 
 std::expected<void, StarException> ItemGridWidget::set_progress(float progress) {
     progress_ = progress;
-    if (!bag_)
-        return {};
-    for (std::size_t i = 0; i < bag_->size() - bagOffset_ &&
-                            i < static_cast<unsigned>(dimensions_[0]) * dimensions_[1];
-         ++i) {
-        auto slot = slots_.at(i);
-        if (!slot)
-            return std::unexpected(std::move(slot.error()));
-        (slot->get())->set_progress(progress_);
-    }
+    for (auto const& slot : slots_)
+        slot->set_progress(progress_);
     return {};
 }
 
 std::size_t ItemGridWidget::selected_index() const {
-    return selectedIndex_ + bagOffset_;
+    return selectedIndex_;
 }
 
 std::expected<void, StarException> ItemGridWidget::update_all_item_slots() {
-    if (!bag_)
-        return {};
-    for (std::size_t i = 0; i < bag_->size() - bagOffset_ &&
-                            i < static_cast<unsigned>(dimensions_[0]) * dimensions_[1];
-         ++i) {
-        auto item = bag_->at(i + bagOffset_);
-        if (!item)
-            return std::unexpected(std::move(item.error()));
-        auto slot = slots_.at(i);
-        if (!slot)
-            return std::unexpected(std::move(slot.error()));
-        (slot->get())->set_item(*item);
-        (slot->get())->set_highlight_enabled(!*item && highlightEmpty_);
-    }
-    return {};
+    return refresh_slots_(false);
 }
 
 std::expected<void, StarException> ItemGridWidget::update_item_state() {
-    auto result = update_all_item_slots();
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    auto newState = slot_item_names();
-    for (std::size_t i = 0; i < newState.size(); ++i) {
-        if (newState[i].empty())
-            changedSlots_.remove(i);
-        else if (newState[i] != itemNames_[i])
-            changedSlots_.insert(i);
+    return refresh_slots_(true);
+}
+
+std::expected<void, StarException> ItemGridWidget::refresh_slots_(bool trackChanges) {
+    auto count = effective_size();
+    if (count != slots_.size())
+        return set_item_bag(bag_);
+    if (!count)
+        return {};
+
+    // A borrowed slot can retain a stack exhausted in place between update and render.
+    auto items = bag_->item_slots().subspan(bagOffset_, count);
+    std::shared_ptr<Item> const empty;
+    for (std::size_t i = 0; i < count; ++i) {
+        auto const& item = items[i] && !items[i]->empty() ? items[i] : empty;
+        auto& slot = *slots_[i];
+        slot.set_item(item);
+        slot.set_highlight_enabled(!item && highlightEmpty_);
+        if (trackChanges) {
+            auto name = item ? item->name() : String();
+            if (name == itemNames_[i])
+                continue;
+            if (name.empty())
+                changedSlots_.remove(i);
+            else
+                changedSlots_.insert(i);
+            itemNames_[i] = std::move(name);
+        }
     }
-    itemNames_ = std::move(newState);
     return {};
 }
 
@@ -390,47 +369,19 @@ HashSet<ItemDescriptor> ItemGridWidget::unique_item_state() {
     return state;
 }
 
-List<String> ItemGridWidget::slot_item_names() {
-    List<String> itemNames;
-    for (auto const& slot : slots_) {
-        if (slot->item())
-            itemNames.push_back(slot->item()->name());
-        else
-            itemNames.push_back(String());
-    }
-    return itemNames;
-}
-
 std::expected<void, StarException> ItemGridWidget::set_backing_image_affinity(bool full,
                                                                               bool empty) {
     drawBackingImageWhenFull_ = full;
     drawBackingImageWhenEmpty_ = empty;
-    if (!bag_)
-        return {};
-    for (std::size_t i = 0; i < bag_->size() - bagOffset_ &&
-                            i < static_cast<unsigned>(dimensions_[0]) * dimensions_[1];
-         ++i) {
-        auto slot = slots_.at(i);
-        if (!slot)
-            return std::unexpected(std::move(slot.error()));
-        (slot->get())
-            ->set_backing_image_affinity(drawBackingImageWhenFull_, drawBackingImageWhenEmpty_);
-    }
+    for (auto const& slot : slots_)
+        slot->set_backing_image_affinity(full, empty);
     return {};
 }
 
 std::expected<void, StarException> ItemGridWidget::show_durability(bool show) {
     showDurability_ = show;
-    if (!bag_)
-        return {};
-    for (std::size_t i = 0; i < bag_->size() - bagOffset_ &&
-                            i < static_cast<unsigned>(dimensions_[0]) * dimensions_[1];
-         ++i) {
-        auto slot = slots_.at(i);
-        if (!slot)
-            return std::unexpected(std::move(slot.error()));
-        (slot->get())->show_durability(showDurability_);
-    }
+    for (auto const& slot : slots_)
+        slot->show_durability(show);
     return {};
 }
 

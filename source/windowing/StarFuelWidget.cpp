@@ -1,205 +1,136 @@
 import std;
+import star.format;
 import star.json;
 import star.vector;
-import star.casting;
-import star.input_event;
 import star.color;
-import star.font;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
 import star.ref_ptr;
-import star.logging;
-import star.format;
 import star.string;
 import star.text;
 import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
 import star.interpolation;
-import star.game_types;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
 import star.renderer;
-import star.asset_source;
 import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
-import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
-import star.drawable;
 import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.fuel_widget;
 
-import star.format;
 namespace Star {
 
 std::expected<std::shared_ptr<FuelWidget>, StarException> FuelWidget::create(GuiContext& context) {
-    auto widget = std::shared_ptr<FuelWidget>(new FuelWidget(context));
     auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto fontJson = (*assets)->json("/interface.config:font.buttonSize");
-    if (!fontJson)
-        return std::unexpected(std::move(fontJson.error()));
-    auto fontSize = fontJson->to_int();
-    if (!fontSize)
-        return std::unexpected(std::move(fontSize.error()));
-    widget->textStyle.fontSize = *fontSize;
-    auto styleJson = (*assets)->json("/interface.config:textStyle");
+    auto config = (*assets)->json("/interface.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto font = config->get("font");
+    if (!font)
+        return std::unexpected(std::move(font.error()));
+    auto size = font->get_uint("buttonSize");
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    if (!*size || !std::in_range<unsigned>(*size))
+        return std::unexpected(GuiException("font.buttonSize out of range"));
+
+    TextStyle style;
+    style.fontSize = static_cast<unsigned>(*size);
+    auto styleJson = config->get("textStyle");
     if (!styleJson)
         return std::unexpected(std::move(styleJson.error()));
-    auto style = widget->textStyle.load_json(*styleJson);
-    if (!style)
-        return std::unexpected(std::move(style.error()));
-    return widget;
+    if (auto loaded = style.load_json(*styleJson); !loaded)
+        return std::unexpected(std::move(loaded.error()));
+    if (!style.fontSize)
+        return std::unexpected(GuiException("textStyle.fontSize out of range"));
+    return std::make_shared<FuelWidget>(ConstructionKey{}, context, std::move(style));
 }
 
-FuelWidget::FuelWidget(GuiContext& context) : Widget(context) {
-    fuelLevel = 0;
-    maxLevel = 0;
-    potential = 0;
-    requested = 0;
-
-    pingTimeout = 0;
+FuelWidget::FuelWidget(ConstructionKey, GuiContext& context, TextStyle&& textStyle)
+    : Widget(context), textStyle_(std::move(textStyle)) {
+    textStyle_.color = Color::PALETTE_RED.to_rgba();
     disable_scissoring();
 }
 
-std::expected<void, StarException> FuelWidget::update(float dt) {
-    if ((pingTimeout -= dt) < 0)
-        pingTimeout = 0;
-    return {};
+void FuelWidget::set_fuel(std::uint64_t current, std::uint64_t capacity, std::uint64_t preview) {
+    if (current == current_ && capacity == capacity_ && preview == preview_)
+        return;
+
+    // A zero-capacity gauge has historically displayed a full bar.
+    auto ratio = [capacity](std::uint64_t amount) {
+        return amount >= capacity ? 1.0f : static_cast<float>(static_cast<double>(amount) / capacity);
+    };
+    if (preview != preview_ || capacity != capacity_) {
+        caption_ = Star::format("Fuel {}/{}", preview, capacity);
+        previewRatio_ = ratio(preview);
+    }
+    if (current != current_ || capacity != capacity_)
+        currentRatio_ = ratio(current);
+    textStyle_.color = (current || preview ? Color::PALETTE_WHITE : Color::PALETTE_RED).to_rgba();
+    current_ = current;
+    capacity_ = capacity;
+    preview_ = preview;
 }
 
 std::expected<void, StarException> FuelWidget::render_impl() {
-    auto scissor = context().reset_interface_scissor_rect();
-    if (!scissor)
-        return std::unexpected(std::move(scissor.error()));
+    static AssetPath const GAUGE{"/interface/fuel/fuelgauge.png"};
+    static AssetPath const BACKGROUND{"/interface/fuel/fuelgaugebackground.png"};
+    static AssetPath const GREEN{"/interface/fuel/fuelgaugegreen.png"};
+    static AssetPath const MARKINGS{"/interface/fuel/fuelgaugemarkings.png"};
 
-    auto texture = context().texture_size("/interface/fuel/fuelgauge.png");
-    if (!texture)
-        return std::unexpected(std::move(texture.error()));
-    Vec2F textureSize(*texture);
-    RectF entireTex = RectF::with_size({}, textureSize);
-    RectF entirePosition = RectF::with_size(Vec2F(screen_position()), textureSize);
-    Vec2F textPosition = entirePosition.center();
-
-    float fuel = 1;
-    float fuelPotential = 1;
-    float fuelRequested = 0;
-    if (maxLevel > 0) {
-        fuel = std::min(1.0f, fuelLevel / maxLevel);
-        fuelPotential = std::min(1.0f, (fuelLevel + potential) / maxLevel);
-        fuelRequested = std::min(1.0f, requested / maxLevel);
-        fuel -= fuelRequested;
-        if (fuel < 0)
-            fuel = 0;
-    }
-
-    auto shift = [](float begin, float end, RectF templ) {
-        RectF result = templ;
-
-        result.min()[0] = lerp(begin, templ.min()[0], templ.max()[0]);
-        result.max()[0] = lerp(end, templ.min()[0], templ.max()[0]);
-
-        return result;
-    };
-
-    auto background =
-        context().draw_interface_quad(std::fmod(pingTimeout, 0.2f) > 0.1f
-                                          ? std::string_view(
-                                                "/interface/fuel/fuelgaugebackgroundflash.png")
-                                          : std::string_view(
-                                                "/interface/fuel/fuelgaugebackground.png"),
-                                      shift(0, 1, entireTex), shift(0, 1, entirePosition));
-    if (!background)
-        return std::unexpected(std::move(background.error()));
-    auto green = context().draw_interface_quad("/interface/fuel/fuelgaugegreen.png",
-                                               shift(fuel, fuelPotential, entireTex),
-                                               shift(fuel, fuelPotential, entirePosition));
-    if (!green)
-        return std::unexpected(std::move(green.error()));
-    auto red = context().draw_interface_quad("/interface/fuel/fuelgaugered.png",
-                                             shift(fuel, fuelRequested, entireTex),
-                                             shift(fuel, fuelRequested, entirePosition));
-    if (!red)
-        return std::unexpected(std::move(red.error()));
-    auto gauge =
-        context().draw_interface_quad("/interface/fuel/fuelgauge.png", shift(0, fuel, entireTex),
-                                      shift(0, fuel, entirePosition));
+    auto& gui = context();
+    auto textures = gui.asset_texture_group();
+    if (!textures)
+        return std::unexpected(std::move(textures.error()));
+    auto gauge = textures->get().load_texture(GAUGE);
     if (!gauge)
         return std::unexpected(std::move(gauge.error()));
-    auto markings =
-        context().draw_interface_quad("/interface/fuel/fuelgaugemarkings.png",
-                                      shift(0, 1, entireTex), shift(0, 1, entirePosition));
-    if (!markings)
-        return std::unexpected(std::move(markings.error()));
+    auto target = gui.renderer();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
 
-    auto& guiContext = context();
-    auto style = guiContext.set_text_style(textStyle);
-    if (!style)
-        return std::unexpected(std::move(style.error()));
-    Color color = Color::PALETTE_WHITE;
-    if (potential == 0 && fuelLevel == 0)
-        color =
-            requested != 0 && requested == fuelLevel ? Color::PALETTE_ORANGE : Color::PALETTE_RED;
-    auto font = guiContext.set_font_color(color.to_rgba());
-    if (!font)
-        return std::unexpected(std::move(font.error()));
-    auto text =
-        guiContext.render_interface_text(Star::format("Fuel {}/{}",
-                                                      std::min(fuelLevel + potential, maxLevel),
-                                                      static_cast<int>(maxLevel)),
-                                         {textPosition, HorizontalAnchor::HMidAnchor,
-                                          VerticalAnchor::VMidAnchor});
+    // All layers use the main image's pixel coordinates, including modded overlays.
+    auto const scale = gui.interface_scale();
+    Vec2F const size((*gauge)->size());
+    auto const bounds = RectF::with_size(Vec2F(screen_position()), size);
+    auto const screen = bounds.scaled(scale);
+    auto const uv = RectF::with_size({}, size);
+    if (auto drawn = gui.draw_quad(BACKGROUND, uv, screen); !drawn)
+        return drawn;
+
+    auto edge = [&](float ratio) {
+        return lerp(ratio, bounds.x_min(), bounds.x_max()) * scale;
+    };
+    auto const x = edge(currentRatio_);
+    auto const u = currentRatio_ * size.x();
+    if (previewRatio_ > currentRatio_) {
+        RectF const greenUv(u, 0, previewRatio_ * size.x(), size.y());
+        RectF const greenScreen(x, screen.y_min(), edge(previewRatio_), screen.y_max());
+        if (auto drawn = gui.draw_quad(GREEN, greenUv, greenScreen); !drawn)
+            return drawn;
+    }
+    if (currentRatio_ > 0) {
+        target->get().immediate_primitives().emplace_back(
+            std::in_place_type<RenderQuad>, std::move(*gauge), screen.min(), uv.min(),
+            Vec2F(x, screen.y_min()), Vec2F(u, 0), Vec2F(x, screen.y_max()), Vec2F(u, size.y()),
+            Vec2F(screen.x_min(), screen.y_max()), Vec2F(0, size.y()));
+    }
+    if (auto drawn = gui.draw_quad(MARKINGS, uv, screen); !drawn)
+        return drawn;
+
+    auto applied = gui.set_text_style(textStyle_, scale);
+    if (!applied)
+        return std::unexpected(std::move(applied.error()));
+    auto text = gui.render_text(caption_, {bounds.center() * scale, HorizontalAnchor::HMidAnchor,
+                                           VerticalAnchor::VMidAnchor});
+    auto cleared = gui.clear_text_style();
     if (!text)
         return std::unexpected(std::move(text.error()));
-    return {};
-}
-
-void FuelWidget::set_current_fuel_level(float amount) {
-    fuelLevel = amount;
-}
-
-void FuelWidget::set_max_fuel_level(float amount) {
-    maxLevel = amount;
-}
-
-void FuelWidget::set_potential_fuel_amount(float amount) {
-    potential = amount;
-}
-
-void FuelWidget::set_requested_fuel_amount(float amount) {
-    requested = amount;
-}
-
-void FuelWidget::ping() {
-    pingTimeout = 1.0f;
+    return cleared;
 }
 
 }  // namespace Star

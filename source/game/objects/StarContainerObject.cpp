@@ -23,6 +23,7 @@ import star.parametric_function;
 import star.logging;
 import star.audio;
 import star.list;
+import star.small_vector;
 import star.map;
 import star.set;
 import star.color;
@@ -1121,67 +1122,63 @@ float ContainerObject::crafting_progress() const {
 }
 
 std::expected<void, StarException> ContainerObject::burn_container_contents() {
-    auto currentWorldResult = world();
-    if (!currentWorldResult)
-        return std::unexpected(std::move(currentWorldResult.error()));
-    auto currentWorld = std::move(*currentWorldResult);
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    auto& ship = currentWorld->get();
     if (is_slave()) {
-        auto operation1 =
-            currentWorld.get().send_entity_message(entity_id(), "burnContainerContents");
-        if (!operation1)
-            return std::unexpected(std::move(operation1.error()));
-    } else {
-        if (auto stopped = stop_crafting(); !stopped)
-            return std::unexpected(std::move(stopped.error()));
-        auto fuelConfigResult = currentWorld.get().get_property("ship.fuel", 0);
-        if (!fuelConfigResult)
-            return std::unexpected(std::move(fuelConfigResult.error()));
-        auto fuelConfig = std::move(*fuelConfigResult);
-        auto levelResult = fuelConfig.to_uint();
-        if (!levelResult)
-            return std::unexpected(std::move(levelResult.error()));
-        auto level = std::move(*levelResult);
-        auto maxConfigResult = currentWorld.get().get_property("ship.maxFuel", 0);
-        if (!maxConfigResult)
-            return std::unexpected(std::move(maxConfigResult.error()));
-        auto maxConfig = std::move(*maxConfigResult);
-        auto maxLevelResult = maxConfig.to_uint();
-        if (!maxLevelResult)
-            return std::unexpected(std::move(maxLevelResult.error()));
-        auto maxLevel = std::move(*maxLevelResult);
-        for (auto& item : items_->items()) {
-            if (level > maxLevel)
-                level = maxLevel;
-            if (maxLevel == level)
-                break;
-            auto leftToFill = maxLevel - level;
-            if (item) {
-                auto itemFuelConfigResult = item->instance_value("fuelAmount", 0);
-                if (!itemFuelConfigResult)
-                    return std::unexpected(std::move(itemFuelConfigResult.error()));
-                auto itemFuelConfig = std::move(*itemFuelConfigResult);
-                auto fuelSingleResult = itemFuelConfig.to_uint();
-                if (!fuelSingleResult)
-                    return std::unexpected(std::move(fuelSingleResult.error()));
-                auto fuelSingle = std::move(*fuelSingleResult);
-                if (fuelSingle > 0) {
-                    auto count = std::min<std::uint64_t>((leftToFill + fuelSingle - 1) / fuelSingle,
-                                                         item->count());
-                    level = std::min(maxLevel, level + fuelSingle * count);
-                    auto consumed = item->consume(count);
-                    if constexpr (Star::DEBUG_ENABLED) {
-                        Star::star_assert_failed((consumed));
-                    }
-                    ((void)(consumed));
-                }
-            }
-        }
-        items_updated_();
-        auto operation3 = currentWorld.get().set_property("ship.fuel", level);
-        if (!operation3)
-            return std::unexpected(std::move(operation3.error()));
+        if (auto sent = ship.send_entity_message(entity_id(), "burnContainerContents"); !sent)
+            return std::unexpected(std::move(sent.error()));
+        return {};
     }
-    return {};
+
+    auto current = ship.get_property("ship.fuel", 0).and_then(fuel_value);
+    if (!current)
+        return std::unexpected(std::move(current.error()));
+    auto capacity = ship.get_property("ship.maxFuel", 0).and_then(fuel_value);
+    if (!capacity)
+        return std::unexpected(std::move(capacity.error()));
+
+    // Validate the entire contributing prefix before changing any stack.
+    struct Deduction {
+        std::reference_wrapper<Item> item;
+        std::uint64_t remainder;
+    };
+    SmallVector<Deduction, 8> deductions;
+    FuelStacks stacks;
+    auto level = std::min(*current, *capacity);
+    for (auto const& item : items_->item_slots()) {
+        if (level == *capacity)
+            break;
+        if (!item || item->empty())
+            continue;
+        auto amount = item->instance_value("fuelAmount", 0).and_then(fuel_value);
+        if (!amount)
+            return std::unexpected(std::move(amount.error()));
+        if (!*amount || !stacks.insert(item))
+            continue;
+        auto const count = item->count();
+        auto const contribution = fuel_contribution(*capacity - level, *amount, count);
+        deductions.push_back({std::ref(*item), count - contribution.consumed});
+        level += contribution.added;
+    }
+
+    // JSON integers are signed. A larger level must round-trip as a double.
+    Json stored;
+    if (std::in_range<std::int64_t>(level)) {
+        stored = level;
+    } else {
+        stored = static_cast<double>(level);
+        if (stored.to_uint() != level)
+            return std::unexpected(JsonException("Cannot store ship fuel without losing precision"));
+    }
+
+    if (auto stopped = stop_crafting(); !stopped)
+        return std::unexpected(std::move(stopped.error()));
+    for (auto const& deduction : deductions)
+        deduction.item.get().set_count(deduction.remainder, true);
+    items_updated_();
+    return ship.set_property("ship.fuel", stored);
 }
 
 std::expected<void, StarException> ContainerObject::get_net_states(bool initial) {

@@ -113,6 +113,7 @@ import star.ai_database;
 import star.ai_interface;
 import star.container_interface;
 import star.container_object;
+import star.fuel_widget;
 import star.crafting_interface;
 import star.merchant_interface;
 import star.world_client;
@@ -1592,6 +1593,162 @@ void exercise_drawable_projection(GameTest& fixture, Application const& applicat
     EXPECT_EQ(draws.size(), first + 4);
 }
 
+void exercise_fuel_gauge(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    ASSERT_TRUE(File::create_directory(File::relative_to(overlay, "interface")));
+    auto images = File::relative_to(overlay, "interface/fuel");
+    ASSERT_TRUE(File::create_directory(images));
+    auto writeImage = [&](String const& name, Vec2U size, Vec4B color) {
+        Buffer png;
+        return Image::filled(size, color).write_png(fixture.root().logger(), png) &&
+               File::write_file(png.data(), File::relative_to(images, name));
+    };
+    // Any reversed red underlay would show through the translucent current fill.
+    ASSERT_TRUE(writeImage("fuelgauge.png", {160, 18}, {0, 0, 255, 128}));
+    ASSERT_TRUE(writeImage("fuelgaugebackground.png", {180, 24}, {0, 0, 0, 255}));
+    ASSERT_TRUE(writeImage("fuelgaugegreen.png", {180, 24}, {0, 255, 0, 255}));
+    ASSERT_TRUE(writeImage("fuelgaugered.png", {180, 24}, {255, 0, 0, 255}));
+    ASSERT_TRUE(writeImage("fuelgaugemarkings.png", {180, 24}, {0, 0, 0, 0}));
+    auto patch = [&](String const& content) {
+        return File::write_file(content, File::relative_to(overlay, "interface.config.patch"));
+    };
+    ASSERT_TRUE(patch(R"([
+        {"op":"replace","path":"/font/buttonSize","value":7},
+        {"op":"replace","path":"/textStyle","value":{"fontSize":12,"font":"hobo","color":"blue"}}
+    ])"));
+    auto owned =
+        create_private_overlay_root(fixture.root_settings(), *directory, overlay, "gauge.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    auto textures = gui.asset_texture_group();
+    ASSERT_TRUE(textures);
+    auto created = FuelWidget::create(gui);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& widget = **created;
+    widget.set_position({6, 8});
+    RectI const clip(10, 10, 80, 24);
+    auto check = [&](String const& caption, Color const& tint, Vec2U size, float current,
+                     float preview, float scale) {
+        SCOPED_TRACE(caption.utf8());
+        gui.set_interface_scale(scale);
+        auto background = textures->get().load_texture("/interface/fuel/fuelgaugebackground.png");
+        auto green = textures->get().load_texture("/interface/fuel/fuelgaugegreen.png");
+        auto marks = textures->get().load_texture("/interface/fuel/fuelgaugemarkings.png");
+        ASSERT_TRUE(background && green && marks);
+        TextStyle reference;
+        reference.font = "hobo";
+        reference.fontSize = 12;
+        reference.color = tint.to_rgba();
+        TextPositioning const center{(Vec2F(6, 8) + Vec2F(size) / 2) * scale,
+                                     HorizontalAnchor::HMidAnchor, VerticalAnchor::VMidAnchor};
+        // Warm glyphs: cold texture creation can capture previously queued primitives.
+        ASSERT_TRUE(renderer.flush());
+        auto active = gui.set_text_style(reference);
+        ASSERT_TRUE(active);
+        ASSERT_TRUE(gui.render_text(caption, center));
+        auto const& draws = renderer.immediate_primitives();
+        auto const glyphs = draws.size();
+        ASSERT_GT(glyphs, 0u);
+        ASSERT_TRUE(gui.clear_text_style());
+        ASSERT_TRUE(renderer.flush());
+        auto rendered = widget.render(clip);
+        ASSERT_TRUE(rendered) << rendered.error().what();
+        EXPECT_EQ(renderer.scissor_rect(), RectI(RectF(clip).scaled(scale)));
+        EXPECT_EQ(active->get().fontSize, DEFAULT_FONT_SIZE);
+        EXPECT_TRUE(active->get().font.empty());
+        EXPECT_EQ(active->get().color, Vec4B::filled(255));
+
+        auto gauge = textures->get().load_texture("/interface/fuel/fuelgauge.png");
+        ASSERT_TRUE(gauge);
+        EXPECT_EQ((*gauge)->size(), size);
+        auto const layers = 2u + (current > 0) + (preview > current);
+        ASSERT_EQ(draws.size(), layers + glyphs);
+        std::size_t index{};
+        auto layer = [&](TexturePtr const& texture, float left, float right) {
+            auto const& quad = std::get<RenderQuad>(draws[index++]);
+            EXPECT_EQ(quad.texture, texture);
+            EXPECT_EQ(quad.a.screenCoordinate, Vec2F(6 + left, 8) * scale);
+            EXPECT_EQ(quad.c.screenCoordinate, Vec2F(6 + right, 8 + size.y()) * scale);
+            EXPECT_EQ(quad.a.textureCoordinate, Vec2F(left, 0));
+            EXPECT_EQ(quad.c.textureCoordinate, Vec2F(right, size.y()));
+            EXPECT_EQ(quad.a.color, Vec4B::filled(255));
+        };
+        layer(*background, 0, size.x());
+        if (preview > current)
+            layer(*green, current, preview);
+        if (current > 0)
+            layer(*gauge, 0, current);
+        layer(*marks, 0, size.x());
+
+        // Match every digit, including quantities beyond float and signed int precision.
+        ASSERT_TRUE(gui.set_text_style(reference));
+        ASSERT_TRUE(gui.render_text(caption, center));
+        ASSERT_EQ(draws.size(), layers + 2 * glyphs);
+        for (std::size_t i = 0; i < glyphs; ++i) {
+            auto const& actual = std::get<RenderQuad>(draws[layers + i]);
+            auto const& expected = std::get<RenderQuad>(draws[layers + glyphs + i]);
+            EXPECT_EQ(actual.texture, expected.texture);
+            EXPECT_EQ(actual.a.screenCoordinate, expected.a.screenCoordinate);
+            EXPECT_EQ(actual.a.color, reference.color);
+        }
+        ASSERT_TRUE(gui.clear_text_style());
+    };
+    check("Fuel 0/0", Color::PALETTE_RED, {160, 18}, 160, 160, 1.5f);
+    widget.set_fuel(0, 100, 0);
+    check("Fuel 0/100", Color::PALETTE_RED, {160, 18}, 0, 0, 1.5f);
+    widget.set_fuel(0, 100, 75);
+    check("Fuel 75/100", Color::PALETTE_WHITE, {160, 18}, 0, 120, 1.5f);
+    widget.set_fuel(25, 100, 75);
+    check("Fuel 75/100", Color::PALETTE_WHITE, {160, 18}, 40, 120, 1.5f);
+    ASSERT_TRUE(writeImage("fuelgauge.png", {96, 20}, {0, 0, 255, 128}));
+    ASSERT_TRUE(root.hot_reload());
+    check("Fuel 75/100", Color::PALETTE_WHITE, {96, 20}, 24, 72, 2);
+    auto constexpr MAX = std::numeric_limits<std::uint64_t>::max();
+    widget.set_fuel(MAX - 1, MAX, MAX - 1);
+    check("Fuel 18446744073709551614/18446744073709551615", Color::PALETTE_WHITE, {96, 20}, 96, 96,
+          2);
+    widget.set_fuel(MAX, 0, 0);
+    check("Fuel 0/0", Color::PALETTE_WHITE, {96, 20}, 96, 96, 2);
+
+    auto row = std::make_shared<FlowLayout>(gui);
+    row->set_size({10, 10});
+    auto child = std::make_shared<Widget>(gui);
+    child->set_size({4, 3});
+    ASSERT_TRUE(row->add_child("icon", child));
+    ASSERT_TRUE(widget.add_child("row", row));
+    ASSERT_TRUE(widget.update(0));
+    EXPECT_EQ(child->relative_position(), Vec2I(0, 7));
+
+    ASSERT_TRUE(patch(R"({"font":{"buttonSize":4294967296},"textStyle":{"fontSize":12}})"));
+    ASSERT_TRUE(root.hot_reload());
+    EXPECT_FALSE(FuelWidget::create(gui));
+    ASSERT_TRUE(patch(R"({"textStyle":{"lineSpacing":-1,"fontSize":12,"font":"hobo"}})"));
+    ASSERT_TRUE(root.hot_reload());
+    auto invalid = FuelWidget::create(gui);
+    ASSERT_TRUE(invalid) << invalid.error().what();
+    auto painter = gui.text_painter();
+    ASSERT_TRUE(painter);
+    EXPECT_FALSE((*invalid)->render(clip));
+    EXPECT_EQ(painter->get().font_size(), DEFAULT_FONT_SIZE);
+    EXPECT_EQ(renderer.scissor_rect(), RectI(RectF(clip).scaled(2)));
+}
+
+const GameTestRegistration FUEL_GAUGE("FuelWidget", "LayersClippingReloadAndTextState",
+                                      [](GameTest& fixture) {
+                                          run_surface_scenario(fixture, exercise_fuel_gauge);
+                                      });
+
 void exercise_canvas_geometry(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
@@ -2716,6 +2873,30 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     ASSERT_TRUE(chestPane);
     auto chestGrid = chestPane->require_child<ItemGridWidget>("itemGrid");
     ASSERT_TRUE(chestGrid) << chestGrid.error().what();
+    {
+        auto gauge = FuelWidget::create(**context);
+        ASSERT_TRUE(gauge);
+        ASSERT_TRUE(chestPane->add_child("fuelGauge", *gauge));
+        auto fuel = ItemDescriptor::create("bandage", 3, JsonObject{{"fuelAmount", 5}});
+        ASSERT_TRUE(fuel);
+        auto stack = (*items)->item(*fuel);
+        ASSERT_TRUE(stack);
+        ASSERT_TRUE(chest->put_items(1, *stack));
+        Widget& pane = *chestPane;
+        ASSERT_TRUE(pane.update(0));
+        auto displayed = (*chestGrid)->item_at(std::size_t{1});
+        ASSERT_TRUE(displayed && *displayed);
+        EXPECT_EQ((*displayed)->count(), 3u);
+        ASSERT_TRUE(chest->take_items(1, 1));
+        ASSERT_TRUE(pane.update(0));
+        EXPECT_EQ((*displayed)->count(), 2u);
+        ASSERT_TRUE(chest->take_items(1, 2));
+        ASSERT_TRUE(pane.update(0));
+        auto emptied = (*chestGrid)->item_at(std::size_t{1});
+        ASSERT_TRUE(emptied);
+        EXPECT_FALSE(*emptied);
+        ASSERT_TRUE(chestPane->remove_child("fuelGauge"));
+    }
     ASSERT_EQ(clickFirstSlot(**chestGrid, MouseButton::Right), true);
 
     auto finishControl =
@@ -4957,8 +5138,8 @@ const GameTestRegistration FLOW_JSON(
         EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
     });
 
-const GameTestRegistration FLOW_GEOMETRY(
-    "FlowLayout", "OccupiedRowsReorderingAndCoordinateLimits", [](GameTest& fixture) {
+const GameTestRegistration
+    FLOW_GEOMETRY("FlowLayout", "OccupiedRowsReorderingAndCoordinateLimits", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
         ASSERT_TRUE(context) << context.error().what();
         FlowLayout layout(**context);
@@ -5081,6 +5262,90 @@ const GameTestRegistration FLOW_LUA(
         EXPECT_EQ(images->relative_position(), Vec2I(8, 15));
         EXPECT_EQ(after->relative_position(), Vec2I(19, 18));
     });
+
+void exercise_offset_grid(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    auto area = (*assets)->json("/interface.config:itemDraggableArea").and_then(json_to_recti);
+    ASSERT_TRUE(area);
+    auto database = root.item_database();
+    ASSERT_TRUE(database);
+    auto stack = (*database)->from_json(
+        JsonObject{{"name", "dirtmaterial"}, {"count", 2}, {"parameters", JsonObject{}}});
+    ASSERT_TRUE(stack && *stack);
+    auto bag = std::make_shared<ItemBag>(root, 5);
+    ASSERT_TRUE(bag->set_item(4, *stack));
+    auto created = ItemGridWidget::create(**context, bag, {3, 1}, {40, 40}, {}, 3);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& grid = **created;
+    grid.set_position({7, 9});
+    EXPECT_EQ(grid.effective_size(), 2u);
+    auto slot = grid.item_widget_at(std::size_t{1});
+    ASSERT_TRUE(slot);
+    EXPECT_EQ(slot->item(), *stack);
+    EXPECT_FALSE(grid.item_widget_at(std::size_t{2}));
+    auto point = slot->screen_position() + area->center();
+    EXPECT_EQ(grid.bag_location_at(point), 4u);
+    EXPECT_EQ(grid.item_widget_at(point), slot);
+    EXPECT_EQ(grid.item_at(point), *stack);
+    auto click = [&](Vec2I position) {
+        auto pixel = (Vec2F(position) + Vec2F(0.25f, 0.25f)) * (*context)->interface_scale();
+        return grid.send_event(MouseButtonDownEvent{MouseButton::Left, pixel});
+    };
+    grid.set_callback([&](Widget&) -> std::expected<void, StarException> {
+        EXPECT_EQ(grid.selected_index(), 4u);
+        EXPECT_EQ(grid.selected_item(), *stack);
+        return {};
+    });
+    EXPECT_EQ(click(point), true);
+    EXPECT_EQ(click(point + Vec2I(40, 0)), false);
+    ASSERT_TRUE((*stack)->consume(1));
+    ASSERT_TRUE(grid.update_item_state());
+    EXPECT_FALSE(grid.slots_changed());
+    ASSERT_TRUE(slot->item());
+    EXPECT_EQ(slot->item()->count(), 1u);
+
+    // No further update: rendering must notice depletion and highlight changes independently.
+    ASSERT_TRUE((*stack)->consume(1));
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(grid.render(grid.screen_bound_rect()));
+    EXPECT_FALSE(slot->item());
+    EXPECT_TRUE(renderer.immediate_primitives().empty());
+    grid.set_highlight_empty(true);
+    ASSERT_TRUE(grid.render(grid.screen_bound_rect()));
+    EXPECT_FALSE(renderer.immediate_primitives().empty());
+    grid.set_highlight_empty(false);
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(grid.render(grid.screen_bound_rect()));
+    EXPECT_TRUE(renderer.immediate_primitives().empty());
+
+    ASSERT_TRUE(grid.update_item_state());
+    EXPECT_EQ((*stack)->set_count(1, false), 0u);
+    ASSERT_TRUE(grid.update_item_state());
+    ASSERT_TRUE(grid.slots_changed());
+    grid.indicate_changed_slots();
+    EXPECT_TRUE(slot->indicating_new());
+    ASSERT_TRUE(grid.set_item_bag(std::make_shared<ItemBag>(root, 2)));
+    EXPECT_EQ(grid.effective_size(), 0u);
+    EXPECT_FALSE(grid.slots_changed());
+    EXPECT_FALSE(grid.item_widget_at(std::size_t{0}));
+    EXPECT_EQ(click(point), false);
+    ASSERT_TRUE(grid.set_item_bag({}));
+    EXPECT_EQ(click(point), false);
+}
+
+const GameTestRegistration ITEM_GRID_OFFSET("ItemGridWidget", "OffsetSelectionAndLiveStackRefresh",
+                                            [](GameTest& fixture) {
+                                                run_surface_scenario(fixture, exercise_offset_grid);
+                                            });
 
 void exercise_widget_anchors(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());

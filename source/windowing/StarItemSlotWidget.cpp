@@ -262,7 +262,8 @@ void ItemSlotWidget::set_middle_click_callback(WidgetCallbackFunc callback) {
 }
 
 void ItemSlotWidget::set_item(std::shared_ptr<Item> const& item) {
-    item_ = item;
+    if (item_ != item)
+        item_ = item;
 }
 
 std::shared_ptr<Item> ItemSlotWidget::item() const {

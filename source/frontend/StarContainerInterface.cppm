@@ -101,8 +101,7 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> swap_slot_(ItemGridWidget& grid);
     [[nodiscard]] std::expected<void, StarException> toggle_crafting_();
-    [[nodiscard]] std::expected<void, StarException> clear_();
-    [[nodiscard]] std::expected<void, StarException> burn_();
+    [[nodiscard]] std::expected<void, StarException> update_fuel_();
 
     std::shared_ptr<WorldClient> worldClient_;
     std::shared_ptr<Player> player_;

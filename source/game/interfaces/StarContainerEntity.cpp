@@ -1,4 +1,9 @@
 import std;
+import star.format;
+import star.math_common;
+import star.set;
+import star.small_vector;
+import star.string;
 import star.json;
 import star.id_map;
 import star.game_types;
@@ -27,6 +32,39 @@ import star.container_entity;
 import star.item_bag;
 
 namespace Star {
+
+std::expected<std::uint64_t, StarException> fuel_value(Json const& value) {
+    // JSON allows signed integers to wrap and fractional negatives to truncate to zero.
+    if (value.is_type(Json::Type::Int)) {
+        auto const amount = *value.to_int();
+        if (amount < 0)
+            return std::unexpected(JsonException("Fuel cannot be negative"));
+        return static_cast<std::uint64_t>(amount);
+    }
+    if (value.is_type(Json::Type::Float)) {
+        auto const amount = *value.to_double();
+        if (!is_finite(amount) || amount < 0)
+            return std::unexpected(JsonException("Fuel must be finite and nonnegative"));
+    }
+    return value.to_uint();
+}
+
+bool FuelStacks::insert(std::shared_ptr<Item> const& slot) {
+    if (slot.use_count() == 1)
+        return true;
+    if (!index_) {
+        for (auto prior : slots_) {
+            if (prior.get() == slot)
+                return false;
+        }
+        if (slots_.size() < slots_.capacity()) {
+            slots_.push_back(std::cref(slot));
+            return true;
+        }
+        index_.emplace(slots_.begin(), slots_.end());
+    }
+    return index_->add(std::cref(slot));
+}
 
 std::size_t ContainerEntity::container_size() const {
     return item_bag()->size();

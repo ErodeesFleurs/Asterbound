@@ -470,18 +470,10 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
 
     reader_.register_callback("toggleCrafting", [this](Widget&) { return toggle_crafting_(); });
 
-    reader_.register_callback("clear", [this](Widget&) -> std::expected<void, StarException> {
-        auto clearResult256 = clear_();
-        if (!clearResult256)
-            return std::unexpected(std::move(clearResult256.error()));
-        return {};
-    });
-    reader_.register_callback("burn", [this](Widget&) -> std::expected<void, StarException> {
-        auto burnResult257 = burn_();
-        if (!burnResult257)
-            return std::unexpected(std::move(burnResult257.error()));
-        return {};
-    });
+    reader_.register_callback("clear",
+                              [this](Widget&) { return containerInteractor_->clear_container(); });
+    reader_.register_callback("burn",
+                              [this](Widget&) { return containerInteractor_->burn_container(); });
 
     {
         auto getResult258 = guiConfig.get("scriptWidgetCallbacks", JsonArray{});
@@ -530,39 +522,22 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
     }
 
     itemBag_ = std::make_shared<ItemBag>(context().root(), container->container_size());
-    auto items = container->container_items();
-
-    auto fetchChildResult266 = fetch_child<ItemGridWidget>("itemGrid");
-    if (!fetchChildResult266)
-        return std::unexpected(std::move(fetchChildResult266.error()));
-    auto setItemBagResult267 = std::move(*fetchChildResult266)->set_item_bag(itemBag_);
-    if (!setItemBagResult267)
-        return std::unexpected(std::move(setItemBagResult267.error()));
-    {
-        auto containsChildResult268 = contains_child("itemGrid2");
-        if (!containsChildResult268)
-            return std::unexpected(std::move(containsChildResult268.error()));
-        if (std::move(*containsChildResult268)) {
-            auto fetchChildResult269 = fetch_child<ItemGridWidget>("itemGrid2");
-            if (!fetchChildResult269)
-                return std::unexpected(std::move(fetchChildResult269.error()));
-            auto setItemBagResult270 = std::move(*fetchChildResult269)->set_item_bag(itemBag_);
-            if (!setItemBagResult270)
-                return std::unexpected(std::move(setItemBagResult270.error()));
-        }
-    }
-    {
-        auto containsChildResult271 = contains_child("outputItemGrid");
-        if (!containsChildResult271)
-            return std::unexpected(std::move(containsChildResult271.error()));
-        if (std::move(*containsChildResult271)) {
-            auto fetchChildResult272 = fetch_child<ItemGridWidget>("outputItemGrid");
-            if (!fetchChildResult272)
-                return std::unexpected(std::move(fetchChildResult272.error()));
-            auto setItemBagResult273 = std::move(*fetchChildResult272)->set_item_bag(itemBag_);
-            if (!setItemBagResult273)
-                return std::unexpected(std::move(setItemBagResult273.error()));
-        }
+    auto mainGrid = require_child<ItemGridWidget>("itemGrid");
+    if (!mainGrid)
+        return std::unexpected(std::move(mainGrid.error()));
+    if (auto result = (*mainGrid)->set_item_bag(itemBag_); !result)
+        return result;
+    for (auto const& name : {String("itemGrid2"), String("outputItemGrid")}) {
+        auto child = fetch_child(name);
+        if (!child)
+            return std::unexpected(std::move(child.error()));
+        if (!*child)
+            continue;
+        auto grid = as_ref<ItemGridWidget>(**child);
+        if (!grid)
+            return std::unexpected(GuiException::format("Expected ItemGridWidget '{}'", name));
+        if (auto result = grid->get().set_item_bag(itemBag_); !result)
+            return result;
     }
 
     {
@@ -773,122 +748,88 @@ std::expected<void, StarException> ContainerPane::toggle_crafting_() {
     return context().root().logger().warn("Cannot toggle crafting without an open container");
 }
 
-std::expected<void, StarException> ContainerPane::clear_() {
-    auto clearContainerResult312 = containerInteractor_->clear_container();
-    if (!clearContainerResult312)
-        return std::unexpected(std::move(clearContainerResult312.error()));
+std::expected<void, StarException> ContainerPane::update_fuel_() {
+    auto gauge = fetch_child<FuelWidget>("fuelGauge");
+    if (!gauge)
+        return std::unexpected(std::move(gauge.error()));
+    if (!*gauge)
+        return {};
 
-    return {};
-}
+    auto current = worldClient_->get_property("ship.fuel", 0).and_then(fuel_value);
+    if (!current)
+        return std::unexpected(std::move(current.error()));
+    auto capacity = worldClient_->get_property("ship.maxFuel", 0).and_then(fuel_value);
+    if (!capacity)
+        return std::unexpected(std::move(capacity.error()));
 
-std::expected<void, StarException> ContainerPane::burn_() {
-    auto burnContainerResult313 = containerInteractor_->burn_container();
-    if (!burnContainerResult313)
-        return std::unexpected(std::move(burnContainerResult313.error()));
-
+    auto preview = std::min(*current, *capacity);
+    FuelStacks stacks;
+    // Validate all slots before publishing, including those beyond a full tank.
+    for (auto const& item : itemBag_->item_slots()) {
+        if (!item)
+            continue;
+        auto amount = item->instance_value("fuelAmount", 0).and_then(fuel_value);
+        if (!amount)
+            return std::unexpected(std::move(amount.error()));
+        if (*amount && preview < *capacity && stacks.insert(item))
+            preview += fuel_contribution(*capacity - preview, *amount, item->count()).added;
+    }
+    (*gauge)->set_fuel(*current, *capacity, preview);
     return {};
 }
 
 std::expected<void, StarException> ContainerPane::update(float dt) {
-    auto updateResult314 = Pane::update(dt);
-    if (!updateResult314)
-        return std::unexpected(std::move(updateResult314.error()));
-
+    if (auto updated = Pane::update(dt); !updated)
+        return updated;
     if (script_) {
-        auto updateResult315 = recover_lua_script_error(script_->update(script_->update_dt(dt)));
-        if (!updateResult315)
-            return std::unexpected(std::move(updateResult315.error()));
+        auto updated = recover_lua_script_error(script_->update(script_->update_dt(dt)));
+        if (!updated)
+            return std::unexpected(std::move(updated.error()));
     }
 
-    itemBag_->clear_items();
-    auto inputResult316 = context().input();
-    if (!inputResult316)
-        return std::unexpected(std::move(inputResult316.error()));
-    Input& input = inputResult316->get();
-
+    auto input = context().input();
+    if (!input)
+        return std::unexpected(std::move(input.error()));
     if (!containerInteractor_->container_open()) {
+        itemBag_->clear_items();
         dismiss();
         return {};
     }
 
     auto container = containerInteractor_->open_container();
-
-    for (std::size_t i = 0; i < itemBag_->size(); ++i) {
-        auto putItemsResult317 = itemBag_->put_items(i, container->container_items()[i]);
-        if (!putItemsResult317)
-            return std::unexpected(std::move(putItemsResult317.error()));
-    }
-
-    if (container->is_interactive()) {
-        {
-            auto fetchChildResult318 = fetch_child<ItemGridWidget>("itemGrid");
-            if (!fetchChildResult318)
-                return std::unexpected(std::move(fetchChildResult318.error()));
-            if (auto itemGrid = std::move(*fetchChildResult318)) {
-                auto progress = itemGrid->set_progress(container->crafting_progress());
-                if (!progress)
-                    return std::unexpected(std::move(progress.error()));
-                auto updateAllItemSlotsResult320 = itemGrid->update_all_item_slots();
-                if (!updateAllItemSlotsResult320)
-                    return std::unexpected(std::move(updateAllItemSlotsResult320.error()));
-            }
-        }
-        {
-            auto fetchChildResult321 = fetch_child<ItemGridWidget>("itemGrid2");
-            if (!fetchChildResult321)
-                return std::unexpected(std::move(fetchChildResult321.error()));
-            if (auto itemGrid = std::move(*fetchChildResult321)) {
-                auto progress = itemGrid->set_progress(container->crafting_progress());
-                if (!progress)
-                    return std::unexpected(std::move(progress.error()));
-                auto updateAllItemSlotsResult323 = itemGrid->update_all_item_slots();
-                if (!updateAllItemSlotsResult323)
-                    return std::unexpected(std::move(updateAllItemSlotsResult323.error()));
-            }
-        }
-
-        {
-            auto fetchChildResult324 = fetch_child<FuelWidget>("fuelGauge");
-            if (!fetchChildResult324)
-                return std::unexpected(std::move(fetchChildResult324.error()));
-            if (auto fuelGauge = std::move(*fetchChildResult324)) {
-                auto getPropertyResult325 = worldClient_->get_property("ship.fuel", 0);
-                if (!getPropertyResult325)
-                    return std::unexpected(std::move(getPropertyResult325.error()));
-                auto toUIntResult326 = std::move(*getPropertyResult325).to_uint();
-                if (!toUIntResult326)
-                    return std::unexpected(std::move(toUIntResult326.error()));
-                fuelGauge->set_current_fuel_level(std::move(*toUIntResult326));
-                auto getPropertyResult327 = worldClient_->get_property("ship.maxFuel", 0);
-                if (!getPropertyResult327)
-                    return std::unexpected(std::move(getPropertyResult327.error()));
-                auto toUIntResult328 = std::move(*getPropertyResult327).to_uint();
-                if (!toUIntResult328)
-                    return std::unexpected(std::move(toUIntResult328.error()));
-                fuelGauge->set_max_fuel_level(std::move(*toUIntResult328));
-                float totalFuelAmount = 0;
-                for (auto& item : container->container_items()) {
-                    if (item) {
-                        auto instanceValueResult329 = item->instance_value("fuelAmount", 0);
-                        if (!instanceValueResult329)
-                            return std::unexpected(std::move(instanceValueResult329.error()));
-                        auto toUIntResult330 = std::move(*instanceValueResult329).to_uint();
-                        if (!toUIntResult330)
-                            return std::unexpected(std::move(toUIntResult330.error()));
-                        totalFuelAmount += std::move(*toUIntResult330) * item->count();
-                    }
-                }
-                fuelGauge->set_potential_fuel_amount(totalFuelAmount);
-                fuelGauge->set_requested_fuel_amount(0);
-            }
-        }
-
-        if (input.bind_down("opensb", "takeAll")) {
-            auto clearContainerResult331 = containerInteractor_->clear_container();
-            if (!clearContainerResult331)
-                return std::unexpected(std::move(clearContainerResult331.error()));
+    {
+        // Keep the source alive while borrowing slots. Replacing, never stacking,
+        // preserves in-place changes without mutating the container's items.
+        auto const source = container->item_bag();
+        auto const& items = source->items();
+        if (items.size() != itemBag_->size())
+            return std::unexpected(GuiException("Container size changed while open"));
+        auto& display = itemBag_->items();
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (display[i] != items[i])
+                display[i] = items[i];
         }
     }
+
+    if (!container->is_interactive())
+        return {};
+
+    auto const progress = container->crafting_progress();
+    for (String const& name : {String("itemGrid"), String("itemGrid2")}) {
+        auto grid = fetch_child<ItemGridWidget>(name);
+        if (!grid)
+            return std::unexpected(std::move(grid.error()));
+        if (!*grid)
+            continue;
+        if (auto result = (*grid)->set_progress(progress); !result)
+            return result;
+        if (auto result = (*grid)->update_all_item_slots(); !result)
+            return result;
+    }
+    if (auto updated = update_fuel_(); !updated)
+        return updated;
+    if (input->get().bind_down("opensb", "takeAll"))
+        return containerInteractor_->clear_container();
     return {};
 }
 

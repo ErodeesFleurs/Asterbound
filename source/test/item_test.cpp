@@ -105,6 +105,7 @@ import star.world_tiles;
 import star.collision_block;
 import star.entity_rendering_types;
 import star.item_lua_bindings;
+import star.container_entity;
 import star.container_object;
 import star.object;
 import star.object_item;
@@ -437,6 +438,124 @@ const GameTestRegistration RECIPE_CURRENCY_HASH(
             return value.get_uint("money");
         }) == 4u,
                       "keep the currency map's JSON key and value");
+    });
+
+TEST(ContainerFuelTest, WholeItemsSaturateWithoutWrapping) {
+    constexpr auto MAX = std::numeric_limits<std::uint64_t>::max();
+    auto check = [](FuelContribution fuel, std::uint64_t consumed, std::uint64_t added) {
+        EXPECT_EQ(fuel.consumed, consumed);
+        EXPECT_EQ(fuel.added, added);
+    };
+    check(fuel_contribution(0, MAX, MAX), 0, 0);
+    check(fuel_contribution(MAX, 0, MAX), 0, 0);
+    check(fuel_contribution(MAX, MAX, 0), 0, 0);
+    check(fuel_contribution(MAX, 1, MAX), MAX, MAX);
+    check(fuel_contribution(MAX, MAX, MAX), 1, MAX);
+    check(fuel_contribution(MAX, 2, MAX), MAX / 2 + 1, MAX);
+    check(fuel_contribution(MAX, 2, MAX / 2), MAX / 2, MAX - 1);
+    check(fuel_contribution(12, 4, 6), 3, 12);
+}
+
+TEST(ContainerFuelTest, RejectsNegativesWithoutNarrowingPositiveValues) {
+    EXPECT_FALSE(fuel_value(-1));
+    EXPECT_FALSE(fuel_value(-0.25));
+    EXPECT_FALSE(fuel_value("1"));
+    EXPECT_FALSE(fuel_value(0x1p64));
+    EXPECT_TRUE(fuel_value(1.75) == 1u);
+    EXPECT_TRUE(fuel_value(0x1p63) == (std::uint64_t{1} << 63));
+    EXPECT_TRUE(fuel_value(9007199254740993LL) == 9007199254740993ULL);
+}
+
+const GameTestRegistration CONTAINER_FUEL_BURN(
+    "ItemTest", "FuelBurnValidatesBeforeConsumingOrderedStacks", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto objects = root.object_database();
+        auto database = root.item_database();
+        ASSERT_TRUE(objects && database);
+        auto object =
+            (*objects)->create_object("woodenchest", JsonObject{{"slotCount", 12},
+                                                                {"scripts", JsonArray{}},
+                                                                {"initialItems", Json()},
+                                                                {"treasurePools", Json()}});
+        ASSERT_TRUE(object);
+        auto container = as<ContainerObject>(*object);
+        ASSERT_TRUE(container);
+        ASSERT_TRUE(container->set_tile_position({32, 32}));
+        ASSERT_TRUE(container->init(**world, 1, EntityMode::Master));
+        auto uninit = make_scope_exit([&] { EXPECT_TRUE(container->uninit()); });
+
+        auto stack = [&](Json amount, std::uint64_t count) {
+            return inventory_test_item(**database, "plantfibre", count,
+                                       JsonObject{{"fuelAmount", amount}});
+        };
+        auto put = [&](std::size_t slot, std::shared_ptr<Item> const& item) {
+            auto placed = container->put_items(slot, item);
+            return placed && container->item_bag()->item_slots()[slot] == item;
+        };
+        auto fuel = [&] { return (*world)->get_property("ship.fuel").and_then(fuel_value); };
+        auto first = stack(3, 2);
+        auto inert = stack(0, 5);
+        auto last = stack(7, 3);
+        auto invalid = stack(-1, 1);
+        ASSERT_TRUE(first && *first && inert && *inert && last && *last && invalid && *invalid);
+        ASSERT_TRUE(put(0, *first) && put(1, *inert) && put(2, *first) && put(3, *last) &&
+                    put(4, *invalid));
+        ASSERT_TRUE((*world)->set_property("ship.fuel", 2));
+        ASSERT_TRUE((*world)->set_property("ship.maxFuel", 30));
+        auto rejected = container->burn_container_contents();
+        EXPECT_TRUE(!rejected && rejected.error().is<JsonException>());
+        EXPECT_TRUE(fuel() == 2u);
+        EXPECT_EQ((*first)->count(), 2u);
+        EXPECT_EQ((*last)->count(), 3u);
+
+        // Stop before the invalid suffix. The aliased first stack adds only six fuel.
+        ASSERT_TRUE((*world)->set_property("ship.maxFuel", 17));
+        ASSERT_TRUE(container->burn_container_contents());
+        EXPECT_TRUE(fuel() == 17u);
+        EXPECT_EQ((*first)->count(), 0u);
+        EXPECT_EQ((*inert)->count(), 5u);
+        EXPECT_EQ((*last)->count(), 1u);
+        EXPECT_EQ((*invalid)->count(), 1u);
+        ASSERT_TRUE((*world)->set_property("ship.maxFuel", 0));
+        ASSERT_TRUE(container->burn_container_contents());
+        EXPECT_TRUE(fuel() == 0u);
+        EXPECT_EQ((*last)->count(), 1u);
+
+        ASSERT_TRUE(container->clear_container());
+        auto large = stack(0x1p63, 3);
+        ASSERT_TRUE(large && *large && put(0, *large));
+        ASSERT_TRUE((*world)->set_property("ship.maxFuel", 0x1.8p63));
+        ASSERT_TRUE(container->burn_container_contents());
+        EXPECT_TRUE(fuel() == (std::uint64_t{3} << 62));
+        EXPECT_EQ((*large)->count(), 1u);
+
+        ASSERT_TRUE(container->clear_container());
+        auto unit = stack(1, 1);
+        ASSERT_TRUE(unit && *unit && put(0, *unit));
+        ASSERT_TRUE((*world)->set_property("ship.fuel", 0x1p63));
+        EXPECT_FALSE(container->burn_container_contents());
+        EXPECT_TRUE(fuel() == (std::uint64_t{1} << 63));
+        EXPECT_EQ((*unit)->count(), 1u);
+
+        // Distinct equal stacks remain independent when the identity index grows.
+        std::array<std::shared_ptr<Item>, 10> others;
+        for (std::size_t i = 0; i < others.size(); ++i) {
+            auto other = stack(1, 1);
+            ASSERT_TRUE(other && *other && put(i + 1, *other));
+            others[i] = *other;
+        }
+        ASSERT_TRUE(put(11, *unit));
+        ASSERT_TRUE((*world)->set_property("ship.fuel", 0));
+        ASSERT_TRUE(container->burn_container_contents());
+        EXPECT_TRUE(fuel() == 11u);
+        EXPECT_EQ((*unit)->count(), 0u);
+        for (auto const& other : others)
+            EXPECT_EQ(other->count(), 0u);
     });
 
 const GameTestRegistration SCRIPTED_CONTAINER_RECIPES(

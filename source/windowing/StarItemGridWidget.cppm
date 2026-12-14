@@ -76,12 +76,14 @@ public:
 
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
     item_at(Vec2I const& position) const;
+    // Item indices (including selected_index) address the underlying bag.
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
     item_at(std::size_t index) const;
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> selected_item() const;
 
     [[nodiscard]] std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
     item_widget_at(Vec2I const& position) const;
+    // Widget and position indices are local to the visible grid.
     std::shared_ptr<ItemSlotWidget> item_widget_at(std::size_t index) const;
 
     // Returns the dimensions of the item grid
@@ -93,7 +95,7 @@ public:
     // Returns the size of the underlying bag.
     std::size_t bag_size() const;
 
-    // Returns the min of bag_size() and item_slots()
+    // Number of grid slots backed by the bag starting at its configured offset.
     std::size_t effective_size() const;
 
     std::size_t bag_location_at(Vec2I const& position) const;
@@ -127,8 +129,8 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
     HashSet<ItemDescriptor> unique_item_state();
-    List<String> slot_item_names();
 private:
+    [[nodiscard]] std::expected<void, StarException> refresh_slots_(bool trackChanges);
     ItemGridWidget(GuiContext& context, Vec2I const& dimensions, Vec2I const& rowSpacing,
                    Vec2I const& columnSpacing, String const& backingImage, unsigned bagOffset);
     Vec2I scissorExtra_;
@@ -155,7 +157,7 @@ private:
 
     bool highlightEmpty_;
 
-    unsigned selectedIndex_;
+    std::size_t selectedIndex_{};
     WidgetCallbackFunc callback_;
     WidgetCallbackFunc rightClickCallback_;
     WidgetCallbackFunc middleClickCallback_;

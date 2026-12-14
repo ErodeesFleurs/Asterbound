@@ -12,6 +12,8 @@ import star.data_stream;
 import star.strong_typedef;
 import star.bi_map;
 import star.list;
+import star.set;
+import star.small_vector;
 import star.rpc_promise;
 
 import star.damage_types;
@@ -39,6 +41,37 @@ namespace Star {
 
 class Item;
 class ItemBag;
+
+struct FuelContribution {
+    std::uint64_t consumed{};
+    std::uint64_t added{};
+};
+
+[[nodiscard]] constexpr FuelContribution fuel_contribution(std::uint64_t remaining,
+                                                            std::uint64_t perItem,
+                                                            std::uint64_t count) {
+    if (!remaining || !perItem || !count)
+        return {};
+    auto const needed = 1 + (remaining - 1) / perItem;
+    if (count >= needed)
+        return {needed, remaining};
+    // A short stack's entire product is strictly less than remaining.
+    return {count, count * perItem};
+}
+
+[[nodiscard]] std::expected<std::uint64_t, StarException> fuel_value(Json const& value);
+
+// One scan of stable bag slots. Aliases refer to one physical fuel stack.
+class FuelStacks {
+public:
+    [[nodiscard]] bool insert(std::shared_ptr<Item> const& slot);
+    bool insert(std::shared_ptr<Item> const&&) = delete;
+private:
+    using Slot = std::shared_ptr<Item>;
+    using SlotRef = std::reference_wrapper<Slot const>;
+    SmallVector<SlotRef, 8> slots_;
+    std::optional<HashSet<SlotRef, std::hash<Slot>, std::equal_to<Slot>>> index_;
+};
 
 // All container methods may be called on both master and slave entities.
 class ContainerEntity : public virtual TileEntity {
@@ -95,5 +128,9 @@ export module star.container_entity;
 export namespace Star {
 using ::Star::Item;
 using ::Star::ItemBag;
+using ::Star::FuelContribution;
+using ::Star::fuel_contribution;
+using ::Star::fuel_value;
+using ::Star::FuelStacks;
 using ::Star::ContainerEntity;
 }  // namespace Star
