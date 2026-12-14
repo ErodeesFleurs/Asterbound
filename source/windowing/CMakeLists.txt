@@ -52,7 +52,6 @@ add_library (star_windowing_modules STATIC
     StarFuelWidget.cpp
     StarGuiContext.cpp
     StarGuiReader.cpp
-    StarGuiTypes.cpp
     StarImageWidget.cpp
     StarImageStretchWidget.cpp
     StarItemGridWidget.cpp

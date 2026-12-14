@@ -1424,7 +1424,23 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     ASSERT_TRUE(gui.cleanup());
     ASSERT_TRUE(gui.draw_quad(icon, screen));
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).texture, original);
-    ImageStretchSet repeat{{}, icon, {}, ImageStretchSet::ImageStretchType::Repeat};
+    GuiReader reader(gui);
+    auto stretch =
+        reader.make_single("bar", JsonObject{{"type", "imageStretch"},
+                                             {"size", JsonArray{14, 6}},
+                                             {"stretchSet", JsonObject{{"inner", icon}}}});
+    ASSERT_TRUE(stretch) << stretch.error().what();
+    auto checkStretch = [&](TexturePtr const& expected) {
+        ASSERT_TRUE(application.renderer()->flush());
+        ASSERT_TRUE((*stretch)->render((*stretch)->screen_bound_rect()));
+        ASSERT_EQ(draws.size(), 1u);
+        auto const& quad = std::get<RenderQuad>(draws.front());
+        EXPECT_EQ(quad.texture, expected);
+        EXPECT_EQ(quad.c.textureCoordinate, Vec2F(expected->size()));
+        EXPECT_EQ(quad.c.screenCoordinate, Vec2F(14, 6) * gui.interface_scale());
+    };
+    checkStretch(original);
+    ImageStretchSet repeat{{}, AssetPath(icon), {}, ImageStretchSet::ImageStretchType::Repeat};
     ASSERT_TRUE(gui.draw_image_stretch_set(repeat, screen));
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.textureCoordinate, Vec2F(0, 0));
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(2, 5));
@@ -1445,6 +1461,8 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     EXPECT_EQ(std::get<RenderQuad>(draws[first]).texture,
               std::get<RenderQuad>(draws[first - 1]).texture);
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(7, 3));
+    auto refreshed = std::get<RenderQuad>(draws.back()).texture;
+    checkStretch(refreshed);
     EXPECT_FALSE(gui.cleanup());
     EXPECT_FALSE(gui.cleanup());
 
@@ -1468,6 +1486,91 @@ const GameTestRegistration GUI_TEXTURE_RELOAD(
     "GuiContext", "HotReloadRefreshesDrawAndRetriesInvalidTimeout",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_texture_reload); });
 
+void exercise_reader_stretch_bars(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2);
+    GuiReader reader(gui);
+    String const image = "/objects/outpost/techlab/techlabscientistportrait.png?crop=0;0;4;5";
+    auto& renderer = *application.renderer();
+    auto const& draws = renderer.immediate_primitives();
+    auto repeat =
+        reader.make_single("frame", JsonObject{{"type", "imageStretch"},
+                                               {"direction", Json{}},
+                                               {"size", JsonArray{10, 7}},
+                                               {"stretchSet",
+                                                JsonObject{{"inner", image}, {"type", "repeat"}}}});
+    ASSERT_TRUE(repeat) << repeat.error().what();
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE((*repeat)->render((*repeat)->screen_bound_rect()));
+    ASSERT_EQ(draws.size(), 3u);
+    auto const& tail = std::get<RenderQuad>(draws.back());
+    EXPECT_EQ(tail.a.screenCoordinate, Vec2F(16, 0));
+    EXPECT_EQ(tail.c.screenCoordinate, Vec2F(20, 10));
+    EXPECT_EQ(tail.c.textureCoordinate, Vec2F(2, 5));
+
+    auto checkProgress = [&](JsonObject spec, Vec2F end, Vec2F emptyEnd) {
+        auto widget = reader.make_single("bar", spec);
+        ASSERT_TRUE(widget) << widget.error().what();
+        auto progress = as<ProgressWidget>(*widget);
+        ASSERT_TRUE(progress);
+        auto checkFill = [&](Vec2F expected) {
+            ASSERT_TRUE(renderer.flush());
+            ASSERT_TRUE(progress->render(progress->screen_bound_rect()));
+            ASSERT_EQ(draws.size(), 1u);
+            auto const& quad = std::get<RenderQuad>(draws.front());
+            EXPECT_EQ(quad.a.screenCoordinate, Vec2F(6, 8));
+            EXPECT_EQ(quad.c.screenCoordinate, expected);
+            EXPECT_EQ(quad.c.textureCoordinate, Vec2F(4, 5));
+        };
+        checkFill(end);
+        progress->set_current_progress_level(0);
+        checkFill(emptyEnd);
+    };
+    JsonObject bar{{"type", "progress"},
+                   {"progressSet", JsonObject{{"inner", image}}},
+                   {"position", JsonArray{3, 4}},
+                   {"size", JsonArray{14, 10}},
+                   {"initial", 1.5},
+                   {"max", 4}};
+    // 3/8 of the selected dimension is truncated in interface units before scaling.
+    checkProgress(bar, {16, 28}, {6, 28});
+    bar["direction"] = "VeRtIcAl";
+    checkProgress(bar, {34, 14}, {34, 8});
+
+    for (auto const& field : {"begin", "inner", "end", "type"}) {
+        JsonObject set{{"inner", image}};
+        set[String(std::string_view(field))] = Json{};
+        auto invalid = reader.make_single("frame", JsonObject{{"type", "imageStretch"},
+                                                              {"stretchSet", std::move(set)}});
+        ASSERT_FALSE(invalid) << field;
+        EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
+    }
+    for (auto const& field : {"background", "overlay"}) {
+        auto invalidBar = bar;
+        invalidBar[String(std::string_view(field))] = Json{};
+        auto invalid = reader.make_single("bar", invalidBar);
+        ASSERT_FALSE(invalid) << field;
+        EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
+    }
+    bar["direction"] = "diagonal";
+    EXPECT_FALSE(reader.make_single("bar", bar));
+    auto badType =
+        reader.make_single("frame", JsonObject{{"type", "imageStretch"},
+                                               {"stretchSet",
+                                                JsonObject{{"inner", image}, {"type", "tile"}}}});
+    ASSERT_FALSE(badType);
+    EXPECT_TRUE(badType.error().is<WidgetParserException>()) << badType.error().what();
+}
+
+const GameTestRegistration GUI_READER_STRETCH_BARS(
+    "GuiReader", "StretchDirectionsProgressAndInvalidFields",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_reader_stretch_bars); });
+
 void exercise_gui_stretch_set(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
@@ -1477,7 +1580,8 @@ void exercise_gui_stretch_set(GameTest& fixture, Application const& application)
     ASSERT_TRUE(gui.render_init(application.renderer()));
     gui.set_interface_scale(2.5f);
     String const image = "/objects/outpost/techlab/techlabscientistportrait.png";
-    ImageStretchSet set{image + "?crop=0;0;2;3", image + "?crop=0;0;4;5", image + "?crop=0;0;3;2",
+    ImageStretchSet set{AssetPath(image + "?crop=0;0;2;3"), AssetPath(image + "?crop=0;0;4;5"),
+                        AssetPath(image + "?crop=0;0;3;2"),
                         ImageStretchSet::ImageStretchType::Repeat};
     Vec4B const tint(31, 127, 191, 211);
     auto const& draws = application.renderer()->immediate_primitives();
@@ -2074,7 +2178,16 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
                                           {"count", 2},
                                           {"parameters", JsonObject{{"rarityBorder", 17}}}});
     ASSERT_TRUE(item && *item);
-    auto slot = ItemSlotWidget::create(**context, *item, {});
+    struct SlotItem : Item {
+        explicit SlotItem(Item const& source) : Item(source) {}
+        using Item::set_instance_value;
+        using Item::set_rarity;
+        std::expected<std::shared_ptr<Item>, StarException> clone() const override {
+            return std::make_shared<SlotItem>(*this);
+        }
+    };
+    auto current = std::make_shared<SlotItem>(**item);
+    auto slot = ItemSlotWidget::create(**context, current, {});
     ASSERT_TRUE(slot) << slot.error().what();
     // Visibility is updated after the border and icon are submitted. A
     // successful but prematurely skipped render would leave this bar visible.
@@ -2082,8 +2195,38 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     ASSERT_TRUE(durability);
     ASSERT_TRUE((*durability)->show());
     (*slot)->show_durability(true);
+    auto textures = (*context)->asset_texture_group();
+    ASSERT_TRUE(textures);
+    auto expectBorder = [&](Rarity rarity, AssetPath const& path) {
+        SCOPED_TRACE(AssetPath::join(path).utf8());
+        current->set_rarity(rarity);
+        auto expected = textures->get().load_texture(path);
+        ASSERT_TRUE(expected) << expected.error().what();
+        auto& renderer = *application.renderer();
+        ASSERT_TRUE(renderer.flush());
+        ASSERT_TRUE((*slot)->render((*slot)->screen_bound_rect()));
+        auto const& draws = renderer.immediate_primitives();
+        ASSERT_FALSE(draws.empty());
+        auto border = std::get_if<RenderQuad>(&draws.front());
+        ASSERT_TRUE(border);
+        EXPECT_EQ(border->texture, *expected) << "submitted primitives: " << draws.size();
+    };
+    // Initial icon and glyph uploads may flush earlier quads. Check the first
+    // render's state transition, then inspect the warmed primitive list.
     ASSERT_TRUE((*slot)->render((*slot)->screen_bound_rect()));
     EXPECT_FALSE((*durability)->active());
+    expectBorder(Rarity::Common, "/interface/inventory/itembordercommon.png");
+    ASSERT_TRUE(current->set_instance_value("rarityBorder", ""));
+    expectBorder(Rarity::Uncommon, "/interface/inventory/itemborderuncommon.png");
+    expectBorder(Rarity::Rare, "/interface/inventory/itemborderrare.png");
+    expectBorder(Rarity::Legendary, "/interface/inventory/itemborderlegendary.png");
+    expectBorder(Rarity::Essential, "/interface/inventory/itemborderessential.png");
+    ASSERT_TRUE(current->set_instance_value("rarityBorder", "RaRe"));
+    expectBorder(Rarity::Common, "/interface/inventory/itemborderrare.png");
+    ASSERT_TRUE(current->set_instance_value("rarityBorder", "/INTERFACE/COOLDOWN.PNG:3?FLIPX"));
+    expectBorder(Rarity::Common, "/interface/cooldown.png:3?flipx");
+    ASSERT_TRUE(current->set_instance_value("rarityBorder", false));
+    expectBorder(Rarity::Common, "/interface/inventory/itembordercommon.png");
     ASSERT_TRUE(cinema.load(definition));
     ASSERT_TRUE(cinema.load_optional(std::unexpected(StarException("invalid cinematic asset"))));
     EXPECT_TRUE(cinema.completed());
@@ -3177,7 +3320,7 @@ void exercise_inventory_pet_panel(GameTest& fixture, Application const& applicat
     // Use a real progress widget with a single fill quad, independent of
     // whether the assets supply the optional bar or how its skin is composed.
     pane.remove_child("companionHealthBar");
-    ImageStretchSet fill{{}, firstImage, {}, ImageStretchSet::ImageStretchType::Stretch};
+    ImageStretchSet fill{{}, AssetPath(firstImage), {}};
     auto health = ProgressWidget::create(**context, {}, {}, fill, GuiDirection::Horizontal);
     ASSERT_TRUE(health) << health.error().what();
     (*health)->set_size({40, 5});
@@ -5206,6 +5349,149 @@ const GameTestRegistration SCROLL_BUTTONS("ScrollArea", "IndependentClicksCancel
                                               run_surface_scenario(fixture,
                                                                    exercise_scroll_buttons);
                                           });
+
+void exercise_scroll_geometry(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    auto parent = std::make_shared<Widget>(**context);
+    parent->set_position({21, 23});
+    parent->set_size({130, 110});
+    GuiReader reader(**context);
+    auto scroll = reader.make_single("scroll", JsonObject{{"type", "scrollArea"},
+                                                          {"size", JsonArray{100, 80}},
+                                                          {"horizontalScroll", true}});
+    ASSERT_TRUE(scroll) << scroll.error().what();
+    auto area = as<ScrollArea>(*scroll);
+    ASSERT_TRUE(area);
+    area->set_position({7, 11});
+    ASSERT_TRUE(parent->add_child("scroll", area));
+    auto draw = [&] { return parent->render(parent->screen_bound_rect()); };
+    auto expectEmpty = [&] {
+        ASSERT_TRUE(area->update(0));
+        EXPECT_EQ(area->content_size(), Vec2I());
+        EXPECT_EQ(area->max_scroll_position(), Vec2I());
+        EXPECT_EQ(area->scroll_offset(), Vec2I());
+        ASSERT_TRUE(draw());
+    };
+    expectEmpty();
+
+    auto content = std::make_shared<Widget>(**context);
+    content->set_position({17, -4});
+    content->set_size({300, 299});
+    ASSERT_TRUE(area->add_child("content", content));
+    ASSERT_TRUE(area->update(0));
+    EXPECT_EQ(area->content_size(), Vec2I(300, 300));
+    EXPECT_EQ(area->area_size(), Vec2I(91, 71));
+
+    // Lua measures overflow against the full widget, not the inset content viewport.
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine) << engine.error().what();
+    auto lua = (*engine)->create_context();
+    ASSERT_TRUE(lua) << lua.error().what();
+    auto callbacks = lua_bindings::make_widget_callbacks(**context, *parent);
+    ASSERT_TRUE(callbacks) << callbacks.error().what();
+    ASSERT_TRUE(lua->set_callbacks("widget", *callbacks));
+    auto maximum = lua->eval<bool>(R"LUA(
+        local p = widget.getMaxScrollPosition("scroll")
+        return p[1] == 200 and p[2] == 220
+    )LUA");
+    ASSERT_TRUE(maximum) << maximum.error().what();
+    EXPECT_TRUE(*maximum);
+
+    auto place = [&](Vec2I offset) {
+        area->scroll_area_by(offset - area->scroll_offset());
+        return draw();
+    };
+    Vec2I const middle{73, 113};
+    ASSERT_TRUE(place(middle));
+    auto origin = area->screen_position();
+    EXPECT_TRUE(content->in_member(origin + Vec2I(90, 10)));
+    EXPECT_FALSE(content->in_member(origin + Vec2I(90, 8)));
+    EXPECT_FALSE(content->in_member(origin + Vec2I(92, 10)));
+    // A tighter ancestor clip must neither reopen the bottom nor lose another bar at right.
+    ASSERT_TRUE(parent->render(RectI::with_size(origin + Vec2I(8, 22), {69, 34})));
+    EXPECT_TRUE(content->in_member(origin + Vec2I(75, 24)));
+    EXPECT_FALSE(content->in_member(origin + Vec2I(40, 20)));
+    EXPECT_FALSE(content->in_member(origin + Vec2I(79, 24)));
+    ASSERT_TRUE(content->hide());
+    expectEmpty();
+    ASSERT_TRUE(content->show());
+
+    auto pixel = [&](Vec2I point) {
+        return (Vec2F(point) + Vec2F(0.25f, 0.25f)) * (*context)->interface_scale();
+    };
+    auto drag = [&](bool vertical, bool dual, bool tiny) {
+        SCOPED_TRACE(testing::Message()
+                     << "vertical=" << vertical << " dual=" << dual << " tiny=" << tiny);
+        auto axis = vertical ? 1u : 0u;
+        area->set_horizontal_scroll(dual || !vertical);
+        area->set_vertical_scroll(dual || vertical);
+        area->set_size(tiny ? Vec2I(18, 27) : Vec2I(100, 80));
+        ASSERT_TRUE(area->update(0));
+        auto thumb =
+            area->require_child<ScrollThumb>(vertical ? "vScrollBar.thumb" : "hScrollBar.thumb");
+        ASSERT_TRUE(thumb);
+        auto center = [&] { return (*thumb)->screen_bound_rect().center(); };
+        // Use the rendered endpoints, not a second copy of the track arithmetic.
+        auto low = middle;
+        low[axis] = 0;
+        auto high = middle;
+        high[axis] = area->max_scroll_position()[axis];
+        ASSERT_TRUE(place(low));
+        auto first = center();
+        ASSERT_TRUE(place(high));
+        auto last = center();
+        ASSERT_TRUE(place(middle));
+        auto grip = center();
+        auto move = [&](Vec2I point) { return area->send_event(MouseMoveEvent{{}, pixel(point)}); };
+        ASSERT_EQ(area->send_event(MouseButtonDownEvent{MouseButton::Left, pixel(grip)}), true);
+        ASSERT_TRUE((*thumb)->is_pressed());
+        ASSERT_EQ(move(grip), true);
+        EXPECT_EQ(area->scroll_offset(), middle);
+        if (tiny) {
+            EXPECT_EQ(first, last);
+            ++last[axis];
+            ASSERT_EQ(move(last), true);
+            EXPECT_EQ(area->scroll_offset(), middle);
+        } else {
+            ASSERT_LT(first[axis], grip[axis]);
+            ASSERT_LT(grip[axis], last[axis]);
+            ASSERT_EQ(move(first), true);
+            EXPECT_EQ(area->scroll_offset(), low);
+            ASSERT_TRUE(draw());
+            EXPECT_EQ(center(), first);
+            auto nearEnd = last;
+            --nearEnd[axis];
+            ASSERT_EQ(move(nearEnd), true);
+            EXPECT_GT(area->scroll_offset()[axis], 0);
+            EXPECT_LT(area->scroll_offset()[axis], high[axis]);
+            ASSERT_EQ(move(last), true);
+            EXPECT_EQ(area->scroll_offset(), high);
+            ASSERT_TRUE(draw());
+            EXPECT_EQ(center(), last);
+        }
+        ASSERT_EQ(area->send_event(MouseButtonUpEvent{MouseButton::Left, pixel(last)}), true);
+        EXPECT_FALSE((*thumb)->is_pressed());
+    };
+    for (bool vertical : {false, true}) {
+        drag(vertical, false, false);
+        drag(vertical, true, false);
+        drag(vertical, true, true);
+    }
+    area->set_size({5, 7});
+    EXPECT_EQ(area->area_size(), Vec2I());
+    ASSERT_TRUE(draw());
+}
+
+const GameTestRegistration
+    SCROLL_GEOMETRY("ScrollArea", "ContentClipLuaRangeAndThumbDragging", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_scroll_geometry);
+    });
 
 std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture);
 

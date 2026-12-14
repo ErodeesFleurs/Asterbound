@@ -54,25 +54,72 @@ import star.gui_context;
 import star.widget;
 import star.button_group;
 import star.button_widget;
-import star.image_widget;
 import star.scroll_area;
 
-import star.math_common;
 namespace Star {
+namespace {
+constexpr int SCROLL_AREA_BORDER = 9;
+constexpr int SCROLL_BUTTON_STACK_SIZE = 6;
+constexpr int SCROLL_THUMB_OVERHEAD = 2 * 3;
+constexpr int SCROLL_BAR_TRACK_OVERHEAD = 2 * SCROLL_BUTTON_STACK_SIZE + SCROLL_THUMB_OVERHEAD;
 
-// TODO: I hate these hardcoded values.  Please smite with fire.
-static int const SCROLL_AREA_BORDER = 9;
-static int const SCROLL_BUTTON_STACK_SIZE = 6;
-static int const SCROLL_THUMB_SIZE = 3;
-static int const SCROLL_THUMB_OVERHEAD = SCROLL_THUMB_SIZE + SCROLL_THUMB_SIZE;
-static int const SCROLL_BAR_TRACK_OVERHEAD =
-    SCROLL_BUTTON_STACK_SIZE + SCROLL_BUTTON_STACK_SIZE + SCROLL_THUMB_OVERHEAD;
-
-ScrollThumb::ScrollThumb(GuiContext& context, GuiDirection direction) : Widget(context) {
-    hovered_ = false;
-    pressed_ = false;
-    direction_ = direction;
+Vec2I scroll_limit(Vec2I const& content, Vec2I const& size) {
+    // Lua's getMaxScrollPosition measures against the full widget, not the inset viewport.
+    return (content - size).piecewise_max(Vec2I{});
 }
+
+int scale_ceil(int length, int value, int total) {
+    return static_cast<int>((std::int64_t{length} * value + total - 1) / total);
+}
+
+struct ThumbGeometry {
+    int origin;
+    int extent;
+    int travel;
+    int maximum;
+    int offset;
+
+    int position() const {
+        return origin + (maximum ? scale_ceil(travel, offset, maximum) : 0);
+    }
+
+    int offset_from_position(std::int64_t target) const {
+        // Several content offsets can share a pixel. Keep the exact one on a stationary drag.
+        if (!travel || target == position())
+            return offset;
+        auto distance = std::clamp<std::int64_t>(target - origin, 0, travel);
+        // Floor is the inverse of the upward rounding used to position the thumb.
+        return static_cast<int>(distance * maximum / travel);
+    }
+};
+
+ThumbGeometry thumb_geometry(ScrollArea const& area, GuiDirection direction, Vec2I const& size) {
+    auto const axis = direction_axis(direction);
+    int const inset = direction == GuiDirection::Vertical && area.horizontal_scroll()
+                          ? SCROLL_AREA_BORDER
+                          : 0;
+    int const track = std::max(0, size[axis] - inset - SCROLL_BAR_TRACK_OVERHEAD);
+    // A child or the other bar may have changed the content during its render callback.
+    auto const content = area.content_size();
+    int const viewport = area.area_size()[axis];
+    int const inner = content[axis] <= viewport ? track : scale_ceil(track, viewport, content[axis]);
+    int const maximum = scroll_limit(content, size)[axis];
+    return {inset + SCROLL_BUTTON_STACK_SIZE, inner + SCROLL_THUMB_OVERHEAD, track - inner,
+            maximum, std::clamp(area.scroll_offset()[axis], 0, maximum)};
+}
+
+std::expected<std::reference_wrapper<Json const>, StarException>
+direction_images(Json const& images, GuiDirection direction) {
+    auto name = enum_name<GUI_DIRECTION_NAMES>(direction);
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    return json_detail::require_field(images, *name);
+}
+}  // namespace
+
+ScrollThumb::ScrollThumb(GuiContext& context, GuiDirection direction)
+    : Widget(context),
+      direction_(direction) {}
 
 std::expected<std::shared_ptr<ScrollThumb>, StarException>
 ScrollThumb::create(GuiContext& context, GuiDirection direction, Json const& images) {
@@ -83,40 +130,34 @@ ScrollThumb::create(GuiContext& context, GuiDirection direction, Json const& ima
     return thumb;
 }
 
-void ScrollThumb::set_images(ImageStretchSet const& base, ImageStretchSet const& hover,
-                             ImageStretchSet const& pressed) {
-    baseThumb_ = base;
-    hoverThumb_ = hover;
-    pressedThumb_ = pressed;
-}
-
 std::expected<void, StarException> ScrollThumb::set_images(Json const& images) {
-    auto direction =
-        images.get(direction_ == GuiDirection::Vertical ? std::string_view("vertical")
-                                                        : std::string_view("horizontal"));
+    auto direction = direction_images(images, direction_);
     if (!direction)
         return std::unexpected(std::move(direction.error()));
     ImageStretchSet base{}, hover{}, pressed{};
     for (auto entry : {std::pair{std::string_view("base"), std::ref(base)},
                        std::pair{std::string_view("hover"), std::ref(hover)},
                        std::pair{std::string_view("pressed"), std::ref(pressed)}}) {
-        auto state = direction->get(entry.first);
+        auto state = json_detail::require_field(direction->get(), entry.first);
         if (!state)
             return std::unexpected(std::move(state.error()));
-        auto begin = state->get_string("begin");
+        auto begin = json_detail::string_field(state->get(), "begin");
         if (!begin)
             return std::unexpected(std::move(begin.error()));
-        auto end = state->get_string("end");
+        auto end = json_detail::string_field(state->get(), "end");
         if (!end)
             return std::unexpected(std::move(end.error()));
-        auto inner = state->get_string("inner");
+        auto inner = json_detail::string_field(state->get(), "inner");
         if (!inner)
             return std::unexpected(std::move(inner.error()));
-        entry.second.get().begin = std::move(*begin);
-        entry.second.get().end = std::move(*end);
-        entry.second.get().inner = std::move(*inner);
+        auto& set = entry.second.get();
+        set.begin = AssetPath(begin->get());
+        set.end = AssetPath(end->get());
+        set.inner = AssetPath(inner->get());
     }
-    set_images(base, hover, pressed);
+    baseThumb_ = std::move(base);
+    hoverThumb_ = std::move(hover);
+    pressedThumb_ = std::move(pressed);
     return {};
 }
 
@@ -212,23 +253,21 @@ ScrollBar::create(GuiContext& context, GuiDirection direction, Json const& confi
 
 std::expected<void, StarException> ScrollBar::set_button_images(Json const& images,
                                                                ButtonWidget::Defaults& defaults) {
-    auto direction =
-        images.get(direction_ == GuiDirection::Vertical ? std::string_view("vertical")
-                                                        : std::string_view("horizontal"));
+    auto direction = direction_images(images, direction_);
     if (!direction)
         return std::unexpected(std::move(direction.error()));
     for (auto entry : {std::pair{std::string_view("forward"), std::ref(*forward_)},
                        std::pair{std::string_view("backward"), std::ref(*backward_)}}) {
-        auto state = direction->get(entry.first);
+        auto state = json_detail::require_field(direction->get(), entry.first);
         if (!state)
             return std::unexpected(std::move(state.error()));
-        auto base = state->get_string("base");
+        auto base = state->get().get_string("base");
         if (!base)
             return std::unexpected(std::move(base.error()));
-        auto hover = state->get_string("hover");
+        auto hover = state->get().get_string("hover");
         if (!hover)
             return std::unexpected(std::move(hover.error()));
-        auto pressed = state->get_string("pressed");
+        auto pressed = state->get().get_string("pressed");
         if (!pressed)
             return std::unexpected(std::move(pressed.error()));
         auto configured = entry.second.get().set_images(
@@ -245,159 +284,62 @@ Vec2I ScrollBar::size() const {
     return {};
 }
 
-std::expected<int, StarException> ScrollBar::track_size() const {
-    if (parentWidget) {
-        auto scrollArea = as_ref<ScrollArea>(parentWidget->get());
-        if (!scrollArea)
-            return std::unexpected(GuiException("Scroll bar has a non-scroll-area parent"));
-        auto size = scrollArea->get().size();
-        if (direction_ == GuiDirection::Vertical) {
-            if (scrollArea->get().horizontal_scroll()) {
-                return size[1] - (SCROLL_BAR_TRACK_OVERHEAD + SCROLL_AREA_BORDER);
-            } else {
-                return size[1] - SCROLL_BAR_TRACK_OVERHEAD;
-            }
-        } else {
-            return size[0] - SCROLL_BAR_TRACK_OVERHEAD;
-        }
+void ScrollBar::set_enabled_(bool enabled) {
+    enabled_ = enabled;
+    forward_->set_enabled(enabled);
+    backward_->set_enabled(enabled);
+    if (!enabled) {
+        thumb_->set_hovered(false);
+        thumb_->set_pressed(false);
     }
-
-    return std::unexpected(GuiException("Somehow have a Scroll Bar without a parent."));
 }
 
-std::expected<float, StarException> ScrollBar::size_ratio() const {
-    if (parentWidget) {
-        auto scrollArea = as_ref<ScrollArea>(parentWidget->get());
-        if (!scrollArea)
-            return std::unexpected(GuiException("Scroll bar has a non-scroll-area parent"));
-        if (direction_ == GuiDirection::Vertical) {
-            return scrollArea->get().content_size()[1] /
-                   static_cast<float>(scrollArea->get().area_size()[1]);
-        } else {
-            return scrollArea->get().content_size()[0] /
-                   static_cast<float>(scrollArea->get().area_size()[0]);
-        }
-    }
-
-    return std::unexpected(GuiException("Somehow have a Scroll Bar without a parent."));
+bool ScrollBar::in_member(Vec2I const& position) const {
+    return enabled_ && Widget::in_member(position);
 }
 
-std::expected<float, StarException> ScrollBar::scroll_ratio() const {
-    if (parentWidget) {
-        auto scrollArea = as_ref<ScrollArea>(parentWidget->get());
-        if (!scrollArea)
-            return std::unexpected(GuiException("Scroll bar has a non-scroll-area parent"));
-        if (direction_ == GuiDirection::Vertical) {
-            if (scrollArea->get().max_scroll_position()[1] == 0)
-                return 0;
-            return scrollArea->get().scroll_offset()[1] /
-                   static_cast<float>(scrollArea->get().max_scroll_position()[1]);
-        } else {
-            if (scrollArea->get().max_scroll_position()[0] == 0)
-                return 0;
-            return scrollArea->get().scroll_offset()[0] /
-                   static_cast<float>(scrollArea->get().max_scroll_position()[0]);
-        }
-    }
-    return 0;
+std::expected<bool, StarException> ScrollBar::send_event(InputEvent const& event) {
+    if (!enabled_)
+        return false;
+    return Widget::send_event(event);
 }
 
-std::shared_ptr<ButtonWidget> ScrollBar::forward_button() const {
-    return forward_;
+ScrollThumb& ScrollBar::thumb() {
+    return *thumb_;
 }
 
-std::shared_ptr<ButtonWidget> ScrollBar::backward_button() const {
-    return backward_;
-}
-
-std::shared_ptr<ScrollThumb> ScrollBar::thumb() const {
-    return thumb_;
+ScrollThumb const& ScrollBar::thumb() const {
+    return *thumb_;
 }
 
 std::expected<void, StarException> ScrollBar::draw_children(ChildTraversal& children) {
-    if (parentWidget) {
-        auto scrollArea = as_ref<ScrollArea>(parentWidget->get());
-        if (!scrollArea)
-            return std::unexpected(GuiException("Scroll bar has a non-scroll-area parent"));
-        auto sizeRatioResult = size_ratio();
-        if (!sizeRatioResult)
-            return std::unexpected(std::move(sizeRatioResult.error()));
-        auto track = track_size();
-        if (!track)
-            return std::unexpected(std::move(track.error()));
-        auto thumbSize = thumb_->base_size();
-        if (!thumbSize)
-            return std::unexpected(std::move(thumbSize.error()));
-        float ratio = *sizeRatioResult;
-        if (ratio < 1)
-            ratio = 1;
+    if (!parentWidget)
+        return {};
+    auto area = as_ref<ScrollArea>(parentWidget->get());
+    if (!area)
+        return std::unexpected(GuiException("Scroll bar has a non-scroll-area parent"));
+    auto thumbSize = thumb_->base_size();
+    if (!thumbSize)
+        return std::unexpected(std::move(thumbSize.error()));
 
-        int innerSize = static_cast<int>(std::max(0.0f, std::ceil(*track / ratio)));
-        auto offsetRatio = scroll_ratio();
-        if (!offsetRatio)
-            return std::unexpected(std::move(offsetRatio.error()));
-        int offsetBegin = static_cast<int>(std::ceil((*track - innerSize) * *offsetRatio));
-        innerSize += SCROLL_THUMB_OVERHEAD;
-
-        if (direction_ == GuiDirection::Vertical) {
-            if (scrollArea->get().horizontal_scroll()) {
-                forward_->set_position(parentWidget->get().size() -
-                                       Vec2I(SCROLL_AREA_BORDER, SCROLL_BUTTON_STACK_SIZE));
-                backward_->set_position(
-                    {parentWidget->get().size()[0] - SCROLL_AREA_BORDER, SCROLL_AREA_BORDER});
-                thumb_->set_position({parentWidget->get().size()[0] - SCROLL_AREA_BORDER,
-                                      SCROLL_AREA_BORDER + SCROLL_BUTTON_STACK_SIZE + offsetBegin});
-            } else {
-                forward_->set_position(parentWidget->get().size() -
-                                       Vec2I(SCROLL_AREA_BORDER, SCROLL_BUTTON_STACK_SIZE));
-                backward_->set_position({parentWidget->get().size()[0] - SCROLL_AREA_BORDER, 0});
-                thumb_->set_position({parentWidget->get().size()[0] - SCROLL_AREA_BORDER,
-                                      SCROLL_BUTTON_STACK_SIZE + offsetBegin});
-            }
-            thumb_->set_size(Vec2I((*thumbSize)[0], innerSize));
-        } else {
-            forward_->set_position({parentWidget->get().size()[0] - SCROLL_BUTTON_STACK_SIZE, 0});
-            backward_->set_position({0, 0});
-            thumb_->set_position({SCROLL_BUTTON_STACK_SIZE + offsetBegin, 0});
-            thumb_->set_size(Vec2I(innerSize, (*thumbSize)[1]));
-        }
-
-        return Widget::draw_children(children);
-    }
-    return {};
-}
-
-std::expected<Vec2I, StarException>
-ScrollBar::offset_from_thumb_position(Vec2I const& thumbPosition) const {
-    auto scrollArea = parentWidget ? as_ref<ScrollArea>(parentWidget->get()) : std::nullopt;
-    if (!scrollArea)
-        return std::unexpected(GuiException("Scroll bar has no scroll-area parent"));
-    auto track = track_size();
-    if (!track)
-        return std::unexpected(std::move(track.error()));
+    auto const size = area->get().size();
+    auto const geometry = thumb_geometry(area->get(), direction_, size);
     if (direction_ == GuiDirection::Vertical) {
-        int scrollSpan = *track - thumb_->size()[1];
-        int scrollOffset = clamp((thumbPosition[1] - SCROLL_BUTTON_STACK_SIZE), 0, scrollSpan);
-        float scrollRatio = static_cast<float>(scrollOffset) / static_cast<float>(scrollSpan);
-        return Vec2I{scrollArea->get().scroll_offset()[0],
-                     static_cast<int>(
-                         std::ceil(scrollArea->get().max_scroll_position()[1] * scrollRatio))};
+        int const x = size[0] - SCROLL_AREA_BORDER;
+        forward_->set_position({x, size[1] - SCROLL_BUTTON_STACK_SIZE});
+        backward_->set_position({x, geometry.origin - SCROLL_BUTTON_STACK_SIZE});
+        thumb_->set_position({x, geometry.position()});
+        thumb_->set_size({static_cast<int>((*thumbSize)[0]), geometry.extent});
     } else {
-        int scrollSpan = *track - thumb_->size()[0];
-        int scrollOffset = clamp((thumbPosition[0] - SCROLL_BUTTON_STACK_SIZE), 0, scrollSpan);
-        float scrollRatio = static_cast<float>(scrollOffset) / static_cast<float>(scrollSpan);
-        return Vec2I{static_cast<int>(
-                         std::ceil(scrollArea->get().max_scroll_position()[0] * scrollRatio)),
-                     scrollArea->get().scroll_offset()[1]};
+        forward_->set_position({size[0] - SCROLL_BUTTON_STACK_SIZE, 0});
+        backward_->set_position({0, 0});
+        thumb_->set_position({geometry.position(), 0});
+        thumb_->set_size({geometry.extent, static_cast<int>((*thumbSize)[1])});
     }
+    return Widget::draw_children(children);
 }
 
-ScrollArea::ScrollArea(GuiContext& context)
-    : Widget(context),
-      dragActive_(false),
-      horizontalScroll_(false),
-      verticalScroll_(true),
-      updatesChildren_(false) {}
+ScrollArea::ScrollArea(GuiContext& context) : Widget(context) {}
 
 std::expected<std::shared_ptr<ScrollArea>, StarException>
 ScrollArea::create(GuiContext& context, ButtonWidget::Defaults& defaults) {
@@ -435,6 +377,7 @@ ScrollArea::create(GuiContext& context, ButtonWidget::Defaults& defaults) {
     if (!horizontal)
         return std::unexpected(std::move(horizontal.error()));
     area->hBar_ = std::move(*horizontal);
+    area->set_horizontal_scroll(false);
     if (auto added = area->add_child("vScrollBar", area->vBar_); !added)
         return std::unexpected(std::move(added.error()));
     if (auto added = area->add_child("hScrollBar", area->hBar_); !added)
@@ -451,22 +394,25 @@ std::expected<void, StarException> ScrollArea::set_button_images(Json const& ima
 }
 
 std::expected<void, StarException> ScrollArea::set_thumb_images(Json const& images) {
-    auto vertical = vBar_->thumb()->set_images(images);
+    auto vertical = vBar_->thumb().set_images(images);
     if (!vertical)
         return std::unexpected(std::move(vertical.error()));
-    return hBar_->thumb()->set_images(images);
+    return hBar_->thumb().set_images(images);
 }
 
 RectI ScrollArea::content_bound_rect() const {
     RectI res = RectI::null();
-    for (auto child : members) {
+    for (auto const& child : members) {
         if (child == vBar_ || child == hBar_)  // scroll bars don't count
             continue;
         if (!child->active())  // neither do hidden members
             continue;
         res.combine(child->relative_bound_rect());
     }
-    res.set_max({res.max()[0], res.max()[1] + 1});
+    if (res.is_null())
+        return {};
+    if (res.y_max() < std::numeric_limits<int>::max())
+        res.set_y_max(res.y_max() + 1);
     return res;
 }
 
@@ -475,12 +421,10 @@ Vec2I ScrollArea::content_size() const {
 }
 
 Vec2I ScrollArea::area_size() const {
-    Vec2I s = size();
-    if (horizontal_scroll())
-        s[1] -= SCROLL_AREA_BORDER;
-    if (vertical_scroll())
-        s[0] -= SCROLL_AREA_BORDER;
-    return s;
+    auto const extent = size().piecewise_max(Vec2I{});
+    auto const border = Vec2I{vertical_scroll() ? SCROLL_AREA_BORDER : 0,
+                              horizontal_scroll() ? SCROLL_AREA_BORDER : 0};
+    return (extent - border).piecewise_max(Vec2I{});
 }
 
 void ScrollArea::scroll_area_by(Vec2I const& offset) {
@@ -492,29 +436,33 @@ Vec2I ScrollArea::scroll_offset() const {
 }
 
 bool ScrollArea::horizontal_scroll() const {
-    return horizontalScroll_;
+    return hBar_->enabled_;
 }
 
 void ScrollArea::set_horizontal_scroll(bool horizontal) {
-    horizontalScroll_ = horizontal;
+    hBar_->set_enabled_(horizontal);
 }
 
 bool ScrollArea::vertical_scroll() const {
-    return verticalScroll_;
+    return vBar_->enabled_;
 }
 
 void ScrollArea::set_vertical_scroll(bool vertical) {
-    verticalScroll_ = vertical;
+    vBar_->set_enabled_(vertical);
+}
+
+std::expected<void, StarException> ScrollArea::end_drag_() {
+    if (!dragDirection_)
+        return {};
+    (*dragDirection_ == GuiDirection::Vertical ? vBar_ : hBar_)->thumb().set_pressed(false);
+    dragDirection_.reset();
+    return blur();
 }
 
 std::expected<void, StarException> ScrollArea::cancel_pointer_input() {
     repeat_ = {};
-    if (std::exchange(dragActive_, false)) {
-        vBar_->thumb()->set_pressed(false);
-        hBar_->thumb()->set_pressed(false);
-        if (auto blurred = blur(); !blurred)
-            return blurred;
-    }
+    if (auto ended = end_drag_(); !ended)
+        return ended;
     return Widget::cancel_pointer_input();
 }
 
@@ -522,49 +470,44 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
     if (!visible)
         return false;
 
-    if (dragActive_) {
-        if (std::holds_alternative<MouseButtonUpEvent>(event)) {
-            auto blurred = blur();
-            if (!blurred)
-                return std::unexpected(std::move(blurred.error()));
-            dragActive_ = false;
-            vBar_->thumb()->set_pressed(false);
-            hBar_->thumb()->set_pressed(false);
-            return true;
-        } else if (std::holds_alternative<MouseMoveEvent>(event)) {
-            auto thumbDragPosition =
-                *context().mouse_position(event) - screen_position() - dragOffset_;
-            auto offset = (dragDirection_ == GuiDirection::Vertical ? vBar_ : hBar_)
-                              ->offset_from_thumb_position(thumbDragPosition);
-            if (!offset)
-                return std::unexpected(std::move(offset.error()));
-            scrollOffset_ = *offset;
+    auto const mousePos = context().mouse_position(event);
+    bool const move = std::holds_alternative<MouseMoveEvent>(event);
+    bool const down = std::holds_alternative<MouseButtonDownEvent>(event);
+    bool const up = std::holds_alternative<MouseButtonUpEvent>(event);
+    auto const wheel = std::get_if<MouseWheelEvent>(&event);
+    if (dragDirection_) {
+        auto& bar = *(*dragDirection_ == GuiDirection::Vertical ? vBar_ : hBar_);
+        if (up || !bar.active() || !bar.thumb().is_pressed()) {
+            if (auto ended = end_drag_(); !ended)
+                return std::unexpected(std::move(ended.error()));
+            if (up)
+                return true;
+        } else if (move && mousePos) {
+            auto const axis = direction_axis(*dragDirection_);
+            auto const target = std::int64_t{(*mousePos)[axis]} - bar.screen_position()[axis] -
+                                dragOffset_;
+            auto const geometry = thumb_geometry(*this, *dragDirection_, size());
+            scrollOffset_[axis] = geometry.offset_from_position(target);
             return true;
         }
     }
 
-    auto mousePos = context().mouse_position(event);
+    if (!mousePos && (move || down || up || wheel))
+        return false;
     if (mousePos && !in_member(*mousePos))
         return false;
 
-    if (std::holds_alternative<MouseButtonDownEvent>(event)) {
-        if (vBar_->thumb()->in_member(*mousePos)) {
-            auto focused = focus();
-            if (!focused)
+    if (down && !dragDirection_) {
+        for (auto direction : {GuiDirection::Vertical, GuiDirection::Horizontal}) {
+            auto& bar = *(direction == GuiDirection::Vertical ? vBar_ : hBar_);
+            if (!bar.enabled_ || !bar.active() || !bar.thumb().in_member(*mousePos))
+                continue;
+            if (auto focused = focus(); !focused)
                 return std::unexpected(std::move(focused.error()));
-            dragOffset_ = *mousePos - screen_position() - vBar_->thumb()->position();
-            dragDirection_ = GuiDirection::Vertical;
-            dragActive_ = true;
-            vBar_->thumb()->set_pressed(true);
-            return true;
-        } else if (hBar_->thumb()->in_member(*mousePos)) {
-            auto focused = focus();
-            if (!focused)
-                return std::unexpected(std::move(focused.error()));
-            dragOffset_ = *mousePos - screen_position() - hBar_->thumb()->position();
-            dragDirection_ = GuiDirection::Horizontal;
-            dragActive_ = true;
-            hBar_->thumb()->set_pressed(true);
+            auto const axis = direction_axis(direction);
+            dragOffset_ = (*mousePos)[axis] - bar.thumb().screen_position()[axis];
+            dragDirection_ = direction;
+            bar.thumb().set_pressed(true);
             return true;
         }
     }
@@ -575,13 +518,10 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
     if (*handled)
         return true;
 
-    if (std::holds_alternative<MouseWheelEvent>(event)) {
-        auto const& mouseWheel = std::get<MouseWheelEvent>(event);
-        if (mouseWheel.mouseWheel == MouseWheel::Up)
-            scroll_area_by({0, buttonAdvance_ * 3});
-        else
-            scroll_area_by({0, -buttonAdvance_ * 3});
-        return true;
+    if (wheel) {
+        if (!vertical_scroll())
+            return false;
+        scroll_area_by({0, buttonAdvance_ * (wheel->mouseWheel == MouseWheel::Up ? 3 : -3)});
     }
 
     return true;
@@ -599,8 +539,8 @@ std::expected<void, StarException> ScrollArea::update(float dt) {
     auto maxScroll = max_scroll_position();
 
     // keep vertical scroll bars same distance from the *top* on resize
-    if (verticalScroll_ && maxScroll != lastMaxScroll_)
-        scrollOffset_ += (maxScroll - lastMaxScroll_);
+    if (vertical_scroll())
+        scrollOffset_[1] += maxScroll[1] - lastMaxScroll_[1];
 
     scrollOffset_ = scrollOffset_.piecewise_clamp(Vec2I(), maxScroll);
     lastMaxScroll_ = maxScroll;
@@ -608,27 +548,16 @@ std::expected<void, StarException> ScrollArea::update(float dt) {
 }
 
 Vec2I ScrollArea::max_scroll_position() const {
-    return Vec2I().piecewise_max(content_size() - size());
+    return scroll_limit(content_size(), size());
 }
 
 std::expected<void, StarException> ScrollArea::draw_children(ChildTraversal& children) {
-    RectI innerDrawingArea = drawingArea;
-
-    if (horizontal_scroll())
-        innerDrawingArea.set_y_min(SCROLL_AREA_BORDER);
-    if (vertical_scroll())
-        innerDrawingArea.set_x_max(innerDrawingArea.x_max() - SCROLL_AREA_BORDER);
-
-    auto contentBoundRect = ScrollArea::content_bound_rect();
-    auto contentOffset = contentBoundRect.min();
-    auto contentSize = contentBoundRect.size();
-
-    auto offset = contentOffset + scroll_offset();
-
-    auto areaSize = ScrollArea::area_size();
-
-    if (contentSize[1] < areaSize[1])
-        offset[1] = offset[1] - (areaSize[1] - contentSize[1]);
+    auto const areaSize = area_size();
+    auto const origin = screen_position() + Vec2I{0, horizontal_scroll() ? SCROLL_AREA_BORDER : 0};
+    auto const innerDrawingArea = drawingArea.limited(RectI::with_size(origin, areaSize));
+    auto const bounds = content_bound_rect();
+    auto offset = bounds.min() + scroll_offset();
+    offset[1] -= std::max(0, areaSize[1] - bounds.size()[1]);
 
     while (auto child = children.next()) {
         auto& widget = child->get();
@@ -644,12 +573,12 @@ std::expected<void, StarException> ScrollArea::draw_children(ChildTraversal& chi
         auto parent = bar.parent();
         return parent && std::addressof(parent->get()) == this && render_active_();
     };
-    if (horizontalScroll_ && attached(*hBar_)) {
+    if (horizontal_scroll() && attached(*hBar_)) {
         auto rendered = hBar_->render(drawingArea);
         if (!rendered)
             return std::unexpected(std::move(rendered.error()));
     }
-    if (verticalScroll_ && attached(*vBar_))
+    if (vertical_scroll() && attached(*vBar_))
         return vBar_->render(drawingArea);
     return {};
 }

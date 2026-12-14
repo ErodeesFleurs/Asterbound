@@ -357,7 +357,8 @@ void WidgetParser::register_callback(String const& name, WidgetCallbackFunc call
 
 namespace {
 // Callback names borrow the configuration or widget name only during construction.
-std::expected<std::string_view, StarException> callback_name(Json const& config, String const& name) {
+std::expected<std::string_view, StarException> callback_name(Json const& config,
+                                                             String const& name) {
     auto field = config.find("callback");
     if (!field)
         return std::unexpected(std::move(field.error()));
@@ -678,6 +679,18 @@ WidgetParser::image_handler(String const& name, Json const& config) {
     return finish_widget_(std::move(image), name, config);
 }
 
+static std::expected<GuiDirection, StarException> parse_gui_direction(Json const& config) {
+    auto field = config.find("direction");
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    if (!*field || (*field)->get().is_null())
+        return GuiDirection::Horizontal;
+    auto name = (*field)->get().string_ref();
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    return enum_value<GUI_DIRECTION_NAMES>(name->get());
+}
+
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::image_stretch_handler(String const& name, Json const& config) {
     auto stretchConfig = config.get("stretchSet");
@@ -686,15 +699,11 @@ WidgetParser::image_stretch_handler(String const& name, Json const& config) {
     auto stretchSet = parse_image_stretch_set(*stretchConfig);
     if (!stretchSet)
         return std::unexpected(std::move(stretchSet.error()));
-    auto directionName = config.get_string("direction", "horizontal");
-    if (!directionName)
-        return std::unexpected(std::move(directionName.error()));
-    if (!GUI_DIRECTION_NAMES)
-        return std::unexpected(GUI_DIRECTION_NAMES.error());
-    auto direction = GUI_DIRECTION_NAMES->get_left(*directionName);
+    auto direction = parse_gui_direction(config);
     if (!direction)
         return std::unexpected(std::move(direction.error()));
-    auto imageStretchResult = ImageStretchWidget::create(context, *stretchSet, direction->get());
+    auto imageStretchResult =
+        ImageStretchWidget::create(context, std::move(*stretchSet), *direction);
     if (!imageStretchResult)
         return std::unexpected(std::move(imageStretchResult.error()));
     auto imageStretch = std::move(*imageStretchResult);
@@ -1100,7 +1109,7 @@ struct ItemCallbackNames {
 
 // Validate the configuration before constructing slots; resolve names only at binding time.
 std::expected<ItemCallbackNames, StarException> item_callback_names(Json const& config,
-                                                                  String const& name) {
+                                                                    String const& name) {
     auto left = callback_name(config, name);
     if (!left)
         return std::unexpected(std::move(left.error()));
@@ -1122,12 +1131,14 @@ std::expected<ItemCallbackNames, StarException> item_callback_names(Json const& 
 }
 
 std::expected<void, StarException>
-bind_item_callbacks(auto& widget, std::string_view type, StringMap<WidgetCallbackFunc> const& callbacks,
+bind_item_callbacks(auto& widget, std::string_view type,
+                    StringMap<WidgetCallbackFunc> const& callbacks,
                     ItemCallbackNames const& names) {
     auto left = callbacks.find_ref(names.left);
     if (!left || !left->get())
-        return std::unexpected(WidgetParserException::format(
-            "Failed to find {} callback named: '{}'", type, names.left));
+        return std::unexpected(
+            WidgetParserException::format("Failed to find {} callback named: '{}'", type,
+                                          names.left));
     widget.set_callback(left->get());
 
     std::string storage;
@@ -1141,16 +1152,18 @@ bind_item_callbacks(auto& widget, std::string_view type, StringMap<WidgetCallbac
     auto rightName = resolveName(names.right, ".right");
     auto right = rightName == names.left ? left : callbacks.find_ref(rightName);
     if (!right || !right->get())
-        return std::unexpected(WidgetParserException::format(
-            "Failed to find {} rightClickCallback named: '{}'", type, rightName));
+        return std::unexpected(
+            WidgetParserException::format("Failed to find {} rightClickCallback named: '{}'", type,
+                                          rightName));
     widget.set_right_click_callback(right->get());
 
     auto middleName = resolveName(names.middle, ".middle");
     auto middle = middleName == names.left ? left : callbacks.find_ref(middleName);
     if (middle) {
         if (!middle->get())
-            return std::unexpected(WidgetParserException::format(
-                "Empty {} middleClickCallback named: '{}'", type, middleName));
+            return std::unexpected(
+                WidgetParserException::format("Empty {} middleClickCallback named: '{}'", type,
+                                              middleName));
         widget.set_middle_click_callback(middle->get());
     }
     return {};
@@ -1600,16 +1613,11 @@ WidgetParser::progress_handler(String const& name, Json const& config) {
     auto progressSet = parse_image_stretch_set(*progressConfig);
     if (!progressSet)
         return std::unexpected(std::move(progressSet.error()));
-    auto directionName = config.get_string("direction", "horizontal");
-    if (!directionName)
-        return std::unexpected(std::move(directionName.error()));
-    if (!GUI_DIRECTION_NAMES)
-        return std::unexpected(GUI_DIRECTION_NAMES.error());
-    auto direction = GUI_DIRECTION_NAMES->get_left(*directionName);
+    auto direction = parse_gui_direction(config);
     if (!direction)
         return std::unexpected(std::move(direction.error()));
     auto progressResult =
-        ProgressWidget::create(context, *background, *overlay, *progressSet, direction->get());
+        ProgressWidget::create(context, *background, *overlay, std::move(*progressSet), *direction);
     if (!progressResult)
         return std::unexpected(std::move(progressResult.error()));
     auto progress = std::move(*progressResult);
@@ -1730,8 +1738,8 @@ WidgetParser::scroll_area_handler(String const& name, Json const& config) {
     return finish_widget_(std::move(scrollArea), name, config);
 }
 
-std::expected<void, StarException>
-WidgetParser::apply_common_(Widget& widget, Json const& config, bool getChildren) {
+std::expected<void, StarException> WidgetParser::apply_common_(Widget& widget, Json const& config,
+                                                               bool getChildren) {
     auto rectConfig = config.find("rect");
     if (!rectConfig)
         return std::unexpected(std::move(rectConfig.error()));
@@ -1804,43 +1812,40 @@ WidgetParser::apply_common_(Widget& widget, Json const& config, bool getChildren
 
 std::expected<ImageStretchSet, StarException>
 WidgetParser::parse_image_stretch_set(Json const& config) {
-    ImageStretchSet res;
-    auto beginConfig = config.get("begin", "");
-    if (!beginConfig)
-        return std::unexpected(std::move(beginConfig.error()));
-    auto begin = beginConfig->to_string();
-    if (!begin)
-        return std::unexpected(std::move(begin.error()));
-    res.begin = std::move(*begin);
-    auto innerConfig = config.get("inner", "");
-    if (!innerConfig)
-        return std::unexpected(std::move(innerConfig.error()));
-    auto inner = innerConfig->to_string();
-    if (!inner)
-        return std::unexpected(std::move(inner.error()));
-    res.inner = std::move(*inner);
-    auto endConfig = config.get("end", "");
-    if (!endConfig)
-        return std::unexpected(std::move(endConfig.error()));
-    auto end = endConfig->to_string();
-    if (!end)
-        return std::unexpected(std::move(end.error()));
-    res.end = std::move(*end);
-    auto typeConfig = config.get("type", "stretch");
-    if (!typeConfig)
-        return std::unexpected(std::move(typeConfig.error()));
-    auto type = typeConfig->to_string();
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    if (*type == "repeat")
-        res.type = ImageStretchSet::ImageStretchType::Repeat;
-    else if (*type == "stretch")
-        res.type = ImageStretchSet::ImageStretchType::Stretch;
-    else
-        return std::unexpected(
-            WidgetParserException::format("Could not parse Image Stretch Set, unknown type: {}",
-                                          *type));
-    return res;
+    ImageStretchSet result;
+    auto readPath = [&](String const& key, AssetPath& path) -> std::expected<void, StarException> {
+        auto field = config.find(key);
+        if (!field)
+            return std::unexpected(std::move(field.error()));
+        if (*field) {
+            auto value = (*field)->get().string_ref();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            path = AssetPath(value->get());
+        }
+        return {};
+    };
+    if (auto r = readPath("begin", result.begin); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = readPath("inner", result.inner); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = readPath("end", result.end); !r)
+        return std::unexpected(std::move(r.error()));
+    auto field = config.find("type");
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    if (*field) {
+        auto type = (*field)->get().string_ref();
+        if (!type)
+            return std::unexpected(std::move(type.error()));
+        if (type->get() == "repeat")
+            result.type = ImageStretchSet::ImageStretchType::Repeat;
+        else if (type->get() != "stretch")
+            return std::unexpected(
+                WidgetParserException::format("Could not parse Image Stretch Set, unknown type: {}",
+                                              type->get()));
+    }
+    return result;
 }
 
 }  // namespace Star

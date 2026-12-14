@@ -355,6 +355,53 @@ void ItemSlotWidget::set_highlight_enabled(bool highlight) {
     highlightEnabled_ = highlight;
 }
 
+static std::expected<void, StarException> draw_rarity_border(GuiContext& context, Item const& item,
+                                                          Vec2F position) {
+    auto value = item.instance_value("rarityBorder");
+    if (!value)
+        return std::unexpected(std::move(value.error()));
+    if (value->is_type(Json::Type::String)) {
+        auto custom = value->string_ref();
+        if (!custom)
+            return std::unexpected(std::move(custom.error()));
+        auto const& name = custom->get();
+        if (!name.empty()) {
+            auto valid = name.size();
+            if (!valid)
+                return std::unexpected(std::move(valid.error()));
+            constexpr std::string_view PREFIX = "/interface/inventory/itemborder";
+            constexpr std::string_view SUFFIX = ".png";
+            auto const& bytes = name.utf8();
+            bool absolute = bytes.front() == '/';
+            std::string path;
+            path.reserve(bytes.size() + (absolute ? 0 : PREFIX.size() + SUFFIX.size()));
+            if (!absolute)
+                path.append(PREFIX);
+            for (char byte : bytes)
+                path.push_back(byte >= 'A' && byte <= 'Z' ? byte + ('a' - 'A') : byte);
+            if (!absolute)
+                path.append(SUFFIX);
+            if (path.find_first_of(":?") != std::string::npos)
+                return context.draw_interface_quad(AssetPath(std::string_view(path)), position);
+            return context.draw_interface_quad(AssetPath(String(std::move(path)), {}, {}), position);
+        }
+    }
+
+    // Invalid or empty presentation overrides fall back to the item's current rarity.
+    static std::array const BORDERS{
+        AssetPath("/interface/inventory/itembordercommon.png"),
+        AssetPath("/interface/inventory/itemborderuncommon.png"),
+        AssetPath("/interface/inventory/itemborderrare.png"),
+        AssetPath("/interface/inventory/itemborderlegendary.png"),
+        AssetPath("/interface/inventory/itemborderessential.png"),
+    };
+    static_assert(BORDERS.size() == RARITY_NAMES.size());
+    auto index = static_cast<std::size_t>(item.rarity());
+    if (index >= BORDERS.size())
+        return std::unexpected(GuiException("Invalid item rarity"));
+    return context.draw_interface_quad(BORDERS[index], position);
+}
+
 std::expected<void, StarException> ItemSlotWidget::render_impl() {
     auto drawCooldown = [&slot = *this]() -> std::expected<void, StarException> {
         int frame = static_cast<int>(std::roundf(slot.progress_ * 18));
@@ -380,30 +427,7 @@ std::expected<void, StarException> ItemSlotWidget::render_impl() {
                 *icons = std::move(**secondary);
         }
         if (showRarity_) {
-            // The override is optional presentation data, never a reason to omit
-            // the item icon or count. Use the item's normal rarity when it is bad.
-            auto value = item_->instance_value("rarityBorder");
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            auto name = [&]() -> std::expected<String, StarException> {
-                if (value->is_type(Json::Type::String)) {
-                    auto custom = value->to_string();
-                    if (!custom)
-                        return std::unexpected(std::move(custom.error()));
-                    if (!custom->empty())
-                        return custom;
-                }
-                auto rarity = enum_name<RARITY_NAMES>(item_->rarity());
-                if (!rarity)
-                    return std::unexpected(std::move(rarity.error()));
-                return String(*rarity);
-            }();
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            auto border = rarity_border(std::move(*name));
-            if (!border)
-                return std::unexpected(std::move(border.error()));
-            auto drawn = context().draw_interface_quad(*border, Vec2F(screen_position()));
+            auto drawn = draw_rarity_border(context(), *item_, Vec2F(screen_position()));
             if (!drawn)
                 return std::unexpected(std::move(drawn.error()));
         }

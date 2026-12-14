@@ -60,11 +60,12 @@ namespace Star {
 
 std::expected<std::shared_ptr<ProgressWidget>, StarException>
 ProgressWidget::create(GuiContext& context, String const& background, String const& overlay,
-                       ImageStretchSet const& progressSet, GuiDirection direction) {
+                       ImageStretchSet progressSet, GuiDirection direction) {
     auto widget = std::shared_ptr<ProgressWidget>(
-        new ProgressWidget(context, background, overlay, progressSet, direction));
+        new ProgressWidget(context, background, overlay, std::move(progressSet), direction));
     if (!background.empty() || !overlay.empty()) {
-        auto size = context.texture_size(!background.empty() ? background : overlay);
+        auto size =
+            context.texture_size(!background.empty() ? widget->background : widget->overlay);
         if (!size)
             return std::unexpected(std::move(size.error()));
         widget->set_size(Vec2I(*size));
@@ -73,55 +74,29 @@ ProgressWidget::create(GuiContext& context, String const& background, String con
 }
 
 ProgressWidget::ProgressWidget(GuiContext& context, String const& background, String const& overlay,
-                               ImageStretchSet const& progressSet, GuiDirection direction)
+                               ImageStretchSet progressSet, GuiDirection direction)
     : Widget(context),
       background(background),
       overlay(overlay),
-      bar(progressSet),
-      direction(direction) {
-
-    progressLevel = 0;
-    maxLevel = 1;
-
-    color = Color::PALETTE_WHITE;
-}
+      bar(std::move(progressSet)),
+      direction(direction) {}
 
 std::expected<void, StarException> ProgressWidget::render_impl() {
-    float progress = 1;
-    if (maxLevel > 0)
-        progress = progressLevel / maxLevel;
-
-    auto shift = [&](float begin, float end, RectF templ) {
-        RectF result = templ;
-
-        if (direction == GuiDirection::Horizontal) {
-            result.min()[0] = lerp(begin, templ.min()[0], templ.max()[0]);
-            result.max()[0] = lerp(end, templ.min()[0], templ.max()[0]);
-        } else {
-            result.min()[1] = lerp(begin, templ.min()[1], templ.max()[1]);
-            result.max()[1] = lerp(end, templ.min()[1], templ.max()[1]);
-        }
-
-        return result;
-    };
-
-    if (!background.empty()) {
-        auto result =
-            context().draw_interface_quad(background, shift(0, 1, RectF(Vec2F(), Vec2F(size()))),
-                                          shift(0, 1, RectF(screen_bound_rect())));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+    RectF const bounds{screen_bound_rect()};
+    RectF const uv{{}, Vec2F(size())};
+    if (!background.basePath.empty()) {
+        if (auto drawn = context().draw_interface_quad(background, uv, bounds); !drawn)
+            return drawn;
     }
 
-    auto result =
-        context().draw_image_stretch_set(bar, shift(0, progress, RectF(screen_bound_rect())),
-                                         direction, color.to_rgba());
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    if (!overlay.empty())
-        return context().draw_interface_quad(overlay, shift(0, 1, RectF({}, Vec2F(size()))),
-                                             shift(0, 1, RectF(screen_bound_rect())));
-    return {};
+    auto filled = bounds;
+    auto const axis = direction_axis(direction);
+    float const progress{maxLevel > 0 ? progressLevel / maxLevel : 1.0f};
+    filled.max()[axis] = lerp(progress, bounds.min()[axis], bounds.max()[axis]);
+    auto drawn = context().draw_image_stretch_set(bar, filled, direction, color.to_rgba());
+    if (!drawn || overlay.basePath.empty())
+        return drawn;
+    return context().draw_interface_quad(overlay, uv, bounds);
 }
 
 void ProgressWidget::set_current_progress_level(float amount) {

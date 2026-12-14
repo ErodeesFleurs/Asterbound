@@ -286,8 +286,8 @@ static void append_quad_region(List<RenderPrimitive>& primitives, TexturePtr tex
                             color, 0.0f);
 }
 
-static std::expected<void, StarException>
-draw_textured_quad(GuiContext const& gui, AssetPath const& path, auto append) {
+static std::expected<void, StarException> draw_textured_quad(GuiContext const& gui,
+                                                             AssetPath const& path, auto append) {
     auto target = gui.renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
@@ -310,8 +310,8 @@ std::expected<void, StarException> GuiContext::draw_quad(RectF const& screenCoor
     auto target = renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
-    target->get().immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
-                                                      screenCoords, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(std::in_place_type<RenderQuad>, screenCoords,
+                                                      color, 0.0f);
     return {};
 }
 
@@ -478,8 +478,8 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
     auto textures = asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
-    auto loadCap = [&](String const& path) -> std::expected<TexturePtr, StarException> {
-        if (path.empty())
+    auto loadCap = [&](AssetPath const& path) -> std::expected<TexturePtr, StarException> {
+        if (path.basePath.empty())
             return TexturePtr{};
         return textures->get().load_texture(path);
     };
@@ -498,8 +498,8 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
 
     auto& primitives = target->get().immediate_primitives();
     float const scale = interface_scale();
-    bool const horizontal = direction == GuiDirection::Horizontal;
-    unsigned const axis = horizontal ? 0 : 1;
+    auto const axis = direction_axis(direction);
+    bool const horizontal{axis == 0};
     Vec2U const beginSize = *begin ? (*begin)->size() : Vec2U{};
     Vec2U const endSize = *end ? (*end)->size() : Vec2U{};
     Vec2U const innerSize = (*inner)->size();
@@ -562,7 +562,7 @@ GuiContext::try_set_cursor(Drawable const& drawable, Vec2I const& offset, float 
     // decides whether the current scale, hotspot and hardware state still match.
     if (!imagePath.subPath && imagePath.directives.empty())
         return applicationController_->set_cursor_image(imagePath.basePath, *image, pixelRatio,
-                                                         offset);
+                                                        offset);
     if (cursorPath_ != imagePath) {
         cursorPath_ = imagePath;
         cursorId_ = AssetPath::join(imagePath);

@@ -59,7 +59,7 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<ProgressWidget>, StarException>
     create(GuiContext& context, String const& background, String const& overlay,
-           ImageStretchSet const& progressSet, GuiDirection direction);
+           ImageStretchSet progressSet, GuiDirection direction);
     ~ProgressWidget() override = default;
 
     void set_current_progress_level(float amount);
@@ -70,18 +70,18 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 
-    float progressLevel;
-    float maxLevel;
+    float progressLevel{};
+    float maxLevel{1};
 
-    Color color;
+    Color color{Color::PALETTE_WHITE};
 
-    String background;
-    String overlay;
+    AssetPath background;
+    AssetPath overlay;
     ImageStretchSet bar;
     GuiDirection direction;
 private:
     ProgressWidget(GuiContext& context, String const& background, String const& overlay,
-                   ImageStretchSet const& progressSet, GuiDirection direction);
+                   ImageStretchSet progressSet, GuiDirection direction);
 };
 
 }  // namespace Star

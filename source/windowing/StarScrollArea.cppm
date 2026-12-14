@@ -48,7 +48,6 @@ import star.gui_context;
 import star.widget;
 import star.button_group;
 import star.button_widget;
-import star.image_widget;
 
 namespace Star {
 
@@ -65,9 +64,6 @@ public:
     create(GuiContext& context, GuiDirection direction, Json const& images);
     ~ScrollThumb() override = default;
 
-    void set_direction(GuiDirection direction);
-    void set_images(ImageStretchSet const& base, ImageStretchSet const& hover = ImageStretchSet(),
-                    ImageStretchSet const& pressed = ImageStretchSet());
     [[nodiscard]] std::expected<void, StarException> set_images(Json const& images);
 
     bool is_hovered() const;
@@ -91,8 +87,8 @@ private:
     ImageStretchSet hoverThumb_;
     ImageStretchSet pressedThumb_;
 
-    bool hovered_;
-    bool pressed_;
+    bool hovered_{};
+    bool pressed_{};
 };
 
 class ScrollBar : public Widget {
@@ -111,27 +107,25 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_button_images(Json const& images, ButtonWidget::Defaults& defaults);
 
-    [[nodiscard]] std::expected<int, StarException> track_size() const;
-    [[nodiscard]] std::expected<float, StarException> size_ratio() const;
     Vec2I size() const override;
-    [[nodiscard]] std::expected<float, StarException> scroll_ratio() const;
-    [[nodiscard]] std::expected<Vec2I, StarException>
-    offset_from_thumb_position(Vec2I const& thumbPosition) const;
+    bool in_member(Vec2I const& position) const override;
+    [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
-    std::shared_ptr<ButtonWidget> forward_button() const;
-    std::shared_ptr<ButtonWidget> backward_button() const;
-    std::shared_ptr<ScrollThumb> thumb() const;
+    ScrollThumb& thumb();
+    ScrollThumb const& thumb() const;
 protected:
     [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
 private:
+    friend class ScrollArea;
     ScrollBar(GuiContext& context, GuiDirection direction);
+    void set_enabled_(bool enabled);
+
     GuiDirection direction_;
+    bool enabled_{true};
 
     std::shared_ptr<ButtonWidget> forward_;   // up or right, makes the offset higher
     std::shared_ptr<ButtonWidget> backward_;  // down or left, makes the offset lower
     std::shared_ptr<ScrollThumb> thumb_;
-
-    ImageStretchSet track_;
 };
 
 class ScrollArea : public Widget {
@@ -186,25 +180,18 @@ protected:
     [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
 private:
     explicit ScrollArea(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> end_drag_();
+
     ButtonRepeat repeat_;
     int buttonAdvance_{};
-
-    Vec2I scrollOffset_;
-    Vec2I lastMaxScroll_;
-    Vec2I contentSize_;
-
-    bool dragActive_;
-    GuiDirection dragDirection_;
-    Vec2I dragOffset_;
+    Vec2I scrollOffset_{};
+    Vec2I lastMaxScroll_{};
+    std::optional<GuiDirection> dragDirection_;
+    int dragOffset_{};
+    bool updatesChildren_{};
 
     std::shared_ptr<ScrollBar> vBar_;
     std::shared_ptr<ScrollBar> hBar_;
-    std::shared_ptr<ImageWidget> cornerBlock_;
-
-    bool horizontalScroll_;
-    bool verticalScroll_;
-
-    bool updatesChildren_;
 };
 }  // namespace Star
 

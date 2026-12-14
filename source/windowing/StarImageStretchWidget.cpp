@@ -56,16 +56,16 @@ import star.format;
 namespace Star {
 
 std::expected<std::shared_ptr<ImageStretchWidget>, StarException>
-ImageStretchWidget::create(GuiContext& context, ImageStretchSet const& imageStretchSet,
+ImageStretchWidget::create(GuiContext& context, ImageStretchSet imageStretchSet,
                            GuiDirection direction) {
     return std::shared_ptr<ImageStretchWidget>(
-        new ImageStretchWidget(context, imageStretchSet, direction));
+        new ImageStretchWidget(context, std::move(imageStretchSet), direction));
 }
 
-ImageStretchWidget::ImageStretchWidget(GuiContext& context, ImageStretchSet const& imageStretchSet,
+ImageStretchWidget::ImageStretchWidget(GuiContext& context, ImageStretchSet imageStretchSet,
                                        GuiDirection direction)
     : Widget(context),
-      imageStretchSet_(imageStretchSet),
+      imageStretchSet_(std::move(imageStretchSet)),
       direction_(direction) {}
 
 void ImageStretchWidget::set_image_stretch_set(String const& beginImage, String const& innerImage,
