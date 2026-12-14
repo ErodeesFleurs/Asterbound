@@ -104,6 +104,7 @@ private:
     void update_size_and_position_();
 
     Json schema_;
+    std::optional<std::reference_wrapper<Json const>> listTemplate_;
     GuiReader reader_;
 
     Set<std::size_t> disabledItems_;

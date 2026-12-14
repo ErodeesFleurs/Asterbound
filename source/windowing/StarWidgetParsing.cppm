@@ -65,25 +65,27 @@ struct WidgetConstructResult {
     float zlevel;
 };
 
-using ConstuctorFunc =
-    std::function<std::expected<WidgetConstructResult, StarException>(String const& name,
-                                                                      Json const& config)>;
-
 class WidgetParser {
 public:
     WidgetParser(GuiContext& context);
+    WidgetParser(WidgetParser const&) = delete;
+    WidgetParser& operator=(WidgetParser const&) = delete;
     virtual ~WidgetParser() = default;
 
     [[nodiscard]] virtual std::expected<void, StarException> construct(Json const& config,
                                                                        Widget& widget);
+    [[nodiscard]] std::expected<void, StarException> construct_temporary(Json const& config,
+                                                                         Widget& widget);
     void register_callback(String const& name, WidgetCallbackFunc callback);
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
     make_single(String const& name, Json const& config);
 protected:
+    [[nodiscard]] virtual std::expected<WidgetConstructResult, StarException>
+    dispatch(String const& type, String const& name, Json const& config);
     [[nodiscard]] std::expected<void, StarException> construct_impl(Json const& config,
                                                                     Widget& widget);
-    [[nodiscard]] std::expected<List<WidgetConstructResult>, StarException>
-    constructor(Json const& config);
+    [[nodiscard]] std::expected<WidgetConstructResult, StarException>
+    finish_widget_(std::shared_ptr<Widget> widget, String const& name, Json const& config);
 
     // Parents
     [[nodiscard]] std::expected<WidgetConstructResult, StarException>
@@ -137,15 +139,18 @@ protected:
 
     // Utilities
     [[nodiscard]] std::expected<void, StarException>
-    common(std::shared_ptr<Widget> widget, Json const& config, bool getChildren = true);
+    apply_common_(Widget& widget, Json const& config, bool getChildren = true);
     [[nodiscard]] std::expected<ImageStretchSet, StarException>
     parse_image_stretch_set(Json const& config);
 
     GuiContext& context;
-    std::weak_ptr<Pane> ownerPane;
-    StringMap<ConstuctorFunc> constructors;
+    std::weak_ptr<Pane> ownerPane_;
     StringMap<WidgetCallbackFunc> callbacks;
 private:
+    [[nodiscard]] std::expected<void, StarException>
+    collect_widgets_(Json const& config, List<WidgetConstructResult>& widgets);
+    [[nodiscard]] std::expected<void, StarException>
+    construct_root_(Json const& config, Widget& widget, bool retainOwner);
     class ButtonBatch;
     std::optional<std::reference_wrapper<ButtonBatch>> buttonBatch_;
 };
@@ -161,5 +166,4 @@ using ::Star::WidgetParser;
 using ::Star::Widget;
 using ::Star::Pane;
 using ::Star::WidgetParserException;
-using ::Star::ConstuctorFunc;
 }  // namespace Star

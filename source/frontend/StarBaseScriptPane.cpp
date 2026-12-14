@@ -322,7 +322,7 @@ BaseScriptPane::build_script_tooltip(Json const& value) {
     auto tooltip = Pane::create(context());
     if (!tooltip)
         return std::unexpected(std::move(tooltip.error()));
-    auto constructed = guiReader->construct(value, **tooltip);
+    auto constructed = guiReader->construct_temporary(value, **tooltip);
     if (!constructed) {
         // Only reject malformed authored layout. A missing renderer, for example,
         // is not a bad tooltip and must still reach the caller.

@@ -1,55 +1,10 @@
 import std;
 import star.json;
 import star.json_extra;
-import star.casting;
-import star.input_event;
-import star.color;
-import star.font;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
 import star.format;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
-import star.gui_context;
+import star.vector;
+import star.bi_map;
 import star.widget;
 import star.widget_parsing;
 import star.gui_reader;
@@ -57,54 +12,43 @@ import star.pane;
 
 namespace Star {
 
-GuiReader::GuiReader(GuiContext& context) : WidgetParser(context) {
-    constructors["background"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.background_handler(name, config);
-    };
-    constructors["button"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.button_handler(name, config);
-    };
-    constructors["itemslot"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.item_slot_handler(name, config);
-    };
-    constructors["itemgrid"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.item_grid_handler(name, config);
-    };
-    constructors["list"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.list_handler(name, config);
-    };
-    constructors["panefeature"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.pane_feature_handler(name, config);
-    };
-    constructors["radioGroup"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.radio_group_handler(name, config);
-    };
-    constructors["spinner"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.spinner_handler(name, config);
-    };
-    constructors["slider"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.slider_handler(name, config);
-    };
-    constructors["textbox"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.textbox_handler(name, config);
-    };
-    constructors["title"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.title_handler(name, config);
-    };
-    constructors["stack"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.stack_handler(name, config);
-    };
-    constructors["tabSet"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.tab_set_handler(name, config);
-    };
-    constructors["scrollArea"] = [&reader = *this](String const& name, Json const& config) {
-        return reader.scroll_area_handler(name, config);
-    };
+std::expected<WidgetConstructResult, StarException>
+GuiReader::dispatch(String const& type, String const& name, Json const& config) {
+    std::string_view key = type.utf8();
+    if (key == "button")
+        return button_handler(name, config);
+    if (key == "itemslot")
+        return item_slot_handler(name, config);
+    if (key == "itemgrid")
+        return item_grid_handler(name, config);
+    if (key == "list")
+        return list_handler(name, config);
+    if (key == "radioGroup")
+        return radio_group_handler(name, config);
+    if (key == "spinner")
+        return spinner_handler(name, config);
+    if (key == "slider")
+        return slider_handler(name, config);
+    if (key == "textbox")
+        return textbox_handler(name, config);
+    if (key == "stack")
+        return stack_handler(name, config);
+    if (key == "tabSet")
+        return tab_set_handler(name, config);
+    if (key == "scrollArea")
+        return scroll_area_handler(name, config);
+    if (key == "background")
+        return background_handler(name, config);
+    if (key == "panefeature")
+        return pane_feature_handler(name, config);
+    if (key == "title")
+        return title_handler(name, config);
+    return WidgetParser::dispatch(type, name, config);
 }
 
 std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(String const&,
                                                                              Json const& config) {
-    auto pane = ownerPane.lock();
+    auto pane = ownerPane_.lock();
     if (!pane)
         return std::unexpected(StarException("Only Pane controls support the 'title' command"));
     auto title = config.get_string("title", "");
@@ -119,13 +63,20 @@ std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(Str
     if (iconConfig->is_null()) {
         pane->set_title_string(*title, *subtitle);
     } else {
-        auto icon = make_single("icon", *iconConfig);
-        if (!icon)
-            return std::unexpected(std::move(icon.error()));
-        if (!*icon)
+        auto type = iconConfig->get_string("type");
+        if (!type)
+            return std::unexpected(std::move(type.error()));
+        // Pane commands mutate the owner without producing an icon.
+        if (*type == "background" || *type == "panefeature" || *type == "title")
             return std::unexpected(
                 WidgetParserException("Title specified an incompatible icon type"));
-        auto result = pane->set_title(*icon, *title, *subtitle);
+        auto icon = dispatch(*type, "icon", *iconConfig);
+        if (!icon)
+            return std::unexpected(std::move(icon.error()));
+        if (!icon->obj)
+            return std::unexpected(
+                WidgetParserException("Title specified an incompatible icon type"));
+        auto result = pane->set_title(icon->obj, *title, *subtitle);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -134,7 +85,7 @@ std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(Str
 
 std::expected<WidgetConstructResult, StarException>
 GuiReader::pane_feature_handler(String const&, Json const& config) {
-    auto pane = ownerPane.lock();
+    auto pane = ownerPane_.lock();
     if (!pane)
         return std::unexpected(
             StarException("Only Pane controls support the 'panefeature' command"));
@@ -146,7 +97,7 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
     auto anchor = PANE_ANCHOR_NAMES->get_left(*anchorName);
     if (!anchor)
         return std::unexpected(std::move(anchor.error()));
-    pane->set_anchor(anchor->get());
+    std::optional<Vec2I> anchorOffset;
     auto hasOffset = config.contains("offset");
     if (!hasOffset)
         return std::unexpected(std::move(hasOffset.error()));
@@ -157,11 +108,14 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
         auto offset = json_to_vec2i(*offsetConfig);
         if (!offset)
             return std::unexpected(std::move(offset.error()));
-        pane->set_anchor_offset(*offset);
+        anchorOffset = *offset;
     }
     auto positionLocked = config.get_bool("positionLocked", false);
     if (!positionLocked)
         return std::unexpected(std::move(positionLocked.error()));
+    pane->set_anchor(anchor->get());
+    if (anchorOffset)
+        pane->set_anchor_offset(*anchorOffset);
     if (*positionLocked)
         pane->lock_position();
     return WidgetConstructResult{};
@@ -169,7 +123,7 @@ GuiReader::pane_feature_handler(String const&, Json const& config) {
 
 std::expected<WidgetConstructResult, StarException>
 GuiReader::background_handler(String const&, Json const& config) {
-    auto pane = ownerPane.lock();
+    auto pane = ownerPane_.lock();
     if (!pane)
         return std::unexpected(
             StarException("Only Pane controls support the 'background' command"));

@@ -45,6 +45,7 @@ import star.key_bindings;
 import star.mixer;
 import star.gui_context;
 import star.widget;
+import star.widget_parsing;
 import star.progress_widget;
 import star.animation;
 
@@ -96,6 +97,31 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
+    friend class ItemGridWidget;
+
+    // One backing image and one asset snapshot per grid bind, never across reloads.
+    class Batch {
+    public:
+        Batch(GuiContext& context, String const& backingImage)
+            : context_(context), backingImage_(backingImage) {}
+        [[nodiscard]] std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
+        create(std::shared_ptr<Item> const& item);
+    private:
+        [[nodiscard]] std::expected<void, StarException> load_defaults_(Json const& config);
+
+        GuiContext& context_;
+        String const& backingImage_;
+        Json newItemAnimation_;
+        Json highlightAnimation_;
+        TextPositioning countPosition_;
+        TextStyle textStyle_;
+        RectI itemDraggableArea_;
+        Vec2I durabilityOffset_;
+        Vec2I size_;
+        Json children_;
+        std::optional<WidgetParser> parser_;
+    };
+
     std::shared_ptr<Item> item_;
 
     String backingImage_;

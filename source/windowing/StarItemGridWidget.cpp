@@ -270,13 +270,16 @@ ItemGridWidget::set_item_bag(std::shared_ptr<ItemBag const> bag) {
     changedSlots_.clear();
     selectedIndex_ = bagOffset_;
     auto count = effective_size();
+    if (!count)
+        return {};
     slots_.reserve(count);
     itemNames_.reserve(count);
+    ItemSlotWidget::Batch batch(context(), backingImage_);
     for (std::size_t i = 0; i < count; ++i) {
         auto item = bag_->at(bagOffset_ + i);
         if (!item)
             return std::unexpected(std::move(item.error()));
-        auto slot = ItemSlotWidget::create(context(), *item, backingImage_);
+        auto slot = batch.create(*item);
         if (!slot)
             return std::unexpected(std::move(slot.error()));
         auto child = add_child(Star::to_string(i), *slot);

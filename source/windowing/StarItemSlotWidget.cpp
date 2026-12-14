@@ -132,79 +132,112 @@ ItemSlotWidget::ItemSlotWidget(ConstructionKey, GuiContext& context,
 std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
 ItemSlotWidget::create(GuiContext& context, std::shared_ptr<Item> const& item,
                        String const& backingImage) {
-    auto assets = context.root().assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/interface.config");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto newConfig = config->get("newItemAnimation");
-    if (!newConfig)
-        return std::unexpected(std::move(newConfig.error()));
-    auto indicator = Animation::create(context.root(), std::move(*newConfig));
-    if (!indicator)
-        return std::unexpected(std::move(indicator.error()));
-    auto highlightConfig = config->get("highlightAnimation");
-    if (!highlightConfig)
-        return std::unexpected(std::move(highlightConfig.error()));
-    auto highlight = Animation::create(context.root(), std::move(*highlightConfig));
-    if (!highlight)
-        return std::unexpected(std::move(highlight.error()));
-    auto widget = std::make_shared<ItemSlotWidget>(ConstructionKey{}, context, item, backingImage,
-                                                   std::move(*indicator), std::move(*highlight));
-    auto countJson = config->get("itemCountRightAnchor");
+    return Batch(context, backingImage).create(item);
+}
+
+std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json const& config) {
+    auto countJson = json_detail::require_field(config, "itemCountRightAnchor");
     if (!countJson)
         return std::unexpected(std::move(countJson.error()));
-    auto count = json_to_vec2f(*countJson);
+    auto count = json_to_vec2f(countJson->get());
     if (!count)
         return std::unexpected(std::move(count.error()));
-    widget->countPosition_ = TextPositioning(*count, HorizontalAnchor::RightAnchor);
-    auto styleJson = config->get("itemSlotTextStyle");
+    countPosition_ = TextPositioning(*count, HorizontalAnchor::RightAnchor);
+    auto styleJson = json_detail::require_field(config, "itemSlotTextStyle");
     if (!styleJson)
         return std::unexpected(std::move(styleJson.error()));
-    auto style = TextStyle::create(*styleJson);
+    auto style = TextStyle::create(styleJson->get());
     if (!style)
         return std::unexpected(std::move(style.error()));
-    widget->textStyle_ = std::move(*style);
-    auto areaJson = config->get("itemDraggableArea");
+    textStyle_ = std::move(*style);
+    auto areaJson = json_detail::require_field(config, "itemDraggableArea");
     if (!areaJson)
         return std::unexpected(std::move(areaJson.error()));
-    auto area = json_to_recti(*areaJson);
+    auto area = json_to_recti(areaJson->get());
     if (!area)
         return std::unexpected(std::move(area.error()));
-    widget->itemDraggableArea_ = *area;
-    auto offsetJson = config->get("itemIconDurabilityOffset");
+    itemDraggableArea_ = *area;
+    auto offsetJson = json_detail::require_field(config, "itemIconDurabilityOffset");
     if (!offsetJson)
         return std::unexpected(std::move(offsetJson.error()));
-    auto offset = json_to_vec2i(*offsetJson);
+    auto offset = json_to_vec2i(offsetJson->get());
     if (!offset)
         return std::unexpected(std::move(offset.error()));
-    widget->durabilityOffset_ = *offset;
+    durabilityOffset_ = *offset;
     Vec2I backingSize;
-    if (!backingImage.empty()) {
-        auto metadata = context.root().image_metadata_database();
+    if (!backingImage_.empty()) {
+        auto metadata = context_.root().image_metadata_database();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto size = (*metadata)->image_size(backingImage);
+        auto size = (*metadata)->image_size(backingImage_);
         if (!size)
             return std::unexpected(std::move(size.error()));
         backingSize = Vec2I(*size);
     }
-    widget->set_size(area->max().piecewise_max(backingSize));
-    auto slotConfig = (*assets)->json("/interface/itemSlot.config");
-    if (!slotConfig)
-        return std::unexpected(std::move(slotConfig.error()));
-    auto children = slotConfig->get("config");
-    if (!children)
-        return std::unexpected(std::move(children.error()));
-    WidgetParser parser(context);
-    auto parsed = parser.construct(*children, *widget);
+    size_ = area->max().piecewise_max(backingSize);
+    return {};
+}
+
+std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
+ItemSlotWidget::Batch::create(std::shared_ptr<Item> const& item) {
+    auto& root = context_.root();
+    std::shared_ptr<Assets const> assets;
+    Json config;
+    if (!parser_) {
+        auto source = root.assets();
+        if (!source)
+            return std::unexpected(std::move(source.error()));
+        assets = std::move(*source);
+        auto loaded = assets->json("/interface.config");
+        if (!loaded)
+            return std::unexpected(std::move(loaded.error()));
+        config = std::move(*loaded);
+    }
+
+    // Resolve in order, but draw an independent variant and clock for every slot.
+    auto animation = [&](std::string_view key, Json& spec) -> std::expected<Animation, StarException> {
+        if (!parser_) {
+            auto value = config.get(key);
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            spec = std::move(*value);
+        }
+        return Animation::create(root, spec);
+    };
+    auto indicator = animation("newItemAnimation", newItemAnimation_);
+    if (!indicator)
+        return std::unexpected(std::move(indicator.error()));
+    auto highlight = animation("highlightAnimation", highlightAnimation_);
+    if (!highlight)
+        return std::unexpected(std::move(highlight.error()));
+
+    if (!parser_) {
+        if (auto loaded = load_defaults_(config); !loaded)
+            return std::unexpected(std::move(loaded.error()));
+        auto slotConfig = assets->json("/interface/itemSlot.config");
+        if (!slotConfig)
+            return std::unexpected(std::move(slotConfig.error()));
+        auto children = slotConfig->get("config");
+        if (!children)
+            return std::unexpected(std::move(children.error()));
+        children_ = std::move(*children);
+        parser_.emplace(context_);
+    }
+
+    auto widget = std::make_shared<ItemSlotWidget>(ConstructionKey{}, context_, item, backingImage_,
+                                                   std::move(*indicator), std::move(*highlight));
+    widget->countPosition_ = countPosition_;
+    widget->textStyle_ = textStyle_;
+    widget->itemDraggableArea_ = itemDraggableArea_;
+    widget->durabilityOffset_ = durabilityOffset_;
+    widget->set_size(size_);
+    auto parsed = parser_->construct(children_, *widget);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     auto bar = widget->require_child<ProgressWidget>("durabilityBar");
     if (!bar)
         return std::unexpected(std::move(bar.error()));
-    widget->durabilityBar_ = *bar;
+    widget->durabilityBar_ = std::move(*bar);
     auto hidden = widget->durabilityBar_->hide();
     if (!hidden)
         return std::unexpected(std::move(hidden.error()));

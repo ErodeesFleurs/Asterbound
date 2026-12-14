@@ -1477,8 +1477,8 @@ void exercise_gui_stretch_set(GameTest& fixture, Application const& application)
     ASSERT_TRUE(gui.render_init(application.renderer()));
     gui.set_interface_scale(2.5f);
     String const image = "/objects/outpost/techlab/techlabscientistportrait.png";
-    ImageStretchSet set{image + "?crop=0;0;2;3", image + "?crop=0;0;4;5",
-                        image + "?crop=0;0;3;2", ImageStretchSet::ImageStretchType::Repeat};
+    ImageStretchSet set{image + "?crop=0;0;2;3", image + "?crop=0;0;4;5", image + "?crop=0;0;3;2",
+                        ImageStretchSet::ImageStretchType::Repeat};
     Vec4B const tint(31, 127, 191, 211);
     auto const& draws = application.renderer()->immediate_primitives();
     auto check = [&](std::size_t index, RectF screen, RectF uv, Vec2U size) {
@@ -5209,6 +5209,45 @@ const GameTestRegistration SCROLL_BUTTONS("ScrollArea", "IndependentClicksCancel
 
 std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture);
 
+const GameTestRegistration
+    GUI_READER_COMMANDS("GuiReader", "PaneCommandsValidateBeforeMutation", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto pane = Pane::create(**context);
+        ASSERT_TRUE(pane) << pane.error().what();
+        GuiReader reader(**context);
+        ASSERT_TRUE(reader.construct(JsonObject{{"caption", JsonObject{{"type", "title"},
+                                                                       {"title", "Original"}}}},
+                                     **pane));
+        (*pane)->set_anchor(PaneAnchor::TopRight);
+        (*pane)->set_anchor_offset({5, -7});
+        JsonObject feature{{"type", "panefeature"}, {"offset", JsonArray{2, 3}}};
+        auto invalid = feature;
+        invalid.set("positionLocked", JsonArray{});
+        EXPECT_FALSE(reader.make_single("badLock", invalid));
+        invalid = feature;
+        invalid.set("offset", JsonArray{2});
+        EXPECT_FALSE(reader.make_single("badOffset", invalid));
+        for (auto const& command : {feature, JsonObject{{"type", "title"}, {"title", "Nested"}},
+                                    JsonObject{{"type", "background"}}}) {
+            auto result =
+                reader.make_single("caption", JsonObject{{"type", "title"}, {"icon", command}});
+            ASSERT_FALSE(result);
+            EXPECT_TRUE(result.error().is<WidgetParserException>());
+        }
+        EXPECT_EQ((*pane)->anchor(), PaneAnchor::TopRight);
+        EXPECT_EQ((*pane)->anchor_offset(), (Vec2I{5, -7}));
+        EXPECT_EQ((*pane)->title(), String("Original"));
+        ASSERT_TRUE(reader.make_single("feature", feature));
+        EXPECT_EQ((*pane)->anchor(), PaneAnchor::None);
+        EXPECT_EQ((*pane)->anchor_offset(), (Vec2I{2, 3}));
+
+        WidgetParser parser(**context);
+        auto unsupported = parser.make_single("feature", feature);
+        ASSERT_FALSE(unsupported);
+        EXPECT_TRUE(unsupported.error().is<WidgetParserException>());
+    });
+
 const GameTestRegistration FLOW_JSON(
     "FlowLayout", "JsonWrapsByEachRowHeightAndKeepsHiddenChildren", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
@@ -6738,6 +6777,35 @@ const GameTestRegistration GUI_CURSOR_RELOAD(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_cursor_reload); });
 #endif
 
+const GameTestRegistration GUI_READER_COMMON(
+    "GuiReader", "RectOverridesInvalidGeometryAndExplicitNullIsNotMissing", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        GuiReader reader(**context);
+        auto spec = Json::parse(R"({
+            "type":"widget", "rect":[-3,5,8,12], "size":null, "position":"invalid",
+            "children":{"inside":{"type":"widget","position":[4,1],"visible":false}}
+        })");
+        ASSERT_TRUE(spec);
+        auto outer = reader.make_single("outer", *spec);
+        ASSERT_TRUE(outer) << outer.error().what();
+        EXPECT_EQ((*outer)->relative_position(), Vec2I(-3, 5));
+        EXPECT_EQ((*outer)->size(), Vec2I(11, 7));
+        auto inside = (*outer)->require_child("inside");
+        ASSERT_TRUE(inside);
+        EXPECT_EQ((*inside)->relative_position(), Vec2I(4, 1));
+        EXPECT_FALSE((*inside)->visibility());
+
+        for (auto key : {"rect", "size", "position", "visible"}) {
+            SCOPED_TRACE(key);
+            auto invalid =
+                reader.make_single("outer", JsonObject{{"type", "widget"},
+                                                       {String(std::string_view(key)), Json{}}});
+            ASSERT_FALSE(invalid);
+            EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
+        }
+    });
+
 const GameTestRegistration GUI_MOUSE_POSITION(
     "GuiContext", "OnlyFourMouseEventsConvertFractionalPixels", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
@@ -7006,7 +7074,9 @@ const GameTestRegistration TEXT_EDITOR_LEGACY(
 
 class ScriptTestPane : public BaseScriptPane {
 public:
+    using BaseScriptPane::build_script_tooltip;
     using BaseScriptPane::construct;
+    using BaseScriptPane::reader;
     static std::expected<std::shared_ptr<ScriptTestPane>, StarException>
     create(GuiContext& context, bool interactive = true) {
         return create(context, JsonObject{{"gui", JsonObject{}}, {"interactive", interactive}});
@@ -8304,6 +8374,155 @@ const GameTestRegistration SCRIPT_INPUT_EDITOR(
         EXPECT_TRUE(*closed);
         EXPECT_TRUE(pane.is_dismissed());
         ASSERT_TRUE(pane.dismissed());
+    });
+
+const GameTestRegistration GUI_READER_INCLUDES(
+    "GuiReader", "RecursiveIncludesRejectOnlyActivePathsAndRecover", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto direct = File::relative_to(overlay, "direct.config");
+        ASSERT_TRUE(
+            File::write_file(String(R"({"self":{"type":"include","file":"/direct.config"}})"),
+                             direct));
+        ASSERT_TRUE(File::write_file(String(R"({"nested":{"type":"widget","children":{
+                "next":{"type":"include","file":"/second.config"}}}})"),
+                                     File::relative_to(overlay, "first.config")));
+        ASSERT_TRUE(
+            File::write_file(String(R"([{"name":"back","type":"include","file":"/first.config"}])"),
+                             File::relative_to(overlay, "second.config")));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                                "reader.config");
+        ASSERT_TRUE(root) << root.error().what();
+        auto configuration = (*root)->configuration();
+        ASSERT_TRUE(configuration) << configuration.error().what();
+        ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+        auto context = GuiContext::create(**root, {}, {});
+        ASSERT_TRUE(context) << context.error().what();
+        GuiReader reader(**context);
+        auto parent = std::make_shared<Widget>(**context);
+        for (auto path : {"/direct.config", "/first.config"}) {
+            SCOPED_TRACE(path);
+            auto cycle =
+                reader.construct(JsonObject{{"entry",
+                                             JsonObject{{"type", "include"},
+                                                        {"file", String(std::string_view(path))}}}},
+                                 *parent);
+            ASSERT_FALSE(cycle);
+            EXPECT_TRUE(cycle.error().is<WidgetParserException>()) << cycle.error().what();
+            EXPECT_TRUE(std::string_view(cycle.error().what())
+                            .contains(std::string("Circular GUI include: ") + path))
+                << cycle.error().what();
+        }
+
+        // Reuse the failed path and reader; the second sibling is not a cycle.
+        ASSERT_TRUE(File::write_file(String(R"({"leaf":{"type":"widget"}})"), direct));
+        ASSERT_TRUE((*root)->reload());
+        auto siblings = Json::parse(R"({
+            "left":{"type":"widget","children":{"a":{"type":"include","file":"/direct.config"}}},
+            "right":{"type":"widget","children":{"b":{"type":"include","file":"/direct.config"}}}
+        })");
+        ASSERT_TRUE(siblings);
+        auto built = reader.construct(*siblings, *parent);
+        ASSERT_TRUE(built) << built.error().what();
+        auto left = parent->require_child<Widget>("left.leaf");
+        auto right = parent->require_child<Widget>("right.leaf");
+        ASSERT_TRUE(left && right);
+        EXPECT_NE(*left, *right);
+    });
+
+const GameTestRegistration GUI_READER_DEPTH(
+    "GuiReader", "LayoutDepthCountsRootAndRecoversAfterOverflow", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        GuiReader reader(**context);
+        auto parent = std::make_shared<Widget>(**context);
+        auto wrap = [](Json children) {
+            return JsonObject{
+                {"branch", JsonObject{{"type", "widget"}, {"children", std::move(children)}}}};
+        };
+        Json layout = JsonObject{{"leaf", JsonObject{{"type", "widget"}}}};
+        String leafPath;
+        for (int depth = 1; depth < 128; ++depth) {
+            layout = wrap(std::move(layout));
+            leafPath += "branch.";
+        }
+        auto overflow = reader.construct(wrap(layout), *parent);
+        ASSERT_FALSE(overflow);
+        EXPECT_TRUE(overflow.error().is<WidgetParserException>()) << overflow.error().what();
+        auto recovered = reader.construct(layout, *parent);
+        ASSERT_TRUE(recovered) << recovered.error().what();
+        EXPECT_TRUE(parent->require_child<Widget>(leafPath + "leaf"));
+    });
+
+const GameTestRegistration GUI_READER_MEMBERS(
+    "GuiReader", "MemberNamesMalformedLayoutsAndFocusTransfer", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto pane = Pane::create(**context);
+        ASSERT_TRUE(pane) << pane.error().what();
+        GuiReader reader(**context);
+        auto construct = [&](Json const& layout) { return reader.construct(layout, **pane); };
+        EXPECT_FALSE(construct(JsonArray{JsonObject{{"type", "widget"}}}));
+        EXPECT_FALSE(construct(JsonObject{{"bad", false}}));
+        EXPECT_FALSE(construct(JsonObject{{"bad", JsonObject{}}}));
+        for (auto const& layout : {Json(false), Json(JsonArray{false}),
+                                   Json(JsonObject{{"bad", JsonObject{{"type", "unknown"}}}})}) {
+            auto malformed = construct(layout);
+            ASSERT_FALSE(malformed);
+            EXPECT_TRUE(malformed.error().is<WidgetParserException>()) << malformed.error().what();
+        }
+
+        auto keyed = construct(JsonObject{
+            {"key", JsonObject{{"type", "widget"}, {"name", "ignored"}, {"focus", true}}}});
+        ASSERT_TRUE(keyed) << keyed.error().what();
+        auto first = (*pane)->require_child<Widget>("key");
+        ASSERT_TRUE(first);
+        EXPECT_FALSE((*pane)->require_child<Widget>("ignored"));
+        EXPECT_TRUE((*first)->has_focus().value_or(false));
+        auto named = construct(
+            JsonArray{JsonObject{{"type", "widget"}, {"name", "second"}, {"focus", true}}});
+        ASSERT_TRUE(named) << named.error().what();
+        auto second = (*pane)->require_child<Widget>("second");
+        ASSERT_TRUE(second);
+        EXPECT_FALSE((*first)->has_focus().value_or(true));
+        EXPECT_TRUE((*second)->has_focus().value_or(false));
+    });
+
+const GameTestRegistration SCRIPT_PANE_TOOLTIP_OWNER(
+    "ScriptPane", "TooltipRestoresDynamicTitleTargetOnSuccessAndFailure", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto created = ScriptTestPane::create(**context);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& pane = **created;
+        auto setTitle = [&](String const& title) {
+            return pane.reader()->make_single("heading",
+                                              JsonObject{{"type", "title"}, {"title", title}});
+        };
+        ASSERT_TRUE(setTitle("original"));
+        auto tooltip = pane.build_script_tooltip(
+            JsonObject{{"heading", JsonObject{{"type", "title"}, {"title", "tooltip"}}}});
+        ASSERT_TRUE(tooltip) << tooltip.error().what();
+        ASSERT_TRUE(*tooltip);
+        EXPECT_EQ(pane.title(), String("original"));
+        ASSERT_TRUE(setTitle("while open"));
+        EXPECT_EQ(pane.title(), String("while open"));
+        EXPECT_EQ((*tooltip)->title(), String("tooltip"));
+        tooltip->reset();
+        ASSERT_TRUE(setTitle("after close"));
+        EXPECT_EQ(pane.title(), String("after close"));
+
+        auto rejected = pane.build_script_tooltip(
+            JsonArray{JsonObject{{"name", "heading"}, {"type", "title"}, {"title", "rejected"}},
+                      JsonObject{{"name", "bad"}, {"type", "unknown"}}});
+        ASSERT_TRUE(rejected) << rejected.error().what();
+        EXPECT_FALSE(*rejected);
+        EXPECT_EQ(pane.title(), String("after close"));
+        ASSERT_TRUE(setTitle("after failure"));
+        EXPECT_EQ(pane.title(), String("after failure"));
     });
 
 const GameTestRegistration SCRIPT_PANE_BOUNDS(

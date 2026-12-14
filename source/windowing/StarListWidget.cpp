@@ -131,6 +131,7 @@ std::expected<void, StarException> ListWidget::set_schema(Json const& schema) {
     auto cleared = clear();
     if (!cleared)
         return std::unexpected(std::move(cleared.error()));
+    listTemplate_.reset();
     schema_ = schema;
     auto schemaError = [](StarException error) -> std::expected<void, StarException> {
         if (error.is<JsonException>())
@@ -159,16 +160,16 @@ std::expected<void, StarException> ListWidget::set_schema(Json const& schema) {
             return schemaError(std::move(suffix.error()));
         disabledBg_ = unselectedBg_ + *suffix;
     }
-    auto spacingJson = schema.get("spacing");
+    auto spacingJson = json_detail::require_field(schema, "spacing");
     if (!spacingJson)
         return schemaError(std::move(spacingJson.error()));
-    auto spacing = json_to_vec2i(*spacingJson);
+    auto spacing = json_to_vec2i(spacingJson->get());
     if (!spacing)
         return schemaError(std::move(spacing.error()));
-    auto sizeJson = schema.get("memberSize");
+    auto sizeJson = json_detail::require_field(schema, "memberSize");
     if (!sizeJson)
         return schemaError(std::move(sizeJson.error()));
-    auto size = json_to_vec2i(*sizeJson);
+    auto size = json_to_vec2i(sizeJson->get());
     if (!size)
         return schemaError(std::move(size.error()));
     spacing_ = *spacing;
@@ -181,7 +182,7 @@ std::expected<std::shared_ptr<Widget>, StarException> ListWidget::add_item() {
     auto item = construct_widget();
     if (!item)
         return std::unexpected(std::move(item.error()));
-    return add_item(*item);
+    return add_item(std::move(*item));
 }
 
 std::expected<std::shared_ptr<Widget>, StarException> ListWidget::add_item(std::size_t at) {
@@ -197,7 +198,7 @@ std::expected<std::shared_ptr<Widget>, StarException> ListWidget::add_item(std::
         if (!selected)
             return std::unexpected(std::move(selected.error()));
     }
-    return *item;
+    return item;
 }
 
 std::expected<std::shared_ptr<Widget>, StarException>
@@ -210,11 +211,15 @@ ListWidget::add_item(std::shared_ptr<Widget> item) {
 }
 
 std::expected<std::shared_ptr<Widget>, StarException> ListWidget::construct_widget() {
+    // Lists populated with existing widgets don't require a template.
+    if (!listTemplate_) {
+        auto value = json_detail::require_field(schema_, "listTemplate");
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        listTemplate_ = *value;
+    }
     auto item = std::make_shared<Widget>(context());
-    auto schema = schema_.get("listTemplate");
-    if (!schema)
-        return std::unexpected(std::move(schema.error()));
-    auto constructed = reader_.construct(*schema, *item);
+    auto constructed = reader_.construct(listTemplate_->get(), *item);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
     item->set_size(memberSize);
