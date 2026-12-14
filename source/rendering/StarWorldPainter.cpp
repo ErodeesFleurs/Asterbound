@@ -243,45 +243,15 @@ WorldPainter::render(WorldRenderData& renderData,
     float starAndDebrisRatio = lerp(0.0625f, pixelRatioBasis * 2.0f, camera_.pixel_ratio());
     float orbiterAndPlanetRatio = lerp(0.125f, pixelRatioBasis * 3.0f, camera_.pixel_ratio());
 
+    using BackOrbiters = EnvironmentPainter::BackOrbiters;
+    auto const order = renderData.skyRenderData.type == SkyType::Atmosphereless
+                           ? BackOrbiters::InFrontOfSky
+                           : BackOrbiters::BehindHorizon;
     if (auto result =
-            environmentPainter_->render_stars(starAndDebrisRatio, Vec2F(camera_.screen_size()),
-                                              renderData.skyRenderData);
+            environmentPainter_->render_environment(Vec2F(camera_.screen_size()),
+                                                    starAndDebrisRatio, orbiterAndPlanetRatio,
+                                                    renderData.skyRenderData, order);
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = environmentPainter_->render_debris_fields(starAndDebrisRatio,
-                                                                Vec2F(camera_.screen_size()),
-                                                                renderData.skyRenderData);
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (renderData.skyRenderData.type != SkyType::Atmosphereless) {
-        if (auto result = environmentPainter_->render_back_orbiters(orbiterAndPlanetRatio,
-                                                                    Vec2F(camera_.screen_size()),
-                                                                    renderData.skyRenderData);
-            !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    if (auto result = environmentPainter_->render_planet_horizon(orbiterAndPlanetRatio,
-                                                                 Vec2F(camera_.screen_size()),
-                                                                 renderData.skyRenderData);
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            environmentPainter_->render_sky(Vec2F(camera_.screen_size()), renderData.skyRenderData);
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = environmentPainter_->render_front_orbiters(orbiterAndPlanetRatio,
-                                                                 Vec2F(camera_.screen_size()),
-                                                                 renderData.skyRenderData);
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (renderData.skyRenderData.type == SkyType::Atmosphereless) {
-        if (auto result = environmentPainter_->render_back_orbiters(orbiterAndPlanetRatio,
-                                                                    Vec2F(camera_.screen_size()),
-                                                                    renderData.skyRenderData);
-            !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    if (auto result = renderer_->flush(); !result)
         return std::unexpected(std::move(result.error()));
 
     if (lightWaiter) {
@@ -469,8 +439,7 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(WorldRenderData
         return std::unexpected(std::move(multiplier.error()));
     if (auto result = renderer_->set_effect_parameter("lightMapMultiplier", *multiplier); !result)
         return result;
-    if (auto result =
-            renderer_->set_effect_parameter("lightMapScale", Vec2F::filled(worldScale_));
+    if (auto result = renderer_->set_effect_parameter("lightMapScale", Vec2F::filled(worldScale_));
         !result)
         return result;
     return renderer_->set_effect_parameter("lightMapOffset", camera_.world_to_screen(Vec2F(
@@ -597,8 +566,7 @@ WorldPainter::render_surface_sprite_mask_(List<EntityDrawables> const& entities)
                 }
                 if (auto result =
                         draw_projected_drawable_(drawable,
-                                                 camera_.world_to_screen(drawable.position),
-                                                 false);
+                                                 camera_.world_to_screen(drawable.position), false);
                     !result)
                     return std::unexpected(std::move(result.error()));
             }
@@ -859,9 +827,9 @@ std::expected<void, StarException> WorldPainter::draw_drawable_(Drawable const& 
     return draw_projected_drawable_(drawable, camera_.world_to_screen(drawable.position));
 }
 
-std::expected<void, StarException>
-WorldPainter::draw_projected_drawable_(Drawable const& drawable, Vec2F position,
-                                       bool preloadOffscreen) {
+std::expected<void, StarException> WorldPainter::draw_projected_drawable_(Drawable const& drawable,
+                                                                          Vec2F position,
+                                                                          bool preloadOffscreen) {
     if (drawable.is_line()) {
         drawablePainter_->draw_projected_line(drawable.line_part(), drawable.color,
                                               drawable.fullbright, position, worldScale_,

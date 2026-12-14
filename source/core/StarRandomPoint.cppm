@@ -55,7 +55,19 @@ public:
     template <typename PointCallback>
     requires point_callback<PointCallback, PointData>
     [[nodiscard]] std::expected<PointSet, StarException> generate(Poly const& area,
-                                                                  PointCallback&& callback);
+                                                                  PointCallback&& callback) {
+        PointSet result;
+        if (auto generated = generate_into(result, area, std::forward<PointCallback>(callback));
+            !generated)
+            return std::unexpected(std::move(generated.error()));
+        return result;
+    }
+
+    // Replace the output, retaining its capacity. A failed query leaves no partial cells.
+    template <typename PointCallback>
+    requires point_callback<PointCallback, PointData>
+    [[nodiscard]] std::expected<void, StarException>
+    generate_into(PointSet& result, Poly const& area, PointCallback&& callback);
 private:
     HashTtlCache<Sector, PointSet> cache_;
 
@@ -81,9 +93,10 @@ template <typename PointData, finite_classifiable DataType>
 requires std::is_constructible_v<PointData, PointData const&>
 template <typename PointCallback>
 requires point_callback<PointCallback, PointData>
-auto Random2dPointGenerator<PointData, DataType>::generate(Poly const& area,
-                                                           PointCallback&& callback)
-    -> std::expected<PointSet, StarException> {
+auto Random2dPointGenerator<PointData, DataType>::generate_into(PointSet& result, Poly const& area,
+                                                                PointCallback&& callback)
+    -> std::expected<void, StarException> {
+    result.clear();
     if (!cellSizeValid_)
         return std::unexpected(
             StarException("Point generator cell size must be finite and positive"));
@@ -96,10 +109,9 @@ auto Random2dPointGenerator<PointData, DataType>::generate(Poly const& area,
             return std::unexpected(
                 StarException("Point generator area coordinates must be finite"));
     }
-    PointSet result;
     if (area.empty()) {
         cache_.cleanup();
-        return result;
+        return {};
     }
 
     auto bound = area.bounding_box();
@@ -211,8 +223,10 @@ auto Random2dPointGenerator<PointData, DataType>::generate(Poly const& area,
                                    }
                                    return sectorPoints;
                                });
-                if (!points)
+                if (!points) {
+                    result.clear();
                     return std::unexpected(std::move(points.error()));
+                }
                 result.append_range(std::as_const(points->get()));
             }
             if (y == *yMax)
@@ -223,7 +237,7 @@ auto Random2dPointGenerator<PointData, DataType>::generate(Poly const& area,
             break;
         ++x;
     }
-    return result;
+    return {};
 }
 
 }  // namespace Star

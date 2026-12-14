@@ -413,29 +413,12 @@ std::expected<void, StarException> TitleScreen::render(float interpolation) {
     float pixelRatioBasis = screenSize[1] / 1080.0f;
     float starAndDebrisRatio = std::lerp(pixelRatioBasis * 2.0f, pixelRatio, 0.0625f);
     float orbiterAndPlanetRatio = std::lerp(pixelRatioBasis * 3.0f, pixelRatio, 0.125f);
-    if (auto r = environmentPainter_->render_stars(starAndDebrisRatio, screenSize, skyRenderData);
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = environmentPainter_->render_debris_fields(starAndDebrisRatio, screenSize,
-                                                           skyRenderData);
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = environmentPainter_->render_back_orbiters(orbiterAndPlanetRatio, screenSize,
-                                                           skyRenderData);
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = environmentPainter_->render_planet_horizon(orbiterAndPlanetRatio, screenSize,
-                                                            skyRenderData);
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = environmentPainter_->render_sky(screenSize, skyRenderData); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = environmentPainter_->render_front_orbiters(orbiterAndPlanetRatio, screenSize,
-                                                            skyRenderData);
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = renderer_->flush(); !r)
-        return std::unexpected(std::move(r.error()));
+    if (auto result = environmentPainter_
+                          ->render_environment(screenSize, starAndDebrisRatio,
+                                               orbiterAndPlanetRatio, skyRenderData,
+                                               EnvironmentPainter::BackOrbiters::BehindHorizon);
+        !result)
+        return result;
     renderer_->render(
         render_flat_rect(RectF(0, 0, screenSize[0], screenSize[1]), skyBackdropDarken_, 0.0f));
     if (auto r = renderer_->flush(); !r)

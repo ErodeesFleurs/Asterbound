@@ -2,68 +2,24 @@ import std;
 import star.json;
 import star.format;
 import star.json_extra;
-import star.id_map;
 import star.color;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
 import star.directives;
 import star.vector;
-import star.bi_map;
-import star.image;
 import star.poly;
 import star.game_types;
 import star.string;
 import star.asset_path;
 import star.random;
-import star.weighted_pool;
-import star.casting;
-import star.strong_typedef;
-import star.listener;
 import star.perlin;
 import star.random_point;
 import star.lexical_cast;
-import star.time;
-import star.logging;
 import star.math_common;
-import star.set;
-import star.worker_pool;
-
-import star.sector_array_2d;
-
-import star.tile_damage;
-import star.plant_database;
 import star.parallax;
-import star.collision_block;
-import star.liquid_types;
-import star.tile_sector_array;
-import star.force_regions;
-import star.world_parameters;
-import star.celestial_parameters;
-import star.world_layout;
-import star.collision_generator;
-import star.world_tiles;
-import star.drawable;
-import star.entity_rendering_types;
 import star.sky_types;
-import star.celestial_coordinate;
 import star.sky_parameters;
 import star.sky_render_data;
-import star.animation;
-import star.particle;
-import star.weather_types;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.cellular_light_array;
-import star.cellular_lighting;
 import star.world_render_data;
 import star.ref_ptr;
 import star.renderer;
@@ -76,24 +32,6 @@ import star.world_camera;
 import star.static_random;
 import star.matrix3;
 namespace Star {
-
-float const EnvironmentPainter::SUNRISE_TIME = 0.072f;
-float const EnvironmentPainter::SUNSET_TIME = 0.42f;
-float const EnvironmentPainter::SUN_FADE_RATE = 0.07f;
-float const EnvironmentPainter::MAX_FADE = 0.3f;
-float const EnvironmentPainter::RAY_PERLIN_FREQUENCY =
-    0.005f;  // Arbitrary, part of using the Perlin as a PRNG
-float const EnvironmentPainter::RAY_PERLIN_AMPLITUDE = 2;
-int const EnvironmentPainter::RAY_COUNT = 60;
-float const EnvironmentPainter::RAY_MIN_WIDTH = 0.8f;          // % of its sector
-float const EnvironmentPainter::RAY_WIDTH_VARIANCE = 5.0265f;  // % of its sector
-float const EnvironmentPainter::RAY_ANGLE_VARIANCE = 6.2832f;  // Radians
-float const EnvironmentPainter::SUN_RADIUS = 50;
-float const EnvironmentPainter::RAY_COLOR_DEPENDENCE_LEVEL = 3.0f;
-float const EnvironmentPainter::RAY_COLOR_DEPENDENCE_SCALE = 0.00625f;
-float const EnvironmentPainter::RAY_UNSCALED_ALPHA_VARIANCE = 2.0943f;
-float const EnvironmentPainter::RAY_MIN_UNSCALED_ALPHA = 1;
-Vec3B const EnvironmentPainter::RAY_COLOR = Vec3B(255, 255, 200);
 
 EnvironmentPainter::EnvironmentPainter(ConstructionKey, Root& root,
                                        std::shared_ptr<Renderer> renderer, PerlinF&& rayPerlin)
@@ -137,6 +75,41 @@ std::expected<std::int64_t, StarException> EnvironmentPainter::begin_frame() {
     return *timeout;
 }
 
+std::expected<void, StarException>
+EnvironmentPainter::render_environment(Vec2F screenSize, float fieldRatio, float orbiterRatio,
+                                       SkyRenderData const& sky, BackOrbiters order) {
+    if (auto result = render_stars(fieldRatio, screenSize, sky); !result)
+        return result;
+    if (auto result = render_debris_fields(fieldRatio, screenSize, sky); !result)
+        return result;
+    if (order == BackOrbiters::BehindHorizon) {
+        if (auto result = render_back_orbiters(orbiterRatio, screenSize, sky); !result)
+            return result;
+    }
+    if (auto result = render_planet_horizon(orbiterRatio, screenSize, sky); !result)
+        return result;
+    if (auto result = render_sky(screenSize, sky); !result)
+        return result;
+    // Both orbiter passes flush even when empty; no extra caller flush is needed.
+    if (auto result = render_front_orbiters(orbiterRatio, screenSize, sky); !result)
+        return result;
+    if (order == BackOrbiters::InFrontOfSky)
+        return render_back_orbiters(orbiterRatio, screenSize, sky);
+    return {};
+}
+
+namespace {
+template <typename T>
+void prepare_field_area(Polygon<T>& area, Rect<T> const& bounds, Vector<T, 2> const& center,
+                        float rotation) {
+    // Reuse the four vertices while mapping the padded viewport back to the random grid.
+    area.vertices().assign({bounds.min(), {bounds.x_max(), bounds.y_min()}, bounds.max(),
+                            {bounds.x_min(), bounds.y_max()}});
+    if (rotation != 0)
+        area.rotate(-rotation, center);
+}
+}  // namespace
+
 std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelRatio,
                                                                     Vec2F const& screenSize,
                                                                     SkyRenderData const& sky) {
@@ -165,12 +138,15 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
         for (auto const& type : sky.star_types()) {
             for (std::size_t frame = 0; frame < frameCount; ++frame, ++index) {
                 auto& slot = stars.textures[index];
-                if (!slot) {
+                if (!slot.texture) {
                     auto texture = textureGroup_->load_texture(type + ":" + Star::to_string(frame));
                     if (!texture)
                         return std::unexpected(std::move(texture.error()));
-                    slot = std::move(*texture);
-                    ready &= bool(slot);
+                    slot.texture = std::move(*texture);
+                    if (slot.texture)
+                        slot.size = Vec2F(slot.texture->size());
+                    else
+                        ready = false;
                 }
             }
         }
@@ -181,48 +157,53 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
     Vec2F viewSize = screenSize / pixelRatio;
     Vec2F viewCenter = viewSize / 2;
     Vec2F viewMin = sky.starOffset - viewCenter;
-    PolyF field = PolyF(RectF::with_size(viewMin, viewSize).padded(stars.screenBuffer));
-    field.rotate(-sky.starRotation, sky.starOffset);
+    prepare_field_area(stars.area, RectF::with_size(viewMin, viewSize).padded(stars.screenBuffer),
+                       sky.starOffset, sky.starRotation);
 
     Mat3F transform = Mat3F::identity();
     transform.translate(-viewMin);
     transform.rotate(sky.starRotation, viewCenter);
 
-    auto points =
-        stars.generator
-            .generate(field, [&](RandomSource& rand) -> std::expected<StarPoint, StarException> {
-                std::size_t row = rand.next_u32() % stars.typeCount * frameCount;
-                auto frame = rand.next_u32() % frameCount;
-                auto twinkle = rand.uniform_float(stars.twinkleMin, stars.twinkleMax);
-                if (!twinkle)
-                    return std::unexpected(std::move(twinkle.error()));
-                return StarPoint(row, frame + *twinkle);
-            });
-    if (!points)
-        return std::unexpected(std::move(points.error()));
+    auto generated = stars.generator.generate_into(
+        stars.points, stars.area, [&](RandomSource& rand) -> std::expected<StarPoint, StarException> {
+            std::size_t row = rand.next_u32() % stars.typeCount * frameCount;
+            // Even a static atlas consumes both draws to preserve subsequent positions.
+            auto frame = rand.next_u32() % frameCount;
+            auto twinkle = rand.uniform_float(stars.twinkleMin, stars.twinkleMax);
+            if (!twinkle)
+                return std::unexpected(std::move(twinkle.error()));
+            return StarPoint(row, frame + *twinkle);
+        });
+    if (!generated)
+        return std::unexpected(std::move(generated.error()));
 
     RectF viewRect = RectF::with_size(Vec2F(), viewSize).padded(stars.screenBuffer);
     auto& primitives = renderer_->immediate_primitives();
-    constexpr double FRAME_LIMIT = double(std::numeric_limits<std::size_t>::max() / 2 + 1) * 2;
-    for (auto const& [point, star] : *points) {
+    auto frame_index = [&](float offset) -> std::size_t {
+        if (frameCount == 1)
+            return 0;
+        constexpr double FRAME_LIMIT = double(std::numeric_limits<std::size_t>::max() / 2 + 1) * 2;
+        double phase = sky.epochTime + offset;
+        // Keep legacy truncation followed by integer modulo in its defined domain.
+        if (phase > -1.0 && phase < FRAME_LIMIT)
+            return static_cast<std::size_t>(phase) % frameCount;
+        // Reduce before narrowing when absolute time is outside that domain.
+        double wrapped = std::fmod(std::trunc(phase), double(frameCount));
+        auto magnitude = static_cast<std::size_t>(std::abs(wrapped));
+        return wrapped < 0 && magnitude != 0 ? frameCount - magnitude : magnitude;
+    };
+    for (auto const& [point, star] : stars.points) {
         Vec2F screenPos = transform.transform_point(point);
         if (!viewRect.contains(screenPos))
             continue;
-        double phase = sky.epochTime + star.second;
-        std::size_t frame;
-        if (phase > -1.0 && phase < FRAME_LIMIT) {
-            // Keep legacy truncation followed by integer modulo in its defined domain.
-            frame = static_cast<std::size_t>(phase) % frameCount;
-        } else {
-            // Reduce before narrowing when absolute time is outside that domain.
-            double wrapped = std::fmod(std::trunc(phase), double(frameCount));
-            auto magnitude = static_cast<std::size_t>(std::abs(wrapped));
-            frame = wrapped < 0 && magnitude != 0 ? frameCount - magnitude : magnitude;
-        }
-        if (auto const& texture = stars.textures[star.first + frame])
-            primitives.emplace_back(std::in_place_type_t<RenderQuad>(), texture,
-                                    screenPos * pixelRatio - Vec2F(texture->size()) / 2, 1.0, color,
-                                    0.0f);
+        auto const& [texture, size] = stars.textures[star.first + frame_index(star.second)];
+        if (!texture)
+            continue;
+        Vec2F low = screenPos * pixelRatio - size / 2;
+        Vec2F high = low + size;
+        primitives.emplace_back(std::in_place_type_t<RenderQuad>(), texture, low, Vec2F(),
+                                Vec2F(high[0], low[1]), Vec2F(size[0], 0), high, size,
+                                Vec2F(low[0], high[1]), Vec2F(0, size[1]), color, 0.0f);
     }
     return renderer_->flush();
 }
@@ -253,7 +234,8 @@ EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSi
 
     Vec2F viewSize = screenSize / pixelRatio;
     Vec2F viewCenter = viewSize / 2;
-    Vec2D viewMin = Vec2D(sky.starOffset - viewCenter);
+    Vec2D viewMin = Vec2D(sky.starOffset) - Vec2D(viewCenter);
+    RectF viewRect(Vec2F(), viewSize);
     Mat3F rotation = Mat3F::rotation(sky.starRotation, viewCenter);
     for (auto& field : cache.fields) {
         if (!field.screenBuffer) {
@@ -263,34 +245,35 @@ EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSi
                 continue;
         }
         Vec2D positionOffset = viewMin + field.offsetVelocity * sky.epochTime;
-        PolyD area =
-            PolyD(RectD::with_size(positionOffset, Vec2D(viewSize)).padded(*field.screenBuffer));
-        auto points =
-            field.generator
-                .generate(area,
-                          [&](RandomSource& rand) -> std::expected<DebrisPoint, StarException> {
-                              if (field.options.empty())
-                                  return std::unexpected(
-                                      SkyException("Cannot sample an empty debris image list"));
-                              // Match sample_ref's inclusive index draw before drawing angular velocity.
-                              auto index = static_cast<std::size_t>(
-                                  rand.uniform_uint(field.options.size() - 1));
-                              auto angularVelocity =
-                                  rand.uniform_float(field.angularRange[0], field.angularRange[1]);
-                              if (!angularVelocity)
-                                  return std::unexpected(std::move(angularVelocity.error()));
-                              return DebrisPoint(index, *angularVelocity);
-                          });
-        if (!points)
-            return std::unexpected(std::move(points.error()));
-        for (auto const& [point, debris] : *points) {
-            Vec2F position = rotation.transform_point(Vec2F(point - positionOffset));
+        // Rotate in view space first, then add the moving field's double-precision origin.
+        prepare_field_area(cache.area, RectD(viewRect).padded(*field.screenBuffer),
+                           Vec2D(viewCenter), sky.starRotation);
+        cache.area.translate(positionOffset);
+        auto generated = field.generator.generate_into(
+            cache.points, cache.area,
+            [&](RandomSource& rand) -> std::expected<DebrisPoint, StarException> {
+                if (field.options.empty())
+                    return std::unexpected(SkyException("Cannot sample an empty debris image list"));
+                // Match sample_ref's inclusive index draw before drawing angular velocity.
+                auto index = static_cast<std::size_t>(rand.uniform_uint(field.options.size() - 1));
+                auto angularVelocity = rand.uniform_float(field.angularRange[0], field.angularRange[1]);
+                if (!angularVelocity)
+                    return std::unexpected(std::move(angularVelocity.error()));
+                return DebrisPoint(index, *angularVelocity);
+            });
+        if (!generated)
+            return std::unexpected(std::move(generated.error()));
+        for (auto const& [point, debris] : cache.points) {
+            // The generator returns complete cells. Even culled points must validate their phase.
             double phase = constants::DEGREES_TO_RADIANS * debris.second * sky.epochTime;
             if (!is_finite(phase))
                 return std::unexpected(SkyException("Debris rotation overflow"));
+            auto const& option = field.options[debris.first];
+            Vec2F position = rotation.transform_point(Vec2F(point - positionOffset));
+            if (!viewRect.padded(option.radius).contains(position))
+                continue;
             float angle = std::fmod(phase, std::numbers::pi * 2) + sky.starRotation;
-            draw_orbiter_quad_(field.options[debris.first].texture, position * pixelRatio, 1.0f,
-                               pixelRatio, angle, 1.0f);
+            draw_orbiter_quad_(option.texture, position * pixelRatio, 1.0f, pixelRatio, angle, 1.0f);
         }
     }
     return renderer_->flush();
@@ -299,14 +282,7 @@ EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSi
 std::expected<void, StarException>
 EnvironmentPainter::render_back_orbiters(float pixelRatio, Vec2F const& screenSize,
                                          SkyRenderData const& sky) {
-    auto orbiters = sky.back_orbiters(screenSize / pixelRatio);
-    if (!orbiters)
-        return std::unexpected(std::move(orbiters.error()));
-    for (auto const& orbiter : *orbiters) {
-        if (auto result = draw_orbiter_(pixelRatio, screenSize, sky, orbiter); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    return renderer_->flush();
+    return draw_orbiters_(pixelRatio, screenSize, sky, SkyRenderData::OrbiterLayer::Back);
 }
 
 std::expected<void, StarException>
@@ -341,18 +317,24 @@ EnvironmentPainter::render_planet_horizon(float pixelRatio, Vec2F const& screenS
     Vec2F center = planetHorizon.center * pixelRatio;
 
     auto& primitives = renderer_->immediate_primitives();
+    float const cosine = std::cos(planetHorizon.rotation);
+    float const sine = std::sin(planetHorizon.rotation);
+    auto rotate = [&](Vec2F point) {
+        auto const delta = point - center;
+        return Vec2F(delta[0] * cosine - delta[1] * sine, delta[0] * sine + delta[1] * cosine) +
+               center;
+    };
     auto drawHorizonHalf = [&](TexturePtr texture, bool leftHalf) {
         Vec2F textureSize(texture->size());
         Vec2F layerPosition = center;
         if (leftHalf)
             layerPosition[0] -= textureSize[0] * planetPixelRatio;
         auto rect = RectF::with_size(layerPosition, textureSize * planetPixelRatio);
-        PolyF image = PolyF(rect);
-        image.rotate(planetHorizon.rotation, center);
-
-        primitives.emplace_back(std::in_place_type_t<RenderQuad>(), std::move(texture), image[0],
-                                Vec2F(0, 0), image[1], Vec2F(textureSize[0], 0), image[2],
-                                Vec2F(textureSize[0], textureSize[1]), image[3],
+        auto const& low = rect.min();
+        auto const& high = rect.max();
+        primitives.emplace_back(std::in_place_type_t<RenderQuad>(), std::move(texture), rotate(low),
+                                Vec2F(), rotate({high[0], low[1]}), Vec2F(textureSize[0], 0),
+                                rotate(high), textureSize, rotate({low[0], high[1]}),
                                 Vec2F(0, textureSize[1]), Vec4B::filled(255), 0.0f);
     };
 
@@ -367,46 +349,123 @@ EnvironmentPainter::render_planet_horizon(float pixelRatio, Vec2F const& screenS
 std::expected<void, StarException>
 EnvironmentPainter::render_front_orbiters(float pixelRatio, Vec2F const& screenSize,
                                           SkyRenderData const& sky) {
-    auto orbiters = sky.front_orbiters(screenSize / pixelRatio);
-    if (!orbiters)
-        return std::unexpected(std::move(orbiters.error()));
-    for (auto const& orbiter : *orbiters) {
-        if (auto result = draw_orbiter_(pixelRatio, screenSize, sky, orbiter); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    return renderer_->flush();
+    return draw_orbiters_(pixelRatio, screenSize, sky, SkyRenderData::OrbiterLayer::Front);
 }
 
 std::expected<void, StarException> EnvironmentPainter::render_sky(Vec2F const& screenSize,
                                                                   SkyRenderData const& sky) {
     auto& primitives = renderer_->immediate_primitives();
+    auto const bottom = sky.bottomRectColor.to_rgba();
+    auto const top = sky.topRectColor.to_rgba();
     primitives.emplace_back(std::in_place_type_t<RenderQuad>(), TexturePtr(),
-                            RenderVertex{Vec2F(0, 0), Vec2F(), sky.bottomRectColor.to_rgba(), 0.0f},
-                            RenderVertex{Vec2F(screenSize[0], 0), Vec2F(),
-                                         sky.bottomRectColor.to_rgba(), 0.0f},
-                            RenderVertex{screenSize, Vec2F(), sky.topRectColor.to_rgba(), 0.0f},
-                            RenderVertex{Vec2F(0, screenSize[1]), Vec2F(),
-                                         sky.topRectColor.to_rgba(), 0.0f});
+                            RenderVertex{Vec2F(), Vec2F(), bottom, 0.0f},
+                            RenderVertex{Vec2F(screenSize[0], 0), Vec2F(), bottom, 0.0f},
+                            RenderVertex{screenSize, Vec2F(), top, 0.0f},
+                            RenderVertex{Vec2F(0, screenSize[1]), Vec2F(), top, 0.0f});
 
-    // Flash overlay for Interstellar travel
-    Vec4B flashColor = sky.flashColor.to_rgba();
-    primitives.emplace_back(std::in_place_type_t<RenderQuad>(), RectF(Vec2F(), screenSize),
-                            flashColor, 0.0f);
+    auto const flash = sky.flashColor.to_rgba();
+    if (flash[3] != 0)
+        primitives.emplace_back(std::in_place_type_t<RenderQuad>(), RectF(Vec2F(), screenSize),
+                                flash, 0.0f);
 
     return renderer_->flush();
 }
 
-// TODO: Fix this to work with decimal zoom levels. Currently, the clouds shake rapidly when interpolating between zoom levels.
-std::expected<void, StarException>
-EnvironmentPainter::render_parallax_layers(Vec2F worldPosition, WorldCamera const& camera,
-                                           std::span<ParallaxLayerSample const> layers,
-                                           SkyRenderData const& sky) {
-    auto& primitives = renderer_->immediate_primitives();
-    auto pixelRatio = camera.pixel_ratio();
+AssetPath const& EnvironmentPainter::ParallaxPaths::sizing_path(ParallaxLayer const& layer) {
+    // Samples borrow their layers. Compare owned values, not addresses that may be
+    // reused when the sorted set of biome and weather layers changes.
+    bool animated = layer.frameNumber > 1;
+    if (animated != frameZero.has_value() || directives != layer.directives ||
+        !std::ranges::equal(sources, layer.textures, {}, &Source::name)) {
+        directives = layer.directives;
+        sources.clear();
+        sources.reserve(layer.textures.size());
+        for (auto const& name : layer.textures) {
+            auto& source = sources.emplace_back(name, AssetPath(name));
+            source.path.directives += directives;
+            if (animated)
+                source.path.subPath.emplace("0");
+        }
+        frame = 0;
+        if (animated)
+            frameZero.emplace(sources.front().path);
+        else
+            frameZero.reset();
+    }
+    return frameZero ? *frameZero : sources.front().path;
+}
+
+void EnvironmentPainter::ParallaxPaths::select_frame(unsigned nextFrame) {
+    if (frame == nextFrame)
+        return;
+    frame = nextFrame;
+    auto name = Star::to_string(frame);
+    for (auto& source : sources)
+        source.path.subPath.emplace(name);
+}
+
+namespace {
+
+struct ParallaxAxis {
+    std::int64_t first;
+    std::int64_t last;
+    double origin;
+    double stride;
+
+    float edge(std::int64_t index, double fraction = 0) const {
+        return static_cast<float>(origin + (double(index - first) + fraction) * stride);
+    }
+};
+
+struct ParallaxGrid {
+    ParallaxAxis columns;
+    ParallaxAxis rows;
+    double bottomCrop = 0;
+    double topCrop = 0;
+};
+
+std::optional<ParallaxGrid> parallax_grid(Vec2F worldPosition, WorldCamera const& camera,
+                                          ParallaxLayerSample const& sample,
+                                          SkyRenderData const& sky, Vec2F textureSize) {
+    auto const& layer = sample.layer.get();
     auto screenSize = camera.screen_size();
-    SmallList<TexturePtr, 4> textures;
-    auto firstRejectedRow = [](std::int64_t begin, std::int64_t end,
-                               std::predicate<std::int64_t> auto before) {
+    ParallaxGrid grid;
+    for (auto axis : {0u, 1u}) {
+        double extent = textureSize[axis];
+        double offset = sample.parallaxOffset[axis];
+        if (sample.speed[axis] != 0) {
+            double drift = std::fmod(sample.speed[axis] * (sky.epochTime / sky.dayLength), extent);
+            offset = std::fmod(offset + drift, extent);
+        }
+
+        // The image grid does not depend on zoom. Scale only the displacement
+        // from the camera, retaining its sub-tile phase even far from the origin.
+        double position = double(worldPosition[axis]) - (axis == 1 ? layer.verticalOrigin : 0.0f);
+        double center = (position * TILE_PIXELS / layer.parallaxValue[axis] + offset) / extent;
+        double stride = extent * camera.pixel_ratio();
+        double midpoint = screenSize[axis] * 0.5;
+        double radius = midpoint / stride;
+        double first = std::floor(center - radius);
+        double last = std::ceil(center + radius);
+        auto finite = classify_finite(first, last);
+        if (!finite[0] || !finite[1] || first > last ||
+            first < std::numeric_limits<std::int32_t>::min() ||
+            last > std::numeric_limits<std::int32_t>::max())
+            return {};
+        if (!layer.repeat[axis]) {
+            if (first > 0 || last < 0)
+                return {};
+            first = last = 0;
+        }
+        auto& range = axis == 0 ? grid.columns : grid.rows;
+        range = {static_cast<std::int64_t>(first), static_cast<std::int64_t>(last),
+                 midpoint + (first - center) * stride, stride};
+    }
+
+    auto& rows = grid.rows;
+    auto firstRejectedRow = [&](std::predicate<std::int64_t> auto before) {
+        auto begin = rows.first;
+        auto end = rows.last + 1;
         while (begin < end) {
             auto middle = std::midpoint(begin, end);
             if (before(middle))
@@ -417,280 +476,244 @@ EnvironmentPainter::render_parallax_layers(Vec2F worldPosition, WorldCamera cons
         return begin;
     };
 
-    for (auto const& sample : layers) {
+    // Keep the legacy float comparisons. An exact bottom limit includes the
+    // whole preceding row; only a fractional limit carves pixels out of it.
+    if (layer.tileLimitBottom) {
+        float limit = (sample.parallaxOffset[1] - *layer.tileLimitBottom) / textureSize[1];
+        if (!is_finite(limit))
+            return {};
+        if (float(rows.first + 1) < limit) {
+            auto first = firstRejectedRow([&](std::int64_t y) { return float(y + 1) < limit; });
+            rows.origin += (first - rows.first) * rows.stride;
+            rows.first = first;
+        }
+        if (float(rows.first) < limit)
+            grid.bottomCrop = fractional_part(limit);
+    }
+    if (layer.tileLimitTop) {
+        float limit = (sample.parallaxOffset[1] - *layer.tileLimitTop) / textureSize[1];
+        if (!is_finite(limit))
+            return {};
+        if (float(rows.last) > limit)
+            rows.last = firstRejectedRow([&](std::int64_t y) { return float(y) <= limit; }) - 1;
+        if (float(rows.last + 1) > limit)
+            grid.topCrop = 1.0 - fractional_part(limit);
+    }
+    if (rows.first > rows.last)
+        return {};
+    return grid;
+}
+
+void draw_parallax_grid(List<RenderPrimitive>& primitives, ParallaxGrid const& grid,
+                        SmallList<TexturePtr, 4> const& textures, Vec2F textureSize,
+                        ParallaxLayerSample const& sample, SkyRenderData const& sky) {
+    auto const& layer = sample.layer.get();
+    auto alpha = static_cast<std::uint8_t>(std::floor(255 * std::clamp(sample.alpha, 0.0f, 1.0f)));
+    Vec4B color(layer.unlit || layer.lightMapped ? Vec3B(255, 255, 255)
+                                                 : sky.environmentLight.to_rgb(),
+                alpha);
+    float lightMultiplier = !layer.unlit && layer.lightMapped ? 1.0f : 0.0f;
+
+    // Share each projected edge with its neighbor. Clipping removes the
+    // opposite end of the V interval, keeping the remaining texels unscaled.
+    auto const& [columns, rows, bottomCrop, topCrop] = grid;
+    float bottom = rows.edge(rows.first, bottomCrop);
+    float left = columns.edge(columns.first);
+    for (auto y = rows.first; y <= rows.last; ++y) {
+        double crop = y == rows.last ? topCrop : 0;
+        float top = rows.edge(y + 1, -crop);
+        if (top <= bottom) {
+            bottom = top;
+            continue;
+        }
+        float vMin = static_cast<float>(textureSize[1] * crop);
+        float vMax = static_cast<float>(textureSize[1] * (y == rows.first ? 1 - bottomCrop : 1));
+        float xMin = left;
+        for (auto x = columns.first; x <= columns.last; ++x) {
+            float xMax = columns.edge(x + 1);
+            RenderVertex bottomLeft{{xMin, bottom}, {0, vMin}, color, lightMultiplier};
+            RenderVertex bottomRight{{xMax, bottom}, {textureSize[0], vMin}, color, lightMultiplier};
+            RenderVertex topRight{{xMax, top}, {textureSize[0], vMax}, color, lightMultiplier};
+            RenderVertex topLeft{{xMin, top}, {0, vMax}, color, lightMultiplier};
+            // Translucent layers must stay in row, column, then source order.
+            for (auto const& texture : textures)
+                primitives.emplace_back(std::in_place_type_t<RenderQuad>(), texture, bottomLeft,
+                                        bottomRight, topRight, topLeft);
+            xMin = xMax;
+        }
+        bottom = top;
+    }
+}
+
+}  // namespace
+
+std::expected<void, StarException>
+EnvironmentPainter::render_parallax_layers(Vec2F worldPosition, WorldCamera const& camera,
+                                           std::span<ParallaxLayerSample const> layers,
+                                           SkyRenderData const& sky) {
+    auto& primitives = renderer_->immediate_primitives();
+    SmallList<TexturePtr, 4> textures;
+    parallaxPaths_.resize(layers.size());
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        auto const& sample = layers[i];
         if (sample.alpha == 0 || !is_finite(sample.alpha))
             continue;
         auto const& layer = sample.layer.get();
+        if (auto first = layer.textures.first(); !first)
+            return std::unexpected(std::move(first.error()));
 
-        auto firstTexture = layer.textures.first();
-        if (!firstTexture)
-            return std::unexpected(std::move(firstTexture.error()));
-        AssetPath firstPath = firstTexture->get();
-        firstPath.directives += layer.directives;
-        bool animated = layer.frameNumber > 1;
-        if (animated)
-            firstPath.subPath.emplace("0");
-        // Frame zero determines tiling geometry regardless of the displayed frame.
-        auto sizingTexture = textureGroup_->load_texture(firstPath);
+        // Cache only paths. Frame zero still sizes every presentation, including
+        // the first one after a reload, and pending textures are retried below.
+        auto& paths = parallaxPaths_[i];
+        auto sizingTexture = textureGroup_->load_texture(paths.sizing_path(layer));
         if (!sizingTexture)
             return std::unexpected(std::move(sizingTexture.error()));
         Vec2F textureSize((*sizingTexture)->size());
-        Vec2F tileSize = textureSize * pixelRatio;
-
-        Vec2F pixelOffset = sample.parallaxOffset * pixelRatio;
-        for (auto axis : {0u, 1u}) {
-            if (sample.speed[axis] != 0) {
-                double drift =
-                    std::fmod(double(sample.speed[axis]) * (sky.epochTime / double(sky.dayLength)),
-                              double(textureSize[axis]));
-                pixelOffset[axis] =
-                    std::fmod(pixelOffset[axis] + drift * pixelRatio, tileSize[axis]);
-            }
-        }
-
-        // Parallax space is a grid in which each cell is one image.
-        Vec2F cameraCenter = worldPosition - Vec2F(0.0f, layer.verticalOrigin);
-        cameraCenter = Vec2F((((cameraCenter[0] / tileSize[0]) * TILE_PIXELS) * pixelRatio) /
-                                 layer.parallaxValue[0],
-                             (((cameraCenter[1] / tileSize[1]) * TILE_PIXELS) * pixelRatio) /
-                                 layer.parallaxValue[1]);
-        float screenWidth = screenSize[0] / tileSize[0];
-        float screenHeight = screenSize[1] / tileSize[1];
-        float screenLeft = cameraCenter[0] - screenWidth / 2.0;
-        float screenBottom = cameraCenter[1] - screenHeight / 2.0;
-        Vec2F screenOffset = pixelOffset.piecewise_divide(tileSize);
-
-        float left = std::floor(screenLeft + screenOffset[0]);
-        float bottom = std::floor(screenBottom + screenOffset[1]);
-        float right = std::ceil(screenLeft + screenWidth + screenOffset[0]);
-        float top = std::ceil(screenBottom + screenHeight + screenOffset[1]);
-        auto validTileIndex = [](float index) {
-            return double(index) >= std::numeric_limits<std::int32_t>::min() &&
-                   double(index) <= std::numeric_limits<std::int32_t>::max();
-        };
-        auto finiteBounds = classify_finite(left, bottom, right, top);
-        if (!std::ranges::all_of(finiteBounds, std::identity{}) || !validTileIndex(left) ||
-            !validTileIndex(bottom) || !validTileIndex(right) || !validTileIndex(top))
+        auto grid = parallax_grid(worldPosition, camera, sample, sky, textureSize);
+        if (!grid)
             continue;
 
-        // Keep the original screen-relative anchor while narrowing the submitted
-        // range. Widen before subtracting indices or advancing past an endpoint.
-        auto screenX = static_cast<std::int64_t>(left);
-        auto screenY = static_cast<std::int64_t>(bottom);
-        auto minX = screenX;
-        auto minY = screenY;
-        auto maxX = static_cast<std::int64_t>(right);
-        auto maxY = static_cast<std::int64_t>(top);
-        if (!layer.repeat[0]) {
-            minX = std::max(minX, std::int64_t{0});
-            maxX = std::min(maxX, std::int64_t{0});
-        }
-        if (!layer.repeat[1]) {
-            minY = std::max(minY, std::int64_t{0});
-            maxY = std::min(maxY, std::int64_t{0});
-        }
-        float tileLimitTop = top;
-        if (layer.tileLimitTop)
-            tileLimitTop = (sample.parallaxOffset[1] - *layer.tileLimitTop) / textureSize[1];
-        float tileLimitBottom = bottom;
-        if (layer.tileLimitBottom)
-            tileLimitBottom = (sample.parallaxOffset[1] - *layer.tileLimitBottom) / textureSize[1];
-
-        auto finiteLimits = classify_finite(tileLimitTop, tileLimitBottom);
-        if (!finiteLimits[0] || !finiteLimits[1] || minX > maxX || minY > maxY)
-            continue;
-        // Keep the legacy float comparisons, including at large indices where
-        // consecutive integers round to the same float.
-        if (float(minY + 1) < tileLimitBottom)
-            minY = firstRejectedRow(minY, maxY + 1,
-                                    [&](std::int64_t y) { return float(y + 1) < tileLimitBottom; });
-        if (float(maxY) > tileLimitTop)
-            maxY = firstRejectedRow(minY, maxY + 1,
-                                    [&](std::int64_t y) { return float(y) <= tileLimitTop; }) -
-                   1;
-        if (minY > maxY)
-            continue;
-
-        auto frame = animated ? layer.animation_frame(sky.epochTime) : 0u;
-        String frameName;
-        if (animated)
-            frameName = Star::to_string(frame);
+        if (paths.frameZero)
+            paths.select_frame(layer.animation_frame(sky.epochTime));
         textures.clear();
-        for (auto source = layer.textures.begin(); source != layer.textures.end(); ++source) {
-            bool first = source == layer.textures.begin();
-            if (first && !frame) {
-                textures.emplace_back(std::move(*sizingTexture));
-                continue;
-            }
-            AssetPath path = first ? std::move(firstPath) : AssetPath(*source);
-            if (!first)
-                path.directives += layer.directives;
-            if (animated)
-                path.subPath.emplace(frameName);
-            auto texture = textureGroup_->try_texture(path);
+        std::size_t start = 0;
+        if (!paths.frame) {
+            textures.emplace_back(std::move(*sizingTexture));
+            start = 1;
+        }
+        for (auto j = start; j < paths.sources.size(); ++j) {
+            auto texture = textureGroup_->try_texture(paths.sources[j].path);
             if (!texture)
                 return std::unexpected(std::move(texture.error()));
-            // Do not pin a missing texture: the next presentation retries it.
             if (*texture)
                 textures.emplace_back(std::move(*texture));
         }
-        if (textures.empty())
-            continue;
-
-        auto alpha =
-            static_cast<std::uint8_t>(std::floor(255 * std::clamp(sample.alpha, 0.0f, 1.0f)));
-        Vec4B color(layer.unlit || layer.lightMapped ? Vec3B(255, 255, 255)
-                                                     : sky.environmentLight.to_rgb(),
-                    alpha);
-        float lightMultiplier = !layer.unlit && layer.lightMapped ? 1.0f : 0.0f;
-        // Keep the shipped floating-point grouping at seams: X adds the grid
-        // displacement before scaling; Y offsets the pixel-space row origin.
-        float gridLeft = float(screenX) - screenLeft;
-        float pixelBottom = (float(screenY) - screenBottom) * tileSize[1] - pixelOffset[1];
-
-        // Submission order matters for translucent textures: row, column, then
-        // source texture. Vertical geometry and UVs do not vary within a row.
-        for (auto y = minY; y <= maxY; ++y) {
-            float rowOrigin = pixelBottom;
-            RectF subImage = RectF::with_size(Vec2F(), textureSize);
-            if (tileLimitTop != top && float(y + 1) > tileLimitTop)
-                subImage.set_y_min(textureSize[1] * (1.0f - fractional_part(tileLimitTop)));
-            if (tileLimitBottom != bottom && float(y) < tileLimitBottom)
-                rowOrigin += fractional_part(tileLimitBottom) * tileSize[1];
-            float rowBottom = rowOrigin + (y - screenY) * tileSize[1];
-            auto drawSize = subImage.size() * pixelRatio;
-
-            for (auto x = minX; x <= maxX; ++x) {
-                float tileLeft = (gridLeft + (x - screenX)) * tileSize[0] - pixelOffset[0];
-                auto drawRect = RectF::with_size(Vec2F(tileLeft, rowBottom), drawSize);
-                RenderVertex bottomLeft{drawRect.min(), subImage.min(), color, lightMultiplier};
-                RenderVertex bottomRight{{drawRect.x_max(), drawRect.y_min()},
-                                         {subImage.x_max(), subImage.y_min()},
-                                         color,
-                                         lightMultiplier};
-                RenderVertex topRight{drawRect.max(), subImage.max(), color, lightMultiplier};
-                RenderVertex topLeft{{drawRect.x_min(), drawRect.y_max()},
-                                     {subImage.x_min(), subImage.y_max()},
-                                     color,
-                                     lightMultiplier};
-                for (auto const& texture : textures)
-                    primitives.emplace_back(std::in_place_type_t<RenderQuad>(), texture, bottomLeft,
-                                            bottomRight, topRight, topLeft);
-            }
-        }
+        if (!textures.empty())
+            draw_parallax_grid(primitives, *grid, textures, textureSize, sample, sky);
     }
 
     return renderer_->flush();
+}
+
+std::expected<void, StarException> EnvironmentPainter::append_ray_() {
+    constexpr float SECTOR_WIDTH = 2 * std::numbers::pi / RAY_COUNT;
+    auto i = rays_.size();
+    auto widthNoise = rayPerlin_.get(i * 25);
+    if (!widthNoise)
+        return std::unexpected(std::move(widthNoise.error()));
+    auto angleNoise = rayPerlin_.get(i * 314);
+    if (!angleNoise)
+        return std::unexpected(std::move(angleNoise.error()));
+
+    float width = SECTOR_WIDTH * (std::abs(*widthNoise) * RAY_WIDTH_VARIANCE + RAY_MIN_WIDTH);
+    float angle = i * SECTOR_WIDTH + *angleNoise * RAY_ANGLE_VARIANCE;
+    // Keep the original float products before adding the double-precision timer.
+    rays_.emplace_back(Vec2F::with_angle(angle + width), Vec2F::with_angle(angle), angle * 896,
+                       angle * 626);
+    return {};
+}
+
+std::expected<void, StarException>
+EnvironmentPainter::prepare_ray_style_(SkyRenderData const& sky) {
+    auto const& definition = *sky.definition;
+    auto dynamicImage = definition.settings.query_bool("sun.dynamicImage.enabled", false);
+    if (!dynamicImage)
+        return std::unexpected(std::move(dynamicImage.error()));
+    auto rayColorJson = definition.settings.query("sun.rayColor",
+                                                  JsonArray{RAY_COLOR[0], RAY_COLOR[1], RAY_COLOR[2]});
+    if (!rayColorJson)
+        return std::unexpected(std::move(rayColorJson.error()));
+    if (*dynamicImage && !definition.parameters.sunType.empty()) {
+        auto dynamicColor = definition.settings.query(
+            "sun.dynamicImage.rayColors." + definition.parameters.sunType, *rayColorJson);
+        if (!dynamicColor)
+            return std::unexpected(std::move(dynamicColor.error()));
+        rayColorJson = std::move(dynamicColor);
+    }
+    auto color = json_to_vec3b(*rayColorJson);
+    if (!color)
+        return std::unexpected(std::move(color.error()));
+    auto scale = definition.settings.query_float("sun.scale", 1.0f);
+    if (!scale)
+        return std::unexpected(std::move(scale.error()));
+    rayStyle_.emplace(sky.definition, *color, *scale);
+    return {};
 }
 
 std::expected<void, StarException> EnvironmentPainter::draw_rays_(float pixelRatio,
                                                                   SkyRenderData const& sky,
                                                                   Vec2F start, float length,
                                                                   double time, float alpha) {
-    // All magic constants are either 2PI or arbitrary to allow the Perlin to act
-    // as a PRNG.
-    float sectorWidth = 2 * std::numbers::pi / RAY_COUNT;  // Radians
-    Vec3B color = sky.topRectColor.to_rgb();
-    std::optional<RayStyle> style;
+    // Grow the painter's fixed pattern in draw order: the first noise checks precede
+    // style validation, and each animated sample precedes the next ray's preparation.
+    if (rays_.empty()) {
+        if (auto result = append_ray_(); !result)
+            return result;
+    }
 
-    for (int i = 0; i < RAY_COUNT; i++) {
-        auto widthNoise = rayPerlin_.get(i * 25);
-        if (!widthNoise)
-            return std::unexpected(std::move(widthNoise.error()));
-        auto angleNoise = rayPerlin_.get(i * 314);
-        if (!angleNoise)
-            return std::unexpected(std::move(angleNoise.error()));
-        if (!style) {
-            // Prepare once, after the first bounds/noise checks to retain error order.
-            float currentTime = sky.timeOfDay / sky.dayLength;
-            float timeSinceSunEvent =
-                std::min(std::abs(currentTime - SUNRISE_TIME), std::abs(currentTime - SUNSET_TIME));
-            float percentFaded =
-                MAX_FADE *
-                (1.0f - std::min(1.0f, std::pow(timeSinceSunEvent / SUN_FADE_RATE, 2.0f)));
-            color = (Vec3B)((Vec3F)color * (1 - percentFaded) +
-                            (Vec3F)sky.mainSkyColor.to_rgb() * percentFaded);
-            float intensity = std::pow((color[0] + color[1]) * RAY_COLOR_DEPENDENCE_SCALE,
-                                       RAY_COLOR_DEPENDENCE_LEVEL);
-            auto const& definition = *sky.definition;
-            auto dynamicImage = definition.settings.query_bool("sun.dynamicImage.enabled", false);
-            if (!dynamicImage)
-                return std::unexpected(std::move(dynamicImage.error()));
-            auto rayColorJson =
-                definition.settings.query("sun.rayColor",
-                                          JsonArray{RAY_COLOR[0], RAY_COLOR[1], RAY_COLOR[2]});
-            if (!rayColorJson)
-                return std::unexpected(std::move(rayColorJson.error()));
-            if (*dynamicImage && !definition.parameters.sunType.empty()) {
-                auto dynamicColor = definition.settings.query("sun.dynamicImage.rayColors." +
-                                                                  definition.parameters.sunType,
-                                                              *rayColorJson);
-                if (!dynamicColor)
-                    return std::unexpected(std::move(dynamicColor.error()));
-                rayColorJson = std::move(dynamicColor);
-            }
-            auto rayColorResult = json_to_vec3b(*rayColorJson);
-            if (!rayColorResult)
-                return std::unexpected(std::move(rayColorResult.error()));
-            auto scale = definition.settings.query_float("sun.scale", 1.0f);
-            if (!scale)
-                return std::unexpected(std::move(scale.error()));
-            style.emplace(RayStyle{*rayColorResult, intensity, *scale});
+    float currentTime = sky.timeOfDay / sky.dayLength;
+    float timeSinceSunEvent =
+        std::min(std::abs(currentTime - SUNRISE_TIME), std::abs(currentTime - SUNSET_TIME));
+    float percentFaded =
+        MAX_FADE * (1.0f - std::min(1.0f, std::pow(timeSinceSunEvent / SUN_FADE_RATE, 2.0f)));
+    auto color = Vec3B(Vec3F(sky.topRectColor.to_rgb()) * (1 - percentFaded) +
+                       Vec3F(sky.mainSkyColor.to_rgb()) * percentFaded);
+    float intensity = std::pow((color[0] + color[1]) * RAY_COLOR_DEPENDENCE_SCALE,
+                               RAY_COLOR_DEPENDENCE_LEVEL);
+
+    if (!rayStyle_ || rayStyle_->definition != sky.definition) {
+        if (auto result = prepare_ray_style_(sky); !result)
+            return result;
+    }
+    auto const& style = *rayStyle_;
+    auto innerColor = [&](float noise) {
+        auto unscaled = static_cast<int>(RAY_MIN_UNSCALED_ALPHA +
+                                         std::abs(noise * RAY_UNSCALED_ALPHA_VARIANCE));
+        return Vec4B(style.color, unscaled * intensity * alpha);
+    };
+    Vec4B outerColor(style.color, 0);
+    double phase = time * 30;
+    auto& primitives = renderer_->immediate_primitives();
+    for (std::size_t i = 0; i < RAY_COUNT; ++i) {
+        if (i == rays_.size()) [[unlikely]] {
+            if (auto result = append_ray_(); !result)
+                return result;
         }
-        auto result =
-            draw_ray_(pixelRatio, start,
-                      sectorWidth * (std::abs(*widthNoise) * RAY_WIDTH_VARIANCE + RAY_MIN_WIDTH),
-                      length, i * sectorWidth + *angleNoise * RAY_ANGLE_VARIANCE, time, *style,
-                      alpha);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        auto const& ray = rays_[i];
+        auto firstNoise = rayPerlin_.get(ray.firstPhase + phase);
+        if (!firstNoise)
+            return std::unexpected(std::move(firstNoise.error()));
+        auto secondNoise = rayPerlin_.get(ray.secondPhase + phase);
+        if (!secondNoise)
+            return std::unexpected(std::move(secondNoise.error()));
+
+        primitives.emplace_back(
+            std::in_place_type_t<RenderQuad>(), TexturePtr(),
+            RenderVertex{start + ray.firstDirection * length, {}, outerColor, 0.0f},
+            RenderVertex{start + ray.firstDirection * SUN_RADIUS * style.sunScale * pixelRatio,
+                         {}, innerColor(*firstNoise), 0.0f},
+            RenderVertex{start + ray.secondDirection * SUN_RADIUS * style.sunScale * pixelRatio,
+                         {}, innerColor(*secondNoise), 0.0f},
+            RenderVertex{start + ray.secondDirection * length, {}, outerColor, 0.0f});
     }
     return renderer_->flush();
 }
 
 std::expected<void, StarException>
-EnvironmentPainter::draw_ray_(float pixelRatio, Vec2F start, float width, float length, float angle,
-                              double time, RayStyle const& style, float alpha) {
-    auto firstNoise = rayPerlin_.get(angle * 896 + time * 30);
-    if (!firstNoise)
-        return std::unexpected(std::move(firstNoise.error()));
-    auto secondNoise = rayPerlin_.get(angle * 626 + time * 30);
-    if (!secondNoise)
-        return std::unexpected(std::move(secondNoise.error()));
-    renderer_->immediate_primitives()
-        .emplace_back(std::in_place_type_t<RenderQuad>(), TexturePtr(),
-                      RenderVertex{start + Vec2F(std::cos(angle + width), std::sin(angle + width)) *
-                                               length,
-                                   {},
-                                   Vec4B(style.color, 0),
-                                   0.0f},
-                      RenderVertex{start + Vec2F(std::cos(angle + width), std::sin(angle + width)) *
-                                               SUN_RADIUS * style.sunScale * pixelRatio,
-                                   {},
-                                   Vec4B(style.color, (int)(RAY_MIN_UNSCALED_ALPHA +
-                                                            std::abs(*firstNoise *
-                                                                     RAY_UNSCALED_ALPHA_VARIANCE)) *
-                                                          style.intensity * alpha),
-                                   0.0f},
-                      RenderVertex{start + Vec2F(std::cos(angle), std::sin(angle)) * SUN_RADIUS *
-                                               style.sunScale * pixelRatio,
-                                   {},
-                                   Vec4B(style.color, (int)(RAY_MIN_UNSCALED_ALPHA +
-                                                            std::abs(*secondNoise *
-                                                                     RAY_UNSCALED_ALPHA_VARIANCE)) *
-                                                          style.intensity * alpha),
-                                   0.0f},
-                      RenderVertex{start + Vec2F(std::cos(angle), std::sin(angle)) * length,
-                                   {},
-                                   Vec4B(style.color, 0),
-                                   0.0f});
-    return {};
+EnvironmentPainter::draw_orbiters_(float pixelRatio, Vec2F const& screenSize,
+                                   SkyRenderData const& sky, SkyRenderData::OrbiterLayer layer) {
+    auto result = sky.visit_orbiters(layer, screenSize / pixelRatio, [&](auto const& orbiter) {
+        return draw_orbiter_(pixelRatio, screenSize, sky, orbiter);
+    });
+    if (!result)
+        return result;
+    return renderer_->flush();
 }
 
-std::expected<void, StarException> EnvironmentPainter::draw_orbiter_(float pixelRatio,
-                                                                     Vec2F const& screenSize,
-                                                                     SkyRenderData const& sky,
-                                                                     SkyOrbiter const& orbiter) {
+std::expected<void, StarException>
+EnvironmentPainter::draw_orbiter_(float pixelRatio, Vec2F const& screenSize,
+                                  SkyRenderData const& sky,
+                                  SkyRenderData::OrbiterView const& orbiter) {
     float alpha = 1.0f;
     Vec2F position;
 
@@ -726,18 +749,22 @@ std::expected<void, StarException> EnvironmentPainter::draw_orbiter_(float pixel
 void EnvironmentPainter::draw_orbiter_quad_(TexturePtr texture, Vec2F position, float scale,
                                             float pixelRatio, float angle, float alpha) {
     Vec2F texSize = Vec2F(texture->size());
-    Mat3F renderMatrix = Mat3F::rotation(angle, position);
     RectF renderRect = RectF::with_center(position, texSize * scale * pixelRatio);
     Vec4B renderColor = Vec4B(255, 255, 255, 255 * alpha);
-
-    renderer_->immediate_primitives()
-        .emplace_back(std::in_place_type_t<RenderQuad>(), std::move(texture),
-                      renderMatrix.transform_point(renderRect.min()), Vec2F(0, 0),
-                      renderMatrix.transform_point(Vec2F{renderRect.x_max(), renderRect.y_min()}),
-                      Vec2F(texSize[0], 0), renderMatrix.transform_point(renderRect.max()),
-                      Vec2F(texSize[0], texSize[1]),
-                      renderMatrix.transform_point(Vec2F{renderRect.x_min(), renderRect.y_max()}),
-                      Vec2F(0, texSize[1]), renderColor, 0.0f);
+    auto a = renderRect.min();
+    Vec2F b{renderRect.x_max(), renderRect.y_min()};
+    auto c = renderRect.max();
+    Vec2F d{renderRect.x_min(), renderRect.y_max()};
+    if (angle != 0) {
+        auto const rotation = Mat3F::rotation(angle, position);
+        a = rotation.transform_point(a);
+        b = rotation.transform_point(b);
+        c = rotation.transform_point(c);
+        d = rotation.transform_point(d);
+    }
+    renderer_->immediate_primitives().emplace_back(
+        std::in_place_type_t<RenderQuad>(), std::move(texture), a, Vec2F(0, 0), b,
+        Vec2F(texSize[0], 0), c, texSize, d, Vec2F(0, texSize[1]), renderColor, 0.0f);
 }
 
 std::expected<void, StarException>
@@ -747,7 +774,7 @@ EnvironmentPainter::prepare_star_field_(SkyRenderData const& sky) {
     if (!typeCount)
         return {};
     auto const& settings = definition.settings;
-    List<TexturePtr> textures;
+    List<StarTexture> textures;
     if (typeCount > textures.max_size() / definition.starFrames)
         return std::unexpected(SkyException("Star texture count exceeds the addressable range"));
 
@@ -876,7 +903,7 @@ std::expected<void, StarException> EnvironmentPainter::prepare_debris_fields_(De
 }
 
 std::expected<void, StarException> EnvironmentPainter::load_debris_textures_(DebrisField& field) {
-    Vec2U biggest;
+    unsigned biggest = 0;
     bool ready = true;
     for (auto& option : field.options) {
         if (!option.texture) {
@@ -885,13 +912,16 @@ std::expected<void, StarException> EnvironmentPainter::load_debris_textures_(Deb
                 return std::unexpected(std::move(texture.error()));
             option.texture = std::move(*texture);
         }
-        if (option.texture)
-            biggest = biggest.piecewise_max(option.texture->size());
-        else
+        if (option.texture) {
+            auto size = option.texture->size();
+            biggest = std::max(biggest, size.max());
+            option.radius = std::ceil(std::hypot(float(size[0]), float(size[1])) * 0.5f);
+        } else {
             ready = false;
+        }
     }
     if (ready)
-        field.screenBuffer = std::ceil(float(biggest.max()) * float(std::numbers::sqrt2));
+        field.screenBuffer = std::ceil(float(biggest) * float(std::numbers::sqrt2));
     return {};
 }
 

@@ -12,7 +12,6 @@ import star.list;
 import star.static_random;
 import star.string;
 import star.data_stream;
-import star.matrix3;
 namespace Star {
 
 std::expected<SkyRenderDefinition::BackOrbiterSettings, StarException> const&
@@ -157,35 +156,32 @@ StringList const& SkyRenderData::star_types() const& {
     return type == SkyType::Warp ? definition->hyperStarList : definition->starList;
 }
 
+namespace {
+struct OrbiterCollector {
+    List<SkyOrbiter> orbiters;
+
+    void reserve(std::size_t count) {
+        orbiters.reserve(count);
+    }
+
+    std::expected<void, StarException> operator()(SkyRenderData::OrbiterView const& view) {
+        orbiters.emplace_back(view.type, view.scale, view.angle, view.image, view.position);
+        return {};
+    }
+};
+
+std::expected<List<SkyOrbiter>, StarException>
+collect_orbiters(SkyRenderData const& sky, SkyRenderData::OrbiterLayer layer, Vec2F const& viewSize) {
+    OrbiterCollector collector;
+    if (auto result = sky.visit_orbiters(layer, viewSize, collector); !result)
+        return std::unexpected(std::move(result.error()));
+    return std::move(collector.orbiters);
+}
+}  // namespace
+
 std::expected<List<SkyOrbiter>, StarException>
 SkyRenderData::back_orbiters(Vec2F const& viewSize) const {
-    List<SkyOrbiter> orbiters;
-    if (!definition || !definition->settings)
-        return orbiters;
-
-    auto const& satellite = definition->back_orbiter_settings_();
-    if (!satellite)
-        return std::unexpected(satellite.error());
-    if (satellite->layerCount == 0)
-        return orbiters;
-
-    orbiters.reserve(satellite->layerCount);
-    auto const center = Vec2F(viewSize[0] / 2, 0) - worldOffset;
-    auto const rotation = Mat3F::rotation(worldRotation, center);
-    auto append = [&](SkyBody const& body, float scale) {
-        auto const transformed = rotation.transform_point(
-            body.position.piecewise_multiply(satellite->area) - worldOffset);
-        for (auto const& [image, layerScale] : body.layers)
-            orbiters.emplace_back(SkyOrbiterType::Moon, scale * layerScale, 0.0f, image,
-                                  transformed);
-    };
-
-    // The parent planet precedes all the satellite layers.
-    if (auto const& planet = definition->parameters.nearbyPlanet)
-        append(*planet, satellite->planetScale);
-    for (auto const& moon : definition->parameters.nearbyMoons)
-        append(moon, satellite->moonScale);
-    return orbiters;
+    return collect_orbiters(*this, OrbiterLayer::Back, viewSize);
 }
 
 std::expected<SkyWorldHorizon, StarException>
@@ -206,37 +202,7 @@ SkyRenderData::world_horizon(Vec2F const& viewSize) const {
 
 std::expected<List<SkyOrbiter>, StarException>
 SkyRenderData::front_orbiters(Vec2F const& viewSize) const {
-    List<SkyOrbiter> orbiters;
-    if (!definition || !definition->settings)
-        return orbiters;
-
-    if (type == SkyType::Atmospheric || type == SkyType::Atmosphereless) {
-        auto const& sun = definition->sun_orbiter_settings_();
-        if (!sun)
-            return std::unexpected(sun.error());
-        orbiters.emplace_back(SkyOrbiterType::Sun, sun->scale, 0.0f, sun->image,
-                              Vec2F::with_angle(orbitAngle, sun->radius) + viewSize / 2);
-    } else if (type == SkyType::Orbital) {
-        auto const& orbital = definition->orbital_cloud_settings_();
-        if (!orbital)
-            return std::unexpected(orbital.error());
-        if (orbital->clouds.empty())
-            return orbiters;
-
-        orbiters.reserve(orbital->clouds.size());
-        auto const center =
-            Vec2F(viewSize[0] / 2, 0) -
-            Vec2F::with_angle(worldRotation - std::numbers::pi / 2, orbital->yCenter) - worldOffset;
-        auto const rotation = Mat3F::rotation(worldRotation, center);
-        for (auto const& cloud : orbital->clouds) {
-            auto const position =
-                Vec2F::with_angle(cloud.startAngle + orbitAngle * cloud.speed, cloud.radius) +
-                center;
-            orbiters.emplace_back(SkyOrbiterType::HorizonCloud, orbital->scale, worldRotation,
-                                  cloud.image, rotation.transform_point(position));
-        }
-    }
-    return orbiters;
+    return collect_orbiters(*this, OrbiterLayer::Front, viewSize);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,

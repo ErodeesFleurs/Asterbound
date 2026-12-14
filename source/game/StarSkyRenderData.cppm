@@ -9,6 +9,7 @@ import star.json;
 import star.color;
 import star.sky_types;
 import star.vector;
+import star.matrix3;
 import star.sky_parameters;
 
 namespace Star {
@@ -105,6 +106,94 @@ struct SkyRenderData {
     StringList const& star_types() const&& = delete;
 
     // Star and orbiter positions here are in view space, from (0, 0) to view_size.
+    enum class OrbiterLayer { Back, Front };
+
+    struct OrbiterView {
+        SkyOrbiterType type;
+        float scale;
+        float angle;
+        String const& image;
+        Vec2F position;
+    };
+
+    // The image is borrowed from the current definition for the duration of the callback.
+    template <typename Visitor>
+    [[nodiscard]] std::expected<void, StarException>
+    visit_orbiters(OrbiterLayer layer, Vec2F const& viewSize, Visitor&& visit) const {
+        if (!definition || !definition->settings)
+            return {};
+
+        auto reserve = [&](std::size_t count) {
+            if constexpr (requires { visit.reserve(count); })
+                visit.reserve(count);
+        };
+        if (layer == OrbiterLayer::Back) {
+            auto const& satellite = definition->back_orbiter_settings_();
+            if (!satellite)
+                return std::unexpected(satellite.error());
+            if (!satellite->layerCount)
+                return {};
+
+            reserve(satellite->layerCount);
+            std::optional<Mat3F> rotation;
+            if (worldRotation != 0)
+                rotation = Mat3F::rotation(worldRotation, Vec2F(viewSize[0] / 2, 0) - worldOffset);
+            auto bodyLayers = [&](SkyBody const& body, float scale)
+                -> std::expected<void, StarException> {
+                auto position = body.position.piecewise_multiply(satellite->area) - worldOffset;
+                if (rotation)
+                    position = rotation->transform_point(position);
+                for (auto const& [image, layerScale] : body.layers) {
+                    if (auto result = visit(OrbiterView{SkyOrbiterType::Moon, scale * layerScale,
+                                                        0.0f, image, position}); !result)
+                        return result;
+                }
+                return {};
+            };
+
+            // The parent planet precedes all the satellite layers.
+            if (auto const& planet = definition->parameters.nearbyPlanet) {
+                if (auto result = bodyLayers(*planet, satellite->planetScale); !result)
+                    return result;
+            }
+            for (auto const& moon : definition->parameters.nearbyMoons) {
+                if (auto result = bodyLayers(moon, satellite->moonScale); !result)
+                    return result;
+            }
+        } else if (type == SkyType::Atmospheric || type == SkyType::Atmosphereless) {
+            auto const& sun = definition->sun_orbiter_settings_();
+            if (!sun)
+                return std::unexpected(sun.error());
+            return visit(OrbiterView{SkyOrbiterType::Sun, sun->scale, 0.0f, sun->image,
+                                     Vec2F::with_angle(orbitAngle, sun->radius) + viewSize / 2});
+        } else if (type == SkyType::Orbital) {
+            auto const& orbital = definition->orbital_cloud_settings_();
+            if (!orbital)
+                return std::unexpected(orbital.error());
+            if (orbital->clouds.empty())
+                return {};
+
+            reserve(orbital->clouds.size());
+            auto const center = Vec2F(viewSize[0] / 2, 0) -
+                Vec2F::with_angle(worldRotation - std::numbers::pi / 2, orbital->yCenter) -
+                worldOffset;
+            std::optional<Mat3F> rotation;
+            if (worldRotation != 0)
+                rotation = Mat3F::rotation(worldRotation, center);
+            for (auto const& cloud : orbital->clouds) {
+                auto position =
+                    Vec2F::with_angle(cloud.startAngle + orbitAngle * cloud.speed, cloud.radius) +
+                    center;
+                if (rotation)
+                    position = rotation->transform_point(position);
+                if (auto result = visit(OrbiterView{SkyOrbiterType::HorizonCloud, orbital->scale,
+                                                    worldRotation, cloud.image, position}); !result)
+                    return result;
+            }
+        }
+        return {};
+    }
+
     [[nodiscard]] std::expected<List<SkyOrbiter>, StarException>
     back_orbiters(Vec2F const& viewSize) const;
     [[nodiscard]] std::expected<SkyWorldHorizon, StarException>

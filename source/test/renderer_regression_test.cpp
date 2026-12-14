@@ -1404,10 +1404,135 @@ TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
     auto fractionalBottom = draw();
     expect_pixel(fractionalBottom, WIDTH, 50, 23, black);
     expect_pixel(fractionalBottom, WIDTH, 50, 25, {95, 0, 64, 255});
+    expect_pixel(fractionalBottom, WIDTH, 50, 31, {95, 0, 64, 255});
+    expect_pixel(fractionalBottom, WIDTH, 50, 32, {95, 0, 64, 255});  // No double blending.
+    expect_pixel(fractionalBottom, WIDTH, 50, 39, {95, 0, 64, 255});
     layer.tileLimitBottom = 0;  // Keep the complete row with y + 1 equal to the cutoff.
     auto integerBottom = draw();
     expect_pixel(integerBottom, WIDTH, 50, 14, black);
     expect_pixel(integerBottom, WIDTH, 50, 17, {95, 0, 64, 255});
+
+    // Both limits cut the same negative-index row, leaving its middle four texels.
+    samples.front().parallaxOffset[1] = -2;
+    layer.tileLimitBottom = 8;
+    layer.tileLimitTop = 4;
+    auto strip = draw();
+    expect_pixel(strip, WIDTH, 50, 23, black);
+    expect_pixel(strip, WIDTH, 50, 24, {95, 0, 64, 255});
+    expect_pixel(strip, WIDTH, 50, 27, {95, 95, 64, 255});
+    expect_pixel(strip, WIDTH, 50, 28, black);
+    layer.tileLimitTop = 12;
+    EXPECT_EQ(draw(), std::vector<Pixel>(WIDTH * HEIGHT, black));
+
+    layer.tileLimitBottom.reset();
+    layer.tileLimitTop.reset();
+    layer.repeat = {true, true};
+    samples.front().parallaxOffset = {-2.25f, -3.75f};
+    samples.front().speed = {-4, 2};
+    sky.epochTime = 120;
+    for (float zoom : {1.27f, 1.28f, 1.29f, 1.30f}) {
+        SCOPED_TRACE(zoom);
+        camera.set_pixel_ratio(zoom);
+        auto nearby = draw();
+        // The same fractional tile phase, many complete image periods away.
+        EXPECT_EQ(draw({0x1p25f, -0x1p25f}), nearby);
+        EXPECT_TRUE(std::ranges::all_of(nearby, [](Pixel const& p) {
+            // One translucent overlay, including over the magenta quadrant.
+            return (p[2] >= 63 && p[2] <= 65) || (p[2] >= 158 && p[2] <= 160);
+        }));
+    }
+
+    camera.set_pixel_ratio(1);
+    samples.front().parallaxOffset = {};
+    samples.front().speed = {};
+    sky.epochTime = 0;
+    layer.repeat = {false, false};
+    layer.textures = {"/parallax_base.png:2"};
+    layer.frameOffset = 0;
+    expect_pixel(draw(), WIDTH, 50, 34, {0, 127, 127, 255});
+    layer.frameOffset = -1;
+    expect_pixel(draw(), WIDTH, 50, 34, {127, 0, 0, 255});
+    layer.frameOffset = 0;
+    expect_pixel(draw(), WIDTH, 50, 34, {0, 127, 127, 255});
+    layer.frameNumber = 1;  // Static paths retain the source's explicit subpath.
+    expect_pixel(draw(), WIDTH, 50, 34, {127, 0, 0, 255});
+    layer.directives = "?flipx";
+    expect_pixel(draw(), WIDTH, 50, 34, {0, 127, 0, 255});
+    layer.textures.front() = "/parallax_overlay.png";
+    expect_pixel(draw(), WIDTH, 50, 34, {0, 0, 64, 255});
+    expect_pixel(draw(), WIDTH, 66, 34, black);
+    writePng("parallax_overlay.png", Image::filled({24, 16}, {255, 255, 0, 255}));
+    checked(root->hot_reload());
+    expect_pixel(draw(), WIDTH, 66, 34, {127, 127, 0, 255});
+}
+
+TEST_F(VulkanRendererRegression, SunRaysFollowDefinitionAndAnimateWithoutChangingPattern) {
+    TileTestAssets fixture;
+    fixture.write_png(logger, "sun.png", Image::filled({8, 8}, {0, 0, 0, 0}));
+    auto root = fixture.open_root();
+    root->presentation_random().seed(73);
+    auto painter = checked(EnvironmentPainter::create(*root, renderer));
+    auto blue = std::make_shared<SkyRenderDefinition>();
+    blue->parameters.sunType = "cold";
+    blue->settings = json(R"({"sun":{
+        "image":"/sun.png","radius":0,"scale":0.25,"rayColor":[255,0,0],
+        "dynamicImage":{"enabled":true,"rayColors":{"cold":[0,0,255]}}
+    }})");
+    SkyRenderData sky{};
+    sky.type = SkyType::Atmospheric;
+    sky.definition = blue;
+    sky.topRectColor = Color::rgb(255, 255, 255);
+    sky.mainSkyColor = Color::rgb(0, 0, 0);
+    sky.dayLength = 1;
+    sky.timeOfDay = 0.25f;
+    sky.skyAlpha = 1;
+    sky.dayLevel = 1;
+    auto draw = [&](float pixelRatio = 1.0f) {
+        checked(renderer->start_frame());
+        select("internal");
+        checked(painter->render_front_orbiters(pixelRatio, {WIDTH, HEIGHT}, sky));
+        return pixels();
+    };
+    auto bright = draw();
+    ASSERT_TRUE(std::ranges::any_of(bright, [](Pixel p) { return p[2] != 0; }));
+    EXPECT_TRUE(std::ranges::all_of(bright, [](Pixel p) { return p[0] == 0 && p[1] == 0; }));
+
+    sky.timeOfDay = 0.072f;
+    auto dawn = draw();
+    EXPECT_NE(dawn, bright);
+    EXPECT_TRUE(std::ranges::equal(dawn, bright, [](Pixel a, Pixel b) { return a[2] <= b[2]; }));
+    sky.timeOfDay = 0.25f;
+    sky.skyAlpha = 0;
+    std::vector<Pixel> const black(WIDTH * HEIGHT, Pixel{0, 0, 0, 255});
+    EXPECT_EQ(draw(), black);
+    sky.skyAlpha = 1;
+
+    // An invalid replacement must not inherit the prior color or submit a partial ray.
+    auto broken = std::make_shared<SkyRenderDefinition>();
+    broken->settings = json(R"({"sun":{"image":"/sun.png","radius":0,"rayColor":[1,2]}})");
+    sky.definition = broken;
+    checked(renderer->start_frame());
+    select("internal");
+    EXPECT_FALSE(painter->render_front_orbiters(1.0f, {WIDTH, HEIGHT}, sky));
+    EXPECT_EQ(pixels(), black);
+
+    // A missing dynamic color falls back to red. Halving the scale and doubling the zoom
+    // must reproduce the original pattern in the new channel.
+    auto red = std::make_shared<SkyRenderDefinition>();
+    red->parameters.sunType = "warm";
+    red->settings = json(R"({"sun":{
+        "image":"/sun.png","radius":0,"scale":0.125,"rayColor":[255,0,0],
+        "dynamicImage":{"enabled":true,"rayColors":{"cold":[0,0,255]}}
+    }})");
+    sky.definition = red;
+    auto fallback = draw(2.0f);
+    EXPECT_TRUE(std::ranges::equal(fallback, bright, [](Pixel a, Pixel b) {
+        return a[0] == b[2] && a[1] == 0 && a[2] == 0;
+    }));
+    sky.definition = blue;
+    EXPECT_EQ(draw(), bright);
+    painter->update(2.0f);
+    EXPECT_NE(draw(), bright);
 }
 
 TEST_F(VulkanRendererRegression, PlanetHorizonWaitsForEveryHalfAndPreservesLayerOrder) {
@@ -1448,6 +1573,12 @@ TEST_F(VulkanRendererRegression, PlanetHorizonWaitsForEveryHalfAndPreservesLayer
     expect_pixel(ready, WIDTH, 44, 10, {128, 127, 0, 255});
     expect_pixel(ready, WIDTH, 55, 10, {0, 255, 0, 255});
     expect_pixel(ready, WIDTH, 56, 10, black);
+    sky.worldRotation = std::numbers::pi_v<float> / 2;
+    auto rotated = draw();
+    expect_pixel(rotated, WIDTH, 41, 18, {0, 255, 0, 255});
+    expect_pixel(rotated, WIDTH, 41, 10, {128, 127, 0, 255});
+    expect_pixel(rotated, WIDTH, 46, 10, black);
+    sky.worldRotation = 0;
 
     // A pending first half must not hide a later load error or submit any partial layer.
     auto broken = std::make_shared<SkyRenderDefinition>();
@@ -1569,6 +1700,11 @@ class SkyFieldRegression : public VulkanRendererRegression {
                                     }),
                 "night has no stale red atlas");
         changed.epochTime = 1.0;
+        expect_(std::ranges::equal(originalFrame, night,
+                                   [&](Pixel const& a, Pixel const& b) {
+                                       return (a == red) == (b != black);
+                                   }),
+                "single and multi-frame stars consume the same random draws");
         auto nextFrame = draw(changed, false);
         expect_(std::ranges::equal(night, nextFrame,
                                    [&](Pixel const& before, Pixel const& after) {
@@ -1622,6 +1758,51 @@ class SkyFieldRegression : public VulkanRendererRegression {
         checked(root->assets())->hot_reload();
         expect_(checked(painter->begin_frame()) == 91,
                 "retry the failed timeout without another root notification");
+
+        // The short view must show the center crop of a larger, equally seeded field.
+        // Compensate for elapsed motion so both views have the same subpixel origin.
+        auto moving = makeSky(json(R"({
+          "spaceDebrisFields":[{"cellSize":8,"cellCountRange":[1,1],"velocityRange":[3,3],
+            "angularVelocityRange":[0,0],"list":["/debris.png"]}]
+        })"),
+                              "/red_stars.png", 0);
+        moving.starRotation = 1.2f;
+        moving.starOffset = {0x1p31f, -0x1p31f};
+        moving.epochTime = 0.25;
+        constexpr Vec2U SQUARE{HEIGHT, HEIGHT}, WIDE{60, 16};
+        resize(SQUARE);
+        auto reference = draw(moving, true, SQUARE);
+        moving.starOffset += Vec2F::filled(3.0f * 0x1p28f);
+        moving.epochTime += 0x1p28;
+        resize(WIDE);
+        auto strip = draw(moving, true, WIDE);
+        bool left = false, right = false;
+        for (unsigned y = 0; y < WIDE[1]; ++y) {
+            auto row = std::span(strip).subspan(y * WIDE[0], WIDE[0]);
+            auto start = (y + (SQUARE[1] - WIDE[1]) / 2) * SQUARE[0] + (SQUARE[0] - WIDE[0]) / 2;
+            expect_(std::ranges::equal(row, std::span(reference).subspan(start, WIDE[0])),
+                    std::format("rotated moving debris crop at row {}", y));
+            left |= std::ranges::count(row.first(8), yellow) != 0;
+            right |= std::ranges::count(row.last(8), yellow) != 0;
+        }
+        expect_(left && right, "debris reaches both ends of the wide viewport");
+
+        // The only sampled point is far outside the viewport, but its rotation is invalid.
+        auto overflow = makeSky(json(R"({
+          "spaceDebrisFields":[{"cellSize":65536,"cellCountRange":[1,1],"velocityRange":[0,0],
+            "angularVelocityRange":[360,360],"list":["/debris.png"]}]
+        })"),
+                                "/red_stars.png", 0);
+        overflow.starOffset = {32768, 32768};
+        overflow.epochTime = std::numeric_limits<double>::max();
+        checked(renderer->start_frame());
+        select("internal");
+        checked(painter->begin_frame());
+        auto failed = painter->render_debris_fields(1.0f, Vec2F(WIDE), overflow);
+        expect_(!failed &&
+                    std::string_view(failed.error().what()).contains("Debris rotation overflow"),
+                "offscreen debris still checks angular phase overflow");
+        pixels(WIDE[0], WIDE[1]);
     }
 };
 
@@ -1633,6 +1814,41 @@ auto const SKY_FIELD_REGISTRATION = [] {
                                nullptr, location.file_name(), static_cast<int>(location.line()),
                                [] { return std::make_unique<SkyFieldRegression>().release(); }));
 }();
+
+TEST_F(VulkanRendererRegression, EnvironmentPreservesOrbiterOrderAndFlash) {
+    TileTestAssets fixture;
+    fixture.write_png(logger, "moon.png", Image::filled({8, 8}, {0, 255, 0, 255}));
+    auto root = fixture.open_root();
+    auto painter = checked(EnvironmentPainter::create(*root, renderer));
+    auto definition = std::make_shared<SkyRenderDefinition>();
+    definition->settings = json(R"({
+        "satellite":{"area":[320,180],"planetScale":1,"moonScale":1},
+        "spaceDebrisFields":[],
+        "sun":{"image":"/moon.png","radius":300}
+    })");
+    auto& moon = definition->parameters.nearbyMoons.emplace_back();
+    moon.position = {1, 1};
+    moon.layers.emplace_back("/moon.png", 1.0f);
+    SkyRenderData sky{};
+    sky.definition = definition;
+    sky.type = SkyType::Atmosphereless;
+    sky.dayLength = 120;
+    sky.dayLevel = 1;
+    sky.topRectColor = sky.bottomRectColor = Color::rgb(0, 0, 255);
+    sky.flashColor = Color::PALETTE_CLEAR;
+
+    using Order = EnvironmentPainter::BackOrbiters;
+    auto draw = [&](Order order) {
+        checked(renderer->start_frame());
+        select("internal");
+        checked(painter->render_environment({WIDTH, HEIGHT}, 1, 1, sky, order));
+        return pixels();
+    };
+    expect_pixel(draw(Order::BehindHorizon), WIDTH, WIDTH / 2, HEIGHT / 2, {0, 0, 255, 255});
+    expect_pixel(draw(Order::InFrontOfSky), WIDTH, WIDTH / 2, HEIGHT / 2, {0, 255, 0, 255});
+    sky.flashColor = Color::rgb(255, 0, 0);
+    expect_pixel(draw(Order::BehindHorizon), WIDTH, WIDTH / 2, HEIGHT / 2, {255, 0, 0, 255});
+}
 
 void write_world_painter_assets(String const& overlay) {
     auto writeAsset = [&](String const& name, String const& text) {
@@ -2003,8 +2219,8 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     frame.geometry = WorldGeometry(33'554'432, 128);
     painter->camera().set_pixel_ratio(6.5f / TILE_PIXELS);
     painter->set_camera_position(frame.geometry, {ANCHOR + 8, 24});
-    frame.foregroundOverlays.push_back(Drawable::make_poly(PolyF(RectF(0, 0, 1, 1)),
-                                                           Color::rgb(0, 255, 0), {ANCHOR, 24}));
+    frame.foregroundOverlays.push_back(
+        Drawable::make_poly(PolyF(RectF(0, 0, 1, 1)), Color::rgb(0, 255, 0), {ANCHOR, 24}));
     frame.foregroundOverlays.push_back(marker({ANCHOR, 22}));
     auto large = paint();
     expect_pixel(large, WIDTH, 1, 33, {0, 255, 0, 255});
@@ -2043,8 +2259,8 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     expect_pixel(withBars, WIDTH, 33, 17, {0, 0, 255, 255});  // Overlay covers the first bar.
     expect_pixel(withBars, WIDTH, 25, 25, {255, 0, 255, 255});
     expect_pixel(withBars, WIDTH, 16, 24, {255, 255, 255, 255});  // Second bar's icon.
-    expect_pixel(withBars, WIDTH, 3, 25, {0, 255, 255, 255});  // Partially visible fill.
-    expect_pixel(withBars, WIDTH, 4, 25, {0, 0, 0, 255});      // Empty part hides white.
+    expect_pixel(withBars, WIDTH, 3, 25, {0, 255, 255, 255});     // Partially visible fill.
+    expect_pixel(withBars, WIDTH, 4, 25, {0, 0, 0, 255});         // Empty part hides white.
     frame.overheadBars.clear();
     EXPECT_EQ(paint(), withoutBars);
 
