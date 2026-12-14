@@ -640,11 +640,14 @@ std::expected<void, StarException> Cinematic::render() {
                 if (panel->textPosition.wrapWidth)
                     tp.wrapWidth = std::floor(*panel->textPosition.wrapWidth * drawableScale);
                 if (values.textPercentage < 1.0) {
-                    auto length = panel->text.length();
-                    if (!length)
-                        return std::unexpected(
-                            CinematicContentError("Invalid panel text", std::move(length.error())));
-                    tp.charLimit = std::floor(*length * values.textPercentage);
+                    if (!panel->revealLength) {
+                        auto length = text::reveal_length(panel->text);
+                        if (!length)
+                            return std::unexpected(CinematicContentError(
+                                "Invalid panel text", std::move(length.error())));
+                        panel->revealLength = *length;
+                    }
+                    tp.charLimit = std::floor(*panel->revealLength * values.textPercentage);
                 }
                 auto text = textPainter.render_text(panel->text, tp);
                 if (!text)

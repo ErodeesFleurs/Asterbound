@@ -5,6 +5,7 @@ import star.json;
 import star.json_extra;
 import star.string;
 import star.string_view;
+import star.unicode;
 import star.list;
 import star.image_processing;
 import star.hash;
@@ -134,6 +135,27 @@ std::expected<std::size_t, StarException> visible_length(String const& input) {
     if (!tail)
         return std::unexpected(std::move(tail.error()));
     return count + *tail;
+}
+
+std::expected<std::size_t, StarException> reveal_length(String const& input) {
+    std::size_t count = 0;
+    auto countText = [&](StringView part) -> std::expected<bool, StarException> {
+        Utf8Cursor cursor(part.utf8());
+        while (!cursor.at_end()) {
+            auto character = cursor.read();
+            if (!character)
+                return std::unexpected(std::move(character.error()));
+            if (*character != '\r' && *character != '\n' && *character != '\v')
+                ++count;
+            if (auto advanced = cursor.advance(); !advanced)
+                return std::unexpected(std::move(advanced.error()));
+        }
+        return true;
+    };
+    auto skipCommand = [](StringView) -> std::expected<bool, StarException> { return true; };
+    if (auto processed = process_text(StringView(input.utf8()), countText, skipCommand); !processed)
+        return std::unexpected(std::move(processed.error()));
+    return count;
 }
 }  // namespace text
 

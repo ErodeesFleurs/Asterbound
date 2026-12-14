@@ -344,57 +344,55 @@ TEST(MainThreadDispatcher, ConsumerOwnsExecutionAndMoveOnlyResults) {
 #if GTEST_HAS_DEATH_TEST
 TEST(MainThreadDispatcher, ProducerCanReadGenerationWhileMovingResult) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
-    EXPECT_EXIT(
-        ([] {
-            // A recursive lock in the producer must fail only this child.
-            std::thread([] {
-                std::this_thread::sleep_for(std::chrono::seconds(5));
-                std::_Exit(124);
-            }).detach();
+    EXPECT_EXIT(([] {
+                    // A recursive lock in the producer must fail only this child.
+                    std::thread([] {
+                        std::this_thread::sleep_for(std::chrono::seconds(5));
+                        std::_Exit(124);
+                    }).detach();
 
-            struct Result {
-                MainThreadDispatcher& dispatcher;
-                std::thread::id producerThread;
-                std::unique_ptr<int> payload;
-                std::optional<std::uint64_t> observed;
+                    struct Result {
+                        MainThreadDispatcher& dispatcher;
+                        std::thread::id producerThread;
+                        std::unique_ptr<int> payload;
+                        std::optional<std::uint64_t> observed;
 
-                Result(MainThreadDispatcher& dispatcher, std::thread::id producerThread,
-                       std::unique_ptr<int> payload)
-                    : dispatcher(dispatcher),
-                      producerThread(producerThread),
-                      payload(std::move(payload)) {}
+                        Result(MainThreadDispatcher& dispatcher, std::thread::id producerThread,
+                               std::unique_ptr<int> payload)
+                            : dispatcher(dispatcher),
+                              producerThread(producerThread),
+                              payload(std::move(payload)) {}
 
-                Result(Result&& other)
-                    : dispatcher(other.dispatcher),
-                      producerThread(other.producerThread),
-                      payload(std::move(other.payload)) {
-                    // Moving into result storage on the consumer must not reenter.
-                    if (std::this_thread::get_id() == producerThread)
-                        observed = dispatcher.generation();
-                }
-            };
+                        Result(Result&& other)
+                            : dispatcher(other.dispatcher),
+                              producerThread(other.producerThread),
+                              payload(std::move(other.payload)) {
+                            // Moving into result storage on the consumer must not reenter.
+                            if (std::this_thread::get_id() == producerThread)
+                                observed = dispatcher.generation();
+                        }
+                    };
 
-            MainThreadDispatcher dispatcher;
-            auto before = dispatcher.generation();
-            std::thread producer([&] {
-                auto producerThread = std::this_thread::get_id();
-                auto payload = std::make_unique<int>(42);
-                auto* original = payload.get();
-                auto result = dispatcher.invoke([&] {
-                    return Result(dispatcher, producerThread, std::move(payload));
-                });
-                EXPECT_EQ(result.observed, dispatcher.generation());
-                EXPECT_FALSE(payload);
-                EXPECT_EQ(result.payload.get(), original);
-                if (result.payload)
-                    EXPECT_EQ(*result.payload, 42);
-            });
-            dispatcher.wait(before, std::chrono::seconds(5));
-            dispatcher.drain();
-            producer.join();
-            std::_Exit(testing::Test::HasFailure() ? 1 : 0);
-        }()),
-        testing::ExitedWithCode(0), "");
+                    MainThreadDispatcher dispatcher;
+                    auto before = dispatcher.generation();
+                    std::thread producer([&] {
+                        auto producerThread = std::this_thread::get_id();
+                        auto payload = std::make_unique<int>(42);
+                        auto* original = payload.get();
+                        auto result = dispatcher.invoke(
+                            [&] { return Result(dispatcher, producerThread, std::move(payload)); });
+                        EXPECT_EQ(result.observed, dispatcher.generation());
+                        EXPECT_FALSE(payload);
+                        EXPECT_EQ(result.payload.get(), original);
+                        if (result.payload)
+                            EXPECT_EQ(*result.payload, 42);
+                    });
+                    dispatcher.wait(before, std::chrono::seconds(5));
+                    dispatcher.drain();
+                    producer.join();
+                    std::_Exit(testing::Test::HasFailure() ? 1 : 0);
+                }()),
+                testing::ExitedWithCode(0), "");
 }
 #endif
 
@@ -538,6 +536,12 @@ auto create_private_overlay_root(Root::Settings settings, String const& director
     return Root::create(settings);
 }
 
+TEST(TextReveal, CountsLiteralPrefixesAndRejectsInvalidText) {
+    EXPECT_EQ(text::reveal_length(String("^^red;界\x1breset;\r\n\v ^")), 4u);
+    EXPECT_EQ(text::reveal_length(String("^red;\x1breset;\r\n\v")), 0u);
+    EXPECT_FALSE(text::reveal_length(String(std::string("\xc3^red;\xa9"))));
+}
+
 #if defined(__linux__)
 void exercise_sail(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
@@ -545,7 +549,7 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
-    String const formatted("^red;AB^reset;界.");
+    String const formatted("^red;A\r\nB\x1breset;界\v.");
     auto writeMission = [&](String id, String text) -> std::expected<void, StarException> {
         Json speech = JsonObject{{"animation", "idle"}, {"text", std::move(text)}};
         Json language = JsonObject{{"buttonText", id},
@@ -893,14 +897,14 @@ public:
     enum class Event { Controller, Renderer, Update, Shutdown, Destroy };
 
     FailingBindingApplication(std::vector<Event>& events, bool failController)
-        : events_(events), failController_(failController) {}
+        : events_(events),
+          failController_(failController) {}
     ~FailingBindingApplication() override {
         events_.push_back(Event::Destroy);
     }
     Logger& logger() const override {
         return logger_;
     }
-
 private:
     std::expected<void, StarException> application_init_() override {
         events_.push_back(Event::Controller);
@@ -948,12 +952,12 @@ void run_binding_failure(bool failController) {
             using Event = FailingBindingApplication::Event;
             std::vector<Event> events;
             int exitCode;
-            EXPECT_NONFATAL_FAILURE(
-                exitCode = run_main_application(
-                    std::make_unique<FailingBindingApplication>(events, failController),
-                    {"frontend_tests"}),
-                failController ? "expected controller initialization failure"
-                               : "expected renderer initialization failure");
+            EXPECT_NONFATAL_FAILURE(exitCode = run_main_application(
+                                        std::make_unique<FailingBindingApplication>(events,
+                                                                                    failController),
+                                        {"frontend_tests"}),
+                                    failController ? "expected controller initialization failure"
+                                                   : "expected renderer initialization failure");
             EXPECT_EQ(exitCode, 1);
             std::vector<Event> expected{Event::Controller};
             if (!failController)
@@ -4145,9 +4149,10 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
         {"op":"add","path":"/largeCharPlate/modeVAnchor","value":null},
         {"op":"add","path":"/largeCharPlate/playerNameHAnchor","value":"RiGhT"},
         {"op":"add","path":"/largeCharPlate/playerNameVAnchor","value":"ToP"}
-    ])"), patch));
-    auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
-                                             "anchors.config");
+    ])"),
+                                 patch));
+    auto owned =
+        create_private_overlay_root(fixture.root_settings(), *directory, overlay, "anchors.config");
     ASSERT_TRUE(owned) << owned.error().what();
     auto& root = **owned;
     auto config = root.configuration();
@@ -4160,7 +4165,8 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     for (bool layout : {false, true}) {
         SCOPED_TRACE(layout);
         JsonObject spec{{"type", layout ? Json("layout") : Json("label")},
-                        {"layoutType", "vertical"}, {"value", "Anchor"}};
+                        {"layoutType", "vertical"},
+                        {"value", "Anchor"}};
         auto checkBounds = [&](bool mixed) {
             auto widget = reader.make_single("sample", spec);
             ASSERT_TRUE(widget) << widget.error().what();
@@ -4215,16 +4221,18 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     ASSERT_TRUE(File::write_file(String(R"([
         {"op":"add","path":"/largeCharPlate/modeNameHAnchor","value":"bad-horizontal"},
         {"op":"add","path":"/largeCharPlate/modeNameVAnchor","value":42}
-    ])"), patch));
+    ])"),
+                                 patch));
     ASSERT_TRUE(root.reload());
     auto invalid = LargeCharPlateWidget::create(**context, {});
     ASSERT_FALSE(invalid);
     EXPECT_TRUE(invalid.error().is<MapException>()) << invalid.error().what();
 }
 
-const GameTestRegistration WIDGET_ANCHORS(
-    "AnchorUI", "WidgetDefaultsCaseAndErrorOrder",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_widget_anchors); });
+const GameTestRegistration
+    WIDGET_ANCHORS("AnchorUI", "WidgetDefaultsCaseAndErrorOrder", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_widget_anchors);
+    });
 
 void exercise_stale_character_selection(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();
@@ -4827,6 +4835,16 @@ const GameTestRegistration TEXT_FONT_RELOAD_RETRY(
         (*assets)->hot_reload();
         EXPECT_FALSE((*painter)->determine_line_size("i", {}));
         ASSERT_TRUE(File::write_file(**replacement, face));
+        ASSERT_TRUE(File::write_file(
+            String(
+                R"({"font":{"defaultFont":"replacement","replacement":{"alphaThreshold":256}}})"),
+            patch));
+        (*assets)->hot_reload();
+        EXPECT_FALSE((*painter)->glyph_width(U'i'));
+        ASSERT_TRUE(File::write_file(
+            String(
+                R"({"font":{"defaultFont":"replacement","replacement":{"alphaThreshold":255}}})"),
+            patch));
         (*assets)->hot_reload();
         EXPECT_EQ((*painter)->glyph_width(U'i').value_or(-1), *after);
     });
@@ -4847,7 +4865,8 @@ const GameTestRegistration TEXT_VISIBLE_ALIGNMENT(
         ASSERT_TRUE(wide);
         ASSERT_TRUE(ideograph);
         ASSERT_NE(*narrow, *wide);
-        StringView rich("^red;i^reset;i\x1b" "font=unifont,set;界^font=hobo,reset;iWWW");
+        StringView rich("^red;i^reset;i\x1b"
+                        "font=unifont,set;界^font=hobo,reset;iWWW");
         int width = *narrow + 2 * *wide + *ideograph;
         for (auto anchor : {HorizontalAnchor::HMidAnchor, HorizontalAnchor::RightAnchor}) {
             TextPositioning position({200, 40}, anchor, VerticalAnchor::BottomAnchor, {}, 4);
@@ -4878,6 +4897,8 @@ const GameTestRegistration TEXT_EXPLICIT_BREAKS(
 
         TextPositioning position;
         position.charLimit = 1;
+        EXPECT_FALSE(text.determine_text_size("AB\xff", position));
+        EXPECT_FALSE(text.determine_text_size("A\rB\xff", position));
         EXPECT_FALSE(text.determine_text_size("A\nB\xff", position));
         EXPECT_FALSE(text.determine_text_size("A\n^font=\xff;B", position));
         auto stopped = text.process_wrap_text("A\nB\xff", {}, [](StringView line, unsigned index) {
@@ -4888,6 +4909,132 @@ const GameTestRegistration TEXT_EXPLICIT_BREAKS(
         ASSERT_TRUE(stopped) << stopped.error().what();
         EXPECT_FALSE(*stopped);
     });
+
+const GameTestRegistration TEXT_OVERSIZED_GLYPHS(
+    "TextPainter", "OversizedFirstGlyphKeepsCommandsWithoutAddingBlankLines",
+    [](GameTest& fixture) {
+        auto painter = TextPainter::create(fixture.root(), {}, {});
+        ASSERT_TRUE(painter) << painter.error().what();
+        auto& text = **painter;
+        text.set_font_size(16);
+        text.set_line_spacing(1);
+        auto width = text.glyph_width(U'界');
+        ASSERT_TRUE(width);
+        ASSERT_GT(*width, 1);
+        for (unsigned limit : {0u, static_cast<unsigned>(*width - 1)}) {
+            auto lines = text.wrap_text_views("\n^red;界界", limit);
+            ASSERT_TRUE(lines) << lines.error().what();
+            ASSERT_EQ(lines->size(), 3u);
+            EXPECT_TRUE((*lines)[0].empty());
+            EXPECT_EQ((*lines)[1].utf8(), "^red;界");
+            EXPECT_EQ((*lines)[2].utf8(), "界");
+            TextPositioning pos({100, 80}, HorizontalAnchor::RightAnchor,
+                                VerticalAnchor::VMidAnchor, limit);
+            auto bounds = text.determine_text_size("^red;界界", pos);
+            ASSERT_TRUE(bounds) << bounds.error().what();
+            EXPECT_EQ(*bounds, RectF::with_size(Vec2F(100 - *width, 64), Vec2F(*width, 32)));
+        }
+
+        unsigned limit = 0;
+        unsigned visits = 0;
+        auto wrapped =
+            text.process_wrap_text("界界界", std::ref(limit), [&](StringView line, unsigned index) {
+                EXPECT_EQ(index, visits++);
+                EXPECT_EQ(line.utf8(), index == 0 ? "界" : "界界");
+                limit = 2 * *width;
+                return true;
+            });
+        ASSERT_TRUE(wrapped);
+        EXPECT_TRUE(*wrapped);
+        EXPECT_EQ(visits, 2u);
+    });
+
+const GameTestRegistration
+    TEXT_CRLF("TextPainter", "CarriageReturnsTakeNeitherWidthNorVisibleBudget",
+              [](GameTest& fixture) {
+                  auto painter = TextPainter::create(fixture.root(), {}, {});
+                  ASSERT_TRUE(painter) << painter.error().what();
+                  auto& text = **painter;
+                  auto width = text.string_width("AB");
+                  ASSERT_TRUE(width);
+                  EXPECT_EQ(text.string_width("A\rB", 2).value_or(-1), *width);
+                  TextPositioning pos({400, 300}, HorizontalAnchor::RightAnchor,
+                                      VerticalAnchor::TopAnchor, *width);
+                  auto expected = text.determine_text_size("AB\nAB", pos);
+                  auto block = text.determine_text_size("A\rB\r\nAB", pos);
+                  ASSERT_TRUE(expected);
+                  ASSERT_TRUE(block) << block.error().what();
+                  EXPECT_EQ(*block, *expected);
+                  auto views = text.wrap_text_views("AB\r\n\r\n", *width);
+                  auto owned = text.wrap_text("AB\r\n\r\n", *width);
+                  ASSERT_TRUE(views);
+                  ASSERT_TRUE(owned);
+                  ASSERT_EQ(views->size(), 2u);
+                  EXPECT_EQ((*views)[0].utf8(), "AB");
+                  EXPECT_TRUE((*views)[1].empty());
+                  ASSERT_EQ(owned->size(), 1u);
+                  EXPECT_EQ((*owned)[0], "AB");
+
+                  pos.charLimit = 2;
+                  auto line = text.determine_line_size("AB", pos);
+                  auto prefix = text.determine_text_size("A\rB\r\nAB", pos);
+                  ASSERT_TRUE(line);
+                  ASSERT_TRUE(prefix);
+                  EXPECT_EQ(*prefix, *line);
+              });
+
+const GameTestRegistration TEXT_WRAPPED_WIDTHS(
+    "TextPainter", "WrappedAlignmentExcludesSeparatorsAndUnrevealedSuffixes",
+    [](GameTest& fixture) {
+        auto painter = TextPainter::create(fixture.root(), {}, {});
+        ASSERT_TRUE(painter) << painter.error().what();
+        auto& text = **painter;
+        text.set_font_size(32);
+        text.set_line_spacing(0.5f);
+        ASSERT_TRUE(text.set_font("hobo"));
+        auto width = text.string_width("^font=unifont;iii");
+        ASSERT_TRUE(width);
+        for (auto anchor : {HorizontalAnchor::RightAnchor, HorizontalAnchor::HMidAnchor}) {
+            TextPositioning pos({400, 300}, anchor, VerticalAnchor::BottomAnchor, *width);
+            StringView rich("^font=unifont,set;iii ^font=hobo;i^reset;i");
+            auto wrapped = text.determine_text_size(rich, pos);
+            ASSERT_TRUE(wrapped) << wrapped.error().what();
+            auto explicitBreak = pos;
+            explicitBreak.wrapWidth.reset();
+            auto expected = text.determine_text_size("^font=unifont,set;iii\n^font=hobo;i^reset;i",
+                                                     explicitBreak);
+            ASSERT_TRUE(expected);
+            EXPECT_EQ(*wrapped, *expected);
+            EXPECT_EQ(wrapped->height(), 48);
+            pos.charLimit = 1;
+            auto limited = text.determine_text_size(rich, pos);
+            auto first = text.determine_line_size("^font=unifont;i", pos.translated({0, 16}));
+            ASSERT_TRUE(limited);
+            ASSERT_TRUE(first);
+            EXPECT_EQ(*limited, *first);
+        }
+    });
+
+const GameTestRegistration
+    TEXT_LAYOUT_RANGE("TextPainter", "RejectsInvalidSpacingAndUnrepresentableHeight",
+                      [](GameTest& fixture) {
+                          auto painter = TextPainter::create(fixture.root(), {}, {});
+                          ASSERT_TRUE(painter) << painter.error().what();
+                          auto& text = **painter;
+                          text.set_font_size(16);
+                          for (float spacing : {-0.5f, std::numeric_limits<float>::quiet_NaN(),
+                                                std::numeric_limits<float>::infinity(),
+                                                std::numeric_limits<float>::max(), 1.0e9f}) {
+                              text.set_line_spacing(spacing);
+                              EXPECT_FALSE(text.determine_text_size("A\nB", {}));
+                          }
+                          text.set_line_spacing(0.0f);
+                          auto overlap = text.determine_text_size("A\nB", {});
+                          ASSERT_TRUE(overlap);
+                          EXPECT_EQ(overlap->height(), 16);
+                          text.set_font_size(std::numeric_limits<unsigned>::max());
+                          EXPECT_FALSE(text.determine_text_size("A", {}));
+                      });
 
 const GameTestRegistration TRAILING_WRAP_SEPARATOR(
     "TextPainter", "TrailingWrapSeparatorDoesNotAddALine", [](GameTest& fixture) {
@@ -5088,6 +5235,81 @@ std::expected<std::shared_ptr<TextBoxWidget>, StarException> text_editor(GuiCont
     return TextBoxWidget::create(context, text, "",
                                  [](Widget&) -> std::expected<void, StarException> { return {}; });
 }
+
+void exercise_editor_metrics(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration);
+    ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(1.5f);
+    TextStyle style;
+    style.fontSize = 16;
+    style.font = "hobo";
+    ASSERT_TRUE(gui.set_text_style(style));
+    auto initial = gui.string_width("iii");
+    ASSERT_TRUE(initial);
+    TextStyle other = style;
+    other.font = "unifont";
+    for (float ratio :
+         {0.f, -1.f, 0.01f, std::numeric_limits<float>::infinity(),
+          std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::max()}) {
+        EXPECT_FALSE(gui.set_font_size(16, ratio));
+        EXPECT_FALSE(gui.set_text_style(other, ratio));
+        EXPECT_EQ(gui.string_width("iii").value_or(-1), *initial);
+    }
+    String const prefix = "界^font=unifont;";
+    auto start = prefix.length();
+    ASSERT_TRUE(start);
+    auto before = gui.string_width(prefix);
+    auto full = gui.string_width("界^font=unifont;iii");
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(full);
+    auto created = text_editor(gui, "界^font=unifont;iii");
+    ASSERT_TRUE(created);
+    auto& editor = **created;
+    editor.set_text_style(style);
+    editor.set_text_align(HorizontalAnchor::HMidAnchor);
+    ASSERT_TRUE(editor.set_selection(*start + 3, *start));
+    EXPECT_EQ(editor.get_cursor_draw_offset().value_or(-999), *before - *full / 2);
+    RectI region(Vec2I{}, Vec2I(640, 480));
+    // Warm glyphs before inspecting the selection: texture creation can flush quads.
+    ASSERT_TRUE(editor.render(region));
+    ASSERT_TRUE(editor.set_selection(*start, *start + 3));
+    EXPECT_EQ(editor.get_cursor_draw_offset().value_or(-999), *full - *full / 2);
+    ASSERT_TRUE(editor.render(region));
+    auto const& draws = application.renderer()->immediate_primitives();
+    auto selected = std::ranges::find_if(draws, [](auto const& primitive) {
+        return std::holds_alternative<RenderQuad>(primitive) &&
+               std::get<RenderQuad>(primitive).a.color == Vec4B(70, 100, 180, 160);
+    });
+    ASSERT_NE(selected, draws.end());
+    auto const& quad = std::get<RenderQuad>(*selected);
+    EXPECT_FLOAT_EQ(quad.c.screenCoordinate[0] - quad.a.screenCoordinate[0],
+                    std::floor((*full - *before) / 1.5f) * 1.5f);
+
+    auto multiline = text_editor(gui, "界\né\v");
+    ASSERT_TRUE(multiline);
+    auto state = (*multiline)->editor_state();
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->get_string("displayText").value_or(String()), "界↵é↵");
+    (*multiline)->set_hidden(true);
+    ASSERT_TRUE((*multiline)->set_cursor_position(3));
+    (*multiline)->set_text_style(style);
+    auto masked = (*multiline)->editor_state();
+    ASSERT_TRUE(masked);
+    EXPECT_EQ(masked->get_string("displayText").value_or(String()), "****");
+    ASSERT_TRUE(gui.set_text_style(style));
+    auto stars = gui.string_width("***");
+    ASSERT_TRUE(stars);
+    EXPECT_FLOAT_EQ(masked->get_float("cursorOffset").value_or(-1), *stars / 1.5f);
+}
+
+const GameTestRegistration TEXT_EDITOR_METRICS(
+    "TextEditor", "ScaledRichSelectionMaskAndInvalidFontRatios",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_editor_metrics); });
 
 void send_editor_event(TextBoxWidget& editor, InputEvent const& event) {
     auto handled = editor.send_event(event);

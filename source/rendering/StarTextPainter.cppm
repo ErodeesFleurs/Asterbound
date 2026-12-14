@@ -51,7 +51,12 @@ struct TextPositioning {
 // Renders text while caching individual glyphs for fast rendering but with *no
 // kerning*.
 class TextPainter {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
+    TextPainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer,
+                std::shared_ptr<TextureGroup> textureGroup);
     // Root must outlive this painter and its scoped reload subscription.
     [[nodiscard]] static std::expected<std::shared_ptr<TextPainter>, StarException>
     create(Root& root, std::shared_ptr<Renderer> renderer,
@@ -113,12 +118,15 @@ private:
     apply_measurement_commands_(MeasurementFonts& fonts, std::string_view commands) const;
     [[nodiscard]] std::expected<int, StarException>
     string_width_(StringView text, unsigned charLimit, MeasurementFonts fonts) const;
-    TextPainter(Root& root, std::shared_ptr<Renderer> renderer,
-                std::shared_ptr<TextureGroup> textureGroup);
+    struct LayoutLine {
+        StringView text;
+        std::optional<unsigned> width;
+    };
+    template <typename Visit>
     [[nodiscard]] std::expected<bool, StarException>
     split_lines_(StringView text, std::optional<std::reference_wrapper<unsigned>> wrapWidth,
-                 WrapTextCallback const& textFunc, std::optional<unsigned> deferredWidths);
-    [[nodiscard]] std::expected<SmallVector<StringView, 4>, StarException>
+                 Visit&& visit, std::optional<unsigned> deferredWidths);
+    [[nodiscard]] std::expected<SmallVector<LayoutLine, 4>, StarException>
     layout_lines_(StringView text, TextPositioning const& position);
     template <typename Draw>
     [[nodiscard]] std::expected<RectF, StarException> render_batch_(Draw&& draw);
@@ -127,7 +135,8 @@ private:
                     std::optional<std::reference_wrapper<unsigned>> charLimit);
     [[nodiscard]] std::expected<RectF, StarException>
     do_render_line_(StringView s, TextPositioning const& position, MeasureOnly measure,
-                    std::optional<std::reference_wrapper<unsigned>> charLimit);
+                    std::optional<std::reference_wrapper<unsigned>> charLimit,
+                    std::optional<unsigned> knownWidth = {});
     [[nodiscard]] std::expected<RectF, StarException>
     do_render_glyph_(String::Char c, TextPositioning const& position, bool reallyRender,
                      std::shared_ptr<Font> const& active);
@@ -136,6 +145,7 @@ private:
 
     Root& root_;
     std::shared_ptr<Renderer> renderer_;
+    List<RenderPrimitive> directPrimitives_;
     List<RenderPrimitive> shadowPrimitives_;
     List<RenderPrimitive> backPrimitives_;
     List<RenderPrimitive> frontPrimitives_;

@@ -101,6 +101,13 @@ std::expected<void, StarException> LabelWidget::set_text(String newText) {
     return update_text_region_();
 }
 
+std::expected<void, StarException> LabelWidget::set_limited_text(String newText,
+                                                                unsigned charLimit) {
+    text_ = std::move(newText);
+    textCharLimit_ = charLimit;
+    return update_text_region_();
+}
+
 std::expected<void, StarException> LabelWidget::set_font_size(int fontSize) {
     style_.fontSize = fontSize;
     return update_text_region_();

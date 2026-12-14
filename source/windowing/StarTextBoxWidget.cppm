@@ -125,7 +125,9 @@ private:
     TextBoxWidget(GuiContext& context, String const& startingText, String const& hint,
                   WidgetCallbackFunc callback);
     [[nodiscard]] std::expected<void, StarException> initialize_();
-    [[nodiscard]] std::expected<String, StarException> display_text_() const;
+    [[nodiscard]] std::expected<std::reference_wrapper<String const>, StarException>
+    display_text_(String& storage) const;
+    [[nodiscard]] std::expected<int, StarException> cursor_offset_(String const& display) const;
     [[nodiscard]] std::expected<bool, StarException> inner_send_event_(InputEvent const& event);
     [[nodiscard]] std::expected<bool, StarException> mod_text_(String const& text);
     [[nodiscard]] std::expected<bool, StarException>

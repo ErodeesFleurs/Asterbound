@@ -41,6 +41,8 @@ std::optional<CommandRange> find_next_command(std::string_view text, std::size_t
                                               bool allowEsc);
 String strip_escape_codes(String const& text);
 std::expected<std::size_t, StarException> visible_length(String const& text);
+// Character budget for gradual rendering, excluding painter commands and hard breaks.
+std::expected<std::size_t, StarException> reveal_length(String const& text);
 
 template <typename Visitor>
 concept text_visitor = requires(Visitor& visit, StringView part) {
@@ -89,6 +91,7 @@ using ::Star::text::CommandRange;
 using ::Star::text::find_next_command;
 using ::Star::text::strip_escape_codes;
 using ::Star::text::visible_length;
+using ::Star::text::reveal_length;
 using ::Star::text::text_visitor;
 using ::Star::text::process_text;
 }  // namespace Star::text

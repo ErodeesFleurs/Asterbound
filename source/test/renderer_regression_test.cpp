@@ -1887,6 +1887,58 @@ TEST_F(VulkanRendererRegression, FailedGlyphDoesNotLeakIntoTheNextLine) {
             EXPECT_EQ(frame[y * WIDTH + x][0], 0);
 }
 
+TEST_F(VulkanRendererRegression, ThreadedFailedGlyphPreservesEarlierDrawsAndTextStyles) {
+    TileTestAssets fixture;
+    fixture.install_font();
+    auto root = fixture.open_root();
+    MainThreadDispatcher dispatcher;
+    auto threaded = std::make_shared<ThreadedRenderer>(renderer, dispatcher);
+    auto group = checked(threaded->create_texture_group(TextureGroupSize::Small,
+                                                        TextureFiltering::Nearest));
+    auto painter = checked(TextPainter::create(*root, threaded, std::move(group)));
+    painter->set_font_size(20);
+    painter->set_font_color({0, 255, 0, 255});
+    checked(painter->apply_commands("noshadow,set"));
+    painter->set_font_color(Vec4B::filled(255));
+
+    checked(threaded->start_frame());
+    ASSERT_TRUE(checked(threaded->switch_effect_config("internal")));
+    threaded->render(RenderQuad(RectF(0, 0, 4, 4), Vec4B::filled(255)));
+    // Cold B forces the frontend to capture any immediate primitives queued for A.
+    EXPECT_FALSE(painter->render_line("^#ff0000,set;AB☀", TextPositioning({8, 8})));
+
+    TextPositioning limited({48, 8});
+    limited.charLimit = 1;
+    checked(painter->render_line("C^#0000ff,set;X", limited));
+    checked(painter->render_line("D", TextPositioning({64, 8})));
+    checked(painter->render_line("^reset;E", TextPositioning({80, 8})));
+    checked(threaded->finish_frame());
+    auto ticket = threaded->frame_ticket();
+    checked(threaded->consume_frame(ticket));
+    auto frame = present_pixels();
+    checked(threaded->retire(ticket));
+
+    expect_pixel(frame, WIDTH, 2, 2, {255, 255, 255, 255});
+    auto peak = [&](unsigned left, unsigned right) {
+        Pixel rgb{};
+        for (unsigned y = 0; y < HEIGHT; ++y)
+            for (unsigned x = left; x < right; ++x)
+                for (unsigned c = 0; c < 3; ++c)
+                    rgb[c] = std::max(rgb[c], frame[y * WIDTH + x][c]);
+        return rgb;
+    };
+    EXPECT_EQ(peak(8, 48), Pixel{});
+    for (auto white : {peak(48, 60), peak(64, 80)}) {
+        EXPECT_GT(white[0], 0);
+        EXPECT_EQ(white[0], white[1]);
+        EXPECT_EQ(white[1], white[2]);
+    }
+    auto green = peak(80, WIDTH);
+    EXPECT_EQ(green[0], 0);
+    EXPECT_GT(green[1], 0);
+    EXPECT_EQ(green[2], 0);
+}
+
 TEST_F(VulkanRendererRegression, GlyphCacheTracksCoverageAndSkipsEmptyBitmaps) {
     TileTestAssets fixture;
     auto root = fixture.open_root();

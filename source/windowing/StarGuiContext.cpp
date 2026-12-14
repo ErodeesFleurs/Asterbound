@@ -56,6 +56,7 @@ import star.mixer;
 import star.image_metadata_database;
 
 import star.byte_array;
+import star.math_common;
 namespace Star {
 
 class Input;
@@ -580,6 +581,16 @@ GuiContext::determine_interface_text_size(String const& s, TextPositioning const
     return res->scaled(1.0f / scale);
 }
 
+namespace {
+std::expected<unsigned, StarException> scaled_font_size(unsigned size, float pixelRatio) {
+    float scaled = size * pixelRatio;
+    if (!is_finite(scaled) || scaled < 1.0f ||
+        static_cast<double>(scaled) > std::numeric_limits<unsigned>::max())
+        return std::unexpected(GuiContextException("Invalid scaled font size"));
+    return static_cast<unsigned>(scaled);
+}
+}
+
 std::expected<void, StarException> GuiContext::set_font_size(unsigned size) {
     return set_font_size(size, interface_scale());
 }
@@ -588,7 +599,10 @@ std::expected<void, StarException> GuiContext::set_font_size(unsigned size, floa
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
-    painter->get().set_font_size(size * pixelRatio);
+    auto scaled = scaled_font_size(size, pixelRatio);
+    if (!scaled)
+        return std::unexpected(std::move(scaled.error()));
+    painter->get().set_font_size(*scaled);
     return {};
 }
 
@@ -632,10 +646,13 @@ GuiContext::set_text_style(TextStyle const& textStyle, float pixelRatio) {
     auto painter = text_painter();
     if (!painter)
         return std::unexpected(std::move(painter.error()));
+    auto scaled = scaled_font_size(textStyle.fontSize, pixelRatio);
+    if (!scaled)
+        return std::unexpected(std::move(scaled.error()));
     auto style = painter->get().set_text_style(textStyle);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    style->get().fontSize *= pixelRatio;
+    style->get().fontSize = *scaled;
     return *style;
 }
 

@@ -66,6 +66,8 @@ public:
     String const& text() const;
     std::optional<unsigned> get_text_char_limit() const;
     [[nodiscard]] std::expected<void, StarException> set_text(String newText);
+    [[nodiscard]] std::expected<void, StarException> set_limited_text(String newText,
+                                                                     unsigned charLimit);
     [[nodiscard]] std::expected<void, StarException> set_font_size(int fontSize);
     void set_font_mode(FontMode fontMode);
     void set_color(Color newColor);

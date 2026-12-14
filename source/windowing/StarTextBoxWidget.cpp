@@ -137,27 +137,107 @@ std::expected<void, StarException> TextBoxWidget::initialize_() {
     return {};
 }
 
-std::expected<String, StarException> TextBoxWidget::display_text_() const {
+std::expected<std::reference_wrapper<String const>, StarException>
+TextBoxWidget::display_text_(String& storage) const {
     if (textHidden_) {
         auto length = text_.length();
         if (!length)
             return std::unexpected(std::move(length.error()));
-        return String::create('*', *length);
+        auto masked = String::create('*', *length);
+        if (!masked)
+            return std::unexpected(std::move(masked.error()));
+        storage = std::move(*masked);
+    } else {
+        auto const& bytes = text_.utf8();
+        auto next = bytes.find_first_of("\n\v");
+        if (next == std::string::npos)
+            return std::cref(text_);
+        std::string display;
+        display.reserve(bytes.size() + 2);
+        std::size_t start = 0;
+        do {
+            display.append(bytes, start, next - start);
+            display.append("↵");
+            start = next + 1;
+            next = bytes.find_first_of("\n\v", start);
+        } while (next != std::string::npos);
+        display.append(bytes, start);
+        storage = String(std::move(display));
     }
-    auto display = text_.replace("\n", "↵");
-    if (!display)
-        return std::unexpected(std::move(display.error()));
-    return display->replace("\v", "↵");
+    return std::cref(storage);
+}
+
+namespace {
+struct EditorWidths {
+    int cursor;
+    int selectionStart;
+    int selection;
+    int full;
+};
+
+int anchor_width(HorizontalAnchor anchor, int width) {
+    return anchor == HorizontalAnchor::RightAnchor ? width
+           : anchor == HorizontalAnchor::HMidAnchor ? width / 2 : 0;
+}
+
+std::expected<EditorWidths, StarException> editor_widths(GuiContext& gui, StringView text,
+                                                        HorizontalAnchor anchor, int cursor,
+                                                        int selectionAnchor) {
+    auto painter = gui.text_painter();
+    if (!painter)
+        return std::unexpected(std::move(painter.error()));
+    auto measure = [&](StringView part) -> std::expected<int, StarException> {
+        if (part.utf8_size() == 0)
+            return 0;
+        return painter->get().string_width(part);
+    };
+    auto start = std::min(cursor, selectionAnchor);
+    auto prefix = text.substr(0, start);
+    if (!prefix)
+        return std::unexpected(std::move(prefix.error()));
+    auto left = measure(*prefix);
+    if (!left)
+        return std::unexpected(std::move(left.error()));
+
+    auto end = *prefix;
+    int right = *left;
+    if (selectionAnchor != cursor) {
+        auto rest = StringView(text.utf8().substr(prefix->utf8_size()));
+        auto selected = rest.substr(0, std::abs(selectionAnchor - cursor));
+        if (!selected)
+            return std::unexpected(std::move(selected.error()));
+        // Measure from the beginning so commands before the selection still apply.
+        end = StringView(text.utf8().substr(0, prefix->utf8_size() + selected->utf8_size()));
+        auto width = measure(end);
+        if (!width)
+            return std::unexpected(std::move(width.error()));
+        right = *width;
+    }
+    int full = 0;
+    if (anchor != HorizontalAnchor::LeftAnchor) {
+        if (end.utf8_size() == text.utf8_size()) {
+            full = right;
+        } else {
+            auto width = measure(text);
+            if (!width)
+                return std::unexpected(std::move(width.error()));
+            full = *width;
+        }
+    }
+    return EditorWidths{(cursor == start ? *left : right) - anchor_width(anchor, full),
+                        std::min(*left, right), std::abs(right - *left), full};
+}
 }
 
 std::expected<void, StarException> TextBoxWidget::render_impl() {
     if (!editorRendering_)
         return {};
-    float blueRate = isHover_ && !isPressed_ ? 0.2f : 0.0f;
-    auto drawOffset = get_cursor_draw_offset();
-    if (!drawOffset)
-        return std::unexpected(std::move(drawOffset.error()));
-    float cursorOffset = static_cast<float>(*drawOffset) / context().interface_scale();
+    String storage;
+    auto display = display_text_(storage);
+    if (!display)
+        return std::unexpected(std::move(display.error()));
+    auto const& text = display->get();
+    float cursorOffset = 0;
     Vec2F pos(screen_position());
     if (hAnchor_ == HorizontalAnchor::HMidAnchor)
         pos[0] += size()[0] / 2.0f;
@@ -166,51 +246,40 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
     auto styled = context().set_text_style(textStyle_);
     if (!styled)
         return std::unexpected(std::move(styled.error()));
-    if (maxWidth_ != -1 && overfillMode_) {
-        float shift = hAnchor_ == HorizontalAnchor::RightAnchor
-                          ? std::min(0.f, cursorOffset + maxWidth_)
-                          : std::max(0.f, cursorOffset - maxWidth_);
-        pos[0] -= shift;
-    }
-    auto color = Color::rgba(textStyle_.color);
-    if (text_.empty())
-        color = color.mix(Color::rgb_f(0.3f, 0.3f, 0.3f), 0.8f);
-    auto colored = context().set_font_color(color.mix(Color::rgb_f(0, 0, 1), blueRate).to_rgba());
-    if (!colored)
-        return std::unexpected(std::move(colored.error()));
-    auto text = text_.empty() ? std::expected<String, StarException>(hint_) : display_text_();
-    if (!text)
-        return std::unexpected(std::move(text.error()));
-    if (selectionAnchor_ != cursorOffset_) {
-        auto prefix = text->substr(0, std::min(selectionAnchor_, cursorOffset_));
-        if (!prefix)
-            return std::unexpected(std::move(prefix.error()));
-        auto selected = text->substr(std::min(selectionAnchor_, cursorOffset_),
-                                     std::abs(cursorOffset_ - selectionAnchor_));
-        if (!selected)
-            return std::unexpected(std::move(selected.error()));
-        auto prefixWidth = context().string_interface_width(*prefix);
-        if (!prefixWidth)
-            return std::unexpected(std::move(prefixWidth.error()));
-        auto selectionWidth = context().string_interface_width(*selected);
-        if (!selectionWidth)
-            return std::unexpected(std::move(selectionWidth.error()));
-        auto fullWidth = context().string_interface_width(*text);
-        if (!fullWidth)
-            return std::unexpected(std::move(fullWidth.error()));
-        float anchorOffset = hAnchor_ == HorizontalAnchor::RightAnchor ? *fullWidth
-                             : hAnchor_ == HorizontalAnchor::HMidAnchor
-                                 ? std::floor(*fullWidth / 2.0f)
-                                 : 0;
-        auto highlighted =
-            context()
-                .draw_interface_quad(RectF::with_size(pos + Vec2F(*prefixWidth - anchorOffset, 0),
-                                                      Vec2F(*selectionWidth, textStyle_.fontSize)),
-                                     Vec4B(70, 100, 180, 160));
-        if (!highlighted)
-            return std::unexpected(std::move(highlighted.error()));
-    }
-    auto rendered = context().render_interface_text(*text, {pos, hAnchor_, vAnchor_});
+    auto draw = [&]() -> std::expected<void, StarException> {
+        auto widths = editor_widths(context(), text, hAnchor_, cursorOffset_, selectionAnchor_);
+        if (!widths)
+            return std::unexpected(std::move(widths.error()));
+        float scale = context().interface_scale();
+        cursorOffset = widths->cursor / scale;
+        if (maxWidth_ != -1 && overfillMode_) {
+            float shift = hAnchor_ == HorizontalAnchor::RightAnchor
+                              ? std::min(0.f, cursorOffset + maxWidth_)
+                              : std::max(0.f, cursorOffset - maxWidth_);
+            pos[0] -= shift;
+        }
+        float blueRate = isHover_ && !isPressed_ ? 0.2f : 0.0f;
+        auto color = Color::rgba(textStyle_.color);
+        if (text_.empty())
+            color = color.mix(Color::rgb_f(0.3f, 0.3f, 0.3f), 0.8f);
+        styled->get().color = color.mix(Color::rgb_f(0, 0, 1), blueRate).to_rgba();
+        if (selectionAnchor_ != cursorOffset_) {
+            int left = static_cast<int>(widths->selectionStart / scale);
+            int width = static_cast<int>(widths->selection / scale);
+            int offset = anchor_width(hAnchor_, static_cast<int>(widths->full / scale));
+            auto highlighted = context().draw_interface_quad(
+                RectF::with_size(pos + Vec2F(left - offset, 0), Vec2F(width, textStyle_.fontSize)),
+                Vec4B(70, 100, 180, 160));
+            if (!highlighted)
+                return std::unexpected(std::move(highlighted.error()));
+        }
+        auto result = context().render_interface_text(text_.empty() ? hint_ : text,
+                                                      {pos, hAnchor_, vAnchor_});
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        return {};
+    };
+    auto rendered = draw();
     auto cleared = context().clear_text_style();
     if (!rendered)
         return std::unexpected(std::move(rendered.error()));
@@ -253,35 +322,24 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
 }
 
 std::expected<int, StarException> TextBoxWidget::get_cursor_draw_offset() const {
+    String storage;
+    auto display = display_text_(storage);
+    if (!display)
+        return std::unexpected(std::move(display.error()));
+    return cursor_offset_(display->get());
+}
+
+std::expected<int, StarException> TextBoxWidget::cursor_offset_(String const& display) const {
     auto styled = context().set_text_style(textStyle_);
     if (!styled)
         return std::unexpected(std::move(styled.error()));
-    auto measure = [&]() -> std::expected<int, StarException> {
-        auto text = display_text_();
-        if (!text)
-            return std::unexpected(std::move(text.error()));
-        auto prefix = text->substr(0, cursorOffset_);
-        if (!prefix)
-            return std::unexpected(std::move(prefix.error()));
-        auto width = context().string_width(*text);
-        if (!width)
-            return std::unexpected(std::move(width.error()));
-        auto prefixWidth = context().string_width(*prefix);
-        if (!prefixWidth)
-            return std::unexpected(std::move(prefixWidth.error()));
-        int anchorOffset = hAnchor_ == HorizontalAnchor::RightAnchor ? *width
-                           : hAnchor_ == HorizontalAnchor::HMidAnchor
-                               ? static_cast<int>(std::floor(*width / 2.0f))
-                               : 0;
-        return *prefixWidth - anchorOffset;
-    };
-    auto result = measure();
+    auto widths = editor_widths(context(), display, hAnchor_, cursorOffset_, cursorOffset_);
     auto cleared = context().clear_text_style();
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (!widths)
+        return std::unexpected(std::move(widths.error()));
     if (!cleared)
         return std::unexpected(std::move(cleared.error()));
-    return *result;
+    return widths->cursor;
 }
 
 std::expected<void, StarException> TextBoxWidget::update(float dt) {
@@ -397,14 +455,15 @@ void TextBoxWidget::set_text_style(TextStyle const& style) {
 }
 
 std::expected<Json, StarException> TextBoxWidget::editor_state() const {
-    auto text = display_text_();
+    String storage;
+    auto text = display_text_(storage);
     if (!text)
         return std::unexpected(std::move(text.error()));
-    auto offset = get_cursor_draw_offset();
+    auto offset = cursor_offset_(text->get());
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     return JsonObject{{"text", text_},
-                      {"displayText", *text},
+                      {"displayText", text->get()},
                       {"cursor", cursorOffset_},
                       {"anchor", selectionAnchor_},
                       {"selectionStart", std::min(selectionAnchor_, cursorOffset_)},

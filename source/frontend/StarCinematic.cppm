@@ -92,6 +92,7 @@ private:
         JsonArray drawables;
         int animationFrames;
         String text;
+        std::optional<std::size_t> revealLength;
         TextPositioning textPosition;
         TextStyle textStyle;
         List<KeyFrame> keyFrames;
