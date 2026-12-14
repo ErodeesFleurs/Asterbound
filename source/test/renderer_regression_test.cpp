@@ -1893,8 +1893,8 @@ TEST_F(VulkanRendererRegression, ThreadedFailedGlyphPreservesEarlierDrawsAndText
     auto root = fixture.open_root();
     MainThreadDispatcher dispatcher;
     auto threaded = std::make_shared<ThreadedRenderer>(renderer, dispatcher);
-    auto group = checked(threaded->create_texture_group(TextureGroupSize::Small,
-                                                        TextureFiltering::Nearest));
+    auto group =
+        checked(threaded->create_texture_group(TextureGroupSize::Small, TextureFiltering::Nearest));
     auto painter = checked(TextPainter::create(*root, threaded, std::move(group)));
     painter->set_font_size(20);
     painter->set_font_color({0, 255, 0, 255});
@@ -2032,6 +2032,11 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
       "bottomLightMix":[28,100,190],"textureMovementFactor":0
     })"),
                              File::relative_to(overlay, "tint.liquid")));
+    checked(File::write_file(String(R"({
+      "liquidId":2,"name":"warm","tickDelta":1,"texture":"/tint.png","color":[255,255,255,0],
+      "bottomLightMix":[240,20,45],"textureMovementFactor":0
+    })"),
+                             File::relative_to(overlay, "warm.liquid")));
     Buffer png;
     checked(Image::filled({1, 1}, Vec4B::filled(255)).write_png(logger, png));
     checked(File::write_file(png.take_data(), File::relative_to(overlay, "tint.png")));
@@ -2096,13 +2101,14 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
                               bool previewLiquid, bool lit) {
         if (!lit)
             return Pixel{255, 255, 255, 255};
-        auto screenOrigin = painter->camera().world_to_screen(Vec2F(origin));
+        // The publication straddles x=0 even when its left edge is closer one period away.
         double scale = TILE_PIXELS * painter->camera().pixel_ratio();
-        double x = (pixel.x() + 0.5 - screenOrigin.x()) / scale - 0.5;
-        double y = (pixel.y() + 0.5 - screenOrigin.y()) / scale - 0.5;
+        double x = (pixel.x() + 0.5 - WIDTH / 2.0) / scale - origin.x() - 0.5;
+        double y = (pixel.y() + 0.5 - HEIGHT / 2.0) / scale + 24 - origin.y() - 0.5;
         std::array<double, 3> rgb{};
         int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
-        constexpr std::array bottomMix{28.0 / 255, 100.0 / 255, 190.0 / 255};
+        constexpr std::array cool{28.0 / 255, 100.0 / 255, 190.0 / 255};
+        constexpr std::array warm{240.0 / 255, 20.0 / 255, 45.0 / 255};
         for (int j = iy - 1; j <= iy + 2; ++j) {
             for (int i = ix - 1; i <= ix + 2; ++i) {
                 auto index = Vec2I(std::clamp(i, 0, static_cast<int>(LIGHT_SIZE.x()) - 1),
@@ -2116,8 +2122,11 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
                 auto mean = (texel[0] + texel[1] + texel[2]) / 3;
                 auto weight = basis(x - i) * basis(y - j);
                 for (unsigned c = 0; c != rgb.size(); ++c) {
-                    if (site == A || (site == B && previewLiquid))
-                        texel[c] *= mean + (1 - mean) * bottomMix[c];
+                    if (site == A || (site == B && previewLiquid)) {
+                        auto const& tile = tile_at(site);
+                        auto const& mix = tile.liquidId == 2 ? warm : cool;
+                        texel[c] *= 1 - (1 - mean) * (1 - mix[c]) * tile.liquidLevel / 255.0;
+                    }
                     rgb[c] += texel[c] * weight;
                 }
             }
@@ -2149,6 +2158,15 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
 
     draw("base", true, true);
     draw("same_generation_idle", false, true);
+    tile_at(A).liquidLevel = 64;
+    draw("snapshot_lowered", false, true);
+    tile_at(A).liquidId = 2;
+    draw("snapshot_replaced", false, true);
+    tile_at(A) = air;
+    draw("snapshot_drained", false, true);
+    tile_at(A).liquidId = 1;
+    tile_at(A).liquidLevel = 255;
+    draw("snapshot_refilled", false, true);
     frame.lightPreviews.push_back({{A.x() + 128, A.y()}, PREVIEW_COLOR, 0});
     draw("preview_a", false, true, A);
     frame.lightPreviews.front() = {B, PREVIEW_COLOR, 1};
@@ -2177,6 +2195,17 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
     frame.lightMinPosition = {-9, 18};
     frame.lightMapRevision = LightmapRevision{2, 1};
     draw("replacement_shifted_origin", true, true);
+
+    frame.geometry = WorldGeometry(16, 128);
+    frame.tileMinPosition = {-8, 0};
+    frame.tiles.fill(air);
+    tile_at(A).liquidId = 1;
+    tile_at(A).liquidLevel = 255;
+    painter->set_camera_position(frame.geometry, {0, 24});
+    frame.lightMapRevision = LightmapRevision{3, 1};
+    draw("narrow_previous_publication", true, true);
+    tile_at(A).liquidLevel = 96;
+    draw("narrow_snapshot_lowered", false, true);
 }
 
 TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeometry) {
@@ -2247,6 +2276,9 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     streak.velocity = {1, 0};
     streak.length = 8;
     frame.particles.push_back(std::move(streak));
+    auto rich = particle(Type::Text, Layer::Front, {3.25f, 27}, 1, white);
+    rich.string = "^font=pixelhobo,#00ff00;X";
+    frame.particles.push_back(std::move(rich));
     auto text = particle(Type::Text, Layer::Front, {124.75f, 27}, 1, white);
     text.string = "X";
     frame.particles.push_back(std::move(text));
@@ -2292,11 +2324,67 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
         auto textRegion = std::span(image).subspan(51 * WIDTH, 12 * WIDTH);
         EXPECT_TRUE(
             std::ranges::any_of(textRegion, [](Pixel const& pixel) { return pixel[0] != 0; }));
+        // The same glyph with inline color must not tint the following plain particle.
+        for (unsigned y = 51; y < 63; ++y) {
+            for (unsigned x = 16; x < 28; ++x) {
+                auto const& plain = image[y * WIDTH + x];
+                auto const& tinted = image[y * WIDTH + x + 52];
+                EXPECT_EQ(plain[0], plain[1]);
+                EXPECT_EQ(tinted[0], 0);
+                EXPECT_EQ(tinted[1], plain[1]);
+            }
+        }
         if (pass == 0)
             firstFrame = std::move(image);
         else
             EXPECT_EQ(firstFrame, image);
     }
+
+    // Every visible particle below has its anchor beyond the eight-pixel padding.
+    frame.particles.clear();
+    frame.particles.push_back(particle(Type::Ember, Layer::Back, {120.5f, 25}, 32, red));
+    auto longTrail = particle(Type::Streak, Layer::Middle, {7.5f, 21}, 4, cyan);
+    longTrail.velocity = {1, 0};
+    longTrail.length = 28;
+    frame.particles.push_back(std::move(longTrail));
+    auto wideTrail = particle(Type::Streak, Layer::Front, {1, 18.5f}, 28, blue);
+    wideTrail.velocity = {1, 0};
+    wideTrail.length = 16;
+    frame.particles.push_back(std::move(wideTrail));
+    auto scaled = particle(Type::Textured, Layer::Front, {7.5f, 24.5f}, 4, white);
+    scaled.image = AssetPath("/particle.png");
+    frame.particles.push_back(std::move(scaled));
+    auto shifted = particle(Type::Animated, Layer::Front, {118, 23.5f}, 2, white);
+    shifted.animation = checked(Animation::create(
+        *root, json(R"({"frames":"/particle.png","offset":[-3,-1],"angle":1.5707963267948966})")));
+    shifted.flip = true;
+    shifted.rotation = std::numbers::pi_v<float> / 2;
+    frame.particles.push_back(std::move(shifted));
+    auto distant = particle(Type::Animated, Layer::Back, {112, 24}, 1, white);
+    distant.animation = checked(Animation::create(*root, json(R"({"frames":"/not-visible.png"})")));
+    frame.particles.push_back(std::move(distant));
+    frame.particles.push_back(particle(Type::Animated, Layer::Front, {0, 24}, 1, white));
+    auto clipped = particle(Type::Text, Layer::Front, {120.5f, 27.5f}, 1, white);
+    clipped.string = "XXXXXXXX";
+    frame.particles.push_back(std::move(clipped));
+
+    checked(renderer->start_frame());
+    select("internal");
+    checked(painter->render(frame, {}));
+    auto image = pixels();
+    expect_pixel(image, WIDTH, 3, 40, {255, 0, 0, 255}, 0);
+    expect_pixel(image, WIDTH, 4, 40, {0, 0, 0, 255}, 0);
+    expect_pixel(image, WIDTH, 79, 8, {0, 0, 0, 255}, 0);
+    expect_pixel(image, WIDTH, 80, 8, {0, 255, 255, 255}, 0);
+    expect_pixel(image, WIDTH, 44, 1, {0, 0, 255, 255}, 0);
+    expect_pixel(image, WIDTH, 44, 2, {0, 0, 0, 255}, 0);
+    expect_pixel(image, WIDTH, 92, 36, {255, 255, 255, 255}, 0);
+    // Rotation, flip, rotation and scaling move (-3,-1) to (6,-2), mirroring the stripe.
+    expect_pixel(image, WIDTH, 16, 12, {255, 255, 255, 255}, 0);
+    expect_pixel(image, WIDTH, 20, 12, {0, 255, 0, 255}, 0);
+    expect_pixel(image, WIDTH, 48, 32, {0, 0, 0, 255}, 0);  // Not yet initialized.
+    EXPECT_TRUE(std::ranges::any_of(std::span(image).subspan(57 * WIDTH),
+                                    [](Pixel const& pixel) { return pixel[1] != 0; }));
 }
 
 TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) {
@@ -2394,6 +2482,24 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     frame.overheadBars.clear();
     EXPECT_EQ(paint(), withoutBars);
 
+    // Out-of-range percentages extend the colored segment past either endpoint.
+    // A detail-only bar still draws its icon but neither segment.
+    frame.foregroundOverlays.push_back(marker({34, 22}));
+    frame.overheadBars.emplace_back(std::nullopt, 1.5f, Color::rgb(255, 128, 0), false);
+    frame.overheadBars.emplace_back(std::nullopt, -.5f, Color::rgb(0, 255, 255), false);
+    frame.overheadBars.emplace_back(String("/marker.png"), 1.f, Color::rgb(255, 0, 255), true);
+    for (auto& bar : frame.overheadBars)
+        bar.entityPosition = {34, 21};
+    auto extended = paint();
+    expect_pixel(extended, WIDTH, 86, 9, {255, 128, 0, 255});
+    expect_pixel(extended, WIDTH, 89, 9, {0, 0, 0, 255});
+    expect_pixel(extended, WIDTH, 59, 17, {0, 255, 255, 255});
+    expect_pixel(extended, WIDTH, 66, 17, {0, 0, 0, 255});
+    expect_pixel(extended, WIDTH, 56, 24, {255, 255, 255, 255});
+    expect_pixel(extended, WIDTH, 66, 25, {0, 0, 0, 255});
+    frame.foregroundOverlays.pop_back();
+    frame.overheadBars.clear();
+
     // Reuse this painter and its existing drawables, including both directive variants.
     Buffer replacement;
     checked(Image::filled({16, 4}, {73, 91, 127, 255}).write_png(logger, replacement));
@@ -2406,11 +2512,54 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     expect_pixel(reloaded, WIDTH, 3, 49, {73, 91, 127, 255});
     expect_pixel(reloaded, WIDTH, 4, 49, {0, 0, 0, 255});
 
+    auto expectFailure = [&] {
+        checked(renderer->start_frame());
+        select("internal");
+        EXPECT_FALSE(painter->render(frame, {}));
+        pixels();
+    };
+    auto rendering = checked(checked(root->assets())->json("/rendering.config"));
+    auto writeRendering = [&](Json const& settings) {
+        checked(File::write_file(checked(settings.repr(0, false)),
+                                 File::relative_to(overlay, "rendering.config")));
+    };
+    // A bad reload cannot silently resume with stale settings on the next frame.
+    writeRendering(checked(rendering.set("entityBarSize", false)));
+    checked(root->hot_reload());
+    expectFailure();
+    expectFailure();
+
+    // Replace one directive and remove another. A fullbright frame must not inspect
+    // the light map multiplier, even when the particle and bar settings are refreshed.
+    checked(File::write_file(String(R"({"highlightDirectives":{
+        "interesting":{"overlay":"?multiply=0000ff"}}})"),
+                             config));
+    rendering = checked(rendering.set("entityBarOffset", json("[1,0]")));
+    rendering = checked(rendering.set("lightMapMultiplier", false));
+    writeRendering(rendering);
+    checked(root->hot_reload());
+    frame.overheadBars.emplace_back(std::nullopt, 1.f, Color::rgb(255, 128, 0), false);
+    frame.overheadBars.back().entityPosition = {34, 21};
+    auto refreshed = paint();
+    expect_pixel(refreshed, WIDTH, 41, 33, {73, 91, 127, 255});
+    expect_pixel(refreshed, WIDTH, 45, 33, {0, 0, 127, 255});
+    expect_pixel(refreshed, WIDTH, 66, 9, {0, 0, 0, 255});
+    expect_pixel(refreshed, WIDTH, 74, 9, {255, 128, 0, 255});
+    frame.overheadBars.clear();
+
+    writeRendering(checked(rendering.set("textParticleFontSize", false)));
+    checked(root->assets())->hot_reload();
+    expectFailure();
+    writeRendering(rendering);
+    checked(root->reload());
+    expect_pixel(paint(), WIDTH, 45, 33, {0, 0, 127, 255});
+
     // Even an ordinary entity group must surface an invalid multiplier, but an empty scene
     // never needed that setting.
     checked(File::write_file(String(R"({"maxHighlightLevel":false,"highlightDirectives":{}})"),
                              config));
     checked(root->assets())->hot_reload();
+    expectFailure();
     painter = makePainter();
     frame.entityDrawables.clear();
     frame.foregroundOverlays.clear();
@@ -2418,10 +2567,7 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     expect_pixel(empty, WIDTH, 45, 33, {0, 0, 0, 255});
     frame.entityDrawables.resize(1);
     frame.entityDrawables.front().layers.append(RENDER_LAYER_PLAYER, marker({31, 24}));
-    checked(renderer->start_frame());
-    select("internal");
-    EXPECT_FALSE(painter->render(frame, {}));
-    pixels();
+    expectFailure();
 }
 
 TEST_F(VulkanRendererRegression, RekeyedLayersPreserveOverlappingPixelsAndEntityOrder) {
@@ -3823,14 +3969,17 @@ TEST_F(VulkanRendererRegression, NarrowWorldOpticsFollowTerrainAcrossWetAndDryFr
     auto& camera = painter->camera();
     camera.set_screen_size({WIDTH, HEIGHT});
     camera.set_pixel_ratio(0.25f);
-    auto paint = [&](float centerX) {
+    // Inspect the persistent captures independently of the final composite.
+    solid("readReflection", R"({"blitFrameBuffer":"waterReflection"})");
+    solid("readSurface", R"({"blitFrameBuffer":"waterSurface"})");
+    auto paint = [&](float centerX, char const* output = "interface") {
         // 48 visible tiles plus the border put the map origin at -9, not
         // its nearest wrapped image at 55. Pan by half a tile (one pixel).
         painter->set_camera_position(frame.geometry, {centerX, 32});
         checked(renderer->start_frame());
         select("world");
         checked(painter->render(frame, {}));
-        select("interface");
+        select(output);
         return pixels();
     };
     auto sample = [&](std::vector<Pixel> const& image, float x, float y) {
@@ -3859,12 +4008,44 @@ TEST_F(VulkanRendererRegression, NarrowWorldOpticsFollowTerrainAcrossWetAndDryFr
     };
     fillPool(water);
     expectWet(32.0f);
+
+    // After a pan, the old bridge's right edge would be black in a fresh capture.
+    checked(configuration->set("waterReflectionStrength", 0.0));
+    auto unreflected = paint(34.0f);
+    EXPECT_EQ(sample(unreflected, 31.5f, 30.5f)[1], 0);
+    EXPECT_LT(sample(unreflected, 31.5f, 29.5f)[2], sample(unreflected, 31.5f, 31.5f)[2]);
+    EXPECT_GT(sample(paint(34.0f, "readReflection"), 37.5f, 33.5f)[1], 0);
+
+    checked(configuration->set("waterReflectionStrength", 1.0));
+    for (int x : COLUMNS)
+        frame.tiles(x - frame.tileMinPosition.x(), 32).foreground = 1;
+    EXPECT_GT(sample(paint(34.0f, "readReflection"), 37.5f, 33.5f)[1], 0);
+    for (int x : COLUMNS)
+        frame.tiles(x - frame.tileMinPosition.x(), 32) = air;
+
     fillPool(air);
+    // The only remaining liquid ends exactly at the bottom viewport edge.
+    frame.tiles(31 - frame.tileMinPosition.x(), 15) = water;
+    EXPECT_GT(sample(paint(34.0f, "readSurface"), 31.5f, 29.5f)[2], 0);
+    frame.tiles(31 - frame.tileMinPosition.x(), 15) = air;
     auto dry = paint(32.0f);
     EXPECT_EQ(sample(dry, 31.5f, 30.5f), (Pixel{0, 0, 0, 255}));
     EXPECT_EQ(sample(dry, 55.5f, 29.5f), (Pixel{0, 0, 0, 255}));
     fillPool(water);
     expectWet(32.5f);
+
+    // An override using the same config can read the reflection even with
+    // strength zero and no visible water. Shift the new bridge down four tiles.
+    fillPool(air);
+    frame.tiles(31 - frame.tileMinPosition.x(), 15) = water;
+    checked(configuration->set("waterReflectionStrength", 0.0));
+    effect("water", bundled_effect_config("water"),
+           "outColor = texelFetch(reflectionScene, min(ivec2(gl_FragCoord.xy) + ivec2(0, 8), "
+           "ivec2(screenSize) - 1), 0);");
+    painter->invalidate_lighting_texture();
+    auto custom = paint(34.0f);
+    EXPECT_GT(sample(custom, 28.5f, 29.5f)[1], 0);
+    EXPECT_EQ(sample(custom, 37.5f, 29.5f)[1], 0);
 }
 
 TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOptedLiquids) {
@@ -4106,6 +4287,20 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     frame.entityDrawables.resize(2);
     auto& caster = frame.entityDrawables[0];
     caster.castsWaterSpriteShadow = true;
+
+    // Neither a distant sprite nor one merely touching the right edge can cast
+    // a shadow. Seed the target so consuming an empty mask pass darkens the water.
+    caster.layers.append(RENDER_LAYER_PLAYER, sprite({40, 11}));
+    caster.layers.append(RENDER_LAYER_PLAYER, sprite({14, 11}));
+    solid("seedSpriteMask", R"({"frameBuffer":"waterSpriteOcclusion"})");
+    checked(renderer->start_frame());
+    select("seedSpriteMask");
+    quad(SMALLER.x(), SMALLER.y());
+    select("world");
+    checked(painter->render(frame, {}));
+    select("interface");
+    EXPECT_EQ(pixels(SMALLER.x(), SMALLER.y()), resizedEnabled);
+
     caster.layers.append(RENDER_LAYER_PLAYER, sprite(CASTER_POSITION));
     caster.layers.append(RENDER_LAYER_OVERLAY, sprite(OVERLAY_SPRITE_POSITION));
     frame.entityDrawables[1].layers.append(RENDER_LAYER_PLAYER, sprite(NON_CASTER_POSITION));
@@ -4130,6 +4325,8 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     expect_mask(covered, OVERLAY_SPRITE_POSITION, {1, 1}, OPEN);
     expect_mask(covered, NON_CASTER_POSITION, {1, 1}, OPEN);
     auto shadowOn = paint();
+    bundled_effect("water", bundled_effect_config("water"));
+    EXPECT_EQ(paint(), shadowOn);
     caster.castsWaterSpriteShadow = false;
     expect_mask(paint_mask(), CASTER_POSITION, {1, 1}, OPEN);
     auto shadowOff = paint();

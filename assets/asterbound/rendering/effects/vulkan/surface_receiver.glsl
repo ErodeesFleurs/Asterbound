@@ -1,3 +1,5 @@
+// @asterbound:surface-receiver-culling-v1
+// Sprite coverage is used only for daylight or active local emitters.
 // Shared by the terrain and water effects. Positions, horizons and emitter
 // areas are in world tiles; the caster mask is sampled in framebuffer pixels.
 bool liquidRectContains(vec2 local, vec4 liquid, vec4 occlusion) {

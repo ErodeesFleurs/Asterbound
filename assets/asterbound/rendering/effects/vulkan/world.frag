@@ -1,4 +1,7 @@
 #version 450
+// @asterbound:surface-pass-culling-v1
+// The sprite mask is needed only for direct light. Submerged receivers
+// defer only inside the visible liquid geometry.
 layout(location = 0) in vec2 fragmentTextureCoordinate;
 layout(location = 1) flat in int fragmentTextureIndex;
 layout(location = 2) in vec4 fragmentColor;

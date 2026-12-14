@@ -47,6 +47,11 @@ public:
     void set_tag(String name, String value);
     void clear_tags();
 
+    // Rotation preserves the anchor distance. Query it without loading the frame image.
+    [[nodiscard]] float offset_radius() const {
+        return offset_.magnitude();
+    }
+
     [[nodiscard]] std::expected<Drawable, StarException> drawable(float pixelSize) const;
 
     void update(float dt);

@@ -162,9 +162,12 @@ public:
     // The view borrows either the pristine base or this painter's scratch storage.
     struct LightmapUploads {
         WorldRenderData& renderData;
+        std::uint64_t liquidRevision;
         unsigned count = 0;
         std::optional<ImageView> composed{};
     };
+    [[nodiscard]] std::expected<LightmapUploads, StarException>
+    prepare_lighting(WorldRenderData& renderData, bool enabled);
     [[nodiscard]] std::expected<void, StarException> upload_lighting(LightmapUploads& uploads);
 
     // Retain CPU semantic maps for the padded visible region. Materials only
@@ -183,6 +186,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> bind_submerged_receiver_maps();
     [[nodiscard]] std::expected<void, StarException> bind_surface_lights();
     [[nodiscard]] bool has_surface_water() const;
+    [[nodiscard]] bool has_surface_reflection() const {
+        return hasSurfaceReflection_;
+    }
 
     // The prepared frame remains drawable until the next successful setup or cleanup.
     [[nodiscard]] std::expected<void, StarException> setup(WorldCamera const& camera,
@@ -270,9 +276,10 @@ private:
 
     [[nodiscard]] std::expected<bool, StarException>
     sample_surface_tiles_(WorldRenderData const& renderData, Vec2I const& origin,
-                          Vec2I const& size, bool materials, bool water);
+                          Vec2I const& size, RectF const& visible, bool materials, bool water);
+    [[nodiscard]] RectF water_bounds_(Vec2I const& texel, std::size_t width) const;
     void prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
-                             Vec2I const& size);
+                             Vec2I const& size, RectF const& visible);
 
     ByteArray terrainHashBuffer_;
     ByteArray liquidHashBuffer_;
@@ -282,6 +289,14 @@ private:
         std::size_t channel;
         Vec3F original;
     };
+    struct LightTint {
+        std::size_t channel;
+        float level;
+        LiquidId id;
+        bool operator==(LightTint const&) const = default;
+    };
+    std::vector<LightTint> lightTints_;
+    std::uint64_t lightTintRevision_ = 0;
     List<LightEdit> lightEdits_;
     Lightmap composedLight_;
 
@@ -327,6 +342,7 @@ private:
     float surfaceWorldWidth_ = 0.0f;
     bool surfaceMaterialsValid_ = false;
     bool hasSurfaceWater_ = false;
+    bool hasSurfaceReflection_ = false;
     // Keep only the sampled values needed after we know the region contains opted water.
     struct WaterSample {
         float drawLevel;

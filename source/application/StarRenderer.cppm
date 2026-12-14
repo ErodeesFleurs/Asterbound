@@ -91,7 +91,6 @@ public:
 
     TexturePtr texture;
     RenderVertex a, b, c, d;
-
 private:
     void set_textured_rectangle_(Vec2F screenA, Vec2F screenC, Vec2F textureSize, Vec4B color,
                                  float param1);
@@ -233,6 +232,17 @@ public:
 
     virtual Vec2U screen_size() const = 0;
 
+    [[nodiscard]] std::uint64_t surface_effect_revision() const {
+        return surfaceCulling_.revision;
+    }
+
+    // Skipping captures is safe only if all their consumers opt into the same
+    // visibility, reflection and direct-light rules.
+    [[nodiscard]] bool can_cull_surface_passes(bool water) const {
+        return surfaceCulling_.world &&
+               (!water || (surfaceCulling_.reflection && surfaceCulling_.water));
+    }
+
     [[nodiscard]] virtual std::expected<void, StarException> load_config(Json const& config) = 0;
 
     // Replaces this effect's shader configuration. Loading recompiles the
@@ -287,6 +297,18 @@ public:
 
     [[nodiscard]] virtual std::expected<void, StarException>
     flush(Mat3F const& transformation = Mat3F::identity()) = 0;
+protected:
+    struct SurfaceCulling {
+        std::uint64_t revision = 0;
+        bool world = false;
+        bool reflection = false;
+        bool water = false;
+    };
+    SurfaceCulling surfaceCulling_;
+
+    void inherit_surface_culling_(Renderer const& backend) {
+        surfaceCulling_ = backend.surfaceCulling_;
+    }
 };
 
 // Main-owned command consumer. CPU transport retirement does not imply GPU

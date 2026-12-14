@@ -748,7 +748,10 @@ ThreadedRenderer::load_effect_config(String const& name, Json const& config,
     auto result = state_->dispatcher.invoke([&] {
         if (auto ordered = state_->synchronize(); !ordered)
             return ordered;
-        return state_->backend->load_effect_config(name, config, shaders);
+        auto loaded = state_->backend->load_effect_config(name, config, shaders);
+        if (loaded)
+            inherit_surface_culling_(*state_->backend);
+        return loaded;
     });
     if (result)
         state_->knownEffects[name] = true;

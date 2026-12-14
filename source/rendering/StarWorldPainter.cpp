@@ -1,6 +1,6 @@
 import std;
+import star.algorithm;
 import star.format;
-import star.xx_hash;
 import star.json;
 import star.json_extra;
 import star.id_map;
@@ -20,7 +20,6 @@ import star.string_view;
 import star.thread;
 import star.directives;
 import star.random;
-import star.weighted_pool;
 import star.casting;
 import star.strong_typedef;
 import star.ordered_map;
@@ -29,18 +28,14 @@ import star.time;
 import star.ttl_cache;
 import star.listener;
 import star.bi_map;
-import star.perlin;
 import star.poly;
-import star.random_point;
 import star.font;
 import star.string;
 import star.text;
 import star.color;
 import star.asset_path;
 import star.set;
-import star.worker_pool;
 
-import star.sector_array_2d;
 import star.io_device;
 import star.ref_ptr;
 import star.logging;
@@ -95,34 +90,58 @@ import star.animation;
 
 namespace Star {
 
-WorldPainter::WorldPainter(Root& root) : root_(root) {}
+WorldPainter::WorldPainter(ConstructionKey, Root& root) : root_(root) {
+    camera_.set_screen_size({800, 600});
+    camera_.set_center_world_position(Vec2F());
+}
 
 std::expected<std::shared_ptr<WorldPainter>, StarException> WorldPainter::create(Root& root) {
-    auto painter = std::shared_ptr<WorldPainter>(new WorldPainter(root));
-    auto initialized = painter->initialize_();
+    auto painter = std::make_shared<WorldPainter>(ConstructionKey{}, root);
+    auto initialized = painter->refresh_resources_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return painter;
 }
 
-std::expected<void, StarException> WorldPainter::initialize_() {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    assets_ = *assets;
-    camera_.set_screen_size({800, 600});
-    camera_.set_center_world_position(Vec2F());
+std::expected<void, StarException> WorldPainter::refresh_resources_() {
+    for (;;) {
+        auto const generation = root_.assets_generation();
+        if (assets_ && assetsGeneration_ == generation && assetsEpoch_ == assets_->reload_epoch())
+            return {};
 
-    auto highlightConfig = assets_->json("/highlights.config");
+        auto assets = root_.assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto const epoch = (*assets)->reload_epoch();
+        auto result = initialize_(**assets);
+        // Assets can reload while loading a document. Only mark a stable, successful
+        // read as current; a failure must still be retried on the next frame.
+        if (generation != root_.assets_generation() || epoch != (*assets)->reload_epoch())
+            continue;
+        if (!result)
+            return result;
+        if (assetsGeneration_ != generation) {
+            imageMetadata_.reset();
+            invalidate_lighting_texture();
+        }
+        assets_ = std::move(*assets);
+        assetsGeneration_ = generation;
+        assetsEpoch_ = epoch;
+        return {};
+    }
+}
+
+std::expected<void, StarException> WorldPainter::initialize_(Assets const& assets) {
+    auto highlightConfig = assets.json("/highlights.config");
     if (!highlightConfig)
         return std::unexpected(std::move(highlightConfig.error()));
-    highlightConfig_ = std::move(*highlightConfig);
-    auto directives = highlightConfig_.get("highlightDirectives");
+    auto directives = highlightConfig->get("highlightDirectives");
     if (!directives)
         return std::unexpected(std::move(directives.error()));
     auto entries = directives->iterate_object();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
+    decltype(highlightDirectives_) highlights;
     for (auto const& p : *entries) {
         auto type = enum_value<ENTITY_HIGHLIGHT_EFFECT_TYPE_NAMES>(p.first);
         if (!type)
@@ -133,10 +152,10 @@ std::expected<void, StarException> WorldPainter::initialize_() {
         auto overlay = p.second.get_string("overlay", "");
         if (!overlay)
             return std::unexpected(std::move(overlay.error()));
-        highlightDirectives_.set(*type, {Directives(*underlay), Directives(*overlay)});
+        highlights.set(*type, {Directives(std::move(*underlay)), Directives(std::move(*overlay))});
     }
-    auto loadVector = [this](String const& path) -> std::expected<Vec2F, StarException> {
-        auto json = assets_->json(path);
+    auto loadVector = [&assets](String const& path) -> std::expected<Vec2F, StarException> {
+        auto json = assets.json(path);
         if (!json)
             return std::unexpected(std::move(json.error()));
         return json_to_vec2f(*json);
@@ -144,33 +163,39 @@ std::expected<void, StarException> WorldPainter::initialize_() {
     auto offset = loadVector("/rendering.config:entityBarOffset");
     if (!offset)
         return std::unexpected(std::move(offset.error()));
-    entityBarOffset_ = *offset;
     auto spacing = loadVector("/rendering.config:entityBarSpacing");
     if (!spacing)
         return std::unexpected(std::move(spacing.error()));
-    entityBarSpacing_ = *spacing;
     auto size = loadVector("/rendering.config:entityBarSize");
     if (!size)
         return std::unexpected(std::move(size.error()));
-    entityBarSize_ = *size;
     auto iconOffset = loadVector("/rendering.config:entityBarIconOffset");
     if (!iconOffset)
         return std::unexpected(std::move(iconOffset.error()));
-    entityBarIconOffset_ = *iconOffset;
-    auto preloadJson = assets_->json("/rendering.config:preloadTextureChance");
+    auto preloadJson = assets.json("/rendering.config:preloadTextureChance");
     if (!preloadJson)
         return std::unexpected(std::move(preloadJson.error()));
     auto preload = preloadJson->to_float();
     if (!preload)
         return std::unexpected(std::move(preload.error()));
+
+    highlightConfig_ = std::move(*highlightConfig);
+    highlightDirectives_ = std::move(highlights);
+    entityBarOffset_ = *offset;
+    entityBarSpacing_ = *spacing;
+    entityBarSize_ = *size;
+    entityBarIconOffset_ = *iconOffset;
     preloadTextureChance_ = *preload;
+    // These values are validated only when their render pass is reached.
+    maxHighlightLevel_.reset();
+    particleSettings_.reset();
+    lightMapMultiplier_.reset();
     return {};
 }
 
 std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Renderer> renderer) {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
+    if (auto result = refresh_resources_(); !result)
+        return result;
     auto textureGroup = renderer->create_texture_group(TextureGroupSize::Large);
     if (!textureGroup)
         return std::unexpected(std::move(textureGroup.error()));
@@ -186,8 +211,8 @@ std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Ren
     auto drawablePainter =
         std::make_shared<DrawablePainter>(renderer,
                                           std::make_shared<AssetTextureGroup>(root_,
-                                                                              *textureGroup));
-    assets_ = std::move(*assets);
+                                                                              std::move(
+                                                                                  *textureGroup)));
     renderer_ = std::move(renderer);
     textPainter_ = std::move(*textPainter);
     tilePainter_ = std::move(*tilePainter);
@@ -219,6 +244,8 @@ void WorldPainter::update(float dt) {
 struct WorldPainter::LightingPass {
     TilePainter::LightmapUploads& uploads;
     LightTextureState& state;
+    Vec2F offset;
+    bool active;
     bool enabled;
     bool previewsChanged;
     bool upload;
@@ -230,21 +257,28 @@ WorldPainter::render(WorldRenderData& renderData,
     camera_.set_screen_size(renderer_->screen_size());
     viewport_ = RectF::with_size({}, Vec2F(camera_.screen_size()));
     worldScale_ = camera_.pixel_ratio() * TILE_PIXELS;
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    assets_ = *assets;
-    auto imageMetadata = root_.image_metadata_database();
-    if (!imageMetadata)
-        return std::unexpected(std::move(imageMetadata.error()));
-    imageMetadata_ = *imageMetadata;
+    if (auto result = refresh_resources_(); !result)
+        return result;
+    if (!imageMetadata_) {
+        auto imageMetadata = root_.image_metadata_database();
+        if (!imageMetadata)
+            return std::unexpected(std::move(imageMetadata.error()));
+        imageMetadata_ = std::move(*imageMetadata);
+    }
     if (auto result = tilePainter_->setup(camera_, renderData); !result)
         return std::unexpected(std::move(result.error()));
+
+    auto releaseTiles = make_scope_exit([&] { tilePainter_->cleanup(); });
 
     // Stars, Debris Fields, Sky, and Orbiters
     auto textureTimeout = environmentPainter_->begin_frame();
     if (!textureTimeout)
         return std::unexpected(std::move(textureTimeout.error()));
+
+    auto cleanup = make_scope_exit([&] {
+        textPainter_->cleanup(*textureTimeout);
+        drawablePainter_->cleanup(*textureTimeout);
+    });
 
     // Use a fixed pixel ratio for certain things.
     float pixelRatioBasis = camera_.screen_size()[1] / 1080.0f;
@@ -267,18 +301,30 @@ WorldPainter::render(WorldRenderData& renderData,
         if (!waited)
             return std::unexpected(std::move(waited.error()));
     }
+    // Replacing a shader resets its uniforms even when the asset generation is unchanged.
+    if (surfaceEffectRevision_ != renderer_->surface_effect_revision()) {
+        invalidate_lighting_texture();
+        surfaceEffectRevision_ = renderer_->surface_effect_revision();
+    }
     if (auto result = update_surface_settings_(); !result)
         return result;
     if (auto result = tilePainter_->prepare_surface_maps(camera_, renderData, enhancedLighting_,
                                                          waterEffects_);
         !result)
         return result;
-    // Capture once before either receiver draws, even on a completely dry map.
+    // Daylight can shadow fullbright water; local sources need a published lightmap.
     bool spriteMask = false;
-    bool const lightingEnabled = !renderData.isFullbright && renderData.lightMapRevision.has_value();
+    bool const lightingEnabled =
+        !renderData.isFullbright && renderData.lightMapRevision.has_value();
     bool const terrainReceives = enhancedLighting_ && lightingEnabled;
     bool const surfaceWater = waterEffects_ && tilePainter_->has_surface_water();
-    if (waterShadowStrength_ > 0.0f && (terrainReceives || surfaceWater)) {
+    bool const cullPasses = renderer_->can_cull_surface_passes(surfaceWater);
+    bool const reflectWater =
+        surfaceWater && (!cullPasses || (waterReflectionStrength_ > 0.0f &&
+                                         tilePainter_->has_surface_reflection()));
+    bool const shadowSource = !cullPasses || renderData.skyRenderData.dayLevel > 0.0f ||
+                              (lightingEnabled && renderData.surfaceLightEmitterCount != 0);
+    if (waterShadowStrength_ > 0.0f && shadowSource && (terrainReceives || surfaceWater)) {
         auto captured = render_surface_sprite_mask_(renderData.entityDrawables);
         if (!captured)
             return std::unexpected(std::move(captured.error()));
@@ -290,18 +336,30 @@ WorldPainter::render(WorldRenderData& renderData,
     }
     // Each effect owns its binding. Plan all active uploads against the same publication,
     // but only commit a binding's revision after its own texture upload succeeds.
-    TilePainter::LightmapUploads uploads{renderData};
+    auto prepared = tilePainter_->prepare_lighting(renderData, lightingEnabled);
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
+    auto& uploads = *prepared;
+    Vec2F lightOffset{};
+    if (lightingEnabled) {
+        // Wrap the published window as a unit, not its left edge. The asynchronous
+        // lightmap can still be centered on the other side of the camera seam.
+        auto const halfSize = Vec2F(renderData.lightMap.size()) * 0.5f;
+        auto const center = camera_.world_to_screen(Vec2F(renderData.lightMinPosition) + halfSize);
+        lightOffset = center - halfSize * worldScale_;
+    }
     auto plan = [&](LightTextureState& state, bool active) {
         bool const enabled = active && lightingEnabled;
         bool const previewsChanged =
             enabled && !std::ranges::equal(state.previews, renderData.lightPreviews);
         bool const upload =
-            enabled && (state.revision != renderData.lightMapRevision || previewsChanged);
+            enabled && (state.revision != renderData.lightMapRevision ||
+                        state.liquidRevision != uploads.liquidRevision || previewsChanged);
         uploads.count += upload;
-        return LightingPass{uploads, state, enabled, previewsChanged, upload};
+        return LightingPass{uploads, state, lightOffset, active, enabled, previewsChanged, upload};
     };
     auto const world = plan(worldLight_, true);
-    auto const reflection = plan(reflectionLight_, surfaceWater);
+    auto const reflection = plan(reflectionLight_, reflectWater);
     auto const water = plan(waterLight_, surfaceWater);
     if (auto result = setup_world_surface_(world, spriteMask); !result)
         return result;
@@ -310,6 +368,18 @@ WorldPainter::render(WorldRenderData& renderData,
             return result;
     }
 
+    return render_layers_(renderData, reflection, water, spriteMask, surfaceWater);
+}
+
+std::expected<void, StarException> WorldPainter::flush_pending_() {
+    if (renderer_->immediate_primitives().empty())
+        return {};
+    return renderer_->flush();
+}
+
+std::expected<void, StarException>
+WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass const& reflection,
+                             LightingPass const& water, bool spriteMask, bool surfaceWater) {
     // Parallax layers
 
     auto cameraCenter = camera_.center_world_position();
@@ -348,7 +418,7 @@ WorldPainter::render(WorldRenderData& renderData,
             ++nextLayer;
         }
 
-        return renderer_->flush();
+        return flush_pending_();
     };
 
     if (auto r = renderEntitiesUntil(RENDER_LAYER_BACKGROUND_OVERLAY); !r)
@@ -367,21 +437,20 @@ WorldPainter::render(WorldRenderData& renderData,
     if (auto r = renderEntitiesUntil(RENDER_LAYER_BACK_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
 
-    auto fontSizeJson = assets_->json("/rendering.config:textParticleFontSize");
-    if (!fontSizeJson)
-        return std::unexpected(std::move(fontSizeJson.error()));
-    auto fontSize = fontSizeJson->to_int();
-    if (!fontSize)
-        return std::unexpected(std::move(fontSize.error()));
-    auto paddingJson = assets_->json("/rendering.config:particleRenderWindowPadding");
-    if (!paddingJson)
-        return std::unexpected(std::move(paddingJson.error()));
-    auto padding = paddingJson->to_int();
-    if (!padding)
-        return std::unexpected(std::move(padding.error()));
-    auto pixelRatio = camera_.pixel_ratio();
-    ParticleDrawState const particleDraw{viewport_.padded(*padding), pixelRatio,
-                                         static_cast<int>(*fontSize) * pixelRatio};
+    if (!particleSettings_) {
+        auto asInt = [](Json const& value) { return value.to_int(); };
+        auto fontSize = assets_->json("/rendering.config:textParticleFontSize").and_then(asInt);
+        if (!fontSize)
+            return std::unexpected(std::move(fontSize.error()));
+        auto padding =
+            assets_->json("/rendering.config:particleRenderWindowPadding").and_then(asInt);
+        if (!padding)
+            return std::unexpected(std::move(padding.error()));
+        particleSettings_.emplace(static_cast<int>(*fontSize), static_cast<float>(*padding));
+    }
+    auto const pixelRatio = camera_.pixel_ratio();
+    ParticleDrawState const particleDraw{viewport_.padded(particleSettings_->padding), pixelRatio,
+                                         particleSettings_->fontSize * pixelRatio};
 
     if (auto r = render_particles_(renderData.particles, Particle::Layer::Back, particleDraw); !r)
         return std::unexpected(std::move(r.error()));
@@ -419,9 +488,6 @@ WorldPainter::render(WorldRenderData& renderData,
     if (dimLevel != 0)
         renderer_->render(render_flat_rect(viewport_, Vec4B(renderData.dimColor, dimLevel), 0.0f));
 
-    textPainter_->cleanup(*textureTimeout);
-    drawablePainter_->cleanup(*textureTimeout);
-    tilePainter_->cleanup();
     return {};
 }
 
@@ -429,12 +495,26 @@ void WorldPainter::invalidate_lighting_texture() {
     worldLight_ = {};
     reflectionLight_ = {};
     waterLight_ = {};
+    waterParameters_ = {};
     surfaceConfigRevision_.reset();
+}
+
+template <typename T>
+std::expected<void, StarException>
+WorldPainter::set_parameter_(std::string_view name, T const& value, std::optional<T>& previous) {
+    // Avoid recording unchanged commands on the threaded renderer. Each effect
+    // keeps its own values across switches; only commit successful setters.
+    if (previous == value)
+        return {};
+    if (auto result = renderer_->set_effect_parameter(String(name), value); !result)
+        return result;
+    previous = value;
+    return {};
 }
 
 std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass const& pass) {
     auto& state = pass.state;
-    if (auto result = renderer_->set_effect_parameter("lightMapEnabled", pass.enabled); !result)
+    if (auto result = set_parameter_("lightMapEnabled", pass.enabled, state.lightEnabled); !result)
         return result;
     if (!pass.enabled) {
         if (!state.neutralBound) {
@@ -445,7 +525,7 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass co
             state.neutralBound = true;
             state.revision.reset();
         }
-        return renderer_->set_effect_parameter("lightMapMultiplier", 1.0f);
+        return set_parameter_("lightMapMultiplier", 1.0f, state.multiplier);
     }
 
     auto const& renderData = pass.uploads.renderData;
@@ -453,23 +533,27 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass co
         if (auto result = tilePainter_->upload_lighting(pass.uploads); !result)
             return result;
         state.revision = renderData.lightMapRevision;
+        state.liquidRevision = pass.uploads.liquidRevision;
         if (pass.previewsChanged)
             state.previews = renderData.lightPreviews;
         state.neutralBound = false;
     }
-    auto multiplierJson = assets_->json("/rendering.config:lightMapMultiplier");
-    if (!multiplierJson)
-        return std::unexpected(std::move(multiplierJson.error()));
-    auto multiplier = multiplierJson->to_float();
-    if (!multiplier)
-        return std::unexpected(std::move(multiplier.error()));
-    if (auto result = renderer_->set_effect_parameter("lightMapMultiplier", *multiplier); !result)
-        return result;
-    if (auto result = renderer_->set_effect_parameter("lightMapScale", Vec2F::filled(worldScale_));
+    if (!lightMapMultiplier_) {
+        auto multiplier =
+            assets_->json("/rendering.config:lightMapMultiplier").and_then([](Json const& value) {
+                return value.to_float();
+            });
+        if (!multiplier)
+            return std::unexpected(std::move(multiplier.error()));
+        lightMapMultiplier_ = *multiplier;
+    }
+    if (auto result = set_parameter_("lightMapMultiplier", *lightMapMultiplier_, state.multiplier);
         !result)
         return result;
-    return renderer_->set_effect_parameter("lightMapOffset", camera_.world_to_screen(Vec2F(
-                                                                 renderData.lightMinPosition)));
+    if (auto result = set_parameter_("lightMapScale", Vec2F::filled(worldScale_), state.scale);
+        !result)
+        return result;
+    return set_parameter_("lightMapOffset", pass.offset, state.offset);
 }
 
 std::expected<void, StarException> WorldPainter::update_surface_settings_() {
@@ -542,7 +626,8 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPa
                                                                       bool spriteMask) {
     if (auto result = setup_lighting_(pass); !result)
         return result;
-    if (auto result = renderer_->set_effect_parameter("enhancedLightingEnabled", enhancedLighting_);
+    if (auto result = set_parameter_("enhancedLightingEnabled", enhancedLighting_,
+                                     pass.state.enhancedLighting);
         !result)
         return result;
     if (enhancedLighting_) {
@@ -550,26 +635,25 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPa
             return result;
         if (auto result = tilePainter_->bind_surface_lights(); !result)
             return result;
-        if (auto result = setup_receiver_visibility_(pass.uploads.renderData, spriteMask); !result)
-            return result;
+        return setup_receiver_visibility_(pass, spriteMask);
     }
     return {};
 }
 
 std::expected<void, StarException>
-WorldPainter::setup_receiver_visibility_(WorldRenderData const& renderData, bool spriteMask) {
-    if (auto result = renderer_->set_effect_parameter("spriteOcclusionEnabled", spriteMask);
+WorldPainter::setup_receiver_visibility_(LightingPass const& pass, bool spriteMask) {
+    auto& state = pass.state;
+    if (auto result = set_parameter_("spriteOcclusionEnabled", spriteMask, state.spriteOcclusion);
         !result)
         return result;
-    if (auto result = renderer_->set_effect_parameter("waterDaylight",
-                                                      std::clamp(renderData.skyRenderData.dayLevel,
-                                                                 0.0f, 1.0f));
+    auto const daylight = std::clamp(pass.uploads.renderData.skyRenderData.dayLevel, 0.0f, 1.0f);
+    if (auto result = set_parameter_("waterDaylight", daylight, state.daylight); !result)
+        return result;
+    if (auto result =
+            set_parameter_("waterShadowStrength", waterShadowStrength_, state.shadowStrength);
         !result)
         return result;
-    if (auto result = renderer_->set_effect_parameter("waterShadowStrength", waterShadowStrength_);
-        !result)
-        return result;
-    return renderer_->set_effect_parameter("waterShadowDirection", waterShadowDirection_);
+    return set_parameter_("waterShadowDirection", waterShadowDirection_, state.shadowDirection);
 }
 
 std::expected<bool, StarException>
@@ -584,14 +668,20 @@ WorldPainter::render_surface_sprite_mask_(List<EntityDrawables> const& entities)
             for (auto const& drawable : drawables) {
                 if (!drawable.is_image() || drawable.color.alpha_f() == 0.0f)
                     continue;
+                auto const position = camera_.world_to_screen(drawable.position);
+                auto bounds = projected_bounds_(drawable, position);
+                if (!bounds)
+                    return std::unexpected(std::move(bounds.error()));
+                if (!viewport_.intersects(*bounds, false))
+                    continue;
                 if (!selected) {
                     if (auto result = select_effect_("waterSpriteMask"); !result)
                         return std::unexpected(std::move(result.error()));
                     selected = true;
                 }
                 if (auto result =
-                        draw_projected_drawable_(drawable,
-                                                 camera_.world_to_screen(drawable.position), false);
+                        drawablePainter_->draw_drawable_projected(drawable, position, worldScale_,
+                                                                  camera_.pixel_ratio());
                     !result)
                     return std::unexpected(std::move(result.error()));
             }
@@ -607,14 +697,16 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
 
     // Capture only world layers. The reflection also sees foreground terrain,
     // but those tiles are still drawn over the final water in their original order.
-    if (auto result = select_effect_("waterReflectionCopy"); !result)
-        return result;
-    if (auto result = select_effect_("worldReflection"); !result)
-        return result;
-    if (auto result = setup_world_surface_(reflection, spriteMask); !result)
-        return result;
-    if (auto result = tilePainter_->render_foreground(transformation); !result)
-        return result;
+    if (reflection.active) {
+        if (auto result = select_effect_("waterReflectionCopy"); !result)
+            return result;
+        if (auto result = select_effect_("worldReflection"); !result)
+            return result;
+        if (auto result = setup_world_surface_(reflection, spriteMask); !result)
+            return result;
+        if (auto result = tilePainter_->render_foreground(transformation); !result)
+            return result;
+    }
     if (auto result = select_effect_("waterSceneCopy"); !result)
         return result;
     if (auto result = select_effect_("world"); !result)
@@ -625,10 +717,10 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
         return result;
     if (auto result = select_effect_("water"); !result)
         return result;
-    if (auto result = setup_receiver_visibility_(renderData, spriteMask); !result)
+    if (auto result = setup_receiver_visibility_(water, spriteMask); !result)
         return result;
-    if (auto result = renderer_->set_effect_parameter("terrainReceiversEnabled",
-                                                      enhancedLighting_ && water.enabled);
+    if (auto result = set_parameter_("terrainReceiversEnabled", enhancedLighting_ && water.enabled,
+                                     waterParameters_.terrainReceiversEnabled);
         !result)
         return result;
     if (auto result = tilePainter_->bind_water_maps(); !result)
@@ -639,23 +731,19 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
         return result;
     // Integer harmonics in the water shader share this period. Sky presentation
     // time freezes with pause and does not advance simulation during rendering.
-    if (auto result =
-            renderer_->set_effect_parameter("waterTime",
-                                            static_cast<float>(
-                                                std::fmod(renderData.skyRenderData.epochTime,
-                                                          64.0)));
+    auto const time = static_cast<float>(std::fmod(renderData.skyRenderData.epochTime, 64.0));
+    if (auto result = set_parameter_("waterTime", time, waterParameters_.time); !result)
+        return result;
+    if (auto result = set_parameter_("waterReflectionStrength", waterReflectionStrength_,
+                                     waterParameters_.reflectionStrength);
         !result)
         return result;
-    if (auto result =
-            renderer_->set_effect_parameter("waterReflectionStrength", waterReflectionStrength_);
+    if (auto result = set_parameter_("waterRefractionStrength", waterRefractionStrength_,
+                                     waterParameters_.refractionStrength);
         !result)
         return result;
-    if (auto result =
-            renderer_->set_effect_parameter("waterRefractionStrength", waterRefractionStrength_);
-        !result)
-        return result;
-    if (auto result =
-            renderer_->set_effect_parameter("waterSpecularStrength", waterSpecularStrength_);
+    if (auto result = set_parameter_("waterSpecularStrength", waterSpecularStrength_,
+                                     waterParameters_.specularStrength);
         !result)
         return result;
     renderer_->render(render_flat_rect(viewport_, Vec4B::filled(255)));
@@ -667,83 +755,106 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
 std::expected<void, StarException> WorldPainter::render_particles_(List<Particle> const& particles,
                                                                    Particle::Layer layer,
                                                                    ParticleDrawState const& state) {
+    unsigned textSize = 0;
+    Vec4B textColor;
     // Scan in submission order without moving samples or rebuilding a per-layer index.
     for (Particle const& particle : particles) {
         if (layer != particle.layer)
             continue;
 
         Vec2F position = camera_.world_to_screen(particle.position);
-
-        if (!state.renderWindow.contains(position))
-            continue;
-
         if (particle.type == Particle::Type::Ember) {
-            Vec2F size = Vec2F::filled(particle.size * state.pixelRatio);
-            renderer_->immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(),
-                                                           RectF(position - size / 2,
-                                                                 position + size / 2),
-                                                           particle.color.to_rgba(),
-                                                           particle.fullbright ? 0.0f : 1.0f);
-
+            auto radius = Vec2F::filled(std::abs(particle.size) * state.pixelRatio * 0.5f);
+            RectF bounds(position - radius, position + radius);
+            if (viewport_.intersects(bounds, false))
+                renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
+                                                               bounds, particle.color.to_rgba(),
+                                                               particle.fullbright ? 0.0f : 1.0f);
         } else if (particle.type == Particle::Type::Streak) {
-            // Draw a rotated quad streaking in the direction the particle is coming from.
-            // Sadly this looks awful.
-            Vec2F dir = particle.velocity.normalized();
-            Vec2F sideHalf = dir.rot90() * state.pixelRatio * particle.size / 2;
-            float length = particle.length * state.pixelRatio;
-            Vec4B color = particle.color.to_rgba();
-            float lightMapMultiplier = particle.fullbright ? 0.0f : 1.0f;
-            renderer_->immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(),
-                                                           position - sideHalf, position + sideHalf,
-                                                           position - dir * length + sideHalf,
-                                                           position - dir * length - sideHalf,
-                                                           color, lightMapMultiplier);
-
+            // Project only the head: wrapping the tail independently can reverse a streak.
+            auto direction = particle.velocity.normalized();
+            auto side = direction.rot90() * state.pixelRatio * particle.size * 0.5f;
+            auto tail = position - direction * (particle.length * state.pixelRatio);
+            auto a = position - side;
+            auto b = position + side;
+            auto c = tail + side;
+            auto d = tail - side;
+            if (viewport_.intersects(RectF::bound_box_of(a, b, c, d), false))
+                renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>, a, b,
+                                                               c, d, particle.color.to_rgba(),
+                                                               particle.fullbright ? 0.0f : 1.0f);
         } else if (particle.type == Particle::Type::Textured ||
                    particle.type == Particle::Type::Animated) {
-            auto drawableResult =
-                particle.type == Particle::Type::Textured
-                    ? Drawable::make_animation_image(*imageMetadata_, particle.image,
-                                                     1.0f / TILE_PIXELS, true, Vec2F(),
-                                                     particle.directives, particle.color)
-                    : particle.animation->drawable(1.0f / TILE_PIXELS);
-            if (!drawableResult)
-                return std::unexpected(std::move(drawableResult.error()));
-            auto& drawable = *drawableResult;
-            if (particle.flip && particle.flippable)
-                drawable.scale(Vec2F(-1, 1));
-            drawable.fullbright = particle.fullbright;
-            drawable.color = particle.color;
-            drawable.rotate(particle.rotation);
-            drawable.scale(particle.size);
-            drawable.translate(particle.position);
-            // Animated drawables can carry an offset, which may select another
-            // wrapped image of the world even if the particle itself is visible.
-            Vec2F drawablePosition = drawable.position == particle.position
-                                         ? position
-                                         : camera_.world_to_screen(drawable.position);
-            if (auto result = draw_projected_drawable_(drawable, drawablePosition); !result)
-                return std::unexpected(std::move(result.error()));
-
-        } else if (particle.type == Particle::Type::Text) {
-            int size = std::min(128.0f, std::round(state.textPixelSize * particle.size));
-            if (size > 0) {
-                textPainter_->set_font_size(size);
-                textPainter_->set_font_color(particle.color.to_rgba());
-                if (auto result = textPainter_->set_processing_directives(""); !result)
-                    return std::unexpected(std::move(result.error()));
-                if (auto result = textPainter_->set_font(""); !result)
-                    return std::unexpected(std::move(result.error()));
-                if (auto result = textPainter_->render_text(particle.string,
-                                                            {position, HorizontalAnchor::HMidAnchor,
-                                                             VerticalAnchor::VMidAnchor});
-                    !result)
-                    return std::unexpected(std::move(result.error()));
+            bool const animated = particle.type == Particle::Type::Animated;
+            if (animated && !particle.animation)
+                continue;
+            // Image dimensions require asset access. Grow the configured margin for magnification
+            // and the full reach of a rotated animation offset before requesting any metadata.
+            if (!state.renderWindow.contains(position)) {
+                float scale = std::abs(particle.size);
+                float padding = viewport_.x_min() - state.renderWindow.x_min();
+                float reach = padding * std::max(1.0f, scale * state.pixelRatio);
+                if (animated)
+                    reach += particle.animation->offset_radius() * scale * worldScale_;
+                if (!viewport_.padded(reach).contains(position))
+                    continue;
             }
+
+            auto drawable =
+                animated ? particle.animation->drawable(1.0f / TILE_PIXELS)
+                         : Drawable::make_animation_image(*imageMetadata_, particle.image,
+                                                          1.0f / TILE_PIXELS, true, {},
+                                                          particle.directives, particle.color);
+            if (!drawable)
+                return std::unexpected(std::move(drawable.error()));
+            if (animated) {
+                if (!drawable->is_image())
+                    continue;
+                drawable->color = particle.color;
+            }
+            drawable->fullbright = particle.fullbright;
+            bool const flip = particle.flip && particle.flippable;
+            if (particle.rotation != 0) {
+                if (flip)
+                    drawable->scale(Vec2F(-1, 1));
+                drawable->rotate(particle.rotation);
+                if (particle.size != 1)
+                    drawable->scale(particle.size);
+            } else if (flip || particle.size != 1) {
+                drawable->scale(Vec2F(flip ? -particle.size : particle.size, particle.size));
+            }
+            if (drawable->position != Vec2F())
+                position = camera_.world_to_screen(particle.position + drawable->position);
+            if (auto result = draw_projected_drawable_(*drawable, position); !result)
+                return result;
+        } else if (particle.type == Particle::Type::Text) {
+            auto size = std::round(state.textPixelSize * particle.size);
+            if (size <= 0 || particle.string.empty())
+                continue;
+            size = std::min(128.0f, size);
+            if (!state.renderWindow.contains(position) &&
+                !viewport_.padded(size * particle.string.utf8().size()).contains(position))
+                continue;
+            auto fontSize = static_cast<unsigned>(size);
+
+            // This painter is private to particles; render_text restores inline styles.
+            auto color = particle.color.to_rgba();
+            if (textSize == 0 || textColor != color) {
+                textPainter_->set_font_color(color);
+                textColor = color;
+            }
+            if (textSize != fontSize) {
+                textPainter_->set_font_size(fontSize);
+                textSize = fontSize;
+            }
+            if (auto result = textPainter_->render_text(particle.string,
+                                                        {position, HorizontalAnchor::HMidAnchor,
+                                                         VerticalAnchor::VMidAnchor});
+                !result)
+                return std::unexpected(std::move(result.error()));
         }
     }
-
-    return renderer_->flush();
+    return flush_pending_();
 }
 
 std::expected<void, StarException> WorldPainter::render_bars_(std::span<OverheadBar const> bars) {
@@ -753,15 +864,10 @@ std::expected<void, StarException> WorldPainter::render_bars_(std::span<Overhead
         // Preserve the rectangle polygon's winding even for an out-of-range percentage.
         if (!viewport_.intersects(RectF(low.piecewise_min(high), low.piecewise_max(high))))
             return;
-        auto& primitive =
-            renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderPoly>);
-        auto& vertices = std::get<RenderPoly>(primitive).vertexes;
-        auto rgba = color.to_rgba();
-        vertices.reserve(4);
-        vertices.emplace_back(low, Vec2F(), rgba, 0.0f);
-        vertices.emplace_back(Vec2F(high.x(), low.y()), Vec2F(), rgba, 0.0f);
-        vertices.emplace_back(high, Vec2F(), rgba, 0.0f);
-        vertices.emplace_back(Vec2F(low.x(), high.y()), Vec2F(), rgba, 0.0f);
+        renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>, low,
+                                                       Vec2F(high.x(), low.y()), high,
+                                                       Vec2F(low.x(), high.y()), color.to_rgba(),
+                                                       0.0f);
     };
     auto const barSize = entityBarSize_ * worldScale_;
     auto offset = entityBarOffset_;
@@ -787,7 +893,7 @@ std::expected<void, StarException> WorldPainter::render_bars_(std::span<Overhead
         }
     }
 
-    return renderer_->flush();
+    return flush_pending_();
 }
 
 std::expected<void, StarException>
@@ -800,12 +906,14 @@ WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
         maxHighlightLevel_ = *level;
     }
     highlightEffect.level *= *maxHighlightLevel_;
-    if (auto directives = highlightDirectives_.find_ref(highlightEffect.type);
-        directives && highlightEffect.level > 0) {
+    auto directives = highlightEffect.level > 0
+                          ? highlightDirectives_.find_ref(highlightEffect.type)
+                          : std::nullopt;
+    if (directives) {
         auto const& underlayDirectives = directives->get().first;
         auto const& overlayDirectives = directives->get().second;
         auto drawHighlight =
-            [&](Drawable const& drawable,
+            [&](Drawable const& drawable, Vec2F position,
                 Directives const& highlightDirectives) -> std::expected<void, StarException> {
             auto highlighted = drawable.with_directives(*imageMetadata_, highlightDirectives);
             if (!highlighted)
@@ -814,25 +922,28 @@ WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
             highlighted->spriteEmission = Drawable::SpriteEmission::IgnoreFullbright;
             highlighted->color =
                 Color::rgba_f(1, 1, 1, highlightEffect.level * drawable.color.alpha_f());
-            return draw_drawable_(*highlighted);
+            return draw_projected_drawable_(*highlighted, position);
         };
 
         // first pass, draw underlay
         if (!underlayDirectives.empty()) {
             for (auto const& d : drawables) {
                 if (d.is_image()) {
-                    if (auto result = drawHighlight(d, underlayDirectives); !result)
+                    if (auto result = drawHighlight(d, camera_.world_to_screen(d.position),
+                                                    underlayDirectives);
+                        !result)
                         return std::unexpected(std::move(result.error()));
                 }
             }
         }
 
-        // second pass, draw main drawables and overlays
+        // Directives may change bounds but preserve the world anchor.
         for (auto const& d : drawables) {
-            if (auto result = draw_drawable_(d); !result)
+            auto position = camera_.world_to_screen(d.position);
+            if (auto result = draw_projected_drawable_(d, position); !result)
                 return std::unexpected(std::move(result.error()));
             if (!overlayDirectives.empty() && d.is_image()) {
-                if (auto result = drawHighlight(d, overlayDirectives); !result)
+                if (auto result = drawHighlight(d, position, overlayDirectives); !result)
                     return std::unexpected(std::move(result.error()));
             }
         }
@@ -849,9 +960,17 @@ std::expected<void, StarException> WorldPainter::draw_drawable_(Drawable const& 
     return draw_projected_drawable_(drawable, camera_.world_to_screen(drawable.position));
 }
 
+std::expected<RectF, StarException> WorldPainter::projected_bounds_(Drawable const& drawable,
+                                                                    Vec2F position) const {
+    // Adding a large world anchor and subtracting it again can erase a visible edge.
+    auto bounds = drawable.local_bound_box(*imageMetadata_, false);
+    if (!bounds)
+        return std::unexpected(std::move(bounds.error()));
+    return RectF(bounds->min() * worldScale_ + position, bounds->max() * worldScale_ + position);
+}
+
 std::expected<void, StarException> WorldPainter::draw_projected_drawable_(Drawable const& drawable,
-                                                                          Vec2F position,
-                                                                          bool preloadOffscreen) {
+                                                                          Vec2F position) {
     if (drawable.is_line()) {
         drawablePainter_->draw_projected_line(drawable.line_part(), drawable.color,
                                               drawable.fullbright, position, worldScale_,
@@ -859,18 +978,14 @@ std::expected<void, StarException> WorldPainter::draw_projected_drawable_(Drawab
         return {};
     }
 
-    // Adding a large world anchor and subtracting it again can erase a visible edge.
-    auto bounds = drawable.local_bound_box(*imageMetadata_, false);
+    auto bounds = projected_bounds_(drawable, position);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
-    RectF screenBounds(bounds->min() * worldScale_ + position,
-                       bounds->max() * worldScale_ + position);
-    if (viewport_.intersects(screenBounds))
+    if (viewport_.intersects(*bounds))
         return drawablePainter_->draw_drawable_projected(drawable, position, worldScale_,
                                                          camera_.pixel_ratio());
     // Only occasionally pay for preloading a potentially long, off-screen asset path.
-    if (preloadOffscreen && drawable.is_image() &&
-        preloadRandom_.uniform_float() < preloadTextureChance_) {
+    if (drawable.is_image() && preloadRandom_.uniform_float() < preloadTextureChance_) {
         auto image = assets_->try_image(drawable.image_part().image);
         if (!image)
             return std::unexpected(std::move(image.error()));
@@ -884,7 +999,7 @@ WorldPainter::draw_drawable_set_(List<Drawable> const& drawables) {
         if (auto result = draw_drawable_(drawable); !result)
             return std::unexpected(std::move(result.error()));
     }
-    return renderer_->flush();
+    return flush_pending_();
 }
 
 }  // namespace Star

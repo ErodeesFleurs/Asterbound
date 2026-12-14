@@ -1,4 +1,7 @@
 #version 450
+// @asterbound:surface-pass-culling-v1
+// Keep this opt-in only while the pass affects visible liquid alone and
+// reads the reflection capture only for open, reflective, unoccluded water.
 // Water-only post pass inserted at the legacy liquid layer. Geometry and
 // optical metadata come from retained CPU maps; framebuffer inputs are already
 // in the current working color domain, so this shader never applies an sRGB

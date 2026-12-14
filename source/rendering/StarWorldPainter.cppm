@@ -1,7 +1,6 @@
 module;
 import std;
 import star.format;
-import star.xx_hash;
 import star.json;
 import star.id_map;
 import star.game_types;
@@ -22,17 +21,12 @@ import star.thread;
 import star.directives;
 import star.asset_path;
 import star.random;
-import star.weighted_pool;
 import star.casting;
 import star.strong_typedef;
 import star.font;
 import star.text;
 import star.listener;
 import star.set;
-import star.worker_pool;
-
-import star.sector_array_2d;
-import star.perlin;
 
 namespace Star {
 class Assets;
@@ -46,7 +40,6 @@ import star.world_geometry;
 import star.collision_block;
 import star.liquid_types;
 import star.tile_damage;
-import star.worker_pool;
 import star.tile_sector_array;
 import star.force_regions;
 import star.world_parameters;
@@ -90,14 +83,18 @@ namespace Star {
 
 // Will update client rendering window internally
 class WorldPainter {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-    // Root outlives this painter; resource providers are refreshed for each frame.
+    WorldPainter(ConstructionKey, Root& root);
+    // Root outlives this painter. Resource providers follow its asset generation.
     [[nodiscard]] static std::expected<std::shared_ptr<WorldPainter>, StarException>
     create(Root& root);
 
     [[nodiscard]] std::expected<void, StarException>
     render_init(std::shared_ptr<Renderer> renderer);
-    // Effect reload replaces the renderer-owned texture and its cached contents.
+    // Reload replaces both the renderer-owned textures and the effect parameters.
     void invalidate_lighting_texture();
 
     void set_camera_position(WorldGeometry const& worldGeometry, Vec2F const& position);
@@ -111,21 +108,45 @@ public:
     render(WorldRenderData& renderData,
            std::function<std::expected<bool, StarException>()> lightWaiter);
 private:
-    explicit WorldPainter(Root& root);
-    [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> refresh_resources_();
+    [[nodiscard]] std::expected<void, StarException> initialize_(Assets const& assets);
     struct LightTextureState {
         std::optional<LightmapRevision> revision;
         List<LightmapPreview> previews;
+        std::uint64_t liquidRevision = 0;
+        std::optional<bool> lightEnabled;
+        std::optional<float> multiplier;
+        std::optional<Vec2F> scale;
+        std::optional<Vec2F> offset;
         bool neutralBound = false;
+        std::optional<bool> enhancedLighting;
+        std::optional<bool> spriteOcclusion;
+        std::optional<float> daylight;
+        std::optional<float> shadowStrength;
+        std::optional<Vec2F> shadowDirection;
     };
     struct LightingPass;
+    struct WaterParameters {
+        std::optional<bool> terrainReceiversEnabled;
+        std::optional<float> time;
+        std::optional<float> reflectionStrength;
+        std::optional<float> refractionStrength;
+        std::optional<float> specularStrength;
+    };
+    template <typename T>
+    [[nodiscard]] std::expected<void, StarException>
+    set_parameter_(std::string_view name, T const& value, std::optional<T>& previous);
+    [[nodiscard]] std::expected<void, StarException> flush_pending_();
+    [[nodiscard]] std::expected<void, StarException>
+    render_layers_(WorldRenderData const& renderData, LightingPass const& reflection,
+                   LightingPass const& water, bool spriteMask, bool surfaceWater);
     [[nodiscard]] std::expected<void, StarException> setup_lighting_(LightingPass const& pass);
     [[nodiscard]] std::expected<void, StarException> update_surface_settings_();
     [[nodiscard]] std::expected<void, StarException> select_effect_(String const& name);
+    [[nodiscard]] std::expected<void, StarException> setup_world_surface_(LightingPass const& pass,
+                                                                          bool spriteMask);
     [[nodiscard]] std::expected<void, StarException>
-    setup_world_surface_(LightingPass const& pass, bool spriteMask);
-    [[nodiscard]] std::expected<void, StarException>
-    setup_receiver_visibility_(WorldRenderData const& renderData, bool spriteMask);
+    setup_receiver_visibility_(LightingPass const& pass, bool spriteMask);
     [[nodiscard]] std::expected<void, StarException>
     render_liquid_surface_(LightingPass const& reflection, LightingPass const& water,
                            Mat3F const& transformation, bool spriteMask);
@@ -148,8 +169,10 @@ private:
     draw_entity_layer_(List<Drawable> const& drawables, EntityHighlightEffect highlightEffect);
 
     [[nodiscard]] std::expected<void, StarException> draw_drawable_(Drawable const& drawable);
+    [[nodiscard]] std::expected<RectF, StarException> projected_bounds_(Drawable const& drawable,
+                                                                        Vec2F position) const;
     [[nodiscard]] std::expected<void, StarException>
-    draw_projected_drawable_(Drawable const& drawable, Vec2F position, bool preloadOffscreen = true);
+    draw_projected_drawable_(Drawable const& drawable, Vec2F position);
     [[nodiscard]] std::expected<void, StarException>
     draw_drawable_set_(List<Drawable> const& drawables);
 
@@ -162,9 +185,11 @@ private:
     std::shared_ptr<DrawablePainter> drawablePainter_;
     std::shared_ptr<EnvironmentPainter> environmentPainter_;
     std::shared_ptr<TilePainter> tilePainter_;
+    std::uint64_t surfaceEffectRevision_ = 0;
     LightTextureState worldLight_;
     LightTextureState reflectionLight_;
     LightTextureState waterLight_;
+    WaterParameters waterParameters_;
     std::optional<std::uint64_t> surfaceConfigRevision_;
     bool enhancedLighting_ = false;
     bool waterEffects_ = false;
@@ -174,6 +199,16 @@ private:
     float waterSpecularStrength_ = 0.6f;
     Vec2F waterShadowDirection_{-0.6f, 0.8f};
 
+    std::shared_ptr<Assets const> assets_;
+    std::shared_ptr<ImageMetadataDatabase const> imageMetadata_;
+    std::uint64_t assetsGeneration_ = 0;
+    std::uint64_t assetsEpoch_ = 0;
+    struct ParticleSettings {
+        int fontSize;
+        float padding;
+    };
+    std::optional<ParticleSettings> particleSettings_;
+    std::optional<float> lightMapMultiplier_;
     Json highlightConfig_;
     std::optional<float> maxHighlightLevel_;
     Map<EntityHighlightEffectType, std::pair<Directives, Directives>> highlightDirectives_;
@@ -185,9 +220,6 @@ private:
     Vec2F entityBarIconOffset_;
 
     // Updated every frame
-
-    std::shared_ptr<Assets const> assets_;
-    std::shared_ptr<ImageMetadataDatabase const> imageMetadata_;
     RectF viewport_;
     float worldScale_;
 

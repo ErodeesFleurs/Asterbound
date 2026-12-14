@@ -2584,7 +2584,24 @@ Result<void> VulkanRenderer::load_config(Json const& config) {
 }
 Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& config,
                                                 StringMap<String> const& shaders) {
-    return state_->load_effect(name, config, shaders);
+    auto loaded = state_->load_effect(name, config, shaders);
+    if (loaded && (name == "world" || name == "worldReflection" || name == "water")) {
+        // Inspect the expanded stages, not paths: mods can replace one shader
+        // or its shared receiver library without touching the effect config.
+        auto const& vertex = shaders.find_ref("vertex")->get().utf8();
+        auto const& fragment = shaders.find_ref("fragment")->get().utf8();
+        constexpr std::string_view STAGE = "// @asterbound:surface-pass-culling-v1";
+        bool const opted = vertex.contains(STAGE) && fragment.contains(STAGE) &&
+                           fragment.contains("// @asterbound:surface-receiver-culling-v1");
+        if (name == "world")
+            surfaceCulling_.world = opted;
+        else if (name == "worldReflection")
+            surfaceCulling_.reflection = opted;
+        else
+            surfaceCulling_.water = opted;
+        ++surfaceCulling_.revision;
+    }
+    return loaded;
 }
 Result<void> VulkanRenderer::set_effect_parameter(String const& name,
                                                   RenderEffectParameter const& value) {

@@ -1,4 +1,5 @@
 #version 450
+// @asterbound:surface-pass-culling-v1
 // Uniforms and samplers are generated from the final effect configuration.
 layout(location = 0) in vec2 vertexPosition;
 layout(location = 1) in vec2 vertexTextureCoordinate;

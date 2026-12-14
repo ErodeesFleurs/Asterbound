@@ -119,6 +119,12 @@ void write_float_channel(Image& image, std::size_t texelIndex, std::size_t chann
                 sizeof(float));
 }
 
+RectF liquid_bounds(Vec2I const& position, float level, bool droplet) {
+    if (droplet)
+        return RectF::with_size(Vec2F(position), Vec2F::filled(1.0f)).expanded(level);
+    return RectF::with_size(Vec2F(position), Vec2F(1.0f, level));
+}
+
 }  // namespace
 
 RenderTileReference snapshot_tile(WorldRenderData const& renderData, Vec2I const& position) {
@@ -250,14 +256,7 @@ SurfaceLiquidGeometry surface_liquid_geometry(RenderTile const& tile, RenderTile
     // free surfaces (droplets); water reflection can then treat it distinctly.
     geometry.bottomExpanded =
         geometry.drawLevel < 1.0f && bottom.foreground == EMPTY_MATERIAL_ID && bottomLevel < 1.0f;
-    if (geometry.bottomExpanded) {
-        // Legacy uses expanded(drawLevel), which scales the size around the
-        // tile center rather than growing it in each direction.
-        geometry.rect =
-            RectF::with_size(Vec2F(position), Vec2F::filled(1.0f)).expanded(geometry.drawLevel);
-    } else {
-        geometry.rect = RectF::with_size(Vec2F(position), Vec2F(1.0f, geometry.drawLevel));
-    }
+    geometry.rect = liquid_bounds(position, geometry.drawLevel, geometry.bottomExpanded);
     return geometry;
 }
 
@@ -319,6 +318,44 @@ parse_surface_liquid_optics(Json const& config) {
     return std::optional<SurfaceLiquidOptics>{std::move(optics)};
 }
 
+std::expected<TilePainter::LightmapUploads, StarException>
+TilePainter::prepare_lighting(WorldRenderData& renderData, bool enabled) {
+    if (!enabled)
+        return LightmapUploads{renderData, lightTintRevision_};
+
+    // Collect the exact, ordered tint edits in the same traversal used for composition.
+    // A retained publication may outlive the tile snapshot, including predicted liquids.
+    auto const origin = renderData.lightMinPosition;
+    auto const size = renderData.lightMap.size();
+    auto const range = RectI::with_size(origin, Vec2I(size));
+    std::size_t count = 0;
+    bool changed = false;
+    auto collect = [&](Vec2I pos, RenderTile const& tile) -> std::expected<void, StarException> {
+        float const level = liquid_draw_level_(byte_to_float(tile.liquidLevel));
+        if (level == 0.0f)
+            return {};
+        auto const index = pos - origin;
+        LightTint const tint{(std::size_t(index.y()) * size.x() + index.x()) * 3, level,
+                             tile.liquidId};
+        if (count == lightTints_.size()) {
+            lightTints_.push_back(tint);
+            changed = true;
+        } else if (lightTints_[count] != tint) {
+            lightTints_[count] = tint;
+            changed = true;
+        }
+        ++count;
+        return {};
+    };
+    if (auto result = for_each_render_tile(renderData, range, collect); !result)
+        return std::unexpected(std::move(result.error()));
+    if (changed || count != lightTints_.size()) {
+        lightTints_.resize(count);
+        ++lightTintRevision_;
+    }
+    return LightmapUploads{renderData, lightTintRevision_};
+}
+
 std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads& uploads) {
     if (uploads.composed)
         return renderer_->set_effect_texture("lightMap", *uploads.composed);
@@ -328,7 +365,6 @@ std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads&
     bool copied = false;
     auto const& origin = renderData.lightMinPosition;
     auto const size = renderData.lightMap.size();
-    auto const range = RectI::with_size(origin, Vec2I(size));
     auto pixels = renderData.lightMap.span();
     auto restore = make_scope_exit([&] {
         // Several previews, and then liquid tint, can edit the same texel.
@@ -367,29 +403,16 @@ std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads&
         }
     }
 
-    auto adjusted =
-        for_each_render_tile(renderData, range,
-                             [&](Vec2I const& pos,
-                                 RenderTile const& tile) -> std::expected<void, StarException> {
-                                 float drawLevel =
-                                     liquid_draw_level_(byte_to_float(tile.liquidLevel));
-                                 if (drawLevel == 0.0f)
-                                     return {};
-                                 auto liquid = liquids_.at(tile.liquidId);
-                                 if (!liquid)
-                                     return std::unexpected(std::move(liquid.error()));
-
-                                 auto channel = channel_at(pos - origin);
-                                 auto value = color_at(channel);
-                                 float darkness = (1.f - value.sum() / 3.0f) * drawLevel;
-                                 edit(channel, value,
-                                      value.piecewise_multiply(Vec3F::filled(1.f - darkness) +
-                                                               liquid->get().bottomLightMix *
-                                                                   darkness));
-                                 return {};
-                             });
-    if (!adjusted)
-        return adjusted;
+    for (auto const& tint : lightTints_) {
+        auto liquid = liquids_.at(tint.id);
+        if (!liquid)
+            return std::unexpected(std::move(liquid.error()));
+        auto value = color_at(tint.channel);
+        float darkness = (1.f - value.sum() / 3.0f) * tint.level;
+        edit(tint.channel, value,
+             value.piecewise_multiply(Vec3F::filled(1.f - darkness) +
+                                      liquid->get().bottomLightMix * darkness));
+    }
     // Both backends consume the view before returning. Never retain an in-place edit.
     ImageView const image = copied ? composedLight_ : renderData.lightMap;
     auto uploaded = renderer_->set_effect_texture("lightMap", image);
@@ -403,6 +426,7 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
                                   bool materials, bool water) {
     surfaceMaterialsValid_ = false;
     hasSurfaceWater_ = false;
+    hasSurfaceReflection_ = false;
     surfaceEmitterCount_ = 0;
 
     if (renderData.tiles.empty())
@@ -423,13 +447,18 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
     surfaceMapOffset_ = (Vec2F(origin) - camera.world_screen_rect().min()) * scale;
     surfaceMapScale_ = Vec2F::filled(scale);
     surfaceWorldWidth_ = static_cast<float>(renderData.geometry.width());
-    auto anyOpted = sample_surface_tiles_(renderData, origin, extent, materials, water);
-    if (!anyOpted)
-        return std::unexpected(std::move(anyOpted.error()));
+    // Test coverage in continuous map coordinates. Only the decision to draw
+    // is clipped; shore, shadow and column sampling still use the entire halo.
+    RectF const visible = water && renderer_->can_cull_surface_passes(true)
+                              ? RectF(-surfaceMapOffset_ / scale, (screenSize - surfaceMapOffset_) / scale)
+                              : RectF::with_size({}, Vec2F(extent));
+    auto covered = sample_surface_tiles_(renderData, origin, extent, visible, materials, water);
+    if (!covered)
+        return std::unexpected(std::move(covered.error()));
     surfaceMaterialsValid_ = materials;
-    hasSurfaceWater_ = *anyOpted;
+    hasSurfaceWater_ = *covered;
     if (hasSurfaceWater_)
-        prepare_water_maps_(renderData, origin, extent);
+        prepare_water_maps_(renderData, origin, extent, visible);
     if ((materials || hasSurfaceWater_) && !renderData.isFullbright &&
         renderData.surfaceLightEmitterCount != 0) {
         constexpr unsigned TEXELS_PER_EMITTER = 3;
@@ -462,9 +491,19 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
     return {};
 }
 
+RectF TilePainter::water_bounds_(Vec2I const& texel, std::size_t width) const {
+    auto const index = std::size_t(texel.y()) * width + std::size_t(texel.x());
+    auto const level = waterSamples_[index].drawLevel;
+    // The bottom halo row never reaches the viewport.
+    bool const droplet = level < 1.0f && index >= width &&
+                         waterSamples_[index - width].allowsDropletAbove;
+    return liquid_bounds(texel, level, droplet);
+}
+
 std::expected<bool, StarException>
 TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I const& origin,
-                                   Vec2I const& size, bool materials, bool water) {
+                                   Vec2I const& size, RectF const& visible, bool materials,
+                                   bool water) {
     auto materialDatabase = root_.material_database();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
@@ -481,7 +520,7 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
         waterSamples_.resize(width * height);
 
     constexpr std::uint8_t MAX_SHORE_DISTANCE = 8;
-    bool anyOpted = false;
+    bool covered = false;
     for (std::size_t y = 0; y < height; ++y) {
         for (std::size_t x = 0; x < width; ++x) {
             Vec2I const texel(static_cast<int>(x), static_cast<int>(y));
@@ -504,7 +543,8 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
                                        liquids_[id].surfaceOptics.has_value();
                     sample = {level, id, solid ? std::uint8_t{0} : MAX_SHORE_DISTANCE,
                               tile.foreground == EMPTY_MATERIAL_ID && level < 1.0f, opted};
-                    anyOpted |= opted;
+                    if (!covered && opted)
+                        covered = visible.intersects(water_bounds_(texel, width), false);
                 } else {
                     // Unknown coverage is a shore source and cannot support a droplet.
                     sample = {};
@@ -545,11 +585,11 @@ TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I cons
             write_float_pixel(materialResponse_, texel, response);
         }
     }
-    return anyOpted;
+    return covered;
 }
 
 void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
-                                      Vec2I const& size) {
+                                      Vec2I const& size, RectF const& visible) {
     Vec2U const extent(size);
     liquidMap_.reset(extent, PixelFormat::RGBA_F);
     liquidOptics_.reset(extent, PixelFormat::RGBA_F);
@@ -631,8 +671,22 @@ void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I c
             if (surface.exposure != SurfaceLiquidExposure::Open)
                 continue;
             float const surfaceY = surface.surfaceY - static_cast<float>(origin[1]);
+            bool reflective = !hasSurfaceReflection_ && surfaceY > visible.y_min() &&
+                              surfaceY < visible.y_max() &&
+                              liquids_[sample.liquidId].surfaceOptics->reflectivity > 0.0f;
             for (auto member = index;; member -= width) {
                 write_float_channel(liquidMap_, member, 1, surfaceY);
+                // A receiver must be open and its mirror must reach the capture.
+                // Zero shore distance identifies a solid cell even before the reverse sweep.
+                if (reflective && waterSamples_[member].shoreDistance != 0) {
+                    Vec2I const texel(static_cast<int>(x), static_cast<int>(member / width));
+                    auto const bounds = water_bounds_(texel, width);
+                    if (visible.intersects(bounds, false) &&
+                        2.0f * surfaceY - bounds.y_max() < visible.y_max()) {
+                        hasSurfaceReflection_ = true;
+                        reflective = false;
+                    }
+                }
                 if (member < width || waterSamples_[member - width].liquidId != sample.liquidId)
                     break;
             }
