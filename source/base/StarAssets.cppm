@@ -221,8 +221,10 @@ public:
     ~Assets();
 
     void hot_reload() const;
-    // Identifies the current contents within this Assets instance.
-    std::uint64_t reload_epoch() const;
+    // Identifies the current contents within this Assets instance without taking assetsMutex_.
+    std::uint64_t reload_epoch() const noexcept {
+        return loadEpoch_.load(std::memory_order_acquire);
+    }
 
     // Returns a list of all the asset source paths used by Assets in load order.
     StringList asset_sources() const;
@@ -348,7 +350,7 @@ public:
     open_file(String const& basePath) const;
 
     // Clear all cached assets that are not queued, persistent, or broken.
-    void clear_cache();
+    void clear_cache() const;
 
     // Run a cleanup pass and remove any assets past their time to live.
     void cleanup();
@@ -499,7 +501,7 @@ private:
     Settings settings_;
 
     mutable std::mutex assetsMutex_;
-    mutable std::uint64_t loadEpoch_ = 0;
+    mutable std::atomic<std::uint64_t> loadEpoch_{0};
 
     mutable std::condition_variable assetsQueued_;
     mutable OrderedHashMap<AssetId, QueuePriority, AssetIdHash> queue_;

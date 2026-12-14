@@ -1692,19 +1692,14 @@ std::expected<void, StarException> Assets::stop_workers_() {
 
 void Assets::hot_reload() const {
     std::lock_guard lock(assetsMutex_);
-    ++loadEpoch_;
     clear_asset_data_cache_();
     queue_.clear();
     // The source index is unchanged; only parsed contents become stale.
     framesByFile_.clear();
     patchedFramesByImage_.clear();
+    loadEpoch_.fetch_add(1, std::memory_order_release);
     assetsDone_.notify_all();
     assetsQueued_.notify_all();
-}
-
-std::uint64_t Assets::reload_epoch() const {
-    std::lock_guard lock(assetsMutex_);
-    return loadEpoch_;
 }
 
 StringList Assets::asset_sources() const {
@@ -1959,7 +1954,7 @@ Assets::open_file(String const& path) const {
     return open_(path);
 }
 
-void Assets::clear_cache() {
+void Assets::clear_cache() const {
     std::lock_guard assetsLocker(assetsMutex_);
 
     // Clear all assets that are not queued or broken.
@@ -2866,7 +2861,7 @@ Assets::apply_json_patches_(Json const& input, String const& path,
 }
 
 std::expected<bool, StarException> Assets::do_load_(AssetId const& id) const {
-    auto const epoch = loadEpoch_;
+    auto const epoch = reload_epoch();
     auto loaded = load_asset_(id);
     if (epoch != loadEpoch_)
         return true;  // Recheck the new epoch instead of waiting for or logging an obsolete task.

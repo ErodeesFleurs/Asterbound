@@ -127,7 +127,7 @@ protected:
     render_image_rect(Vec2F const& renderingOffset, String const& texName, RectF const& texCoords,
                       RectF const& screenCoords, Vec4B const& color);
     [[nodiscard]] std::expected<void, StarException>
-    render_drawable(Vec2F const& renderingOffset, Drawable drawable, Vec2F const& screenPos);
+    render_drawable(Vec2F const& renderingOffset, Drawable const& drawable, Vec2F const& screenPos);
     [[nodiscard]] std::expected<void, StarException>
     render_tiled_image(Vec2F const& renderingOffset, String const& texName, float textureScale,
                        Vec2D const& offset, RectF const& screenCoords, Vec4B const& color);

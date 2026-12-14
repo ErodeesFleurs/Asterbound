@@ -36,6 +36,7 @@ import star.pane;
 import star.pane_manager;
 import star.main_interface;
 import star.assets;
+import star.asset_path;
 import star.player_universe_map;
 import star.uuid;
 import star.game_types;
@@ -62,6 +63,8 @@ import star.math_common;
 import star.item;
 import star.item_database;
 import star.item_slot_widget;
+import star.color;
+import star.line;
 import star.drawable;
 import star.cinematic;
 import star.interface_cursor;
@@ -1446,6 +1449,78 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
 const GameTestRegistration GUI_TEXTURE_RELOAD(
     "GuiContext", "HotReloadRefreshesDrawAndRetriesInvalidTimeout",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_texture_reload); });
+
+void exercise_drawable_projection(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    Vec4B const tint(85, 255, 170, 85);
+    Vec4B const start(255, 51, 255, 153);
+    Vec4B const end(210, 40, 60, 100);
+    Vec4B const tinted(85, 51, 170, 51);
+    auto line = Drawable::make_line({{1, 2}, {9, 2}}, 4, Color::rgba(start), {3, 4});
+    line.line_part().endColor = Color::rgba(end);
+    ASSERT_FALSE(gui.draw_drawable(line, {8, 10}, 2.5f, tint));
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2.5f);
+    auto const& draws = application.renderer()->immediate_primitives();
+    auto checkLine = [&](Vec2F a, Vec2F c, Vec4B color) {
+        ASSERT_FALSE(draws.empty());
+        ASSERT_TRUE(std::holds_alternative<RenderQuad>(draws.back()));
+        auto const& quad = std::get<RenderQuad>(draws.back());
+        EXPECT_EQ(quad.a.screenCoordinate, a);
+        EXPECT_EQ(quad.c.screenCoordinate, c);
+        EXPECT_EQ(quad.a.color, color);
+        EXPECT_EQ(quad.b.color, color);
+        EXPECT_EQ(quad.c.color, end);
+        EXPECT_EQ(quad.d.color, end);
+    };
+    ASSERT_TRUE(gui.draw_drawable(line, {8, 10}, 2.5f, tint));
+    checkLine({18, 30}, {38, 20}, tinted);
+    auto poly = Drawable::make_poly({{1, 1}, {5, 1}, {5, 5}}, Color::rgba(start), {3, 4});
+    ASSERT_TRUE(gui.draw_interface_drawable(poly, {8, 10}, tint));
+    ASSERT_TRUE(std::holds_alternative<RenderPoly>(draws.back()));
+    auto const& vertices = std::get<RenderPoly>(draws.back()).vertexes;
+    ASSERT_EQ(vertices.size(), 3u);
+    EXPECT_EQ(vertices.front().screenCoordinate, Vec2F(30, 37.5f));
+    EXPECT_EQ(vertices.back().screenCoordinate, Vec2F(40, 47.5f));
+    EXPECT_EQ(vertices.back().color, tinted);
+
+    auto metadata = fixture.root().image_metadata_database();
+    ASSERT_TRUE(metadata);
+    String const icon = "/objects/outpost/techlab/techlabscientistportrait.png";
+    auto image = Drawable::make_image(**metadata, icon, 0.5f, true, {3, 4}, Color::rgba(start));
+    ASSERT_TRUE(image) << image.error().what();
+    ASSERT_TRUE(gui.draw_interface_drawable(*image, {8, 10}, tint));
+    ASSERT_TRUE(std::holds_alternative<RenderQuad>(draws.back()));
+    auto const& sprite = std::get<RenderQuad>(draws.back());
+    ASSERT_TRUE(sprite.texture);
+    auto halfSize = Vec2F(sprite.texture->size()) * 0.625f;
+    EXPECT_EQ(sprite.a.screenCoordinate, Vec2F(27.5f, 35) - halfSize);
+    EXPECT_EQ(sprite.c.screenCoordinate, Vec2F(27.5f, 35) + halfSize);
+    EXPECT_EQ(sprite.a.color, tinted);
+
+    auto canvas = CanvasWidget::create(gui);
+    ASSERT_TRUE(canvas);
+    (*canvas)->set_position({5, 7});
+    (*canvas)->set_size({100, 100});
+    (*canvas)->draw_drawable(std::move(line), {8, 10}, 2, {1, -1}, 1.5f);
+    // Replay the same recorded gradient across scale changes without accumulating transforms.
+    for (bool ignore : {false, true, false}) {
+        (*canvas)->set_ignore_interface_scale(ignore);
+        ASSERT_TRUE((*canvas)->render((*canvas)->screen_bound_rect()));
+        if (ignore)
+            checkLine({28, 34}, {52, 30}, start);
+        else
+            checkLine({70, 82}, {130, 78}, start);
+    }
+}
+
+const GameTestRegistration GUI_DRAWABLE_PROJECTION(
+    "GuiContext", "DrawableTintAndCanvasStrokeWidth",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_drawable_projection); });
 
 void exercise_fractional_wrap_width(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();

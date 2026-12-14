@@ -132,7 +132,6 @@ private:
     render_surface_sprite_mask_(List<EntityDrawables> const& entities);
 
     struct ParticleDrawState {
-        RectF viewport;
         RectF renderWindow;
         float pixelRatio;
         float textPixelSize;
@@ -149,8 +148,7 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> draw_drawable_(Drawable const& drawable);
     [[nodiscard]] std::expected<void, StarException>
-    draw_projected_drawable_(Drawable const& drawable, Vec2F position, float pixelRatio,
-                             RectF const& viewport, bool preloadOffscreen = true);
+    draw_projected_drawable_(Drawable const& drawable, Vec2F position, bool preloadOffscreen = true);
     [[nodiscard]] std::expected<void, StarException>
     draw_drawable_set_(List<Drawable> const& drawables);
 
@@ -189,7 +187,8 @@ private:
 
     std::shared_ptr<Assets const> assets_;
     std::shared_ptr<ImageMetadataDatabase const> imageMetadata_;
-    RectF worldScreenRect_;
+    RectF viewport_;
+    float worldScale_;
 
     Vec2F previousCameraCenter_;
     Vec2F parallaxWorldPosition_;

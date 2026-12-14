@@ -391,16 +391,15 @@ std::expected<void, StarException> CanvasWidget::render_image_rect(Vec2F const& 
 }
 
 std::expected<void, StarException> CanvasWidget::render_drawable(Vec2F const& renderingOffset,
-                                                                 Drawable drawable,
+                                                                 Drawable const& drawable,
                                                                  Vec2F const& screenPos) {
     auto& context = this->context();
     if (ignoreInterfaceScale_)
-        return context.draw_drawable(std::move(drawable), renderingOffset + screenPos, 1);
-    drawable.scale(context.interface_scale());
-    return context.draw_drawable(std::move(drawable),
-                                 renderingOffset * context.interface_scale() +
-                                     screenPos * context.interface_scale(),
-                                 1);
+        return context.draw_drawable(drawable, renderingOffset + screenPos, 1);
+    // Canvas drawable strokes stay in physical pixels, even when their geometry scales.
+    float scale = context.interface_scale();
+    return context.draw_drawable(drawable, renderingOffset * scale + screenPos * scale, scale,
+                                 Vec4B::filled(255), 1.0f);
 }
 
 std::expected<void, StarException>

@@ -108,8 +108,15 @@ struct Drawable {
     // between them.
     void rebase(Vec2F const& newBase = Vec2F());
 
+    // Includes the part's transformation, but not the drawable's position.
+    [[nodiscard]] std::expected<RectF, StarException>
+    local_bound_box(ImageMetadataDatabase const& imageMetadata, bool cropImages) const;
     [[nodiscard]] std::expected<RectF, StarException>
     bound_box(ImageMetadataDatabase const& imageMetadata, bool cropImages) const;
+
+    // Requires an image. The copy keeps the original transformed image center.
+    [[nodiscard]] std::expected<Drawable, StarException>
+    with_directives(ImageMetadataDatabase const& imageMetadata, Directives const& directives) const;
 
     bool is_line() const;
     LinePart& line_part();

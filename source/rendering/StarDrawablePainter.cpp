@@ -1,30 +1,29 @@
 import std;
 import star.format;
-import star.json;
-import star.string;
-import star.data_stream;
-import star.poly;
 import star.color;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
+import star.poly;
+import star.line;
 import star.drawable;
-import star.image;
-import star.bi_map;
 import star.ref_ptr;
 import star.renderer;
-import star.listener;
 import star.asset_texture_group;
 import star.drawable_painter;
-
 import star.vector;
 import star.rect;
 import star.matrix3;
+
 namespace Star {
+namespace {
+float sprite_light(Drawable const& drawable) {
+    using enum Drawable::SpriteEmission;
+    if (drawable.spriteEmission == LightSource ||
+        (drawable.fullbright && drawable.spriteEmission == FromFullbright))
+        return drawable.fullbright ? -RenderVertex::EMISSIVE_MAGNITUDE
+                                   : RenderVertex::EMISSIVE_MAGNITUDE;
+    return drawable.fullbright ? 0.0f : 1.0f;
+}
+}  // namespace
 
 DrawablePainter::DrawablePainter(std::shared_ptr<Renderer> renderer,
                                  std::shared_ptr<AssetTextureGroup> textureGroup)
@@ -73,49 +72,52 @@ void DrawablePainter::draw_projected_line(
 std::expected<void, StarException>
 DrawablePainter::draw_drawable_projected(Drawable const& drawable, Vec2F position, float scale,
                                          float lineWidthScale) {
+    return draw_drawable_projected(drawable, position, scale, lineWidthScale, drawable.color);
+}
+
+std::expected<void, StarException>
+DrawablePainter::draw_drawable_projected(Drawable const& drawable, Vec2F position, float scale,
+                                         float lineWidthScale, Color const& color) {
     if (drawable.is_line()) {
-        draw_projected_line(drawable.line_part(), drawable.color, drawable.fullbright, position,
-                            scale, lineWidthScale, std::nullopt);
+        draw_projected_line(drawable.line_part(), color, drawable.fullbright, position, scale,
+                            lineWidthScale, std::nullopt);
     } else if (drawable.is_poly()) {
         auto const& vertices = drawable.poly_part().poly.vertices();
         auto& primitive =
             renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderPoly>);
         auto& output = std::get<RenderPoly>(primitive).vertexes;
-        Vec4B color = drawable.color.to_rgba();
+        auto rgba = color.to_rgba();
         output.reserve(vertices.size());
         for (auto const& vertex : vertices)
-            output.emplace_back(vertex * scale + position, Vec2F(), color, 0.0f);
+            output.emplace_back(vertex * scale + position, Vec2F(), rgba, 0.0f);
     } else if (drawable.is_image()) {
-        auto const& imagePart = drawable.image_part();
-        auto loaded = textureGroup_->load_texture(imagePart.image);
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
-        TexturePtr texture = std::move(*loaded);
-
-        Vec2F textureSize(texture->size());
-        Mat3F transformation = imagePart.transformation;
-        transformation.scale(Vec2F::filled(scale));
-        Vec2F lowerLeft = {transformation[0][2] += position.x(),
-                           transformation[1][2] += position.y()};
-        Vec2F lowerRight = transformation.transform_point(Vec2F(textureSize.x(), 0.f));
-        Vec2F upperRight = transformation.transform_point(textureSize);
-        Vec2F upperLeft = transformation.transform_point(Vec2F(0.f, textureSize.y()));
-
-        float param1 = drawable.fullbright ? 0.0f : 1.0f;
-        if (drawable.spriteEmission == Drawable::SpriteEmission::LightSource ||
-            (drawable.fullbright &&
-             drawable.spriteEmission == Drawable::SpriteEmission::FromFullbright))
-            param1 = drawable.fullbright ? -RenderVertex::EMISSIVE_MAGNITUDE
-                                         : RenderVertex::EMISSIVE_MAGNITUDE;
-
-        renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
-                                                       std::move(texture), lowerLeft, Vec2F{0, 0},
-                                                       lowerRight, Vec2F{textureSize[0], 0},
-                                                       upperRight,
-                                                       Vec2F{textureSize[0], textureSize[1]},
-                                                       upperLeft, Vec2F{0, textureSize[1]},
-                                                       drawable.color.to_rgba(), param1);
+        return draw_projected_image_(drawable.image_part(), position, scale, color.to_rgba(),
+                                     sprite_light(drawable));
     }
+    return {};
+}
+
+std::expected<void, StarException>
+DrawablePainter::draw_projected_image_(Drawable::ImagePart const& image, Vec2F position,
+                                       float scale, Vec4B color, float light) {
+    auto texture = textureGroup_->load_texture(image.image);
+    if (!texture)
+        return std::unexpected(std::move(texture.error()));
+
+    Vec2F size((*texture)->size());
+    Vec2F right(size.x(), 0);
+    Vec2F top(0, size.y());
+    auto transform = image.transformation;
+    transform.scale(scale);
+    transform[0][2] += position.x();
+    transform[1][2] += position.y();
+    Vec2F origin(transform[0][2], transform[1][2]);
+    renderer_->immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
+                                                   std::move(*texture), origin, Vec2F(),
+                                                   transform.transform_point(right), right,
+                                                   transform.transform_point(size), size,
+                                                   transform.transform_point(top), top, color,
+                                                   light);
     return {};
 }
 

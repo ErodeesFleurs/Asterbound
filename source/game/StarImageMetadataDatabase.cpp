@@ -51,6 +51,39 @@ ImageMetadataDatabase::ImageMetadataDatabase(Root& root)
       spacesCache_(root.presentation_random(), CACHE_LIFETIME, CACHE_SMEAR),
       regionCache_(root.presentation_random(), CACHE_LIFETIME, CACHE_SMEAR) {}
 
+auto ImageMetadataDatabase::revision_(Assets const& assets) const -> Revision {
+    return {root_.assets_generation(), assets.reload_epoch()};
+}
+
+std::expected<std::shared_ptr<Assets const>, StarException>
+ImageMetadataDatabase::cache_assets_(std::unique_lock<std::mutex>& lock) const {
+    for (;;) {
+        auto generation = root_.assets_generation();
+        auto assets = assets_.lock();
+        if (!assets || generation != cachedRevision_.generation) {
+            // Root's catalog locks must never nest under the metadata lock.
+            lock.unlock();
+            auto loaded = root_.assets();
+            lock.lock();
+            if (generation != root_.assets_generation())
+                continue;
+            if (!loaded)
+                return std::unexpected(std::move(loaded.error()));
+            assets = std::move(*loaded);
+            assets_ = assets;
+        }
+
+        Revision current{generation, assets->reload_epoch()};
+        if (current != cachedRevision_) {
+            sizeCache_.clear();
+            spacesCache_.clear();
+            regionCache_.clear();
+            cachedRevision_ = current;
+        }
+        return assets;
+    }
+}
+
 std::expected<Vec2U, StarException> ImageMetadataDatabase::image_size(AssetPath const& path) const {
     auto layout = cached_image_layout_(path);
     if (!layout)
@@ -61,34 +94,41 @@ std::expected<Vec2U, StarException> ImageMetadataDatabase::image_size(AssetPath 
 auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path) const
     -> std::expected<ImageLayout, StarException> {
     std::unique_lock locker(mutex_);
-    auto cached = sizeCache_.find_ref(path);
-    if (!cached)
-        return std::unexpected(std::move(cached.error()));
-    if (*cached)
-        return (*cached)->get();
-    locker.unlock();
-    auto size = calculate_image_size_(path);
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    locker.lock();
-    auto stored = sizeCache_.insert_or_assign(path, *size);
-    if (!stored)
-        return std::unexpected(std::move(stored.error()));
-    return *size;
+    for (;;) {
+        auto assets = cache_assets_(locker);
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto cached = sizeCache_.find_ref(path);
+        if (!cached)
+            return std::unexpected(std::move(cached.error()));
+        if (*cached)
+            return (*cached)->get();
+        auto revision = cachedRevision_;
+        locker.unlock();
+        auto size = calculate_image_size_(**assets, path);
+        locker.lock();
+        if (revision != revision_(**assets))
+            continue;
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        auto stored = sizeCache_.insert_or_assign(path, *size);
+        if (!stored)
+            return std::unexpected(std::move(stored.error()));
+        return *size;
+    }
 }
 
 namespace {
-std::expected<std::shared_ptr<Image const>, StarException>
-load_geometry_image(Assets const& assets, AssetPath const& path,
-                    std::optional<AssetPath>& filtered) {
-    if (filtered) {
-        auto image = assets.image(*filtered);
-        if (image && ((*image)->bytes_per_pixel() == 3 || (*image)->bytes_per_pixel() == 4))
-            return image;
-        // Keep the original directive execution and diagnostics on other formats.
-        filtered.reset();
-    }
-    return assets.image(path);
+AssetPath const& geometry_path(AssetPath const& path) {
+    return path;
+}
+
+AssetPath const& geometry_path(auto const& entry) {
+    return std::get<0>(entry);
+}
+
+bool byte_image(Image const& image) {
+    return image.bytes_per_pixel() == 3 || image.bytes_per_pixel() == 4;
 }
 
 float occupancy_key_value(float value) {
@@ -184,86 +224,15 @@ std::expected<List<Vec2I>, StarException> ImageMetadataDatabase::image_spaces(As
         return std::unexpected(StarException("Image occupancy exceeds tile coordinate range"));
     position = {occupancy_key_value(position[0]), occupancy_key_value(position[1])};
     fillLimit = occupancy_key_value(fillLimit);
-    SpacesEntry key(path, position, fillLimit, flip);
-    {
-        std::lock_guard locker(mutex_);
-        auto cached = spacesCache_.find_ref(key);
-        if (!cached)
-            return std::unexpected(std::move(cached.error()));
-        if (*cached)
-            return (*cached)->get();
-    }
-    auto filtered = filter_processing_(path);
-    std::optional<SpacesEntry> filteredKey;
-    if (filtered) {
-        filteredKey.emplace(*filtered, position, fillLimit, flip);
-        std::lock_guard locker(mutex_);
-        auto cached = spacesCache_.find_ref(*filteredKey);
-        if (!cached)
-            return std::unexpected(std::move(cached.error()));
-        if (*cached) {
-            List<Vec2I> spaces = (*cached)->get();
-            auto stored = spacesCache_.insert_or_assign(std::move(key), spaces);
-            if (!stored)
-                return std::unexpected(std::move(stored.error()));
-            return spaces;
-        }
-    }
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto image = load_geometry_image(**assets, path, filtered);
-    if (!image)
-        return std::unexpected(std::move(image.error()));
-    auto spaces = scan_spaces(**image, position, fillLimit, flip);
-    if (!spaces || ((*image)->bytes_per_pixel() != 3 && (*image)->bytes_per_pixel() != 4))
-        return spaces;
-    std::lock_guard locker(mutex_);
-    auto stored = spacesCache_.insert_or_assign(std::move(key), *spaces);
-    if (!stored)
-        return std::unexpected(std::move(stored.error()));
-    if (filtered) {
-        auto alias = spacesCache_.insert_or_assign(std::move(*filteredKey), *spaces);
-        if (!alias)
-            return std::unexpected(std::move(alias.error()));
-    }
-    return spaces;
+    return cached_geometry_(spacesCache_, SpacesEntry(path, position, fillLimit, flip),
+                            [=](Image const& image) {
+                                return scan_spaces(image, position, fillLimit, flip);
+                            });
 }
 
-std::expected<RectU, StarException>
-ImageMetadataDatabase::non_empty_region(AssetPath const& path) const {
-    {
-        std::lock_guard locker(mutex_);
-        auto cached = regionCache_.find_ref(path);
-        if (!cached)
-            return std::unexpected(std::move(cached.error()));
-        if (*cached)
-            return (*cached)->get();
-    }
-
-    auto filtered = filter_processing_(path);
-    if (filtered) {
-        std::lock_guard locker(mutex_);
-        auto cached = regionCache_.find_ref(*filtered);
-        if (!cached)
-            return std::unexpected(std::move(cached.error()));
-        if (*cached) {
-            auto region = (*cached)->get();
-            auto stored = regionCache_.insert_or_assign(path, region);
-            if (!stored)
-                return std::unexpected(std::move(stored.error()));
-            return region;
-        }
-    }
-
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto image = load_geometry_image(**assets, path, filtered);
-    if (!image)
-        return std::unexpected(std::move(image.error()));
+namespace {
+std::expected<RectU, StarException> scan_region(Image const& pixels) {
     RectU region = RectU::null();
-    auto const& pixels = **image;
     auto const bytesPerPixel = pixels.bytes_per_pixel();
     if (bytesPerPixel == 3) {
         if (pixels.width() != 0 && pixels.height() != 0)
@@ -296,20 +265,80 @@ ImageMetadataDatabase::non_empty_region(AssetPath const& path) const {
             if (pixel[3] > 0)
                 region.combine(RectU::with_size({x, y}, {1, 1}));
         });
-        return region;  // Only byte-format results may serve normalized lookups.
     }
-
-    std::lock_guard locker(mutex_);
-    auto stored = regionCache_.insert_or_assign(path, region);
-    if (!stored)
-        return std::unexpected(std::move(stored.error()));
-    if (filtered) {
-        auto alias = regionCache_.insert_or_assign(std::move(*filtered), region);
-        if (!alias)
-            return std::unexpected(std::move(alias.error()));
-    }
-
     return region;
+}
+}  // namespace
+
+std::expected<RectU, StarException>
+ImageMetadataDatabase::non_empty_region(AssetPath const& path) const {
+    return cached_geometry_(regionCache_, path, scan_region);
+}
+
+template <typename Cache, typename Scan>
+auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_type const& key,
+                                              Scan scan) const
+    -> std::expected<typename Cache::mapped_type, StarException> {
+    using Key = typename Cache::key_type;
+    auto const& path = geometry_path(key);
+
+    std::unique_lock lock(mutex_);
+    for (;;) {
+        auto assets = cache_assets_(lock);
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto cached = cache.find_ref(key);
+        if (!cached)
+            return std::unexpected(std::move(cached.error()));
+        if (*cached)
+            return (*cached)->get();
+
+        auto revision = cachedRevision_;
+        lock.unlock();
+        std::optional<Key> filtered;
+        if (auto normalized = filter_processing_(path)) {
+            if constexpr (std::same_as<Key, SpacesEntry>)
+                filtered.emplace(std::move(*normalized), std::get<1>(key), std::get<2>(key),
+                                 std::get<3>(key));
+            else
+                filtered = std::move(normalized);
+            lock.lock();
+            if (revision != revision_(**assets))
+                continue;
+            auto alias = cache.find_ref(*filtered);
+            if (!alias)
+                return std::unexpected(std::move(alias.error()));
+            if (*alias) {
+                auto value = (*alias)->get();
+                if (auto stored = cache.insert_or_assign(key, value); !stored)
+                    return std::unexpected(std::move(stored.error()));
+                return value;
+            }
+            lock.unlock();
+        }
+
+        auto image = (*assets)->image(filtered ? geometry_path(*filtered) : path);
+        if (filtered && (!image || !byte_image(**image))) {
+            // Preserve the original directives and diagnostics outside the byte-format fast path.
+            filtered.reset();
+            image = (*assets)->image(path);
+        }
+        bool cacheable = image && byte_image(**image);
+        auto value = std::move(image).and_then([&](auto const& pixels) { return scan(*pixels); });
+        lock.lock();
+        // Both errors and successes may have come from a retired image.
+        if (revision != revision_(**assets))
+            continue;
+        if (!value || !cacheable)
+            return value;
+        if (auto stored = cache.insert_or_assign(key, *value); !stored)
+            return std::unexpected(std::move(stored.error()));
+        if (filtered) {
+            if (auto alias = cache.insert_or_assign(*filtered, *value); !alias)
+                return std::unexpected(std::move(alias.error()));
+        }
+        return value;
+    }
 }
 
 void ImageMetadataDatabase::cleanup() const {
@@ -421,19 +450,16 @@ struct ImageLayoutAdjust {
 };
 }  // namespace
 
-auto ImageMetadataDatabase::calculate_image_size_(AssetPath const& path) const
+auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPath const& path) const
     -> std::expected<ImageLayout, StarException> {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
     auto fallback = [&]() -> std::expected<ImageLayout, StarException> {
-        auto image = (*assets)->image(path);
+        auto image = assets.image(path);
         if (!image)
             return std::unexpected(std::move(image.error()));
         return ImageLayout{(*image)->size(), (*image)->pixel_format()};
     };
     if (!path.subPath && path.directives.empty()) {
-        auto hint = (*assets)->image_size_hint(path.basePath);
+        auto hint = assets.image_size_hint(path.basePath);
         if (!hint)
             return std::unexpected(std::move(hint.error()));
         if (*hint)
@@ -446,7 +472,7 @@ auto ImageMetadataDatabase::calculate_image_size_(AssetPath const& path) const
         return std::unexpected(std::move(base.error()));
     auto [size, format] = *base;
     if (path.subPath) {
-        auto frames = (*assets)->image_frames(path.basePath);
+        auto frames = assets.image_frames(path.basePath);
         if (!frames)
             return std::unexpected(std::move(frames.error()));
         if (!*frames)

@@ -110,8 +110,9 @@ public:
     draw_quad(AssetPath const& texName, RectF const& texCoords, RectF const& screenCoords,
               Vec4B const& color = Vec4B::filled(255));
     [[nodiscard]] std::expected<void, StarException>
-    draw_drawable(Drawable drawable, Vec2F const& screenPos, float pixelRatio,
-                  Vec4B const& color = Vec4B::filled(255));
+    draw_drawable(Drawable const& drawable, Vec2F const& screenPos, float pixelRatio,
+                  Vec4B const& color = Vec4B::filled(255),
+                  std::optional<float> lineWidthScale = std::nullopt);
     [[nodiscard]] std::expected<void, StarException>
     draw_line(Vec2F const& begin, Vec2F const end, Vec4B const& color, float lineWidth = 1);
     [[nodiscard]] std::expected<void, StarException>
@@ -119,7 +120,7 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles, Vec4B const& color);
     [[nodiscard]] std::expected<void, StarException>
-    draw_interface_drawable(Drawable drawable, Vec2F const& screenPos,
+    draw_interface_drawable(Drawable const& drawable, Vec2F const& screenPos,
                             Vec4B const& color = Vec4B::filled(255));
     [[nodiscard]] std::expected<void, StarException> draw_interface_line(Vec2F const& begin,
                                                                          Vec2F const end,

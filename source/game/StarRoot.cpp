@@ -331,7 +331,7 @@ std::expected<void, StarException> Root::reload_resources_(std::optional<StringL
 
         if (directories)
             modDirectories_ = std::move(*directories);
-        ++assetsGeneration_;
+        assetsGeneration_.fetch_add(1, std::memory_order_relaxed);
         danceDatabaseGeneration_.fetch_add(1, std::memory_order_relaxed);
         savedConfigRevision_.reset();
         return std::tuple{std::move(slots.value)...};
@@ -468,7 +468,7 @@ String Root::to_storage_path(String const& path) const {
 std::expected<std::shared_ptr<Assets const>, StarException> Root::assets() {
     std::unique_lock lock(assets_.mutex);
     while (!assets_.value) {
-        auto generation = assetsGeneration_;
+        auto generation = assets_generation();
         lock.unlock();
         auto allowed = configuration().and_then([](std::shared_ptr<Configuration> const& config) {
             return config->get_path("safe.allowRemoteAssets", true).and_then([](Json const& value) {
@@ -476,7 +476,7 @@ std::expected<std::shared_ptr<Assets const>, StarException> Root::assets() {
             });
         });
         lock.lock();
-        if (assets_.value || generation != assetsGeneration_)
+        if (assets_.value || generation != assets_generation())
             continue;
         if (!allowed)
             return std::unexpected(std::move(allowed.error()));

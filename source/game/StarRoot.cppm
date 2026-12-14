@@ -174,6 +174,10 @@ public:
     // initialization, if they are not loaded they will load before returning.
 
     [[nodiscard]] std::expected<std::shared_ptr<Assets const>, StarException> assets() override;
+    // Asset replacement, distinct from a hot reload of the same Assets instance.
+    [[nodiscard]] std::uint64_t assets_generation() const noexcept {
+        return assetsGeneration_.load(std::memory_order_relaxed);
+    }
     [[nodiscard]] std::expected<std::shared_ptr<Configuration>, StarException>
     configuration();
 
@@ -346,10 +350,10 @@ private:
 
     Settings settings_;
 
-    // Both protected by assets_.mutex; a cold builder must not publish a policy
+    // Updated under assets_.mutex; a cold builder must not publish a policy
     // read from a Configuration retired while it was acquiring the asset slot.
     StringList modDirectories_;
-    std::uint64_t assetsGeneration_ = 0;
+    std::atomic<std::uint64_t> assetsGeneration_{0};
 
     std::mutex modStorageMutex_;
     std::unique_ptr<ModStorage> modStorage_;

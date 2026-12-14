@@ -8,9 +8,10 @@ import star.rect;
 import star.ttl_cache;
 import star.vector;
 namespace Star {
+class Assets;
 class Root;
 
-// Entries expire during cleanup; callers receive owning values.
+// Entries expire during cleanup or on an asset revision change; callers receive owning values.
 class ImageMetadataDatabase {
 public:
     explicit ImageMetadataDatabase(Root& root);
@@ -25,12 +26,27 @@ private:
     [[nodiscard]] std::expected<ImageLayout, StarException>
     cached_image_layout_(AssetPath const& path) const;
     [[nodiscard]] std::expected<ImageLayout, StarException>
-    calculate_image_size_(AssetPath const& path) const;
+    calculate_image_size_(Assets const& assets, AssetPath const& path) const;
+
+    struct Revision {
+        std::uint64_t generation;
+        std::uint64_t epoch;
+        bool operator==(Revision const&) const = default;
+    };
+    [[nodiscard]] Revision revision_(Assets const& assets) const;
+    [[nodiscard]] std::expected<std::shared_ptr<Assets const>, StarException>
+    cache_assets_(std::unique_lock<std::mutex>& lock) const;
+
+    template <typename Cache, typename Scan>
+    [[nodiscard]] std::expected<typename Cache::mapped_type, StarException>
+    cached_geometry_(Cache& cache, typename Cache::key_type const& key, Scan scan) const;
 
     using SpacesEntry = std::tuple<AssetPath, Vec2F, float, bool>;
 
     Root& root_;
     mutable std::mutex mutex_;
+    mutable std::weak_ptr<Assets const> assets_;
+    mutable Revision cachedRevision_{};
     mutable HashTtlCache<AssetPath, ImageLayout> sizeCache_;
     mutable HashTtlCache<SpacesEntry, List<Vec2I>> spacesCache_;
     mutable HashTtlCache<AssetPath, RectU> regionCache_;

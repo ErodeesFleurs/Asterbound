@@ -30,6 +30,7 @@ import star.matrix3;
 import star.color;
 import star.cellular_lighting;
 import star.configuration;
+import star.directives;
 import star.drawable;
 import star.drawable_painter;
 import star.entity_rendering_types;
@@ -1842,7 +1843,10 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     checked(File::write_file(String(R"({"frameList":{"0":[0,0,8,4]}})"),
                              File::relative_to(overlay, "particle.frames")));
     Buffer png;
-    checked(Image::filled({8, 4}, {255, 255, 255, 255}).write_png(logger, png));
+    auto sprite = Image::filled({8, 4}, {255, 255, 255, 255});
+    for (unsigned y = 0; y < sprite.height(); ++y)
+        checked(sprite.set_rgb(1, y, {0, 255, 0, 255}));
+    checked(sprite.write_png(logger, png));
     checked(File::write_file(png.take_data(), File::relative_to(overlay, "particle.png")));
     auto root = world_painter_test_root(directory, overlay);
     auto painter = checked(WorldPainter::create(*root));
@@ -1884,6 +1888,11 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
     auto texture = particle(Type::Textured, Layer::Middle, {123.5f, 21.5f}, 1, white);
     texture.image = AssetPath("/particle.png");
     frame.particles.push_back(std::move(texture));
+    auto bordered = particle(Type::Textured, Layer::Front, {3, 21}, 1, white);
+    bordered.image = AssetPath("/particle.png");
+    bordered.flip = true;
+    bordered.directives = DirectivesGroup(String("?border=1;ff0000"));
+    frame.particles.push_back(std::move(bordered));
     auto animated = particle(Type::Animated, Layer::Front, {2, 24}, 1, Color::rgb(128, 0, 255));
     animated.animation =
         checked(Animation::create(*root, json(R"({"frames":"/particle.png","offset":[2,1]})")));
@@ -1920,6 +1929,14 @@ TEST_F(VulkanRendererRegression, ParticleLayersKeepSubmissionOrderAndWrappedGeom
             expect_pixel(image, WIDTH, x, 32, {rgba[0], rgba[1], rgba[2], rgba[3]}, 0);
         }
         expect_pixel(image, WIDTH, 8, 10, {255, 255, 255, 255}, 0);
+        expect_pixel(image, WIDTH, 9, 10, {0, 255, 0, 255}, 0);
+        // Border growth preserves the center and the green stripe flips to the right.
+        expect_pixel(image, WIDTH, 66, 8, {0, 0, 0, 255}, 0);
+        expect_pixel(image, WIDTH, 67, 8, {255, 0, 0, 255}, 0);
+        expect_pixel(image, WIDTH, 69, 8, {255, 255, 255, 255}, 0);
+        expect_pixel(image, WIDTH, 74, 8, {0, 255, 0, 255}, 0);
+        expect_pixel(image, WIDTH, 76, 8, {255, 0, 0, 255}, 0);
+        expect_pixel(image, WIDTH, 77, 8, {0, 0, 0, 255}, 0);
         expect_pixel(image, WIDTH, 16, 12, {0, 0, 0, 255}, 0);
         expect_pixel(image, WIDTH, 76, 38, {128, 0, 255, 255}, 0);
         expect_pixel(image, WIDTH, 84, 40, {0, 0, 0, 255}, 0);
@@ -1979,6 +1996,26 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
         return checked(Drawable::make_image(*metadata, AssetPath("/marker.png"), 1.f / TILE_PIXELS,
                                             false, pos));
     };
+
+    // A one-tile extent vanishes if added to this float anchor before projection.
+    // At 6.5 px/tile the anchor projects to x = -4 and two pixels remain in view.
+    constexpr float ANCHOR = 16'777'240.f;
+    frame.geometry = WorldGeometry(33'554'432, 128);
+    painter->camera().set_pixel_ratio(6.5f / TILE_PIXELS);
+    painter->set_camera_position(frame.geometry, {ANCHOR + 8, 24});
+    frame.foregroundOverlays.push_back(Drawable::make_poly(PolyF(RectF(0, 0, 1, 1)),
+                                                           Color::rgb(0, 255, 0), {ANCHOR, 24}));
+    frame.foregroundOverlays.push_back(marker({ANCHOR, 22}));
+    auto large = paint();
+    expect_pixel(large, WIDTH, 1, 33, {0, 255, 0, 255});
+    expect_pixel(large, WIDTH, 3, 33, {0, 0, 0, 255});
+    expect_pixel(large, WIDTH, 1, 19, {255, 255, 255, 255});
+    expect_pixel(large, WIDTH, 3, 19, {0, 0, 0, 255});
+
+    frame.foregroundOverlays.clear();
+    frame.geometry = WorldGeometry(128, 128);
+    painter->camera().set_pixel_ratio(1.0f);
+    painter->set_camera_position(frame.geometry, {32, 24});
     frame.entityDrawables.resize(2);
     frame.entityDrawables[0].highlightEffect = {EntityHighlightEffectType::Interactive, 1.f};
     frame.entityDrawables[0].layers.append(RENDER_LAYER_PLAYER, marker({31, 24}));
@@ -1987,30 +2024,41 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     frame.entityDrawables[1].layers.append(RENDER_LAYER_OVERLAY,
                                            Drawable::make_poly(PolyF(RectF(0, 0, .5f, 1)),
                                                                Color::rgb(0, 0, 255), {30, 22}));
+    frame.foregroundOverlays.push_back(marker({24.5f, 26}));
+    frame.foregroundOverlays.push_back(marker({26, 23}));
     auto withoutBars = paint();
     expect_pixel(withoutBars, WIDTH, 41, 33, {0, 255, 0, 255});
     expect_pixel(withoutBars, WIDTH, 45, 33, {255, 0, 0, 255});
     expect_pixel(withoutBars, WIDTH, 25, 17, {0, 0, 0, 255});
+    expect_pixel(withoutBars, WIDTH, 0, 49, {0, 0, 0, 255});
+    expect_pixel(withoutBars, WIDTH, 4, 25, {255, 255, 255, 255});
     frame.overheadBars.emplace_back(std::nullopt, 1.f, Color::rgb(255, 128, 0), false);
     frame.overheadBars.back().entityPosition = {29, 22};
     frame.overheadBars.emplace_back(String("/marker.png"), 1.f, Color::rgb(255, 0, 255), false);
     frame.overheadBars.back().entityPosition = {29, 22};
+    frame.overheadBars.emplace_back(std::nullopt, .5f, Color::rgb(0, 255, 255), false);
+    frame.overheadBars.back().entityPosition = {25.5f, 21};
     auto withBars = paint();
     expect_pixel(withBars, WIDTH, 25, 17, {255, 128, 0, 255});
     expect_pixel(withBars, WIDTH, 33, 17, {0, 0, 255, 255});  // Overlay covers the first bar.
     expect_pixel(withBars, WIDTH, 25, 25, {255, 0, 255, 255});
     expect_pixel(withBars, WIDTH, 16, 24, {255, 255, 255, 255});  // Second bar's icon.
+    expect_pixel(withBars, WIDTH, 3, 25, {0, 255, 255, 255});  // Partially visible fill.
+    expect_pixel(withBars, WIDTH, 4, 25, {0, 0, 0, 255});      // Empty part hides white.
     frame.overheadBars.clear();
     EXPECT_EQ(paint(), withoutBars);
 
     // Reuse this painter and its existing drawables, including both directive variants.
     Buffer replacement;
-    checked(Image::filled({8, 4}, {73, 91, 127, 255}).write_png(logger, replacement));
+    checked(Image::filled({16, 4}, {73, 91, 127, 255}).write_png(logger, replacement));
     checked(File::write_file(replacement.take_data(), File::relative_to(overlay, "marker.png")));
     checked(root->hot_reload());
     auto reloaded = paint();
     expect_pixel(reloaded, WIDTH, 41, 33, {0, 91, 0, 255});
     expect_pixel(reloaded, WIDTH, 45, 33, {73, 0, 0, 255});
+    // Anchor x = -12: the old image was culled, but the new one reaches x = 4.
+    expect_pixel(reloaded, WIDTH, 3, 49, {73, 91, 127, 255});
+    expect_pixel(reloaded, WIDTH, 4, 49, {0, 0, 0, 255});
 
     // Even an ordinary entity group must surface an invalid multiplier, but an empty scene
     // never needed that setting.
@@ -2019,6 +2067,7 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     checked(root->assets())->hot_reload();
     painter = makePainter();
     frame.entityDrawables.clear();
+    frame.foregroundOverlays.clear();
     auto empty = paint();
     expect_pixel(empty, WIDTH, 45, 33, {0, 0, 0, 255});
     frame.entityDrawables.resize(1);
@@ -2057,6 +2106,49 @@ TEST_F(VulkanRendererRegression, RekeyedLayersPreserveOverlappingPixelsAndEntity
         expect_pixel(image, WIDTH, 5, 5, red);
         expect_pixel(image, WIDTH, 15, 15, vehicleLayer > 20u ? red : Pixel{0, 255, 0, 255});
         expect_pixel(image, WIDTH, 45, 32, vehicleLayer > 20u ? red : Pixel{0, 0, 255, 255});
+    }
+}
+
+TEST_F(VulkanRendererRegression, ProjectedSpriteKeepsMirroredUvsAndEmission) {
+    TileTestAssets assets;
+    assets.write_png(logger, "sprite.png", Image::filled({7, 3}, Vec4B::filled(255)));
+    auto root = assets.open_root();
+    auto metadata = checked(root->image_metadata_database());
+    auto drawable = checked(Drawable::make_image(*metadata, "/sprite.png", 1.f, false, {}));
+    auto& matrix = drawable.image_part().transformation;
+    matrix.scale({-1.5f, 2.f});
+    matrix[0][1] = 0.25f;
+    matrix.translate({4, -1});
+    auto original = drawable;
+    DrawablePainter
+        painter(renderer,
+                std::make_shared<AssetTextureGroup>(*root,
+                                                    checked(renderer->create_texture_group())));
+    auto tint = Color::rgba(40, 80, 120, 200);
+    using enum Drawable::SpriteEmission;
+    for (auto emission : {FromFullbright, LightSource, IgnoreFullbright}) {
+        for (bool bright : {false, true}) {
+            drawable.spriteEmission = emission;
+            drawable.fullbright = bright;
+            checked(painter.draw_drawable_projected(drawable, {20, 10}, 2, 1, tint));
+            auto& submitted = renderer->immediate_primitives();
+            ASSERT_EQ(submitted.size(), 1u);
+            auto const& quad = std::get<RenderQuad>(submitted.back());
+            EXPECT_EQ(quad.a.screenCoordinate, Vec2F(28, 8));
+            EXPECT_EQ(quad.b.screenCoordinate, Vec2F(7, 8));
+            EXPECT_EQ(quad.c.screenCoordinate, Vec2F(8.5f, 20));
+            EXPECT_EQ(quad.d.screenCoordinate, Vec2F(29.5f, 20));
+            EXPECT_EQ(quad.b.textureCoordinate, Vec2F(7, 0));
+            EXPECT_EQ(quad.d.textureCoordinate, Vec2F(0, 3));
+            EXPECT_EQ(quad.c.color, tint.to_rgba());
+            float expected =
+                bright ? (emission == IgnoreFullbright ? 0.f : -RenderVertex::EMISSIVE_MAGNITUDE)
+                       : (emission == LightSource ? RenderVertex::EMISSIVE_MAGNITUDE : 1.f);
+            EXPECT_EQ(quad.a.param1, expected);
+            EXPECT_EQ(drawable.image_part(), original.image_part());
+            EXPECT_EQ(drawable.color, original.color);
+            submitted.clear();
+        }
     }
 }
 

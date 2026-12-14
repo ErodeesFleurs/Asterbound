@@ -5,6 +5,8 @@ import star.asset_path;
 import star.buffer;
 import star.byte_array;
 import star.directives;
+import star.drawable;
+import star.color;
 import star.file;
 import star.format;
 import star.game_test;
@@ -12,8 +14,11 @@ import star.font;
 import star.image;
 import star.image_metadata_database;
 import star.io_device;
+import star.line;
 import star.list;
 import star.logging;
+import star.matrix3;
+import star.poly;
 import star.rect;
 import star.root;
 import star.string;
@@ -68,6 +73,21 @@ reference_cache_assets(GameTest& fixture, String const& directory,
                           fixture.root().log_map(), settings, {directory});
 }
 
+std::expected<std::unique_ptr<Root>, StarException>
+metadata_root(GameTest& fixture, String const& directory) {
+    if (auto written = write_reference_cache_assets(fixture, directory); !written)
+        return std::unexpected(std::move(written.error()));
+    auto settings = fixture.root_settings();
+    settings.assetDirectories.clear();
+    settings.assetSources = {directory};
+    settings.storageDirectory = File::relative_to(directory, "storage");
+    settings.runtimeConfigFile = {};
+    settings.logFile = {};
+    settings.includeUGC = false;
+    settings.assetsSettings.missingImage = {};
+    return Root::create(std::move(settings));
+}
+
 // No decoded strong handle escapes this helper, including the expected result.
 void observe_image(Assets& assets, String const& path, Vec2U size, Vec4B color,
                    std::weak_ptr<Image const>& lifetime) {
@@ -99,16 +119,7 @@ const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
-        auto settings = fixture.root_settings();
-        settings.assetDirectories.clear();
-        settings.assetSources = {*directory};
-        settings.storageDirectory = File::relative_to(*directory, "storage");
-        settings.runtimeConfigFile = {};
-        settings.logFile = {};
-        settings.includeUGC = false;
-        settings.assetsSettings.missingImage = {};
-        auto root = Root::create(std::move(settings));
+        auto root = metadata_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
@@ -166,9 +177,70 @@ const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
         // Fresh color suffixes can still borrow the primed geometry after the
         // source becomes unavailable; flattening the prefix groups loses this key.
         ASSERT_TRUE(File::write_file(String("not PNG"), File::relative_to(*directory, "base.png")));
-        (*assets)->hot_reload();
+        (*assets)->clear_cache();
         EXPECT_EQ(metadata.non_empty_region(partial), RectU::null());
         EXPECT_EQ(metadata.image_spaces(trailing, {}, 1.0f / 64, false), List<Vec2I>{});
+
+        // Neither the normalized key nor its color aliases survive a content change.
+        (*assets)->hot_reload();
+        EXPECT_FALSE(metadata.non_empty_region(partial));
+        EXPECT_FALSE(metadata.image_spaces(trailing, {}, 1.0f / 64, false));
+        EXPECT_FALSE(metadata.non_empty_region(split));
+        EXPECT_FALSE(metadata.image_spaces(split, {}, 1.0f / 64, false));
+    });
+
+const GameTestRegistration DRAWABLE_LOCAL_BOUNDS(
+    "DrawableTest", "LocalBoundsAndCenteredHighlight", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root = metadata_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        ImageMetadataDatabase metadata(**root);
+
+        Drawable sprite;
+        sprite.position = {16, -8};
+        sprite.part = Drawable::ImagePart{"/large.png?border=1;ffffff00",
+                                          Mat3F(-2, 0, 8, 0, 3, -7, 0, 0, 1)};
+        // A mirrored 5x4 image with an opaque 3x2 interior.
+        EXPECT_EQ(sprite.local_bound_box(metadata, false), RectF(-2, -7, 8, 5));
+        EXPECT_EQ(sprite.local_bound_box(metadata, true), RectF(0, -4, 6, 2));
+        EXPECT_EQ(sprite.bound_box(metadata, false), RectF(14, -15, 24, -3));
+
+        // Neither extreme is on the original min/max diagonal after this shear.
+        sprite.image_part().transformation = Mat3F(-2, 1, 8, 2, -3, -7, 0, 0, 1);
+        sprite.position = {0x1p29f, -0x1p29f};
+        EXPECT_EQ(sprite.local_bound_box(metadata, false), RectF(-2, -19, 12, 3));
+        sprite.color = Color::rgba(37, 69, 91, 173);
+        sprite.fullbright = true;
+        sprite.spriteEmission = Drawable::SpriteEmission::LightSource;
+        auto const original = sprite;
+        auto highlighted = sprite.with_directives(metadata, Directives("?border=2;ff3344"));
+        ASSERT_TRUE(highlighted) << highlighted.error().what();
+        EXPECT_EQ(AssetPath::join(highlighted->image_part().image),
+                  "/large.png?border=1;ffffff00?border=2;ff3344");
+        EXPECT_EQ(highlighted->image_part().transformation.transform_point(Vec2F(4.5f, 4)),
+                  Vec2F(5, -8));
+        EXPECT_EQ(highlighted->position, original.position);
+        EXPECT_EQ(highlighted->color, original.color);
+        EXPECT_EQ(highlighted->fullbright, original.fullbright);
+        EXPECT_EQ(highlighted->spriteEmission, original.spriteEmission);
+        EXPECT_FALSE(sprite.with_directives(metadata, Directives("?border=4294967295;ffffff")));
+        EXPECT_EQ(sprite, original);
+
+        sprite.image_part().image = "/base.png?replace;ffffff=ffffff00";
+        EXPECT_EQ(sprite.local_bound_box(metadata, true), RectF::null());
+        EXPECT_EQ(sprite.bound_box(metadata, true), RectF::null());
+        sprite.image_part().image = "/missing.png";
+        EXPECT_FALSE(sprite.local_bound_box(metadata, false));
+        EXPECT_FALSE(sprite.bound_box(metadata, true));
+        EXPECT_EQ(sprite.with_directives(metadata, Directives{}), sprite);
+
+        auto line = Drawable::make_line({{5, -2}, {1, 4}}, 1, sprite.color, {2, 3});
+        EXPECT_EQ(line.local_bound_box(metadata, false), RectF(1, -2, 5, 4));
+        auto poly = Drawable::make_poly(PolyF(RectF(-1, 2, 6, 7)), sprite.color, {2, 3});
+        EXPECT_EQ(poly.local_bound_box(metadata, false), RectF(-1, 2, 6, 7));
+        EXPECT_EQ(poly.bound_box(metadata, false), RectF(1, 5, 8, 10));
     });
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_RETAINS_BLEND_AND_MASK(

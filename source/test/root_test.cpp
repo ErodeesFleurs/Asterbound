@@ -2700,10 +2700,9 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
 
         auto assets = root.assets();
         ASSERT_TRUE(assets) << assets.error().what();
-        auto clear = [&] { std::const_pointer_cast<Assets>(*assets)->clear_cache(); };
         ASSERT_TRUE(write(R"({"interactivePulseAmount":0.25,"interactivePulseRate":"invalid",
                               "inspectionFlickerAmount":0})"));
-        clear();
+        (*assets)->clear_cache();
         ASSERT_TRUE(tick());
         for (int attempt = 0; attempt < 2; ++attempt) {
             auto badRate = render();
@@ -2712,7 +2711,7 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         }
         ASSERT_TRUE(write(R"({"interactivePulseAmount":0.25,"interactivePulseRate":0,
                               "inspectionFlickerAmount":0})"));
-        clear();
+        (*assets)->clear_cache();
         expectPulse(0.875f);
 
         ASSERT_TRUE(write(R"({"interactivePulseAmount":0.75,"interactivePulseRate":0,

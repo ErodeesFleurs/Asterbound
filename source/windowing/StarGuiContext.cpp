@@ -337,18 +337,18 @@ std::expected<void, StarException> GuiContext::draw_quad(AssetPath const& texNam
     return {};
 }
 
-std::expected<void, StarException> GuiContext::draw_drawable(Drawable drawable,
-                                                             Vec2F const& screenPos,
-                                                             float pixelRatio, Vec4B const& color) {
+std::expected<void, StarException>
+GuiContext::draw_drawable(Drawable const& drawable, Vec2F const& screenPos, float pixelRatio,
+                          Vec4B const& color, std::optional<float> lineWidthScale) {
     if (!drawablePainter_)
         return std::unexpected(
             GuiContextException("GuiContext::drawDrawable() called before renderInit"));
-    if (drawable.is_line())
-        drawable.line_part().width *= pixelRatio;
-    drawable.scale(pixelRatio);
-    drawable.translate(screenPos);
-    drawable.color *= Color::rgba(color);
-    return drawablePainter_->draw_drawable(drawable);
+    auto position = drawable.position * pixelRatio + screenPos;
+    float widthScale = lineWidthScale.value_or(pixelRatio);
+    if (color == Vec4B::filled(255))
+        return drawablePainter_->draw_drawable_projected(drawable, position, pixelRatio, widthScale);
+    return drawablePainter_->draw_drawable_projected(drawable, position, pixelRatio, widthScale,
+                                                      drawable.color * Color::rgba(color));
 }
 
 std::expected<void, StarException> GuiContext::draw_line(Vec2F const& begin, Vec2F const end,
@@ -387,9 +387,10 @@ GuiContext::draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangle
 }
 
 std::expected<void, StarException>
-GuiContext::draw_interface_drawable(Drawable drawable, Vec2F const& screenPos, Vec4B const& color) {
-    return draw_drawable(std::move(drawable), screenPos * interface_scale(), interface_scale(),
-                         color);
+GuiContext::draw_interface_drawable(Drawable const& drawable, Vec2F const& screenPos,
+                                    Vec4B const& color) {
+    float scale = interface_scale();
+    return draw_drawable(drawable, screenPos * scale, scale, color, std::nullopt);
 }
 
 std::expected<void, StarException> GuiContext::draw_interface_line(Vec2F const& begin,

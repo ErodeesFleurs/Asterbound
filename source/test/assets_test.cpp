@@ -905,10 +905,11 @@ const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
         group += border;
         auto single = original, grouped = original, removed = original;
 
-        // Only the original path has a cached size. Every candidate must read frames.
+        // The primed original and each candidate must see the malformed frame table.
         ASSERT_EQ(metadata.image_size(original.image), Vec2U(4, 4));
         ASSERT_TRUE(File::write_file(String("{"), framesPath));
         (*assets)->hot_reload();
+        EXPECT_FALSE(metadata.image_size(original.image));
         EXPECT_FALSE(single.add_directives(metadata, border, true));
         EXPECT_FALSE(grouped.add_directives_group(metadata, group, true));
         EXPECT_FALSE(removed.remove_directives(metadata, true));
@@ -5002,6 +5003,128 @@ struct PatchGate : LogSink {
     }
 };
 }  // namespace
+
+const GameTestRegistration METADATA_RELOAD(
+    "ImageMetadataTest", "ReloadRefreshesLayoutOccupancyAndRegion", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto file = File::relative_to(*directory, "sprite.png");
+        auto writeSprite = [&](unsigned width) {
+            Image image(width, 8, PixelFormat::RGBA32);
+            ASSERT_TRUE(image.set(width - 1, 3, Vec4B(255, 255, 255, 255)));
+            Buffer bytes;
+            ASSERT_TRUE(image.write_png(fixture.root().logger(), bytes));
+            ASSERT_TRUE(File::write_file(bytes.span(), file));
+        };
+        ASSERT_NO_FATAL_FAILURE(writeSprite(8));
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        auto settings = fixture.root_settings();
+        settings.assetDirectories.clear();
+        settings.assetSources = {*directory};
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        settings.assetsSettings.missingImage = {};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto database = (*root)->image_metadata_database();
+        ASSERT_TRUE(database);
+        auto const& metadata = **database;
+        AssetPath const base("/sprite.png"), tinted("/sprite.png?setcolor=123456");
+        AssetPath const enlarged("/sprite.png?scalenearest=2");
+        auto check = [&](unsigned width) {
+            SCOPED_TRACE(width);
+            EXPECT_EQ(metadata.image_size(enlarged), Vec2U(width * 2, 16));
+            for (auto const& path : {tinted, base}) {
+                EXPECT_EQ(metadata.image_size(path), Vec2U(width, 8));
+                EXPECT_EQ(metadata.image_spaces(path, {}, 1.f / 64, false),
+                          (List<Vec2I>{{static_cast<int>((width - 1) / 8), 0}}));
+                EXPECT_EQ(metadata.non_empty_region(path),
+                          RectU::with_size({width - 1, 3}, {1, 1}));
+            }
+        };
+
+        check(8);
+        ASSERT_NO_FATAL_FAILURE(writeSprite(17));
+        ASSERT_TRUE((*root)->hot_reload());
+        check(17);
+        ASSERT_NO_FATAL_FAILURE(writeSprite(9));
+        (*assets)->hot_reload();
+        check(9);
+
+        auto damaged = ByteArray::from_string(PNG_FAILURE_FIXTURE);
+        damaged[29] ^= 1;
+        ASSERT_TRUE(File::write_file(damaged, file));
+        (*assets)->hot_reload();
+        auto failed = metadata.image_size(enlarged);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<ImageException>());
+        EXPECT_FALSE(metadata.image_spaces(tinted, {}, 1.f / 64, false));
+        EXPECT_FALSE(metadata.non_empty_region(base));
+        ASSERT_NO_FATAL_FAILURE(writeSprite(8));
+        ASSERT_TRUE((*root)->hot_reload());
+        check(8);
+
+        // A retained database must follow replacement even if the old Assets is still alive.
+        ASSERT_NO_FATAL_FAILURE(writeSprite(16));
+        ASSERT_TRUE((*root)->reload());
+        check(16);
+    });
+
+const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
+    "ImageMetadataTest", "ReloadFencesInFlightLayout", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto file = File::relative_to(*directory, "sprite.png");
+        auto png = png_test_bytes(fixture.root().logger());
+        ASSERT_TRUE(png);
+        ASSERT_TRUE(File::write_file(*png, file));
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(File::write_file(String(R"({"frameList":{"tile":[0,0,2,2]}})"),
+                                     File::relative_to(*directory, "sprite.frames")));
+        ASSERT_TRUE(File::write_file(
+            String(R"(function patch(data) sb.logInfo("epoch checkpoint") return data end)"),
+            File::relative_to(*directory, "sprite.frames.patch.lua")));
+        auto settings = fixture.root_settings();
+        settings.assetDirectories.clear();
+        settings.assetSources = {*directory};
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        settings.assetsSettings.missingImage = {};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        ImageMetadataDatabase metadata(**root);
+        auto gate = std::make_shared<PatchGate>();
+        (*root)->logger().add_sink(gate);
+        AssetPath const frame("/sprite.png:tile");
+        auto previous = std::async(std::launch::async, [&] { return metadata.image_size(frame); });
+        auto release = make_scope_exit([&] { gate->resume.release(); });
+        ASSERT_TRUE(gate->entered.try_acquire_for(std::chrono::seconds(30)));
+        (*root)->logger().remove_sink(gate);
+
+        // The in-flight lookup holds the old 2x2 base layout. Its frame no longer fits.
+        Buffer smaller;
+        ASSERT_TRUE(Image(1, 2, PixelFormat::RGBA32).write_png(fixture.root().logger(), smaller));
+        ASSERT_TRUE(File::write_file(smaller.span(), file));
+        (*assets)->hot_reload();
+        ASSERT_EQ(metadata.image_size("/sprite.png"), Vec2U(1, 2));
+        gate->resume.release();
+        release.release();
+        EXPECT_FALSE(previous.get());
+        EXPECT_FALSE(metadata.image_size(frame));
+        EXPECT_FALSE((*assets)->image(frame));
+    });
 
 const GameTestRegistration NEGATIVE_FRAME_FILE_CACHE(
     "AssetsTest", "OnlyCatalogFrameMissesAreInterned", [](GameTest& fixture) {

@@ -32,17 +32,42 @@ import star.matrix3;
 import star.line;
 namespace Star {
 
-static std::expected<std::reference_wrapper<Drawable::ImagePart>, StarException>
-commit_centered_directives(Drawable::ImagePart& part, ImageMetadataDatabase const& imageMetadata,
-                           AssetPath&& candidate) {
-    auto oldSize = imageMetadata.image_size(part.image);
+static std::expected<void, StarException>
+preserve_image_center(ImageMetadataDatabase const& imageMetadata, AssetPath const& original,
+                      AssetPath const& candidate, Mat3F& transformation) {
+    auto oldSize = imageMetadata.image_size(original);
     if (!oldSize)
         return std::unexpected(std::move(oldSize.error()));
     auto newSize = imageMetadata.image_size(candidate);
     if (!newSize)
         return std::unexpected(std::move(newSize.error()));
     if (*oldSize != *newSize)
-        part.transformation *= Mat3F::translation((Vec2F(*oldSize) - Vec2F(*newSize)) / 2);
+        transformation *= Mat3F::translation((Vec2F(*oldSize) - Vec2F(*newSize)) / 2);
+    return {};
+}
+
+std::expected<Drawable, StarException>
+Drawable::with_directives(ImageMetadataDatabase const& imageMetadata,
+                          Directives const& directives) const {
+    std::expected<Drawable, StarException> result(std::in_place, *this);
+    if (!directives.empty()) {
+        auto& image = result->image_part();
+        image.image.directives += directives;
+        if (auto centered = preserve_image_center(imageMetadata, image_part().image, image.image,
+                                                  image.transformation);
+            !centered)
+            return std::unexpected(std::move(centered.error()));
+    }
+    return result;
+}
+
+static std::expected<std::reference_wrapper<Drawable::ImagePart>, StarException>
+commit_centered_directives(Drawable::ImagePart& part, ImageMetadataDatabase const& imageMetadata,
+                           AssetPath&& candidate) {
+    if (auto centered =
+            preserve_image_center(imageMetadata, part.image, candidate, part.transformation);
+        !centered)
+        return std::unexpected(std::move(centered.error()));
     part.image.directives = std::move(candidate.directives);
     return std::ref(part);
 }
@@ -393,48 +418,49 @@ void Drawable::rebase(Vec2F const& newBase) {
     position = newBase;
 }
 
-std::expected<RectF, StarException> Drawable::bound_box(ImageMetadataDatabase const& imageMetadata,
-                                                        bool cropImages) const {
-    RectF bounds = RectF::null();
-    if (std::holds_alternative<LinePart>(part)) {
-        auto const& line = std::get<LinePart>(part).line;
-        bounds.combine(line.min());
-        bounds.combine(line.max());
+std::expected<RectF, StarException>
+Drawable::local_bound_box(ImageMetadataDatabase const& imageMetadata, bool cropImages) const {
+    if (is_line()) {
+        auto const& line = line_part().line;
+        return RectF::bound_box_of(line.min(), line.max());
+    }
+    if (is_poly())
+        return poly_part().poly.bounding_box();
+    if (!is_image())
+        return RectF::null();
 
-    } else if (std::holds_alternative<PolyPart>(part)) {
-        bounds.combine(std::get<PolyPart>(part).poly.bounding_box());
-
-    } else if (std::holds_alternative<ImagePart>(part)) {
-        auto const& image = std::get<ImagePart>(part);
-        RectF imageRegion = RectF::null();
-        if (cropImages) {
-            auto nonEmptyRegion = imageMetadata.non_empty_region(image.image);
-            if (!nonEmptyRegion)
-                return std::unexpected(std::move(nonEmptyRegion.error()));
-            if (!nonEmptyRegion->is_null())
-                imageRegion = RectF(*nonEmptyRegion);
-        } else {
-            auto size = imageMetadata.image_size(image.image);
-            if (!size)
-                return std::unexpected(std::move(size.error()));
-            imageRegion = RectF::with_size(Vec2F(), Vec2F(*size));
-        }
-
-        if (!imageRegion.is_null()) {
-            bounds.combine(image.transformation.transform_point(
-                Vec2F(imageRegion.x_min(), imageRegion.y_min())));
-            bounds.combine(image.transformation.transform_point(
-                Vec2F(imageRegion.x_max(), imageRegion.y_min())));
-            bounds.combine(image.transformation.transform_point(
-                Vec2F(imageRegion.x_min(), imageRegion.y_max())));
-            bounds.combine(image.transformation.transform_point(
-                Vec2F(imageRegion.x_max(), imageRegion.y_max())));
-        }
+    auto const& image = image_part();
+    RectF region;
+    if (cropImages) {
+        auto occupied = imageMetadata.non_empty_region(image.image);
+        if (!occupied)
+            return std::unexpected(std::move(occupied.error()));
+        if (occupied->is_null())
+            return RectF::null();
+        region = RectF(*occupied);
+    } else {
+        auto size = imageMetadata.image_size(image.image);
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        region = RectF({}, Vec2F(*size));
     }
 
-    if (!bounds.is_null())
-        bounds.translate(position);
+    auto const& transform = image.transformation;
+    RectF bounds(transform.transform_point(region.min()), transform.transform_point(region.max()));
+    bounds.make_positive();
+    // Opposite corners suffice for translations and signed axis-aligned scales.
+    if (transform[0][1] != 0 || transform[1][0] != 0) {
+        bounds.combine(transform.transform_point(Vec2F(region.x_max(), region.y_min())));
+        bounds.combine(transform.transform_point(Vec2F(region.x_min(), region.y_max())));
+    }
+    return bounds;
+}
 
+std::expected<RectF, StarException> Drawable::bound_box(ImageMetadataDatabase const& imageMetadata,
+                                                        bool cropImages) const {
+    auto bounds = local_bound_box(imageMetadata, cropImages);
+    if (bounds && !bounds->is_null())
+        bounds->translate(position);
     return bounds;
 }
 
