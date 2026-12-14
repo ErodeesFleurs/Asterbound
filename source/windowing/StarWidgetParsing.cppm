@@ -145,6 +145,9 @@ protected:
     std::weak_ptr<Pane> ownerPane;
     StringMap<ConstuctorFunc> constructors;
     StringMap<WidgetCallbackFunc> callbacks;
+private:
+    class ButtonBatch;
+    std::optional<std::reference_wrapper<ButtonBatch>> buttonBatch_;
 };
 
 }  // namespace Star

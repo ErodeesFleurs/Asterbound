@@ -45,7 +45,7 @@ import star.key_bindings;
 import star.mixer;
 import star.gui_context;
 import star.widget;
-import star.button_group;
+import star.button_widget;
 
 namespace Star {
 
@@ -81,7 +81,8 @@ public:
     void set_size(Vec2I const& size) override;
 
     [[nodiscard]] std::expected<void, StarException>
-    add_tab(String const& widgetName, std::shared_ptr<Widget> widget, String const& title);
+    add_tab(String const& widgetName, std::shared_ptr<Widget> widget, String const& title,
+            ButtonWidget::Defaults& defaults);
 
     std::size_t tab_count() const;
     [[nodiscard]] std::expected<void, StarException> tab_select(std::size_t page);

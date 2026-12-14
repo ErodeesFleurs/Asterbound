@@ -134,6 +134,8 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     draw_interface_quad(RectF const& screenCoords, Vec4B const& color = Vec4B::filled(255));
     [[nodiscard]] std::expected<void, StarException>
+    draw_centered_interface_quad(AssetPath const& path, Vec2F position, Vec2U bounds);
+    [[nodiscard]] std::expected<void, StarException>
     draw_interface_quad(AssetPath const& texName, Vec2F const& screenPos,
                         Vec4B const& color = Vec4B::filled(255));
     [[nodiscard]] std::expected<void, StarException>

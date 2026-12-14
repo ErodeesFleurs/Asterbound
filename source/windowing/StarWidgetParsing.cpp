@@ -186,7 +186,28 @@ WidgetParser::WidgetParser(GuiContext& context) : context(context) {
     callbacks["null"] = [](Widget&) -> std::expected<void, StarException> { return {}; };
 }
 
+// Recursive handlers share a batch, but a new public parse (including a reentrant
+// one) never inherits assets from a previous parse on the same reader.
+class WidgetParser::ButtonBatch {
+    WidgetParser& parser_;
+    std::optional<std::reference_wrapper<ButtonBatch>> previous_;
+    std::optional<ButtonWidget::Defaults> defaults_;
+public:
+    explicit ButtonBatch(WidgetParser& parser)
+        : parser_(parser), previous_(std::exchange(parser.buttonBatch_, std::ref(*this))) {}
+    ~ButtonBatch() {
+        parser_.buttonBatch_ = previous_;
+    }
+
+    ButtonWidget::Defaults& defaults() {
+        if (!defaults_)
+            defaults_.emplace();
+        return *defaults_;
+    }
+};
+
 std::expected<void, StarException> WidgetParser::construct(Json const& config, Widget& widget) {
+    ButtonBatch batch(*this);
     ownerPane = as<Pane>(widget.weak_from_this().lock());
     return construct_impl(config, widget);
 }
@@ -220,6 +241,7 @@ std::expected<void, StarException> WidgetParser::construct_impl(Json const& conf
 
 std::expected<std::shared_ptr<Widget>, StarException>
 WidgetParser::make_single(String const& name, Json const& config) {
+    ButtonBatch batch(*this);
     auto type = config.get_string("type");
     if (!type)
         return std::unexpected(std::move(type.error()));
@@ -308,39 +330,185 @@ void WidgetParser::register_callback(String const& name, WidgetCallbackFunc call
     callbacks[name] = std::move(callback);
 }
 
+namespace {
+struct ButtonImages {
+    ButtonWidget::Images normal;
+    ButtonWidget::Images selected;
+};
+
+enum class ButtonKind { Ordinary, Invisible, Radio };
+
+std::expected<ButtonImages, StarException> button_images(Json const& config, ButtonKind kind,
+                                                         ButtonImages const& defaults = {}) {
+    ButtonImages images;
+    bool radio = kind == ButtonKind::Radio;
+    if (kind == ButtonKind::Ordinary) {
+        auto base = config.get_string("base");
+        if (!base)
+            return std::unexpected(std::move(base.error()));
+        images.normal.base = std::move(*base);
+    }
+    auto object = config.object_ref();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    struct Field {
+        std::string_view key;
+        String& target;
+        String const& fallback;
+    };
+    Field const optionalImages[]{
+        {"baseImage", images.normal.base, defaults.normal.base},
+        {radio ? "hoverImage" : "hover", images.normal.hover, defaults.normal.hover},
+        {radio ? "pressedImage" : "pressed", images.normal.pressed, defaults.normal.pressed},
+        {"disabledImage", images.normal.disabled, defaults.normal.disabled},
+        {"baseImageChecked", images.selected.base, defaults.selected.base},
+        {"hoverImageChecked", images.selected.hover, defaults.selected.hover},
+        {"pressedImageChecked", images.selected.pressed, defaults.selected.pressed},
+        {"disabledImageChecked", images.selected.disabled, defaults.selected.disabled}};
+    // Only radio buttons inherit a base image. Invisible buttons ignore base altogether.
+    for (auto const& [key, target, fallback] : std::span(optionalImages).subspan(radio ? 0 : 1)) {
+        auto field = object->get().find_ref(key);
+        if (!field || field->get().is_null()) {
+            if (!fallback.empty())
+                target = fallback;
+            continue;
+        }
+        auto value = field->get().string_ref();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        target = value->get();
+    }
+    return images;
+}
+
+std::expected<std::shared_ptr<ButtonWidget>, StarException>
+create_button(GuiContext& context, ButtonWidget::Defaults& defaults,
+              WidgetCallbackFunc const& callback, ButtonWidget::Images&& normal,
+              ButtonWidget::Images&& selected = {}) {
+    auto button = ButtonWidget::create(context, defaults);
+    if (!button)
+        return std::unexpected(std::move(button.error()));
+    (*button)->set_callback(callback);
+    auto setup = (*button)->set_images(std::move(normal), std::move(selected), defaults);
+    if (!setup)
+        return std::unexpected(std::move(setup.error()));
+    return button;
+}
+
+// Style and behavior overrides reject explicit null, unlike optional images.
+std::expected<void, StarException> apply_button_text(ButtonWidget& button, JsonObject const& fields,
+                                                     std::string_view key) {
+    if (auto text = fields.find_ref(key)) {
+        auto value = text->get().string_ref();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        button.set_text(value->get());
+    }
+    if (auto offset = fields.find_ref("pressedOffset")) {
+        auto value = json_to_vec2i(offset->get());
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        button.set_pressed_offset(*value);
+    }
+    return {};
+}
+
+std::expected<void, StarException> apply_button_font(ButtonWidget& button, JsonObject const& fields,
+                                                     ButtonKind kind) {
+    if (auto fontSize = fields.find_ref("fontSize")) {
+        auto size = fontSize->get().to_int();
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        if (*size < 0 || !std::in_range<int>(*size))
+            return std::unexpected(
+                WidgetParserException::format("Button fontSize {} out of range", *size));
+        button.set_font_size(static_cast<int>(*size));
+    }
+    if (kind != ButtonKind::Radio) {
+        if (auto directives = fields.find_ref("fontDirectives")) {
+            auto value = directives->get().to_string();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            button.set_font_directives(std::move(*value));
+        }
+    }
+    for (auto [key, setter] :
+         {std::pair{"fontColor", &ButtonWidget::set_font_color},
+          std::pair{"fontColorChecked", &ButtonWidget::set_font_color_checked},
+          std::pair{"fontColorDisabled", &ButtonWidget::set_font_color_disabled}}) {
+        if (kind != ButtonKind::Radio && setter == &ButtonWidget::set_font_color_checked)
+            continue;
+        if (auto value = fields.find_ref(std::string_view(key))) {
+            auto color = json_to_color(value->get());
+            if (!color)
+                return std::unexpected(std::move(color.error()));
+            (button.*setter)(*color);
+        }
+    }
+    return {};
+}
+
+std::expected<void, StarException> apply_button_options(ButtonWidget& button, Json const& config,
+                                                        ButtonKind kind) {
+    auto object = config.object_ref();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    auto const& fields = object->get();
+    button.set_invisible(kind == ButtonKind::Invisible);
+    if (auto text = apply_button_text(button, fields, "caption"); !text)
+        return text;
+    if (auto offset = fields.find_ref("textOffset")) {
+        auto value = json_to_vec2i(offset->get());
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        button.set_text_offset(*value);
+    }
+    for (auto [key, setter] :
+         {std::pair{"checkable", &ButtonWidget::set_checkable},
+          std::pair{"sustainCallbackOnDownHold", &ButtonWidget::set_sustain_callback_on_down_hold},
+          std::pair{"checked", &ButtonWidget::set_checked}}) {
+        if (auto field = fields.find_ref(std::string_view(key))) {
+            auto value = field->get().to_bool();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            (button.*setter)(*value);
+        }
+    }
+    auto align = config.get_string("textAlign", "center");
+    if (!align)
+        return std::unexpected(std::move(align.error()));
+    if (*align == "right")
+        button.set_text_align(HorizontalAnchor::RightAnchor);
+    else if (*align == "center")
+        button.set_text_align(HorizontalAnchor::HMidAnchor);
+    else if (*align == "left")
+        button.set_text_align(HorizontalAnchor::LeftAnchor);
+    else
+        return std::unexpected(
+            WidgetParserException::format("Malformed gui json, expected textAlign to be left, "
+                                          "right, or center, got {}",
+                                          *align));
+    if (auto font = apply_button_font(button, fields, kind); !font)
+        return font;
+    if (auto disabled = fields.find_ref("disabled")) {
+        auto value = disabled->get().to_bool();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        button.set_enabled(!*value);
+    }
+    return {};
+}
+}  // namespace
+
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::button_handler(String const& name, Json const& config) {
     auto invisible = config.get_bool("invisible", false);
     if (!invisible)
         return std::unexpected(std::move(invisible.error()));
-    String baseImage;
-    if (!*invisible) {
-        auto base = config.get_string("base");
-        if (!base)
-            return std::unexpected(std::move(base.error()));
-        baseImage = std::move(*base);
-    }
-    auto hover = config.get_string("hover", "");
-    if (!hover)
-        return std::unexpected(std::move(hover.error()));
-    auto pressed = config.get_string("pressed", "");
-    if (!pressed)
-        return std::unexpected(std::move(pressed.error()));
-    auto disabledImage = config.get_string("disabledImage", "");
-    if (!disabledImage)
-        return std::unexpected(std::move(disabledImage.error()));
-    auto baseImageChecked = config.get_string("baseImageChecked", "");
-    if (!baseImageChecked)
-        return std::unexpected(std::move(baseImageChecked.error()));
-    auto hoverImageChecked = config.get_string("hoverImageChecked", "");
-    if (!hoverImageChecked)
-        return std::unexpected(std::move(hoverImageChecked.error()));
-    auto pressedImageChecked = config.get_string("pressedImageChecked", "");
-    if (!pressedImageChecked)
-        return std::unexpected(std::move(pressedImageChecked.error()));
-    auto disabledImageChecked = config.get_string("disabledImageChecked", "");
-    if (!disabledImageChecked)
-        return std::unexpected(std::move(disabledImageChecked.error()));
+    auto kind = *invisible ? ButtonKind::Invisible : ButtonKind::Ordinary;
+    auto images = button_images(config, kind);
+    if (!images)
+        return std::unexpected(std::move(images.error()));
     auto callback = config.get_string("callback", name);
     if (!callback)
         return std::unexpected(std::move(callback.error()));
@@ -348,148 +516,18 @@ WidgetParser::button_handler(String const& name, Json const& config) {
     if (!callbackFunc || !callbackFunc->get())
         return std::unexpected(
             WidgetParserException::format("Failed to find callback named: {}", *callback));
-    auto buttonResult = ButtonWidget::create(context, callbackFunc->get(), baseImage, *hover,
-                                             *pressed, *disabledImage);
-    if (!buttonResult)
-        return std::unexpected(std::move(buttonResult.error()));
-    auto button = std::move(*buttonResult);
-    auto result1 = button->set_checked_images(*baseImageChecked, *hoverImageChecked,
-                                              *pressedImageChecked, *disabledImageChecked);
-    if (!result1)
-        return std::unexpected(std::move(result1.error()));
-    auto result2 = common(button, config);
-    if (!result2)
-        return std::unexpected(std::move(result2.error()));
-    button->set_invisible(*invisible);
-    auto has3 = config.contains("caption");
-    if (!has3)
-        return std::unexpected(std::move(has3.error()));
-    if (*has3) {
-        auto value3 = config.get_string("caption");
-        if (!value3)
-            return std::unexpected(std::move(value3.error()));
-        button->set_text(*value3);
-    }
-    auto has4 = config.contains("pressedOffset");
-    if (!has4)
-        return std::unexpected(std::move(has4.error()));
-    if (*has4) {
-        auto value4 = config.get("pressedOffset");
-        if (!value4)
-            return std::unexpected(std::move(value4.error()));
-        auto converted4 = json_to_vec2i(*value4);
-        if (!converted4)
-            return std::unexpected(std::move(converted4.error()));
-        button->set_pressed_offset(*converted4);
-    }
-    auto has5 = config.contains("textOffset");
-    if (!has5)
-        return std::unexpected(std::move(has5.error()));
-    if (*has5) {
-        auto value5 = config.get("textOffset");
-        if (!value5)
-            return std::unexpected(std::move(value5.error()));
-        auto converted5 = json_to_vec2i(*value5);
-        if (!converted5)
-            return std::unexpected(std::move(converted5.error()));
-        button->set_text_offset(*converted5);
-    }
-    auto has6 = config.contains("checkable");
-    if (!has6)
-        return std::unexpected(std::move(has6.error()));
-    if (*has6) {
-        auto value6 = config.get_bool("checkable");
-        if (!value6)
-            return std::unexpected(std::move(value6.error()));
-        button->set_checkable(*value6);
-    }
-    auto has7 = config.contains("sustainCallbackOnDownHold");
-    if (!has7)
-        return std::unexpected(std::move(has7.error()));
-    if (*has7) {
-        auto value7 = config.get_bool("sustainCallbackOnDownHold");
-        if (!value7)
-            return std::unexpected(std::move(value7.error()));
-        button->set_sustain_callback_on_down_hold(*value7);
-    }
-    auto has8 = config.contains("checked");
-    if (!has8)
-        return std::unexpected(std::move(has8.error()));
-    if (*has8) {
-        auto value8 = config.get_bool("checked");
-        if (!value8)
-            return std::unexpected(std::move(value8.error()));
-        button->set_checked(*value8);
-    }
-    auto hAnchor = config.get_string("textAlign", "center");
-    if (!hAnchor)
-        return std::unexpected(std::move(hAnchor.error()));
-    if (*hAnchor == "right")
-        button->set_text_align(HorizontalAnchor::RightAnchor);
-    else if (*hAnchor == "center")
-        button->set_text_align(HorizontalAnchor::HMidAnchor);
-    else if (*hAnchor == "left")
-        button->set_text_align(HorizontalAnchor::LeftAnchor);
-    else
-        return std::unexpected(
-            WidgetParserException::format("Malformed gui json, expected textAlign to be left, "
-                                          "right, or center, got {}",
-                                          *hAnchor));
-    auto has9 = config.contains("fontSize");
-    if (!has9)
-        return std::unexpected(std::move(has9.error()));
-    if (*has9) {
-        auto value9 = config.get_int("fontSize");
-        if (!value9)
-            return std::unexpected(std::move(value9.error()));
-        button->set_font_size(*value9);
-    }
-    auto has10 = config.contains("fontDirectives");
-    if (!has10)
-        return std::unexpected(std::move(has10.error()));
-    if (*has10) {
-        auto value10 = config.get_string("fontDirectives");
-        if (!value10)
-            return std::unexpected(std::move(value10.error()));
-        button->set_font_directives(*value10);
-    }
-    auto has11 = config.contains("fontColor");
-    if (!has11)
-        return std::unexpected(std::move(has11.error()));
-    if (*has11) {
-        auto value11 = config.get("fontColor");
-        if (!value11)
-            return std::unexpected(std::move(value11.error()));
-        auto converted11 = json_to_color(*value11);
-        if (!converted11)
-            return std::unexpected(std::move(converted11.error()));
-        button->set_font_color(*converted11);
-    }
-    auto has12 = config.contains("fontColorDisabled");
-    if (!has12)
-        return std::unexpected(std::move(has12.error()));
-    if (*has12) {
-        auto value12 = config.get("fontColorDisabled");
-        if (!value12)
-            return std::unexpected(std::move(value12.error()));
-        auto converted12 = json_to_color(*value12);
-        if (!converted12)
-            return std::unexpected(std::move(converted12.error()));
-        button->set_font_color_disabled(*converted12);
-    }
-    auto has13 = config.contains("disabled");
-    if (!has13)
-        return std::unexpected(std::move(has13.error()));
-    if (*has13) {
-        auto value13 = config.get_bool("disabled");
-        if (!value13)
-            return std::unexpected(std::move(value13.error()));
-        button->set_enabled(!*value13);
-    }
+    auto button = create_button(context, buttonBatch_->get().defaults(), callbackFunc->get(),
+                                std::move(images->normal), std::move(images->selected));
+    if (!button)
+        return std::unexpected(std::move(button.error()));
+    if (auto applied = common(*button, config); !applied)
+        return std::unexpected(std::move(applied.error()));
+    if (auto styled = apply_button_options(**button, config, kind); !styled)
+        return std::unexpected(std::move(styled.error()));
     auto zlevel = config.get_float("zlevel", 0);
     if (!zlevel)
         return std::unexpected(std::move(zlevel.error()));
-    return WidgetConstructResult(button, name, *zlevel);
+    return WidgetConstructResult(std::move(*button), name, *zlevel);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -681,61 +719,50 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
     auto metadata = context.root().image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto leftBaseConfig = (*assets)->json("/interface.config:spinner.leftBase");
-    if (!leftBaseConfig)
-        return std::unexpected(std::move(leftBaseConfig.error()));
-    auto leftBase = leftBaseConfig->to_string();
+    auto spinner = (*assets)->json("/interface.config:spinner");
+    if (!spinner)
+        return std::unexpected(std::move(spinner.error()));
+    auto leftBase = spinner->get_string("leftBase");
     if (!leftBase)
         return std::unexpected(std::move(leftBase.error()));
-    auto leftHoverConfig = (*assets)->json("/interface.config:spinner.leftHover");
-    if (!leftHoverConfig)
-        return std::unexpected(std::move(leftHoverConfig.error()));
-    auto leftHover = leftHoverConfig->to_string();
+    auto leftHover = spinner->get_string("leftHover");
     if (!leftHover)
         return std::unexpected(std::move(leftHover.error()));
-    auto rightBaseConfig = (*assets)->json("/interface.config:spinner.rightBase");
-    if (!rightBaseConfig)
-        return std::unexpected(std::move(rightBaseConfig.error()));
-    auto rightBase = rightBaseConfig->to_string();
+    auto rightBase = spinner->get_string("rightBase");
     if (!rightBase)
         return std::unexpected(std::move(rightBase.error()));
-    auto rightHoverConfig = (*assets)->json("/interface.config:spinner.rightHover");
-    if (!rightHoverConfig)
-        return std::unexpected(std::move(rightHoverConfig.error()));
-    auto rightHover = rightHoverConfig->to_string();
+    auto rightHover = spinner->get_string("rightHover");
     if (!rightHover)
         return std::unexpected(std::move(rightHover.error()));
     auto imageSize = (*metadata)->image_size(*leftBase);
     if (!imageSize)
         return std::unexpected(std::move(imageSize.error()));
-    auto paddingConfig = (*assets)->json("/interface.config:spinner.defaultPadding");
-    if (!paddingConfig)
-        return std::unexpected(std::move(paddingConfig.error()));
-    auto padding = paddingConfig->to_int();
+    auto padding = spinner->get_int("defaultPadding");
     if (!padding)
         return std::unexpected(std::move(padding.error()));
     auto upOffset = config.get_float("upOffset", static_cast<float>((*imageSize)[0]) + *padding);
     if (!upOffset)
         return std::unexpected(std::move(upOffset.error()));
-    auto leftBaseImage = config.get_string("leftBase", *leftBase);
+    auto leftBaseImage = config.get_string("leftBase", std::move(*leftBase));
     if (!leftBaseImage)
         return std::unexpected(std::move(leftBaseImage.error()));
-    auto leftHoverImage = config.get_string("leftHover", *leftHover);
+    auto leftHoverImage = config.get_string("leftHover", std::move(*leftHover));
     if (!leftHoverImage)
         return std::unexpected(std::move(leftHoverImage.error()));
-    auto rightBaseImage = config.get_string("rightBase", *rightBase);
+    auto rightBaseImage = config.get_string("rightBase", std::move(*rightBase));
     if (!rightBaseImage)
         return std::unexpected(std::move(rightBaseImage.error()));
-    auto rightHoverImage = config.get_string("rightHover", *rightHover);
+    auto rightHoverImage = config.get_string("rightHover", std::move(*rightHover));
     if (!rightHoverImage)
         return std::unexpected(std::move(rightHoverImage.error()));
-    auto downResult =
-        ButtonWidget::create(context, callbackDown->get(), *leftBaseImage, *leftHoverImage);
+    auto& defaults = buttonBatch_->get().defaults();
+    auto downResult = create_button(context, defaults, callbackDown->get(),
+                                    {std::move(*leftBaseImage), std::move(*leftHoverImage), {}, {}});
     if (!downResult)
         return std::unexpected(std::move(downResult.error()));
     auto down = std::move(*downResult);
-    auto upResult =
-        ButtonWidget::create(context, callbackUp->get(), *rightBaseImage, *rightHoverImage);
+    auto upResult = create_button(context, defaults, callbackUp->get(),
+                                  {std::move(*rightBaseImage), std::move(*rightHoverImage), {}, {}});
     if (!upResult)
         return std::unexpected(std::move(upResult.error()));
     auto up = std::move(*upResult);
@@ -756,88 +783,9 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
 }
 
 namespace {
-struct RadioImages {
-    ButtonWidget::Images normal;
-    ButtonWidget::Images selected;
-};
-
-std::expected<RadioImages, StarException> radio_images(Json const& config,
-                                                       RadioImages const& defaults = {}) {
-    RadioImages images;
-    struct Field {
-        std::string_view key;
-        String& target;
-        String const& fallback;
-    };
-    for (auto const& [key, target, fallback] :
-         {Field{"baseImage", images.normal.base, defaults.normal.base},
-          Field{"hoverImage", images.normal.hover, defaults.normal.hover},
-          Field{"pressedImage", images.normal.pressed, defaults.normal.pressed},
-          Field{"disabledImage", images.normal.disabled, defaults.normal.disabled},
-          Field{"baseImageChecked", images.selected.base, defaults.selected.base},
-          Field{"hoverImageChecked", images.selected.hover, defaults.selected.hover},
-          Field{"pressedImageChecked", images.selected.pressed, defaults.selected.pressed},
-          Field{"disabledImageChecked", images.selected.disabled, defaults.selected.disabled}}) {
-        auto value = config.opt_string(key);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        if (*value)
-            target = std::move(**value);
-        else
-            target = fallback;
-    }
-    return images;
-}
-
-std::expected<void, StarException> apply_radio_style(ButtonWidget& button, Json const& config) {
-    // A present null is a type error for these fields, not a missing override.
-    auto fontSize = config.find("fontSize");
-    if (!fontSize)
-        return std::unexpected(std::move(fontSize.error()));
-    if (*fontSize) {
-        auto size = (*fontSize)->get().to_int();
-        if (!size)
-            return std::unexpected(std::move(size.error()));
-        button.set_font_size(*size);
-    }
-    for (auto [key, setter] :
-         {std::pair{"fontColor", &ButtonWidget::set_font_color},
-          std::pair{"fontColorChecked", &ButtonWidget::set_font_color_checked},
-          std::pair{"fontColorDisabled", &ButtonWidget::set_font_color_disabled}}) {
-        auto value = config.find(std::string_view(key));
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        if (*value) {
-            auto color = json_to_color((*value)->get());
-            if (!color)
-                return std::unexpected(std::move(color.error()));
-            (button.*setter)(*color);
-        }
-    }
-    auto text = config.find("text");
-    if (!text)
-        return std::unexpected(std::move(text.error()));
-    if (*text) {
-        auto value = (*text)->get().string_ref();
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        button.set_text(value->get());
-    }
-    auto offset = config.find("pressedOffset");
-    if (!offset)
-        return std::unexpected(std::move(offset.error()));
-    if (*offset) {
-        auto value = json_to_vec2i((*offset)->get());
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        button.set_pressed_offset(*value);
-    }
-    return {};
-}
-
 std::expected<std::shared_ptr<ButtonWidget>, StarException>
 create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> const& group,
-                    Json const& config, RadioImages const& images, ButtonWidget::Defaults& defaults) {
+                    Json const& config, ButtonImages const& images, ButtonWidget::Defaults& defaults) {
     auto overlay = config.get_string("image", "");
     if (!overlay)
         return std::unexpected(std::move(overlay.error()));
@@ -852,7 +800,7 @@ create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> cons
     auto& button = **created;
     if (auto joined = button.set_button_group(group, static_cast<int>(*id)); !joined)
         return std::unexpected(std::move(joined.error()));
-    auto paths = radio_images(config, images);
+    auto paths = button_images(config, ButtonKind::Radio, images);
     if (!paths)
         return std::unexpected(std::move(paths.error()));
     auto setup = button.set_images(std::move(paths->normal), std::move(paths->selected), defaults);
@@ -871,8 +819,13 @@ create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> cons
         if (auto checked = button.check(); !checked)
             return std::unexpected(std::move(checked.error()));
     }
-    if (auto styled = apply_radio_style(button, config); !styled)
-        return std::unexpected(std::move(styled.error()));
+    auto fields = config.object_ref();
+    if (!fields)
+        return std::unexpected(std::move(fields.error()));
+    if (auto font = apply_button_font(button, fields->get(), ButtonKind::Radio); !font)
+        return std::unexpected(std::move(font.error()));
+    if (auto text = apply_button_text(button, fields->get(), "text"); !text)
+        return std::unexpected(std::move(text.error()));
     return created;
 }
 }  // namespace
@@ -901,10 +854,10 @@ WidgetParser::radio_group_handler(String const& name, Json const& config) {
     auto buttons = buttonsJson->array_ref();
     if (!buttons)
         return std::unexpected(std::move(buttons.error()));
-    auto images = radio_images(config);
+    auto images = button_images(config, ButtonKind::Radio);
     if (!images)
         return std::unexpected(std::move(images.error()));
-    ButtonWidget::Defaults defaults;
+    auto& defaults = buttonBatch_->get().defaults();
     for (auto const& buttonConfig : buttons->get()) {
         auto button = create_radio_button(context, buttonGroup, buttonConfig, *images, defaults);
         if (!button)
@@ -1647,7 +1600,8 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
         auto tabTitle = entry.get_string("tabTitle");
         if (!tabTitle)
             return std::unexpected(std::move(tabTitle.error()));
-        auto result3 = tabSet->add_tab(*tabName, widget, *tabTitle);
+        auto result3 =
+            tabSet->add_tab(*tabName, widget, *tabTitle, buttonBatch_->get().defaults());
         if (!result3)
             return std::unexpected(std::move(result3.error()));
     }
@@ -1877,20 +1831,18 @@ WidgetParser::stack_handler(String const& name, Json const& config) {
 
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::scroll_area_handler(String const& name, Json const& config) {
-    auto scrollAreaResult = ScrollArea::create(context);
+    auto& defaults = buttonBatch_->get().defaults();
+    auto scrollAreaResult = ScrollArea::create(context, defaults);
     if (!scrollAreaResult)
         return std::unexpected(std::move(scrollAreaResult.error()));
     auto scrollArea = std::move(*scrollAreaResult);
-    auto has1 = config.contains("buttons");
-    if (!has1)
-        return std::unexpected(std::move(has1.error()));
-    if (*has1) {
-        auto value1 = config.get("buttons");
-        if (!value1)
-            return std::unexpected(std::move(value1.error()));
-        auto result2 = scrollArea->set_button_images(*value1);
-        if (!result2)
-            return std::unexpected(std::move(result2.error()));
+    auto buttons = config.find("buttons");
+    if (!buttons)
+        return std::unexpected(std::move(buttons.error()));
+    if (*buttons) {
+        auto applied = scrollArea->set_button_images((*buttons)->get(), defaults);
+        if (!applied)
+            return std::unexpected(std::move(applied.error()));
     }
     auto has3 = config.contains("thumbs");
     if (!has3)

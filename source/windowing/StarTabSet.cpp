@@ -110,21 +110,20 @@ void TabSetWidget::set_size(Vec2I const& size) {
 
 std::expected<void, StarException> TabSetWidget::add_tab(String const& widgetName,
                                                          std::shared_ptr<Widget> widget,
-                                                         String const& title) {
-    auto created = ButtonWidget::create(context());
+                                                         String const& title,
+                                                         ButtonWidget::Defaults& defaults) {
+    auto created = ButtonWidget::create(context(), defaults);
     if (!created)
         return std::unexpected(std::move(created.error()));
-    auto button = *created;
-    auto images =
-        button->set_images(tabSetConfig_.tabButtonBaseImage, tabSetConfig_.tabButtonHoverImage,
-                           tabSetConfig_.tabButtonPressedImage);
+    auto button = std::move(*created);
+    auto images = button->set_images(
+        {tabSetConfig_.tabButtonBaseImage, tabSetConfig_.tabButtonHoverImage,
+         tabSetConfig_.tabButtonPressedImage, {}},
+        {tabSetConfig_.tabButtonBaseImageSelected, tabSetConfig_.tabButtonHoverImageSelected,
+         tabSetConfig_.tabButtonPressedImageSelected, {}},
+        defaults);
     if (!images)
         return std::unexpected(std::move(images.error()));
-    auto checked = button->set_checked_images(tabSetConfig_.tabButtonBaseImageSelected,
-                                              tabSetConfig_.tabButtonHoverImageSelected,
-                                              tabSetConfig_.tabButtonPressedImageSelected);
-    if (!checked)
-        return std::unexpected(std::move(checked.error()));
     button->set_checkable(true);
     button->set_text(title);
     button->set_text_offset(tabSetConfig_.tabButtonTextOffset);
@@ -137,10 +136,10 @@ std::expected<void, StarException> TabSetWidget::add_tab(String const& widgetNam
             return std::unexpected(GuiException("Tab set callback target no longer exists"));
         return tabs->tab_select(page);
     });
-    auto addedButton = tabBar_->add_child(Star::to_string(page), button);
+    auto addedButton = tabBar_->add_child(Star::to_string(page), std::move(button));
     if (!addedButton)
         return std::unexpected(std::move(addedButton.error()));
-    auto addedPage = stack_->add_child(widgetName, widget);
+    auto addedPage = stack_->add_child(widgetName, std::move(widget));
     if (!addedPage)
         return std::unexpected(std::move(addedPage.error()));
     if (!lastSelected_)

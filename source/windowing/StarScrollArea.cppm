@@ -62,7 +62,7 @@ public:
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<ScrollThumb>, StarException>
-    create(GuiContext& context, GuiDirection direction);
+    create(GuiContext& context, GuiDirection direction, Json const& images);
     ~ScrollThumb() override = default;
 
     void set_direction(GuiDirection direction);
@@ -105,10 +105,11 @@ public:
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<ScrollBar>, StarException>
-    create(GuiContext& context, GuiDirection direction, WidgetCallbackFunc forwardFunc,
-           WidgetCallbackFunc backwardFunc);
+    create(GuiContext& context, GuiDirection direction, Json const& config,
+           ButtonWidget::Defaults& defaults, WidgetCallbackFunc forward, WidgetCallbackFunc backward);
 
-    [[nodiscard]] std::expected<void, StarException> set_button_images(Json const& images);
+    [[nodiscard]] std::expected<void, StarException>
+    set_button_images(Json const& images, ButtonWidget::Defaults& defaults);
 
     [[nodiscard]] std::expected<int, StarException> track_size() const;
     [[nodiscard]] std::expected<float, StarException> size_ratio() const;
@@ -121,11 +122,9 @@ public:
     std::shared_ptr<ButtonWidget> backward_button() const;
     std::shared_ptr<ScrollThumb> thumb() const;
 protected:
-    [[nodiscard]] std::expected<void, StarException> draw_children() override;
+    [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
 private:
     ScrollBar(GuiContext& context, GuiDirection direction);
-    [[nodiscard]] std::expected<void, StarException> initialize_(WidgetCallbackFunc forwardFunc,
-                                                                 WidgetCallbackFunc backwardFunc);
     GuiDirection direction_;
 
     std::shared_ptr<ButtonWidget> forward_;   // up or right, makes the offset higher
@@ -144,10 +143,22 @@ public:
         return Star::type_name<ScrollArea>();
     }
 
-    [[nodiscard]] static std::expected<std::shared_ptr<ScrollArea>, StarException>
-    create(GuiContext& context);
+    class ButtonRepeat {
+    public:
+        [[nodiscard]] Vec2I advance(Vec2I direction, std::uint32_t pressId, int step,
+                                    std::chrono::steady_clock::time_point now);
+    private:
+        std::chrono::steady_clock::time_point last_{};
+        Vec2I direction_{};
+        std::uint32_t pressId_{};
+        int remainder_{};
+    };
 
-    [[nodiscard]] std::expected<void, StarException> set_button_images(Json const& images);
+    [[nodiscard]] static std::expected<std::shared_ptr<ScrollArea>, StarException>
+    create(GuiContext& context, ButtonWidget::Defaults& defaults);
+
+    [[nodiscard]] std::expected<void, StarException>
+    set_button_images(Json const& images, ButtonWidget::Defaults& defaults);
     [[nodiscard]] std::expected<void, StarException> set_thumb_images(Json const& images);
 
     RectI content_bound_rect() const;
@@ -172,14 +183,11 @@ public:
     [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
-    [[nodiscard]] std::expected<void, StarException> draw_children() override;
+    [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
 private:
     explicit ScrollArea(GuiContext& context);
-    [[nodiscard]] std::expected<void, StarException> initialize_();
-    int advance_factor_helper_();
-
-    int buttonAdvance_;
-    std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> advanceLimiter_;
+    ButtonRepeat repeat_;
+    int buttonAdvance_{};
 
     Vec2I scrollOffset_;
     Vec2I lastMaxScroll_;

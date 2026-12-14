@@ -4,6 +4,7 @@ import star.type_identity;
 import star.json;
 
 import star.vector;
+import star.rect;
 import star.casting;
 import star.input_event;
 import star.application;
@@ -80,15 +81,18 @@ public:
 
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
+    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     explicit LargeCharPlateWidget(GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> refresh_name_();
+
     std::shared_ptr<Player> player_;
+    std::optional<std::uint64_t> bindingRevision_;
     Json config_;
 
     std::shared_ptr<PortraitWidget> portrait_;
     Vec2I portraitOffset_;
-    float portraitScale_;
 
     String playerPlateHover_;
     String noPlayerPlate_;
@@ -96,14 +100,12 @@ private:
     String playerPlate_;
 
     std::shared_ptr<LabelWidget> playerName_;
-    std::shared_ptr<LabelWidget> playerPhrase_;
     std::shared_ptr<LabelWidget> modeName_;
     std::shared_ptr<LabelWidget> mode_;
 
     std::shared_ptr<ButtonWidget> delete_;
 
     Vec2I playerNameOffset_;
-    Vec2I playerPhraseOffset_;
     Vec2I modeNameOffset_;
     Vec2I modeOffset_;
     Vec2I deleteOffset_;

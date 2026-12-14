@@ -99,21 +99,28 @@ void ListWidget::set_callback(WidgetCallbackFunc callback) {
 std::expected<bool, StarException> ListWidget::send_event(InputEvent const& event) {
     if (!visible)
         return false;
-    for (std::size_t i = members.size(); i != 0; --i) {
-        auto child = members[i - 1];
-        auto handled = child->send_event(event);
+    ChildTraversal children(*this, true);
+    while (auto child = children.next()) {
+        auto handled = child->get().send_event(event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
+        auto index = children.current_index();
+        if (!index) {
+            if (*handled)
+                return true;
+            continue;
+        }
         if (*handled || (std::holds_alternative<MouseButtonDownEvent>(event) &&
-                         child->in_member(*context().mouse_position(event)) &&
+                         child->get().in_member(*context().mouse_position(event)) &&
                          std::get<MouseButtonDownEvent>(event).mouseButton == MouseButton::Left)) {
-            auto selected = set_selected(i - 1);
+            auto selected = set_selected(*index);
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
             return true;
         }
-        auto hovered = set_hovered(i - 1, std::holds_alternative<MouseMoveEvent>(event) &&
-                                              child->in_member(*context().mouse_position(event)));
+        auto hovered =
+            set_hovered(*index, std::holds_alternative<MouseMoveEvent>(event) &&
+                                    child->get().in_member(*context().mouse_position(event)));
         if (!hovered)
             return std::unexpected(std::move(hovered.error()));
     }

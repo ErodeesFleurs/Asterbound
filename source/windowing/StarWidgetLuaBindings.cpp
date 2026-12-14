@@ -140,6 +140,24 @@ template <typename T, typename Function>
     return std::invoke(std::forward<Function>(function), std::move(*widget));
 }
 
+std::expected<void, StarException> apply_button_images(ButtonWidget& button, Json const& images,
+                                                       bool checked) {
+    auto base = images.get_string("base");
+    if (!base)
+        return std::unexpected(std::move(base.error()));
+    auto hover = images.get_string("hover", "");
+    if (!hover)
+        return std::unexpected(std::move(hover.error()));
+    auto pressed = images.get_string("pressed", "");
+    if (!pressed)
+        return std::unexpected(std::move(pressed.error()));
+    auto disabled = images.get_string("disabled", "");
+    if (!disabled)
+        return std::unexpected(std::move(disabled.error()));
+    return checked ? button.set_checked_images(*base, *hover, *pressed, *disabled)
+                   : button.set_images(*base, *hover, *pressed, *disabled);
+}
+
 std::expected<TextStyle, StarException> canvas_text_style(Json const& sizeOrStyle,
                                                           std::optional<Color> const& color,
                                                           std::optional<float> spacing,
@@ -1153,35 +1171,13 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
     if (auto registered =
             callbacks
                 .register_callback("setButtonImages",
-                                   [parentWidget](String const& widgetName, Json const& images)
-                                       -> std::expected<void, StarException> {
+                                   [parentWidget](String const& name, Json const& images) {
                                        return with_widget<
-                                           ButtonWidget>(parentWidget, widgetName,
-                                                         [&](std::shared_ptr<ButtonWidget> widget)
-                                                             -> std::expected<void, StarException> {
-                                                             auto base = images.get_string("base");
-                                                             if (!base)
-                                                                 return std::unexpected(
-                                                                     std::move(base.error()));
-                                                             auto hover =
-                                                                 images.get_string("hover", "");
-                                                             if (!hover)
-                                                                 return std::unexpected(
-                                                                     std::move(hover.error()));
-                                                             auto pressed =
-                                                                 images.get_string("pressed", "");
-                                                             if (!pressed)
-                                                                 return std::unexpected(
-                                                                     std::move(pressed.error()));
-                                                             auto disabled =
-                                                                 images.get_string("disabled", "");
-                                                             if (!disabled)
-                                                                 return std::unexpected(
-                                                                     std::move(disabled.error()));
-                                                             return widget->set_images(*base,
-                                                                                       *hover,
-                                                                                       *pressed,
-                                                                                       *disabled);
+                                           ButtonWidget>(parentWidget, name,
+                                                         [&](auto const& button) {
+                                                             return apply_button_images(*button,
+                                                                                        images,
+                                                                                        false);
                                                          });
                                    });
         !registered)
@@ -1189,35 +1185,13 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
     if (auto registered =
             callbacks
                 .register_callback("setButtonCheckedImages",
-                                   [parentWidget](String const& widgetName, Json const& images)
-                                       -> std::expected<void, StarException> {
+                                   [parentWidget](String const& name, Json const& images) {
                                        return with_widget<
-                                           ButtonWidget>(parentWidget, widgetName,
-                                                         [&](std::shared_ptr<ButtonWidget> widget)
-                                                             -> std::expected<void, StarException> {
-                                                             auto base = images.get_string("base");
-                                                             if (!base)
-                                                                 return std::unexpected(
-                                                                     std::move(base.error()));
-                                                             auto hover =
-                                                                 images.get_string("hover", "");
-                                                             if (!hover)
-                                                                 return std::unexpected(
-                                                                     std::move(hover.error()));
-                                                             auto pressed =
-                                                                 images.get_string("pressed", "");
-                                                             if (!pressed)
-                                                                 return std::unexpected(
-                                                                     std::move(pressed.error()));
-                                                             auto disabled =
-                                                                 images.get_string("disabled", "");
-                                                             if (!disabled)
-                                                                 return std::unexpected(
-                                                                     std::move(disabled.error()));
-                                                             return widget
-                                                                 ->set_checked_images(*base, *hover,
-                                                                                      *pressed,
-                                                                                      *disabled);
+                                           ButtonWidget>(parentWidget, name,
+                                                         [&](auto const& button) {
+                                                             return apply_button_images(*button,
+                                                                                        images,
+                                                                                        true);
                                                          });
                                    });
         !registered)

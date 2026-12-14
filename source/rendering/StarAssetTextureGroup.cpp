@@ -17,6 +17,11 @@ import star.algorithm;
 
 namespace Star {
 namespace {
+std::uint64_t next_texture_revision() {
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 auto texture_time() {
     return std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
@@ -27,7 +32,8 @@ AssetTextureGroup::AssetTextureGroup(Root& root, std::shared_ptr<TextureGroup> t
     : root_(root),
       textureGroup_(std::move(textureGroup)),
       reloadTracker_(std::make_shared<TrackerListener>()),
-      reloadSubscription_(root_.subscribe_reload(reloadTracker_)) {}
+      reloadSubscription_(root_.subscribe_reload(reloadTracker_)),
+      revision_(next_texture_revision()) {}
 
 std::expected<TexturePtr, StarException>
 AssetTextureGroup::load_texture(AssetPath const& imagePath) {
@@ -45,8 +51,14 @@ bool AssetTextureGroup::refresh() {
     textureMap_.clear();
     textureDeduplicationMap_.clear();
     textureTimeout_.reset();
+    revision_ = next_texture_revision();
     reloadPending_ = true;
     return true;
+}
+
+std::uint64_t AssetTextureGroup::revision() {
+    refresh();
+    return revision_;
 }
 
 std::expected<std::int64_t, StarException> AssetTextureGroup::texture_timeout() {

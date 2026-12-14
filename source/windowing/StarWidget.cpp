@@ -87,6 +87,79 @@ GuiContext& Widget::context() const {
     return widgetContext;
 }
 
+thread_local constinit Widget::ChildTraversal::Link Widget::ChildTraversal::gActive;
+
+Widget::ChildTraversal::ChildTraversal(Widget& widget, bool reverse) noexcept
+    : previous_(gActive),
+      widget_(widget),
+      reverse_(reverse) {
+    // Children are owned by the tree until detached. A standalone root has no such owner.
+    if (!widget.parentWidget)
+        owner_ = widget.weak_from_this().lock();
+    gActive = std::ref(*this);
+}
+
+Widget::ChildTraversal::~ChildTraversal() {
+    gActive = previous_;
+}
+
+std::optional<std::reference_wrapper<Widget>> Widget::ChildTraversal::next() {
+    auto const& children = snapshot_ ? *snapshot_ : widget_.members;
+    while (!stopped_ && visited_ < children.size()) {
+        auto& child = *children[reverse_ ? children.size() - 1 - visited_ : visited_];
+        ++visited_;
+        if (!snapshot_ || (child.parentWidget && &child.parentWidget->get() == &widget_))
+            return child;
+    }
+    return {};
+}
+
+std::optional<std::size_t> Widget::ChildTraversal::current_index() const {
+    if (stopped_)
+        return {};
+    auto const& children = widget_.members;
+    if (!snapshot_)
+        return reverse_ ? children.size() - visited_ : visited_ - 1;
+    auto const& child = (*snapshot_)[reverse_ ? snapshot_->size() - visited_ : visited_ - 1];
+    auto current = std::ranges::find(children, child);
+    if (current == children.end())
+        return {};
+    return current - children.begin();
+}
+
+void Widget::changing_children_() {
+    // A callback can re-enter dispatch. Preserve each in-progress walk, not just the inner one.
+    for (auto link = ChildTraversal::gActive; link; link = link->get().previous_) {
+        auto& walk = link->get();
+        if (&walk.widget_ == this && walk.visited_ && !walk.snapshot_)
+            walk.snapshot_.emplace(members);
+    }
+}
+
+void Widget::stop_traversals_() noexcept {
+    for (auto link = ChildTraversal::gActive; link; link = link->get().previous_) {
+        auto& walk = link->get();
+        if (&walk.widget_ == this) {
+            // A title icon or directly rendered child need not be in a parent's snapshot.
+            if (!walk.owner_)
+                walk.owner_ = weak_from_this().lock();
+            walk.stopped_ = true;
+        } else {
+            for (auto parent = walk.widget_.parentWidget; parent;
+                 parent = parent->get().parentWidget) {
+                if (&parent->get() == this) {
+                    walk.stopped_ = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+bool Widget::render_active_() const noexcept {
+    return visible && !ChildTraversal::gActive->get().stopped_;
+}
+
 std::expected<void, StarException> Widget::render(RectI const& region) {
     if (!visible)
         return {};
@@ -97,19 +170,20 @@ std::expected<void, StarException> Widget::render(RectI const& region) {
     if (!*drawRegion)
         return {};
 
+    ChildTraversal children(*this, false);
     auto rendered = render_impl();
-    if (!rendered)
-        return std::unexpected(std::move(rendered.error()));
-    return draw_children();
+    if (!rendered || !render_active_())
+        return rendered;
+    return draw_children(children);
 }
 
 std::expected<void, StarException> Widget::render_impl() {
     return {};
 }
 
-std::expected<void, StarException> Widget::draw_children() {
-    for (auto const& child : members) {
-        auto result = child->render(drawingArea);
+std::expected<void, StarException> Widget::draw_children(ChildTraversal& children) {
+    while (auto child = children.next()) {
+        auto result = child->get().render(drawingArea);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -265,11 +339,12 @@ bool Widget::in_member(Vec2I const& position) const {
 }
 
 std::expected<bool, StarException> Widget::send_event(InputEvent const& event) {
-    if (!visible)
+    if (!visible || members.empty())
         return false;
 
-    for (auto const& child : std::views::reverse(members)) {
-        auto handled = child->send_event(event);
+    ChildTraversal children(*this, true);
+    while (auto child = children.next()) {
+        auto handled = child->get().send_event(event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
         if (*handled)
@@ -311,6 +386,8 @@ std::optional<std::reference_wrapper<Widget>> Widget::parent() const {
 }
 
 void Widget::set_parent(std::optional<std::reference_wrapper<Widget>> parent) {
+    if (parentWidget && !parent)
+        stop_traversals_();
     parentWidget = parent;
 }
 
@@ -320,6 +397,8 @@ std::expected<void, StarException> Widget::show() {
 }
 
 std::expected<void, StarException> Widget::hide() {
+    if (visible)
+        stop_traversals_();
     visible = false;
     return {};
 }
@@ -329,8 +408,7 @@ bool Widget::visibility() const {
 }
 
 std::expected<void, StarException> Widget::toggle_visibility() {
-    visible = !visible;
-    return {};
+    return set_visibility(!visible);
 }
 
 std::expected<void, StarException> Widget::set_visibility(bool visibility) {
@@ -398,6 +476,7 @@ std::expected<void, StarException> Widget::add_child(String const& name,
     if (auto previous = member->parent())
         previous->get().remove_child(*member);
     member->set_name(name);
+    changing_children_();
     members.push_back(member);
     memberHash[member->name()] = member;
     member->set_parent(std::ref(*this));
@@ -420,6 +499,7 @@ Widget::add_child_at(String const& name, std::shared_ptr<Widget> member, std::si
         previous->get().remove_child(*member);
     }
 
+    changing_children_();
     members.insert(members.begin() + at, member);
     memberHash[name] = member;
     member->set_name(name);
@@ -430,6 +510,7 @@ Widget::add_child_at(String const& name, std::shared_ptr<Widget> member, std::si
 bool Widget::remove_child(Widget& member) {
     for (auto child = members.begin(); child != members.end(); ++child) {
         if (std::addressof(**child) == std::addressof(member)) {
+            changing_children_();
             memberHash.erase(member.name());
             (*child)->set_parent(std::nullopt);
             members.erase(child);
@@ -448,6 +529,7 @@ bool Widget::remove_child(String const& name) {
     for (auto child = members.begin(); child != members.end(); ++child) {
         auto ptr = *child;
         if (ptr->name() == name) {
+            changing_children_();
             members.erase(child);
             ptr->set_parent(std::nullopt);
             return true;
@@ -461,6 +543,7 @@ bool Widget::remove_child_at(std::size_t at) {
     if (at >= members.size())
         return false;
 
+    changing_children_();
     memberHash.erase(members[at]->name());
 
     members[at]->set_parent(std::nullopt);
@@ -469,6 +552,7 @@ bool Widget::remove_child_at(std::size_t at) {
 }
 
 void Widget::remove_all_children() {
+    changing_children_();
     for (auto child : members)
         child->set_parent(std::nullopt);
 

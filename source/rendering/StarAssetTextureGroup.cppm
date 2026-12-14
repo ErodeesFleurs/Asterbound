@@ -27,6 +27,8 @@ public:
 
     // Invalidate before drawing. Cleanup still reports the reload to dependent caches.
     bool refresh();
+    // Identifies the current image contents across reloads and renderer replacements.
+    [[nodiscard]] std::uint64_t revision();
     [[nodiscard]] std::expected<std::int64_t, StarException> texture_timeout();
 
     // Frees textures unused for textureTimeout milliseconds (configuration units).
@@ -51,6 +53,7 @@ private:
     HashMap<std::shared_ptr<Image const>, TexturePtr> textureDeduplicationMap_;
     std::shared_ptr<TrackerListener> reloadTracker_;
     ListenerSubscription reloadSubscription_;
+    std::uint64_t revision_;
     TextureTime lastCleanup_{};
     std::optional<std::int64_t> textureTimeout_;
     bool reloadPending_ = false;

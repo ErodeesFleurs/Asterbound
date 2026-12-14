@@ -167,8 +167,30 @@ protected:
     String to_string_impl(int indentLevel) const;
 
     [[nodiscard]] virtual std::expected<void, StarException> render_impl();
-    [[nodiscard]] virtual std::expected<void, StarException> draw_children();
-    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region);
+    // Walk the original children in order. Only a mutation during iteration needs a snapshot.
+    class ChildTraversal {
+        friend class Widget;
+        using Link = std::optional<std::reference_wrapper<ChildTraversal>>;
+        static thread_local Link gActive;
+        Link previous_;
+        Widget& widget_;
+        std::shared_ptr<Widget> owner_;
+        std::optional<List<std::shared_ptr<Widget>>> snapshot_;
+        std::size_t visited_{};
+        bool reverse_;
+        bool stopped_{};
+    public:
+        explicit ChildTraversal(Widget& widget, bool reverse = false) noexcept;
+        ChildTraversal(ChildTraversal const&) = delete;
+        ChildTraversal& operator=(ChildTraversal const&) = delete;
+        ~ChildTraversal();
+
+        [[nodiscard]] std::optional<std::reference_wrapper<Widget>> next();
+        [[nodiscard]] std::optional<std::size_t> current_index() const;
+    };
+    [[nodiscard]] bool render_active_() const noexcept;
+    [[nodiscard]] virtual std::expected<void, StarException> draw_children(ChildTraversal& children);
+    [[nodiscard]] virtual std::expected<bool, StarException> setup_draw_region(RectI const& region);
     virtual RectI get_scissor_rect() const;
     virtual RectI no_scissor() const;
 
@@ -195,6 +217,9 @@ protected:
     bool mouseTransparent;
 
     Json widgetData;
+private:
+    void changing_children_();
+    void stop_traversals_() noexcept;
 };
 
 void write_text(TextBuffer& buffer, Widget const& widget);

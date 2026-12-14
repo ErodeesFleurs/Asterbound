@@ -2,6 +2,7 @@ import std;
 import star.json;
 import star.json_extra;
 import star.vector;
+import star.rect;
 import star.casting;
 import star.input_event;
 import star.color;
@@ -117,9 +118,7 @@ import star.large_char_plate_widget;
 import star.format;
 namespace Star {
 
-LargeCharPlateWidget::LargeCharPlateWidget(GuiContext& context)
-    : ButtonWidget(context),
-      portraitScale_(0) {}
+LargeCharPlateWidget::LargeCharPlateWidget(GuiContext& context) : ButtonWidget(context) {}
 
 std::expected<std::shared_ptr<LargeCharPlateWidget>, StarException>
 LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallback,
@@ -128,8 +127,6 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     auto base = widget->initialize();
     if (!base)
         return std::unexpected(std::move(base.error()));
-    widget->player_ = std::move(player);
-    widget->set_size(widget->ButtonWidget::size());
     auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -141,9 +138,6 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     if (!backing)
         return std::unexpected(std::move(backing.error()));
     widget->set_callback(std::move(mainCallback));
-    auto images = widget->set_images(*backing);
-    if (!images)
-        return std::unexpected(std::move(images.error()));
     widget->playerPlate_ = std::move(*backing);
     auto hover = config->get_string("playerHover");
     if (!hover)
@@ -167,7 +161,6 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     auto scale = config->get_float("portraitScale");
     if (!scale)
         return std::unexpected(std::move(scale.error()));
-    widget->portraitScale_ = *scale;
     auto portrait = PortraitWidget::create(context);
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
@@ -251,8 +244,32 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     if (!name)
         return std::unexpected(std::move(name.error()));
     widget->playerName_ = *name;
-    (*name)->set_color(widget->createCharTextColor_);
+    if (auto bound = widget->set_player(std::move(player)); !bound)
+        return std::unexpected(std::move(bound.error()));
     return widget;
+}
+
+std::expected<bool, StarException> LargeCharPlateWidget::setup_draw_region(RectI const& region) {
+    // A failed binding may have left the previous slot's bounds. Retry before clipping.
+    if (!bindingRevision_) {
+        if (auto bound = set_player(player_); !bound)
+            return std::unexpected(std::move(bound.error()));
+    }
+    return ButtonWidget::setup_draw_region(region);
+}
+
+std::expected<void, StarException> LargeCharPlateWidget::refresh_name_() {
+    auto const& name = player_ ? player_->identity().name : createCharText_;
+    auto const revision = image_revision();
+    if (bindingRevision_ == revision && playerName_->text() == name)
+        return {};
+
+    // LabelWidget stores text before measuring it, so equality alone cannot indicate success.
+    bindingRevision_.reset();
+    if (auto measured = playerName_->set_text(name); !measured)
+        return measured;
+    bindingRevision_ = revision;
+    return {};
 }
 
 std::expected<void, StarException> LargeCharPlateWidget::render_impl() {
@@ -266,31 +283,11 @@ std::expected<void, StarException> LargeCharPlateWidget::render_impl() {
         delete_->set_position(deleteOffset_ + pressedOffset);
     }
 
-    if (player_) {
-        auto images = ButtonWidget::set_images(playerPlate_, playerPlateHover_);
-        if (!images)
-            return std::unexpected(std::move(images.error()));
-        auto rendered = ButtonWidget::render_impl();
-        if (!rendered)
-            return std::unexpected(std::move(rendered.error()));
-        modeName_->set_color(regularTextColor_);
-        playerName_->set_color(regularTextColor_);
-        auto name = player_->name();
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        return playerName_->set_text(*name);
-    } else {
-        auto images = ButtonWidget::set_images(noPlayerPlate_, noPlayerPlateHover_);
-        if (!images)
-            return std::unexpected(std::move(images.error()));
+    if (!player_)
         ButtonWidget::enable();
-        auto rendered = ButtonWidget::render_impl();
-        if (!rendered)
-            return std::unexpected(std::move(rendered.error()));
-        modeName_->set_color(disabledTextColor_);
-        playerName_->set_color(createCharTextColor_);
-        return playerName_->set_text(createCharText_);
-    }
+    if (auto rendered = ButtonWidget::render_impl(); !rendered)
+        return rendered;
+    return refresh_name_();
 }
 
 std::expected<void, StarException> LargeCharPlateWidget::mouse_out() {
@@ -304,20 +301,17 @@ std::expected<void, StarException> LargeCharPlateWidget::mouse_out() {
 
 std::expected<void, StarException>
 LargeCharPlateWidget::set_player(std::shared_ptr<Player> player) {
+    bool const changeBackground = !bindingRevision_ || bool(player_) != bool(player);
+    bindingRevision_.reset();
     player_ = std::move(player);
-    auto portrait = portrait_->set_entity(player_);
-    if (!portrait)
-        return std::unexpected(std::move(portrait.error()));
-    String name = createCharText_;
-    if (player_) {
-        auto playerName = player_->name();
-        if (!playerName)
-            return std::unexpected(std::move(playerName.error()));
-        name = std::move(*playerName);
+    if (changeBackground) {
+        auto images = player_ ? set_images(playerPlate_, playerPlateHover_)
+                              : set_images(noPlayerPlate_, noPlayerPlateHover_);
+        if (!images)
+            return images;
     }
-    auto text = playerName_->set_text(std::move(name));
-    if (!text)
-        return std::unexpected(std::move(text.error()));
+    if (auto portrait = portrait_->set_entity(player_); !portrait)
+        return portrait;
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -345,11 +339,12 @@ LargeCharPlateWidget::set_player(std::shared_ptr<Player> player) {
     auto modeColor = json_to_vec3b(modeColorJson->get());
     if (!modeColor)
         return std::unexpected(std::move(modeColor.error()));
-    auto result = mode_->set_text(*modeText);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = mode_->set_text(std::move(*modeText)); !result)
+        return result;
     mode_->set_color(Color::rgb(*modeColor));
-    return {};
+    modeName_->set_color(player_ ? regularTextColor_ : disabledTextColor_);
+    playerName_->set_color(player_ ? regularTextColor_ : createCharTextColor_);
+    return refresh_name_();
 }
 
 std::expected<void, StarException>

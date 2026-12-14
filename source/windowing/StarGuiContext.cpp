@@ -293,8 +293,9 @@ GuiContext::draw_quad(AssetPath const& texName, RectF const& screenCoords, Vec4B
     auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    target->get().immediate_primitives().emplace_back(
-        std::in_place_type_t<RenderQuad>(), std::move(*texture), screenCoords, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(),
+                                                      std::move(*texture), screenCoords, color,
+                                                      0.0f);
     return {};
 }
 
@@ -310,8 +311,9 @@ std::expected<void, StarException> GuiContext::draw_quad(AssetPath const& texNam
     auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    target->get().immediate_primitives().emplace_back(
-        std::in_place_type_t<RenderQuad>(), std::move(*texture), screenPos, pixelRatio, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(),
+                                                      std::move(*texture), screenPos, pixelRatio,
+                                                      color, 0.0f);
     return {};
 }
 
@@ -338,18 +340,20 @@ std::expected<void, StarException> GuiContext::draw_quad(AssetPath const& texNam
     return {};
 }
 
-std::expected<void, StarException>
-GuiContext::draw_drawable(Drawable const& drawable, Vec2F const& screenPos, float pixelRatio,
-                          Vec4B const& color, std::optional<float> lineWidthScale) {
+std::expected<void, StarException> GuiContext::draw_drawable(Drawable const& drawable,
+                                                             Vec2F const& screenPos,
+                                                             float pixelRatio, Vec4B const& color,
+                                                             std::optional<float> lineWidthScale) {
     if (!drawablePainter_)
         return std::unexpected(
             GuiContextException("GuiContext::drawDrawable() called before renderInit"));
     auto position = drawable.position * pixelRatio + screenPos;
     float widthScale = lineWidthScale.value_or(pixelRatio);
     if (color == Vec4B::filled(255))
-        return drawablePainter_->draw_drawable_projected(drawable, position, pixelRatio, widthScale);
+        return drawablePainter_->draw_drawable_projected(drawable, position, pixelRatio,
+                                                         widthScale);
     return drawablePainter_->draw_drawable_projected(drawable, position, pixelRatio, widthScale,
-                                                      drawable.color * Color::rgba(color));
+                                                     drawable.color * Color::rgba(color));
 }
 
 std::expected<void, StarException> GuiContext::draw_line(Vec2F const& begin, Vec2F const end,
@@ -387,9 +391,9 @@ GuiContext::draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangle
     return {};
 }
 
-std::expected<void, StarException>
-GuiContext::draw_interface_drawable(Drawable const& drawable, Vec2F const& screenPos,
-                                    Vec4B const& color) {
+std::expected<void, StarException> GuiContext::draw_interface_drawable(Drawable const& drawable,
+                                                                       Vec2F const& screenPos,
+                                                                       Vec4B const& color) {
     float scale = interface_scale();
     return draw_drawable(drawable, screenPos * scale, scale, color, std::nullopt);
 }
@@ -406,6 +410,25 @@ std::expected<void, StarException>
 GuiContext::draw_interface_poly_lines(PolyF poly, Vec4B const& color, float lineWidth) {
     poly.scale(interface_scale());
     return draw_poly_lines(poly, color, lineWidth * interface_scale());
+}
+
+std::expected<void, StarException>
+GuiContext::draw_centered_interface_quad(AssetPath const& path, Vec2F position, Vec2U bounds) {
+    auto textures = asset_texture_group();
+    if (!textures)
+        return std::unexpected(std::move(textures.error()));
+    auto texture = textures->get().load_texture(path);
+    if (!texture)
+        return std::unexpected(std::move(texture.error()));
+    auto target = renderer();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    position += (Vec2F(bounds) - Vec2F((*texture)->size())) / 2;
+    auto scale = interface_scale();
+    target->get().immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
+                                                      std::move(*texture), position * scale, scale,
+                                                      Vec4B::filled(255), 0.0f);
+    return {};
 }
 
 std::expected<void, StarException> GuiContext::draw_interface_quad(RectF const& screenCoords,
@@ -589,7 +612,7 @@ std::expected<unsigned, StarException> scaled_font_size(unsigned size, float pix
         return std::unexpected(GuiContextException("Invalid scaled font size"));
     return static_cast<unsigned>(scaled);
 }
-}
+}  // namespace
 
 std::expected<void, StarException> GuiContext::set_font_size(unsigned size) {
     return set_font_size(size, interface_scale());

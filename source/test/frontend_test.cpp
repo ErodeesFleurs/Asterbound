@@ -135,7 +135,9 @@ import star.input;
 import star.options_menu;
 import star.graphics_menu;
 import star.label_widget;
+import star.widget_parsing;
 import star.gui_reader;
+import star.scroll_area;
 import star.large_char_plate_widget;
 import star.ordered_set;
 import star.main_application;
@@ -1638,7 +1640,7 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     ASSERT_TRUE(
         File::write_file(String(
                              R"({"buttonClickSound":["bad/path"],"buttonReleaseSound":["bad/path"],
-      "buttonHoverSound":["bad/path"],"buttonHoverOffSound":[]})"),
+      "buttonHoverSound":["bad/path"],"buttonHoverOffSound":["bad/hover-off"]})"),
                          File::relative_to(overlay, "interface.config.patch")));
     auto created = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
                                                "optional-ui.config");
@@ -1659,9 +1661,12 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
         std::expected<void, StarException> log(std::string_view message, LogLevel) override {
             if (message.contains("Ignoring invalid cursor override"))
                 ++count;
+            if (message.contains("bad/hover-off") && failHoverOff)
+                return std::unexpected(StarException("hover-off warning failed"));
             return {};
         }
         std::atomic<unsigned> count{};
+        std::atomic<bool> failHoverOff{};
     };
     auto warnings = std::make_shared<CursorWarnings>();
     warnings->set_level(LogLevel::Warn);
@@ -1755,9 +1760,134 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
         auto up = (*button)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}});
         EXPECT_EQ(up.has_value(), n == 1);
         EXPECT_EQ(releases, n);
-        if (n == 1)
-            EXPECT_FALSE((*button)->is_pressed());
+        EXPECT_FALSE((*button)->is_pressed());
     }
+
+    auto pane = Pane::create(**context);
+    ASSERT_TRUE(pane);
+    ASSERT_TRUE((*pane)->show());
+    (*pane)->set_size((*button)->size());
+    (*pane)->lock_position();
+    ASSERT_TRUE((*pane)->add_child("button", *button));
+    (*button)->set_pressed_offset({});
+    (*button)->set_sustain_callback_on_down_hold(true);
+    (*button)->disable();
+    // Pane sends mouse_return_still_down before the first raw down on a new target.
+    ASSERT_TRUE((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_FALSE((*button)->is_pressed());
+    EXPECT_FALSE((*button)->is_hovered());
+    ASSERT_TRUE((*button)->render((*button)->screen_bound_rect()));
+    (*button)->enable();
+    ASSERT_TRUE((*pane)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_EQ(releases, 2);
+
+    ASSERT_TRUE((*button)->mouse_return_still_down());
+    ASSERT_TRUE((*button)->is_hovered());
+    ASSERT_TRUE((*button)->is_pressed());
+    (*button)->set_enabled(false);
+    (*button)->set_enabled(true);
+    EXPECT_FALSE((*button)->is_pressed());
+    EXPECT_FALSE((*button)->is_hovered());
+    ASSERT_TRUE((*button)->mouse_return_still_down());
+    ASSERT_TRUE((*button)->toggle_visibility());
+    ASSERT_TRUE((*button)->mouse_return_still_down());
+    ASSERT_TRUE((*button)->show());
+    EXPECT_FALSE((*button)->is_pressed());
+    EXPECT_FALSE((*button)->is_hovered());
+
+    ASSERT_TRUE((*button)->mouse_return_still_down());
+    warnings->failHoverOff = true;
+    EXPECT_FALSE((*button)->mouse_out());
+    warnings->failHoverOff = false;
+    EXPECT_FALSE((*button)->is_pressed());
+    EXPECT_FALSE((*button)->is_hovered());
+    ASSERT_TRUE((*button)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_EQ(releases, 2);
+
+    ASSERT_TRUE((*button)->mouse_return_still_down());
+    ASSERT_TRUE((*button)->render(RectI(500, 500, 510, 510)));
+    EXPECT_EQ(releases, 2);
+    ASSERT_TRUE((*button)->render((*button)->screen_bound_rect()));
+    EXPECT_EQ(releases, 3);
+    ASSERT_TRUE((*button)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_EQ(releases, 4);
+
+    (*button)->set_callback([&](Widget&) -> std::expected<void, StarException> {
+        ++releases;
+        EXPECT_TRUE((*button)->is_pressed());
+        return (*button)->set_pressed(true);
+    });
+    ASSERT_TRUE((*button)->mouse_return_still_down());
+    auto const press = (*button)->press_id();
+    ASSERT_TRUE((*button)->send_event(MouseButtonDownEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_EQ((*button)->press_id(), press);
+    ASSERT_TRUE((*button)->send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_EQ(releases, 5);
+    EXPECT_NE((*button)->press_id(), press);
+    EXPECT_TRUE((*button)->is_pressed());
+    ASSERT_TRUE((*button)->cancel_pointer_input());
+
+    Widget tree(**context);
+    tree.set_size({32, 32});
+    auto makeHeld = [&](WidgetCallbackFunc callback) -> std::shared_ptr<ButtonWidget> {
+        auto held = ButtonWidget::create(**context);
+        if (!held || !(*held)->set_pressed(true))
+            return {};
+        (*held)->set_invisible(true);
+        (*held)->set_size(tree.size());
+        (*held)->set_sustain_callback_on_down_hold(true);
+        (*held)->set_callback(std::move(callback));
+        return *held;
+    };
+    std::string order;
+    auto record = [&](Widget& child) -> std::expected<void, StarException> {
+        order += child.name().utf8();
+        return {};
+    };
+    auto survivor = makeHeld(record);
+    auto skipped = makeHeld(record);
+    auto added = makeHeld(record);
+    auto removed = makeHeld([&](Widget& self) -> std::expected<void, StarException> {
+        order += "A";
+        EXPECT_TRUE(tree.remove_child(self));
+        EXPECT_TRUE(tree.remove_child("B"));
+        return tree.add_child_at("D", added, 0);
+    });
+    ASSERT_TRUE(survivor && skipped && added && removed);
+    std::weak_ptr<Widget> lifetime = removed;
+    auto nested = makeHeld(record);
+    ASSERT_TRUE(nested);
+    ASSERT_TRUE(removed->add_child("nested", nested));
+    ASSERT_TRUE(tree.add_child("A", std::move(removed)));
+    ASSERT_TRUE(tree.add_child("B", skipped));
+    ASSERT_TRUE(tree.add_child("C", survivor));
+    ASSERT_TRUE(tree.render(tree.screen_bound_rect()));
+    EXPECT_EQ(order, "AC");
+    EXPECT_TRUE(lifetime.expired());
+
+    // A release propagates in reverse order even if the releasing button removes itself.
+    order.clear();
+    survivor->set_callback([&](Widget& self) -> std::expected<void, StarException> {
+        order += "C";
+        EXPECT_TRUE(tree.remove_child_at(1));
+        EXPECT_FALSE(self.parent());
+        return tree.add_child_at("B", skipped, 0);
+    });
+    survivor.reset();
+    ASSERT_TRUE(tree.send_event(MouseButtonUpEvent{MouseButton::Left, {1, 1}}));
+    EXPECT_EQ(order, "CD");
+    EXPECT_TRUE(skipped->is_pressed());
+
+    // Hiding an ancestor stops the current branch, including unvisited siblings.
+    order.clear();
+    skipped->set_callback([&](Widget&) -> std::expected<void, StarException> {
+        order += "B";
+        return tree.hide();
+    });
+    ASSERT_TRUE(skipped->add_child("nested", nested));
+    ASSERT_TRUE(added->set_pressed(true));
+    ASSERT_TRUE(tree.render(tree.screen_bound_rect()));
+    EXPECT_EQ(order, "B");
 }
 
 const GameTestRegistration OPTIONAL_UI_CONTENT(
@@ -4229,6 +4359,103 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     expectImage(**first, "/disabled.png", {0, 2});
     expectImage(**second, "/group.png", {3, 0});
 
+    auto transparent = ButtonWidget::create(gui);
+    ASSERT_TRUE(transparent);
+    auto& button = **transparent;
+    button.set_size({17, 13});
+    button.set_invisible(true);
+    button.disable();
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(button.render(button.screen_bound_rect()));
+    EXPECT_TRUE(renderer.immediate_primitives().empty());
+    button.set_text("X");
+    button.set_font_color_disabled(Color::rgb(73, 119, 199));
+    ASSERT_TRUE(button.render(button.screen_bound_rect()));
+    EXPECT_FALSE(renderer.immediate_primitives().empty());
+    ASSERT_TRUE(renderer.flush());
+
+    auto panel = std::make_shared<Widget>(gui);
+    reader.register_callback("spin.down",
+                             [](Widget&) -> std::expected<void, StarException> { return {}; });
+    reader.register_callback("spin.up",
+                             [](Widget&) -> std::expected<void, StarException> { return {}; });
+    auto layout = Json::parse(R"({
+        "spin":{"type":"spinner","leftBase":"/base.png","leftHover":"/hover.png",
+                "rightBase":"/group.png","rightHover":"/group.png","upOffset":18},
+        "options":{"type":"button","base":"/base.png","hover":null,"textAlign":null,
+                   "disabledImage":"/disabled.png","baseImageChecked":"/group.png",
+                   "disabledImageChecked":"/child.png","checkable":true,"checked":true,
+                   "disabled":true,"sustainCallbackOnDownHold":true,"pressedOffset":[4,2]},
+        "nested":{"type":"widget","children":{
+            "action":{"type":"button","callback":"options","invisible":true,"base":false,
+                      "caption":"Action","rect":[2,3,22,13],"text":"not a caption","selected":true}
+        }}
+    })");
+    ASSERT_TRUE(layout);
+    auto constructed = reader.construct(*layout, *panel);
+    ASSERT_TRUE(constructed) << constructed.error().what();
+    auto ordinary = panel->require_child<ButtonWidget>("options");
+    ASSERT_TRUE(ordinary);
+    EXPECT_TRUE((*ordinary)->is_checkable());
+    EXPECT_TRUE((*ordinary)->is_checked());
+    EXPECT_TRUE((*ordinary)->sustain_callback_on_down_hold());
+    EXPECT_EQ((*ordinary)->pressed_offset(), Vec2I(4, 2));
+    EXPECT_EQ((*ordinary)->size(), Vec2I(14, 12));
+    expectImage(**ordinary, "/child.png", {2, 0});
+    auto nested = panel->require_child<Widget>("nested");
+    ASSERT_TRUE(nested);
+    auto action = (*nested)->require_child<ButtonWidget>("action");
+    ASSERT_TRUE(action);
+    EXPECT_EQ((*action)->get_text(), "Action");
+    EXPECT_FALSE((*action)->is_checked());
+    EXPECT_EQ((*action)->size(), Vec2I(20, 10));
+    EXPECT_EQ((*action)->position(), Vec2I(2, 3));
+    auto spin = panel->require_child<Widget>("spin");
+    ASSERT_TRUE(spin);
+    auto down = (*spin)->require_child<ButtonWidget>("down");
+    auto up = (*spin)->require_child<ButtonWidget>("up");
+    ASSERT_TRUE(down && up);
+    EXPECT_EQ((*up)->position() - (*down)->position(), Vec2I(18, 0));
+    expectImage(**down, "/base.png", {});
+    expectImage(**up, "/group.png", {});
+    ASSERT_TRUE(renderer.flush());
+
+    for (auto key :
+         {"caption", "pressedOffset", "textOffset", "checkable", "sustainCallbackOnDownHold",
+          "checked", "fontSize", "fontDirectives", "fontColor", "fontColorDisabled", "disabled"}) {
+        SCOPED_TRACE(key);
+        JsonObject bad{{"type", "button"}, {"invisible", true}};
+        bad.set(String(std::string_view(key)), Json());
+        auto invalid = reader.make_single("options", bad);
+        ASSERT_FALSE(invalid);
+        EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
+    }
+    auto misaligned = reader.make_single("options", JsonObject{{"type", "button"},
+                                                               {"invisible", true},
+                                                               {"textAlign", "middle"}});
+    ASSERT_FALSE(misaligned);
+    EXPECT_TRUE(misaligned.error().is<WidgetParserException>());
+    constexpr std::int64_t MAX_FONT_SIZE = std::numeric_limits<int>::max();
+    for (auto size : {std::int64_t(-1), std::int64_t(0), MAX_FONT_SIZE, MAX_FONT_SIZE + 1}) {
+        SCOPED_TRACE(size);
+        auto single = reader.make_single("options", JsonObject{{"type", "button"},
+                                                               {"invisible", true},
+                                                               {"fontSize", size}});
+        auto radio =
+            reader.make_single("options",
+                               JsonObject{{"type", "radioGroup"},
+                                          {"buttons", JsonArray{JsonObject{{"fontSize", size}}}}});
+        if (size == 0 || size == MAX_FONT_SIZE) {
+            EXPECT_TRUE(single);
+            EXPECT_TRUE(radio);
+        } else {
+            ASSERT_FALSE(single);
+            ASSERT_FALSE(radio);
+            EXPECT_TRUE(single.error().is<WidgetParserException>());
+            EXPECT_TRUE(radio.error().is<WidgetParserException>());
+        }
+    }
+
     auto parseButton = [&](JsonObject button) {
         return reader.make_single("options", JsonObject{{"type", "radioGroup"},
                                                         {"buttons", JsonArray{std::move(button)}}});
@@ -4257,12 +4484,100 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     }
     EXPECT_EQ(calls, 1u);
 
+    // Reload can expose an entirely new portion of a button. An explicit layout
+    // remains fixed even when it happened to match the previous natural size.
+    (*first)->set_checked(true);
+    (*second)->set_size((*second)->size());
+    ASSERT_TRUE(icon("child.png", {20, 18}, {0, 0, 255, 255}));
+    ASSERT_TRUE(icon("group.png", {20, 18}, {0, 255, 0, 255}));
+    ASSERT_TRUE(root.hot_reload());
+    ASSERT_TRUE(renderer.flush());
+    RectI const newlyVisible(16, 13, 20, 18);
+    ASSERT_TRUE((*first)->render(newlyVisible));
+    EXPECT_EQ((*first)->size(), Vec2I(20, 18));
+    EXPECT_TRUE((*first)->in_member({19, 17}));
+    auto const& draws = renderer.immediate_primitives();
+    ASSERT_EQ(draws.size(), 1u);
+    auto enlarged = std::get_if<RenderQuad>(&draws.front());
+    ASSERT_TRUE(enlarged && enlarged->texture);
+    EXPECT_EQ(enlarged->texture->size(), Vec2U(20, 18));
+    EXPECT_EQ(enlarged->a.screenCoordinate, Vec2F(0, 0));
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE((*second)->render((*second)->screen_bound_rect()));
+    EXPECT_EQ((*second)->size(), Vec2I(14, 10));
+    EXPECT_FALSE((*second)->in_member({39, 17}));
+    ASSERT_EQ(draws.size(), 1u);
+    auto fixed = std::get_if<RenderQuad>(&draws.front());
+    ASSERT_TRUE(fixed);
+    EXPECT_EQ(fixed->a.screenCoordinate, Vec2F(20, 0) * gui.interface_scale());
+
+    button.set_text("");
+    button.set_invisible(false);
+    ASSERT_TRUE(button.set_images("/base.png", "", "", "/base.png"));
+    button.set_size({32, 24});
+    ASSERT_TRUE(button.set_images("/base.png", "", "", "/base.png"));
+    EXPECT_EQ(button.size(), Vec2I(6, 4));
+    ASSERT_TRUE(button.set_images("/base.png", "/child.png", "", "/base.png"));
+    EXPECT_EQ(button.size(), Vec2I(20, 18));
+    ASSERT_TRUE(button.set_checked_images("/group.png", "", "", "/group.png"));
+    ASSERT_TRUE(button.set_images("/base.png", "", "", "/base.png"));
+    EXPECT_EQ(button.size(), Vec2I(20, 18));
+    ASSERT_TRUE(button.set_checked_images(""));
+    EXPECT_EQ(button.size(), Vec2I(6, 4));
+
+    button.set_invisible(true);
+    button.set_size({32, 24});
+    ASSERT_TRUE(button.set_images("", "/hover.png"));
+    ASSERT_TRUE(renderer.flush());
+    button.set_overlay_image("/base.png");
+    ASSERT_TRUE(button.render(button.screen_bound_rect()));
+    EXPECT_EQ(draws.size(), 1u);
+    EXPECT_TRUE(button.in_member({31, 23}));
+    button.set_overlay_image();
+    button.set_invisible(false);
+
+    // A literal disabled path and a generated one may initially be identical.
+    // Only the latter should follow changes in the default suffix.
+    auto patch = File::relative_to(overlay, "interface.config.patch");
+    ASSERT_TRUE(File::write_file(String(R"({"disabledButton":""})"), patch));
+    ASSERT_TRUE(root.reload());
+    ASSERT_TRUE(button.set_images("/base.png", "", "", "/base.png"));
+    ASSERT_TRUE(button.set_checked_images("/base.png"));
+    ASSERT_TRUE(File::write_file(String(R"({"disabledButton":false})"), patch));
+    ASSERT_TRUE(root.hot_reload());
+    ASSERT_TRUE(renderer.flush());
+    EXPECT_FALSE(button.set_images("/child.png"));
+    EXPECT_FALSE(button.render(button.screen_bound_rect()));
+    EXPECT_FALSE(button.render(button.screen_bound_rect()));
+    EXPECT_EQ(button.size(), Vec2I(6, 4));
+    EXPECT_TRUE(draws.empty());
+    ASSERT_TRUE(File::write_file(String(R"({"disabledButton":"?border=2;ffffff"})"), patch));
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    (*assets)->hot_reload();  // Repair without sending a second Root notification.
+    ASSERT_TRUE(button.render(RectI(0, 0, 10, 8)));
+    EXPECT_EQ(button.size(), Vec2I(10, 8));
+    expectImage(button, "/base.png", {2, 2});
+    button.set_checked(true);
+    expectImage(button, "/base.png?border=2;ffffff", {0, 0});
+
+    // A replacement texture group gets fresh assets without any root notification.
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(icon("base.png", {8, 6}, {255, 255, 255, 255}));
+    (*assets)->hot_reload();
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    textures = gui.asset_texture_group();
+    ASSERT_TRUE(textures);
+    ASSERT_TRUE(button.render(RectI(0, 0, 12, 10)));
+    EXPECT_EQ(button.size(), Vec2I(12, 10));
+    expectImage(button, "/base.png?border=2;ffffff", {0, 0});
+
     // Defaults belong to this construction only. Empty groups don't require them.
     ASSERT_TRUE(File::write_file(String(R"({"buttonPressedOffset":false})"),
                                  File::relative_to(overlay, "interface.config.patch")));
     ASSERT_TRUE(root.reload());
-    EXPECT_TRUE(reader.make_single("options", JsonObject{{"type", "radioGroup"},
-                                                         {"buttons", JsonArray{}}}));
+    EXPECT_TRUE(reader.make_single("options",
+                                   JsonObject{{"type", "radioGroup"}, {"buttons", JsonArray{}}}));
     EXPECT_FALSE(parseButton({}));
 }
 
@@ -4270,14 +4585,165 @@ const GameTestRegistration RADIO_IMAGES("ButtonGroup", "RadioImagesAndIds", [](G
     run_surface_scenario(fixture, exercise_radio_images);
 });
 
+TEST(ScrollAreaRepeat, HoldDistanceDoesNotDependOnRenderRate) {
+    using namespace std::chrono;
+    auto const start = steady_clock::time_point{};
+    Vec2I const down{0, -1};
+    for (auto hz : {30, 60, 144, 240}) {
+        SCOPED_TRACE(hz);
+        ScrollArea::ButtonRepeat repeat;
+        Vec2I offset = repeat.advance(down, 1, 7, start);
+        EXPECT_EQ(offset, Vec2I(0, -7));
+        for (int frame = 1; frame <= hz; ++frame)
+            offset += repeat.advance(down, 1, 7, start + microseconds(1000000 * frame / hz));
+        EXPECT_EQ(offset, Vec2I(0, -77));
+        EXPECT_EQ(repeat.advance(down, 1, 7, start + seconds(4)), Vec2I(0, -7));
+    }
+
+    ScrollArea::ButtonRepeat repeat;
+    EXPECT_EQ(repeat.advance(down, 1, 7, start), Vec2I(0, -7));
+    EXPECT_EQ(repeat.advance(down, 1, 7, start + milliseconds(14)), Vec2I());
+    EXPECT_EQ(repeat.advance(down, 2, 7, start + milliseconds(15)), Vec2I(0, -7));
+    EXPECT_EQ(repeat.advance(down, 2, 7, start + milliseconds(16)), Vec2I());
+    EXPECT_EQ(repeat.advance({1, 0}, 2, 7, start + milliseconds(16)), Vec2I(7, 0));
+    EXPECT_EQ(repeat.advance({1, 0}, 2, 7, start + milliseconds(30)), Vec2I());
+    EXPECT_EQ(repeat.advance({1, 0}, 2, 7, start + milliseconds(31)), Vec2I(1, 0));
+}
+
+void exercise_scroll_buttons(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    ASSERT_TRUE(File::write_file(String(R"({"scrollArea":{"buttonAdvance":7}})"),
+                                 File::relative_to(overlay, "interface.config.patch")));
+    auto icon = [&](String const& name, Vec2U size) {
+        Buffer png;
+        return Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png) &&
+               File::write_file(png.data(), File::relative_to(overlay, name));
+    };
+    ASSERT_TRUE(icon("tab.png", {10, 6}));
+    ASSERT_TRUE(icon("selected.png", {8, 12}));
+    auto owned =
+        create_private_overlay_root(fixture.root_settings(), *directory, overlay, "scroll.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto config = root.configuration();
+    ASSERT_TRUE(config && (*config)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context);
+    (*context)->bind_input(**input);
+    ASSERT_TRUE((*context)->render_init(application.renderer()));
+    GuiReader reader(**context);
+    auto scroll = reader.make_single("scroll", JsonObject{{"type", "scrollArea"},
+                                                          {"size", JsonArray{100, 80}},
+                                                          {"horizontalScroll", true}});
+    ASSERT_TRUE(scroll) << scroll.error().what();
+    auto area = as<ScrollArea>(*scroll);
+    ASSERT_TRUE(area);
+    auto content = std::make_shared<Widget>(**context);
+    content->set_size({300, 300});
+    ASSERT_TRUE(area->add_child("content", content));
+    auto up = area->require_child<ButtonWidget>("vScrollBar.forward");
+    auto down = area->require_child<ButtonWidget>("vScrollBar.backward");
+    auto right = area->require_child<ButtonWidget>("hScrollBar.forward");
+    ASSERT_TRUE(up && down && right);
+    auto click = [](ButtonWidget& button) {
+        return button.set_pressed(true).and_then([&] { return button.set_pressed(false); });
+    };
+    // A click may finish between renders. Consecutive clicks must not share a timer.
+    ASSERT_TRUE(click(**up));
+    ASSERT_TRUE(click(**up));
+    ASSERT_TRUE(click(**right));
+    EXPECT_EQ(area->scroll_offset(), Vec2I(7, 14));
+    ASSERT_TRUE((*down)->set_pressed(true));
+    ASSERT_TRUE(area->render(area->screen_bound_rect()));
+    EXPECT_EQ(area->scroll_offset(), Vec2I(7, 7));
+    ASSERT_TRUE(area->cancel_pointer_input());
+    ASSERT_TRUE(area->render(area->screen_bound_rect()));
+    EXPECT_EQ(area->scroll_offset(), Vec2I(7, 7));
+    ASSERT_TRUE(click(**down));
+    EXPECT_EQ(area->scroll_offset(), Vec2I(7, 0));
+    ASSERT_TRUE((*up)->set_pressed(true));
+    ASSERT_TRUE(area->render(area->screen_bound_rect()));
+    ASSERT_TRUE((*up)->mouse_out());
+    ASSERT_TRUE(click(**up));
+    EXPECT_EQ(area->scroll_offset(), Vec2I(7, 14));
+
+    // Replacing the native callback keeps the per-render and release contract.
+    int calls = 0;
+    (*right)->set_callback([&](Widget&) -> std::expected<void, StarException> {
+        ++calls;
+        return {};
+    });
+    ASSERT_TRUE((*right)->set_pressed(true));
+    ASSERT_TRUE(area->render(area->screen_bound_rect()));
+    ASSERT_TRUE(area->render(area->screen_bound_rect()));
+    EXPECT_EQ(calls, 2);
+    ASSERT_TRUE((*right)->set_pressed(false));
+    EXPECT_EQ(calls, 3);
+    EXPECT_EQ(area->scroll_offset(), Vec2I(7, 14));
+
+    auto spec = Json::parse(R"({
+        "type":"tabSet","size":[60,30],"tabButtonBaseImage":"/tab.png",
+        "tabButtonHoverImage":"/tab.png","tabButtonBaseImageSelected":"/selected.png",
+        "tabs":[{"tabName":"first","tabTitle":"","children":{}},
+                {"tabName":"second","tabTitle":"","children":{}}]
+    })");
+    ASSERT_TRUE(spec);
+    auto tabs = reader.make_single("pages", *spec);
+    ASSERT_TRUE(tabs) << tabs.error().what();
+    auto first = (*tabs)->require_child<ButtonWidget>("tabBar.0");
+    auto second = (*tabs)->require_child<ButtonWidget>("tabBar.1");
+    ASSERT_TRUE(first && second);
+    EXPECT_EQ((*first)->size(), Vec2I(10, 12));
+    EXPECT_TRUE((*first)->is_checked());
+    ASSERT_TRUE(click(**second));
+    EXPECT_FALSE((*first)->is_checked());
+    EXPECT_TRUE((*second)->is_checked());
+    auto textures = (*context)->asset_texture_group();
+    ASSERT_TRUE(textures);
+    auto selected = textures->get().load_texture("/selected.png");
+    ASSERT_TRUE(selected);
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE((*second)->render((*second)->screen_bound_rect()));
+    auto const& draws = renderer.immediate_primitives();
+    ASSERT_EQ(draws.size(), 1u);
+    auto quad = std::get_if<RenderQuad>(&draws.front());
+    ASSERT_TRUE(quad);
+    EXPECT_EQ(quad->texture, *selected);
+}
+
+const GameTestRegistration SCROLL_BUTTONS("ScrollArea", "IndependentClicksCancellationAndTabImages",
+                                          [](GameTest& fixture) {
+                                              run_surface_scenario(fixture,
+                                                                   exercise_scroll_buttons);
+                                          });
+
 void exercise_widget_anchors(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
     ASSERT_TRUE(directory);
     auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
+    auto background = [&](String const& name, Vec2U size) {
+        Buffer png;
+        return Image::filled(size, Vec4B::filled(255)).write_png(fixture.root().logger(), png) &&
+               File::write_file(png.data(), File::relative_to(overlay, name));
+    };
+    ASSERT_TRUE(background("occupied.png", {120, 56}));
+    ASSERT_TRUE(background("empty.png", {80, 40}));
     auto patch = File::relative_to(overlay, "interface.config.patch");
     ASSERT_TRUE(File::write_file(String(R"([
+        {"op":"replace","path":"/largeCharPlate/backingImage","value":"/occupied.png"},
+        {"op":"replace","path":"/largeCharPlate/playerHover","value":"/occupied.png"},
+        {"op":"replace","path":"/largeCharPlate/noPlayer","value":"/empty.png"},
+        {"op":"replace","path":"/largeCharPlate/noPlayerHover","value":"/empty.png"},
+        {"op":"replace","path":"/largeCharPlate/noPlayerText","value":"Create"},
         {"op":"add","path":"/largeCharPlate/modeNameHAnchor","value":null},
         {"op":"add","path":"/largeCharPlate/modeNameVAnchor","value":null},
         {"op":"add","path":"/largeCharPlate/modeHAnchor","value":null},
@@ -4340,6 +4806,10 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
 
     auto plate = LargeCharPlateWidget::create(**context, {});
     ASSERT_TRUE(plate) << plate.error().what();
+    auto nameLabel = (*plate)->require_child<LabelWidget>("player");
+    ASSERT_TRUE(nameLabel);
+    EXPECT_EQ((*plate)->size(), Vec2I(80, 40));
+    EXPECT_EQ((*nameLabel)->text(), "Create");
     auto checkLabel = [&](String const& name, HorizontalAnchor h, VerticalAnchor v) {
         auto label = (*plate)->require_child<LabelWidget>(name);
         ASSERT_TRUE(label);
@@ -4351,6 +4821,46 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     checkLabel("modeName", HorizontalAnchor::HMidAnchor, VerticalAnchor::BottomAnchor);
     checkLabel("mode", HorizontalAnchor::LeftAnchor, VerticalAnchor::BottomAnchor);
     checkLabel("player", HorizontalAnchor::RightAnchor, VerticalAnchor::TopAnchor);
+
+    auto factory = root.player_factory();
+    ASSERT_TRUE(factory);
+    auto player = (*factory)->create();
+    ASSERT_TRUE(player);
+    ASSERT_TRUE((*player)->set_name("A"));
+    ASSERT_TRUE((*plate)->set_player(*player));
+    EXPECT_EQ((*plate)->size(), Vec2I(120, 56));
+    ASSERT_TRUE((*plate)->render((*plate)->screen_bound_rect()));
+    EXPECT_TRUE((*plate)->in_member({119, 55}));
+    EXPECT_FALSE((*plate)->in_member({121, 55}));
+    EXPECT_EQ((*nameLabel)->text(), "A");
+    auto const narrow = (*nameLabel)->size();
+    ASSERT_TRUE((*player)->set_name("Longer name"));
+    ASSERT_TRUE((*plate)->render((*plate)->screen_bound_rect()));
+    EXPECT_EQ((*nameLabel)->text(), "Longer name");
+    EXPECT_GT((*nameLabel)->size()[0], narrow[0]);
+
+    // The new edge must be visible before clipping. A failed measurement has already
+    // stored the new string, but the next render still needs to update its bounds.
+    ASSERT_TRUE((*player)->set_name("A"));
+    ASSERT_TRUE(background("occupied.png", {144, 56}));
+    ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"missing"}})"), patch));
+    ASSERT_TRUE(root.hot_reload());
+    auto const edge = RectI::with_size({124, 0}, {8, 40});
+    EXPECT_FALSE((*plate)->render(edge));
+    EXPECT_EQ((*plate)->size(), Vec2I(144, 56));
+    EXPECT_EQ((*nameLabel)->text(), "A");
+    ASSERT_TRUE(File::write_file(String("{}"), patch));
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    (*assets)->hot_reload();  // No second notification to the widget.
+    auto recovered = (*plate)->render(edge);
+    ASSERT_TRUE(recovered) << recovered.error().what();
+    EXPECT_EQ((*nameLabel)->size(), narrow);
+    ASSERT_TRUE((*plate)->set_player());
+    EXPECT_EQ((*plate)->size(), Vec2I(80, 40));
+    EXPECT_EQ((*nameLabel)->text(), "Create");
+    ASSERT_TRUE((*plate)->render((*plate)->screen_bound_rect()));
+    EXPECT_FALSE((*plate)->in_member({100, 20}));
 
     // The character plate resolves the horizontal name before reading the vertical field.
     ASSERT_TRUE(File::write_file(String(R"([
