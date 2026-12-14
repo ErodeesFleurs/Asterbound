@@ -13,6 +13,10 @@ import star.tcp;
 import star.thread;
 import star.universe_server;
 
+namespace Star {
+struct SocketTestAccess;
+}
+
 export module star.server_rcon;
 
 export namespace Star {
@@ -24,8 +28,9 @@ class ServerRconClient : public Thread {
 public:
     ServerRconClient(ConstructionKey, UniverseServer& universe, std::unique_ptr<TcpSocket> socket,
                      String password, std::chrono::milliseconds timeout);
-    [[nodiscard]] static std::expected<std::shared_ptr<ServerRconClient>, StarException>
-    create(UniverseServer& universe, std::unique_ptr<TcpSocket> socket, unsigned timeoutMs);
+    [[nodiscard]] static std::expected<std::unique_ptr<ServerRconClient>, StarException>
+    create(UniverseServer& universe, std::unique_ptr<TcpSocket> socket,
+           std::chrono::milliseconds timeout);
     ~ServerRconClient() override;
 
     [[nodiscard]] std::expected<void, StarException> start();
@@ -55,7 +60,8 @@ private:
     };
     using OversizedPacket = StarError<OversizedPacketTag, StarException>;
 
-    std::chrono::steady_clock::time_point io_deadline_() const;
+    std::chrono::steady_clock::time_point
+    io_deadline_(std::chrono::steady_clock::time_point now) const;
     [[nodiscard]] std::expected<void, StarException> receive_(std::size_t size);
     [[nodiscard]] std::expected<void, StarException>
     send_(std::uint32_t requestId, std::uint32_t cmd, std::string_view str = {});
@@ -80,13 +86,16 @@ private:
 };
 
 class ServerRconThread : public Thread {
+    friend struct SocketTestAccess;
+
     struct ConstructionKey {
         explicit ConstructionKey() = default;
     };
 public:
     [[nodiscard]] static std::expected<std::unique_ptr<ServerRconThread>, StarException>
     create(UniverseServer& universe, HostAddressWithPort const& address);
-    ServerRconThread(ConstructionKey, UniverseServer& universe, std::unique_ptr<TcpServer> server);
+    ServerRconThread(ConstructionKey, UniverseServer& universe, std::unique_ptr<TcpServer> server,
+                     std::chrono::milliseconds timeout);
     ~ServerRconThread() override;
 
     [[nodiscard]] std::expected<void, StarException> start();
@@ -94,13 +103,14 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> run() override;
 private:
-    void clear_clients_(bool all = false);
+    void reap_clients_();
 
     std::reference_wrapper<UniverseServer> universe_;
     std::unique_ptr<TcpServer> rconServer_;
+    std::chrono::milliseconds timeout_;
     std::stop_source stopSource_{std::nostopstate};
     std::mutex clientsMutex_;
-    HashMap<HostAddress, std::shared_ptr<ServerRconClient>> clients_;
+    HashMap<HostAddress, std::unique_ptr<ServerRconClient>> clients_;
 };
 
 }  // namespace Star

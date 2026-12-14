@@ -21,9 +21,9 @@ import star.universe_server;
 
 namespace Star {
 
-std::expected<std::shared_ptr<ServerRconClient>, StarException>
+std::expected<std::unique_ptr<ServerRconClient>, StarException>
 ServerRconClient::create(UniverseServer& universe, std::unique_ptr<TcpSocket> socket,
-                         unsigned timeoutMs) {
+                         std::chrono::milliseconds timeout) {
     auto configuration = universe.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
@@ -35,9 +35,8 @@ ServerRconClient::create(UniverseServer& universe, std::unique_ptr<TcpSocket> so
         return std::unexpected(std::move(text.error()));
     if (auto configured = socket->set_non_blocking(true); !configured)
         return std::unexpected(std::move(configured.error()));
-    return std::make_shared<ServerRconClient>(ConstructionKey{}, universe, std::move(socket),
-                                              std::move(*text),
-                                              std::chrono::milliseconds(timeoutMs));
+    return std::make_unique<ServerRconClient>(ConstructionKey{}, universe, std::move(socket),
+                                              std::move(*text), timeout);
 }
 
 ServerRconClient::ServerRconClient(ConstructionKey, UniverseServer& universe,
@@ -84,9 +83,9 @@ ServerRconClient::handle_command_(String commandLine) {
     return universe_.get().admin_command(command, commandLine);
 }
 
-std::chrono::steady_clock::time_point ServerRconClient::io_deadline_() const {
-    return timeout_.count() ? std::chrono::steady_clock::now() + timeout_
-                            : std::chrono::steady_clock::time_point::max();
+std::chrono::steady_clock::time_point
+ServerRconClient::io_deadline_(std::chrono::steady_clock::time_point now) const {
+    return timeout_.count() ? now + timeout_ : std::chrono::steady_clock::time_point::max();
 }
 
 std::expected<void, StarException> ServerRconClient::receive_(std::size_t size) {
@@ -114,9 +113,9 @@ std::expected<void, StarException> ServerRconClient::receive_(std::size_t size) 
         }
         if (!socket_->is_active())
             return std::unexpected(NoMoreRequests());
-        if (!deadline)
-            deadline = io_deadline_();
         auto now = std::chrono::steady_clock::now();
+        if (!deadline)
+            deadline = io_deadline_(now);
         if (now >= *deadline)
             return std::unexpected(NoMoreRequests());
         auto wake = commandPromises_.empty()
@@ -153,9 +152,10 @@ ServerRconClient::send_(std::uint32_t requestId, std::uint32_t cmd, std::string_
             deadline.reset();
             continue;
         }
+        auto now = std::chrono::steady_clock::now();
         if (!deadline)
-            deadline = io_deadline_();
-        if (!socket_->is_active() || std::chrono::steady_clock::now() >= *deadline)
+            deadline = io_deadline_(now);
+        if (!socket_->is_active() || now >= *deadline)
             return std::unexpected(NetworkException("RCON response write made no progress"));
         if (auto waited = socket_->wait_for_data(true, *deadline); !waited)
             return waited;
@@ -172,21 +172,22 @@ ServerRconClient::send_command_response_(std::uint32_t requestId, String const& 
     auto begin = response.begin();
     if (!begin)
         return std::unexpected(std::move(begin.error()));
+    // begin() validated the whole response. A byte count can prove it fits,
+    // but larger replies must still be split by code point.
     auto cursor = *begin;
-    // Preserve code-point chunk boundaries and the packet for an empty response.
-    do {
-        auto first = cursor;
-        std::size_t count = 0;
-        while (cursor != response.end() && count < MAX_PACKET_SIZE) {
-            ++cursor;
-            ++count;
-        }
-        auto sent = send_(requestId, SERVERDATA_RESPONSE_VALUE,
-                          std::string_view(first.base(), cursor.base()));
-        if (!sent)
-            return std::unexpected(std::move(sent.error()));
-    } while (cursor != response.end());
-    return {};
+    auto const end = response.end();
+    std::string_view remaining(cursor.base(), end.base());
+    while (remaining.size() > MAX_PACKET_SIZE) {
+        auto first = cursor.base();
+        std::ranges::advance(cursor, MAX_PACKET_SIZE, end);
+        if (cursor == end)
+            break;
+        std::string_view chunk(first, cursor.base());
+        if (auto sent = send_(requestId, SERVERDATA_RESPONSE_VALUE, chunk); !sent)
+            return sent;
+        remaining.remove_prefix(chunk.size());
+    }
+    return send_(requestId, SERVERDATA_RESPONSE_VALUE, remaining);
 }
 
 std::expected<void, StarException> ServerRconClient::start() {
@@ -208,15 +209,13 @@ void ServerRconClient::stop() {
 }
 
 std::expected<void, StarException> ServerRconClient::process_request_() {
-    auto prefix = receive_(4);
-    if (!prefix)
-        return std::unexpected(std::move(prefix.error()));
+    if (auto prefix = receive_(sizeof(std::uint32_t)); !prefix)
+        return prefix;
     auto size = request_.read<std::uint32_t>();
     if (!size)
         return std::unexpected(std::move(size.error()));
-    auto payload = receive_(*size);
-    if (!payload)
-        return std::unexpected(std::move(payload.error()));
+    if (auto payload = receive_(*size); !payload)
+        return payload;
     std::uint32_t requestId, cmd;
     auto header = request_ >> requestId >> cmd;
     if (!header)
@@ -236,102 +235,62 @@ std::expected<void, StarException> ServerRconClient::process_request_() {
                         return std::unexpected(std::move(matches.error()));
                     authed_ = *matches;
                 }
-                if (authed_) {
-                    auto response = send_(requestId, SERVERDATA_RESPONSE_VALUE);
-                    if (!response)
-                        return std::unexpected(std::move(response.error()));
-                    response = send_(requestId, SERVERDATA_AUTH_RESPONSE);
-                    if (!response)
-                        return std::unexpected(std::move(response.error()));
-                } else {
-                    auto response = send_auth_failure_();
-                    if (!response)
-                        return std::unexpected(std::move(response.error()));
-                }
-                break;
+                if (!authed_)
+                    return send_auth_failure_();
+                if (auto ack = send_(requestId, SERVERDATA_RESPONSE_VALUE); !ack)
+                    return ack;
+                return send_(requestId, SERVERDATA_AUTH_RESPONSE);
             }
         case SERVERDATA_EXEC_COMMAND:
-            if (authed_) {
-                String command;
-                auto decoded = request_ >> command;
-                if (!decoded)
-                    return std::unexpected(std::move(decoded.error()));
-                auto logged =
-                    universe_.get().root().logger().info("RCON {}: {}", socket_->remote_address(),
-                                                         command);
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
-                // Keep the original wire text for diagnostics without copying it before extraction.
-                auto original = std::string_view(
-                    request_.span().subspan(2 * sizeof(std::uint32_t), command.utf8_size()));
-                auto result = handle_command_(std::move(command));
-                if (!result) {
-                    auto response =
-                        send_command_response_(requestId,
-                                               Star::
-                                                   format("RCON: Error executing: {}: {}", original,
-                                                          Star::
-                                                              output_exception(ExceptionDiagnostic(
-                                                                                   result.error()),
-                                                                               true)));
-                    if (!response)
-                        return std::unexpected(std::move(response.error()));
-                } else if (std::holds_alternative<String>(*result)) {
-                    auto response = send_command_response_(requestId, std::get<String>(*result));
-                    if (!response)
-                        return std::unexpected(std::move(response.error()));
-                } else {
-                    commandPromises_[requestId] = std::get<RpcPromise<String>>(std::move(*result));
-                }
-            } else {
-                auto response = send_auth_failure_();
-                if (!response)
-                    return std::unexpected(std::move(response.error()));
-            }
+            if (!authed_)
+                return send_auth_failure_();
             break;
         default:
-            {
-                auto response =
-                    send_command_response_(requestId, Star::format("Unknown request {:06x}", cmd));
-                if (!response)
-                    return std::unexpected(std::move(response.error()));
-            }
+            return send_command_response_(requestId, Star::format("Unknown request {:06x}", cmd));
     }
+
+    auto command = request_.read<String>();
+    if (!command)
+        return std::unexpected(std::move(command.error()));
+    if (auto logged = universe_.get().root().logger().info("RCON {}: {}", socket_->remote_address(),
+                                                           *command);
+        !logged)
+        return std::unexpected(std::move(logged.error()));
+
+    // The request buffer outlives command extraction and synchronous error reporting.
+    auto original =
+        std::string_view(request_.span().subspan(2 * sizeof(std::uint32_t), command->utf8_size()));
+    auto result = handle_command_(std::move(*command));
+    if (!result)
+        return send_command_response_(requestId,
+                                      Star::format("RCON: Error executing: {}: {}", original,
+                                                   Star::output_exception(ExceptionDiagnostic(
+                                                                              result.error()),
+                                                                          true)));
+    if (std::holds_alternative<String>(*result))
+        return send_command_response_(requestId, std::get<String>(*result));
+    commandPromises_.insert_or_assign(requestId, std::get<RpcPromise<String>>(std::move(*result)));
     return {};
 }
 
 std::expected<void, StarException> ServerRconClient::flush_replies_() {
     for (auto it = commandPromises_.begin(); it != commandPromises_.end();) {
         auto const& [requestId, promise] = *it;
-        auto status = promise.status();
-        if (!status)
-            return std::unexpected(std::move(status.error()));
-        if (*status == RpcPromiseStatus::Pending) {
+        auto reply = promise.poll_result();
+        if (!reply)
+            return std::unexpected(std::move(reply.error()));
+        if (!*reply) {
             ++it;
             continue;
         }
-        std::expected<void, StarException> response;
-        if (*status == RpcPromiseStatus::Succeeded) {
-            auto result = promise.result();
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-            if (!*result)
-                return std::unexpected(
-                    StarException("RCON command promise completed without a result"));
-            response = send_command_response_(requestId, **result);
-        } else {
-            auto error = promise.error();
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            if (!*error)
-                return std::unexpected(
-                    StarException("RCON command promise failed without an error"));
-            response =
-                send_command_response_(requestId,
-                                       Star::format("RCON: Command promise failed: {}", **error));
-        }
+        auto const& result = **reply;
+        auto response =
+            result ? send_command_response_(requestId, *result)
+                   : send_command_response_(requestId,
+                                            Star::format("RCON: Command promise failed: {}",
+                                                         result.error()));
         if (!response)
-            return std::unexpected(std::move(response.error()));
+            return response;
         it = commandPromises_.erase(it);
     }
     return {};
@@ -361,12 +320,17 @@ std::expected<void, StarException> ServerRconClient::run() {
 
 std::expected<std::unique_ptr<ServerRconThread>, StarException>
 ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& address) {
-    auto server = TcpServer::create(universe.root().logger(), address);
-    if (!server)
-        return std::unexpected(std::move(server.error()));
     auto configuration = universe.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
+    auto setting = (*configuration)->get("rconServerTimeout");
+    if (!setting)
+        return std::unexpected(std::move(setting.error()));
+    auto timeout = setting->exact_int();
+    if (!timeout || !std::in_range<unsigned>(*timeout))
+        return std::unexpected(StarException::format(
+            "rconServerTimeout must be a whole number of milliseconds between 0 and {}",
+            std::numeric_limits<unsigned>::max()));
     auto password = (*configuration)->get("rconServerPassword");
     if (!password)
         return std::unexpected(std::move(password.error()));
@@ -379,14 +343,20 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
-    return std::make_unique<ServerRconThread>(ConstructionKey{}, universe, std::move(*server));
+    auto server = TcpServer::create(universe.root().logger(), address);
+    if (!server)
+        return std::unexpected(std::move(server.error()));
+    return std::make_unique<ServerRconThread>(ConstructionKey{}, universe, std::move(*server),
+                                              std::chrono::milliseconds(*timeout));
 }
 
 ServerRconThread::ServerRconThread(ConstructionKey, UniverseServer& universe,
-                                   std::unique_ptr<TcpServer> server)
+                                   std::unique_ptr<TcpServer> server,
+                                   std::chrono::milliseconds timeout)
     : Thread("RconServer"),
       universe_(universe),
-      rconServer_(std::move(server)) {}
+      rconServer_(std::move(server)),
+      timeout_(timeout) {}
 
 ServerRconThread::~ServerRconThread() {
     if (auto stopped = stop(); !stopped)
@@ -397,18 +367,18 @@ ServerRconThread::~ServerRconThread() {
         Star::fatal_error("Cannot destroy an RCON server with an unjoined native worker", false);
 }
 
-void ServerRconThread::clear_clients_(bool all) {
+void ServerRconThread::reap_clients_() {
+    // Destroy and join the removed workers only after releasing the publication lock.
+    std::vector<std::unique_ptr<ServerRconClient>> retired;
     std::lock_guard lock(clientsMutex_);
     for (auto it = clients_.begin(); it != clients_.end();) {
-        auto const& pair = *it;
-        auto const& client = pair.second;
-        if (all)
-            client->stop();
-        else if (!client->is_running()) {
+        auto& client = it->second;
+        if (client->is_running()) {
+            ++it;
+        } else {
+            retired.push_back(std::move(client));
             it = clients_.erase(it);
-            continue;
         }
-        ++it;
     }
 }
 
@@ -426,51 +396,51 @@ std::expected<void, StarException> ServerRconThread::start() {
 }
 
 std::expected<void, StarException> ServerRconThread::stop() {
+    decltype(clients_) retired;
     {
         // Serialize the stop transition with accepted-client publication.
         std::lock_guard lock(clientsMutex_);
         stopSource_.request_stop();
+        retired.swap(clients_);
     }
     auto stopped = rconServer_->stop();
-    clear_clients_(true);
+    // Interrupt every client before joining any of them.
+    for (auto const& [address, client] : retired)
+        client->stop();
     return stopped;
 }
 
 std::expected<void, StarException> ServerRconThread::run() {
     auto stopToken = stopSource_.get_token();
     auto loop = [this, stopToken]() -> std::expected<void, StarException> {
-        auto configuration = universe_.get().root().configuration();
-        if (!configuration)
-            return std::unexpected(std::move(configuration.error()));
-        auto setting = (*configuration)->get("rconServerTimeout");
-        if (!setting)
-            return std::unexpected(std::move(setting.error()));
-        auto timeout = setting->to_int();
-        if (!timeout)
-            return std::unexpected(std::move(timeout.error()));
+        constexpr auto REAP_INTERVAL = std::chrono::milliseconds(250);
+        auto nextReap = std::chrono::steady_clock::now() + REAP_INTERVAL;
         while (!stopToken.stop_requested()) {
             auto client = rconServer_->accept(100);
             if (!client)
                 return std::unexpected(std::move(client.error()));
-            if (!*client)
-                continue;
             if (stopToken.stop_requested())
                 break;
+            // Bound scans under connection churn and keep reaping on an idle listener.
+            auto now = std::chrono::steady_clock::now();
+            if (now >= nextReap) {
+                reap_clients_();
+                nextReap = now + REAP_INTERVAL;
+            }
+            if (!*client)
+                continue;
             auto remoteAddress = (*client)->remote_address().address();
-            auto rconClient = ServerRconClient::create(universe_.get(), std::move(*client),
-                                                       static_cast<unsigned>(*timeout));
+            auto rconClient =
+                ServerRconClient::create(universe_.get(), std::move(*client), timeout_);
             if (!rconClient)
                 return std::unexpected(std::move(rconClient.error()));
-            auto started = (*rconClient)->start();
-            if (!started)
+            std::lock_guard lock(clientsMutex_);
+            if (stopToken.stop_requested())
+                break;
+            if (auto started = (*rconClient)->start(); !started)
                 return std::unexpected(std::move(started.error()));
-            {
-                std::lock_guard lock(clientsMutex_);
-                if (stopToken.stop_requested())
-                    break;
-                clients_[std::move(remoteAddress)] = std::move(*rconClient);
-            }
-            clear_clients_();
+            // A displaced client stays in the local owner until after unlock.
+            clients_[std::move(remoteAddress)].swap(*rconClient);
         }
         return {};
     };

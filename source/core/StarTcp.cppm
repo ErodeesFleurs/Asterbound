@@ -46,6 +46,8 @@ private:
 
 // Simple class to listen for and open TcpSocket instances.
 class TcpServer {
+    friend struct SocketTestAccess;
+
     struct ConstructionKey {
         explicit ConstructionKey() = default;
     };
