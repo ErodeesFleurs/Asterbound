@@ -100,6 +100,7 @@ import star.gui_reader;
 import star.widget_lua_bindings;
 import star.lua_game_converters;
 import star.canvas_widget;
+import star.math_common;
 import star.label_widget;
 import star.list_widget;
 import star.button_group;
@@ -158,22 +159,30 @@ std::expected<void, StarException> apply_button_images(ButtonWidget& button, Jso
                    : button.set_images(*base, *hover, *pressed, *disabled);
 }
 
+Vec4B canvas_color(std::optional<Color> const& color) {
+    return color ? color->to_rgba() : Vec4B::filled(255);
+}
+
 std::expected<TextStyle, StarException> canvas_text_style(Json const& sizeOrStyle,
                                                           std::optional<Color> const& color,
                                                           std::optional<float> spacing,
-                                                          std::optional<String> const& font,
-                                                          std::optional<String> const& directives) {
+                                                          std::optional<String>&& font,
+                                                          std::optional<String>&& directives) {
     if (sizeOrStyle.is_type(Json::Type::Object))
         return TextStyle::create(sizeOrStyle);
     auto size = sizeOrStyle.to_uint();
     if (!size)
         return std::unexpected(std::move(size.error()));
+    if (!std::in_range<unsigned>(*size))
+        return std::unexpected(StarException("fontSize out of range"));
     TextStyle style;
     style.fontSize = *size;
-    style.color = color.value_or(Color::PALETTE_WHITE).to_rgba();
+    style.color = canvas_color(color);
     style.lineSpacing = spacing.value_or(DEFAULT_LINE_SPACING);
-    style.font = font.value_or("");
-    style.directives = directives.value_or("");
+    if (font)
+        style.font = std::move(*font);
+    if (directives)
+        style.directives = std::move(*directives);
     return style;
 }
 
@@ -209,65 +218,70 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
     {
         using Return = typename AlgorithmResultInfo<
             typename FunctionTraits<Function>::result_type>::value_type;
-        auto guarded =
-            [function = std::move(function)]<typename... Args>(
-                std::type_identity<std::tuple<std::shared_ptr<CanvasWidget>, Args...>>) mutable {
-                return [function = std::move(function)](LuaCanvas const& handle,
-                                                        Args... args) mutable
-                           -> std::expected<Return, StarException> {
-                    if (handle.lifetime.stop_requested() || handle.hostLifetime.stop_requested())
-                        return std::unexpected(GuiException("Canvas callback scope is retired"));
-                    auto owner = handle.owner ? handle.owner->lock() : std::shared_ptr<Widget>{};
-                    if (handle.owner && !owner)
-                        return std::unexpected(
-                            GuiException("Canvas callback target no longer exists"));
-                    if constexpr (std::is_void_v<typename FunctionTraits<Function>::result_type>) {
-                        std::invoke(function, handle.canvas, std::forward<Args>(args)...);
-                        return {};
-                    } else {
-                        return std::invoke(function, handle.canvas, std::forward<Args>(args)...);
-                    }
-                };
-            }(std::type_identity<typename FunctionTraits<Function>::ArgumentTypes>{});
+        auto guarded = [function = std::move(function)]<typename... Args>(
+                           std::type_identity<std::tuple<CanvasWidget&, Args...>>) mutable {
+            return [function = std::move(function)](LuaCanvas const& handle, Args... args) mutable
+                       -> std::expected<Return, StarException> {
+                if (handle.lifetime.stop_requested() || handle.hostLifetime.stop_requested())
+                    return std::unexpected(GuiException("Canvas callback scope is retired"));
+                auto owner = handle.owner ? handle.owner->lock() : std::shared_ptr<Widget>{};
+                if (handle.owner && !owner)
+                    return std::unexpected(GuiException("Canvas callback target no longer exists"));
+                if constexpr (std::is_void_v<typename FunctionTraits<Function>::result_type>) {
+                    std::invoke(function, *handle.canvas, std::forward<Args>(args)...);
+                    return {};
+                } else {
+                    return std::invoke(function, *handle.canvas, std::forward<Args>(args)...);
+                }
+            };
+        }(std::type_identity<typename FunctionTraits<Function>::ArgumentTypes>{});
         return methods.register_method(std::move(name), std::move(guarded));
     };
-    if (auto registered = registerCanvasMethod("size",
-                                               [](std::shared_ptr<CanvasWidget> canvas) {
-                                                   return canvas->size();
-                                               });
+    if (auto registered =
+            registerCanvasMethod("size", [](CanvasWidget& canvas) { return canvas.size(); });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = registerCanvasMethod("mousePosition",
-                                               [](std::shared_ptr<CanvasWidget> canvas) {
-                                                   return canvas->mouse_position();
+    if (auto registered =
+            registerCanvasMethod("mousePosition",
+                                 [](CanvasWidget& canvas) { return canvas.mouse_position(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            registerCanvasMethod("clear", [](CanvasWidget& canvas) { canvas.clear(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = registerCanvasMethod("pushClipRect",
+                                               [](CanvasWidget& canvas, RectF const& rect) {
+                                                   canvas.push_clip_rect(rect);
                                                });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("clear",
-                                 [](std::shared_ptr<CanvasWidget> canvas) { canvas->clear(); });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            registerCanvasMethod("pushClipRect",
-                                 [](std::shared_ptr<CanvasWidget> canvas, RectF const& rect) {
-                                     canvas->push_clip_rect(rect);
-                                 });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = registerCanvasMethod("popClipRect",
-                                               [](std::shared_ptr<CanvasWidget> canvas) {
-                                                   return canvas->pop_clip_rect();
-                                               });
+            registerCanvasMethod("popClipRect",
+                                 [](CanvasWidget& canvas) { return canvas.pop_clip_rect(); });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawDrawable",
-                                 [](std::shared_ptr<CanvasWidget> canvas, Drawable drawable,
+                                 [](CanvasWidget& canvas, Drawable drawable,
                                     std::optional<Vec2F> position, std::optional<float> scale,
                                     std::optional<Vec2F> translation,
                                     std::optional<float> finalScale) {
-                                     canvas->draw_drawable(std::move(drawable),
+                                     canvas.draw_drawable(std::move(drawable),
+                                                          position.value_or(Vec2F()),
+                                                          scale.value_or(1),
+                                                          translation.value_or(Vec2F()),
+                                                          finalScale.value_or(1));
+                                 });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            registerCanvasMethod("drawDrawables",
+                                 [](CanvasWidget& canvas, List<Drawable> drawables,
+                                    std::optional<Vec2F> position, std::optional<float> scale,
+                                    std::optional<Vec2F> translation,
+                                    std::optional<float> finalScale) {
+                                     canvas.draw_drawables(std::move(drawables),
                                                            position.value_or(Vec2F()),
                                                            scale.value_or(1),
                                                            translation.value_or(Vec2F()),
@@ -276,52 +290,38 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawDrawables",
-                                 [](std::shared_ptr<CanvasWidget> canvas, List<Drawable> drawables,
-                                    std::optional<Vec2F> position, std::optional<float> scale,
-                                    std::optional<Vec2F> translation,
-                                    std::optional<float> finalScale) {
-                                     canvas->draw_drawables(std::move(drawables),
-                                                            position.value_or(Vec2F()),
-                                                            scale.value_or(1),
-                                                            translation.value_or(Vec2F()),
-                                                            finalScale.value_or(1));
-                                 });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
             registerCanvasMethod("drawJsonDrawable",
-                                 [](std::shared_ptr<CanvasWidget> canvas, Json config,
+                                 [](CanvasWidget& canvas, Json config,
                                     std::optional<Vec2F> position)
                                      -> std::expected<void, StarException> {
                                      auto metadata =
-                                         canvas->context().root().image_metadata_database();
+                                         canvas.context().root().image_metadata_database();
                                      if (!metadata)
                                          return std::unexpected(std::move(metadata.error()));
                                      auto drawable = Drawable::create(**metadata, config);
                                      if (!drawable)
                                          return std::unexpected(std::move(drawable.error()));
-                                     canvas->draw_drawable(std::move(*drawable),
-                                                           position.value_or(Vec2F()));
+                                     canvas.draw_drawable(std::move(*drawable),
+                                                          position.value_or(Vec2F()));
                                      return {};
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawJsonDrawables",
-                                 [](std::shared_ptr<CanvasWidget> canvas, JsonArray configs,
+                                 [](CanvasWidget& canvas, JsonArray configs,
                                     std::optional<Vec2F> position)
                                      -> std::expected<void, StarException> {
                                      auto metadata =
-                                         canvas->context().root().image_metadata_database();
+                                         canvas.context().root().image_metadata_database();
                                      if (!metadata)
                                          return std::unexpected(std::move(metadata.error()));
                                      for (auto const& config : configs) {
                                          auto drawable = Drawable::create(**metadata, config);
                                          if (!drawable)
                                              return std::unexpected(std::move(drawable.error()));
-                                         canvas->draw_drawable(std::move(*drawable),
-                                                               position.value_or(Vec2F()));
+                                         canvas.draw_drawable(std::move(*drawable),
+                                                              position.value_or(Vec2F()));
                                      }
                                      return {};
                                  });
@@ -329,32 +329,28 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawImage",
-                                 [](std::shared_ptr<CanvasWidget> canvas, String image,
-                                    Vec2F position, std::optional<float> scale,
-                                    std::optional<Color> color, std::optional<bool> centered) {
+                                 [](CanvasWidget& canvas, String image, Vec2F position,
+                                    std::optional<float> scale, std::optional<Color> color,
+                                    std::optional<bool> centered) {
                                      if (centered.value_or(false))
-                                         canvas->draw_image_centered(image, position,
-                                                                     scale.value_or(1.0f),
-                                                                     color
-                                                                         .value_or(
-                                                                             Color::PALETTE_WHITE)
-                                                                         .to_rgba());
+                                         canvas.draw_image_centered(std::move(image), position,
+                                                                    scale.value_or(1.0f),
+                                                                    canvas_color(color));
                                      else
-                                         canvas->draw_image(image, position, scale.value_or(1.0f),
-                                                            color.value_or(Color::PALETTE_WHITE)
-                                                                .to_rgba());
+                                         canvas.draw_image(std::move(image), position,
+                                                           scale.value_or(1.0f),
+                                                           canvas_color(color));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawImageDrawable",
-                                 [](std::shared_ptr<CanvasWidget> canvas, String image,
-                                    Vec2F position,
+                                 [](CanvasWidget& canvas, String image, Vec2F position,
                                     std::variant<std::monostate, Vec2F, float> scale,
                                     std::optional<Color> color, std::optional<float> rotation)
                                      -> std::expected<void, StarException> {
                                      auto metadata =
-                                         canvas->context().root().image_metadata_database();
+                                         canvas.context().root().image_metadata_database();
                                      if (!metadata)
                                          return std::unexpected(std::move(metadata.error()));
                                      auto drawable =
@@ -371,67 +367,63 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                              Mat3F::scaling(std::get<float>(scale)));
                                      if (rotation)
                                          drawable->rotate(*rotation);
-                                     canvas->draw_drawable(std::move(*drawable), position);
+                                     canvas.draw_drawable(std::move(*drawable), position);
+                                     return {};
+                                 });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = registerCanvasMethod("drawImageRect",
+                                               [](CanvasWidget& canvas, String image, RectF texture,
+                                                  RectF screen, std::optional<Color> color) {
+                                                   canvas.draw_image_rect(std::move(image), texture,
+                                                                          screen,
+                                                                          canvas_color(color));
+                                               });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            registerCanvasMethod("drawTiledImage",
+                                 [](CanvasWidget& canvas, String image, Vec2D offset, RectF screen,
+                                    std::optional<float> scale, std::optional<Color> color)
+                                     -> std::expected<void, StarException> {
+                                     auto textureScale = scale.value_or(1.0f);
+                                     if (!is_finite(textureScale) || textureScale <= 0)
+                                         return std::unexpected(GuiException(
+                                             "drawTiledImage scale must be finite and positive"));
+                                     canvas.draw_tiled_image(std::move(image), textureScale, offset,
+                                                             screen, canvas_color(color));
                                      return {};
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            registerCanvasMethod("drawImageRect",
-                                 [](std::shared_ptr<CanvasWidget> canvas, String image,
-                                    RectF texture, RectF screen, std::optional<Color> color) {
-                                     canvas->draw_image_rect(std::move(image), texture, screen,
-                                                             color.value_or(Color::PALETTE_WHITE)
-                                                                 .to_rgba());
-                                 });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            registerCanvasMethod("drawTiledImage",
-                                 [](std::shared_ptr<CanvasWidget> canvas, String image,
-                                    Vec2D offset, RectF screen, std::optional<float> scale,
-                                    std::optional<Color> color) {
-                                     canvas->draw_tiled_image(std::move(image),
-                                                              scale.value_or(1.0f), offset, screen,
-                                                              color.value_or(Color::PALETTE_WHITE)
-                                                                  .to_rgba());
-                                 });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
             registerCanvasMethod("drawLine",
-                                 [](std::shared_ptr<CanvasWidget> canvas, Vec2F begin, Vec2F end,
+                                 [](CanvasWidget& canvas, Vec2F begin, Vec2F end,
                                     std::optional<Color> color, std::optional<float> width) {
-                                     canvas
-                                         ->draw_line(begin, end,
-                                                     color.value_or(Color::PALETTE_WHITE).to_rgba(),
-                                                     width.value_or(1.0f));
+                                     canvas.draw_line(begin, end, canvas_color(color),
+                                                      width.value_or(1.0f));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawRect",
-                                 [](std::shared_ptr<CanvasWidget> canvas, RectF rect,
-                                    std::optional<Color> color) {
-                                     canvas->draw_rect(rect, color.value_or(Color::PALETTE_WHITE)
-                                                                 .to_rgba());
+                                 [](CanvasWidget& canvas, RectF rect, std::optional<Color> color) {
+                                     canvas.draw_rect(rect, canvas_color(color));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawPoly",
-                                 [](std::shared_ptr<CanvasWidget> canvas, PolyF poly,
-                                    std::optional<Color> color, std::optional<float> width) {
-                                     canvas
-                                         ->draw_poly(poly,
-                                                     color.value_or(Color::PALETTE_WHITE).to_rgba(),
-                                                     width.value_or(1.0f));
+                                 [](CanvasWidget& canvas, PolyF poly, std::optional<Color> color,
+                                    std::optional<float> width) {
+                                     canvas.draw_poly(std::move(poly), canvas_color(color),
+                                                      width.value_or(1.0f));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawTriangles",
-                                 [](std::shared_ptr<CanvasWidget> canvas, List<PolyF> polygons,
+                                 [](CanvasWidget& canvas, List<PolyF> polygons,
                                     std::optional<Color> color)
                                      -> std::expected<void, StarException> {
                                      List<std::tuple<Vec2F, Vec2F, Vec2F>> triangles;
@@ -444,50 +436,40 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                                                 polygon.vertex(1),
                                                                 polygon.vertex(2));
                                      }
-                                     canvas->draw_triangles(triangles,
-                                                            color.value_or(Color::PALETTE_WHITE)
-                                                                .to_rgba());
+                                     canvas.draw_triangles(std::move(triangles),
+                                                           canvas_color(color));
                                      return {};
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            registerCanvasMethod("drawText",
-                                 [](std::shared_ptr<CanvasWidget> canvas, String text, Json config,
-                                    Json sizeOrStyle, std::optional<Color> color,
-                                    std::optional<float> spacing, std::optional<String> font,
-                                    std::optional<String> directives)
-                                     -> std::expected<void, StarException> {
-                                     auto positioning = TextPositioning::create(config);
-                                     if (!positioning)
-                                         return std::unexpected(std::move(positioning.error()));
-                                     auto style = canvas_text_style(sizeOrStyle, color, spacing,
-                                                                    font, directives);
-                                     if (!style)
-                                         return std::unexpected(std::move(style.error()));
-                                     canvas->draw_text(std::move(text), *positioning,
-                                                       std::move(*style));
-                                     return {};
-                                 });
-        !registered)
+    auto textMethod = [](auto action) {
+        return
+            [action](CanvasWidget& canvas, String text, Json const& config, Json const& sizeOrStyle,
+                     std::optional<Color> color, std::optional<float> spacing,
+                     std::optional<String> font, std::optional<String> directives)
+                -> std::invoke_result_t<decltype(action), CanvasWidget&, String&&,
+                                        TextPositioning&&, TextStyle&&> {
+                auto positioning = TextPositioning::create(config);
+                if (!positioning)
+                    return std::unexpected(std::move(positioning.error()));
+                auto style = canvas_text_style(sizeOrStyle, color, spacing, std::move(font),
+                                               std::move(directives));
+                if (!style)
+                    return std::unexpected(std::move(style.error()));
+                return action(canvas, std::move(text), std::move(*positioning), std::move(*style));
+            };
+    };
+    auto drawText = textMethod([](CanvasWidget& canvas, String&& text, TextPositioning&& position,
+                                  TextStyle&& style) -> std::expected<void, StarException> {
+        canvas.draw_text(std::move(text), std::move(position), std::move(style));
+        return {};
+    });
+    if (auto registered = registerCanvasMethod("drawText", drawText); !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            registerCanvasMethod("measureText",
-                                 [](std::shared_ptr<CanvasWidget> canvas, String text, Json config,
-                                    Json sizeOrStyle, std::optional<Color> color,
-                                    std::optional<float> spacing, std::optional<String> font,
-                                    std::optional<String> directives)
-                                     -> std::expected<RectF, StarException> {
-                                     auto positioning = TextPositioning::create(config);
-                                     if (!positioning)
-                                         return std::unexpected(std::move(positioning.error()));
-                                     auto style = canvas_text_style(sizeOrStyle, color, spacing,
-                                                                    font, directives);
-                                     if (!style)
-                                         return std::unexpected(std::move(style.error()));
-                                     return canvas->measure_text(text, *positioning, *style);
-                                 });
-        !registered)
+    auto measureText = textMethod(
+        [](CanvasWidget& canvas, String const& text, TextPositioning const& position,
+           TextStyle const& style) { return canvas.measure_text(text, position, style); });
+    if (auto registered = registerCanvasMethod("measureText", measureText); !registered)
         return std::unexpected(std::move(registered.error()));
     return methods;
 }

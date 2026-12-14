@@ -61,12 +61,10 @@ namespace Star {
 
 std::expected<std::shared_ptr<CanvasWidget>, StarException>
 CanvasWidget::create(GuiContext& context) {
-    return std::shared_ptr<CanvasWidget>(new CanvasWidget(context));
+    return std::make_shared<CanvasWidget>(ConstructionKey{}, context);
 }
 
-CanvasWidget::CanvasWidget(GuiContext& context) : Widget(context) {
-    ignoreInterfaceScale_ = captureKeyboard_ = captureMouse_ = false;
-}
+CanvasWidget::CanvasWidget(ConstructionKey, GuiContext& context) : Widget(context) {}
 
 void CanvasWidget::set_capture_mouse_events(bool captureMouse) {
     captureMouse_ = captureMouse;
@@ -95,7 +93,7 @@ void CanvasWidget::push_clip_rect(RectF const& rect) {
         clipped.limit(std::get<PushClipOp>(renderOps_[*clipHead_]).rect);
     clipped = RectF(clipped.min(), clipped.max().piecewise_max(clipped.min()));
     auto index = renderOps_.size();
-    renderOps_.push_back(PushClipOp{.rect = clipped, .parent = clipHead_});
+    renderOps_.emplace_back(std::in_place_type<PushClipOp>, clipped, clipHead_);
     clipHead_ = index;
 }
 
@@ -106,100 +104,108 @@ std::expected<void, StarException> CanvasWidget::pop_clip_rect() {
     std::optional<RectF> restored;
     if (parent)
         restored = std::get<PushClipOp>(renderOps_[*parent]).rect;
-    renderOps_.push_back(PopClipOp{restored});
+    renderOps_.emplace_back(std::in_place_type<PopClipOp>, restored);
     clipHead_ = parent;
     return {};
 }
 
 void CanvasWidget::draw_image(String texName, Vec2F const& position, float scale,
                               Vec4B const& color) {
-    renderOps_.push_back(std::make_tuple(std::move(texName), position, scale, color, false));
+    renderOps_.emplace_back(std::in_place_type<ImageOp>, std::move(texName), position, scale,
+                            color, false);
 }
 
 void CanvasWidget::draw_image_centered(String texName, Vec2F const& position, float scale,
                                        Vec4B const& color) {
-    renderOps_.push_back(std::make_tuple(std::move(texName), position, scale, color, true));
+    renderOps_.emplace_back(std::in_place_type<ImageOp>, std::move(texName), position, scale,
+                            color, true);
 }
 
 void CanvasWidget::draw_image_rect(String texName, RectF const& texCoords,
                                    RectF const& screenCoords, Vec4B const& color) {
-    renderOps_.push_back(std::make_tuple(std::move(texName), texCoords, screenCoords, color));
+    renderOps_.emplace_back(std::in_place_type<ImageRectOp>, std::move(texName), texCoords,
+                            screenCoords, color);
 }
 
-void CanvasWidget::draw_drawable(Drawable drawable, Vec2F const& screenPos, float scale,
-                                 Vec2F const& translation, float finalScale) {
+CanvasWidget::DrawableOp::DrawableOp(Drawable&& source, Vec2F const& position, float scale,
+                                     Vec2F const& translation, float finalScale)
+    : drawable(std::move(source)), screenPos(position) {
     if (translation != Vec2F())
         drawable.translate(translation);
     if (scale != 1)
         drawable.scale(scale);
     if (finalScale != 1)
         drawable.scale(finalScale);
-    renderOps_.push_back(std::make_tuple(std::move(drawable), screenPos));
+}
+
+void CanvasWidget::draw_drawable(Drawable drawable, Vec2F const& screenPos, float scale,
+                                 Vec2F const& translation, float finalScale) {
+    renderOps_.emplace_back(std::in_place_type<DrawableOp>, std::move(drawable), screenPos, scale,
+                            translation, finalScale);
 }
 
 void CanvasWidget::draw_drawables(List<Drawable> drawables, Vec2F const& screenPos, float scale,
                                   Vec2F const& translation, float finalScale) {
+    auto needed = renderOps_.size() + drawables.size();
+    if (auto capacity = renderOps_.capacity(); needed > capacity)
+        renderOps_.reserve(std::max(needed, std::min(capacity * 2, renderOps_.max_size())));
     for (auto& drawable : drawables)
-        draw_drawable(std::move(drawable), screenPos, scale, translation, finalScale);
+        renderOps_.emplace_back(std::in_place_type<DrawableOp>, std::move(drawable), screenPos,
+                                scale, translation, finalScale);
 }
 
 void CanvasWidget::draw_tiled_image(String texName, float textureScale, Vec2D const& offset,
                                     RectF const& screenCoords, Vec4B const& color) {
-    renderOps_.push_back(
-        std::make_tuple(std::move(texName), textureScale, offset, screenCoords, color));
+    renderOps_.emplace_back(std::in_place_type<TiledImageOp>, std::move(texName), textureScale,
+                            offset, screenCoords, color);
 }
 
-void CanvasWidget::draw_line(Vec2F const& begin, Vec2F const end, Vec4B const& color,
+void CanvasWidget::draw_line(Vec2F const& begin, Vec2F const& end, Vec4B const& color,
                              float lineWidth) {
-    renderOps_.push_back(std::make_tuple(begin, end, color, lineWidth));
+    renderOps_.emplace_back(std::in_place_type<LineOp>, begin, end, color, lineWidth);
 }
 
 void CanvasWidget::draw_rect(RectF const& coords, Vec4B const& color) {
-    renderOps_.push_back(std::make_tuple(coords, color));
+    renderOps_.emplace_back(std::in_place_type<RectOp>, coords, color);
 }
 
-void CanvasWidget::draw_poly(PolyF const& poly, Vec4B const& color, float lineWidth) {
-    renderOps_.push_back(std::make_tuple(poly, color, lineWidth));
+void CanvasWidget::draw_poly(PolyF poly, Vec4B const& color, float lineWidth) {
+    renderOps_.emplace_back(std::in_place_type<PolyOp>, std::move(poly), color, lineWidth);
 }
 
-void CanvasWidget::draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles,
-                                  Vec4B const& color) {
-    renderOps_.push_back(std::make_tuple(triangles, color));
-}
-
-void CanvasWidget::draw_text(String s, TextPositioning position, unsigned fontSize,
-                             Vec4B const& color, FontMode mode, float lineSpacing, String font,
-                             String processingDirectives) {
-    TextStyle style;
-    style.fontSize = fontSize;
-    style.color = color;
-    style.shadow = font_mode_to_color(mode).to_rgba();
-    style.lineSpacing = lineSpacing;
-    style.font = std::move(font);
-    style.directives = processingDirectives;
-    renderOps_.push_back(std::make_tuple(std::move(s), std::move(position), std::move(style)));
+void CanvasWidget::draw_triangles(TriangleList triangles, Vec4B const& color) {
+    renderOps_.emplace_back(std::in_place_type<TrianglesOp>, std::move(triangles), color);
 }
 
 void CanvasWidget::draw_text(String s, TextPositioning position, TextStyle style) {
-    renderOps_.push_back(std::make_tuple(std::move(s), std::move(position), std::move(style)));
+    renderOps_.emplace_back(std::in_place_type<TextOp>, std::move(s), std::move(position),
+                            std::move(style));
 }
+
+namespace {
+std::expected<RectF, StarException> with_canvas_text_style(GuiContext& context,
+                                                          TextStyle const& style,
+                                                          bool ignoreInterfaceScale,
+                                                          auto&& action) {
+    auto applied = context.set_text_style(style, ignoreInterfaceScale ? 1 : context.interface_scale());
+    if (!applied)
+        return std::unexpected(std::move(applied.error()));
+    auto result = action();
+    auto cleared = context.clear_text_style();
+    if (result && !cleared)
+        return std::unexpected(std::move(cleared.error()));
+    return result;
+}
+}  // namespace
 
 std::expected<RectF, StarException> CanvasWidget::measure_text(String const& s,
                                                                TextPositioning const& position,
                                                                TextStyle const& style) const {
     auto& context = this->context();
-    auto applied =
-        context.set_text_style(style, ignoreInterfaceScale_ ? 1 : context.interface_scale());
-    if (!applied)
-        return std::unexpected(std::move(applied.error()));
-    auto result = ignoreInterfaceScale_ ? context.determine_text_size(s, position)
-                                        : context.determine_interface_text_size(s, position);
-    auto cleared = context.clear_text_style();
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    if (!cleared)
-        return std::unexpected(std::move(cleared.error()));
-    return *result;
+    return with_canvas_text_style(context, style, ignoreInterfaceScale_, [&] {
+        return ignoreInterfaceScale_ ? context.determine_text_size(s, position)
+                                     : context.determine_interface_text_size(s, position);
+    });
 }
 
 Vec2I CanvasWidget::mouse_position() const {
@@ -218,44 +224,50 @@ std::expected<bool, StarException> CanvasWidget::send_event(InputEvent const& ev
     if (!visible)
         return false;
 
-    auto& context = (this->context());
-    auto interfaceScale = ignoreInterfaceScale_ ? 1 : context.interface_scale();
-    if (std::holds_alternative<MouseButtonDownEvent>(event)) {
-        auto const& mouseButtonDown = std::get<MouseButtonDownEvent>(event);
-        if (in_member(*context.mouse_position(event, interfaceScale)) && captureMouse_) {
-            clickEvents_.push_back(
-                {.position = *context.mouse_position(event, interfaceScale) - screen_position(),
-                 .button = mouseButtonDown.mouseButton,
-                 .buttonDown = true});
-            clickEvents_.truncate_back(maximumEventBuffer);
-            return true;
-        }
-    } else if (std::holds_alternative<MouseButtonUpEvent>(event)) {
-        auto const& mouseButtonUp = std::get<MouseButtonUpEvent>(event);
-        if (captureMouse_) {
-            clickEvents_.push_back(
-                {.position = *context.mouse_position(event, interfaceScale) - screen_position(),
-                 .button = mouseButtonUp.mouseButton,
-                 .buttonDown = false});
-            clickEvents_.truncate_back(maximumEventBuffer);
-            return true;
-        }
-    } else if (std::holds_alternative<MouseMoveEvent>(event)) {
-        mousePosition_ = *context.mouse_position(event, interfaceScale) - screen_position();
+    auto hasRoom = [this](auto& events) {
+        // The limit may have shrunk since the last event. Keep the earliest entries.
+        events.truncate_back(maximumEventBuffer);
+        return events.size() < maximumEventBuffer;
+    };
+    auto toLocal = [this](Vec2F const& pixels) {
+        auto point = ignoreInterfaceScale_ ? Vec2I(pixels) : Vec2I(pixels / context().interface_scale());
+        return point - screen_position();
+    };
+
+    if (std::holds_alternative<MouseMoveEvent>(event)) {
+        mousePosition_ = toLocal(std::get<MouseMoveEvent>(event).mousePosition);
         return false;
-    } else if (std::holds_alternative<KeyDownEvent>(event)) {
-        auto const& keyDown = std::get<KeyDownEvent>(event);
-        if (captureKeyboard_) {
-            keyEvents_.push_back({.key = keyDown.key, .keyDown = true});
+    }
+    if (captureMouse_ && std::holds_alternative<MouseButtonDownEvent>(event)) {
+        auto const& down = std::get<MouseButtonDownEvent>(event);
+        // Widget bounds and ancestor clipping always use interface coordinates.
+        Vec2I hit(down.mousePosition / context().interface_scale());
+        if (in_member(hit)) {
+            if (hasRoom(clickEvents_)) {
+                auto position = ignoreInterfaceScale_ ? Vec2I(down.mousePosition) : hit;
+                clickEvents_.push_back({.position = position - screen_position(),
+                                        .button = down.mouseButton,
+                                        .buttonDown = true});
+            }
             return true;
         }
-    } else if (std::holds_alternative<KeyUpEvent>(event)) {
-        auto const& keyUp = std::get<KeyUpEvent>(event);
-        if (captureKeyboard_) {
-            keyEvents_.push_back({.key = keyUp.key, .keyDown = false});
-            keyEvents_.truncate_back(maximumEventBuffer);
-            return true;
+    } else if (captureMouse_ && std::holds_alternative<MouseButtonUpEvent>(event)) {
+        // Releases are captured even outside the widget.
+        if (hasRoom(clickEvents_)) {
+            auto const& up = std::get<MouseButtonUpEvent>(event);
+            clickEvents_.push_back({.position = toLocal(up.mousePosition),
+                                    .button = up.mouseButton,
+                                    .buttonDown = false});
         }
+        return true;
+    } else if (captureKeyboard_ && std::holds_alternative<KeyDownEvent>(event)) {
+        if (hasRoom(keyEvents_))
+            keyEvents_.push_back({.key = std::get<KeyDownEvent>(event).key, .keyDown = true});
+        return true;
+    } else if (captureKeyboard_ && std::holds_alternative<KeyUpEvent>(event)) {
+        if (hasRoom(keyEvents_))
+            keyEvents_.push_back({.key = std::get<KeyUpEvent>(event).key, .keyDown = false});
+        return true;
     }
 
     return Widget::send_event(event);
@@ -271,77 +283,92 @@ std::expected<KeyboardCaptureMode, StarException> CanvasWidget::keyboard_capture
 }
 
 std::expected<void, StarException> CanvasWidget::render_impl() {
-    auto offset = Vec2F(screen_position());
-    auto renderer = context().renderer();
-    if (!renderer)
-        return std::unexpected(std::move(renderer.error()));
-    auto& target = renderer->get();
-    auto priorClip = target.scissor_rect();
-    bool changedClip = false;
-    auto setClip = [&](std::optional<RectF> const& local) -> std::expected<void, StarException> {
-        auto clip = priorClip;
-        if (local) {
-            auto physical = local->translated(offset);
-            if (!ignoreInterfaceScale_)
-                physical.scale(context().interface_scale());
-            RectI pixels(physical);
-            if (priorClip)
-                pixels.limit(*priorClip);
-            clip = RectI(pixels.min(), pixels.max().piecewise_max(pixels.min()));
+    if (renderOps_.empty())
+        return {};
+
+    struct Replay {
+        CanvasWidget& canvas;
+        GuiContext& gui;
+        Vec2F offset;
+        float scale;
+        Vec2F scaledOffset{offset * scale};
+        std::optional<std::reference_wrapper<Renderer>> clipTarget{};
+        std::optional<RectI> priorClip{};
+        bool restoreClip{};
+
+        auto operator()(ImageOp const& op) const {
+            return canvas.render_image(offset, op.image, op.position, op.scale, op.color,
+                                       op.centered, scale);
         }
-        changedClip = true;
-        return target.set_scissor_rect(clip);
+        auto operator()(ImageRectOp const& op) const {
+            return canvas.render_image_rect(offset, op.image, op.texCoords, op.screenCoords,
+                                            op.color, scale);
+        }
+        auto operator()(TiledImageOp const& op) const {
+            return canvas.render_tiled_image(offset, op.image, op.textureScale, op.offset,
+                                             op.screenCoords, op.color, scale);
+        }
+        auto operator()(TextOp const& op) const {
+            return canvas.render_text(offset, op.text, op.position, op.style);
+        }
+        auto operator()(RectOp const& op) const {
+            return gui.draw_quad(op.coords.scaled(scale).translated(scaledOffset), op.color);
+        }
+        // Line and drawable strokes use physical pixels; only polygon strokes scale.
+        auto operator()(DrawableOp const& op) const {
+            return gui.draw_drawable(op.drawable, scaledOffset + op.screenPos * scale, scale,
+                                     Vec4B::filled(255), 1.0f);
+        }
+        auto operator()(LineOp const& op) const {
+            return gui.draw_line(scaledOffset + op.begin * scale, scaledOffset + op.end * scale,
+                                 op.color, op.width);
+        }
+        auto operator()(PolyOp const& op) const {
+            return gui.draw_poly_lines(op.poly, op.color, op.width, offset, scale);
+        }
+        auto operator()(TrianglesOp const& op) const {
+            return gui.draw_triangles(op.triangles, op.color, offset, scale);
+        }
+
+        std::expected<void, StarException> set_clip(std::optional<RectF> const& local) {
+            if (!clipTarget) {
+                auto target = gui.renderer();
+                if (!target)
+                    return std::unexpected(std::move(target.error()));
+                clipTarget = *target;
+                priorClip = clipTarget->get().scissor_rect();
+            }
+            auto clip = priorClip;
+            if (local) {
+                RectI pixels(local->translated(offset).scaled(scale));
+                if (priorClip)
+                    pixels.limit(*priorClip);
+                clip = RectI(pixels.min(), pixels.max().piecewise_max(pixels.min()));
+            }
+            auto result = clipTarget->get().set_scissor_rect(clip);
+            // A failed set may have mutated the renderer; retain the original clip for recovery.
+            restoreClip = !result || local.has_value();
+            return result;
+        }
+        auto operator()(PushClipOp const& op) {
+            return set_clip(op.rect);
+        }
+        auto operator()(PopClipOp const& op) {
+            return set_clip(op.rect);
+        }
     };
+
+    auto& gui = context();
+    Replay frame{*this, gui, Vec2F(screen_position()),
+                 ignoreInterfaceScale_ ? 1.0f : gui.interface_scale()};
     std::expected<void, StarException> rendered;
     for (auto const& op : renderOps_) {
-        auto result = std::visit(
-            [&](auto const& args) -> std::expected<void, StarException> {
-                using T = std::remove_cvref_t<decltype(args)>;
-                if constexpr (std::is_same_v<T, ImageOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_image, this, offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, ImageRectOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_image_rect, this,
-                                                      offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, DrawableOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_drawable, this, offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, TiledImageOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_tiled_image, this,
-                                                      offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, LineOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_line, this, offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, RectOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_rect, this, offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, PolyOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_poly, this, offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, TrianglesOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_triangles, this,
-                                                      offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, TextOp>)
-                    return std::apply(std::bind_front(&CanvasWidget::render_text, this, offset),
-                                      args);
-                else if constexpr (std::is_same_v<T, PushClipOp>)
-                    return setClip(args.rect);
-                else if constexpr (std::is_same_v<T, PopClipOp>)
-                    return setClip(args.rect);
-                else
-                    return {};
-            },
-            op);
-        if (!result) {
-            rendered = std::unexpected(std::move(result.error()));
+        rendered = std::visit(frame, op);
+        if (!rendered)
             break;
-        }
     }
-    if (changedClip) {
-        auto restored = target.set_scissor_rect(priorClip);
+    if (frame.restoreClip) {
+        auto restored = frame.clipTarget->get().set_scissor_rect(frame.priorClip);
         if (!restored) {
             if (!rendered)
                 return std::unexpected(rendered.error().with_context(
@@ -353,154 +380,132 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
     return rendered;
 }
 
-std::expected<void, StarException> CanvasWidget::render_image(Vec2F const& renderingOffset,
-                                                              String const& texName,
-                                                              Vec2F const& position, float scale,
-                                                              Vec4B const& color, bool centered) {
-    auto& context = this->context();
-    auto textureSize = context.texture_size(texName);
-    if (!textureSize)
-        return std::unexpected(std::move(textureSize.error()));
-    auto texSize = Vec2F(*textureSize);
-    Vec2F pos = centered ? (position - scale * texSize / 2.0f) : position;
-
-    RectF screenCoords;
-    if (ignoreInterfaceScale_)
-        screenCoords = RectF::with_size(renderingOffset + pos, texSize * scale);
-    else
-        screenCoords = RectF::with_size(renderingOffset * context.interface_scale() +
-                                            pos * context.interface_scale(),
-                                        texSize * scale * context.interface_scale());
-
-    return context.draw_quad(texName, screenCoords, color);
+namespace {
+std::expected<TexturePtr, StarException> canvas_texture(GuiContext& context, String const& name) {
+    auto textures = context.asset_texture_group();
+    if (!textures)
+        return std::unexpected(std::move(textures.error()));
+    return textures->get().load_texture(name);
 }
 
-std::expected<void, StarException> CanvasWidget::render_image_rect(Vec2F const& renderingOffset,
-                                                                   String const& texName,
-                                                                   RectF const& texCoords,
-                                                                   RectF const& screenCoords,
-                                                                   Vec4B const& color) {
-    auto& context = this->context();
-    if (ignoreInterfaceScale_)
-        return context.draw_quad(texName, texCoords, screenCoords.translated(renderingOffset),
-                                 color);
-    return context.draw_quad(texName, texCoords,
-                             screenCoords.scaled(context.interface_scale())
-                                 .translated(renderingOffset * context.interface_scale()),
-                             color);
+void append_canvas_image(List<RenderPrimitive>& draws, TexturePtr texture, RectF const& uv,
+                         RectF const& screen, Vec4B const& color) {
+    draws.emplace_back(std::in_place_type<RenderQuad>, std::move(texture), screen.min(), uv.min(),
+                       Vec2F(screen.x_max(), screen.y_min()), Vec2F(uv.x_max(), uv.y_min()),
+                       screen.max(), uv.max(), Vec2F(screen.x_min(), screen.y_max()),
+                       Vec2F(uv.x_min(), uv.y_max()), color);
+}
+}  // namespace
+
+std::expected<void, StarException>
+CanvasWidget::render_image(Vec2F const& renderingOffset, String const& texName,
+                           Vec2F const& position, float scale, Vec4B const& color, bool centered,
+                           float interfaceScale) {
+    auto target = context().renderer();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    auto texture = canvas_texture(context(), texName);
+    if (!texture)
+        return std::unexpected(std::move(texture.error()));
+    Vec2F texSize((*texture)->size());
+    auto size = texSize * scale;
+    auto pos = centered ? position - size / 2.0f : position;
+    auto screen = RectF::with_size(renderingOffset * interfaceScale + pos * interfaceScale,
+                                   size * interfaceScale);
+    append_canvas_image(target->get().immediate_primitives(), std::move(*texture),
+                        RectF({}, texSize), screen, color);
+    return {};
 }
 
-std::expected<void, StarException> CanvasWidget::render_drawable(Vec2F const& renderingOffset,
-                                                                 Drawable const& drawable,
-                                                                 Vec2F const& screenPos) {
-    auto& context = this->context();
-    if (ignoreInterfaceScale_)
-        return context.draw_drawable(drawable, renderingOffset + screenPos, 1);
-    // Canvas drawable strokes stay in physical pixels, even when their geometry scales.
-    float scale = context.interface_scale();
-    return context.draw_drawable(drawable, renderingOffset * scale + screenPos * scale, scale,
-                                 Vec4B::filled(255), 1.0f);
+std::expected<void, StarException>
+CanvasWidget::render_image_rect(Vec2F const& renderingOffset, String const& texName,
+                                RectF const& texCoords, RectF const& screenCoords,
+                                Vec4B const& color, float interfaceScale) {
+    auto target = context().renderer();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    auto texture = canvas_texture(context(), texName);
+    if (!texture)
+        return std::unexpected(std::move(texture.error()));
+    auto screen = screenCoords.scaled(interfaceScale).translated(renderingOffset * interfaceScale);
+    append_canvas_image(target->get().immediate_primitives(), std::move(*texture), texCoords,
+                        screen, color);
+    return {};
 }
 
 std::expected<void, StarException>
 CanvasWidget::render_tiled_image(Vec2F const& renderingOffset, String const& texName,
                                  float textureScale, Vec2D const& offset, RectF const& screenCoords,
-                                 Vec4B const& color) {
-    auto& context = this->context();
-    auto textureSize = context.texture_size(texName);
-    if (!textureSize)
-        return std::unexpected(std::move(textureSize.error()));
-    Vec2F texSize(*textureSize);
-    Vec2F texScaledSize = texSize * textureScale;
-    Vec2I textureCount =
-        Vec2I::ceil(screenCoords.size().piecewise_divide(texScaledSize)) + Vec2I(2, 2);
-    Vec2F screenLowerLeft =
-        screenCoords.min() -
-        Vec2F(positive_mod<double>(texScaledSize[0] - offset[0], texScaledSize[0]),
-              positive_mod<double>(texScaledSize[1] - offset[1], texScaledSize[1]));
+                                 Vec4B const& color, float interfaceScale) {
+    auto finite = classify_finite(textureScale, interfaceScale, offset[0], offset[1],
+                                  screenCoords.x_min(), screenCoords.y_min(), screenCoords.x_max(),
+                                  screenCoords.y_max());
+    if (std::ranges::contains(finite, false) || textureScale <= 0 || interfaceScale <= 0)
+        return std::unexpected(GuiException("Canvas tiling requires finite coordinates and "
+                                            "finite positive scales"));
+    if (screenCoords.is_empty())
+        return {};
 
-    for (int x = 0; x < textureCount[0]; ++x) {
-        for (int y = 0; y < textureCount[1]; ++y) {
-            Vec2F screenPos = screenLowerLeft + texScaledSize.piecewise_multiply(
-                                                    {static_cast<float>(x), static_cast<float>(y)});
-            RectF screenRect = RectF::with_size(screenPos, texScaledSize);
+    auto target = context().renderer();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    auto& renderer = target->get();
+    RectD visible({}, Vec2D(renderer.screen_size()));
+    if (auto clip = renderer.scissor_rect())
+        visible.limit(RectD(*clip));
+    visible.scale(1.0 / interfaceScale);
+    visible.translate(-Vec2D(renderingOffset));
+    visible.limit(RectD(screenCoords));
+    if (visible.is_empty())
+        return {};
 
-            RectF limitedScreenRect;
-            limitedScreenRect.set_x_min(std::max(screenRect.x_min(), screenCoords.x_min()));
-            limitedScreenRect.set_y_min(std::max(screenRect.y_min(), screenCoords.y_min()));
-            limitedScreenRect.set_x_max(std::min(screenRect.x_max(), screenCoords.x_max()));
-            limitedScreenRect.set_y_max(std::min(screenRect.y_max(), screenCoords.y_max()));
+    auto texture = canvas_texture(context(), texName);
+    if (!texture)
+        return std::unexpected(std::move(texture.error()));
+    auto scaled = Vec2F((*texture)->size()) * textureScale;
+    if (std::ranges::contains(classify_finite(scaled[0], scaled[1]), false) || scaled[0] <= 0 ||
+        scaled[1] <= 0)
+        return std::unexpected(GuiException("Canvas tile dimensions must be finite and positive"));
 
-            RectF limitedTexRect =
-                limitedScreenRect.translated(-screenPos).scaled(1 / textureScale);
+    // Reduce the original anchor and offset separately so clipping a distant rectangle or
+    // scrolling by many periods does not lose the visible tile phase.
+    Vec2D step(scaled);
+    Vec2D origin;
+    Vec2I first, end;
+    constexpr int MAX_VISIBLE_TILES = 1 << 20;
+    int remaining = MAX_VISIBLE_TILES;
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        double period = step[axis];
+        double anchor = std::fmod(screenCoords.min()[axis], period);
+        double phase = std::fmod(visible.min()[axis] - anchor - std::fmod(offset[axis], period),
+                                 period);
+        origin[axis] = visible.min()[axis] - phase;
+        first[axis] = phase < 0 ? -1 : 0;
+        double count = std::ceil((visible.max()[axis] - origin[axis]) / period) - first[axis];
+        if (count < 1 || count > remaining)
+            return std::unexpected(GuiException("Canvas tiled image exceeds visible tile limit"));
+        int tiles = static_cast<int>(count);
+        end[axis] = first[axis] + tiles;
+        remaining /= tiles;
+    }
 
-            if (limitedScreenRect.is_empty())
+    auto& draws = renderer.immediate_primitives();
+    double inverseScale = 1.0 / textureScale;
+    for (int x = first[0]; x < end[0]; ++x) {
+        double left = origin[0] + x * step[0];
+        double right = origin[0] + (x + 1) * step[0];
+        for (int y = first[1]; y < end[1]; ++y) {
+            double bottom = origin[1] + y * step[1];
+            double top = origin[1] + (y + 1) * step[1];
+            auto tile = RectD(left, bottom, right, top).limited(visible);
+            RectF screen(tile.translated(Vec2D(renderingOffset)).scaled(interfaceScale));
+            if (screen.is_empty())
                 continue;
-
-            auto result =
-                ignoreInterfaceScale_
-                    ? context.draw_quad(texName, limitedTexRect,
-                                        limitedScreenRect.translated(renderingOffset), color)
-                    : context.draw_quad(texName, limitedTexRect,
-                                        limitedScreenRect.translated(renderingOffset)
-                                            .scaled(context.interface_scale()),
-                                        color);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            RectF uv(tile.translated({-left, -bottom}).scaled(inverseScale));
+            append_canvas_image(draws, *texture, uv, screen, color);
         }
     }
     return {};
-}
-
-std::expected<void, StarException> CanvasWidget::render_line(Vec2F const& renderingOffset,
-                                                             Vec2F const& begin, Vec2F const end,
-                                                             Vec4B const& color, float lineWidth) {
-    auto& context = this->context();
-    if (ignoreInterfaceScale_)
-        return context.draw_line(renderingOffset + begin, renderingOffset + end, color, lineWidth);
-    else {
-        return context.draw_line(renderingOffset * context.interface_scale() +
-                                     begin * context.interface_scale(),
-                                 renderingOffset * context.interface_scale() +
-                                     end * context.interface_scale(),
-                                 color, lineWidth);
-    }
-}
-
-std::expected<void, StarException>
-CanvasWidget::render_rect(Vec2F const& renderingOffset, RectF const& coords, Vec4B const& color) {
-    auto& context = this->context();
-    if (ignoreInterfaceScale_)
-        return context.draw_quad(coords.translated(renderingOffset), color);
-    return context.draw_quad(coords.scaled(context.interface_scale())
-                                 .translated(renderingOffset * context.interface_scale()),
-                             color);
-}
-
-std::expected<void, StarException> CanvasWidget::render_poly(Vec2F const& renderingOffset,
-                                                             PolyF poly, Vec4B const& color,
-                                                             float lineWidth) {
-    auto& context = this->context();
-    poly.translate(renderingOffset);
-    if (ignoreInterfaceScale_)
-        return context.draw_poly_lines(poly, color, lineWidth);
-    return context.draw_interface_poly_lines(poly, color, lineWidth);
-}
-
-std::expected<void, StarException>
-CanvasWidget::render_triangles(Vec2F const& renderingOffset,
-                               List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles,
-                               Vec4B const& color) {
-    auto& context = (this->context());
-    auto translated =
-        triangles.transformed([&renderingOffset](std::tuple<Vec2F, Vec2F, Vec2F> const& poly) {
-            return std::tuple<Vec2F, Vec2F, Vec2F>(std::get<0>(poly) + renderingOffset,
-                                                   std::get<1>(poly) + renderingOffset,
-                                                   std::get<2>(poly) + renderingOffset);
-        });
-    if (ignoreInterfaceScale_)
-        return context.draw_triangles(translated, color);
-    return context.draw_interface_triangles(translated, color);
 }
 
 std::expected<void, StarException> CanvasWidget::render_text(Vec2F const& renderingOffset,
@@ -508,20 +513,12 @@ std::expected<void, StarException> CanvasWidget::render_text(Vec2F const& render
                                                              TextPositioning const& position,
                                                              TextStyle const& style) {
     auto& context = this->context();
-    auto applied =
-        context.set_text_style(style, ignoreInterfaceScale_ ? 1 : context.interface_scale());
-    if (!applied)
-        return std::unexpected(std::move(applied.error()));
-    TextPositioning translatedPosition = position;
-    translatedPosition.pos += renderingOffset;
-    auto result = ignoreInterfaceScale_ ? context.render_text(s, translatedPosition)
-                                        : context.render_interface_text(s, translatedPosition);
-    auto cleared = context.clear_text_style();
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    if (!cleared)
-        return std::unexpected(std::move(cleared.error()));
-    return {};
+    return with_canvas_text_style(context, style, ignoreInterfaceScale_, [&] {
+        auto translatedPosition = position;
+        translatedPosition.pos += renderingOffset;
+        return ignoreInterfaceScale_ ? context.render_text(s, translatedPosition)
+                                     : context.render_interface_text(s, translatedPosition);
+    }).transform([](RectF const&) {});
 }
 
 }  // namespace Star

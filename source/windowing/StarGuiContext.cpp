@@ -356,38 +356,54 @@ std::expected<void, StarException> GuiContext::draw_drawable(Drawable const& dra
                                                      drawable.color * Color::rgba(color));
 }
 
+static void append_line(List<RenderPrimitive>& primitives, Vec2F const& begin, Vec2F const& end,
+                        Vec4B const& color, float lineWidth) {
+    Vec2F left = vnorm(end - begin).rot90() * lineWidth / 2.0f;
+    primitives.emplace_back(std::in_place_type<RenderQuad>, begin + left, begin - left, end - left,
+                            end + left, color, 0.0f);
+}
+
 std::expected<void, StarException> GuiContext::draw_line(Vec2F const& begin, Vec2F const end,
                                                          Vec4B const& color, float lineWidth) {
     auto target = renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
-    Vec2F left = vnorm(Vec2F(end) - Vec2F(begin)).rot90() * lineWidth / 2.0f;
-    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(),
-                                                      begin + left, begin - left, end - left,
-                                                      end + left, color, 0.0f);
+    append_line(target->get().immediate_primitives(), begin, end, color, lineWidth);
     return {};
 }
 
 std::expected<void, StarException>
-GuiContext::draw_poly_lines(PolyF const& poly, Vec4B const& color, float lineWidth) {
-    for (std::size_t i = 0; i < poly.sides(); ++i) {
-        auto drawn = draw_line(poly.vertex(i), poly.vertex(i + 1), color, lineWidth);
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+GuiContext::draw_poly_lines(PolyF const& poly, Vec4B const& color, float lineWidth,
+                            Vec2F const& offset, float pixelRatio) {
+    auto const& vertices = poly.vertices();
+    if (vertices.empty())
+        return {};
+    auto target = renderer();
+    if (!target)
+        return std::unexpected(std::move(target.error()));
+    auto& primitives = target->get().immediate_primitives();
+    auto width = lineWidth * pixelRatio;
+    auto first = (vertices[0] + offset) * pixelRatio;
+    auto begin = first;
+    for (std::size_t i = 1; i < vertices.size(); ++i) {
+        auto end = (vertices[i] + offset) * pixelRatio;
+        append_line(primitives, begin, end, color, width);
+        begin = end;
     }
+    append_line(primitives, begin, first, color, width);
     return {};
 }
 
 std::expected<void, StarException>
 GuiContext::draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles,
-                           Vec4B const& color) {
+                           Vec4B const& color, Vec2F const& offset, float pixelRatio) {
     auto target = renderer();
     if (!target)
         return std::unexpected(std::move(target.error()));
-    for (auto const& poly : triangles)
-        target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderTriangle>(),
-                                                          std::get<0>(poly), std::get<1>(poly),
-                                                          std::get<2>(poly), color, 0.0f);
+    auto& primitives = target->get().immediate_primitives();
+    for (auto const& [a, b, c] : triangles)
+        primitives.emplace_back(std::in_place_type<RenderTriangle>, (a + offset) * pixelRatio,
+                                (b + offset) * pixelRatio, (c + offset) * pixelRatio, color, 0.0f);
     return {};
 }
 
@@ -407,9 +423,8 @@ std::expected<void, StarException> GuiContext::draw_interface_line(Vec2F const& 
 }
 
 std::expected<void, StarException>
-GuiContext::draw_interface_poly_lines(PolyF poly, Vec4B const& color, float lineWidth) {
-    poly.scale(interface_scale());
-    return draw_poly_lines(poly, color, lineWidth * interface_scale());
+GuiContext::draw_interface_poly_lines(PolyF const& poly, Vec4B const& color, float lineWidth) {
+    return draw_poly_lines(poly, color, lineWidth, {}, interface_scale());
 }
 
 std::expected<void, StarException>
@@ -454,18 +469,6 @@ std::expected<void, StarException> GuiContext::draw_interface_quad(AssetPath con
                                                                    RectF const& screenCoords,
                                                                    Vec4B const& color) {
     return draw_quad(texName, texCoords, screenCoords.scaled(interface_scale()), color);
-}
-
-std::expected<void, StarException>
-GuiContext::draw_interface_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles,
-                                     Vec4B const& color) {
-    return draw_triangles(triangles.transformed([this](
-                                                    std::tuple<Vec2F, Vec2F, Vec2F> const& poly) {
-        return std::tuple<Vec2F, Vec2F, Vec2F>(std::get<0>(poly) * interface_scale(),
-                                               std::get<1>(poly) * interface_scale(),
-                                               std::get<2>(poly) * interface_scale());
-    }),
-                          color);
 }
 
 std::expected<void, StarException>

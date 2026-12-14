@@ -1,36 +1,28 @@
 module;
 import std;
 import star.type_identity;
-import star.json;
-
+import star.format;
 import star.vector;
-import star.casting;
 import star.input_event;
-import star.color;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
 import star.text;
 import star.poly;
-import star.asset_path;
 import star.text_painter;
 import star.drawable;
 import star.widget;
 
-import star.format;
 namespace Star {
 
-// Very simple Widget that allows easy drawing to its surface, to easily tie a
-// simplified rendering / input context into the regular widget / GuiReader
-// system.
+// Retains drawing commands until clear() and replays them in the current widget layout.
 class CanvasWidget : public Widget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
+    using TriangleList = List<std::tuple<Vec2F, Vec2F, Vec2F>>;
+
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<CanvasWidget, Widget>(*this, query);
     }
@@ -41,7 +33,7 @@ public:
     struct ClickEvent {
         Vec2I position;
         MouseButton button;
-        // True when button down, false when key up
+        // True when button down, false when button up
         bool buttonDown;
     };
 
@@ -51,8 +43,9 @@ public:
         bool keyDown;
     };
 
-    unsigned maximumEventBuffer = 16;
+    unsigned maximumEventBuffer{16};
 
+    CanvasWidget(ConstructionKey, GuiContext& context);
     [[nodiscard]] static std::expected<std::shared_ptr<CanvasWidget>, StarException>
     create(GuiContext& context);
 
@@ -85,11 +78,11 @@ public:
     [[nodiscard]] std::expected<void, StarException> pop_clip_rect();
 
     void draw_image(String texName, Vec2F const& position, float scale = 1.0f,
-                    Vec4B const& color = Vec4B(255, 255, 255, 255));
+                    Vec4B const& color = Vec4B::filled(255));
     void draw_image_rect(String texName, RectF const& texCoords, RectF const& screenCoords,
                          Vec4B const& color);
     void draw_image_centered(String texName, Vec2F const& position, float scale = 1.0f,
-                             Vec4B const& color = Vec4B(255, 255, 255, 255));
+                             Vec4B const& color = Vec4B::filled(255));
 
     void draw_drawable(Drawable drawable, Vec2F const& screenPos, float scale = 1,
                        Vec2F const& translation = Vec2F(), float finalScale = 1);
@@ -101,68 +94,92 @@ public:
     void draw_tiled_image(String texName, float textureScale, Vec2D const& offset,
                           RectF const& screenCoords, Vec4B const& color = Vec4B::filled(255));
 
-    void draw_line(Vec2F const& begin, Vec2F const end,
-                   Vec4B const& color = Vec4B(255, 255, 255, 255), float lineWidth = 1.0f);
-    void draw_rect(RectF const& coords, Vec4B const& color = Vec4B(255, 255, 255, 255));
-    void draw_poly(PolyF const& poly, Vec4B const& color = Vec4B(255, 255, 255, 255),
+    void draw_line(Vec2F const& begin, Vec2F const& end, Vec4B const& color = Vec4B::filled(255),
                    float lineWidth = 1.0f);
-    void draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& poly,
-                        Vec4B const& color = Vec4B(255, 255, 255, 255));
+    void draw_rect(RectF const& coords, Vec4B const& color = Vec4B::filled(255));
+    void draw_poly(PolyF poly, Vec4B const& color = Vec4B::filled(255), float lineWidth = 1.0f);
+    void draw_triangles(TriangleList triangles, Vec4B const& color = Vec4B::filled(255));
 
-    void draw_text(String s, TextPositioning position, unsigned fontSize,
-                   Vec4B const& color = Vec4B(255, 255, 255, 255), FontMode mode = FontMode::Normal,
-                   float lineSpacing = Star::DEFAULT_LINE_SPACING, String font = "",
-                   String processingDirectives = "");
     void draw_text(String s, TextPositioning position, TextStyle style);
     // Returns layout bounds in Canvas-local units without queuing a draw operation.
     [[nodiscard]] std::expected<RectF, StarException>
     measure_text(String const& s, TextPositioning const& position, TextStyle const& style) const;
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
-
+private:
     [[nodiscard]] std::expected<void, StarException>
     render_image(Vec2F const& renderingOffset, String const& texName, Vec2F const& position,
-                 float scale, Vec4B const& color, bool centered);
+                 float scale, Vec4B const& color, bool centered, float interfaceScale);
     [[nodiscard]] std::expected<void, StarException>
     render_image_rect(Vec2F const& renderingOffset, String const& texName, RectF const& texCoords,
-                      RectF const& screenCoords, Vec4B const& color);
-    [[nodiscard]] std::expected<void, StarException>
-    render_drawable(Vec2F const& renderingOffset, Drawable const& drawable, Vec2F const& screenPos);
+                      RectF const& screenCoords, Vec4B const& color, float interfaceScale);
     [[nodiscard]] std::expected<void, StarException>
     render_tiled_image(Vec2F const& renderingOffset, String const& texName, float textureScale,
-                       Vec2D const& offset, RectF const& screenCoords, Vec4B const& color);
-    [[nodiscard]] std::expected<void, StarException>
-    render_line(Vec2F const& renderingOffset, Vec2F const& begin, Vec2F const end,
-                Vec4B const& color, float lineWidth);
-    [[nodiscard]] std::expected<void, StarException>
-    render_rect(Vec2F const& renderingOffset, RectF const& coords, Vec4B const& color);
-    [[nodiscard]] std::expected<void, StarException>
-    render_poly(Vec2F const& renderingOffset, PolyF poly, Vec4B const& color, float lineWidth);
-    [[nodiscard]] std::expected<void, StarException>
-    render_triangles(Vec2F const& renderingOffset,
-                     List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles, Vec4B const& color);
+                       Vec2D const& offset, RectF const& screenCoords, Vec4B const& color,
+                       float interfaceScale);
     [[nodiscard]] std::expected<void, StarException> render_text(Vec2F const& renderingOffset,
                                                                  String const& s,
                                                                  TextPositioning const& position,
                                                                  TextStyle const& style);
-private:
-    explicit CanvasWidget(GuiContext& context);
-    bool ignoreInterfaceScale_;
-    bool captureKeyboard_;
-    bool captureMouse_;
-    Vec2I mousePosition_;
+
+    bool ignoreInterfaceScale_{};
+    bool captureKeyboard_{};
+    bool captureMouse_{};
+    Vec2I mousePosition_{};
     List<ClickEvent> clickEvents_;
     List<KeyEvent> keyEvents_;
 
-    using RectOp = std::tuple<RectF, Vec4B>;
-    using ImageOp = std::tuple<String, Vec2F, float, Vec4B, bool>;
-    using ImageRectOp = std::tuple<String, RectF, RectF, Vec4B>;
-    using DrawableOp = std::tuple<Drawable, Vec2F>;
-    using TiledImageOp = std::tuple<String, float, Vec2D, RectF, Vec4B>;
-    using LineOp = std::tuple<Vec2F, Vec2F, Vec4B, float>;
-    using PolyOp = std::tuple<PolyF, Vec4B, float>;
-    using TrianglesOp = std::tuple<List<std::tuple<Vec2F, Vec2F, Vec2F>>, Vec4B>;
-    using TextOp = std::tuple<String, TextPositioning, TextStyle>;
+    struct RectOp {
+        RectF coords;
+        Vec4B color;
+    };
+    struct ImageOp {
+        String image;
+        Vec2F position;
+        float scale;
+        Vec4B color;
+        bool centered;
+    };
+    struct ImageRectOp {
+        String image;
+        RectF texCoords;
+        RectF screenCoords;
+        Vec4B color;
+    };
+    struct DrawableOp {
+        Drawable drawable;
+        Vec2F screenPos;
+
+        DrawableOp(Drawable&& source, Vec2F const& position, float scale,
+                   Vec2F const& translation, float finalScale);
+    };
+    struct TiledImageOp {
+        String image;
+        float textureScale;
+        Vec2D offset;
+        RectF screenCoords;
+        Vec4B color;
+    };
+    struct LineOp {
+        Vec2F begin;
+        Vec2F end;
+        Vec4B color;
+        float width;
+    };
+    struct PolyOp {
+        PolyF poly;
+        Vec4B color;
+        float width;
+    };
+    struct TrianglesOp {
+        TriangleList triangles;
+        Vec4B color;
+    };
+    struct TextOp {
+        String text;
+        TextPositioning position;
+        TextStyle style;
+    };
     struct PushClipOp {
         RectF rect;
         std::optional<std::size_t> parent;
@@ -171,9 +188,8 @@ private:
         std::optional<RectF> rect;
     };
 
-    using RenderOp =
-        std::variant<std::monostate, RectOp, ImageOp, ImageRectOp, DrawableOp, TiledImageOp, LineOp,
-                     PolyOp, TrianglesOp, TextOp, PushClipOp, PopClipOp>;
+    using RenderOp = std::variant<RectOp, ImageOp, ImageRectOp, DrawableOp, TiledImageOp, LineOp,
+                                  PolyOp, TrianglesOp, TextOp, PushClipOp, PopClipOp>;
     List<RenderOp> renderOps_;
     std::optional<std::size_t> clipHead_;
 };

@@ -1770,6 +1770,38 @@ std::expected<void, StarException> MainInterface::pre_update(float) {
     return player->set_busy_state(*focused ? PlayerBusyState::Chatting : PlayerBusyState::None);
 }
 
+namespace {
+
+template <typename Visit>
+std::expected<void, StarException>
+visit_interface_canvases(GuiContext& context,
+                         StringMap<std::shared_ptr<CanvasWidget>> const& canvases, Visit visit) {
+    if (canvases.empty())
+        return {};
+    auto size = context.window_size();
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    Vec2I const pixels(*size);
+    auto const screenRect = RectI::with_size(Vec2I(), pixels);
+    std::optional<Vec2I> scaled;
+    for (auto const& entry : canvases) {
+        auto& canvas = *entry.second;
+        canvas.set_position(Vec2I());
+        if (canvas.ignore_interface_scale()) {
+            canvas.set_size(pixels);
+        } else {
+            if (!scaled)
+                scaled = Vec2I::ceil(Vec2F(*size) / context.interface_scale());
+            canvas.set_size(*scaled);
+        }
+        if (auto result = visit(canvas, screenRect); !result)
+            return result;
+    }
+    return {};
+}
+
+}  // namespace
+
 std::expected<void, StarException> MainInterface::update(float dt) {
     debugSpatialClearDue_ |= debugSpatialClearTimer_.wrap_tick(dt);
     debugMapClearDue_ |= debugMapClearTimer_.wrap_tick(dt);
@@ -2028,18 +2060,9 @@ std::expected<void, StarException> MainInterface::update(float dt) {
         }
     }
 
-    for (auto&& pair : canvases_) {
-        pair.second->set_position(Vec2I());
-        auto size = pair.second->ignore_interface_scale() ? context().window_size()
-                                                          : context().window_interface_size();
-        if (!size)
-            return std::unexpected(std::move(size.error()));
-        pair.second->set_size(Vec2I(*size));
-        auto updated = pair.second->update(dt);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
-    }
-    return {};
+    return visit_interface_canvases(context(), canvases_, [dt](CanvasWidget& canvas, RectI const&) {
+        return canvas.update(dt);
+    });
 }
 
 std::expected<void, StarException>
@@ -2069,21 +2092,12 @@ std::expected<void, StarException> MainInterface::render() {
         return std::unexpected(std::move(result.error()));
     if (auto result = render_debug_(); !result)
         return std::unexpected(std::move(result.error()));
-    auto size = context().window_size();
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    RectI screenRect = RectI::with_size(Vec2I(), Vec2I(*size));
-    for (auto&& pair : canvases_) {
-        pair.second->set_position(Vec2I());
-        auto canvasSize = pair.second->ignore_interface_scale() ? context().window_size()
-                                                                : context().window_interface_size();
-        if (!canvasSize)
-            return std::unexpected(std::move(canvasSize.error()));
-        pair.second->set_size(Vec2I(*canvasSize));
-        auto rendered = pair.second->render(screenRect);
-        if (!rendered)
-            return std::unexpected(std::move(rendered.error()));
-    }
+    auto canvases = visit_interface_canvases(
+        context(), canvases_, [](CanvasWidget& canvas, RectI const& screenRect) {
+            return canvas.render(screenRect);
+        });
+    if (!canvases)
+        return canvases;
     if (auto rendered = render_windows_(); !rendered)
         return std::unexpected(std::move(rendered.error()));
     return render_cursor_();
@@ -2196,21 +2210,22 @@ std::expected<void, StarException> MainInterface::warp_to(WarpAction const& warp
 
 std::expected<std::shared_ptr<CanvasWidget>, StarException>
 MainInterface::fetch_canvas(String const& canvasName, bool ignoreInterfaceScale) {
-    if (auto existing = canvases_.find_ref(canvasName)) {
-        existing->get()->set_ignore_interface_scale(ignoreInterfaceScale);
-        return existing->get();
-    }
-    auto created = CanvasWidget::create(context());
-    if (!created)
-        return std::unexpected(std::move(created.error()));
     auto size = ignoreInterfaceScale ? context().window_size() : context().window_interface_size();
     if (!size)
         return std::unexpected(std::move(size.error()));
-    auto canvas = std::move(*created);
-    canvas->set_position(Vec2I());
+    std::shared_ptr<CanvasWidget> canvas;
+    if (auto existing = canvases_.find_ref(canvasName)) {
+        canvas = existing->get();
+    } else {
+        auto created = CanvasWidget::create(context());
+        if (!created)
+            return std::unexpected(std::move(created.error()));
+        canvas = std::move(*created);
+        canvas->set_position(Vec2I());
+        canvases_.emplace(canvasName, canvas);
+    }
     canvas->set_size(Vec2I(*size));
     canvas->set_ignore_interface_scale(ignoreInterfaceScale);
-    canvases_.emplace(canvasName, canvas);
     return canvas;
 }
 

@@ -1522,7 +1522,130 @@ void exercise_drawable_projection(GameTest& fixture, Application const& applicat
         else
             checkLine({70, 82}, {130, 78}, start);
     }
+
+    auto& surface = **canvas;
+    surface.clear();
+    gui.set_interface_scale(2);
+    String const tile = icon + "?crop=0;0;4;4";
+    ASSERT_TRUE(gui.texture_size(tile));
+    ASSERT_TRUE(gui.set_interface_scissor_rect(surface.screen_bound_rect()));
+    surface.draw_image(tile, {11, 13}, 0.5f, tint);
+    surface.draw_image_centered(tile, {11, 13}, 1.5f, start);
+    surface.draw_image_rect(tile, {1, 0, 3, 4}, {11, 13, 18, 22}, end);
+    surface.draw_tiled_image(tile, 1.5f, {-1.5, 3}, {11, 13, 23, 25}, tint);
+    auto checkImage = [&](std::size_t index, RectF screen, RectF uv, Vec4B color) {
+        auto const& quad = std::get<RenderQuad>(draws[index]);
+        ASSERT_TRUE(quad.texture);
+        EXPECT_EQ(quad.a.screenCoordinate, screen.min());
+        EXPECT_EQ(quad.c.screenCoordinate, screen.max());
+        EXPECT_EQ(quad.a.textureCoordinate, uv.min());
+        EXPECT_EQ(quad.c.textureCoordinate, uv.max());
+        EXPECT_EQ(quad.a.color, color);
+    };
+    for (bool physical : {false, true}) {
+        surface.set_ignore_interface_scale(physical);
+        float scale = physical ? 1.0f : 2.0f;
+        auto first = draws.size();
+        ASSERT_TRUE(surface.render(surface.screen_bound_rect()));
+        ASSERT_EQ(draws.size(), first + 12);
+        checkImage(first, RectF(16, 20, 18, 22).scaled(scale), {0, 0, 4, 4}, tint);
+        checkImage(first + 1, RectF(13, 17, 19, 23).scaled(scale), {0, 0, 4, 4}, start);
+        checkImage(first + 2, RectF(16, 20, 23, 29).scaled(scale), {1, 0, 3, 4}, end);
+        checkImage(first + 3, RectF(16, 20, 20.5f, 23).scaled(scale), {1, 2, 4, 4}, tint);
+        checkImage(first + 11, RectF(26.5f, 29, 28, 32).scaled(scale), {0, 0, 1, 2}, tint);
+    }
+
+    // Only four tiles intersect the ancestor clip. Its edges crop, not re-anchor, the texture.
+    surface.clear();
+    surface.set_ignore_interface_scale(false);
+    RectI const clip(17, 21, 23, 27);
+    ASSERT_TRUE(gui.set_interface_scissor_rect(clip));
+    auto first = draws.size();
+    surface.draw_tiled_image(tile, 1, {-1, 1}, {-1e9f, -1e9f, 1e9f, 1e9f}, tint);
+    ASSERT_TRUE(surface.render(clip));
+    ASSERT_EQ(draws.size(), first + 4);
+    checkImage(first, {34, 42, 40, 48}, {1, 1, 4, 4}, tint);
+    checkImage(first + 3, {40, 48, 46, 54}, {0, 0, 3, 3}, tint);
+
+    auto rejectTiling = [&](float scale, Vec2D offset, RectF area) {
+        surface.clear();
+        surface.draw_tiled_image(tile, scale, offset, area, tint);
+        EXPECT_FALSE(surface.render(clip));
+        EXPECT_EQ(draws.size(), first + 4);
+    };
+    RectF const area(0, 0, 40, 40);
+    // Feed the nonfinite bit patterns at runtime, not through fast-math constant folding.
+    volatile std::uint32_t infinityBits{0x7f800000u};
+    volatile std::uint64_t doubleInfinityBits{0x7ff0000000000000ull};
+    auto const infinity = std::bit_cast<float>(std::uint32_t{infinityBits});
+    auto const invalidOffset = std::bit_cast<double>(std::uint64_t{doubleInfinityBits});
+    for (float scale : {0.0f, -1.0f, std::bit_cast<float>(infinityBits | 0x400000u), infinity,
+                        std::numeric_limits<float>::max(), 1e-20f, 0.0001f})
+        rejectTiling(scale, {}, area);
+    rejectTiling(1, {0, invalidOffset}, area);
+    rejectTiling(1, {}, {0, 0, infinity, 40});
+    surface.clear();
+    surface.draw_tiled_image(tile, 1, {}, {0, 0, 0, 10}, tint);
+    surface.draw_tiled_image(tile, 1, {}, {0, 0, 5, 5}, tint);
+    ASSERT_TRUE(surface.render(clip));
+    EXPECT_EQ(draws.size(), first + 4);
 }
+
+void exercise_canvas_geometry(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context);
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2.5f);
+    auto created = CanvasWidget::create(gui);
+    ASSERT_TRUE(created);
+    auto& canvas = **created;
+    canvas.set_position({6, 8});
+    canvas.set_size({80, 40});
+    auto const color = Vec4B(155, 10, 85, 220);
+    canvas.draw_poly({{2, 4}, {10, 4}, {10, 12}}, color, 2);
+    canvas.draw_triangles({{Vec2F(2, 4), Vec2F(10, 4), Vec2F(10, 12)}}, color);
+    canvas.draw_line({2, 4}, {10, 4}, color, 2);
+    auto const& draws = application.renderer()->immediate_primitives();
+    for (bool physical : {false, true, false}) {
+        canvas.set_ignore_interface_scale(physical);
+        auto const scale = physical ? 1.0f : 2.5f;
+        auto const first = draws.size();
+        ASSERT_TRUE(canvas.render(canvas.screen_bound_rect()));
+        ASSERT_EQ(draws.size(), first + 5);
+        auto const& edge = std::get<RenderQuad>(draws[first]);
+        EXPECT_EQ(edge.a.screenCoordinate, Vec2F(8, 13) * scale);
+        EXPECT_EQ(edge.c.screenCoordinate, Vec2F(16, 11) * scale);
+        auto const& triangle = std::get<RenderTriangle>(draws[first + 3]);
+        EXPECT_EQ(triangle.a.screenCoordinate, Vec2F(8, 12) * scale);
+        EXPECT_EQ(triangle.b.screenCoordinate, Vec2F(16, 12) * scale);
+        EXPECT_EQ(triangle.c.screenCoordinate, Vec2F(16, 20) * scale);
+        EXPECT_EQ(triangle.c.color, color);
+        auto const& line = std::get<RenderQuad>(draws.back());
+        EXPECT_EQ(line.a.screenCoordinate, Vec2F(8 * scale, 12 * scale + 1));
+    }
+    canvas.clear();
+    auto const prior = application.renderer()->scissor_rect();
+    canvas.push_clip_rect({0, 0, 20, 20});
+    canvas.push_clip_rect({10, 10, 30, 30});
+    ASSERT_TRUE(canvas.pop_clip_rect());
+    ASSERT_TRUE(canvas.render(canvas.screen_bound_rect()));
+    EXPECT_EQ(application.renderer()->scissor_rect(), prior);
+    canvas.clear();
+    EXPECT_FALSE(canvas.pop_clip_rect());
+    canvas.push_clip_rect({1, 2, 5, 8});
+    canvas.draw_tiled_image("/objects/outpost/techlab/techlabscientistportrait.png", 0, {},
+                            {0, 0, 30, 30});
+    EXPECT_FALSE(canvas.render(canvas.screen_bound_rect()));
+    EXPECT_EQ(application.renderer()->scissor_rect(), prior);
+}
+
+const GameTestRegistration
+    CANVAS_GEOMETRY("GuiContext", "CanvasGeometryAndClipRecovery", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_canvas_geometry);
+    });
 
 const GameTestRegistration GUI_DRAWABLE_PROJECTION(
     "GuiContext", "DrawableTintAndCanvasStrokeWidth",
@@ -6696,6 +6819,169 @@ const GameTestRegistration SCRIPT_STORAGE(
         EXPECT_FALSE(*stopped);
     });
 
+const GameTestRegistration CANVAS_KEY_BUFFER(
+    "CanvasWidget", "CapturedKeysKeepFirstEventsAcrossLimitChanges", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto surface = CanvasWidget::create(**context);
+        ASSERT_TRUE(surface) << surface.error().what();
+        auto& canvas = **surface;
+        canvas.set_capture_keyboard_events(true);
+        canvas.maximumEventBuffer = 2;
+        auto press = [&](Key key) { return canvas.send_event(KeyDownEvent{key, KeyMod::NoMod}); };
+        EXPECT_EQ(press(Key::A), true);
+        EXPECT_EQ(press(Key::B), true);
+        EXPECT_EQ(press(Key::C), true);
+        auto keys = canvas.pull_key_events();
+        ASSERT_EQ(keys.size(), 2u);
+        EXPECT_EQ(keys[0].key, Key::A);
+        EXPECT_TRUE(keys[0].keyDown);
+        EXPECT_EQ(keys[1].key, Key::B);
+        EXPECT_TRUE(keys[1].keyDown);
+
+        EXPECT_EQ(canvas.send_event(KeyUpEvent{Key::B}), true);
+        EXPECT_EQ(press(Key::C), true);
+        canvas.maximumEventBuffer = 1;
+        EXPECT_EQ(canvas.send_event(KeyUpEvent{Key::C}), true);
+        keys = canvas.pull_key_events();
+        ASSERT_EQ(keys.size(), 1u);
+        EXPECT_EQ(keys[0].key, Key::B);
+        EXPECT_FALSE(keys[0].keyDown);
+
+        EXPECT_EQ(press(Key::A), true);
+        canvas.maximumEventBuffer = 0;
+        EXPECT_EQ(press(Key::B), true);
+        EXPECT_TRUE(canvas.pull_key_events().empty());
+        EXPECT_EQ(canvas.send_event(KeyUpEvent{Key::B}), true);
+        EXPECT_TRUE(canvas.pull_key_events().empty());
+    });
+
+void exercise_canvas_pointer_input(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration);
+    ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2);
+    Widget parent(gui);
+    parent.set_position({7, 4});
+    parent.set_size({8, 9});
+    auto surface = CanvasWidget::create(gui);
+    ASSERT_TRUE(surface) << surface.error().what();
+    auto& canvas = **surface;
+    canvas.set_position({3, 2});
+    canvas.set_size({12, 10});
+    canvas.set_capture_mouse_events(true);
+    ASSERT_TRUE(parent.add_child("surface", *surface));
+    ASSERT_TRUE(parent.render(parent.screen_bound_rect()));
+
+    MouseButtonDownEvent down{MouseButton::Left, {25.9f, 17.8f}};
+    MouseButtonUpEvent up{MouseButton::Left, {43.5f, 35.9f}};
+    for (bool physical : {false, true}) {
+        canvas.set_ignore_interface_scale(physical);
+        // Raw pixels inside the bounds but interface coordinates outside; then parent-clipped.
+        EXPECT_EQ(canvas.send_event(MouseButtonDownEvent{MouseButton::Right, {12, 8}}), false);
+        EXPECT_EQ(canvas.send_event(MouseButtonDownEvent{MouseButton::Right, {36, 18}}), false);
+        EXPECT_EQ(canvas.send_event(MouseMoveEvent{{}, down.mousePosition}), false);
+        auto local = physical ? Vec2I(15, 11) : Vec2I(2, 2);
+        EXPECT_EQ(canvas.mouse_position(), local);
+        EXPECT_EQ(canvas.send_event(down), true);
+        EXPECT_EQ(canvas.send_event(up), true);
+        auto clicks = canvas.pull_click_events();
+        ASSERT_EQ(clicks.size(), 2u);
+        EXPECT_EQ(clicks[0].position, local);
+        EXPECT_EQ(clicks[0].button, MouseButton::Left);
+        EXPECT_TRUE(clicks[0].buttonDown);
+        EXPECT_EQ(clicks[1].position, physical ? Vec2I(33, 29) : Vec2I(11, 11));
+        EXPECT_FALSE(clicks[1].buttonDown);
+    }
+
+    canvas.maximumEventBuffer = 2;
+    EXPECT_EQ(canvas.send_event(down), true);
+    EXPECT_EQ(canvas.send_event(up), true);
+    canvas.maximumEventBuffer = 1;
+    EXPECT_EQ(canvas.send_event(down), true);
+    EXPECT_EQ(canvas.send_event(up), true);
+    auto clicks = canvas.pull_click_events();
+    ASSERT_EQ(clicks.size(), 1u);
+    EXPECT_TRUE(clicks[0].buttonDown);
+    EXPECT_EQ(clicks[0].position, Vec2I(15, 11));
+    canvas.maximumEventBuffer = 0;
+    EXPECT_EQ(canvas.send_event(down), true);
+    EXPECT_EQ(canvas.send_event(up), true);
+    EXPECT_TRUE(canvas.pull_click_events().empty());
+}
+
+const GameTestRegistration CANVAS_POINTER_INPUT(
+    "CanvasWidget", "InterfaceHitsAndCanvasLocalPointerEvents",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_canvas_pointer_input); });
+
+void exercise_canvas_rebinding(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration);
+    for (auto const& [name, value] : JsonObject{{"bindings", JsonObject{}},
+                                                {"fullscreenResolution", JsonArray{800, 600}},
+                                                {"fullscreen", false},
+                                                {"borderless", false},
+                                                {"speechBubbles", true},
+                                                {"interactiveHighlight", true},
+                                                {"monochromeLighting", false}})
+        ASSERT_TRUE((*configuration)->set(name, value));
+
+    auto input = Input::create(root);
+    auto voice = Voice::create(root, application.app_controller());
+    auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2),
+                                      application.app_controller());
+    ASSERT_TRUE(input && voice && context);
+    auto& gui = **context;
+    gui.bind_input(**input);
+    gui.bind_voice(**voice);
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    auto universe = TestUniverse::create(root, {800, 600});
+    ASSERT_TRUE(universe) << universe.error().what();
+    auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+    auto client = (*universe)->client();
+    client->main_player()->log().set_intro_complete(true);
+    auto id = client->main_player()->uuid();
+    ASSERT_TRUE(id);
+    ASSERT_TRUE((*universe)->warp_player(ClientShipWorldId(*id)));
+    auto painter = WorldPainter::create(root);
+    auto cinema = Cinematic::create(gui);
+    ASSERT_TRUE(painter && cinema);
+    (*painter)->camera().set_screen_size(application.renderer()->screen_size());
+    auto camera = lua_bindings::make_camera_callbacks(root, (*painter)->camera());
+    ASSERT_TRUE(camera);
+    ASSERT_TRUE(client->set_lua_callbacks("camera", *camera));
+    auto interface = MainInterface::create(gui, client, *painter, *cinema);
+    ASSERT_TRUE(interface) << interface.error().what();
+
+    gui.set_interface_scale(2);
+    auto surface = (*interface)->fetch_canvas("scaleProbe");
+    ASSERT_TRUE(surface) << surface.error().what();
+    auto logical = gui.window_interface_size();
+    ASSERT_TRUE(logical);
+    EXPECT_EQ((*surface)->size(), Vec2I(*logical));
+    // Both bindings must see the change before any update or render.
+    auto physical = (*interface)->fetch_canvas("scaleProbe", true);
+    ASSERT_TRUE(physical) << physical.error().what();
+    ASSERT_EQ(*surface, *physical);
+    EXPECT_EQ((*surface)->size(), Vec2I(application.renderer()->screen_size()));
+    ASSERT_TRUE((*interface)->fetch_canvas("scaleProbe", false));
+    EXPECT_EQ((*physical)->size(), Vec2I(*logical));
+    gui.set_interface_scale(2.5f);
+    auto resized = gui.window_interface_size();
+    ASSERT_TRUE(resized);
+    ASSERT_TRUE((*interface)->fetch_canvas("scaleProbe", false));
+    EXPECT_EQ((*surface)->size(), Vec2I(*resized));
+}
+
+const GameTestRegistration CANVAS_REBINDING(
+    "CanvasWidget", "RebindingInterfaceCanvasUpdatesSizeImmediately",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_canvas_rebinding); });
+
 const GameTestRegistration CANVAS_SESSION_LIFETIME(
     "ScriptPane", "CanvasCapabilitiesRetireWithoutChangingSurfaceOwnership", [](GameTest& fixture) {
         auto setup = script_pane_context(fixture);
@@ -6790,8 +7076,31 @@ const GameTestRegistration CANVAS_HOST_LIFETIME(
         ASSERT_TRUE(lua->set("surface", *interfaceCanvas));
         auto beforeStop = lua->eval<Json>("return surface:size()");
         ASSERT_TRUE(beforeStop) << beforeStop.error().what();
+        auto recording = lua->eval<bool>(R"LUA(
+            local pos = {position = {0, 0}}
+            for _, size in ipairs({-1, 4294967296, {fontSize = 4294967296}}) do
+                assert(not pcall(function() surface:drawText("x", pos, size) end))
+                assert(not pcall(function() surface:measureText("x", pos, size) end))
+            end
+            for _, scale in ipairs({0, -1, 1/0, 0/0}) do
+                assert(not pcall(function()
+                    surface:drawTiledImage("/tile.png", {0, 0}, {0, 0, 8, 8}, scale)
+                end), tostring(scale))
+            end
+            assert(not pcall(function()
+                surface:drawTriangles({{{0, 0}, {1, 0}, {1, 1}, {0, 1}}})
+            end))
+            surface:drawText("x", pos, 12)
+            surface:drawText("x", pos, {fontSize = 12})
+            surface:pushClipRect({0, 0, 8, 8})
+            return true
+        )LUA");
+        ASSERT_TRUE(recording) << recording.error().what();
         ASSERT_TRUE(host.request_stop());
         EXPECT_FALSE(lua->eval<Json>("return surface:size()"));
+        EXPECT_FALSE(lua->eval<bool>("surface:clear(); return true"));
+        ASSERT_TRUE((*surface)->pop_clip_rect());
+        EXPECT_FALSE((*surface)->pop_clip_rect());
     });
 
 const GameTestRegistration WIDGET_MEMBER_LIFETIME(

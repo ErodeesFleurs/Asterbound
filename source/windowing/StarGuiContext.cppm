@@ -116,9 +116,11 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     draw_line(Vec2F const& begin, Vec2F const end, Vec4B const& color, float lineWidth = 1);
     [[nodiscard]] std::expected<void, StarException>
-    draw_poly_lines(PolyF const& poly, Vec4B const& color, float lineWidth = 1);
+    draw_poly_lines(PolyF const& poly, Vec4B const& color, float lineWidth, Vec2F const& offset,
+                    float pixelRatio);
     [[nodiscard]] std::expected<void, StarException>
-    draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles, Vec4B const& color);
+    draw_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles, Vec4B const& color,
+                   Vec2F const& offset, float pixelRatio);
     [[nodiscard]] std::expected<void, StarException>
     draw_interface_drawable(Drawable const& drawable, Vec2F const& screenPos,
                             Vec4B const& color = Vec4B::filled(255));
@@ -127,10 +129,7 @@ public:
                                                                          Vec4B const& color,
                                                                          float lineWidth = 1);
     [[nodiscard]] std::expected<void, StarException>
-    draw_interface_poly_lines(PolyF poly, Vec4B const& color, float lineWidth = 1);
-    [[nodiscard]] std::expected<void, StarException>
-    draw_interface_triangles(List<std::tuple<Vec2F, Vec2F, Vec2F>> const& triangles,
-                             Vec4B const& color);
+    draw_interface_poly_lines(PolyF const& poly, Vec4B const& color, float lineWidth = 1);
     [[nodiscard]] std::expected<void, StarException>
     draw_interface_quad(RectF const& screenCoords, Vec4B const& color = Vec4B::filled(255));
     [[nodiscard]] std::expected<void, StarException>

@@ -398,7 +398,10 @@ Draws a rect section of a texture to a rect section of the canvas.
 
 ##### `void` drawTiledImage(`String` image, `Vec2F` offset, `RectF` screenCoords, [`float` scale], [`Color` color])
 
-Draws an image tiled (and wrapping) within the specified screen area.
+Draws an image tiled (and wrapping) within the specified screen area. The
+scale must be finite and greater than zero. Unlike `drawImage`, this method
+uses the scaled image dimensions as the tile spacing. A single command
+cannot draw more than 1,048,576 visible tiles.
 
 ##### `void` drawLine(`Vec2F` start, `Vec2F` end, [`Color` color], [`float` lineWidth])
 
