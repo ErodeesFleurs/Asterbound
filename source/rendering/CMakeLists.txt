@@ -21,7 +21,6 @@ target_include_directories (star_rendering_module_interfaces PRIVATE
 target_link_libraries (star_rendering_module_interfaces PUBLIC star_game_module_interfaces star_application_module_interfaces PRIVATE star_build_config)
 
 add_library (star_rendering_modules STATIC
-    StarAnchorTypes.cpp
     StarAssetTextureGroup.cpp
     StarFontTextureGroup.cpp
     StarDrawablePainter.cpp

@@ -1181,23 +1181,10 @@ WidgetParser::label_handler(String const& name, Json const& config) {
             return std::unexpected(std::move(converted1.error()));
         color = *converted1;
     }
-    auto horizontal = config.get_string("hAnchor", "left");
-    if (!horizontal)
-        return std::unexpected(std::move(horizontal.error()));
-    auto vertical = config.get_string("vAnchor", "bottom");
-    if (!vertical)
-        return std::unexpected(std::move(vertical.error()));
-    if (!HORIZONTAL_ANCHOR_NAMES)
-        return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
-    auto hAnchor = HORIZONTAL_ANCHOR_NAMES->get_left(*horizontal);
-    if (!hAnchor)
-        return std::unexpected(std::move(hAnchor.error()));
-    if (!VERTICAL_ANCHOR_NAMES)
-        return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
-    auto vAnchor = VERTICAL_ANCHOR_NAMES->get_left(*vertical);
-    if (!vAnchor)
-        return std::unexpected(std::move(vAnchor.error()));
-    auto labelResult = LabelWidget::create(context, *text, color, hAnchor->get(), vAnchor->get());
+    auto anchors = widget_anchors(config, VerticalAnchor::BottomAnchor);
+    if (!anchors)
+        return std::unexpected(std::move(anchors.error()));
+    auto labelResult = LabelWidget::create(context, *text, color, anchors->first, anchors->second);
     if (!labelResult)
         return std::unexpected(std::move(labelResult.error()));
     auto label = std::move(*labelResult);
@@ -1731,24 +1718,11 @@ WidgetParser::layout_handler(String const& name, Json const& config) {
         widget = std::move(flow);
     } else if (*type == "vertical") {
         auto vert = std::make_shared<VerticalLayout>(context);
-        auto hName = config.get_string("hAnchor", "left");
-        if (!hName)
-            return std::unexpected(std::move(hName.error()));
-        auto vName = config.get_string("vAnchor", "top");
-        if (!vName)
-            return std::unexpected(std::move(vName.error()));
-        if (!HORIZONTAL_ANCHOR_NAMES)
-            return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
-        auto hAnchor = HORIZONTAL_ANCHOR_NAMES->get_left(*hName);
-        if (!hAnchor)
-            return std::unexpected(std::move(hAnchor.error()));
-        if (!VERTICAL_ANCHOR_NAMES)
-            return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
-        auto vAnchor = VERTICAL_ANCHOR_NAMES->get_left(*vName);
-        if (!vAnchor)
-            return std::unexpected(std::move(vAnchor.error()));
-        vert->set_horizontal_anchor(hAnchor->get());
-        vert->set_vertical_anchor(vAnchor->get());
+        auto anchors = widget_anchors(config, VerticalAnchor::TopAnchor);
+        if (!anchors)
+            return std::unexpected(std::move(anchors.error()));
+        vert->set_horizontal_anchor(anchors->first);
+        vert->set_vertical_anchor(anchors->second);
         auto spacing = config.get_int("spacing", 0);
         if (!spacing)
             return std::unexpected(std::move(spacing.error()));

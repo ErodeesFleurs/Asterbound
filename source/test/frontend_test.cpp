@@ -131,6 +131,9 @@ import star.input;
 import star.options_menu;
 import star.graphics_menu;
 import star.label_widget;
+import star.anchor_types;
+import star.gui_reader;
+import star.large_char_plate_widget;
 import star.ordered_set;
 import star.main_application;
 import star.player_storage;
@@ -3980,6 +3983,101 @@ const GameTestRegistration ITEM_SLOT_INDICATOR(
     });
 
 #if defined(__linux__)
+void exercise_widget_anchors(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    auto patch = File::relative_to(overlay, "interface.config.patch");
+    ASSERT_TRUE(File::write_file(String(R"([
+        {"op":"add","path":"/largeCharPlate/modeNameHAnchor","value":null},
+        {"op":"add","path":"/largeCharPlate/modeNameVAnchor","value":null},
+        {"op":"add","path":"/largeCharPlate/modeHAnchor","value":null},
+        {"op":"add","path":"/largeCharPlate/modeVAnchor","value":null},
+        {"op":"add","path":"/largeCharPlate/playerNameHAnchor","value":"RiGhT"},
+        {"op":"add","path":"/largeCharPlate/playerNameVAnchor","value":"ToP"}
+    ])"), patch));
+    auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                             "anchors.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto config = root.configuration();
+    ASSERT_TRUE(config && (*config)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    GuiReader reader(**context);
+    for (bool layout : {false, true}) {
+        SCOPED_TRACE(layout);
+        JsonObject spec{{"type", layout ? Json("layout") : Json("label")},
+                        {"layoutType", "vertical"}, {"value", "Anchor"}};
+        auto checkBounds = [&](bool mixed) {
+            auto widget = reader.make_single("sample", spec);
+            ASSERT_TRUE(widget) << widget.error().what();
+            if (layout) {
+                auto child = std::make_shared<Widget>(**context);
+                child->set_size({30, 12});
+                ASSERT_TRUE((*widget)->add_child("child", child));
+                ASSERT_TRUE((*widget)->update(0));
+            }
+            auto size = (*widget)->size();
+            ASSERT_GT(size[0], 0);
+            ASSERT_GT(size[1], 0);
+            Vec2I origin{mixed ? -size[0] : 0, layout != mixed ? -size[1] : 0};
+            EXPECT_EQ((*widget)->relative_bound_rect().min(), origin);
+        };
+        checkBounds(false);
+        spec.set("hAnchor", Json());
+        spec.set("vAnchor", Json());
+        checkBounds(false);
+        spec.set("hAnchor", "RiGhT");
+        spec.set("vAnchor", layout ? Json("BoTtOm") : Json("ToP"));
+        checkBounds(true);
+
+        // Both field types are checked before either name is looked up.
+        spec.set("hAnchor", "bad-horizontal");
+        spec.set("vAnchor", 42);
+        auto wrongType = reader.make_single("sample", spec);
+        ASSERT_FALSE(wrongType);
+        EXPECT_TRUE(wrongType.error().is<JsonException>());
+        spec.set("vAnchor", "bad-vertical");
+        auto wrongName = reader.make_single("sample", spec);
+        ASSERT_FALSE(wrongName);
+        EXPECT_TRUE(wrongName.error().is<MapException>());
+        EXPECT_TRUE(std::string_view(wrongName.error().what()).contains("bad-horizontal"));
+    }
+
+    auto plate = LargeCharPlateWidget::create(**context, {});
+    ASSERT_TRUE(plate) << plate.error().what();
+    auto checkLabel = [&](String const& name, HorizontalAnchor h, VerticalAnchor v) {
+        auto label = (*plate)->require_child<LabelWidget>(name);
+        ASSERT_TRUE(label);
+        ASSERT_TRUE((*label)->set_text("Anchor"));
+        auto bounds = (*label)->relative_bound_rect();
+        ASSERT_TRUE((*label)->set_anchor(h, v));
+        EXPECT_EQ(bounds, (*label)->relative_bound_rect());
+    };
+    checkLabel("modeName", HorizontalAnchor::HMidAnchor, VerticalAnchor::BottomAnchor);
+    checkLabel("mode", HorizontalAnchor::LeftAnchor, VerticalAnchor::BottomAnchor);
+    checkLabel("player", HorizontalAnchor::RightAnchor, VerticalAnchor::TopAnchor);
+
+    // The character plate resolves the horizontal name before reading the vertical field.
+    ASSERT_TRUE(File::write_file(String(R"([
+        {"op":"add","path":"/largeCharPlate/modeNameHAnchor","value":"bad-horizontal"},
+        {"op":"add","path":"/largeCharPlate/modeNameVAnchor","value":42}
+    ])"), patch));
+    ASSERT_TRUE(root.reload());
+    auto invalid = LargeCharPlateWidget::create(**context, {});
+    ASSERT_FALSE(invalid);
+    EXPECT_TRUE(invalid.error().is<MapException>()) << invalid.error().what();
+}
+
+const GameTestRegistration WIDGET_ANCHORS(
+    "AnchorUI", "WidgetDefaultsCaseAndErrorOrder",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_widget_anchors); });
+
 void exercise_stale_character_selection(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();
     auto directory = File::temporary_directory(root.random());

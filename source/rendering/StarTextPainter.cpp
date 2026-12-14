@@ -63,11 +63,7 @@ TextPainter::apply_measurement_commands_(MeasurementFonts& fonts,
     return {};
 }
 
-TextPositioning::TextPositioning() {
-    pos = Vec2F();
-    hAnchor = HorizontalAnchor::LeftAnchor;
-    vAnchor = VerticalAnchor::BottomAnchor;
-}
+TextPositioning::TextPositioning() : TextPositioning(Vec2F()) {}
 
 TextPositioning::TextPositioning(Vec2F pos, HorizontalAnchor hAnchor, VerticalAnchor vAnchor,
                                  std::optional<unsigned> wrapWidth,
@@ -79,10 +75,6 @@ TextPositioning::TextPositioning(Vec2F pos, HorizontalAnchor hAnchor, VerticalAn
       charLimit(charLimit) {}
 
 std::expected<TextPositioning, StarException> TextPositioning::create(Json const& v) {
-    if (!HORIZONTAL_ANCHOR_NAMES)
-        return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
-    if (!VERTICAL_ANCHOR_NAMES)
-        return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
     TextPositioning result;
     auto pos = v.opt("position");
     if (!pos)
@@ -93,20 +85,11 @@ std::expected<TextPositioning, StarException> TextPositioning::create(Json const
             return std::unexpected(std::move(parsed.error()));
         result.pos = *parsed;
     }
-    auto horizontal = v.get_string("horizontalAnchor", "left");
-    if (!horizontal)
-        return std::unexpected(std::move(horizontal.error()));
-    auto hAnchor = HORIZONTAL_ANCHOR_NAMES->get_left(*horizontal);
-    if (!hAnchor)
-        return std::unexpected(std::move(hAnchor.error()));
-    result.hAnchor = hAnchor->get();
-    auto vertical = v.get_string("verticalAnchor", "top");
-    if (!vertical)
-        return std::unexpected(std::move(vertical.error()));
-    auto vAnchor = VERTICAL_ANCHOR_NAMES->get_left(*vertical);
-    if (!vAnchor)
-        return std::unexpected(std::move(vAnchor.error()));
-    result.vAnchor = vAnchor->get();
+    auto anchors = text_anchors(v, "horizontalAnchor", HorizontalAnchor::LeftAnchor,
+                                "verticalAnchor", VerticalAnchor::TopAnchor);
+    if (!anchors)
+        return std::unexpected(std::move(anchors.error()));
+    std::tie(result.hAnchor, result.vAnchor) = *anchors;
     auto wrap = v.opt_uint("wrapWidth");
     if (!wrap)
         return std::unexpected(std::move(wrap.error()));
@@ -119,20 +102,21 @@ std::expected<TextPositioning, StarException> TextPositioning::create(Json const
 }
 
 std::expected<Json, StarException> TextPositioning::to_json() const {
-    if (!HORIZONTAL_ANCHOR_NAMES)
-        return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
-    if (!VERTICAL_ANCHOR_NAMES)
-        return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
-    auto horizontal = HORIZONTAL_ANCHOR_NAMES->get_right(hAnchor);
+    auto horizontal = enum_name<HORIZONTAL_ANCHOR_NAMES>(hAnchor);
     if (!horizontal)
         return std::unexpected(std::move(horizontal.error()));
-    auto vertical = VERTICAL_ANCHOR_NAMES->get_right(vAnchor);
+    auto vertical = enum_name<VERTICAL_ANCHOR_NAMES>(vAnchor);
     if (!vertical)
         return std::unexpected(std::move(vertical.error()));
-    return JsonObject{{"position", json_from_vec2f(pos)},
-                      {"horizontalAnchor", horizontal->get()},
-                      {"verticalAnchor", vertical->get()},
-                      {"wrapWidth", json_from_optional(wrapWidth)}};
+    JsonObject result;
+    result.reserve(charLimit ? 5 : 4);
+    result.set("position", json_from_vec2f(pos));
+    result.set("horizontalAnchor", *horizontal);
+    result.set("verticalAnchor", *vertical);
+    result.set("wrapWidth", json_from_optional(wrapWidth));
+    if (charLimit)
+        result.set("charLimit", *charLimit);
+    return Json(std::move(result));
 }
 
 TextPositioning TextPositioning::translated(Vec2F translation) const {

@@ -13,7 +13,6 @@ import star.data_stream;
 import star.string_view;
 import star.thread;
 import star.directives;
-import star.bi_map;
 import star.ordered_map;
 import star.io_device;
 import star.ref_ptr;
@@ -208,13 +207,9 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         return std::unexpected(std::move(createColor.error()));
     widget->createCharTextColor_ = Color::rgb(*createColor);
 
-    if (!HORIZONTAL_ANCHOR_NAMES)
-        return std::unexpected(HORIZONTAL_ANCHOR_NAMES.error());
-    if (!VERTICAL_ANCHOR_NAMES)
-        return std::unexpected(VERTICAL_ANCHOR_NAMES.error());
     auto makeLabel =
         [&](String const& childName, String text, String const& offsetKey, String const& hKey,
-            String const& hDefault, String const& vKey,
+            HorizontalAnchor hDefault, String const& vKey,
             Vec2I& offset) -> std::expected<std::shared_ptr<LabelWidget>, StarException> {
         auto offsetJson = config->get(offsetKey);
         if (!offsetJson)
@@ -223,20 +218,11 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         if (!parsedOffset)
             return std::unexpected(std::move(parsedOffset.error()));
         offset = *parsedOffset;
-        auto hName = config->get_string(hKey, hDefault);
-        if (!hName)
-            return std::unexpected(std::move(hName.error()));
-        auto h = HORIZONTAL_ANCHOR_NAMES->get_left(*hName);
-        if (!h)
-            return std::unexpected(std::move(h.error()));
-        auto vName = config->get_string(vKey, "bottom");
-        if (!vName)
-            return std::unexpected(std::move(vName.error()));
-        auto v = VERTICAL_ANCHOR_NAMES->get_left(*vName);
-        if (!v)
-            return std::unexpected(std::move(v.error()));
-        auto label =
-            LabelWidget::create(context, std::move(text), Color::PALETTE_WHITE, h->get(), v->get());
+        auto anchors = text_anchors(*config, hKey, hDefault, vKey, VerticalAnchor::BottomAnchor);
+        if (!anchors)
+            return std::unexpected(std::move(anchors.error()));
+        auto label = LabelWidget::create(context, std::move(text), Color::PALETTE_WHITE,
+                                         anchors->first, anchors->second);
         if (!label)
             return std::unexpected(std::move(label.error()));
         (*label)->set_position(offset);
@@ -248,18 +234,20 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     auto modeText = config->get_string("modeText");
     if (!modeText)
         return std::unexpected(std::move(modeText.error()));
-    auto modeName = makeLabel("modeName", std::move(*modeText), "modeNameOffset", "modeNameHAnchor",
-                              "mid", "modeNameVAnchor", widget->modeNameOffset_);
+    auto modeName =
+        makeLabel("modeName", std::move(*modeText), "modeNameOffset", "modeNameHAnchor",
+                  HorizontalAnchor::HMidAnchor, "modeNameVAnchor", widget->modeNameOffset_);
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
     widget->modeName_ = *modeName;
-    auto mode = makeLabel("mode", {}, "modeOffset", "modeHAnchor", "left", "modeVAnchor",
-                          widget->modeOffset_);
+    auto mode = makeLabel("mode", {}, "modeOffset", "modeHAnchor", HorizontalAnchor::LeftAnchor,
+                          "modeVAnchor", widget->modeOffset_);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     widget->mode_ = *mode;
-    auto name = makeLabel("player", {}, "playerNameOffset", "playerNameHAnchor", "mid",
-                          "playerNameVAnchor", widget->playerNameOffset_);
+    auto name =
+        makeLabel("player", {}, "playerNameOffset", "playerNameHAnchor",
+                  HorizontalAnchor::HMidAnchor, "playerNameVAnchor", widget->playerNameOffset_);
     if (!name)
         return std::unexpected(std::move(name.error()));
     widget->playerName_ = *name;
