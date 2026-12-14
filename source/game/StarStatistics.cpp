@@ -409,21 +409,21 @@ std::expected<void, StarException> Statistics::submit_platform_() {
             if (!result)
                 return std::unexpected(std::move(result.error()));
             switch (*result) {
-            case StatisticsService::UnlockResult::Accepted:
-                platform.needsFlush = true;
-                it = platform.unlocks.erase(it);
-                break;
-            case StatisticsService::UnlockResult::Retry:
-                ++it;
-                break;
-            case StatisticsService::UnlockResult::Rejected:
-                platform.rejectedUnlocks.add(*it);
-                it = platform.unlocks.erase(it);
-                break;
+                case StatisticsService::UnlockResult::Accepted:
+                    platform.needsFlush = true;
+                    it = platform.unlocks.erase(it);
+                    break;
+                case StatisticsService::UnlockResult::Retry:
+                    ++it;
+                    break;
+                case StatisticsService::UnlockResult::Rejected:
+                    platform.rejectedUnlocks.add(*it);
+                    it = platform.unlocks.erase(it);
+                    break;
             }
         }
-        // Retry once next tick, then avoid hammering the backend for a modded
-        // achievement it consistently refuses. New unlocks are never delayed.
+        // Retry transient failures once next tick, then back off.
+        // New unlocks are never delayed.
         if (platform.unlocks.empty())
             platform.retryUnlocksAt.reset();
         else if (platform.retryUnlocksAt)

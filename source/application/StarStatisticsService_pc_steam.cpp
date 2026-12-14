@@ -112,27 +112,48 @@ SteamStatisticsService::unlock_achievement(String const& name) {
     auto const apiName = steam_api_name(name);
     if (!apiName)
         return UnlockResult::Rejected;
-    if (!SteamAPI_ISteamUserStats_SetAchievement(SteamAPI_SteamUserStats(), apiName)) {
-        auto logged = state_->logger.error("Cannot set Steam achievement {}", name);
+    // Even vanilla defines local achievements that Steam never published.
+    // Only a complete catalog can distinguish these from a temporary SDK failure.
+    if (achievementNames_.empty())
+        read_achievements_(nullptr);
+    if (!achievementNames_.empty() && !achievementNames_.contains(name)) {
+        retryingUnlocks_.erase(name);
+        return UnlockResult::Rejected;
+    }
+    if (SteamAPI_ISteamUserStats_SetAchievement(SteamAPI_SteamUserStats(), apiName)) {
+        retryingUnlocks_.erase(name);
+        return UnlockResult::Accepted;
+    }
+    if (!retryingUnlocks_.contains(name)) {
+        auto logged = state_->logger.warn("Cannot set Steam achievement {}; will retry", name);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
-        return UnlockResult::Retry;
+        retryingUnlocks_.add(name);
     }
-    return UnlockResult::Accepted;
+    return UnlockResult::Retry;
+}
+
+void SteamStatisticsService::read_achievements_(StringSet* unlocked) const {
+    auto const stats = SteamAPI_SteamUserStats();
+    auto const count = SteamAPI_ISteamUserStats_GetNumAchievements(stats);
+    achievementNames_.clear();
+    for (std::uint32_t i = 0; i < count; ++i) {
+        auto const name = SteamAPI_ISteamUserStats_GetAchievementName(stats, i);
+        if (!name || !*name)
+            continue;
+        auto entry = achievementNames_.emplace(std::string_view(name)).first;
+        bool achieved = false;
+        if (unlocked && SteamAPI_ISteamUserStats_GetAchievement(stats, name, &achieved) && achieved)
+            unlocked->add(*entry);
+    }
+    if (achievementNames_.size() != count)
+        achievementNames_.clear();
 }
 
 StringSet SteamStatisticsService::achievements_unlocked() const {
-    StringSet achievements;
-    auto const stats = SteamAPI_SteamUserStats();
-    auto const count = SteamAPI_ISteamUserStats_GetNumAchievements(stats);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        auto const name = SteamAPI_ISteamUserStats_GetAchievementName(stats, i);
-        bool unlocked = false;
-        if (SteamAPI_ISteamUserStats_GetAchievement(stats, name, &unlocked) && unlocked) {
-            achievements.add(String(std::string_view(name)));
-        }
-    }
-    return achievements;
+    StringSet unlocked;
+    read_achievements_(&unlocked);
+    return unlocked;
 }
 
 std::expected<void, StarException> SteamStatisticsService::refresh() {
@@ -141,6 +162,7 @@ std::expected<void, StarException> SteamStatisticsService::refresh() {
         return std::unexpected(status_.error());
     }
     // Steamworks 1.61+ preloads local stats and achievements before launch.
+    achievementNames_.clear();
     status_ = true;
     return {};
 }
@@ -152,7 +174,10 @@ std::expected<void, StarException> SteamStatisticsService::flush() {
 }
 
 bool SteamStatisticsService::reset() {
-    return SteamAPI_ISteamUserStats_ResetAllStats(SteamAPI_SteamUserStats(), true);
+    if (!SteamAPI_ISteamUserStats_ResetAllStats(SteamAPI_SteamUserStats(), true))
+        return false;
+    retryingUnlocks_.clear();
+    return true;
 }
 
 std::expected<void, StarException>

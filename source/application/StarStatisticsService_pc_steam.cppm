@@ -37,12 +37,15 @@ public:
     [[nodiscard]] std::expected<void, StarException> flush() override;
     bool reset() override;
 private:
+    void read_achievements_(StringSet* unlocked) const;
     std::expected<void, StarException> on_user_stats_stored_(UserStatsStored_t& callback);
     std::expected<void, StarException> on_achievement_stored_(UserAchievementStored_t& callback);
 
     std::shared_ptr<PcPlatformServicesState> state_;
     std::uint64_t appId_;
     std::expected<bool, StarException> status_ = false;
+    mutable StringSet achievementNames_;
+    StringSet retryingUnlocks_;
     SteamCallback<SteamStatisticsService, UserStatsStored_t> callbackUserStatsStored_;
     SteamCallback<SteamStatisticsService, UserAchievementStored_t> callbackAchievementStored_;
 };

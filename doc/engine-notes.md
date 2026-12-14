@@ -721,6 +721,10 @@ checks still get fresh Lua globals and their own `init`/`uninit` lifecycle.
 Local counters are authoritative. The platform contributes unlocked achievements,
 not counter values. Unsupported counters stay local; accepted requests are not
 resent merely because a flush failed. Acceptance does not imply remote storage.
+Achievements absent from Steam's complete, nonempty catalog stay unlocked
+locally without being submitted. An unavailable or incomplete catalog does
+not rule out any name. Temporary unlock failures are retried, with one warning
+per achievement until the request succeeds or progress is reset.
 A successful reset discards work queued before it. Shutdown settles outstanding
 local events and checks before replacing the `statistics` file, even offline.
 If scripted checks keep scheduling new waves, shutdown reports the failure
