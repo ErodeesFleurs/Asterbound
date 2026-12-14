@@ -194,7 +194,8 @@ class WidgetParser::ButtonBatch {
     std::optional<ButtonWidget::Defaults> defaults_;
 public:
     explicit ButtonBatch(WidgetParser& parser)
-        : parser_(parser), previous_(std::exchange(parser.buttonBatch_, std::ref(*this))) {}
+        : parser_(parser),
+          previous_(std::exchange(parser.buttonBatch_, std::ref(*this))) {}
     ~ButtonBatch() {
         parser_.buttonBatch_ = previous_;
     }
@@ -356,15 +357,20 @@ std::expected<ButtonImages, StarException> button_images(Json const& config, But
         String& target;
         String const& fallback;
     };
-    Field const optionalImages[]{
-        {"baseImage", images.normal.base, defaults.normal.base},
-        {radio ? "hoverImage" : "hover", images.normal.hover, defaults.normal.hover},
-        {radio ? "pressedImage" : "pressed", images.normal.pressed, defaults.normal.pressed},
-        {"disabledImage", images.normal.disabled, defaults.normal.disabled},
-        {"baseImageChecked", images.selected.base, defaults.selected.base},
-        {"hoverImageChecked", images.selected.hover, defaults.selected.hover},
-        {"pressedImageChecked", images.selected.pressed, defaults.selected.pressed},
-        {"disabledImageChecked", images.selected.disabled, defaults.selected.disabled}};
+    Field const optionalImages[]{{"baseImage", images.normal.base, defaults.normal.base},
+                                 {radio ? "hoverImage" : "hover", images.normal.hover,
+                                  defaults.normal.hover},
+                                 {radio ? "pressedImage" : "pressed", images.normal.pressed,
+                                  defaults.normal.pressed},
+                                 {"disabledImage", images.normal.disabled,
+                                  defaults.normal.disabled},
+                                 {"baseImageChecked", images.selected.base, defaults.selected.base},
+                                 {"hoverImageChecked", images.selected.hover,
+                                  defaults.selected.hover},
+                                 {"pressedImageChecked", images.selected.pressed,
+                                  defaults.selected.pressed},
+                                 {"disabledImageChecked", images.selected.disabled,
+                                  defaults.selected.disabled}};
     // Only radio buttons inherit a base image. Invisible buttons ignore base altogether.
     for (auto const& [key, target, fallback] : std::span(optionalImages).subspan(radio ? 0 : 1)) {
         auto field = object->get().find_ref(key);
@@ -756,13 +762,15 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
     if (!rightHoverImage)
         return std::unexpected(std::move(rightHoverImage.error()));
     auto& defaults = buttonBatch_->get().defaults();
-    auto downResult = create_button(context, defaults, callbackDown->get(),
-                                    {std::move(*leftBaseImage), std::move(*leftHoverImage), {}, {}});
+    auto downResult =
+        create_button(context, defaults, callbackDown->get(),
+                      {std::move(*leftBaseImage), std::move(*leftHoverImage), {}, {}});
     if (!downResult)
         return std::unexpected(std::move(downResult.error()));
     auto down = std::move(*downResult);
-    auto upResult = create_button(context, defaults, callbackUp->get(),
-                                  {std::move(*rightBaseImage), std::move(*rightHoverImage), {}, {}});
+    auto upResult =
+        create_button(context, defaults, callbackUp->get(),
+                      {std::move(*rightBaseImage), std::move(*rightHoverImage), {}, {}});
     if (!upResult)
         return std::unexpected(std::move(upResult.error()));
     auto up = std::move(*upResult);
@@ -785,7 +793,8 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
 namespace {
 std::expected<std::shared_ptr<ButtonWidget>, StarException>
 create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> const& group,
-                    Json const& config, ButtonImages const& images, ButtonWidget::Defaults& defaults) {
+                    Json const& config, ButtonImages const& images,
+                    ButtonWidget::Defaults& defaults) {
     auto overlay = config.get_string("image", "");
     if (!overlay)
         return std::unexpected(std::move(overlay.error()));
@@ -793,7 +802,8 @@ create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> cons
     if (!id)
         return std::unexpected(std::move(id.error()));
     if (!std::in_range<int>(*id))
-        return std::unexpected(WidgetParserException::format("Radio button id {} out of range", *id));
+        return std::unexpected(
+            WidgetParserException::format("Radio button id {} out of range", *id));
     auto created = ButtonWidget::create(context, defaults);
     if (!created)
         return std::unexpected(std::move(created.error()));
@@ -1600,8 +1610,7 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
         auto tabTitle = entry.get_string("tabTitle");
         if (!tabTitle)
             return std::unexpected(std::move(tabTitle.error()));
-        auto result3 =
-            tabSet->add_tab(*tabName, widget, *tabTitle, buttonBatch_->get().defaults());
+        auto result3 = tabSet->add_tab(*tabName, widget, *tabTitle, buttonBatch_->get().defaults());
         if (!result3)
             return std::unexpected(std::move(result3.error()));
     }
@@ -1640,14 +1649,18 @@ WidgetParser::layout_handler(String const& name, Json const& config) {
         return std::unexpected(std::move(type.error()));
     std::shared_ptr<Widget> widget;
     if (*type == "flow") {
-        auto flow = std::make_shared<FlowLayout>(context);
         auto spacingConfig = config.get("spacing");
         if (!spacingConfig)
             return std::unexpected(std::move(spacingConfig.error()));
         auto spacing = json_to_vec2i(*spacingConfig);
         if (!spacing)
             return std::unexpected(std::move(spacing.error()));
+        auto wrap = config.get_bool("wrap", true);
+        if (!wrap)
+            return std::unexpected(std::move(wrap.error()));
+        auto flow = std::make_shared<FlowLayout>(context);
         flow->set_spacing(*spacing);
+        flow->set_wrapping(*wrap);
         widget = std::move(flow);
     } else if (*type == "vertical") {
         auto vert = std::make_shared<VerticalLayout>(context);

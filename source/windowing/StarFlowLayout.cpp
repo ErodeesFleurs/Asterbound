@@ -1,54 +1,7 @@
 import std;
 import star.format;
-import star.json;
 import star.vector;
-import star.casting;
-import star.input_event;
-import star.color;
-import star.font;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.layout;
@@ -56,30 +9,48 @@ import star.flow_layout;
 
 namespace Star {
 
-FlowLayout::FlowLayout(GuiContext& context) : Layout(context), wrap_(true) {}
+FlowLayout::FlowLayout(GuiContext& context) : Layout(context) {}
 
 std::expected<void, StarException> FlowLayout::update(float dt) {
-    auto updated = Layout::update(dt);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+    if (auto updated = Layout::update(dt); !updated)
+        return updated;
+    return update_layout();
+}
 
-    int consumedWidth = 0;
-    int rowHeight = 0;
-    Vec2I currentOffset = {0, size()[1]};
-    for (auto child : members) {
-        if (wrap_ && consumedWidth + child->size()[0] > size()[0] &&
-            consumedWidth != 0) {  // wrapping
-            currentOffset[0] = 0;
-            consumedWidth = 0;
-            currentOffset[1] -= rowHeight + spacing_[1];
-        }
-        if (rowHeight < child->size()[1]) {
-            rowHeight = child->size()[1];
-        }
-        child->set_position(Vec2I{currentOffset[0], currentOffset[1] - child->size()[1]});
-        consumedWidth += child->size()[0] + spacing_[0];
-        currentOffset[0] = consumedWidth;
+std::expected<void, StarException> FlowLayout::update_layout() {
+    if (members.empty()) {
+        occupiedHeight_ = 0;
+        return {};
     }
+
+    auto const layoutSize = size();
+    std::int64_t x{};
+    std::int64_t rowTop{layoutSize[1]};
+    int rowHeight{};
+    std::int64_t bottom{rowTop};
+    // Zero-width children and negative spacing can leave an occupied row at x == 0.
+    bool occupied{};
+    for (auto const& child : members) {
+        auto const childSize = child->size();
+        if (wrap_ && occupied && x + childSize[0] > layoutSize[0]) {
+            x = 0;
+            rowTop -= std::int64_t{rowHeight} + spacing_[1];
+            rowHeight = 0;
+        }
+
+        auto const y = rowTop - childSize[1];
+        if (!std::in_range<int>(x) || !std::in_range<int>(y))
+            return std::unexpected(GuiException("Flow layout position out of range"));
+        Vec2I const target{static_cast<int>(x), static_cast<int>(y)};
+        if (child->relative_position() != target)
+            child->set_position(target);
+        bottom = std::min(bottom, y);
+        rowHeight = std::max(rowHeight, childSize[1]);
+        x += std::int64_t{childSize[0]} + spacing_[0];
+        occupied = true;
+    }
+    occupiedHeight_ = static_cast<int>(
+        std::min<std::int64_t>(layoutSize[1] - bottom, std::numeric_limits<int>::max()));
     return {};
 }
 

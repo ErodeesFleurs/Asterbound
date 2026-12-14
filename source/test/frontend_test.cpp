@@ -71,6 +71,7 @@ import star.interface_cursor;
 import star.world_server;
 import star.casting;
 import star.vertical_layout;
+import star.flow_layout;
 import star.logging;
 import star.game_timers;
 import star.world_template;
@@ -4812,6 +4813,7 @@ void exercise_scroll_buttons(GameTest& fixture, Application const& application) 
 
     auto spec = Json::parse(R"({
         "type":"tabSet","size":[60,30],"tabButtonBaseImage":"/tab.png",
+        "tabButtonSpacing":[2,3],
         "tabButtonHoverImage":"/tab.png","tabButtonBaseImageSelected":"/selected.png",
         "tabs":[{"tabName":"first","tabTitle":"","children":{}},
                 {"tabName":"second","tabTitle":"","children":{}}]
@@ -4839,6 +4841,71 @@ void exercise_scroll_buttons(GameTest& fixture, Application const& application) 
     auto quad = std::get_if<RenderQuad>(&draws.front());
     ASSERT_TRUE(quad);
     EXPECT_EQ(quad->texture, *selected);
+
+    auto bar = (*tabs)->require_child("tabBar");
+    auto pages = (*tabs)->require_child("tabs");
+    ASSERT_TRUE(bar && pages);
+    (*tabs)->set_size({22, 5});
+    EXPECT_EQ((*tabs)->size(), Vec2I(22, 12));
+    EXPECT_EQ((*bar)->position(), Vec2I());
+    EXPECT_EQ((*pages)->size(), Vec2I(22, 0));
+    (*tabs)->set_size({21, 5});
+    ASSERT_TRUE((*tabs)->update(0));
+    EXPECT_EQ((*tabs)->size(), Vec2I(21, 27));
+    EXPECT_EQ((*bar)->size(), Vec2I(21, 27));
+    EXPECT_EQ((*first)->position(), Vec2I(0, 15));
+    EXPECT_EQ((*second)->position(), Vec2I());
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE((*tabs)->render(RectI(0, 1, 21, 10)));
+    ASSERT_EQ(draws.size(), 1u);
+    quad = std::get_if<RenderQuad>(&draws.front());
+    ASSERT_TRUE(quad);
+    EXPECT_EQ(quad->texture, *selected);
+    EXPECT_TRUE((*second)->in_member({3, 4}));
+
+    (*tabs)->set_size({22, 20});
+    ASSERT_TRUE((*tabs)->update(0));
+    EXPECT_EQ((*tabs)->size(), Vec2I(22, 20));
+    EXPECT_EQ((*second)->position(), Vec2I(12, 0));
+    EXPECT_EQ((*bar)->position(), Vec2I(0, 8));
+    EXPECT_EQ((*pages)->size(), Vec2I(22, 8));
+
+    // No update between reload and draw. Only the newly exposed upper row
+    // intersects the clip, which is entirely above the old parent bounds.
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(icon("selected.png", {12, 16}));
+    ASSERT_TRUE(root.hot_reload());
+    ASSERT_TRUE((*tabs)->render(RectI(0, 21, 22, 35)));
+    EXPECT_EQ(draws.size(), 1u);
+    EXPECT_EQ((*tabs)->size(), Vec2I(22, 35));
+    EXPECT_EQ((*bar)->size(), Vec2I(22, 35));
+    EXPECT_EQ((*bar)->position(), Vec2I());
+    EXPECT_EQ((*pages)->size(), Vec2I(22, 0));
+    EXPECT_EQ((*first)->size(), Vec2I(12, 16));
+    EXPECT_EQ((*second)->size(), Vec2I(12, 16));
+    EXPECT_EQ((*first)->position(), Vec2I(0, 19));
+    EXPECT_EQ((*second)->position(), Vec2I());
+    EXPECT_TRUE((*first)->in_member({3, 25}));
+
+    (*first)->set_size({7, 11});
+    auto patch = File::relative_to(overlay, "interface.config.patch");
+    ASSERT_TRUE(File::write_file(String(R"({"disabledButton":false})"), patch));
+    ASSERT_TRUE(root.hot_reload());
+    EXPECT_FALSE((*tabs)->update(0));
+    EXPECT_FALSE((*tabs)->render((*tabs)->screen_bound_rect()));
+    ASSERT_TRUE(File::write_file(String(R"({"disabledButton":""})"), patch));
+    ASSERT_TRUE(icon("selected.png", {8, 7}));
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    (*assets)->hot_reload();  // Repair without another texture revision.
+    ASSERT_TRUE((*tabs)->update(0));
+    EXPECT_EQ((*first)->size(), Vec2I(7, 11));
+    EXPECT_EQ((*second)->size(), Vec2I(10, 7));
+    EXPECT_EQ((*second)->position(), Vec2I(9, 4));
+    EXPECT_EQ((*tabs)->size(), Vec2I(22, 20));
+    EXPECT_EQ((*bar)->size(), Vec2I(22, 11));
+    EXPECT_EQ((*bar)->position(), Vec2I(0, 9));
+    EXPECT_EQ((*pages)->size(), Vec2I(22, 9));
 }
 
 const GameTestRegistration SCROLL_BUTTONS("ScrollArea", "IndependentClicksCancellationAndTabImages",
@@ -4846,6 +4913,174 @@ const GameTestRegistration SCROLL_BUTTONS("ScrollArea", "IndependentClicksCancel
                                               run_surface_scenario(fixture,
                                                                    exercise_scroll_buttons);
                                           });
+
+std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture);
+
+const GameTestRegistration FLOW_JSON(
+    "FlowLayout", "JsonWrapsByEachRowHeightAndKeepsHiddenChildren", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        GuiReader reader(**context);
+        JsonObject spec{{"type", "layout"}, {"layoutType", "flow"}, {"size", JsonArray{11, 25}}};
+        EXPECT_FALSE(reader.make_single("row", spec));
+        spec.set("spacing", JsonArray{2});
+        EXPECT_FALSE(reader.make_single("row", spec));
+        spec.set("spacing", JsonArray{2, 1});
+        auto children = Json::parse(R"({
+            "tall":{"type":"widget","zlevel":0,"size":[6,13],"visible":false},
+            "fit":{"type":"widget","zlevel":1,"size":[3,4]},
+            "middle":{"type":"widget","zlevel":2,"size":[9,4]},
+            "last":{"type":"widget","zlevel":3,"size":[4,3]}
+        })");
+        ASSERT_TRUE(children);
+        spec.set("children", *children);
+        for (bool wrap : {true, false}) {
+            SCOPED_TRACE(wrap);
+            if (!wrap)
+                spec.set("wrap", false);
+            auto layout = reader.make_single("row", spec);
+            ASSERT_TRUE(layout) << layout.error().what();
+            auto tall = (*layout)->require_child("tall");
+            auto fit = (*layout)->require_child("fit");
+            auto middle = (*layout)->require_child("middle");
+            auto last = (*layout)->require_child("last");
+            ASSERT_TRUE(tall && fit && middle && last);
+            EXPECT_FALSE((*tall)->visibility());
+            EXPECT_EQ((*tall)->relative_position(), Vec2I(0, 12));
+            EXPECT_EQ((*fit)->relative_position(), Vec2I(8, 21));
+            EXPECT_EQ((*middle)->relative_position(), wrap ? Vec2I(0, 7) : Vec2I(13, 21));
+            EXPECT_EQ((*last)->relative_position(), wrap ? Vec2I(0, 3) : Vec2I(24, 22));
+        }
+        spec.set("wrap", "false");
+        auto invalid = reader.make_single("row", spec);
+        ASSERT_FALSE(invalid);
+        EXPECT_TRUE(invalid.error().is<JsonException>()) << invalid.error().what();
+    });
+
+const GameTestRegistration FLOW_GEOMETRY(
+    "FlowLayout", "OccupiedRowsReorderingAndCoordinateLimits", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        FlowLayout layout(**context);
+        layout.set_size({10, 10});
+        layout.set_spacing({0, 0});
+        auto wide = std::make_shared<Widget>(**context);
+        auto narrow = std::make_shared<Widget>(**context);
+        wide->set_size({11, 8});
+        narrow->set_size({0, 4});
+        ASSERT_TRUE(layout.add_child("wide", wide));
+        ASSERT_TRUE(layout.add_child("narrow", narrow));
+        ASSERT_TRUE(layout.update(0));
+        EXPECT_EQ(wide->relative_position(), Vec2I(0, 2));
+        EXPECT_EQ(narrow->relative_position(), Vec2I(0, -2));
+
+        ASSERT_TRUE(layout.remove_child("wide"));
+        ASSERT_TRUE(layout.add_child("wide", wide));
+        ASSERT_TRUE(layout.update(0));
+        EXPECT_EQ(narrow->relative_position(), Vec2I(0, 6));
+        EXPECT_EQ(wide->relative_position(), Vec2I(0, -2));
+
+        // Both a zero width and a cancelling gap leave an occupied row at x = 0.
+        narrow->set_size({4, 4});
+        layout.set_spacing({-4, -1});
+        ASSERT_TRUE(layout.update(0));
+        EXPECT_EQ(wide->relative_position(), Vec2I(0, -1));
+        layout.set_size({11, 10});
+        ASSERT_TRUE(layout.update(0));
+        EXPECT_EQ(wide->relative_position(), Vec2I(0, 2));
+        wide->set_position({7, 9});
+        ASSERT_TRUE(layout.update(0));
+        EXPECT_EQ(wide->relative_position(), Vec2I(0, 2));
+
+        // A wide intermediate offset is harmless if wrapping discards it before placement.
+        constexpr int MAX = std::numeric_limits<int>::max();
+        layout.set_spacing({MAX, 0});
+        ASSERT_TRUE(layout.update(0));
+        EXPECT_EQ(wide->relative_position(), Vec2I(0, -2));
+        layout.set_wrapping(false);
+        auto horizontal = layout.update(0);
+        ASSERT_FALSE(horizontal);
+        EXPECT_TRUE(horizontal.error().is<GuiException>()) << horizontal.error().what();
+        layout.set_wrapping(true);
+        layout.set_spacing({0, MAX});
+        auto vertical = layout.update(0);
+        ASSERT_FALSE(vertical);
+        EXPECT_TRUE(vertical.error().is<GuiException>()) << vertical.error().what();
+        layout.remove_all_children();
+        ASSERT_TRUE(layout.update(0));
+        EXPECT_EQ(layout.size(), Vec2I(11, 10));
+    });
+
+const GameTestRegistration FLOW_LUA(
+    "FlowLayout", "LuaBatchesImagesAndStopsBeforePlacementOnChildFailure", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto owner = std::make_shared<Widget>(**context);
+        auto row = std::make_shared<FlowLayout>(**context);
+        auto images = std::make_shared<FlowLayout>(**context);
+        auto before = std::make_shared<VerticalLayout>(**context);
+        auto after = std::make_shared<VerticalLayout>(**context);
+        auto first = std::make_shared<Widget>(**context);
+        auto last = std::make_shared<Widget>(**context);
+        ASSERT_TRUE(before->add_child("first", first));
+        ASSERT_TRUE(after->add_child("last", last));
+        ASSERT_TRUE(before->hide());
+        row->set_size({30, 20});
+        row->set_spacing({1, 1});
+        images->set_spacing({2, 1});
+        ASSERT_TRUE(row->add_child("before", before));
+        ASSERT_TRUE(row->add_child("images", images));
+        ASSERT_TRUE(row->add_child("after", after));
+        ASSERT_TRUE(owner->add_child("row", row));
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine) << engine.error().what();
+        auto lua = (*engine)->create_context();
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto callbacks = lua_bindings::make_widget_callbacks(**context, *owner);
+        ASSERT_TRUE(callbacks) << callbacks.error().what();
+        ASSERT_TRUE(lua->set_callbacks("widget", *callbacks));
+        auto batch = lua->eval<bool>(R"LUA(
+            local path = "row.images"
+            local function at(name, x, y)
+                local p = widget.getPosition(path .. "." .. name)
+                return p[1] == x and p[2] == y
+            end
+            widget.addFlowImage(path, "a", "/assetmissing.png")
+            local size = widget.getSize(path .. ".a")
+            local w, h = size[1], size[2]
+            assert(w > 0 and h > 0)
+            widget.setSize(path, {2*w + 2, 2*h + 1})
+            widget.setPosition(path .. ".a", {3, 7})
+            widget.addFlowImage(path, "b", "/assetmissing.png")
+            widget.addFlowImage(path, "c", "/assetmissing.png")
+            assert(at("a", 3, 7))
+            widget.refreshLayout(path)
+            return at("a", 0, h + 1) and at("b", w + 2, h + 1) and at("c", 0, 0)
+        )LUA");
+        ASSERT_TRUE(batch) << batch.error().what();
+        EXPECT_TRUE(*batch);
+
+        // Nested layouts measure their children during update, even on a zero-dt refresh.
+        images->set_size({10, 5});
+        images->set_wrapping(false);
+        images->set_spacing({std::numeric_limits<int>::max(), 0});
+        first->set_size({4, 6});
+        last->set_size({3, 2});
+        before->set_position({9, 8});
+        auto refresh = [&] { return lua->eval<bool>("widget.refreshLayout('row'); return true"); };
+        EXPECT_FALSE(refresh());
+        EXPECT_EQ(before->size(), Vec2I(4, 6));
+        EXPECT_EQ(before->relative_position(), Vec2I(9, 8));
+        EXPECT_EQ(after->size(), Vec2I(0, 0));
+
+        images->set_spacing({0, 0});
+        first->set_size({7, 8});
+        auto recovered = refresh();
+        ASSERT_TRUE(recovered) << recovered.error().what();
+        EXPECT_EQ(before->relative_position(), Vec2I(0, 12));
+        EXPECT_EQ(images->relative_position(), Vec2I(8, 15));
+        EXPECT_EQ(after->relative_position(), Vec2I(19, 18));
+    });
 
 void exercise_widget_anchors(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());

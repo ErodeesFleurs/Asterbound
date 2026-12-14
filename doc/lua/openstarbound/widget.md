@@ -205,6 +205,13 @@ Sets the full image set of a ImageStretchWidget.
 
 ### FlowLayout helpers
 
+For a widget with `"type": "layout"` and `"layoutType": "flow"`, set
+`"spacing": [horizontal, vertical]`. Items align to the top of each row;
+the tallest item in that row determines the next row's position. Set
+`"wrap": false` to keep items on one row. Wrapping defaults to `true`.
+After adding several images, call `widget.refreshLayout` once if their
+positions are needed before the next update.
+
 #### `void` widget.addFlowImage(`String` widgetName, `String` childName, `String` imagePath)
 
 Appends a new ImageWidget to the specified FlowLayout widget, using `childName` as the new widget's identifier within the
