@@ -216,6 +216,14 @@ void WorldPainter::update(float dt) {
     environmentPainter_->update(dt);
 }
 
+struct WorldPainter::LightingPass {
+    TilePainter::LightmapUploads& uploads;
+    LightTextureState& state;
+    bool enabled;
+    bool previewsChanged;
+    bool upload;
+};
+
 std::expected<void, StarException>
 WorldPainter::render(WorldRenderData& renderData,
                      std::function<std::expected<bool, StarException>()> lightWaiter) {
@@ -267,9 +275,10 @@ WorldPainter::render(WorldRenderData& renderData,
         return result;
     // Capture once before either receiver draws, even on a completely dry map.
     bool spriteMask = false;
-    bool const terrainReceives =
-        enhancedLighting_ && !renderData.isFullbright && renderData.lightMapRevision.has_value();
-    if (waterShadowStrength_ > 0.0f && (terrainReceives || tilePainter_->has_surface_water())) {
+    bool const lightingEnabled = !renderData.isFullbright && renderData.lightMapRevision.has_value();
+    bool const terrainReceives = enhancedLighting_ && lightingEnabled;
+    bool const surfaceWater = waterEffects_ && tilePainter_->has_surface_water();
+    if (waterShadowStrength_ > 0.0f && (terrainReceives || surfaceWater)) {
         auto captured = render_surface_sprite_mask_(renderData.entityDrawables);
         if (!captured)
             return std::unexpected(std::move(captured.error()));
@@ -279,7 +288,22 @@ WorldPainter::render(WorldRenderData& renderData,
                 return result;
         }
     }
-    if (auto result = setup_world_surface_(renderData, worldLight_, spriteMask); !result)
+    // Each effect owns its binding. Plan all active uploads against the same publication,
+    // but only commit a binding's revision after its own texture upload succeeds.
+    TilePainter::LightmapUploads uploads{renderData};
+    auto plan = [&](LightTextureState& state, bool active) {
+        bool const enabled = active && lightingEnabled;
+        bool const previewsChanged =
+            enabled && !std::ranges::equal(state.previews, renderData.lightPreviews);
+        bool const upload =
+            enabled && (state.revision != renderData.lightMapRevision || previewsChanged);
+        uploads.count += upload;
+        return LightingPass{uploads, state, enabled, previewsChanged, upload};
+    };
+    auto const world = plan(worldLight_, true);
+    auto const reflection = plan(reflectionLight_, surfaceWater);
+    auto const water = plan(waterLight_, surfaceWater);
+    if (auto result = setup_world_surface_(world, spriteMask); !result)
         return result;
     if (terrainReceives && waterShadowStrength_ > 0.0f) {
         if (auto result = tilePainter_->bind_submerged_receiver_maps(); !result)
@@ -363,7 +387,10 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_LIQUID); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = render_liquid_surface_(renderData, tileTransformation, spriteMask); !r)
+    if (auto r = surfaceWater
+                     ? render_liquid_surface_(reflection, water, tileTransformation, spriteMask)
+                     : tilePainter_->render_liquid(tileTransformation);
+        !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderEntitiesUntil(RENDER_LAYER_MIDDLE_PARTICLE); !r)
         return std::unexpected(std::move(r.error()));
@@ -405,12 +432,11 @@ void WorldPainter::invalidate_lighting_texture() {
     surfaceConfigRevision_.reset();
 }
 
-std::expected<void, StarException> WorldPainter::setup_lighting_(WorldRenderData& renderData,
-                                                                 LightTextureState& state) {
-    bool const enabled = !renderData.isFullbright && renderData.lightMapRevision.has_value();
-    if (auto result = renderer_->set_effect_parameter("lightMapEnabled", enabled); !result)
+std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass const& pass) {
+    auto& state = pass.state;
+    if (auto result = renderer_->set_effect_parameter("lightMapEnabled", pass.enabled); !result)
         return result;
-    if (!enabled) {
+    if (!pass.enabled) {
         if (!state.neutralBound) {
             static Image const neutral =
                 Image::filled({1, 1}, Vec4B::filled(255), PixelFormat::RGB24);
@@ -422,12 +448,12 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(WorldRenderData
         return renderer_->set_effect_parameter("lightMapMultiplier", 1.0f);
     }
 
-    bool const previewsChanged = !std::ranges::equal(state.previews, renderData.lightPreviews);
-    if (state.revision != renderData.lightMapRevision || previewsChanged) {
-        if (auto result = tilePainter_->upload_lighting(renderData); !result)
+    auto const& renderData = pass.uploads.renderData;
+    if (pass.upload) {
+        if (auto result = tilePainter_->upload_lighting(pass.uploads); !result)
             return result;
         state.revision = renderData.lightMapRevision;
-        if (previewsChanged)
+        if (pass.previewsChanged)
             state.previews = renderData.lightPreviews;
         state.neutralBound = false;
     }
@@ -512,10 +538,9 @@ std::expected<void, StarException> WorldPainter::select_effect_(String const& na
     return {};
 }
 
-std::expected<void, StarException> WorldPainter::setup_world_surface_(WorldRenderData& renderData,
-                                                                      LightTextureState& light,
+std::expected<void, StarException> WorldPainter::setup_world_surface_(LightingPass const& pass,
                                                                       bool spriteMask) {
-    if (auto result = setup_lighting_(renderData, light); !result)
+    if (auto result = setup_lighting_(pass); !result)
         return result;
     if (auto result = renderer_->set_effect_parameter("enhancedLightingEnabled", enhancedLighting_);
         !result)
@@ -525,7 +550,7 @@ std::expected<void, StarException> WorldPainter::setup_world_surface_(WorldRende
             return result;
         if (auto result = tilePainter_->bind_surface_lights(); !result)
             return result;
-        if (auto result = setup_receiver_visibility_(renderData, spriteMask); !result)
+        if (auto result = setup_receiver_visibility_(pass.uploads.renderData, spriteMask); !result)
             return result;
     }
     return {};
@@ -575,11 +600,10 @@ WorldPainter::render_surface_sprite_mask_(List<EntityDrawables> const& entities)
     return selected;
 }
 
-std::expected<void, StarException> WorldPainter::render_liquid_surface_(WorldRenderData& renderData,
-                                                                        Mat3F const& transformation,
-                                                                        bool spriteMask) {
-    if (!waterEffects_ || !tilePainter_->has_surface_water())
-        return tilePainter_->render_liquid(transformation);
+std::expected<void, StarException>
+WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPass const& water,
+                                     Mat3F const& transformation, bool spriteMask) {
+    auto const& renderData = water.uploads.renderData;
 
     // Capture only world layers. The reflection also sees foreground terrain,
     // but those tiles are still drawn over the final water in their original order.
@@ -587,7 +611,7 @@ std::expected<void, StarException> WorldPainter::render_liquid_surface_(WorldRen
         return result;
     if (auto result = select_effect_("worldReflection"); !result)
         return result;
-    if (auto result = setup_world_surface_(renderData, reflectionLight_, spriteMask); !result)
+    if (auto result = setup_world_surface_(reflection, spriteMask); !result)
         return result;
     if (auto result = tilePainter_->render_foreground(transformation); !result)
         return result;
@@ -603,15 +627,13 @@ std::expected<void, StarException> WorldPainter::render_liquid_surface_(WorldRen
         return result;
     if (auto result = setup_receiver_visibility_(renderData, spriteMask); !result)
         return result;
-    if (auto result =
-            renderer_->set_effect_parameter("terrainReceiversEnabled",
-                                            enhancedLighting_ && !renderData.isFullbright &&
-                                                renderData.lightMapRevision.has_value());
+    if (auto result = renderer_->set_effect_parameter("terrainReceiversEnabled",
+                                                      enhancedLighting_ && water.enabled);
         !result)
         return result;
     if (auto result = tilePainter_->bind_water_maps(); !result)
         return result;
-    if (auto result = setup_lighting_(renderData, waterLight_); !result)
+    if (auto result = setup_lighting_(water); !result)
         return result;
     if (auto result = tilePainter_->bind_surface_lights(); !result)
         return result;

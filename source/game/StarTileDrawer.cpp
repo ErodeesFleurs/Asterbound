@@ -14,6 +14,7 @@ import star.list;
 import star.material_database;
 import star.material_render_profile;
 import star.material_types;
+import star.math_common;
 import star.rect;
 import star.root;
 import star.static_random;
@@ -79,6 +80,11 @@ std::expected<void, StarException> TileDrawer::initialize_tile_drawer() {
     auto liquid = json_to_vec2f(*liquidConfig);
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
+    auto const range = liquid->y() - liquid->x();
+    if (!is_finite(liquid->x()) || !is_finite(liquid->y()) || !is_finite(range) || range <= 0.0f)
+        return std::unexpected(StarException(
+            "/rendering.config:liquidDrawLevels must be finite and strictly increasing "
+            "with a finite positive range"));
     liquidDrawLevels_ = *liquid;
     return {};
 }
@@ -255,20 +261,28 @@ std::expected<bool, StarException> TileDrawer::determine_matching_pieces(
     MaterialPieceResultList& resultList, std::optional<std::reference_wrapper<bool>> occlude,
     MaterialDatabase const& materialDatabase, MaterialRenderProfile const& profile,
     WorldRenderData const& renderData, Vec2I const& basePos, TileLayer layer, bool isMod) {
-    auto matches = profile.main_matches();
-    if (matches.empty())
+    if (profile.main_matches().empty())
         return false;
+    return match_tile_pieces_(resultList, occlude, materialDatabase, profile, renderData,
+                              get_render_tile_(renderData, basePos), basePos, layer, isMod);
+}
 
+std::expected<bool, StarException> TileDrawer::match_tile_pieces_(
+    MaterialPieceResultList& resultList, std::optional<std::reference_wrapper<bool>> occlude,
+    MaterialDatabase const& materialDatabase, MaterialRenderProfile const& profile,
+    WorldRenderData const& renderData, RenderTile const& tile, Vec2I const& basePos,
+    TileLayer layer, bool isMod) {
     auto tileAt = [&](Vec2I const& offset) -> RenderTile const& {
+        if (offset == Vec2I{})
+            return tile;
         return get_render_tile_(renderData, basePos + offset);
     };
-    auto const& tile = get_render_tile_(renderData, basePos);
     MatchEvaluator<decltype(tileAt)> evaluator{resultList, occlude, materialDatabase, profile,
                                                tileAt, layer, isMod, {}};
     evaluator.baseLayer =
         evaluator.select_layer_tile(tile, layer == TileLayer::Foreground ? tile.foreground
                                                                          : tile.background);
-    return evaluator.append_matches(matches);
+    return evaluator.append_matches(profile.main_matches());
 }
 
 std::expected<List<Drawable>, StarException>

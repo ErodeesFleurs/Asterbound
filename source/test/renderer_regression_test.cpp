@@ -3752,6 +3752,121 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
     }
 }
 
+TEST_F(VulkanRendererRegression, NarrowWorldOpticsFollowTerrainAcrossWetAndDryFrames) {
+    RandomService random(0);
+    auto directory = checked(File::temporary_directory(random));
+    auto cleanup = make_scope_exit([&] { checked(File::remove_all(directory)); });
+    auto overlay = File::relative_to(directory, "assets");
+    checked(File::create_directory(overlay));
+    write_world_painter_assets(overlay);
+    auto writeAsset = [&](String const& name, String const& text) {
+        checked(File::write_file(text, File::relative_to(overlay, name)));
+    };
+    Buffer png;
+    checked(Image::filled({8, 8}, Vec4B::filled(255)).write_png(logger, png));
+    checked(File::write_file(png.take_data(), File::relative_to(overlay, "white.png")));
+    writeAsset("bridge.material", R"({
+      "materialId":1, "materialName":"bridge", "category":"test", "collisionKind":"Block",
+      "damageTable":{"damageFactors":{},"damageRecovery":0},
+      "renderTemplate":"/bridge.config", "renderParameters":{}
+    })");
+    writeAsset("bridge.config", R"({
+      "texture":"/white.png", "representativePiece":"body", "rules":{},
+      "pieces":{"body":{"textureSize":[8,8],"texturePosition":[0,0]}},
+      "matches":[["main",[{"matchAllPoints":[],"pieces":[["body",[0,0]]]}]]],
+      "opticalProperties":{"absorption":[2,0,0]}
+    })");
+    writeAsset("pool.liquid", R"({
+      "liquidId":1, "name":"pool", "tickDelta":1, "texture":"/white.png",
+      "color":[0,0,255,255], "bottomLightMix":[255,255,255], "textureMovementFactor":0,
+      "opticalProperties":{"absorption":[0,0,0.7],"reflectivity":1}
+    })");
+    auto root = world_painter_test_root(directory, overlay);
+    auto configuration = checked(root->configuration());
+    checked(configuration->set("enhancedLighting", true));
+    checked(configuration->set("waterEffects", true));
+    checked(configuration->set("waterShadowStrength", 0.0));
+    checked(configuration->set("waterSpecularStrength", 0.0));
+    auto painter = checked(WorldPainter::create(*root));
+    checked(painter->render_init(renderer));
+    load_water_surface_config();
+    load_water_surface_effects();
+
+    WorldRenderData frame{};
+    frame.geometry = WorldGeometry(64, 128);
+    frame.isFullbright = true;
+    auto& sky = frame.skyRenderData;
+    sky.dayLevel = sky.skyAlpha = 1;
+    sky.topRectColor = sky.bottomRectColor = Color::PALETTE_BLACK;
+    sky.flashColor = Color::PALETTE_CLEAR;
+    frame.tileMinPosition = {-9, 0};
+    checked(frame.tiles.set_size({84, 66}));
+    RenderTile air{};
+    air.foreground = air.background = EMPTY_MATERIAL_ID;
+    air.foregroundMod = air.backgroundMod = NO_MOD_ID;
+    frame.tiles.fill(air);
+    RenderTile water = air;
+    water.liquidId = 1;
+    water.liquidLevel = 255;
+    // The bridge crosses a chunk seam. Leave one air tile over the water
+    // so that its open surface reflects the foreground in both chunks.
+    // Visible x=55 aliases x=-9; its second snapshot copy stays air.
+    constexpr std::array COLUMNS{-9, 28, 29, 30, 31, 32, 33, 34, 35};
+    for (int x : COLUMNS)
+        frame.tiles(x - frame.tileMinPosition.x(), 33).foreground = 1;
+    auto fillPool = [&](RenderTile const& fill) {
+        for (int x : COLUMNS)
+            for (int y = 28; y < 32; ++y)
+                frame.tiles(x - frame.tileMinPosition.x(), y) = fill;
+    };
+
+    auto& camera = painter->camera();
+    camera.set_screen_size({WIDTH, HEIGHT});
+    camera.set_pixel_ratio(0.25f);
+    auto paint = [&](float centerX) {
+        // 48 visible tiles plus the border put the map origin at -9, not
+        // its nearest wrapped image at 55. Pan by half a tile (one pixel).
+        painter->set_camera_position(frame.geometry, {centerX, 32});
+        checked(renderer->start_frame());
+        select("world");
+        checked(painter->render(frame, {}));
+        select("interface");
+        return pixels();
+    };
+    auto sample = [&](std::vector<Pixel> const& image, float x, float y) {
+        auto pixel = Vec2U(camera.world_to_screen({x, y}));
+        return image[pixel.y() * WIDTH + pixel.x()];
+    };
+    auto expectWet = [&](float centerX) {
+        SCOPED_TRACE(centerX);
+        auto image = paint(centerX);
+        // Include the first and last pixel of the bridge after the pan.
+        for (float x : {28.25f, 31.5f, 32.5f, 35.75f, 55.5f}) {
+            SCOPED_TRACE(x);
+            auto bridge = sample(image, x, 33.5f);
+            EXPECT_GT(bridge[0], 0);
+            EXPECT_LT(bridge[0], bridge[1]);  // Red absorbed by white terrain.
+            auto deep = sample(image, x, 29.5f);
+            EXPECT_GT(deep[2], 0);
+            EXPECT_LT(deep[2], sample(image, x, 31.5f)[2]);  // Blue absorbed with depth.
+        }
+        for (float x : {31.5f, 32.5f}) {
+            // Only the reflected bridge can contribute red and green here.
+            auto reflected = sample(image, x, 30.5f);
+            EXPECT_GT(reflected[0], 0);
+            EXPECT_LT(reflected[0], reflected[1]);
+        }
+    };
+    fillPool(water);
+    expectWet(32.0f);
+    fillPool(air);
+    auto dry = paint(32.0f);
+    EXPECT_EQ(sample(dry, 31.5f, 30.5f), (Pixel{0, 0, 0, 255}));
+    EXPECT_EQ(sample(dry, 55.5f, 29.5f), (Pixel{0, 0, 0, 255}));
+    fillPool(water);
+    expectWet(32.5f);
+}
+
 TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOptedLiquids) {
     RandomService random(0);
     auto directory = checked(File::temporary_directory(random));

@@ -67,6 +67,12 @@ private:
     static RenderTile const& get_render_tile_(WorldRenderData const& renderData,
                                               Vec2I const& worldPos);
 
+    [[nodiscard]] static std::expected<bool, StarException> match_tile_pieces_(
+        MaterialPieceResultList& resultList, std::optional<std::reference_wrapper<bool>> occlude,
+        MaterialDatabase const& materialDatabase, MaterialRenderProfile const& profile,
+        WorldRenderData const& renderData, RenderTile const& tile, Vec2I const& basePos,
+        TileLayer layer, bool isMod);
+
     static QuadZLevel material_z_level_(std::uint32_t zLevel, MaterialId material, MaterialHue hue,
                                         MaterialColorVariant colorVariant);
     static QuadZLevel mod_z_level_(std::uint32_t zLevel, ModId mod, MaterialHue hue,

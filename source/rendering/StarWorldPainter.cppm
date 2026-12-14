@@ -118,16 +118,17 @@ private:
         List<LightmapPreview> previews;
         bool neutralBound = false;
     };
-    [[nodiscard]] std::expected<void, StarException> setup_lighting_(WorldRenderData& renderData,
-                                                                     LightTextureState& state);
+    struct LightingPass;
+    [[nodiscard]] std::expected<void, StarException> setup_lighting_(LightingPass const& pass);
     [[nodiscard]] std::expected<void, StarException> update_surface_settings_();
     [[nodiscard]] std::expected<void, StarException> select_effect_(String const& name);
     [[nodiscard]] std::expected<void, StarException>
-    setup_world_surface_(WorldRenderData& renderData, LightTextureState& light, bool spriteMask);
+    setup_world_surface_(LightingPass const& pass, bool spriteMask);
     [[nodiscard]] std::expected<void, StarException>
     setup_receiver_visibility_(WorldRenderData const& renderData, bool spriteMask);
     [[nodiscard]] std::expected<void, StarException>
-    render_liquid_surface_(WorldRenderData& renderData, Mat3F const& transformation, bool spriteMask);
+    render_liquid_surface_(LightingPass const& reflection, LightingPass const& water,
+                           Mat3F const& transformation, bool spriteMask);
     [[nodiscard]] std::expected<bool, StarException>
     render_surface_sprite_mask_(List<EntityDrawables> const& entities);
 

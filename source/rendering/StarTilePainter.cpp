@@ -101,15 +101,17 @@ static_assert(offsetof(RenderTile, liquidLevel) ==
 
 namespace {
 
+// One extra level below the chunk, then each tile's ID, level and empty-below flag.
+constexpr std::size_t LIQUID_BYTES = sizeof(RenderTile::liquidId) + sizeof(RenderTile::liquidLevel);
+constexpr std::size_t LIQUID_COLUMN_BYTES =
+    sizeof(RenderTile::liquidLevel) + TilePainter::RENDER_CHUNK_SIZE * (LIQUID_BYTES + 1);
+
 // Image float pixels are tightly packed; memcpy avoids reinterpreting byte
 // storage as float while staying allocation-free.
-void write_float_pixel(Image& image, Vec2I const& texel, std::array<float, 4> const& values,
-                       std::size_t channels) {
-    auto* base =
-        image.span().data() +
-        (std::size_t(texel[1]) * image.width() + std::size_t(texel[0])) * channels * sizeof(float);
-    for (std::size_t channel = 0; channel < channels; ++channel)
-        std::memcpy(base + channel * sizeof(float), &values[channel], sizeof(float));
+void write_float_pixel(Image& image, Vec2I const& texel, std::array<float, 4> const& values) {
+    auto index = std::size_t(texel.y()) * image.width() + std::size_t(texel.x());
+    constexpr auto BYTES = 4 * sizeof(float);
+    std::memcpy(image.span().subspan(index * BYTES, BYTES).data(), values.data(), BYTES);
 }
 
 void write_float_channel(Image& image, std::size_t texelIndex, std::size_t channel, float value) {
@@ -123,20 +125,18 @@ RenderTileReference snapshot_tile(WorldRenderData const& renderData, Vec2I const
     auto const& tiles = renderData.tiles;
     if (tiles.empty())
         return std::nullopt;
-    auto x = std::int64_t{position[0]} - renderData.tileMinPosition[0];
-    auto const period = std::int64_t{renderData.geometry.width()};
-    if (period > 0 && (x < 0 || !std::cmp_less(x, tiles.extent(0)))) {
-        x %= period;
-        if (x < 0)
-            x += period;
-    }
+    // Predictions and tool previews update only the first stored period.
+    auto x = std::int64_t{position.x()} - renderData.tileMinPosition.x();
+    auto const period = renderData.geometry.width();
+    if (period && (x < 0 || x >= period))
+        x = renderData.geometry.pdiff(position.x(), renderData.tileMinPosition.x());
     auto const y = std::int64_t{position[1]} - renderData.tileMinPosition[1];
     if (x < 0 || y < 0 || !std::cmp_less(x, tiles.extent(0)) || !std::cmp_less(y, tiles.extent(1)))
         return std::nullopt;
     return std::cref(tiles(Vec2S(static_cast<std::size_t>(x), static_cast<std::size_t>(y))));
 }
 
-TilePainter::TilePainter(Root& root, std::shared_ptr<Renderer> renderer)
+TilePainter::TilePainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer)
     : TileDrawer(root),
       renderer_(std::move(renderer)),
       textureCache_(root.presentation_random()),
@@ -145,24 +145,20 @@ TilePainter::TilePainter(Root& root, std::shared_ptr<Renderer> renderer)
     constexpr std::size_t HASH_WIDTH =
         RENDER_CHUNK_SIZE + 2 * MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE;
     terrainHashBuffer_.resize(HASH_WIDTH * HASH_WIDTH * offsetof(RenderTile, liquidId));
-    liquidHashBuffer_.resize(HASH_WIDTH * HASH_WIDTH *
-                             (sizeof(RenderTile::liquidId) + sizeof(RenderTile::liquidLevel) + 1));
+    liquidHashBuffer_.resize(RENDER_CHUNK_SIZE * LIQUID_COLUMN_BYTES);
 
     emptyMaterialMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
     emptyResponseMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
     emptyLiquidMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
     emptyOpticsMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
     emptyOcclusionMap_.reset(Vec2U(1, 1), PixelFormat::RGBA_F);
-    write_float_pixel(emptyMaterialMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, -1.0f}, 4);
-    write_float_pixel(emptyResponseMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, 0.0f}, 4);
-    write_float_pixel(emptyLiquidMap_, Vec2I(0, 0), {0.0f, -1.0f, 0.0f, 8.0f}, 4);
-    write_float_pixel(emptyOpticsMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, 0.0f}, 4);
-    write_float_pixel(emptyOcclusionMap_, Vec2I(0, 0), {0.0f, 0.0f, 0.0f, 0.0f}, 4);
+    write_float_pixel(emptyMaterialMap_, {}, {0.0f, 0.0f, 0.0f, -1.0f});
+    write_float_pixel(emptyLiquidMap_, {}, {0.0f, -1.0f, 0.0f, 8.0f});
 }
 
 std::expected<std::shared_ptr<TilePainter>, StarException>
 TilePainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
-    auto painter = std::shared_ptr<TilePainter>(new TilePainter(root, std::move(renderer)));
+    auto painter = std::make_shared<TilePainter>(ConstructionKey{}, root, std::move(renderer));
     auto initialized = painter->initialize_tile_drawer();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -180,12 +176,12 @@ TilePainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
     auto chunkTimeout = chunkTimeoutJson->to_int();
     if (!chunkTimeout)
         return std::unexpected(std::move(chunkTimeout.error()));
-    painter->terrainChunkCache_.set_time_to_live(std::chrono::milliseconds(*chunkTimeout));
-    painter->terrainChunkCache_.set_time_smear(
-        std::chrono::milliseconds(static_cast<int>(*chunkTimeout / 4)));
-    painter->liquidChunkCache_.set_time_to_live(std::chrono::milliseconds(*chunkTimeout));
-    painter->liquidChunkCache_.set_time_smear(
-        std::chrono::milliseconds(static_cast<int>(*chunkTimeout / 4)));
+    auto configure = [&](auto& cache) {
+        cache.set_time_to_live(std::chrono::milliseconds(*chunkTimeout));
+        cache.set_time_smear(std::chrono::milliseconds(*chunkTimeout / 4));
+    };
+    configure(painter->terrainChunkCache_);
+    configure(painter->liquidChunkCache_);
 
     auto textureTimeoutJson = (*assets)->json("/rendering.config:textureTimeout");
     if (!textureTimeoutJson)
@@ -220,6 +216,7 @@ TilePainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
         auto bottomLight = json_to_color(*bottomLightJson);
         if (!bottomLight)
             return std::unexpected(std::move(bottomLight.error()));
+        // Still validate the legacy field, even though UVs are world-anchored.
         auto movement = liquid.config.get_float("textureMovementFactor");
         if (!movement)
             return std::unexpected(std::move(movement.error()));
@@ -227,9 +224,9 @@ TilePainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
         if (!surfaceOptics)
             return std::unexpected(std::move(surfaceOptics.error()));
         auto stored =
-            painter->liquids_.set(liquid.id, LiquidInfo{std::move(*texture), color->to_rgba(),
-                                                        bottomLight->to_rgb_f(), *movement,
-                                                        std::move(*surfaceOptics)});
+            painter->liquids_.set(liquid.id,
+                                  LiquidInfo{std::move(*texture), color->to_rgba(),
+                                             bottomLight->to_rgb_f(), std::move(*surfaceOptics)});
         if (!stored)
             return std::unexpected(std::move(stored.error()));
     }
@@ -284,22 +281,20 @@ parse_surface_liquid_optics(Json const& config) {
         auto value = spec.get_double(name, fallback);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        auto narrowed = static_cast<float>(*value);
-        if (!is_finite(narrowed) || narrowed < 0.0f || narrowed > 1.0f)
+        if (!(*value >= 0.0 && *value <= 1.0))
             return std::unexpected(StarException(
                 Star::format("Liquid opticalProperties {} must be finite and in [0, 1]", name)));
-        return narrowed;
+        return static_cast<float>(*value);
     };
     auto readNonNegative = [&](String const& name,
                                float fallback) -> std::expected<float, StarException> {
         auto value = spec.get_double(name, fallback);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        auto narrowed = static_cast<float>(*value);
-        if (!is_finite(narrowed) || narrowed < 0.0f)
+        if (!(*value >= 0.0 && *value <= std::numeric_limits<float>::max()))
             return std::unexpected(StarException(
                 Star::format("Liquid opticalProperties {} must be finite and non-negative", name)));
-        return narrowed;
+        return static_cast<float>(*value);
     };
 
     if (!is_finite(absorption->x()) || !is_finite(absorption->y()) || !is_finite(absorption->z()) ||
@@ -324,7 +319,13 @@ parse_surface_liquid_optics(Json const& config) {
     return std::optional<SurfaceLiquidOptics>{std::move(optics)};
 }
 
-std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData& renderData) {
+std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads& uploads) {
+    if (uploads.composed)
+        return renderer_->set_effect_texture("lightMap", *uploads.composed);
+
+    auto& renderData = uploads.renderData;
+    bool const share = uploads.count > 1;
+    bool copied = false;
     auto const& origin = renderData.lightMinPosition;
     auto const size = renderData.lightMap.size();
     auto const range = RectI::with_size(origin, Vec2I(size));
@@ -336,10 +337,17 @@ std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData&
         lightEdits_.clear();
     });
     auto edit = [&](std::size_t channel, Vec3F const& original, Vec3F const& value) {
-        if (value != original) {
+        if (value == original)
+            return;
+        if (!share) {
             lightEdits_.push_back({channel, original});
-            std::ranges::copy(value, pixels.subspan(channel, 3).begin());
+        } else if (!copied) {
+            // Only an actual change needs an owned image for the remaining effects.
+            composedLight_ = renderData.lightMap;
+            pixels = composedLight_.span();
+            copied = true;
         }
+        std::ranges::copy(value, pixels.subspan(channel, 3).begin());
     };
     auto channel_at = [&](Vec2I const& index) {
         return (std::size_t(index.y()) * size.x() + index.x()) * 3;
@@ -382,15 +390,18 @@ std::expected<void, StarException> TilePainter::upload_lighting(WorldRenderData&
                              });
     if (!adjusted)
         return adjusted;
-    // Both native and threaded backends consume the ImageView before returning.
-    return renderer_->set_effect_texture("lightMap", renderData.lightMap);
+    // Both backends consume the view before returning. Never retain an in-place edit.
+    ImageView const image = copied ? composedLight_ : renderData.lightMap;
+    auto uploaded = renderer_->set_effect_texture("lightMap", image);
+    if (uploaded && share)
+        uploads.composed = image;
+    return uploaded;
 }
 
 std::expected<void, StarException>
 TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData const& renderData,
                                   bool materials, bool water) {
     surfaceMaterialsValid_ = false;
-    surfaceWaterValid_ = false;
     hasSurfaceWater_ = false;
     surfaceEmitterCount_ = 0;
 
@@ -408,21 +419,17 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
     extent = Vec2I(std::max(extent[0], 1), std::max(extent[1], 1));
 
     surfaceRegionOrigin_ = origin;
-    surfaceMapOffset_ = camera.world_to_screen(Vec2F(origin));
+    // A padded window is continuous, not the nearest image of an entity.
+    surfaceMapOffset_ = (Vec2F(origin) - camera.world_screen_rect().min()) * scale;
     surfaceMapScale_ = Vec2F::filled(scale);
     surfaceWorldWidth_ = static_cast<float>(renderData.geometry.width());
-    if (materials) {
-        auto prepared = prepare_material_maps_(renderData, origin, extent);
-        if (!prepared)
-            return prepared;
-        surfaceMaterialsValid_ = true;
-    }
-    if (water) {
-        auto prepared = prepare_water_maps_(renderData, origin, extent);
-        if (!prepared)
-            return prepared;
-        surfaceWaterValid_ = true;
-    }
+    auto anyOpted = sample_surface_tiles_(renderData, origin, extent, materials, water);
+    if (!anyOpted)
+        return std::unexpected(std::move(anyOpted.error()));
+    surfaceMaterialsValid_ = materials;
+    hasSurfaceWater_ = *anyOpted;
+    if (hasSurfaceWater_)
+        prepare_water_maps_(renderData, origin, extent);
     if ((materials || hasSurfaceWater_) && !renderData.isFullbright &&
         renderData.surfaceLightEmitterCount != 0) {
         constexpr unsigned TEXELS_PER_EMITTER = 3;
@@ -436,10 +443,18 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
         for (std::size_t i = 0; i < surfaceEmitterCount_; ++i) {
             auto const& light = emitters[i];
             auto const center = renderData.geometry.diff(light.position, regionOrigin);
-            std::array<float, TEXELS_PER_EMITTER * 4> const row{
-                center.x(), center.y(), light.range, light.radius,
-                light.color[0], light.color[1], light.color[2], light.pointBeam,
-                light.beamDirection.x(), light.beamDirection.y(), light.beamAmbience, 0.0f};
+            std::array<float, TEXELS_PER_EMITTER * 4> const row{center.x(),
+                                                                center.y(),
+                                                                light.range,
+                                                                light.radius,
+                                                                light.color[0],
+                                                                light.color[1],
+                                                                light.color[2],
+                                                                light.pointBeam,
+                                                                light.beamDirection.x(),
+                                                                light.beamDirection.y(),
+                                                                light.beamAmbience,
+                                                                0.0f};
             std::memcpy(bytes.subspan(i * sizeof(row), sizeof(row)).data(), row.data(),
                         sizeof(row));
         }
@@ -447,35 +462,65 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
     return {};
 }
 
-std::expected<void, StarException>
-TilePainter::prepare_material_maps_(WorldRenderData const& renderData, Vec2I const& origin,
-                                    Vec2I const& size) {
-    Vec2U const extent(static_cast<unsigned>(size[0]), static_cast<unsigned>(size[1]));
-    materialBackground_.reset(extent, PixelFormat::RGBA_F);
-    materialForeground_.reset(extent, PixelFormat::RGBA_F);
-    materialResponse_.reset(extent, PixelFormat::RGBA_F);
-
+std::expected<bool, StarException>
+TilePainter::sample_surface_tiles_(WorldRenderData const& renderData, Vec2I const& origin,
+                                   Vec2I const& size, bool materials, bool water) {
     auto materialDatabase = root_.material_database();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
 
     auto const width = static_cast<std::size_t>(size[0]);
     auto const height = static_cast<std::size_t>(size[1]);
+    if (materials) {
+        Vec2U const extent(size);
+        materialBackground_.reset(extent, PixelFormat::RGBA_F);
+        materialForeground_.reset(extent, PixelFormat::RGBA_F);
+        materialResponse_.reset(extent, PixelFormat::RGBA_F);
+    }
+    if (water)
+        waterSamples_.resize(width * height);
+
+    constexpr std::uint8_t MAX_SHORE_DISTANCE = 8;
+    bool anyOpted = false;
     for (std::size_t y = 0; y < height; ++y) {
         for (std::size_t x = 0; x < width; ++x) {
+            Vec2I const texel(static_cast<int>(x), static_cast<int>(y));
+            auto tileRef = snapshot_tile(renderData, origin + texel);
+            bool solid = true;
+            if (tileRef) {
+                auto kind = (*materialDatabase)->material_collision_kind(tileRef->get().foreground);
+                if (!kind)
+                    return std::unexpected(std::move(kind.error()));
+                solid = BLOCK_COLLISION_SET.contains(*kind);
+            }
+            if (water) {
+                auto& sample = waterSamples_[y * width + x];
+                if (tileRef) {
+                    auto const& tile = tileRef->get();
+                    float const level = surface_liquid_draw_level(byte_to_float(tile.liquidLevel),
+                                                                  liquidDrawLevels_);
+                    auto const id = level > 0.0f ? tile.liquidId : EMPTY_LIQUID_ID;
+                    bool const opted = id != EMPTY_LIQUID_ID && id < liquids_.size() &&
+                                       liquids_[id].surfaceOptics.has_value();
+                    sample = {level, id, solid ? std::uint8_t{0} : MAX_SHORE_DISTANCE,
+                              tile.foreground == EMPTY_MATERIAL_ID && level < 1.0f, opted};
+                    anyOpted |= opted;
+                } else {
+                    // Unknown coverage is a shore source and cannot support a droplet.
+                    sample = {};
+                }
+            }
+            if (!materials)
+                continue;
+
             std::array<float, 4> background{0.0f, 0.0f, 0.0f, -1.0f};
             // Foreground alpha additionally encodes bounce geometry: -3 unknown,
             // -2 solid without optics, -1 open without optics, [0,1] open with
             // optics, and [2,3] solid with optics. Unknown is never traversable.
             std::array<float, 4> foreground{0.0f, 0.0f, 0.0f, -3.0f};
-            std::array<float, 4> response{0.0f, 0.0f, 0.0f, 0.0f};
-            if (auto tileRef = snapshot_tile(renderData, origin + Vec2I(static_cast<int>(x),
-                                                                        static_cast<int>(y)))) {
+            std::array<float, 4> response{};
+            if (tileRef) {
                 auto const& tile = tileRef->get();
-                auto kind = (*materialDatabase)->material_collision_kind(tile.foreground);
-                if (!kind)
-                    return std::unexpected(std::move(kind.error()));
-                bool const solid = BLOCK_COLLISION_SET.contains(*kind);
                 foreground[3] = solid ? -2.0f : -1.0f;
                 if (auto profile = (*materialDatabase)->material_render_profile(tile.background)) {
                     if (auto const& optics = profile->get().opticalProperties) {
@@ -495,177 +540,104 @@ TilePainter::prepare_material_maps_(WorldRenderData const& renderData, Vec2I con
                     }
                 }
             }
-            Vec2I texel(static_cast<int>(x), static_cast<int>(y));
-            write_float_pixel(materialBackground_, texel, background, 4);
-            write_float_pixel(materialForeground_, texel, foreground, 4);
-            write_float_pixel(materialResponse_, texel, response, 4);
+            write_float_pixel(materialBackground_, texel, background);
+            write_float_pixel(materialForeground_, texel, foreground);
+            write_float_pixel(materialResponse_, texel, response);
         }
     }
-    return {};
+    return anyOpted;
 }
 
-std::expected<void, StarException>
-TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
-                                 Vec2I const& size) {
-    Vec2U const extent(static_cast<unsigned>(size[0]), static_cast<unsigned>(size[1]));
+void TilePainter::prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
+                                      Vec2I const& size) {
+    Vec2U const extent(size);
     liquidMap_.reset(extent, PixelFormat::RGBA_F);
     liquidOptics_.reset(extent, PixelFormat::RGBA_F);
     occlusionMap_.reset(extent, PixelFormat::RGBA_F);
 
-    auto materialDatabase = root_.material_database();
-    if (!materialDatabase)
-        return std::unexpected(std::move(materialDatabase.error()));
-
     auto const width = static_cast<std::size_t>(size[0]);
     auto const height = static_cast<std::size_t>(size[1]);
-    auto const cellCount = width * height;
-    shoreDistance_.resize(cellCount);
-    std::fill(shoreDistance_.begin(), shoreDistance_.end(),
-              std::numeric_limits<std::uint8_t>::max());
-    shoreQueue_.clear();
+    auto lookup = [&](Vec2I const& position) { return snapshot_tile(renderData, position); };
 
-    auto opticsFor = [&](LiquidId id) -> SurfaceLiquidOpticsReference {
-        auto info = liquids_.at(id);
-        if (!info)
-            return std::nullopt;
-        auto const& optics = info->get().surfaceOptics;
-        if (!optics)
-            return std::nullopt;
-        return std::cref(*optics);
+    // Solid and unknown cells are sources, not barriers. Two raster sweeps give
+    // the exact bounded four-neighbour distance, including on non-liquid texels.
+    auto relax = [](std::uint8_t& distance, std::uint8_t neighbour) {
+        if (neighbour < distance)
+            distance = static_cast<std::uint8_t>(neighbour + 1);
     };
-
-    constexpr int MAX_SHORE_DISTANCE = 8;
-    bool anyOpted = false;
     for (std::size_t y = 0; y < height; ++y) {
         for (std::size_t x = 0; x < width; ++x) {
-            std::size_t const index = y * width + x;
-            std::array<float, 4> liquid{0.0f, -1.0f, 0.0f, 8.0f};
-            std::array<float, 4> optics{0.0f, 0.0f, 0.0f, 0.0f};
-            std::array<float, 4> occlusion{1.0f, 0.0f, 0.0f, 0.0f};
-            Vec2I const position(static_cast<int>(x), static_cast<int>(y));
-            Vec2I const worldPosition = origin + position;
-            if (auto tileRef = snapshot_tile(renderData, worldPosition)) {
-                auto const& tile = tileRef->get();
-                auto kind = (*materialDatabase)->material_collision_kind(tile.foreground);
-                if (!kind)
-                    return std::unexpected(std::move(kind.error()));
-                bool const solid = BLOCK_COLLISION_SET.contains(*kind);
-                occlusion[0] = solid ? 1.0f : 0.0f;
-                if (solid) {
-                    shoreDistance_[index] = 0;
-                    shoreQueue_.push_back(static_cast<std::uint32_t>(index));
-                }
+            auto const index = y * width + x;
+            auto& sample = waterSamples_[index];
+            auto& distance = sample.shoreDistance;
+            if (x != 0)
+                relax(distance, waterSamples_[index - 1].shoreDistance);
+            if (y != 0)
+                relax(distance, waterSamples_[index - width].shoreDistance);
 
-                float const level =
-                    surface_liquid_draw_level(byte_to_float(tile.liquidLevel), liquidDrawLevels_);
-                // Shape mode uses the exact legacy bottom test, independent of
-                // whether the liquid below opts into shading. A missing bottom
-                // tile becomes the default NULL-foreground tile, matching
-                // get_render_tile_ outside the snapshot.
-                auto bottom = snapshot_tile(renderData, worldPosition - Vec2I(0, 1));
-                RenderTile empty{};
-                auto geometry = surface_liquid_geometry(tile, bottom ? bottom->get() : empty,
-                                                        worldPosition, liquidDrawLevels_);
-                occlusion[3] = geometry.bottomExpanded ? 1.0f : 0.0f;
-                if (level > 0.0f && tile.liquidId != EMPTY_LIQUID_ID) {
-                    liquid[2] = static_cast<float>(tile.liquidId);
-                    if (auto surface = opticsFor(tile.liquidId)) {
-                        auto const& lobe = surface->get();
-                        liquid[0] = level;
-                        optics = {lobe.absorption[0], lobe.absorption[1], lobe.absorption[2],
-                                  lobe.reflectivity};
-                        occlusion[1] = lobe.refractionStrength;
-                        occlusion[2] = lobe.roughness;
-                        anyOpted = true;
-                    }
-                }
-            } else {
-                // Unknown snapshot coverage is a conservative shore source:
-                // interpolation must not invent an open coast at the boundary.
-                shoreDistance_[index] = 0;
-                shoreQueue_.push_back(static_cast<std::uint32_t>(index));
+            Vec2I const texel(static_cast<int>(x), static_cast<int>(y));
+            std::array<float, 4> liquid{0.0f, -1.0f, static_cast<float>(sample.liquidId),
+                                        static_cast<float>(distance)};
+            std::array<float, 4> optics{};
+            std::array<float, 4> occlusion{distance == 0 ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+            if (sample.opted) {
+                auto const& lobe = *liquids_[sample.liquidId].surfaceOptics;
+                liquid[0] = sample.drawLevel;
+                optics = {lobe.absorption[0], lobe.absorption[1], lobe.absorption[2],
+                          lobe.reflectivity};
+                occlusion[1] = lobe.refractionStrength;
+                occlusion[2] = lobe.roughness;
             }
-            write_float_pixel(liquidMap_, position, liquid, 4);
-            write_float_pixel(liquidOptics_, position, optics, 4);
-            write_float_pixel(occlusionMap_, position, occlusion, 4);
+            // Only partial tiles use the legacy centered-square shape. The
+            // bottom row can still have a neighbour outside the map in the snapshot.
+            if (sample.drawLevel > 0.0f && sample.drawLevel < 1.0f) {
+                if (y != 0) {
+                    occlusion[3] = waterSamples_[index - width].allowsDropletAbove ? 1.0f : 0.0f;
+                } else if (auto bottom = lookup(origin + texel - Vec2I(0, 1))) {
+                    auto const& tile = bottom->get();
+                    if (tile.foreground == EMPTY_MATERIAL_ID &&
+                        surface_liquid_draw_level(byte_to_float(tile.liquidLevel),
+                                                  liquidDrawLevels_) < 1.0f)
+                        occlusion[3] = 1.0f;
+                }
+            }
+            write_float_pixel(liquidMap_, texel, liquid);
+            write_float_pixel(liquidOptics_, texel, optics);
+            write_float_pixel(occlusionMap_, texel, occlusion);
         }
     }
 
-    // Bounded 4-neighbour distance to the nearest solid foreground or unknown
-    // snapshot coverage. Cells with neither within the radius retain the bound
-    // (8); no cell is allowed to invent an open coast at the region edge.
-    for (std::size_t head = 0; head < shoreQueue_.size(); ++head) {
-        auto const index = static_cast<std::size_t>(shoreQueue_[head]);
-        auto const distance = shoreDistance_[index];
-        if (distance >= MAX_SHORE_DISTANCE)
-            continue;
-        auto const x = static_cast<int>(index % width);
-        auto const y = static_cast<int>(index / width);
-        auto const next = static_cast<std::uint8_t>(distance + 1);
-        auto update = [&](int nx, int ny) {
-            if (nx < 0 || ny < 0 || nx >= static_cast<int>(width) || ny >= static_cast<int>(height))
-                return;
-            auto neighbour = static_cast<std::size_t>(ny) * width + static_cast<std::size_t>(nx);
-            if (shoreDistance_[neighbour] > next) {
-                shoreDistance_[neighbour] = next;
-                shoreQueue_.push_back(static_cast<std::uint32_t>(neighbour));
-            }
-        };
-        update(x - 1, y);
-        update(x + 1, y);
-        update(x, y - 1);
-        update(x, y + 1);
-    }
-    for (std::size_t index = 0; index < cellCount; ++index) {
-        float const distance =
-            static_cast<float>(std::min<int>(shoreDistance_[index], MAX_SHORE_DISTANCE));
-        write_float_channel(liquidMap_, index, 3, distance);
-    }
+    for (std::size_t y = height; y-- > 0;) {
+        for (std::size_t x = width; x-- > 0;) {
+            auto const index = y * width + x;
+            auto& sample = waterSamples_[index];
+            auto& distance = sample.shoreDistance;
+            auto const previous = distance;
+            if (x + 1 < width)
+                relax(distance, waterSamples_[index + 1].shoreDistance);
+            if (y + 1 < height)
+                relax(distance, waterSamples_[index + width].shoreDistance);
+            if (distance != previous)
+                write_float_channel(liquidMap_, index, 3, static_cast<float>(distance));
 
-    // The open surface is the body surface of a contiguous same-liquid column.
-    // A sealed cap or missing snapshot tile leaves G at -1 so reflection stays
-    // disabled, while absorption may still use a bounded thickness.
-    auto lookup = [&](Vec2I const& position) { return snapshot_tile(renderData, position); };
-    for (std::size_t x = 0; x < width; ++x) {
-        std::size_t y = 0;
-        while (y < height) {
-            auto tile = lookup(origin + Vec2I(static_cast<int>(x), static_cast<int>(y)));
-            if (!tile) {
-                ++y;
+            // Start only at the highest known member of each visible run. The
+            // snapshot may extend above the map; sealed or unknown caps keep G = -1.
+            if (!sample.opted ||
+                (y + 1 < height && waterSamples_[index + width].liquidId == sample.liquidId))
                 continue;
-            }
-            auto const& tileValue = tile->get();
-            float const level =
-                surface_liquid_draw_level(byte_to_float(tileValue.liquidLevel), liquidDrawLevels_);
-            if (level <= 0.0f || !opticsFor(tileValue.liquidId)) {
-                ++y;
+            Vec2I const top = origin + Vec2I(static_cast<int>(x), static_cast<int>(y));
+            auto surface =
+                surface_liquid_column_surface(top, sample.liquidId, liquidDrawLevels_, lookup);
+            if (surface.exposure != SurfaceLiquidExposure::Open)
                 continue;
-            }
-            auto const liquidId = tileValue.liquidId;
-            std::size_t runStart = y;
-            while (y < height) {
-                auto member = lookup(origin + Vec2I(static_cast<int>(x), static_cast<int>(y)));
-                if (!member || member->get().liquidId != liquidId)
+            float const surfaceY = surface.surfaceY - static_cast<float>(origin[1]);
+            for (auto member = index;; member -= width) {
+                write_float_channel(liquidMap_, member, 1, surfaceY);
+                if (member < width || waterSamples_[member - width].liquidId != sample.liquidId)
                     break;
-                if (surface_liquid_draw_level(byte_to_float(member->get().liquidLevel),
-                                              liquidDrawLevels_) <= 0.0f)
-                    break;
-                ++y;
-            }
-            auto surface = surface_liquid_column_surface(origin + Vec2I(static_cast<int>(x),
-                                                                        static_cast<int>(runStart)),
-                                                         liquidId, liquidDrawLevels_, lookup);
-            float const surfaceY = surface.exposure == SurfaceLiquidExposure::Open
-                                       ? surface.surfaceY - static_cast<float>(origin[1])
-                                       : -1.0f;
-            for (std::size_t member = runStart; member < y; ++member) {
-                write_float_channel(liquidMap_, member * width + x, 1, surfaceY);
             }
         }
     }
-
-    hasSurfaceWater_ = anyOpted;
-    return {};
 }
 
 std::expected<void, StarException> TilePainter::bind_material_maps() {
@@ -679,20 +651,13 @@ std::expected<void, StarException> TilePainter::bind_material_maps() {
         return bound;
     if (auto bound = renderer_->set_effect_texture("materialResponse", response); !bound)
         return bound;
-    if (auto set = renderer_->set_effect_parameter("surfaceMapOrigin", Vec2F(surfaceRegionOrigin_));
-        !set)
-        return set;
-    if (auto set = renderer_->set_effect_parameter("surfaceMapOffset", surfaceMapOffset_); !set)
-        return set;
-    if (auto set = renderer_->set_effect_parameter("surfaceMapScale", surfaceMapScale_); !set)
-        return set;
-    return renderer_->set_effect_parameter("surfaceWorldWidth", surfaceWorldWidth_);
+    return bind_surface_geometry_();
 }
 
 std::expected<void, StarException> TilePainter::bind_water_maps() {
-    Image const& liquid = surfaceWaterValid_ ? liquidMap_ : emptyLiquidMap_;
-    Image const& optics = surfaceWaterValid_ ? liquidOptics_ : emptyOpticsMap_;
-    Image const& occlusion = surfaceWaterValid_ ? occlusionMap_ : emptyOcclusionMap_;
+    Image const& liquid = hasSurfaceWater_ ? liquidMap_ : emptyLiquidMap_;
+    Image const& optics = hasSurfaceWater_ ? liquidOptics_ : emptyOpticsMap_;
+    Image const& occlusion = hasSurfaceWater_ ? occlusionMap_ : emptyOcclusionMap_;
 
     if (auto bound = renderer_->set_effect_texture("liquidMap", liquid); !bound)
         return bound;
@@ -700,6 +665,10 @@ std::expected<void, StarException> TilePainter::bind_water_maps() {
         return bound;
     if (auto bound = renderer_->set_effect_texture("occlusionMap", occlusion); !bound)
         return bound;
+    return bind_surface_geometry_();
+}
+
+std::expected<void, StarException> TilePainter::bind_surface_geometry_() {
     if (auto set = renderer_->set_effect_parameter("surfaceMapOrigin", Vec2F(surfaceRegionOrigin_));
         !set)
         return set;
@@ -722,7 +691,7 @@ std::expected<void, StarException> TilePainter::bind_submerged_receiver_maps() {
 
 std::expected<void, StarException> TilePainter::bind_surface_lights() {
     if (auto set = renderer_->set_effect_parameter("waterEmitterCount",
-                                                  static_cast<int>(surfaceEmitterCount_));
+                                                   static_cast<int>(surfaceEmitterCount_));
         !set)
         return set;
     if (surfaceEmitterCount_ != 0)
@@ -735,48 +704,51 @@ bool TilePainter::has_surface_water() const {
 }
 
 std::expected<void, StarException> TilePainter::setup(WorldCamera const& camera,
-                                                      WorldRenderData& renderData) {
-    auto cameraCenter = camera.center_world_position();
-    if (lastCameraCenter_)
-        cameraPan_ = renderData.geometry.diff(cameraCenter, *lastCameraCenter_);
-    lastCameraCenter_ = cameraCenter;
-
-    //Kae: Padded by one to fix culling issues with certain tile pieces at chunk borders, such as grass.
-    RectI chunkRange =
+                                                      WorldRenderData const& renderData) {
+    // Include pieces such as grass that extend a tile beyond a chunk boundary.
+    auto const chunkRange =
         RectI::integral(RectF(camera.world_tile_rect().padded(1)).scaled(1.0f / RENDER_CHUNK_SIZE));
 
-    std::size_t chunks = chunkRange.volume();
-    setupTerrainChunks_.resize(chunks);
-    setupLiquidChunks_.resize(chunks);
-
-    // Keep the previous pending frame intact on failure, but retain the staging
-    // storage between frames instead of allocating two lists on every cache hit.
-    auto prepared = [&]() -> std::expected<void, StarException> {
-        std::size_t i = 0;
-        for (int x = chunkRange.x_min(); x < chunkRange.x_max(); ++x) {
-            for (int y = chunkRange.y_min(); y < chunkRange.y_max(); ++y) {
-                std::size_t index = i++;
-                auto hashes = chunk_hashes_(renderData, {x, y});
-                if (!hashes)
-                    return std::unexpected(std::move(hashes.error()));
-                auto terrain = get_terrain_chunk_(renderData, {x, y}, hashes->first);
-                if (!terrain)
-                    return std::unexpected(std::move(terrain.error()));
-                auto liquid = get_liquid_chunk_(renderData, {x, y}, hashes->second);
-                if (!liquid)
-                    return std::unexpected(std::move(liquid.error()));
-                setupTerrainChunks_[index] = std::move(*terrain);
-                setupLiquidChunks_[index] = std::move(*liquid);
-            }
+    // Stage after any unconsumed frame. Normally cleanup has already emptied both lists.
+    // Submissions borrow buffers inside the chunks, not the list elements that may move.
+    auto const previous = pendingTerrainChunks_.size();
+    auto const capacity = previous + chunkRange.volume();
+    pendingTerrainChunks_.reserve(capacity);
+    pendingLiquidChunks_.reserve(capacity);
+    auto clearTextures = make_scope_exit([&] { setupTextures_.clear(); });
+    auto rollback = make_scope_exit([&] {
+        pendingTerrainChunks_.resize(previous);
+        pendingLiquidChunks_.resize(previous);
+    });
+    for (int x = chunkRange.x_min(); x < chunkRange.x_max(); ++x) {
+        for (int y = chunkRange.y_min(); y < chunkRange.y_max(); ++y) {
+            Vec2I const index{x, y};
+            auto hashes = chunk_hashes_(renderData, index);
+            if (!hashes)
+                return std::unexpected(std::move(hashes.error()));
+            auto terrain = get_terrain_chunk_(renderData, index, hashes->first);
+            if (!terrain)
+                return std::unexpected(std::move(terrain.error()));
+            auto liquid = get_liquid_chunk_(renderData, index, hashes->second);
+            if (!liquid)
+                return std::unexpected(std::move(liquid.error()));
+            pendingTerrainChunks_.push_back(std::move(*terrain));
+            pendingLiquidChunks_.push_back(std::move(*liquid));
         }
-        pendingTerrainChunks_.swap(setupTerrainChunks_);
-        pendingLiquidChunks_.swap(setupLiquidChunks_);
-        return {};
-    }();
-    setupTerrainChunks_.clear();
-    setupLiquidChunks_.clear();
-    setupTextures_.clear();
-    return prepared;
+    }
+    rollback.release();
+    discard_pending_chunks_(previous);
+    return {};
+}
+
+void TilePainter::discard_pending_chunks_(std::size_t count) {
+    terrainSubmissions_.clear();
+    foregroundReady_ = false;
+    if (count == 0)
+        return;
+    pendingTerrainChunks_.erase(pendingTerrainChunks_.begin(),
+                                pendingTerrainChunks_.begin() + count);
+    pendingLiquidChunks_.erase(pendingLiquidChunks_.begin(), pendingLiquidChunks_.begin() + count);
 }
 
 Mat3F TilePainter::tile_transformation(WorldCamera const& camera) {
@@ -790,35 +762,20 @@ Mat3F TilePainter::tile_transformation(WorldCamera const& camera) {
 }
 
 std::expected<void, StarException> TilePainter::render_background(Mat3F const& transformation) {
-    auto setLayer = renderer_->set_effect_parameter("materialLayer", 1);
-    if (!setLayer)
-        return std::unexpected(std::move(setLayer.error()));
-    auto reset =
-        make_scope_exit([&] { std::ignore = renderer_->set_effect_parameter("materialLayer", 0); });
-    return render_terrain_chunks_(transformation, TerrainLayer::Background);
+    return render_terrain_layer_(transformation, TerrainLayer::Background);
 }
 
 std::expected<void, StarException> TilePainter::render_midground(Mat3F const& transformation) {
-    if (auto set = renderer_->set_effect_parameter("materialLayer", 2); !set)
-        return set;
-    auto reset = make_scope_exit([&] {
-        std::ignore = renderer_->set_effect_parameter("materialMidground", false);
-        std::ignore = renderer_->set_effect_parameter("materialLayer", 0);
-    });
-    // Keep the materialLayer ABI shared with foreground tile optics.
-    if (auto set = renderer_->set_effect_parameter("materialMidground", true); !set)
-        return set;
-    return render_terrain_chunks_(transformation, TerrainLayer::Midground);
+    return render_terrain_layer_(transformation, TerrainLayer::Midground);
 }
 
 std::expected<void, StarException> TilePainter::render_liquid(Mat3F const& transformation) {
     if (auto layer = renderer_->set_effect_parameter("materialLayer", 0); !layer)
         return layer;
     for (auto const& chunk : pendingLiquidChunks_) {
-        for (auto const& p : *chunk) {
-            auto rendered = renderer_->render_buffer(p.second, transformation);
-            if (!rendered)
-                return std::unexpected(std::move(rendered.error()));
+        for (auto const& [id, buffer] : *chunk) {
+            if (auto rendered = renderer_->render_buffer(buffer, transformation); !rendered)
+                return rendered;
         }
     }
 
@@ -826,17 +783,11 @@ std::expected<void, StarException> TilePainter::render_liquid(Mat3F const& trans
 }
 
 std::expected<void, StarException> TilePainter::render_foreground(Mat3F const& transformation) {
-    auto setLayer = renderer_->set_effect_parameter("materialLayer", 2);
-    if (!setLayer)
-        return std::unexpected(std::move(setLayer.error()));
-    auto reset =
-        make_scope_exit([&] { std::ignore = renderer_->set_effect_parameter("materialLayer", 0); });
-    return render_terrain_chunks_(transformation, TerrainLayer::Foreground);
+    return render_terrain_layer_(transformation, TerrainLayer::Foreground);
 }
 
 void TilePainter::cleanup() {
-    pendingTerrainChunks_.clear();
-    pendingLiquidChunks_.clear();
+    discard_pending_chunks_(pendingTerrainChunks_.size());
 
     textureCache_.cleanup();
     terrainChunkCache_.cleanup();
@@ -862,17 +813,41 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
         return std::unexpected(StarException("Tile painter chunk halo exceeds coordinate range"));
 
     constexpr std::size_t TERRAIN_BYTES = offsetof(RenderTile, liquidId);
-    constexpr std::size_t LIQUID_BYTES =
-        sizeof(RenderTile::liquidId) + sizeof(RenderTile::liquidLevel);
     auto terrainBuffer = terrainHashBuffer_.span();
     auto liquidBuffer = liquidHashBuffer_.span();
     constexpr int WIDTH = CHUNK_SIZE + 2 * HALO;
+    static_assert(HALO >= 1);
     auto const origin = chunkIndex * CHUNK_SIZE - Vec2I::filled(HALO);
-    auto writeTile = [&](std::size_t slot, RenderTile const& tile) {
-        std::memcpy(terrainBuffer.data() + slot * TERRAIN_BYTES, &tile, TERRAIN_BYTES);
-        auto liquid = liquidBuffer.subspan(slot * (LIQUID_BYTES + 1), LIQUID_BYTES + 1);
-        std::memcpy(liquid.data(), &tile.liquidId, LIQUID_BYTES);
-        liquid[LIQUID_BYTES] = tile.foreground == EMPTY_MATERIAL_ID;
+    auto writeColumn = [&](int x, auto const& tileAt) {
+        auto writeTerrain = [&](int y) -> RenderTile const& {
+            auto const& tile = tileAt(y);
+            std::memcpy(terrainBuffer.data() + (x * WIDTH + y) * TERRAIN_BYTES, &tile,
+                        TERRAIN_BYTES);
+            return tile;
+        };
+        if (x < HALO || x >= HALO + CHUNK_SIZE) {
+            for (int y = 0; y < WIDTH; ++y)
+                writeTerrain(y);
+            return;
+        }
+
+        // Sample each tile once. Only the row below contributes an extra liquid level;
+        // the top row's foreground cannot affect a liquid in this chunk.
+        for (int y = 0; y < HALO - 1; ++y)
+            writeTerrain(y);
+        auto liquid = liquidBuffer.subspan((x - HALO) * LIQUID_COLUMN_BYTES, LIQUID_COLUMN_BYTES);
+        auto const& bottom = writeTerrain(HALO - 1);
+        liquid[0] = static_cast<char>(bottom.liquidLevel);
+        bool emptyBelow = bottom.foreground == EMPTY_MATERIAL_ID;
+        for (int y = 0; y < CHUNK_SIZE; ++y) {
+            auto const& tile = writeTerrain(HALO + y);
+            auto const slot = 1 + y * (LIQUID_BYTES + 1);
+            std::memcpy(liquid.data() + slot, &tile.liquidId, LIQUID_BYTES);
+            liquid[slot + LIQUID_BYTES] = emptyBelow;
+            emptyBelow = tile.foreground == EMPTY_MATERIAL_ID;
+        }
+        for (int y = HALO + CHUNK_SIZE; y < WIDTH; ++y)
+            writeTerrain(y);
     };
 
     auto const& tiles = renderData.tiles;
@@ -889,146 +864,199 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
             auto column = storage.subspan(static_cast<std::size_t>(x0 + x) * tiles.extent(1) +
                                               static_cast<std::size_t>(y0),
                                           WIDTH);
-            for (int y = 0; y < WIDTH; ++y)
-                writeTile(x * WIDTH + y, column[y]);
+            writeColumn(x, [&](int y) -> RenderTile const& { return column[y]; });
         }
     } else {
         // A slot always describes the same world coordinate, even across a seam
         // or where the snapshot has no tile. Use the renderer's point sampler.
         for (int x = 0; x < WIDTH; ++x)
-            for (int y = 0; y < WIDTH; ++y)
-                writeTile(x * WIDTH + y, get_render_tile_(renderData, origin + Vec2I{x, y}));
+            writeColumn(x, [&](int y) -> RenderTile const& {
+                return get_render_tile_(renderData, origin + Vec2I{x, y});
+            });
     }
     return std::pair{xx_hash3(terrainBuffer), xx_hash3(liquidBuffer)};
 }
 
+std::expected<void, StarException> TilePainter::render_terrain_layer_(Mat3F const& transformation,
+                                                                      TerrainLayer terrainLayer) {
+    // Midground shares foreground tile optics but uses a separate shader flag.
+    bool const midground = terrainLayer == TerrainLayer::Midground;
+    int const layer = terrainLayer == TerrainLayer::Background ? 1 : 2;
+    auto result = renderer_->set_effect_parameter("materialLayer", layer);
+    if (!result)
+        return result;
+    if (midground)
+        result = renderer_->set_effect_parameter("materialMidground", true);
+    if (result)
+        result = render_terrain_chunks_(transformation, terrainLayer);
+
+    // Attempt both resets even after a failure, preserving the first error.
+    if (midground) {
+        auto reset = renderer_->set_effect_parameter("materialMidground", false);
+        if (result && !reset)
+            result = std::move(reset);
+    }
+    auto reset = renderer_->set_effect_parameter("materialLayer", 0);
+    if (!result)
+        return result;
+    return reset;
+}
+
 std::expected<void, StarException> TilePainter::render_terrain_chunks_(Mat3F const& transformation,
                                                                        TerrainLayer terrainLayer) {
-    auto clear = make_scope_exit([&] { terrainSubmissions_.clear(); });
-    for (std::size_t i = 0; i < pendingTerrainChunks_.size(); ++i) {
-        auto const& layer = (*pendingTerrainChunks_[i])[static_cast<std::size_t>(terrainLayer)];
-        for (auto const& [z, buffer] : layer)
-            terrainSubmissions_.push_back({z, i, std::cref(buffer)});
-    }
-    std::ranges::sort(terrainSubmissions_, [](auto const& a, auto const& b) {
-        return std::tie(a.z, a.chunkOrder) < std::tie(b.z, b.chunkOrder);
+    // Reflection and the main world share the foreground order. Other passes can
+    // use the same storage, appending after any retained foreground entries.
+    bool const foreground = terrainLayer == TerrainLayer::Foreground;
+    auto const first = foreground ? 0 : terrainSubmissions_.size();
+    auto clear = make_scope_exit([&] {
+        if (!foreground)
+            terrainSubmissions_.erase(terrainSubmissions_.begin() + first,
+                                      terrainSubmissions_.end());
     });
-
-    for (auto const& entry : terrainSubmissions_) {
-        auto rendered = renderer_->render_buffer(entry.buffer.get(), transformation);
-        if (!rendered)
-            return std::unexpected(std::move(rendered.error()));
+    if (!foreground || !foregroundReady_) {
+        for (std::size_t i = 0; i < pendingTerrainChunks_.size(); ++i) {
+            auto const& layer = (*pendingTerrainChunks_[i])[static_cast<std::size_t>(terrainLayer)];
+            for (auto const& [z, buffer] : layer)
+                terrainSubmissions_.push_back({z, i, std::cref(buffer)});
+        }
+        std::ranges::sort(std::span(terrainSubmissions_).subspan(first),
+                          [](auto const& a, auto const& b) {
+                              return std::tie(a.z, a.chunkOrder) < std::tie(b.z, b.chunkOrder);
+                          });
+        if (foreground)
+            foregroundReady_ = true;
     }
-
+    for (auto const& entry : std::span(terrainSubmissions_).subspan(first)) {
+        if (auto rendered = renderer_->render_buffer(entry.buffer.get(), transformation); !rendered)
+            return rendered;
+    }
     return renderer_->flush();
 }
 
+namespace {
+
+RectI chunk_tile_range(Vec2I chunkIndex) {
+    constexpr int SIZE = TilePainter::RENDER_CHUNK_SIZE;
+    return RectI::with_size(chunkIndex * SIZE, Vec2I::filled(SIZE));
+}
+
+void append_tile_quad(List<RenderPrimitive>& quads, TexturePtr const& texture, RectF const& world,
+                      RectF const& uv, Vec4B const& color) {
+    quads.emplace_back(std::in_place_type<RenderQuad>, texture, world.min(), uv.min(),
+                       Vec2F(world.x_max(), world.y_min()), Vec2F(uv.x_max(), uv.y_min()),
+                       world.max(), uv.max(), Vec2F(world.x_min(), world.y_max()),
+                       Vec2F(uv.x_min(), uv.y_max()), color, 1.0f);
+}
+
+std::expected<std::shared_ptr<RenderBuffer>, StarException>
+make_tile_buffer(Renderer& renderer, List<RenderPrimitive>& quads) {
+    auto buffer = renderer.create_render_buffer();
+    if (!buffer)
+        return buffer;
+    if (auto populated = (*buffer)->set(quads); !populated)
+        return std::unexpected(std::move(populated.error()));
+    return buffer;
+}
+
+}  // namespace
+
 std::expected<std::shared_ptr<TilePainter::TerrainChunk const>, StarException>
-TilePainter::get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash) {
+TilePainter::get_terrain_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex,
+                                ChunkHash hash) {
     // Material and mod variants use wrapped X, independently of the tile hash.
     TerrainChunkKey const chunkKey{chunkIndex, hash, renderData.geometry.width()};
-    auto cached =
-        terrainChunkCache_
-            .get(chunkKey,
-                 [&](auto const&)
-                     -> std::expected<std::shared_ptr<TerrainChunk const>, StarException> {
-                     auto assets = root_.assets();
-                     if (!assets)
-                         return std::unexpected(std::move(assets.error()));
-                     auto materialDatabase = root_.material_database();
-                     if (!materialDatabase)
-                         return std::unexpected(std::move(materialDatabase.error()));
-                     TerrainPrimitives terrainPrimitives;
-                     // Matching appends to this per-chunk scratch list. Reuse its capacity
-                     // across tiles/layers; the material catalog owns every borrowed piece.
-                     MaterialPieceResultList pieces;
-
-                     RectI tileRange = RectI::with_size(chunkIndex * RENDER_CHUNK_SIZE,
-                                                        Vec2I::filled(RENDER_CHUNK_SIZE));
-                     for (int x = tileRange.x_min(); x < tileRange.x_max(); ++x) {
-                         for (int y = tileRange.y_min(); y < tileRange.y_max(); ++y) {
-                             Vec2I pos{x, y};
-                             auto const& tile = get_render_tile_(renderData, pos);
-                             auto front = produce_terrain_primitives_(terrainPrimitives, pieces,
-                                                                      TileLayer::Foreground, tile,
-                                                                      pos, renderData, *assets,
-                                                                      **materialDatabase);
-                             if (!front)
-                                 return std::unexpected(std::move(front.error()));
-                             if (!*front) {
-                                 auto background =
-                                     produce_terrain_primitives_(terrainPrimitives, pieces,
-                                                                 TileLayer::Background, tile, pos,
-                                                                 renderData, *assets,
-                                                                 **materialDatabase);
-                                 if (!background)
-                                     return std::unexpected(std::move(background.error()));
-                             }
-                         }
-                     }
-
-                     auto chunk = std::make_shared<TerrainChunk>();
-
-                     for (std::size_t i = 0; i < terrainPrimitives.size(); ++i) {
-                         auto& primitives = terrainPrimitives[i];
-                         auto& buffers = (*chunk)[i];
-                         buffers.reserve(primitives.size());
-                         for (auto&& [zLevel, quads] : primitives) {
-                             auto rb = renderer_->create_render_buffer();
-                             if (!rb)
-                                 return std::unexpected(std::move(rb.error()));
-                             auto populated = (*rb)->set(quads);
-                             if (!populated)
-                                 return std::unexpected(std::move(populated.error()));
-                             buffers.emplace_back(zLevel, std::move(*rb));
-                         }
-                     }
-
-                     return std::shared_ptr<TerrainChunk const>(std::move(chunk));
-                 });
+    auto cached = terrainChunkCache_.get(chunkKey, [&](auto const&) {
+        return build_terrain_chunk_(renderData, chunkIndex);
+    });
     if (!cached)
         return std::unexpected(std::move(cached.error()));
     return cached->get();
 }
 
 std::expected<std::shared_ptr<TilePainter::LiquidChunk const>, StarException>
-TilePainter::get_liquid_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash) {
-    std::pair<Vec2I, ChunkHash> chunkKey = {chunkIndex, hash};
-    auto cached =
-        liquidChunkCache_
-            .get(chunkKey,
-                 [&](auto const&)
-                     -> std::expected<std::shared_ptr<LiquidChunk const>, StarException> {
-                     HashMap<LiquidId, List<RenderPrimitive>> liquidPrimitives;
-
-                     RectI tileRange = RectI::with_size(chunkIndex * RENDER_CHUNK_SIZE,
-                                                        Vec2I::filled(RENDER_CHUNK_SIZE));
-                     for (int x = tileRange.x_min(); x < tileRange.x_max(); ++x) {
-                         for (int y = tileRange.y_min(); y < tileRange.y_max(); ++y) {
-                             auto produced =
-                                 produce_liquid_primitives_(liquidPrimitives, {x, y}, renderData);
-                             if (!produced)
-                                 return std::unexpected(std::move(produced.error()));
-                         }
-                     }
-
-                     auto chunk = std::make_shared<LiquidChunk>();
-
-                     for (auto&& p : liquidPrimitives) {
-                         auto rb = renderer_->create_render_buffer();
-                         if (!rb)
-                             return std::unexpected(std::move(rb.error()));
-                         auto populated = (*rb)->set(p.second);
-                         if (!populated)
-                             return std::unexpected(std::move(populated.error()));
-                         chunk->set(p.first, std::move(*rb));
-                     }
-
-                     return std::shared_ptr<LiquidChunk const>(std::move(chunk));
-                 });
+TilePainter::get_liquid_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex,
+                               ChunkHash hash) {
+    auto cached = liquidChunkCache_.get(std::pair{chunkIndex, hash}, [&](auto const&) {
+        return build_liquid_chunk_(renderData, chunkIndex);
+    });
     if (!cached)
         return std::unexpected(std::move(cached.error()));
     return cached->get();
+}
+
+std::expected<std::shared_ptr<TilePainter::TerrainChunk const>, StarException>
+TilePainter::build_terrain_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex) {
+    auto assets = root_.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto materials = root_.material_database();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+
+    TerrainBuild build{renderData, **assets, **materials};
+    auto const range = chunk_tile_range(chunkIndex);
+    for (int x = range.x_min(); x < range.x_max(); ++x) {
+        int const wrappedX = renderData.geometry.xwrap(x);
+        for (int y = range.y_min(); y < range.y_max(); ++y) {
+            Vec2I const pos{x, y};
+            auto const& tile = get_render_tile_(renderData, pos);
+            auto front =
+                produce_terrain_primitives_(build, TileLayer::Foreground, tile, pos, wrappedX);
+            if (!front)
+                return std::unexpected(std::move(front.error()));
+            if (*front)
+                continue;
+            auto background =
+                produce_terrain_primitives_(build, TileLayer::Background, tile, pos, wrappedX);
+            if (!background)
+                return std::unexpected(std::move(background.error()));
+        }
+    }
+
+    auto chunk = std::make_shared<TerrainChunk>();
+    for (std::size_t i = 0; i < build.layers.size(); ++i) {
+        auto& buffers = (*chunk)[i];
+        buffers.reserve(build.layers[i].size());
+        for (auto&& [zLevel, quads] : build.layers[i]) {
+            auto buffer = make_tile_buffer(*renderer_, quads);
+            if (!buffer)
+                return std::unexpected(std::move(buffer.error()));
+            buffers.emplace_back(zLevel, std::move(*buffer));
+        }
+    }
+    return chunk;
+}
+
+std::expected<std::shared_ptr<TilePainter::LiquidChunk const>, StarException>
+TilePainter::build_liquid_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex) {
+    HashMap<LiquidId, List<RenderPrimitive>> primitives;
+    auto const range = chunk_tile_range(chunkIndex);
+    for (int x = range.x_min(); x < range.x_max(); ++x) {
+        auto bottom = std::cref(get_render_tile_(renderData, {x, range.y_min() - 1}));
+        for (int y = range.y_min(); y < range.y_max(); ++y) {
+            Vec2I const pos{x, y};
+            auto const& tile = get_render_tile_(renderData, pos);
+            auto const geometry =
+                surface_liquid_geometry(tile, bottom.get(), pos, liquidDrawLevels_);
+            bottom = std::cref(tile);
+            if (geometry.drawLevel <= 0.0f)
+                continue;
+            auto liquid = liquids_.at(tile.liquidId);
+            if (!liquid)
+                return std::unexpected(std::move(liquid.error()));
+            append_tile_quad(primitives[tile.liquidId], liquid->get().texture, geometry.rect,
+                             geometry.rect.scaled(TILE_PIXELS), liquid->get().color);
+        }
+    }
+
+    auto chunk = std::make_shared<LiquidChunk>();
+    for (auto&& [id, quads] : primitives) {
+        auto buffer = make_tile_buffer(*renderer_, quads);
+        if (!buffer)
+            return std::unexpected(std::move(buffer.error()));
+        chunk->set(id, std::move(*buffer));
+    }
+    return chunk;
 }
 
 std::expected<TexturePtr, StarException>
@@ -1043,10 +1071,10 @@ TilePainter::setup_texture_(std::shared_ptr<Image const> const& image) {
     return std::move(*texture);
 }
 
-std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
-    TerrainPrimitives& layers, MaterialPieceResultList& pieces, TileLayer tileLayer,
-    RenderTile const& tile, Vec2I const& pos, WorldRenderData const& renderData,
-    std::shared_ptr<Assets const> const& assets, MaterialDatabase const& materialDatabase) {
+std::expected<bool, StarException>
+TilePainter::produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLayer,
+                                         RenderTile const& tile, Vec2I const& pos, int wrappedX) {
+    auto const& materialDatabase = build.materialDatabase;
     bool isBackground = tileLayer == TileLayer::Background;
     auto material = isBackground ? tile.background : tile.foreground;
     auto collisionKind = materialDatabase.material_collision_kind(material);
@@ -1056,7 +1084,7 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
     auto terrainLayer = isBackground
                             ? TerrainLayer::Background
                             : (isBlock ? TerrainLayer::Foreground : TerrainLayer::Midground);
-    auto& primitives = layers[static_cast<std::size_t>(terrainLayer)];
+    auto& primitives = build.layers[static_cast<std::size_t>(terrainLayer)];
 
     auto materialHue = isBackground ? tile.backgroundHueShift : tile.foregroundHueShift;
     auto colorVariant = isBackground ? tile.backgroundColorVariant : tile.foregroundColorVariant;
@@ -1071,9 +1099,10 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
     auto drawProfile = [&](MaterialRenderProfile const& profile, MaterialId id, MaterialHue hue,
                            std::uint32_t variance,
                            bool isMod) -> std::expected<void, StarException> {
+        auto& pieces = build.pieces;
         pieces.clear();
-        auto matching = determine_matching_pieces(pieces, std::ref(occlude), materialDatabase,
-                                                  profile, renderData, pos, tileLayer, isMod);
+        auto matching = match_tile_pieces_(pieces, std::ref(occlude), materialDatabase, profile,
+                                           build.renderData, tile, pos, tileLayer, isMod);
         if (!matching)
             return std::unexpected(std::move(matching.error()));
         if (pieces.empty())
@@ -1096,7 +1125,7 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
                                                                   material_hue_to_degrees(hue));
                                       if (!profile.colorDirectives.empty())
                                           path.directives += profile.colorDirectives[directiveSlot];
-                                      auto image = assets->image(path);
+                                      auto image = build.assets.image(path);
                                       if (!image)
                                           return std::unexpected(std::move(image.error()));
                                       return setup_texture_(*image);
@@ -1115,14 +1144,7 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
                                     : material_z_level_(profile.zLevel, id, hue, selectedColor);
                 quads = std::ref(primitives[zLevel]);
             }
-            quads->get().emplace_back(std::in_place_type_t<RenderQuad>(), cached->get(),
-                                      worldCoords.min(), textureCoords.min(),
-                                      Vec2F(worldCoords.x_max(), worldCoords.y_min()),
-                                      Vec2F(textureCoords.x_max(), textureCoords.y_min()),
-                                      worldCoords.max(), textureCoords.max(),
-                                      Vec2F(worldCoords.x_min(), worldCoords.y_max()),
-                                      Vec2F(textureCoords.x_min(), textureCoords.y_max()), color,
-                                      1.0f);
+            append_tile_quad(quads->get(), cached->get(), worldCoords, textureCoords, color);
         }
         return {};
     };
@@ -1131,16 +1153,14 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
     if (materialProfile) {
         auto const& profile = materialProfile->get();
         occlude = profile.occludesBehind;
-        auto variance = static_random_u32(renderData.geometry.xwrap(pos[0]), pos[1],
-                                          static_cast<int>(terrainLayer), "main");
+        auto variance = static_random_u32(wrappedX, pos[1], static_cast<int>(terrainLayer), "main");
         auto drawn = drawProfile(profile, material, materialHue, variance, false);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
     }
 
     if (auto modProfile = materialDatabase.mod_render_profile(mod)) {
-        auto variance = static_random_u32(renderData.geometry.xwrap(pos[0]), pos[1],
-                                          static_cast<int>(terrainLayer), "mod");
+        auto variance = static_random_u32(wrappedX, pos[1], static_cast<int>(terrainLayer), "mod");
         auto drawn = drawProfile(modProfile->get(), mod, modHue, variance, true);
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
@@ -1154,70 +1174,26 @@ std::expected<bool, StarException> TilePainter::produce_terrain_primitives_(
         auto cached =
             textureCache_.get(AssetTextureKey(crackingImage->get().first),
                               [&](auto const&) -> std::expected<TexturePtr, StarException> {
-                                  auto image = assets->image(crackingImage->get().first);
+                                  auto image = build.assets.image(crackingImage->get().first);
                                   if (!image)
                                       return std::unexpected(std::move(image.error()));
                                   return setup_texture_(*image);
                               });
         if (!cached)
             return std::unexpected(std::move(cached.error()));
-        TexturePtr texture = cached->get();
-
-        Vec2F textureSize(texture->size());
-        RectF textureCoords = RectF::with_size(Vec2F(), textureSize);
+        auto const& texture = cached->get();
+        RectF textureCoords = RectF::with_size(Vec2F(), Vec2F(texture->size()));
         RectF worldCoords = RectF::with_size(crackingImage->get().second / TILE_PIXELS + Vec2F(pos),
                                              textureCoords.size() / TILE_PIXELS);
 
-        auto& quads = primitives[damage_z_level_()];
-        quads.emplace_back(std::in_place_type_t<RenderQuad>(), std::move(texture),
-                           worldCoords.min(), textureCoords.min(),
-                           Vec2F(worldCoords.x_max(), worldCoords.y_min()),
-                           Vec2F(textureCoords.x_max(), textureCoords.y_min()), worldCoords.max(),
-                           textureCoords.max(), Vec2F(worldCoords.x_min(), worldCoords.y_max()),
-                           Vec2F(textureCoords.x_min(), textureCoords.y_max()), color, 1.0f);
+        append_tile_quad(primitives[damage_z_level_()], texture, worldCoords, textureCoords, color);
     }
 
     return occlude;
 }
 
-std::expected<void, StarException>
-TilePainter::produce_liquid_primitives_(HashMap<LiquidId, List<RenderPrimitive>>& primitives,
-                                        Vec2I const& pos, WorldRenderData const& renderData) {
-    RenderTile const& tile = get_render_tile_(renderData, pos);
-
-    float drawLevel = liquid_draw_level_(byte_to_float(tile.liquidLevel));
-    if (drawLevel <= 0.0f)
-        return {};
-
-    RenderTile const& tileBottom = get_render_tile_(renderData, pos - Vec2I(0, 1));
-    float bottomDrawLevel = liquid_draw_level_(byte_to_float(tileBottom.liquidLevel));
-
-    RectF worldRect;
-    if (tileBottom.foreground == EMPTY_MATERIAL_ID && bottomDrawLevel < 1.0f)
-        worldRect = RectF::with_size(Vec2F(pos), Vec2F::filled(1.0f)).expanded(drawLevel);
-    else
-        worldRect = RectF::with_size(Vec2F(pos), Vec2F(1.0f, drawLevel));
-
-    auto texRect = worldRect.scaled(TILE_PIXELS);
-
-    auto liquid = liquids_.at(tile.liquidId);
-    if (!liquid)
-        return std::unexpected(std::move(liquid.error()));
-    primitives[tile.liquidId].emplace_back(std::in_place_type_t<RenderQuad>(),
-                                           liquid->get().texture, worldRect.min(), texRect.min(),
-                                           Vec2F(worldRect.x_max(), worldRect.y_min()),
-                                           Vec2F(texRect.x_max(), texRect.y_min()), worldRect.max(),
-                                           texRect.max(),
-                                           Vec2F(worldRect.x_min(), worldRect.y_max()),
-                                           Vec2F(texRect.x_min(), texRect.y_max()),
-                                           liquid->get().color, 1.0f);
-    return {};
-}
-
 float TilePainter::liquid_draw_level_(float liquidLevel) const {
-    return std::clamp((liquidLevel - liquidDrawLevels_[0]) /
-                          (liquidDrawLevels_[1] - liquidDrawLevels_[0]),
-                      0.0f, 1.0f);
+    return surface_liquid_draw_level(liquidLevel, liquidDrawLevels_);
 }
 
 }  // namespace Star

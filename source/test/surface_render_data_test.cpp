@@ -141,6 +141,24 @@ TEST(SurfaceRenderDataTest, MapTexelHonoursWrappingAndMissingSnapshot) {
     EXPECT_EQ(far->get().liquidLevel, 64);
 }
 
+TEST(SurfaceRenderDataTest, RepeatedSnapshotColumnsUseTheFirstPeriod) {
+    WorldRenderData snapshot;
+    snapshot.geometry = WorldGeometry(64, 128);
+    snapshot.tileMinPosition = {-9, 12};
+    ASSERT_TRUE(snapshot.tiles.set_size({84, 2}));
+    // Predictions and previews update only the first copy, even when the
+    // requested world coordinate lies inside the repeated part of the snapshot.
+    snapshot.tiles(3, 1) = liquid_tile(192);
+    snapshot.tiles(67, 1) = liquid_tile(0, WATER, 42);
+    for (int x : {-70, -6, 58, 122}) {
+        SCOPED_TRACE(x);
+        auto tile = snapshot_tile(snapshot, {x, 13});
+        ASSERT_TRUE(tile);
+        EXPECT_EQ(tile->get().liquidLevel, 192);
+        EXPECT_EQ(tile->get().foreground, EMPTY_MATERIAL_ID);
+    }
+}
+
 TEST(SurfaceRenderDataTest, OpenSurfaceDetectsAirAndRejectsSealedOrUnknown) {
     TileGrid open;
     open.tiles.emplace(std::pair<int, int>{0, 0}, liquid_tile(255));
@@ -235,7 +253,9 @@ TEST(SurfaceRenderDataTest, LiquidOpticsAreOptInAndValidated) {
 
     for (std::string_view text : std::array<
              std::string_view,
-             5>{R"({"opticalProperties": {"absorption": [-0.1, 0, 0]}})",
+             7>{R"({"opticalProperties": {"absorption": [-0.1, 0, 0]}})",
+                R"({"opticalProperties": {"reflectivity": 1.00000001}})",
+                R"({"opticalProperties": {"refractionStrength": -1e-80}})",
                 R"({"opticalProperties": {"absorption": [1e100, 0, 0]}})",
                 R"({"opticalProperties": {"absorption": [0, 0, 0], "reflectivity": 2}})",
                 R"({"opticalProperties": {"absorption": [0, 0, 0], "refractionStrength": -1}})",

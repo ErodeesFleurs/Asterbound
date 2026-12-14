@@ -113,8 +113,6 @@ struct SurfaceLiquidOptics {
 parse_surface_liquid_optics(Json const& config);
 
 using RenderTileReference = std::optional<std::reference_wrapper<RenderTile const>>;
-using SurfaceLiquidOpticsReference =
-    std::optional<std::reference_wrapper<SurfaceLiquidOptics const>>;
 
 enum class SurfaceLiquidExposure : std::uint8_t { None, Open, Sealed, Unknown };
 
@@ -138,7 +136,12 @@ surface_liquid_column_surface(Vec2I const& start, LiquidId liquidId, Vec2F const
                                                 Vec2I const& position);
 
 class TilePainter : public TileDrawer {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
+    TilePainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer);
+
     // The rendered tiles are split and cached in chunks of RenderChunkSize x
     // RenderChunkSize.  This means that, around the border, there may be as many
     // as RenderChunkSize - 1 tiles rendered outside of the viewing area from
@@ -155,8 +158,14 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<TilePainter>, StarException>
     create(Root& root, std::shared_ptr<Renderer> renderer);
 
-    // Compose preview light and liquid tint for the upload without changing the retained base.
-    [[nodiscard]] std::expected<void, StarException> upload_lighting(WorldRenderData& renderData);
+    // One render only: count the effects needing a new map before the first upload.
+    // The view borrows either the pristine base or this painter's scratch storage.
+    struct LightmapUploads {
+        WorldRenderData& renderData;
+        unsigned count = 0;
+        std::optional<ImageView> composed{};
+    };
+    [[nodiscard]] std::expected<void, StarException> upload_lighting(LightmapUploads& uploads);
 
     // Retain CPU semantic maps for the padded visible region. Materials only
     // describe terrain tiles with explicit optical metadata; water only
@@ -175,11 +184,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> bind_surface_lights();
     [[nodiscard]] bool has_surface_water() const;
 
-    // Sets up chunk data for every chunk that intersects the rendering region
-    // and prepares it for rendering.  Do not call cleanup in between calling
-    // setup and each render method.
+    // The prepared frame remains drawable until the next successful setup or cleanup.
     [[nodiscard]] std::expected<void, StarException> setup(WorldCamera const& camera,
-                                                           WorldRenderData& renderData);
+                                                           WorldRenderData const& renderData);
 
     // Compute once per draw and share the transform across the interleaved layers.
     [[nodiscard]] static Mat3F tile_transformation(WorldCamera const& camera);
@@ -195,7 +202,7 @@ public:
 private:
     friend struct TilePainterPerformanceAccess;
 
-    TilePainter(Root& root, std::shared_ptr<Renderer> renderer);
+    [[nodiscard]] std::expected<void, StarException> bind_surface_geometry_();
 
     using ChunkHash = std::uint64_t;
 
@@ -205,12 +212,17 @@ private:
         TexturePtr texture;
         Vec4B color;
         Vec3F bottomLightMix;
-        float textureMovementFactor;
         std::optional<SurfaceLiquidOptics> surfaceOptics;
     };
 
-    using TerrainPrimitives =
-        std::array<HashMap<QuadZLevel, List<RenderPrimitive>>, TERRAIN_LAYER_COUNT>;
+    struct TerrainBuild {
+        WorldRenderData const& renderData;
+        Assets const& assets;
+        MaterialDatabase const& materialDatabase;
+        std::array<HashMap<QuadZLevel, List<RenderPrimitive>>, TERRAIN_LAYER_COUNT> layers{};
+        // Reuse capacity across profiles; the material catalog owns the pieces.
+        MaterialPieceResultList pieces{};
+    };
     using TerrainChunk =
         std::array<List<std::pair<QuadZLevel, std::shared_ptr<RenderBuffer>>>, TERRAIN_LAYER_COUNT>;
     using LiquidChunk = HashMap<LiquidId, std::shared_ptr<RenderBuffer>>;
@@ -233,31 +245,34 @@ private:
     [[nodiscard]] std::expected<std::pair<ChunkHash, ChunkHash>, StarException>
     chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex);
 
+    void discard_pending_chunks_(std::size_t count);
+    [[nodiscard]] std::expected<void, StarException>
+    render_terrain_layer_(Mat3F const& transformation, TerrainLayer terrainLayer);
     [[nodiscard]] std::expected<void, StarException>
     render_terrain_chunks_(Mat3F const& transformation, TerrainLayer terrainLayer);
 
     [[nodiscard]] std::expected<std::shared_ptr<TerrainChunk const>, StarException>
-    get_terrain_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);
+    get_terrain_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex, ChunkHash hash);
     [[nodiscard]] std::expected<std::shared_ptr<LiquidChunk const>, StarException>
-    get_liquid_chunk_(WorldRenderData& renderData, Vec2I chunkIndex, ChunkHash hash);
+    get_liquid_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex, ChunkHash hash);
 
-    [[nodiscard]] std::expected<bool, StarException> produce_terrain_primitives_(
-        TerrainPrimitives& layers, MaterialPieceResultList& pieces, TileLayer tileLayer,
-        RenderTile const& tile, Vec2I const& pos, WorldRenderData const& renderData,
-        std::shared_ptr<Assets const> const& assets, MaterialDatabase const& materialDatabase);
-    [[nodiscard]] std::expected<void, StarException>
-    produce_liquid_primitives_(HashMap<LiquidId, List<RenderPrimitive>>& primitives,
-                               Vec2I const& pos, WorldRenderData const& renderData);
+    [[nodiscard]] std::expected<std::shared_ptr<TerrainChunk const>, StarException>
+    build_terrain_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex);
+    [[nodiscard]] std::expected<std::shared_ptr<LiquidChunk const>, StarException>
+    build_liquid_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex);
+    [[nodiscard]] std::expected<bool, StarException>
+    produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLayer, RenderTile const& tile,
+                                Vec2I const& pos, int wrappedX);
     [[nodiscard]] std::expected<TexturePtr, StarException>
     setup_texture_(std::shared_ptr<Image const> const& image);
 
     float liquid_draw_level_(float liquidLevel) const;
 
-    [[nodiscard]] std::expected<void, StarException>
-    prepare_material_maps_(WorldRenderData const& renderData, Vec2I const& origin,
-                           Vec2I const& size);
-    [[nodiscard]] std::expected<void, StarException>
-    prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin, Vec2I const& size);
+    [[nodiscard]] std::expected<bool, StarException>
+    sample_surface_tiles_(WorldRenderData const& renderData, Vec2I const& origin,
+                          Vec2I const& size, bool materials, bool water);
+    void prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
+                             Vec2I const& size);
 
     ByteArray terrainHashBuffer_;
     ByteArray liquidHashBuffer_;
@@ -268,6 +283,7 @@ private:
         Vec3F original;
     };
     List<LightEdit> lightEdits_;
+    Lightmap composedLight_;
 
     std::shared_ptr<Renderer> renderer_;
     std::shared_ptr<TextureGroup> textureGroup_;
@@ -279,20 +295,16 @@ private:
 
     List<std::shared_ptr<TerrainChunk const>> pendingTerrainChunks_;
     List<std::shared_ptr<LiquidChunk const>> pendingLiquidChunks_;
-    List<std::shared_ptr<TerrainChunk const>> setupTerrainChunks_;
-    List<std::shared_ptr<LiquidChunk const>> setupLiquidChunks_;
     struct TerrainSubmission {
         QuadZLevel z;
         std::size_t chunkOrder;
         std::reference_wrapper<std::shared_ptr<RenderBuffer> const> buffer;
     };
-    // Borrows pending chunks only during one terrain pass; retain the capacity, not the entries.
+    // Only the sorted foreground survives a pass. Its buffers borrow pendingTerrainChunks_.
     std::vector<TerrainSubmission> terrainSubmissions_;
+    bool foregroundReady_ = false;
     // Only deduplicates uploads within setup; never retains an extra frame owner.
     HashMap<std::shared_ptr<Image const>, TexturePtr> setupTextures_;
-
-    std::optional<Vec2F> lastCameraCenter_;
-    Vec2F cameraPan_;
 
     // Retained CPU surface maps. Sentinels keep a stable 1x1 binding while a
     // feature is disabled without discarding the larger retained storage.
@@ -314,11 +326,16 @@ private:
     Vec2F surfaceMapScale_{1.0f, 1.0f};
     float surfaceWorldWidth_ = 0.0f;
     bool surfaceMaterialsValid_ = false;
-    bool surfaceWaterValid_ = false;
     bool hasSurfaceWater_ = false;
-    // Bounded shore search scratch, retained between frames.
-    std::vector<std::uint8_t> shoreDistance_;
-    std::vector<std::uint32_t> shoreQueue_;
+    // Keep only the sampled values needed after we know the region contains opted water.
+    struct WaterSample {
+        float drawLevel;
+        LiquidId liquidId;
+        std::uint8_t shoreDistance;
+        bool allowsDropletAbove;
+        bool opted;
+    };
+    std::vector<WaterSample> waterSamples_;
 };
 
 template <typename TileAt>
@@ -328,7 +345,8 @@ SurfaceLiquidSurface surface_liquid_column_surface(Vec2I const& start, LiquidId 
     auto first = tileAt(start);
     if (!first || first->get().liquidId != liquidId)
         return {};
-    if (surface_liquid_draw_level(byte_to_float(first->get().liquidLevel), drawLevels) <= 0.0f)
+    float topLevel = surface_liquid_draw_level(byte_to_float(first->get().liquidLevel), drawLevels);
+    if (topLevel <= 0.0f)
         return {};
 
     Vec2I topPosition = start;
@@ -342,6 +360,7 @@ SurfaceLiquidSurface surface_liquid_column_surface(Vec2I const& start, LiquidId 
             surface_liquid_draw_level(byte_to_float(aboveTile.liquidLevel), drawLevels);
         if (aboveTile.liquidId == liquidId && aboveLevel > 0.0f) {
             top = above;
+            topLevel = aboveLevel;
             topPosition += Vec2I(0, 1);
             continue;
         }
@@ -349,6 +368,8 @@ SurfaceLiquidSurface surface_liquid_column_surface(Vec2I const& start, LiquidId 
         // the surface, matching the legacy empty-foreground draw test.
         if (aboveLevel > 0.0f || aboveTile.foreground != EMPTY_MATERIAL_ID)
             return {SurfaceLiquidExposure::Sealed, -1.0f};
+        if (topLevel == 1.0f)
+            return {SurfaceLiquidExposure::Open, static_cast<float>(topPosition.y()) + 1.0f};
         auto bottom = tileAt(topPosition - Vec2I(0, 1));
         RenderTile empty{};
         auto geometry = surface_liquid_geometry(top->get(), bottom ? bottom->get() : empty,
@@ -371,7 +392,6 @@ using ::Star::SurfaceLiquidOptics;
 using ::Star::SurfaceLiquidExposure;
 using ::Star::SurfaceLiquidSurface;
 using ::Star::RenderTileReference;
-using ::Star::SurfaceLiquidOpticsReference;
 using ::Star::surface_liquid_draw_level;
 using ::Star::surface_liquid_geometry;
 using ::Star::parse_surface_liquid_optics;
