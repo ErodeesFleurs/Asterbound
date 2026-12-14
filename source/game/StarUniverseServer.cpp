@@ -503,18 +503,11 @@ List<ConnectionId> UniverseServer::client_ids() const {
     return clients_.keys();
 }
 
-std::expected<List<std::pair<ConnectionId, std::chrono::time_point<std::chrono::steady_clock,
-                                                                   std::chrono::milliseconds>>>,
-              StarException>
-UniverseServer::client_ids_and_creation_time() const {
-    List<std::pair<ConnectionId,
-                   std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>>>
-        result;
-    std::shared_lock clientsLocker(clientsLock_);
-    result.reserve(clients_.size());
-    for (auto& pair : clients_)
-        result.emplace_back(pair.first, pair.second->creation_time());
-    return result;
+std::expected<ChatProcessor::PlayerList, StarException>
+UniverseServer::query_players(std::size_t limit) const {
+    // Chat commands can re-enter the universe. Snapshot solely under the chat
+    // lock, where a reused ID cannot pair an old timestamp with a new nickname.
+    return chatProcessor_.query_players(limit);
 }
 
 std::size_t UniverseServer::number_of_clients() const {
@@ -4487,7 +4480,9 @@ UniverseServer::accept_connection_(UniverseConnection connection,
             return std::unexpected(std::move(sent.error()));
         if (auto added = clients_.try_emplace(clientId, client); !added)
             return std::unexpected(std::move(added.error()));
-        if (auto joined = chatProcessor_.connect_client(clientId, connect->playerName); !joined)
+        if (auto joined = chatProcessor_.connect_client(clientId, connect->playerName,
+                                                        client->creation_time());
+            !joined)
             return std::unexpected(std::move(joined.error()));
         clientsLocker.unlock();
         lock_with_diagnostics(mainLocker);

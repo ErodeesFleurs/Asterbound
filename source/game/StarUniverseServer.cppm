@@ -191,11 +191,8 @@ public:
     bool is_world_active(WorldId const& worldId) const;
 
     List<ConnectionId> client_ids() const;
-    [[nodiscard]] std::expected<
-        List<std::pair<ConnectionId, std::chrono::time_point<std::chrono::steady_clock,
-                                                             std::chrono::milliseconds>>>,
-        StarException>
-    client_ids_and_creation_time() const;
+    [[nodiscard]] std::expected<ChatProcessor::PlayerList, StarException>
+    query_players(std::size_t limit) const;
     std::size_t number_of_clients() const;
     std::uint32_t max_clients() const;
     bool is_connected_client(ConnectionId clientId) const;

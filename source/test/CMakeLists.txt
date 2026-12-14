@@ -332,6 +332,7 @@ set (star_game_tests_SOURCES
       root_loader_test.cpp
       root_test.cpp
       server_test.cpp
+      server_query_test.cpp
       spawn_test.cpp
       spawn_type_database_test.cpp
       spawner_test.cpp

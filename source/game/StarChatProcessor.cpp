@@ -9,6 +9,7 @@ import star.rpc_promise;
 import star.game_types;
 import star.chat_types;
 import star.set;
+import star.small_vector;
 import star.thread;
 
 import star.chat_processor;
@@ -31,8 +32,8 @@ String ChatProcessor::unique_nick_(String nick, ConnectionId owner) const {
     }
 }
 
-std::expected<String, StarException> ChatProcessor::connect_client(ConnectionId clientId,
-                                                                   String nick) {
+std::expected<String, StarException>
+ChatProcessor::connect_client(ConnectionId clientId, String nick, CreationTime created) {
     auto guard = lock_();
     if (clientId == SERVER_CONNECTION_ID || clients_.contains(clientId))
         return std::unexpected(
@@ -40,7 +41,7 @@ std::expected<String, StarException> ChatProcessor::connect_client(ConnectionId 
     if (nick.empty())
         nick = Star::format("Player_{}", clientId);
     nick = unique_nick_(std::move(nick), clientId);
-    auto session = std::make_shared<ClientInfo>(nick, List<ChatReceivedMessage>{});
+    auto session = std::make_shared<ClientInfo>(nick, created, List<ChatReceivedMessage>{});
     clients_.try_emplace(clientId, std::move(session));
     nicks_.try_emplace(nick, clientId);
     if (clients_.size() > 1) {
@@ -88,6 +89,32 @@ ChatProcessor::disconnect_client(ConnectionId clientId) {
             retired.splice(retired.end(), commandPromises_, entry);
     }
     return messages;
+}
+
+ChatProcessor::PlayerList ChatProcessor::query_players(std::size_t limit) const {
+    auto guard = lock_();
+    PlayerList players;
+    auto count = std::min(limit, clients_.size());
+    if (!count)
+        return players;
+
+    // Match the universe's ascending connection IDs without changing the hash
+    // index used by chat routing. Only the selected names need owning copies.
+    using Entry = std::pair<ConnectionId, std::reference_wrapper<ClientInfo const>>;
+    SmallVector<Entry, 32> sessions;
+    sessions.reserve(clients_.size());
+    for (auto const& [id, client] : clients_)
+        sessions.emplace_back(id, *client);
+    if (count == sessions.size())
+        std::ranges::sort(sessions, {}, &Entry::first);
+    else
+        std::ranges::partial_sort(sessions, sessions.begin() + count, {}, &Entry::first);
+    players.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        auto const& client = sessions[i].second.get();
+        players.emplace_back(client.nick, client.created);
+    }
+    return players;
 }
 
 List<ConnectionId> ChatProcessor::clients() const {

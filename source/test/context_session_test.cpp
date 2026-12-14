@@ -1045,6 +1045,16 @@ const GameTestRegistration PENDING_DISCONNECTION_RETRY(
         ASSERT_TRUE(left) << left.error().what();
         auto right = connect_local_peer(server, Uuid(root.random()), "Pending Right");
         ASSERT_TRUE(right) << right.error().what();
+        auto before = server.query_players(255);
+        ASSERT_TRUE(before) << before.error().what();
+        ASSERT_EQ(before->size(), 2u);
+        ASSERT_TRUE(Access::chat(server).broadcast(left->id, "/nick Pending Right"));
+        auto renamed = server.query_players(1);
+        ASSERT_TRUE(renamed) << renamed.error().what();
+        ASSERT_EQ(renamed->size(), 1u);
+        EXPECT_EQ(renamed->front().first, "Pending Right_");
+        EXPECT_EQ(renamed->front().second, before->front().second);
+
         String const leftReason = "Left requested disconnect";
         String const rightReason = "Right requested disconnect";
         ASSERT_TRUE(server.disconnect_client(left->id, leftReason));
@@ -1069,6 +1079,12 @@ const GameTestRegistration PENDING_DISCONNECTION_RETRY(
         EXPECT_EQ(Access::context(server, first.id), firstContext);
         EXPECT_EQ(Access::context(server, second.id), secondContext);
         EXPECT_TRUE(second.connection.is_open());
+        // The failed save retains the retired context, not an online player.
+        auto online = server.query_players(255);
+        ASSERT_TRUE(online) << online.error().what();
+        ASSERT_EQ(online->size(), 1u);
+        EXPECT_EQ(online->front().first, leftFirst ? before->back().first : renamed->front().first);
+        EXPECT_EQ(online->front().second, secondContext->creation_time());
 
         auto removed = File::remove_all(filename);
         ASSERT_TRUE(removed) << removed.error().what();
@@ -1078,6 +1094,9 @@ const GameTestRegistration PENDING_DISCONNECTION_RETRY(
         EXPECT_FALSE(Access::context(server, first.id));
         EXPECT_FALSE(Access::context(server, second.id));
         EXPECT_TRUE(VersionedJson::read_file(filename));
+        auto offline = server.query_players(255);
+        ASSERT_TRUE(offline) << offline.error().what();
+        EXPECT_TRUE(offline->empty());
 
         // The synchronous send has populated the local pipe. receive_any() could
         // return on an older decoded handshake packet without draining that pipe.
@@ -1100,6 +1119,17 @@ const GameTestRegistration PENDING_DISCONNECTION_RETRY(
         EXPECT_NE(replacementContext, replacement->id == first.id ? firstContext : secondContext);
         ASSERT_TRUE(Access::reap(server));
         EXPECT_EQ(Access::context(server, replacement->id), replacementContext);
+        auto current = server.query_players(255);
+        ASSERT_TRUE(current) << current.error().what();
+        ASSERT_EQ(current->size(), 1u);
+        EXPECT_EQ(current->front().first, "Pending Replacement");
+        EXPECT_EQ(current->front().second, replacementContext->creation_time());
+        EXPECT_EQ(before->front().first, "Pending Left");
+        EXPECT_EQ(before->front().second,
+                  (leftFirst ? firstContext : secondContext)->creation_time());
+        EXPECT_EQ(before->back().first, "Pending Right");
+        EXPECT_EQ(before->back().second,
+                  (leftFirst ? secondContext : firstContext)->creation_time());
     });
 
 const GameTestRegistration SUB_WORLD_HANDLES(

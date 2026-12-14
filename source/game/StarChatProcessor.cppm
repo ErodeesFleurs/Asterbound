@@ -27,8 +27,14 @@ public:
         std::function<std::expected<ServerCommandResult, StarException>(ConnectionId, String,
                                                                         String)>;
 
-    [[nodiscard]] std::expected<String, StarException> connect_client(ConnectionId clientId,
-                                                                      String nick = {});
+    using CreationTime = std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
+    using PlayerList = List<std::pair<String, CreationTime>>;
+
+    [[nodiscard]] std::expected<String, StarException>
+    connect_client(ConnectionId clientId, String nick = {},
+                   CreationTime created = std::chrono::time_point_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now()));
+    PlayerList query_players(std::size_t limit) const;
     // Returns any pending messages.
     [[nodiscard]] std::expected<List<ChatReceivedMessage>, StarException>
     disconnect_client(ConnectionId clientId);
@@ -82,6 +88,7 @@ private:
 
     struct ClientInfo {
         String nick;
+        CreationTime created;
         List<ChatReceivedMessage> pendingMessages;
         SmallVector<std::reference_wrapper<Channel>, 2> channels{};
     };
