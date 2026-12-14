@@ -127,6 +127,9 @@ Additional guarded repairs cover:
 | Mod or area | Repair and limits |
 | --- | --- |
 | Arcana 1.4.2.9 / 1.4.2.10 | Its `dump` helper uses a local display key instead of assigning to Lua 5.5's read-only loop variable. Deployment and relic behavior are retained. |
+| Geode Cracker 3 | Restore both frames of the geode's `firing/fire` animation without slowing down cracking. |
+| K'Rakoth 1.5.5 | Use one blank frame for `blade/extend` and `blade/retract` on the Chthonic Spear, keeping both 0.15-second transitions. |
+| [Multiplayer guns](https://steamcommunity.com/sharedfiles/filedetails/?id=1931428350) alpha 25 | Break the `config` ↔ `directory` and `rails` ↔ `rail` import cycles during item initialization. The engine still rejects unrelated Lua cycles. |
 | Known translation/UI and weather patches | Preserve translated fields and registered patch order while adapting changed schemas. SChinese's complete matter-manipulator translation follows QuickbarMini's active `.original.config` pane; Project45 loot changes follow the relocated treasure pools. |
 | Neia | Repair projectile image fields and register its bundled spear-throw ability. Existing spear-throw mappings supplied by another mod are preserved. See the real dependency below. |
 | Draconis | Repair staff emitters and the pet-spawner path. |

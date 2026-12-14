@@ -6,6 +6,7 @@
   "requires" : ["base", "asterbound_base"],
   "includes" : [
     "SChinese", "Arcana", "advanced_teleporter_interface",
+    "geodecracker", "precursorracekrakoth",
     "Neia Race", "Elithian_Races_Mod", "ElithianRacesGoodGamesFixes", "Halloween", "Draconis Race(Humanoid Dragon Race)",
     "[Arcana]Automation Extension", "mwh_brewology", "landableships", "PropPack",
     "The_Black_Armory_SChinese", "EP's Shadow Expansion_SChinese_Patch",
@@ -56,7 +57,7 @@
     "mechdetailedstats", "open_ui", "pat_throwablenpcs", "Русификатор SBT сообщества",
     "xs_crumex", "Cyberpunk 77 UI and HUD", "Floran's_ArcanaAddon",
     "Futara's Dragon Race", "Gokento's Hedgehog Race Mod", "Inventory Interface Redone", "ArcanaXBk3k",
-    "NpcSpawnerPlus", "Stalagmitefixes"
+    "NpcSpawnerPlus", "Stalagmitefixes", "mpguns"
   ],
   "scripts" : {
     "onLoad" : [
@@ -75,7 +76,8 @@
       "/scripts/asterbound/compat/gic_materials.lua",
       "/scripts/asterbound/compat/inventory_trays.lua",
       "/scripts/asterbound/compat/material_layers.lua",
-      "/scripts/asterbound/compat/monster_team.lua"
+      "/scripts/asterbound/compat/monster_team.lua",
+      "/scripts/asterbound/compat/mpguns.lua"
     ]
   }
 }
