@@ -125,6 +125,8 @@ public:
     Set<InterfaceAction> actions(InputEvent const& event) const;
     Set<InterfaceAction> actions(KeyChord chord) const;
     Set<InterfaceAction> actions_for_key(Key key) const;
+    bool has_action(InputEvent const& event, InterfaceAction action) const;
+    bool has_action_for_key(Key key, InterfaceAction action) const;
 private:
     // Maps the primary key to a list of InterfaceActions, and any mods that they
     // require to be held.

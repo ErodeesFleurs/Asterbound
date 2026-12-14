@@ -47,8 +47,6 @@ private:
     [[nodiscard]] std::expected<void, StarException> render_cursor_();
 
     float interface_scale_() const;
-    [[nodiscard]] std::expected<unsigned, StarException> window_height_() const;
-    [[nodiscard]] std::expected<unsigned, StarException> window_width_() const;
 
     std::reference_wrapper<GuiContext> guiContext_;
     std::shared_ptr<PaneManager> paneManager_;

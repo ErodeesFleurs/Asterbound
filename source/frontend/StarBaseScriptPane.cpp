@@ -277,7 +277,7 @@ std::expected<bool, StarException> BaseScriptPane::send_event(InputEvent const& 
             return true;
     }
     // GuiClose must dismiss even when the canvas does not implement it.
-    if (context().actions(event).contains(InterfaceAction::GuiClose)) {
+    if (context().has_action(event, InterfaceAction::GuiClose)) {
         auto dismissable = resolvedConfig.get_bool("dismissable", true);
         if (!dismissable)
             return std::unexpected(std::move(dismissable.error()));

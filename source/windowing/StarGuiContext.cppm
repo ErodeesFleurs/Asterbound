@@ -91,7 +91,8 @@ public:
     std::optional<Vec2I> mouse_position(InputEvent const& event, float pixelRatio) const;
     std::optional<Vec2I> mouse_position(InputEvent const& event) const;
     Set<InterfaceAction> actions(InputEvent const& event) const;
-    Set<InterfaceAction> actions_for_key(Key key) const;
+    bool has_action(InputEvent const& event, InterfaceAction action) const;
+    bool has_action_for_key(Key key, InterfaceAction action) const;
     [[nodiscard]] std::expected<void, StarException> refresh_keybindings();
 
     [[nodiscard]] std::expected<void, StarException>
@@ -161,17 +162,13 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_font_size(unsigned size, float pixelRatio);
     [[nodiscard]] std::expected<void, StarException> set_font_color(Vec4B const& color);
     [[nodiscard]] std::expected<void, StarException> set_font_mode(FontMode mode);
-    [[nodiscard]] std::expected<void, StarException>
-    set_font_processing_directives(String const& directives);
     [[nodiscard]] std::expected<void, StarException> set_font(String const& font);
-    [[nodiscard]] std::expected<void, StarException> set_default_font();
     [[nodiscard]] std::expected<std::reference_wrapper<TextStyle>, StarException>
     set_text_style(TextStyle const& textStyle, float pixelRatio);
     [[nodiscard]] std::expected<std::reference_wrapper<TextStyle>, StarException>
     set_text_style(TextStyle const& textStyle);
     [[nodiscard]] std::expected<void, StarException> clear_text_style();
     [[nodiscard]] std::expected<void, StarException> set_line_spacing(float lineSpacing);
-    [[nodiscard]] std::expected<void, StarException> set_default_line_spacing();
     [[nodiscard]] std::expected<int, StarException> string_width(String const& s);
     [[nodiscard]] std::expected<int, StarException> string_interface_width(String const& s);
     [[nodiscard]] std::expected<StringList, StarException>
@@ -187,7 +184,6 @@ public:
     void set_shift_held(bool held);
     String get_clipboard() const;
     bool set_clipboard(String text);
-    bool set_clipboard_data(StringMap<ByteArray> data);
     [[nodiscard]] std::expected<bool, StarException>
     set_clipboard_image(Image const& image, std::optional<std::reference_wrapper<ByteArray>> png,
                         std::optional<std::reference_wrapper<String const>> path = std::nullopt);
@@ -208,14 +204,16 @@ private:
 
     std::shared_ptr<AssetTextureGroup> textureCollection_;
     std::shared_ptr<TextPainter> textPainter_;
-    std::shared_ptr<DrawablePainter> drawablePainter_;
+    std::unique_ptr<DrawablePainter> drawablePainter_;
 
     KeyBindings keyBindings_;
+    AssetPath cursorPath_;
+    String cursorId_;
 
-    float interfaceScale_;
+    float interfaceScale_{1.0f};
     RenderPreferences renderPreferences_;
 
-    bool shiftHeld_;
+    bool shiftHeld_{false};
 };
 
 }  // namespace Star

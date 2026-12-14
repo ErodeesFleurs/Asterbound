@@ -1424,6 +1424,10 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     ASSERT_TRUE(gui.cleanup());
     ASSERT_TRUE(gui.draw_quad(icon, screen));
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).texture, original);
+    ImageStretchSet repeat{{}, icon, {}, ImageStretchSet::ImageStretchType::Repeat};
+    ASSERT_TRUE(gui.draw_image_stretch_set(repeat, screen));
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.textureCoordinate, Vec2F(0, 0));
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(2, 5));
 
     ASSERT_TRUE(writeIcon({7, 3}));
     ASSERT_TRUE(patchTimeout(R"({"textureTimeout":"bad"})"));
@@ -1435,6 +1439,12 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     EXPECT_EQ(scaled.texture->size(), Vec2U(7, 3));
     EXPECT_EQ(scaled.c.screenCoordinate, screen.max());
     EXPECT_EQ(original->size(), Vec2U(4, 5));
+    auto first = draws.size();
+    ASSERT_TRUE(gui.draw_image_stretch_set(repeat, screen));
+    ASSERT_EQ(draws.size(), first + 2);
+    EXPECT_EQ(std::get<RenderQuad>(draws[first]).texture,
+              std::get<RenderQuad>(draws[first - 1]).texture);
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(7, 3));
     EXPECT_FALSE(gui.cleanup());
     EXPECT_FALSE(gui.cleanup());
 
@@ -1457,6 +1467,67 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
 const GameTestRegistration GUI_TEXTURE_RELOAD(
     "GuiContext", "HotReloadRefreshesDrawAndRetriesInvalidTimeout",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_texture_reload); });
+
+void exercise_gui_stretch_set(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2.5f);
+    String const image = "/objects/outpost/techlab/techlabscientistportrait.png";
+    ImageStretchSet set{image + "?crop=0;0;2;3", image + "?crop=0;0;4;5",
+                        image + "?crop=0;0;3;2", ImageStretchSet::ImageStretchType::Repeat};
+    Vec4B const tint(31, 127, 191, 211);
+    auto const& draws = application.renderer()->immediate_primitives();
+    auto check = [&](std::size_t index, RectF screen, RectF uv, Vec2U size) {
+        ASSERT_TRUE(std::holds_alternative<RenderQuad>(draws[index]));
+        auto const& quad = std::get<RenderQuad>(draws[index]);
+        ASSERT_TRUE(quad.texture);
+        EXPECT_EQ(quad.texture->size(), size);
+        screen.scale(gui.interface_scale());
+        EXPECT_EQ(quad.a.screenCoordinate, screen.min());
+        EXPECT_EQ(quad.c.screenCoordinate, screen.max());
+        EXPECT_EQ(quad.a.textureCoordinate, uv.min());
+        EXPECT_EQ(quad.b.textureCoordinate, Vec2F(uv.x_max(), uv.y_min()));
+        EXPECT_EQ(quad.c.textureCoordinate, uv.max());
+        EXPECT_EQ(quad.d.textureCoordinate, Vec2F(uv.x_min(), uv.y_max()));
+        EXPECT_EQ(quad.a.color, tint);
+    };
+
+    ASSERT_TRUE(application.renderer()->flush());
+    ASSERT_TRUE(gui.draw_image_stretch_set(set, {3, 7, 18.5f, 16}, GuiDirection::Horizontal, tint));
+    ASSERT_EQ(draws.size(), 5u);
+    check(0, {3, 7, 5, 16}, {0, 0, 2, 3}, {2, 3});
+    check(1, {5, 7, 9, 12}, {0, 0, 4, 5}, {4, 5});
+    check(2, {9, 7, 13, 12}, {0, 0, 4, 5}, {4, 5});
+    check(3, {13, 7, 15, 12}, {0, 0, 2, 5}, {4, 5});
+    check(4, {15, 7, 18, 16}, {0, 0, 3, 2}, {3, 2});
+
+    ASSERT_TRUE(gui.draw_image_stretch_set(set, {3, 7, 12, 24.5f}, GuiDirection::Vertical, tint));
+    ASSERT_EQ(draws.size(), 10u);
+    check(5, {3, 7, 12, 10}, {0, 0, 2, 3}, {2, 3});
+    check(6, {3, 10, 7, 15}, {0, 0, 4, 5}, {4, 5});
+    check(7, {3, 15, 7, 20}, {0, 0, 4, 5}, {4, 5});
+    check(8, {3, 20, 7, 22}, {0, 3, 4, 5}, {4, 5});
+    check(9, {3, 22, 12, 24}, {0, 0, 3, 2}, {3, 2});
+
+    // The caps consume all available space. Only Stretch still emits the empty fill.
+    RectF const shortBar(3, 7, 6, 16);
+    ASSERT_TRUE(gui.draw_image_stretch_set(set, shortBar, GuiDirection::Horizontal, tint));
+    ASSERT_EQ(draws.size(), 12u);
+    check(11, {5, 7, 8, 16}, {0, 0, 3, 2}, {3, 2});
+    set.type = ImageStretchSet::ImageStretchType::Stretch;
+    ASSERT_TRUE(gui.draw_image_stretch_set(set, shortBar, GuiDirection::Horizontal, tint));
+    ASSERT_EQ(draws.size(), 15u);
+    check(13, {5, 7, 5, 16}, {0, 0, 4, 5}, {4, 5});
+    check(14, {5, 7, 8, 16}, {0, 0, 3, 2}, {3, 2});
+}
+
+const GameTestRegistration GUI_STRETCH_SET(
+    "GuiContext", "StretchAndRepeatKeepCapOrderAndDirectionalUvs",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_stretch_set); });
 
 void exercise_drawable_projection(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
@@ -1831,6 +1902,12 @@ void exercise_fractional_wrap_width(GameTest& fixture, Application const& applic
         SCOPED_TRACE(scale);
         gui.set_interface_scale(scale);
         ASSERT_EQ(gui.interface_scale(), scale);
+        for (float invalid : {0.f, -1.f, std::numeric_limits<float>::infinity(),
+                              std::numeric_limits<float>::quiet_NaN()}) {
+            gui.set_interface_scale(invalid);
+            EXPECT_EQ(gui.interface_scale(), scale);
+            EXPECT_FALSE(gui.mouse_position(MouseMoveEvent{{}, {10, 20}}, invalid));
+        }
         // Use the smallest logical width that can hold the entire first line.
         auto wrapped = position;
         wrapped.wrapWidth = static_cast<unsigned>(std::ceil(*firstLineWidth / scale));
@@ -4526,6 +4603,41 @@ const GameTestRegistration KEYBINDING_SPECIFICITY(
                   (Set<InterfaceAction>{InterfaceAction::PlayerRight, InterfaceAction::PlayerUp}));
     });
 
+const GameTestRegistration KEYBINDING_SINGLE_ACTION(
+    "KeyBindings", "SingleActionPriorityLockStatesAndRelease", [](GameTest& fixture) {
+        auto config = Json::parse_json(R"JSON({
+    "GuiClose": [{"type":"key","value":"A","mods":[]}],
+    "ChatBegin": [{"type":"key","value":"A","mods":["LShift"]}],
+    "ChatSendLine": [{"type":"key","value":"A","mods":["LCtrl","Caps"]}],
+    "GuiShifting": [{"type":"key","value":"A","mods":["LShift","LCtrl","AltGr"]}]
+  })JSON");
+        ASSERT_TRUE(config) << config.error().what();
+        auto bindings = KeyBindings::create(fixture.root(), *config);
+        ASSERT_TRUE(bindings) << bindings.error().what();
+
+        auto const both{KeyMod::LShift | KeyMod::LCtrl};
+        InputEvent const plain{KeyDownEvent{Key::A, KeyMod::NoMod}};
+        EXPECT_TRUE(bindings->has_action(plain, InterfaceAction::GuiClose));
+        EXPECT_FALSE(bindings->has_action(plain, InterfaceAction::GuiShifting));
+        EXPECT_FALSE(
+            bindings->has_action(KeyDownEvent{Key::A, both}, InterfaceAction::ChatSendLine));
+
+        InputEvent const tied{KeyDownEvent{Key::A, both | KeyMod::Caps | KeyMod::LAlt}};
+        EXPECT_TRUE(bindings->has_action(tied, InterfaceAction::ChatBegin));
+        EXPECT_TRUE(bindings->has_action(tied, InterfaceAction::ChatSendLine));
+        EXPECT_FALSE(bindings->has_action(tied, InterfaceAction::GuiClose));
+
+        InputEvent const specific{KeyDownEvent{Key::A, both | KeyMod::Caps | KeyMod::AltGr}};
+        EXPECT_TRUE(bindings->has_action(specific, InterfaceAction::GuiShifting));
+        EXPECT_FALSE(bindings->has_action(specific, InterfaceAction::ChatSendLine));
+        EXPECT_FALSE(bindings->has_action(specific, InterfaceAction::ChatBegin));
+        EXPECT_FALSE(bindings->has_action(KeyUpEvent{Key::A}, InterfaceAction::GuiClose));
+        EXPECT_FALSE(bindings->has_action(KeyDownEvent{Key::B, both}, InterfaceAction::GuiClose));
+        EXPECT_TRUE(bindings->has_action_for_key(Key::A, InterfaceAction::GuiShifting));
+        EXPECT_FALSE(bindings->has_action_for_key(Key::A, InterfaceAction::TitleBack));
+        EXPECT_FALSE(bindings->has_action_for_key(Key::B, InterfaceAction::GuiShifting));
+    });
+
 const GameTestRegistration ITEM_SLOT_INDICATOR(
     "ItemSlotWidget", "NewIndicatorRequiresTriggerAndRestarts", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -6541,6 +6653,90 @@ const GameTestRegistration PANE_POSITION_QUERY_FAILURE(
             EXPECT_EQ((*pane)->anchor(), anchor);
         }
     });
+
+const GameTestRegistration GUI_HEADLESS_SERVICES(
+    "GuiContext", "HeadlessInputAndUnavailableServices", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto& gui = **context;
+        EXPECT_FLOAT_EQ(gui.get_display_scale(), 1.0f);
+        EXPECT_EQ(gui.mouse_position(MouseMoveEvent{{}, {7.5f, -2.5f}}), (Vec2I{7, -2}));
+        EXPECT_TRUE(gui.get_clipboard().empty());
+        EXPECT_FALSE(gui.set_clipboard("test"));
+        EXPECT_FALSE(gui.set_clipboard_image(Image::filled({1, 1}, Vec4B::filled(255)), {}));
+        EXPECT_FALSE(gui.set_clipboard_file("/test.png"));
+
+        auto cursor = InterfaceCursor::create(gui);
+        ASSERT_TRUE(cursor) << cursor.error().what();
+        auto drawable = (*cursor)->drawable();
+        ASSERT_TRUE(drawable) << drawable.error().what();
+        EXPECT_FALSE(gui.try_set_cursor(*drawable, (*cursor)->offset(), 1).value_or(true));
+
+        String const sound = "/sfx/interface/voice_on.ogg";
+        auto assets = fixture.root().assets();
+        ASSERT_TRUE(assets);
+        auto audio = (*assets)->audio(sound);
+        ASSERT_TRUE(audio) << audio.error().what();
+        auto instance = AudioInstance::create(**audio);
+        ASSERT_TRUE(instance) << instance.error().what();
+        EXPECT_FALSE(gui.play_audio(*instance));
+        EXPECT_FALSE(gui.play_audio(sound));
+        EXPECT_TRUE(gui.play_optional_audio(sound));
+    });
+
+#if defined(__linux__)
+void exercise_gui_cursor_reload(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    auto writeCursor = [&](Vec2U size) {
+        Buffer png;
+        return Image::filled(size, Vec4B::filled(255)).write_png(fixture.root().logger(), png) &&
+               File::write_file(png.data(), File::relative_to(overlay, "gui-cursor.png"));
+    };
+    ASSERT_TRUE(writeCursor({8, 8}));
+    auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                             "gui-cursor.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    Drawable cursor;
+    cursor.part.emplace<Drawable::ImagePart>().image = "/gui-cursor.png";
+    auto hardware = [&](Vec2I hotspot, float scale, bool expected) {
+        auto result = gui.try_set_cursor(cursor, hotspot, scale);
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(*result, expected);
+    };
+    hardware({4, 2}, 1, true);
+    cursor.image_part().image = "/gui-cursor.png?flipx";
+    hardware({4, 2}, 1, true);
+    hardware({8, 2}, 1, false);
+    hardware({4, 2}, 0, false);
+    hardware({4, 2}, 1, true);
+    application.app_controller()->set_cursor_hardware(false);
+    hardware({4, 2}, 1, false);
+    application.app_controller()->set_cursor_hardware(true);
+    hardware({4, 2}, 1, true);
+
+    // The same ID, scale and hotspot no longer fit the reloaded image.
+    ASSERT_TRUE(writeCursor({3, 8}));
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    (*assets)->hot_reload();
+    hardware({4, 2}, 1, false);
+    hardware({2, 2}, 1, true);
+}
+
+const GameTestRegistration GUI_CURSOR_RELOAD(
+    "GuiContext", "CursorRechecksPlatformStateAndReloadedImage",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_cursor_reload); });
+#endif
 
 const GameTestRegistration GUI_MOUSE_POSITION(
     "GuiContext", "OnlyFourMouseEventsConvertFractionalPixels", [](GameTest& fixture) {

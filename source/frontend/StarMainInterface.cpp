@@ -1305,8 +1305,10 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         auto key = down ? std::get<KeyDownEvent>(event).key : std::get<KeyUpEvent>(event).key;
         if (!INTERFACE_ACTION_NAMES)
             return std::unexpected(INTERFACE_ACTION_NAMES.error());
+        auto const matchedActions{context().actions(event)};
         JsonArray actions;
-        for (auto action : context().actions(event)) {
+        actions.reserve(matchedActions.size());
+        for (auto action : matchedActions) {
             auto name = INTERFACE_ACTION_NAMES->get_right(action);
             if (!name)
                 return std::unexpected(std::move(name.error()));
@@ -1332,7 +1334,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         // Keep PaneManager's native close/layer/focus priority. Focused Lua panes
         // receive semantic actions before their editor; uncaptured actions run only
         // after higher native panes have declined the event.
-        bool closingWindow = down && context().actions(event).contains(InterfaceAction::GuiClose) &&
+        bool closingWindow = down && matchedActions.contains(InterfaceAction::GuiClose) &&
                              paneManager_.top_pane({PaneLayer::Window, PaneLayer::ModalWindow});
         if (down && (!*captured || closingWindow)) {
             pendingUiInput = std::move(input);
@@ -1341,7 +1343,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             if (!textInput)
                 return std::unexpected(std::move(textInput.error()));
             bool userSubmit = down && !capturedId.empty() && *textInput &&
-                              context().actions(event).contains(InterfaceAction::ChatSendLine);
+                              matchedActions.contains(InterfaceAction::ChatSendLine);
             auto consumed =
                 dispatchUiInput(input, userSubmit ? *captured : std::shared_ptr<Pane>{});
             if (!consumed)
@@ -1370,6 +1372,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         if (!capturedWidget)
             return std::unexpected(std::move(capturedWidget.error()));
         if (!*capturedWidget) {
+            // Pane and Lua input callbacks can change bindings during dispatch.
             for (auto action : context().actions(event)) {
                 auto handled = [&, action]() -> std::expected<void, StarException> {
                     switch (action) {
@@ -1429,7 +1432,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         return false;
     } else if (std::holds_alternative<KeyUpEvent>(event)) {
         auto const& keyUp = std::get<KeyUpEvent>(event);
-        if (context().actions_for_key(keyUp.key).contains(InterfaceAction::GuiShifting))
+        if (context().has_action_for_key(keyUp.key, InterfaceAction::GuiShifting))
             context().set_shift_held(false);
         return false;
     } else if (std::holds_alternative<MouseButtonDownEvent>(event)) {
@@ -2092,10 +2095,10 @@ std::expected<void, StarException> MainInterface::render() {
         return std::unexpected(std::move(result.error()));
     if (auto result = render_debug_(); !result)
         return std::unexpected(std::move(result.error()));
-    auto canvases = visit_interface_canvases(
-        context(), canvases_, [](CanvasWidget& canvas, RectI const& screenRect) {
-            return canvas.render(screenRect);
-        });
+    auto canvases = visit_interface_canvases(context(), canvases_,
+                                             [](CanvasWidget& canvas, RectI const& screenRect) {
+                                                 return canvas.render(screenRect);
+                                             });
     if (!canvases)
         return canvases;
     if (auto rendered = render_windows_(); !rendered)
@@ -2394,10 +2397,6 @@ std::expected<unsigned, StarException> MainInterface::window_height_() const {
     return context().window_height();
 }
 
-std::expected<unsigned, StarException> MainInterface::window_width_() const {
-    return context().window_width();
-}
-
 std::expected<void, StarException> MainInterface::render_windows_() {
     return paneManager_.render_layers(PaneLayer::Tooltip, PaneLayer::World);
 }
@@ -2604,14 +2603,10 @@ std::expected<void, StarException> MainInterface::render_cursor_() {
                                            Vec2F(config_->inventoryItemMouseOffset)));
     cursorItem_->set_item(client_->main_player()->inventory()->swap_slot_item());
     auto drawItem = [&]() -> std::expected<void, StarException> {
-        auto width = window_width_();
-        if (!width)
-            return std::unexpected(std::move(width.error()));
-        auto height = window_height_();
-        if (!height)
-            return std::unexpected(std::move(height.error()));
-        return cursorItem_->render(
-            RectI::with_size({}, {static_cast<int>(*width), static_cast<int>(*height)}));
+        auto size = context().window_size();
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        return cursorItem_->render(RectI::with_size({}, Vec2I(*size)));
     };
     auto drawn = drawItem();
     auto reset = context().reset_interface_scissor_rect();

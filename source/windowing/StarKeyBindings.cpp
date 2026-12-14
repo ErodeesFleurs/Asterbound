@@ -226,36 +226,61 @@ Set<InterfaceAction> KeyBindings::actions(Key key) const {
 }
 
 Set<InterfaceAction> KeyBindings::actions(InputEvent const& event) const {
-    if (std::holds_alternative<KeyDownEvent>(event))
-        return actions(KeyChord{.key = std::get<KeyDownEvent>(event).key,
-                                .mods = std::get<KeyDownEvent>(event).mods});
-    return {};
+    if (!std::holds_alternative<KeyDownEvent>(event))
+        return {};
+    auto const& down{std::get<KeyDownEvent>(event)};
+    return actions(KeyChord{down.key, down.mods});
 }
 
-Set<InterfaceAction> KeyBindings::actions(KeyChord chord) const {
-    std::size_t mostMatchedMods = 0;
-    Set<InterfaceAction> matching;
-    auto bindings = actions_.find_ref(chord.key);
+namespace {
+void resolve_actions(auto const& bindings, KeyMod held, auto onMatch) {
     if (!bindings)
-        return matching;
-    for (auto const& pair : bindings->get()) {
-        // first make sure that all required mods for the binding are held
-        if ((pair.first & chord.mods) == pair.first) {
-            // now count the number of mods in the binding
-            auto matchedMods = static_cast<std::size_t>(std::popcount(
-                static_cast<unsigned>(std::to_underlying(pair.first)) & KEY_CHORD_MOD_MASK));
-
-            if (matchedMods > mostMatchedMods) {
-                matching.clear();
-                mostMatchedMods = matchedMods;
-            }
-
-            // only activate the binding(s) with the most mods
-            if (matchedMods == mostMatchedMods)
-                matching.add(pair.second);
-        }
+        return;
+    int best{};
+    for (auto const& [required, action] : bindings->get()) {
+        if ((required & held) != required)
+            continue;
+        // Lock states can be required, but don't increase a chord's priority.
+        int const priority{std::popcount(std::to_underlying(required) & KEY_CHORD_MOD_MASK)};
+        if (priority < best)
+            continue;
+        onMatch(action, priority > best);
+        best = priority;
     }
+}
+}  // namespace
+
+Set<InterfaceAction> KeyBindings::actions(KeyChord chord) const {
+    Set<InterfaceAction> matching;
+    resolve_actions(actions_.find_ref(chord.key), chord.mods,
+                    [&](InterfaceAction action, bool moreSpecific) {
+                        if (moreSpecific)
+                            matching.clear();
+                        matching.add(action);
+                    });
     return matching;
+}
+
+bool KeyBindings::has_action(InputEvent const& event, InterfaceAction action) const {
+    if (!std::holds_alternative<KeyDownEvent>(event))
+        return false;
+    auto const& down{std::get<KeyDownEvent>(event)};
+    bool found{};
+    resolve_actions(actions_.find_ref(down.key), down.mods,
+                    [&](InterfaceAction candidate, bool moreSpecific) {
+                        found = candidate == action || (!moreSpecific && found);
+                    });
+    return found;
+}
+
+bool KeyBindings::has_action_for_key(Key key, InterfaceAction action) const {
+    // Key releases have no modifiers, so any binding on the primary key counts.
+    if (auto bindings = actions_.find_ref(key)) {
+        for (auto const& binding : bindings->get())
+            if (binding.second == action)
+                return true;
+    }
+    return false;
 }
 
 Set<InterfaceAction> KeyBindings::actions_for_key(Key key) const {

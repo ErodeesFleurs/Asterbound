@@ -1028,7 +1028,7 @@ std::expected<bool, StarException> Cinematic::handle_input_event(InputEvent cons
             set_time(timeSkip->skipToTime);
             return true;
         } else if (skippable_ &&
-                   guiContext_.get().actions(event).contains(InterfaceAction::CinematicSkip)) {
+                   guiContext_.get().has_action(event, InterfaceAction::CinematicSkip)) {
             stop();
             return true;
         }

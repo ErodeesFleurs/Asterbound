@@ -612,12 +612,15 @@ std::expected<void, StarException> ClientApplication::application_init_() {
     });
     if (!minScale)
         return std::unexpected(std::move(minScale.error()));
-    minInterfaceScale_ = *minScale;
     auto maxScale = assets->json("/interface.config:maxInterfaceScale").and_then([](Json j) {
         return j.to_float();
     });
     if (!maxScale)
         return std::unexpected(std::move(maxScale.error()));
+    if (!is_finite(*minScale) || !is_finite(*maxScale) || *minScale <= 0 || *maxScale <= 0)
+        return std::unexpected(
+            StarException("Automatic interface scales must be finite and positive"));
+    minInterfaceScale_ = *minScale;
     maxInterfaceScale_ = *maxScale;
     auto crossover = assets->json("/interface.config:interfaceCrossoverRes").and_then([](Json j) {
         return json_to_vec2f(j);
@@ -1058,15 +1061,11 @@ std::expected<void, StarException> ClientApplication::render() {
     if (preferences.interfaceScale != 0) {
         guiContext_->set_interface_scale(preferences.interfaceScale);
     } else {
-        auto width = guiContext_->window_width();
-        if (!width)
-            return std::unexpected(std::move(width.error()));
-        auto height = guiContext_->window_height();
-        if (!height)
-            return std::unexpected(std::move(height.error()));
-        guiContext_->set_interface_scale(*width >= crossoverRes_[0] && *height >= crossoverRes_[1]
-                                             ? maxInterfaceScale_
-                                             : minInterfaceScale_);
+        auto size = guiContext_->window_size();
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        bool const large{(*size)[0] >= crossoverRes_[0] && (*size)[1] >= crossoverRes_[1]};
+        guiContext_->set_interface_scale(large ? maxInterfaceScale_ : minInterfaceScale_);
     }
 
     if (state_ == MainAppState::Mods || state_ == MainAppState::Splash) {
@@ -1299,7 +1298,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
                 }
                 if (!present) {
                     inputs->push_back(JsonObject{{"framebuffer", "waterSpriteOcclusion"},
-                                                  {"texture", "spriteOcclusionMap"}});
+                                                 {"texture", "spriteOcclusionMap"}});
                     config = config->set("frameBufferTextures", std::move(*inputs));
                     if (!config)
                         return std::unexpected(std::move(config.error()));
@@ -1330,7 +1329,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
                 auto const start = include + INCLUDE.size();
                 auto const end = source.find_first_of("\"\n", start);
                 if (end == std::string::npos || source[end] != '"')
-                    break; // Let the shader compiler diagnose a malformed directive.
+                    break;  // Let the shader compiler diagnose a malformed directive.
                 auto const name = std::string_view(source).substr(start, end - start);
                 auto library = assets->bytes(AssetPath::relative_to(shaderPath, String(name)));
                 if (!library)
@@ -1424,9 +1423,8 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             return std::unexpected(std::move(waterTargets.error()));
         auto targets = renderConfig->get("frameBuffers").and_then([&](Json value) {
             if (surfaceEffects->water) {
-                return waterTargets->to_object().and_then([&](JsonObject buffers) {
-                    return value.set_all(std::move(buffers));
-                });
+                return waterTargets->to_object().and_then(
+                    [&](JsonObject buffers) { return value.set_all(std::move(buffers)); });
             }
             return waterTargets->get("waterSpriteOcclusion").and_then([&](Json mask) {
                 return value.set("waterSpriteOcclusion", std::move(mask));
@@ -2180,13 +2178,12 @@ ClientApplication::collect_ugc_directories_(UserGeneratedContentService const& s
     auto& logger = root_->logger();
     for (auto& [id, directory] : service.subscribed_content()) {
         if (!directory || !*directory) {
-            auto logged = directory
-                              ? logger.warn("User generated content with id '{}' is not available",
-                                            id)
-                              : logger.warn(
-                                    "User generated content with id '{}' is not available: {}", id,
-                                    Star::output_exception(ExceptionDiagnostic(directory.error()),
-                                                           true));
+            auto logged =
+                directory
+                    ? logger.warn("User generated content with id '{}' is not available", id)
+                    : logger.warn("User generated content with id '{}' is not available: {}", id,
+                                  Star::output_exception(ExceptionDiagnostic(directory.error()),
+                                                         true));
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             continue;
@@ -2897,27 +2894,23 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
                          Star::format("{}us; events={}us; updates={}us/{}; throttle={}us",
                                       frame.total, frame.events, frame.updates, frame.updateCount,
                                       frame.throttle));
-        logMap.set_value(
-            "client_frame_submission",
-            Star::format("render={}us; finish={}us; ImGui={}us; present={}us (CPU, not GPU)",
-                         frame.render, frame.finish, frame.gui, frame.present));
+        logMap.set_value("client_frame_submission",
+                         Star::format("render={}us; finish={}us; ImGui={}us; present={}us (CPU, "
+                                      "not GPU)",
+                                      frame.render, frame.finish, frame.gui, frame.present));
     }
-    logMap.set_value("player_pos",
-                     Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                  player_->position()[0], player_->position()[1]));
-    logMap.set_value("player_vel",
-                     Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                  player_->velocity()[0], player_->velocity()[1]));
-    logMap.set_value("player_aim",
-                     Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
-                                  aimPosition[0], aimPosition[1]));
+    logMap.set_value("player_pos", Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                                player_->position()[0], player_->position()[1]));
+    logMap.set_value("player_vel", Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                                player_->velocity()[0], player_->velocity()[1]));
+    logMap.set_value("player_aim", Star::format("[ ^#f45;{:4.2f}^reset;, ^#49f;{:4.2f}^reset; ]",
+                                                aimPosition[0], aimPosition[1]));
     if (auto world = universeClient_->world_client()) {
         auto aim = Vec2I::floor(aimPosition);
         logMap.set("tile_liquid_level", world->liquid_level(aim).level);
-        logMap.set_value("tile_dungeon_id",
-                         world->is_tile_protected(aim)
-                             ? Star::format("^red;{}", world->dungeon_id(aim))
-                             : Star::to_string(world->dungeon_id(aim)));
+        logMap.set_value("tile_dungeon_id", world->is_tile_protected(aim)
+                                                ? Star::format("^red;{}", world->dungeon_id(aim))
+                                                : Star::to_string(world->dungeon_id(aim)));
     }
 
     if (mainInterface_->current_state() == MainInterface::ReturnToTitle)
@@ -2928,7 +2921,7 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
 bool ClientApplication::is_held_action_taken_(InterfaceAction action) const {
     // Labels and camera controls are queried outside the gameplay-focus interval.
     for (auto const& keyEvent : heldKeyEvents_) {
-        if (guiContext_->actions(keyEvent).contains(action))
+        if (guiContext_->has_action(keyEvent, action))
             return true;
     }
     return false;

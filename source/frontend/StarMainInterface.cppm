@@ -261,7 +261,6 @@ private:
 
     float interface_scale_() const;
     [[nodiscard]] std::expected<unsigned, StarException> window_height_() const;
-    [[nodiscard]] std::expected<unsigned, StarException> window_width_() const;
     [[nodiscard]] std::expected<void, StarException> render_windows_();
     [[nodiscard]] std::expected<void, StarException> render_debug_();
 

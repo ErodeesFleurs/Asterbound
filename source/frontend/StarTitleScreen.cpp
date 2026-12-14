@@ -451,8 +451,7 @@ std::expected<void, StarException> TitleScreen::render(float interpolation) {
 std::expected<bool, StarException> TitleScreen::handle_input_event(InputEvent const& event) {
     if (std::holds_alternative<MouseMoveEvent>(event))
         cursorScreenPos_ = Vec2I(std::get<MouseMoveEvent>(event).mousePosition);
-    if (std::holds_alternative<KeyDownEvent>(event) &&
-        guiContext_.actions(event).contains(InterfaceAction::TitleBack)) {
+    if (guiContext_.has_action(event, InterfaceAction::TitleBack)) {
         if (paneManager_->top_pane({PaneLayer::ModalWindow}))
             return paneManager_->send_input_event(event);
         if (auto r = back_(); !r)

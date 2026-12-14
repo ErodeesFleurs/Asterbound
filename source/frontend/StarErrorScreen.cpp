@@ -172,12 +172,4 @@ float ErrorScreen::interface_scale_() const {
     return guiContext_.get().interface_scale();
 }
 
-std::expected<unsigned, StarException> ErrorScreen::window_height_() const {
-    return guiContext_.get().window_height();
-}
-
-std::expected<unsigned, StarException> ErrorScreen::window_width_() const {
-    return guiContext_.get().window_width();
-}
-
 }  // namespace Star

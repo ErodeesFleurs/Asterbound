@@ -398,8 +398,7 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
     // the keyboard otherwise it will always be used to close first before being
     // a normal event. This is so a window can control its own closing if it
     // really needs to (like the keybindings window).
-    if (std::holds_alternative<KeyDownEvent>(event) &&
-        context_.actions(event).contains(InterfaceAction::GuiClose)) {
+    if (context_.has_action(event, InterfaceAction::GuiClose)) {
         for (auto const& layerPair : displayedPanes_) {
             if (layerPair.first != PaneLayer::ModalWindow && layerPair.first != PaneLayer::Window)
                 continue;
