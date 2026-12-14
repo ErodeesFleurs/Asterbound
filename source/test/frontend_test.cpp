@@ -1374,6 +1374,79 @@ const GameTestRegistration SURFACE_OPTICS_OPTIONS(
     "GraphicsMenuTest", "SurfaceOpticsApplyAndCancel",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_surface_optics_options); });
 
+void exercise_gui_texture_reload(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory) << directory.error().what();
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    auto writeIcon = [&](Vec2U size) {
+        Buffer png;
+        return Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png) &&
+               File::write_file(png.data(), File::relative_to(overlay, "gui-reload.png"));
+    };
+    auto patchTimeout = [&](String patch) {
+        return File::write_file(patch, File::relative_to(overlay, "rendering.config.patch"));
+    };
+    ASSERT_TRUE(writeIcon({4, 5}));
+    ASSERT_TRUE(patchTimeout(R"({"textureTimeout":600000})"));
+    auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                             "gui-reload.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+
+    auto const& draws = application.renderer()->immediate_primitives();
+    String const icon = "/gui-reload.png";
+    RectF const screen(10, 20, 24, 26);
+    ASSERT_TRUE(gui.draw_quad(icon, screen));
+    ASSERT_FALSE(draws.empty());
+    ASSERT_TRUE(std::holds_alternative<RenderQuad>(draws.back()));
+    auto original = std::get<RenderQuad>(draws.back()).texture;
+    ASSERT_TRUE(original);
+    EXPECT_EQ(original->size(), Vec2U(4, 5));
+    ASSERT_TRUE(gui.cleanup());
+    ASSERT_TRUE(gui.draw_quad(icon, screen));
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).texture, original);
+
+    ASSERT_TRUE(writeIcon({7, 3}));
+    ASSERT_TRUE(patchTimeout(R"({"textureTimeout":"bad"})"));
+    ASSERT_TRUE(root.hot_reload());
+    // The first draw precedes cleanup; its texture and scaled bounds must both be fresh.
+    ASSERT_TRUE(gui.draw_quad(icon, screen.min(), 2.0f));
+    auto const& scaled = std::get<RenderQuad>(draws.back());
+    ASSERT_TRUE(scaled.texture);
+    EXPECT_EQ(scaled.texture->size(), Vec2U(7, 3));
+    EXPECT_EQ(scaled.c.screenCoordinate, screen.max());
+    EXPECT_EQ(original->size(), Vec2U(4, 5));
+    EXPECT_FALSE(gui.cleanup());
+    EXPECT_FALSE(gui.cleanup());
+
+    ASSERT_TRUE(patchTimeout(R"({"textureTimeout":0})"));
+    ASSERT_TRUE(root.hot_reload());
+    ASSERT_TRUE(gui.cleanup());
+    RectF const crop(1, 1, 5, 3);
+    ASSERT_TRUE(gui.draw_quad(icon, crop, screen));
+    auto const& cropped = std::get<RenderQuad>(draws.back());
+    EXPECT_EQ(cropped.a.textureCoordinate, crop.min());
+    EXPECT_EQ(cropped.c.textureCoordinate, crop.max());
+    auto retained = cropped.texture;
+    ASSERT_TRUE(retained);
+    ASSERT_TRUE(gui.cleanup());
+    ASSERT_TRUE(gui.draw_quad(icon, screen));
+    EXPECT_NE(std::get<RenderQuad>(draws.back()).texture, retained);
+    EXPECT_EQ(retained->size(), Vec2U(7, 3));
+}
+
+const GameTestRegistration GUI_TEXTURE_RELOAD(
+    "GuiContext", "HotReloadRefreshesDrawAndRetriesInvalidTimeout",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_texture_reload); });
+
 void exercise_fractional_wrap_width(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration);

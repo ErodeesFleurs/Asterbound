@@ -83,6 +83,9 @@ public:
 
     void update(float dt);
 
+    // Synchronize retained sky textures before any pass and share the frame's timeout.
+    [[nodiscard]] std::expected<std::int64_t, StarException> begin_frame();
+
     [[nodiscard]] std::expected<void, StarException>
     render_stars(float pixelRatio, Vec2F const& screenSize, SkyRenderData const& sky);
     [[nodiscard]] std::expected<void, StarException>
@@ -100,7 +103,6 @@ public:
     render_parallax_layers(Vec2F worldPosition, WorldCamera const& camera,
                            std::span<ParallaxLayerSample const> layers, SkyRenderData const& sky);
 
-    void cleanup(std::int64_t textureTimeout);
 private:
     static float const SUNRISE_TIME;
     static float const SUNSET_TIME;

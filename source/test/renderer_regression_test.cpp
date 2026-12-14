@@ -975,6 +975,51 @@ private:
     String overlay_;
 };
 
+TEST_F(VulkanRendererRegression, AssetTextureAliasesExpireTogetherAndReloadBeforeCleanup) {
+    TileTestAssets assets;
+    assets.write_png(logger, "sprite.png", Image::filled({4, 4}, Vec4B::filled(255)));
+    assets.write_asset("sprite.frames", R"({
+        "frameList":{"target":[0,0,4,4]}, "aliases":{"alias":"target"}
+    })");
+    auto root = assets.open_root();
+    AssetTextureGroup group(*root, checked(renderer->create_texture_group()));
+    EXPECT_EQ(checked(group.texture_timeout()), 600000);
+    AssetPath target("/sprite.png:target");
+    AssetPath alias("/sprite.png:alias");
+    auto first = checked(group.load_texture(target));
+    EXPECT_EQ(checked(group.load_texture(alias)), first);
+    EXPECT_EQ(checked(group.try_texture(alias)), first);
+    EXPECT_FALSE(group.cleanup(600000));
+    EXPECT_EQ(checked(group.load_texture(target)), first);
+
+    // A submitted draw can still own the old texture after the last path expires.
+    EXPECT_FALSE(group.cleanup(0));
+    auto second = checked(group.load_texture(alias));
+    EXPECT_NE(second, first);
+    EXPECT_EQ(checked(group.load_texture(target)), second);
+
+    assets.write_asset("sprite.frames", R"({
+        "frameList":{"target":[0,0,2,3]}, "aliases":{"alias":"target"}
+    })");
+    checked(root->hot_reload());
+    auto replacement = checked(group.load_texture(target));
+    EXPECT_EQ(replacement->size(), Vec2U(2, 3));
+    EXPECT_EQ(second->size(), Vec2U(4, 4));
+    EXPECT_TRUE(group.cleanup(600000));
+    EXPECT_FALSE(group.cleanup(600000));
+    EXPECT_EQ(checked(group.load_texture(alias)), replacement);
+    EXPECT_FALSE(group.cleanup(-1));
+    EXPECT_NE(checked(group.load_texture(target)), replacement);
+
+    assets.write_asset("rendering.config", R"({"textureTimeout":false})");
+    checked(root->hot_reload());
+    EXPECT_FALSE(group.texture_timeout());
+    EXPECT_FALSE(group.texture_timeout());
+    assets.write_asset("rendering.config", R"({"textureTimeout":0})");
+    checked(root->hot_reload());
+    EXPECT_EQ(checked(group.texture_timeout()), 0);
+}
+
 class TileDirectiveRegression : public VulkanRendererRegression {
     void TestBody() override {
         TileTestAssets assets;
@@ -1364,6 +1409,64 @@ TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryT
     expect_pixel(integerBottom, WIDTH, 50, 17, {95, 0, 64, 255});
 }
 
+TEST_F(VulkanRendererRegression, PlanetHorizonWaitsForEveryHalfAndPreservesLayerOrder) {
+    TileTestAssets fixture;
+    fixture.write_png(logger, "west.png", Image::filled({16, 12}, {255, 0, 0, 255}));
+    fixture.write_png(logger, "east.png", Image::filled({12, 12}, {0, 255, 0, 255}));
+    fixture.write_png(logger, "westLight.png", Image::filled({8, 8}, {0, 0, 255, 128}));
+    fixture.write_png(logger, "eastLight.png", Image::filled({6, 8}, {255, 0, 0, 128}));
+    auto root = fixture.open_root();
+    auto assets = checked(root->assets());
+    auto painter = checked(EnvironmentPainter::create(*root, renderer));
+    auto definition = std::make_shared<SkyRenderDefinition>();
+    definition->settings = json(R"({"planetHorizon":{"scale":1}})");
+    definition->parameters.horizonImages = {{"/west.png", "/east.png"},
+                                            {"/westLight.png", "/eastLight.png"}};
+    SkyRenderData sky{};
+    sky.type = SkyType::Orbital;
+    sky.definition = definition;
+    sky.worldOffset = {4, -8};
+    auto draw = [&] {
+        checked(renderer->start_frame());
+        select("internal");
+        checked(painter->render_planet_horizon(1.0f, {WIDTH, HEIGHT}, sky));
+        return pixels();
+    };
+
+    // With zero asset workers, only explicitly resolved halves become available.
+    checked(assets->image(AssetPath("/west.png")));
+    checked(assets->image(AssetPath("/east.png")));
+    checked(assets->image(AssetPath("/westLight.png")));
+    Pixel const black{0, 0, 0, 255};
+    EXPECT_EQ(draw(), std::vector<Pixel>(WIDTH * HEIGHT, black));
+    checked(assets->image(AssetPath("/eastLight.png")));
+    auto ready = draw();
+    expect_pixel(ready, WIDTH, 27, 10, black);
+    expect_pixel(ready, WIDTH, 28, 10, {255, 0, 0, 255});
+    expect_pixel(ready, WIDTH, 43, 10, {127, 0, 128, 255});
+    expect_pixel(ready, WIDTH, 44, 10, {128, 127, 0, 255});
+    expect_pixel(ready, WIDTH, 55, 10, {0, 255, 0, 255});
+    expect_pixel(ready, WIDTH, 56, 10, black);
+
+    // A pending first half must not hide a later load error or submit any partial layer.
+    auto broken = std::make_shared<SkyRenderDefinition>();
+    broken->settings = definition->settings;
+    broken->parameters.horizonImages = {{"/pending.png", "/east.png"},
+                                        {"/westLight.png", "/broken.png"}};
+    sky.definition = std::move(broken);
+    ASSERT_FALSE(assets->image(AssetPath("/broken.png")));
+    checked(renderer->start_frame());
+    select("internal");
+    EXPECT_FALSE(painter->render_planet_horizon(1.0f, {WIDTH, HEIGHT}, sky));
+    EXPECT_EQ(pixels(), std::vector<Pixel>(WIDTH * HEIGHT, black));
+
+    auto disabled = std::make_shared<SkyRenderDefinition>();
+    disabled->settings = json(R"({"planetHorizon":{"scale":0}})");
+    disabled->parameters.horizonImages = sky.definition->parameters.horizonImages;
+    sky.definition = std::move(disabled);
+    EXPECT_EQ(draw(), std::vector<Pixel>(WIDTH * HEIGHT, black));
+}
+
 class SkyFieldRegression : public VulkanRendererRegression {
     static bool expect_(bool success, std::string_view message,
                         std::source_location where = std::source_location::current()) {
@@ -1387,6 +1490,7 @@ class SkyFieldRegression : public VulkanRendererRegression {
             checked(File::write_file(buffer.take_data(), File::relative_to(overlay, name)));
         };
         writeAsset("preload.config", "[]");
+        writeAsset("rendering.config", R"({"textureTimeout":600000})");
         writeAsset("red_stars.frames", R"({"frameList":{"0":[0,0,4,4]}})");
         writeAsset("new_stars.frames", R"({"frameList":{"0":[0,0,4,4],"1":[4,0,8,4]}})");
         writePng("red_stars.png", Image::filled({4, 4}, {255, 0, 0, 255}));
@@ -1431,6 +1535,7 @@ class SkyFieldRegression : public VulkanRendererRegression {
         auto draw = [&](SkyRenderData const& sky, bool debris, Vec2U size = {WIDTH, HEIGHT}) {
             checked(renderer->start_frame());
             select("internal");
+            checked(painter->begin_frame());
             checked(painter->render_stars(1.0f, Vec2F(size), sky));
             if (debris)
                 checked(painter->render_debris_fields(1.0f, Vec2F(size), sky));
@@ -1488,6 +1593,34 @@ class SkyFieldRegression : public VulkanRendererRegression {
             expect_(std::ranges::equal(row, previousRow),
                     std::format("centered row {} after resize", y));
         }
+
+        // Keep the sky definition and paths identical. The first frame after reload must
+        // replace both retained fields, even when the old TTL has not elapsed.
+        auto before = draw(changed, true, SMALLER);
+        writePng("new_stars.png", Image::filled({8, 4}, {255, 0, 0, 255}));
+        writePng("debris.png", Image::filled({4, 4}, {255, 255, 0, 255}));
+        writeAsset("rendering.config", R"({"textureTimeout":37})");
+        checked(root->hot_reload());
+        auto after = draw(changed, true, SMALLER);
+        Pixel const yellow{255, 255, 0, 255};
+        expect_(std::ranges::count(after, red) > 0 && std::ranges::count(after, yellow) > 0 &&
+                    std::ranges::equal(before, after,
+                                       [&](Pixel const& oldColor, Pixel const& newColor) {
+                                           return newColor == (oldColor == cyan    ? yellow
+                                                               : oldColor == black ? black
+                                                                                   : red);
+                                       }),
+                "new star and debris pixels appear together without a stale frame");
+        expect_(checked(painter->begin_frame()) == 37, "updated texture timeout");
+
+        writeAsset("rendering.config", R"({"textureTimeout":false})");
+        checked(root->hot_reload());
+        expect_(!painter->begin_frame() && !painter->begin_frame(),
+                "a failed timeout refresh must not fall back to the old value");
+        writeAsset("rendering.config", R"({"textureTimeout":91})");
+        checked(root->assets())->hot_reload();
+        expect_(checked(painter->begin_frame()) == 91,
+                "retry the failed timeout without another root notification");
     }
 };
 
@@ -1869,6 +2002,15 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     expect_pixel(withBars, WIDTH, 16, 24, {255, 255, 255, 255});  // Second bar's icon.
     frame.overheadBars.clear();
     EXPECT_EQ(paint(), withoutBars);
+
+    // Reuse this painter and its existing drawables, including both directive variants.
+    Buffer replacement;
+    checked(Image::filled({8, 4}, {73, 91, 127, 255}).write_png(logger, replacement));
+    checked(File::write_file(replacement.take_data(), File::relative_to(overlay, "marker.png")));
+    checked(root->hot_reload());
+    auto reloaded = paint();
+    expect_pixel(reloaded, WIDTH, 41, 33, {0, 91, 0, 255});
+    expect_pixel(reloaded, WIDTH, 45, 33, {73, 0, 0, 255});
 
     // Even an ordinary entity group must surface an invalid multiplier, but an empty scene
     // never needed that setting.

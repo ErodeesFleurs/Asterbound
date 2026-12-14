@@ -124,6 +124,19 @@ void EnvironmentPainter::update(float dt) {
     timer_ = std::fmod(timer_, std::numbers::pi * 100000.0);
 }
 
+std::expected<std::int64_t, StarException> EnvironmentPainter::begin_frame() {
+    auto timeout = textureGroup_->texture_timeout();
+    if (!timeout)
+        return std::unexpected(std::move(timeout.error()));
+
+    // These passes can draw retained handles without another texture lookup.
+    if (textureGroup_->cleanup(*timeout)) {
+        starField_.reset();
+        debrisCache_.reset();
+    }
+    return *timeout;
+}
+
 std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelRatio,
                                                                     Vec2F const& screenSize,
                                                                     SkyRenderData const& sky) {
@@ -306,20 +319,22 @@ EnvironmentPainter::render_planet_horizon(float pixelRatio, Vec2F const& screenS
     if (planetHorizon.empty())
         return {};
 
-    // Can't bail sooner, need to queue all textures
-    bool allLoaded = true;
-    for (auto const& layer : planetHorizon.layers()) {
+    // Queue both halves of every layer before deciding whether the whole horizon is ready.
+    auto layers = planetHorizon.layers();
+    SmallList<std::pair<TexturePtr, TexturePtr>, 4> textures;
+    textures.reserve(layers.size());
+    for (auto const& layer : layers) {
         auto left = textureGroup_->try_texture(layer.first);
         if (!left)
             return std::unexpected(std::move(left.error()));
         auto right = textureGroup_->try_texture(layer.second);
         if (!right)
             return std::unexpected(std::move(right.error()));
-        if (!*left || !*right)
-            allLoaded = false;
+        if (*left && *right)
+            textures.emplace_back(std::move(*left), std::move(*right));
     }
 
-    if (!allLoaded)
+    if (textures.size() != layers.size())
         return {};
 
     float planetPixelRatio = pixelRatio * planetHorizon.scale;
@@ -341,15 +356,9 @@ EnvironmentPainter::render_planet_horizon(float pixelRatio, Vec2F const& screenS
                                 Vec2F(0, textureSize[1]), Vec4B::filled(255), 0.0f);
     };
 
-    for (auto const& layer : planetHorizon.layers()) {
-        auto left = textureGroup_->load_texture(layer.first);
-        if (!left)
-            return std::unexpected(std::move(left.error()));
-        auto right = textureGroup_->load_texture(layer.second);
-        if (!right)
-            return std::unexpected(std::move(right.error()));
-        drawHorizonHalf(std::move(*left), true);
-        drawHorizonHalf(std::move(*right), false);
+    for (auto& [left, right] : textures) {
+        drawHorizonHalf(std::move(left), true);
+        drawHorizonHalf(std::move(right), false);
     }
 
     return renderer_->flush();
@@ -572,13 +581,6 @@ EnvironmentPainter::render_parallax_layers(Vec2F worldPosition, WorldCamera cons
     }
 
     return renderer_->flush();
-}
-
-void EnvironmentPainter::cleanup(std::int64_t textureTimeout) {
-    if (textureGroup_->cleanup(textureTimeout)) {
-        starField_.reset();
-        debrisCache_.reset();
-    }
 }
 
 std::expected<void, StarException> EnvironmentPainter::draw_rays_(float pixelRatio,

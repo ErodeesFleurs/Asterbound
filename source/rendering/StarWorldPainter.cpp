@@ -232,6 +232,9 @@ WorldPainter::render(WorldRenderData& renderData,
         return std::unexpected(std::move(result.error()));
 
     // Stars, Debris Fields, Sky, and Orbiters
+    auto textureTimeout = environmentPainter_->begin_frame();
+    if (!textureTimeout)
+        return std::unexpected(std::move(textureTimeout.error()));
 
     // Use a fixed pixel ratio for certain things.
     float pixelRatioBasis = camera_.screen_size()[1] / 1080.0f;
@@ -419,16 +422,8 @@ WorldPainter::render(WorldRenderData& renderData,
         renderer_->render(render_flat_rect(RectF::with_size({}, Vec2F(camera_.screen_size())),
                                            Vec4B(renderData.dimColor, dimLevel), 0.0f));
 
-    auto timeoutJson = assets_->json("/rendering.config:textureTimeout");
-    if (!timeoutJson)
-        return std::unexpected(std::move(timeoutJson.error()));
-    auto timeout = timeoutJson->to_int();
-    if (!timeout)
-        return std::unexpected(std::move(timeout.error()));
-    std::int64_t textureTimeout = *timeout;
-    textPainter_->cleanup(textureTimeout);
-    drawablePainter_->cleanup(textureTimeout);
-    environmentPainter_->cleanup(textureTimeout);
+    textPainter_->cleanup(*textureTimeout);
+    drawablePainter_->cleanup(*textureTimeout);
     tilePainter_->cleanup();
     return {};
 }

@@ -407,6 +407,8 @@ std::expected<void, StarException> TitleScreen::render(float interpolation) {
     if (!windowSize)
         return std::unexpected(std::move(windowSize.error()));
     Vec2F screenSize(*windowSize);
+    if (auto timeout = environmentPainter_->begin_frame(); !timeout)
+        return std::unexpected(std::move(timeout.error()));
     auto skyRenderData = skyBackdrop_->render_data(interpolation);
     float pixelRatioBasis = screenSize[1] / 1080.0f;
     float starAndDebrisRatio = std::lerp(pixelRatioBasis * 2.0f, pixelRatio, 0.0625f);

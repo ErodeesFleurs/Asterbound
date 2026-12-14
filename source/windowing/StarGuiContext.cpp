@@ -292,8 +292,8 @@ GuiContext::draw_quad(AssetPath const& texName, RectF const& screenCoords, Vec4B
     auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(), *texture,
-                                                      screenCoords, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(
+        std::in_place_type_t<RenderQuad>(), std::move(*texture), screenCoords, color, 0.0f);
     return {};
 }
 
@@ -309,8 +309,8 @@ std::expected<void, StarException> GuiContext::draw_quad(AssetPath const& texNam
     auto texture = textures->get().load_texture(texName);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    target->get().immediate_primitives().emplace_back(std::in_place_type_t<RenderQuad>(), *texture,
-                                                      screenPos, pixelRatio, color, 0.0f);
+    target->get().immediate_primitives().emplace_back(
+        std::in_place_type_t<RenderQuad>(), std::move(*texture), screenPos, pixelRatio, color, 0.0f);
     return {};
 }
 
@@ -329,7 +329,7 @@ std::expected<void, StarException> GuiContext::draw_quad(AssetPath const& texNam
         return std::unexpected(std::move(texture.error()));
     target->get()
         .immediate_primitives()
-        .emplace_back(std::in_place_type_t<RenderQuad>(), *texture, screenCoords.min(),
+        .emplace_back(std::in_place_type_t<RenderQuad>(), std::move(*texture), screenCoords.min(),
                       texCoords.min(), Vec2F(screenCoords.x_max(), screenCoords.y_min()),
                       Vec2F(texCoords.x_max(), texCoords.y_min()), screenCoords.max(),
                       texCoords.max(), Vec2F(screenCoords.x_min(), screenCoords.y_max()),
@@ -768,19 +768,13 @@ float GuiContext::get_display_scale() const {
 }
 
 std::expected<void, StarException> GuiContext::cleanup() {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/rendering.config:textureTimeout");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto timeout = config->to_int();
+    if (!textureCollection_)
+        return {};
+    auto timeout = textureCollection_->texture_timeout();
     if (!timeout)
         return std::unexpected(std::move(timeout.error()));
-    if (textureCollection_)
-        textureCollection_->cleanup(*timeout);
-    if (textPainter_)
-        textPainter_->cleanup(*timeout);
+    textureCollection_->cleanup(*timeout);
+    textPainter_->cleanup(*timeout);
     return {};
 }
 
