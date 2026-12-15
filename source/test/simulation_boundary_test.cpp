@@ -27,4 +27,15 @@ TEST(WorldState, AppliesCommandsAndPublishesStableSnapshots) {
     EXPECT_EQ(state.current_step(), 2u);
 }
 
+TEST(WorldState, ReconfiguresPublishedMetadata) {
+    WorldState state;
+    state.set_connection(23);
+    state.set_geometry(WorldGeometry(256, 128));
+    state.set_current_step(41);
+
+    EXPECT_EQ(state.snapshot(), (WorldSnapshot{23, WorldGeometry(256, 128), 41}));
+    EXPECT_EQ(state.advance_step(), 42u);
+    EXPECT_EQ(state.current_step(), 42u);
+}
+
 }  // namespace Star

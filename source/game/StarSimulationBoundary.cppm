@@ -57,10 +57,27 @@ struct SimulationEvent {
 // boundary state and has no dependency on Root, SDL, networking or rendering.
 class WorldState final {
 public:
-    WorldState(ConnectionId connection, WorldGeometry geometry, std::uint64_t currentStep = 0)
+    WorldState(ConnectionId connection = SERVER_CONNECTION_ID, WorldGeometry geometry = {},
+               std::uint64_t currentStep = 0)
         : connection_(connection),
           geometry_(std::move(geometry)),
           currentStep_(currentStep) {}
+
+    void set_connection(ConnectionId connection) noexcept {
+        connection_ = connection;
+    }
+
+    void set_geometry(WorldGeometry geometry) noexcept {
+        geometry_ = std::move(geometry);
+    }
+
+    void set_current_step(std::uint64_t currentStep) noexcept {
+        currentStep_ = currentStep;
+    }
+
+    std::uint64_t advance_step() noexcept {
+        return ++currentStep_;
+    }
 
     ConnectionId connection() const noexcept {
         return connection_;

@@ -80,7 +80,7 @@ public:
     // would return 1
     virtual std::uint64_t current_step() const = 0;
 
-    [[nodiscard]] WorldSnapshot snapshot() const {
+    [[nodiscard]] virtual WorldSnapshot snapshot() const {
         return {connection(), geometry(), current_step()};
     }
 

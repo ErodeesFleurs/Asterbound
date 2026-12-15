@@ -62,6 +62,7 @@ import star.tile_entity;
 import star.tile_modification;
 import star.force_regions;
 import star.world;
+import star.simulation_boundary;
 import star.liquid_types;
 import star.tile_damage;
 import star.animation;
@@ -171,10 +172,9 @@ public:
         Root& root, std::unique_ptr<IODevice> storage,
         std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource = std::nullopt);
     // Load an existing world from the given in-memory chunks
-    [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException>
-    create(Root& root, WorldChunks const& chunks,
-           std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource =
-               std::nullopt);
+    [[nodiscard]] static std::expected<std::shared_ptr<WorldServer>, StarException> create(
+        Root& root, WorldChunks const& chunks,
+        std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource = std::nullopt);
     ~WorldServer() override;
     // Final save and teardown; idempotent, including after a reported failure.
     [[nodiscard]] std::expected<void, StarException> close();
@@ -257,6 +257,7 @@ public:
     ConnectionId connection() const override;
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
+    WorldSnapshot snapshot() const override;
     MaterialId material(Vec2I const& position, TileLayer layer) const override;
     MaterialHue material_hue_shift(Vec2I const& position, TileLayer layer) const override;
     ModId mod(Vec2I const& position, TileLayer layer) const override;
@@ -324,11 +325,10 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     line_tile_collision(Vec2F const& begin, Vec2F const& end,
                         CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const override;
-    [[nodiscard]] std::expected<bool, StarException>
-    line_tile_collision_excluding(Vec2F const& begin, Vec2F const& end,
-                                  Vec2I const& excludedPosition, Set<Vec2I> const& excludedSpaces,
-                                  CollisionSet const& collisionSet = DEFAULT_COLLISION_SET)
-        const override;
+    [[nodiscard]] std::expected<bool, StarException> line_tile_collision_excluding(
+        Vec2F const& begin, Vec2F const& end, Vec2I const& excludedPosition,
+        Set<Vec2I> const& excludedSpaces,
+        CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const override;
     [[nodiscard]] std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
     line_tile_collision_point(
         Vec2F const& begin, Vec2F const& end,
@@ -635,10 +635,11 @@ private:
                 HashMap<std::pair<EntityId, std::uint64_t>, std::pair<ByteArray, std::uint64_t>>>;
 
     // Queues pending (step based) updates to the given player
-    [[nodiscard]] std::expected<void, StarException> queue_update_packets_(
-        ConnectionId clientId, bool sendRemoteUpdates, List<RectI> const& monitoringRegions,
-        SectorSnapshotCache& sectorSnapshots, NetStateCache& netStates,
-        std::shared_ptr<EntityFactory const>& entityFactory);
+    [[nodiscard]] std::expected<void, StarException>
+    queue_update_packets_(ConnectionId clientId, bool sendRemoteUpdates,
+                          List<RectI> const& monitoringRegions,
+                          SectorSnapshotCache& sectorSnapshots, NetStateCache& netStates,
+                          std::shared_ptr<EntityFactory const>& entityFactory);
     [[nodiscard]] std::expected<void, StarException> update_damage_(float dt);
 
     [[nodiscard]] std::expected<void, StarException> update_damaged_blocks_(float dt);
@@ -715,9 +716,8 @@ private:
 
     StringMap<std::shared_ptr<WorldServer::ScriptComponent>> scriptContexts_;
 
-    WorldGeometry geometry_;
+    WorldState worldState_;
     double currentTime_;
-    std::uint64_t currentStep_;
     mutable CellularLightIntensityCalculator lightIntensityCalculator_;
     std::shared_ptr<Sky> sky_;
 

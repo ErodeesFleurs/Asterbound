@@ -101,6 +101,7 @@ import star.chat_action;
 import star.mixer;
 import star.entity_rendering;
 import star.world;
+import star.simulation_boundary;
 import star.lua_components;
 import star.world_client_state;
 import star.interpolation_tracker;
@@ -236,6 +237,7 @@ public:
     ConnectionId connection() const override;
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
+    WorldSnapshot snapshot() const override;
     MaterialId material(Vec2I const& position, TileLayer layer) const override;
     MaterialHue material_hue_shift(Vec2I const& position, TileLayer layer) const override;
     ModId mod(Vec2I const& position, TileLayer layer) const override;
@@ -749,8 +751,7 @@ private:
     std::shared_ptr<DamageManager> damageManager_;
     std::shared_ptr<LuaRoot> luaRoot_;
 
-    WorldGeometry geometry_;
-    std::uint64_t currentStep_;
+    WorldState worldState_;
     double currentTime_;
     bool fullBright_ = false;
     bool asyncLighting_ = false;
