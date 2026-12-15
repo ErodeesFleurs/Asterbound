@@ -5,47 +5,12 @@ import star.json;
 
 import star.vector;
 import star.rect;
-import star.casting;
 import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
 import star.color;
-import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
-import star.button_group;
 import star.button_widget;
 import star.portrait_widget;
 import star.label_widget;
@@ -56,7 +21,11 @@ namespace Star {
 class Player;
 
 class LargeCharPlateWidget : public ButtonWidget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
+    LargeCharPlateWidget(ConstructionKey, GuiContext& context);
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<LargeCharPlateWidget, ButtonWidget>(*this, query);
     }
@@ -73,22 +42,41 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_player(std::shared_ptr<Player> player = {});
 
-    [[nodiscard]] std::expected<void, StarException>
-    enable_delete(WidgetCallbackFunc const& callback);
+    [[nodiscard]] std::expected<void, StarException> enable_delete(WidgetCallbackFunc callback);
+    [[nodiscard]] std::expected<void, StarException> set_preview(std::shared_ptr<Player> player,
+                                                                 PortraitWidget::Metrics& metrics);
+    void clear_preview() noexcept;
+    [[nodiscard]] std::expected<void, StarException> mouse_return_still_down() override;
     void disable_delete();
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
 
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 protected:
-    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
+    [[nodiscard]] std::expected<bool, StarException>
+    setup_draw_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-    explicit LargeCharPlateWidget(GuiContext& context);
+    struct Mode {
+        String text;
+        Color color;
+    };
+    struct Trash {
+        Images images;
+        Vec2I offset;
+        Defaults defaults;
+    };
     [[nodiscard]] std::expected<void, StarException> refresh_name_();
+    [[nodiscard]] std::expected<void, StarException> refresh_mode_(unsigned index);
+    [[nodiscard]] std::expected<void, StarException> load_trash_();
 
     std::shared_ptr<Player> player_;
-    std::optional<std::uint64_t> bindingRevision_;
+    bool bound_{};
+    std::optional<bool> animatePortrait_;
+    std::optional<unsigned> displayedMode_;
+    std::uint64_t resourceRevision_{};
+    std::array<std::optional<Mode>, 4> modes_;
+    std::unique_ptr<Trash> trash_;
     Json config_;
 
     std::shared_ptr<PortraitWidget> portrait_;

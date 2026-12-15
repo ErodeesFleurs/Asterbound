@@ -64,6 +64,8 @@ public:
     load_player(StoredPlayerSnapshot const& snapshot);
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
     load_player(Uuid const& uuid);
+    // Returns false without touching files if the captured save is no longer current.
+    [[nodiscard]] std::expected<bool, StarException> delete_player(StoredPlayerSnapshot const& snapshot);
     [[nodiscard]] std::expected<void, StarException> delete_player(Uuid const& uuid);
 
     [[nodiscard]] std::expected<WorldChunks, StarException> load_ship_data(Uuid const& uuid);
@@ -85,6 +87,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> initialize_(String const& storageDir);
     Root& root_;
     [[nodiscard]] std::expected<void, StarException> write_metadata_locked_();
+    [[nodiscard]] std::expected<void, StarException> delete_player_locked_(Uuid const& uuid);
 
     mutable std::recursive_mutex mutex_;
     bool initialized_ = false;

@@ -61,6 +61,10 @@ public:
     virtual Vec2I relative_position() const;
     // Set position of widget, ignoring offset
     virtual void set_position(Vec2I const& position);
+    void set_position_if_changed(Vec2I const& position) {
+        if (localPosition != position)
+            set_position(position);
+    }
 
     virtual Vec2I drawing_offset() const;
     virtual void set_drawing_offset(Vec2I const& offset);

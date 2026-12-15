@@ -3,113 +3,23 @@ import star.json;
 import star.json_extra;
 import star.vector;
 import star.rect;
-import star.casting;
 import star.input_event;
 import star.color;
-import star.font;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.id_map;
-import star.rpc_promise;
-import star.strong_typedef;
-import star.a_star;
-import star.ordered_set;
-import star.random;
-import star.periodic_function;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.lua_root;
-import star.asset_source;
-import star.assets;
+import star.string_view;
 import star.root_base;
-import star.configuration;
+import star.assets;
 import star.root;
-import star.uuid;
-import star.item_descriptor;
-import star.animation;
-import star.particle;
-import star.animated_part_set;
-import star.light_source;
-import star.networked_animator;
 import star.humanoid;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.entity;
-import star.interaction_types;
-import star.tile_damage;
-import star.interactive_entity;
-import star.collision_block;
-import star.tile_entity;
-import star.tile_modification;
-import star.force_regions;
-import star.world;
-import star.physics_entity;
-import star.anchorable_entity;
-import star.mobile_entity;
-import star.actor_entity;
-import star.tool_user_entity;
-import star.lounging_entities;
-import star.chat_action;
-import star.chatty_entity;
-import star.emote_entity;
 import star.portrait_entity;
-import star.damage_bar_entity;
-import star.nametag_entity;
-import star.inspectable_entity;
-import star.inventory_types;
-import star.movement_controller;
-import star.platformer_astar_types;
-import star.game_timers;
-import star.actor_movement_controller;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.ai_types;
-import star.entity_rendering_types;
-import star.entity_rendering;
 import star.player_types;
-import star.lua_components;
-import star.lua_actor_movement_component;
-import star.lua_animation_component;
-import star.radio_message_database;
 import star.player;
-import star.font_texture_group;
 import star.anchor_types;
-import star.text_painter;
-import star.drawable;
 import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
-import star.button_group;
 import star.button_widget;
 import star.portrait_widget;
 import star.label_widget;
@@ -118,12 +28,25 @@ import star.large_char_plate_widget;
 import star.format;
 namespace Star {
 
-LargeCharPlateWidget::LargeCharPlateWidget(GuiContext& context) : ButtonWidget(context) {}
+LargeCharPlateWidget::LargeCharPlateWidget(ConstructionKey, GuiContext& context)
+    : ButtonWidget(context) {}
+
+namespace {
+auto offset_field(Json const& config, String const& key) {
+    return json_detail::require_field(config, key).and_then([](auto field) {
+        return json_to_vec2i(field.get());
+    });
+}
+
+unsigned mode_index(std::shared_ptr<Player> const& player) {
+    return player ? 1u + static_cast<unsigned>(player->mode_type()) : 0u;
+}
+}  // namespace
 
 std::expected<std::shared_ptr<LargeCharPlateWidget>, StarException>
 LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallback,
                              std::shared_ptr<Player> player) {
-    auto widget = std::shared_ptr<LargeCharPlateWidget>(new LargeCharPlateWidget(context));
+    auto widget = std::make_shared<LargeCharPlateWidget>(ConstructionKey{}, context);
     auto base = widget->initialize();
     if (!base)
         return std::unexpected(std::move(base.error()));
@@ -134,80 +57,54 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     if (!config)
         return std::unexpected(std::move(config.error()));
     widget->config_ = *config;
-    auto backing = config->get_string("backingImage");
-    if (!backing)
-        return std::unexpected(std::move(backing.error()));
     widget->set_callback(std::move(mainCallback));
-    widget->playerPlate_ = std::move(*backing);
-    auto hover = config->get_string("playerHover");
-    if (!hover)
-        return std::unexpected(std::move(hover.error()));
-    widget->playerPlateHover_ = std::move(*hover);
-    auto noPlayer = config->get_string("noPlayer");
-    if (!noPlayer)
-        return std::unexpected(std::move(noPlayer.error()));
-    widget->noPlayerPlate_ = std::move(*noPlayer);
-    auto noHover = config->get_string("noPlayerHover");
-    if (!noHover)
-        return std::unexpected(std::move(noHover.error()));
-    widget->noPlayerPlateHover_ = std::move(*noHover);
-    auto portraitOffsetJson = config->get("portraitOffset");
-    if (!portraitOffsetJson)
-        return std::unexpected(std::move(portraitOffsetJson.error()));
-    auto portraitOffset = json_to_vec2i(*portraitOffsetJson);
+    for (auto [key, target] :
+         {std::pair{"backingImage", &LargeCharPlateWidget::playerPlate_},
+          std::pair{"playerHover", &LargeCharPlateWidget::playerPlateHover_},
+          std::pair{"noPlayer", &LargeCharPlateWidget::noPlayerPlate_},
+          std::pair{"noPlayerHover", &LargeCharPlateWidget::noPlayerPlateHover_}}) {
+        auto image = config->get_string(String(std::string_view(key)));
+        if (!image)
+            return std::unexpected(std::move(image.error()));
+        (*widget).*target = std::move(*image);
+    }
+    auto portraitOffset = offset_field(*config, "portraitOffset");
     if (!portraitOffset)
         return std::unexpected(std::move(portraitOffset.error()));
     widget->portraitOffset_ = *portraitOffset;
     auto scale = config->get_float("portraitScale");
     if (!scale)
         return std::unexpected(std::move(scale.error()));
-    auto portrait = PortraitWidget::create(context);
+    auto portrait = PortraitWidget::create_scaled(context, *scale);
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
-    widget->portrait_ = *portrait;
-    auto scaled = (*portrait)->set_scale(*scale);
-    if (!scaled)
-        return std::unexpected(std::move(scaled.error()));
-    (*portrait)->set_position(*portraitOffset);
-    (*portrait)->set_render_humanoid(true);
-    auto portraitChild = widget->add_child("portrait", *portrait);
+    widget->portrait_ = std::move(*portrait);
+    widget->portrait_->set_position(*portraitOffset);
+    widget->portrait_->set_render_humanoid(true);
+    auto portraitChild = widget->add_child("portrait", widget->portrait_);
     if (!portraitChild)
         return std::unexpected(std::move(portraitChild.error()));
 
-    auto regularJson = config->get("textColor");
-    if (!regularJson)
-        return std::unexpected(std::move(regularJson.error()));
-    auto regular = json_to_vec3b(*regularJson);
-    if (!regular)
-        return std::unexpected(std::move(regular.error()));
-    widget->regularTextColor_ = Color::rgb(*regular);
-    auto disabledJson = config->get("textColorDisabled");
-    if (!disabledJson)
-        return std::unexpected(std::move(disabledJson.error()));
-    auto disabled = json_to_vec3b(*disabledJson);
-    if (!disabled)
-        return std::unexpected(std::move(disabled.error()));
-    widget->disabledTextColor_ = Color::rgb(*disabled);
     auto createText = config->get_string("noPlayerText");
     if (!createText)
         return std::unexpected(std::move(createText.error()));
     widget->createCharText_ = std::move(*createText);
-    auto createColorJson = config->get("noPlayerTextColor");
-    if (!createColorJson)
-        return std::unexpected(std::move(createColorJson.error()));
-    auto createColor = json_to_vec3b(*createColorJson);
-    if (!createColor)
-        return std::unexpected(std::move(createColor.error()));
-    widget->createCharTextColor_ = Color::rgb(*createColor);
+    for (auto [key, target] :
+         {std::pair{"textColor", &LargeCharPlateWidget::regularTextColor_},
+          std::pair{"textColorDisabled", &LargeCharPlateWidget::disabledTextColor_},
+          std::pair{"noPlayerTextColor", &LargeCharPlateWidget::createCharTextColor_}}) {
+        auto color = json_detail::require_field(*config, String(std::string_view(key)))
+                         .and_then([](auto field) { return json_to_vec3b(field.get()); });
+        if (!color)
+            return std::unexpected(std::move(color.error()));
+        (*widget).*target = Color::rgb(*color);
+    }
 
     auto makeLabel =
         [&](String const& childName, String text, String const& offsetKey, String const& hKey,
             HorizontalAnchor hDefault, String const& vKey,
             Vec2I& offset) -> std::expected<std::shared_ptr<LabelWidget>, StarException> {
-        auto offsetJson = config->get(offsetKey);
-        if (!offsetJson)
-            return std::unexpected(std::move(offsetJson.error()));
-        auto parsedOffset = json_to_vec2i(*offsetJson);
+        auto parsedOffset = offset_field(*config, offsetKey);
         if (!parsedOffset)
             return std::unexpected(std::move(parsedOffset.error()));
         offset = *parsedOffset;
@@ -222,7 +119,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         auto child = widget->add_child(childName, *label);
         if (!child)
             return std::unexpected(std::move(child.error()));
-        return *label;
+        return std::move(*label);
     };
     auto modeText = config->get_string("modeText");
     if (!modeText)
@@ -232,18 +129,18 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
                   HorizontalAnchor::HMidAnchor, "modeNameVAnchor", widget->modeNameOffset_);
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
-    widget->modeName_ = *modeName;
+    widget->modeName_ = std::move(*modeName);
     auto mode = makeLabel("mode", {}, "modeOffset", "modeHAnchor", HorizontalAnchor::LeftAnchor,
                           "modeVAnchor", widget->modeOffset_);
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    widget->mode_ = *mode;
+    widget->mode_ = std::move(*mode);
     auto name =
         makeLabel("player", {}, "playerNameOffset", "playerNameHAnchor",
                   HorizontalAnchor::HMidAnchor, "playerNameVAnchor", widget->playerNameOffset_);
     if (!name)
         return std::unexpected(std::move(name.error()));
-    widget->playerName_ = *name;
+    widget->playerName_ = std::move(*name);
     if (auto bound = widget->set_player(std::move(player)); !bound)
         return std::unexpected(std::move(bound.error()));
     return widget;
@@ -251,7 +148,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
 
 std::expected<bool, StarException> LargeCharPlateWidget::setup_draw_region(RectI const& region) {
     // A failed binding may have left the previous slot's bounds. Retry before clipping.
-    if (!bindingRevision_) {
+    if (!bound_) {
         if (auto bound = set_player(player_); !bound)
             return std::unexpected(std::move(bound.error()));
     }
@@ -265,18 +162,20 @@ std::expected<void, StarException> LargeCharPlateWidget::refresh_name_() {
 std::expected<void, StarException> LargeCharPlateWidget::render_impl() {
     Vec2I pressedOffset = is_pressed() ? ButtonWidget::pressed_offset() : Vec2I(0, 0);
 
-    portrait_->set_position(portraitOffset_ + pressedOffset);
-    mode_->set_position(modeOffset_ + pressedOffset);
-    modeName_->set_position(modeNameOffset_ + pressedOffset);
-    playerName_->set_position(playerNameOffset_ + pressedOffset);
-    if (delete_) {
-        delete_->set_position(deleteOffset_ + pressedOffset);
-    }
+    portrait_->set_position_if_changed(portraitOffset_ + pressedOffset);
+    mode_->set_position_if_changed(modeOffset_ + pressedOffset);
+    modeName_->set_position_if_changed(modeNameOffset_ + pressedOffset);
+    playerName_->set_position_if_changed(playerNameOffset_ + pressedOffset);
+    if (delete_)
+        delete_->set_position_if_changed(deleteOffset_ + pressedOffset);
 
-    if (!player_)
-        ButtonWidget::enable();
-    if (auto rendered = ButtonWidget::render_impl(); !rendered)
+    if (auto rendered = ButtonWidget::render_impl(); !rendered || !render_active_())
         return rendered;
+    auto index = mode_index(player_);
+    if (index != displayedMode_ || (image_revision() && image_revision() != resourceRevision_)) {
+        if (auto result = refresh_mode_(index); !result)
+            return result;
+    }
     return refresh_name_();
 }
 
@@ -291,142 +190,186 @@ std::expected<void, StarException> LargeCharPlateWidget::mouse_out() {
 
 std::expected<void, StarException>
 LargeCharPlateWidget::set_player(std::shared_ptr<Player> player) {
-    bool const changeBackground = !bindingRevision_ || bool(player_) != bool(player);
-    bindingRevision_.reset();
+    PortraitWidget::Metrics metrics;
+    return set_preview(std::move(player), metrics);
+}
+
+void LargeCharPlateWidget::clear_preview() noexcept {
+    bound_ = false;
+    player_.reset();
+    portrait_->clear_preview();
+}
+
+std::expected<void, StarException>
+LargeCharPlateWidget::set_preview(std::shared_ptr<Player> player,
+                                  PortraitWidget::Metrics& metrics) {
+    bool changeBackground = !bound_ || bool(player_) != bool(player);
+    bool initialEmpty = !bound_ && !player_ && !player && !displayedMode_;
+    bound_ = false;
     player_ = std::move(player);
+    // A pending binding cannot animate or accept clicks. Retry it before clipping.
+    if (auto result = refresh_mode_(mode_index(player_)); !result)
+        return result;
     if (changeBackground) {
         auto images = player_ ? set_images(playerPlate_, playerPlateHover_)
                               : set_images(noPlayerPlate_, noPlayerPlateHover_);
         if (!images)
             return images;
     }
-    if (auto portrait = portrait_->set_entity(player_); !portrait)
-        return portrait;
-    auto assets = context().root().assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto modesJson = (*assets)->json("/interface.config:modeTypeTextAndColor");
-    if (!modesJson)
-        return std::unexpected(std::move(modesJson.error()));
-    auto modes = modesJson->to_array();
-    if (!modes)
-        return std::unexpected(std::move(modes.error()));
-    auto modeJson = modes->at(player_ ? 1 + static_cast<int>(player_->mode_type()) : 0);
-    if (!modeJson)
-        return std::unexpected(std::move(modeJson.error()));
-    auto mode = modeJson->get().to_array();
-    if (!mode)
-        return std::unexpected(std::move(mode.error()));
-    auto modeTextJson = mode->at(0);
-    if (!modeTextJson)
-        return std::unexpected(std::move(modeTextJson.error()));
-    auto modeText = modeTextJson->get().to_string();
-    if (!modeText)
-        return std::unexpected(std::move(modeText.error()));
-    auto modeColorJson = mode->at(1);
-    if (!modeColorJson)
-        return std::unexpected(std::move(modeColorJson.error()));
-    auto modeColor = json_to_vec3b(modeColorJson->get());
-    if (!modeColor)
-        return std::unexpected(std::move(modeColor.error()));
-    if (auto result = mode_->set_text(std::move(*modeText)); !result)
-        return result;
-    mode_->set_color(Color::rgb(*modeColor));
-    modeName_->set_color(player_ ? regularTextColor_ : disabledTextColor_);
-    playerName_->set_color(player_ ? regularTextColor_ : createCharTextColor_);
+    if (!initialEmpty) {
+        if (auto portrait = portrait_->set_preview(player_, metrics); !portrait)
+            return portrait;
+    }
     if (auto refreshed = refresh_name_(); !refreshed)
         return refreshed;
-    bindingRevision_ = image_revision();
+    modeName_->set_color(player_ ? regularTextColor_ : disabledTextColor_);
+    playerName_->set_color(player_ ? regularTextColor_ : createCharTextColor_);
+    if (!player_)
+        enable();
+    bound_ = true;
+    return {};
+}
+
+std::expected<void, StarException> LargeCharPlateWidget::refresh_mode_(unsigned index) {
+    auto textures = context().asset_texture_group();
+    if (!textures)
+        return std::unexpected(std::move(textures.error()));
+    auto revision = textures->get().revision();
+    if (resourceRevision_ != revision) {
+        modes_ = {};
+        displayedMode_.reset();
+        trash_.reset();
+        resourceRevision_ = revision;
+    }
+    if (index >= modes_.size())
+        return std::unexpected(GuiException("Invalid character mode"));
+    auto& mode = modes_[index];
+    if (!mode) {
+        auto assets = context().root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto table = (*assets)->json("/interface.config:modeTypeTextAndColor");
+        if (!table)
+            return std::unexpected(std::move(table.error()));
+        auto row = table->array_ref()
+                       .and_then([index](auto rows) { return rows.get().at(index); })
+                       .and_then([](auto value) { return value.get().array_ref(); });
+        if (!row)
+            return std::unexpected(std::move(row.error()));
+        auto text = row->get().at(0).and_then([](auto value) { return value.get().to_string(); });
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        auto color =
+            row->get().at(1).and_then([](auto value) { return json_to_vec3b(value.get()); });
+        if (!color)
+            return std::unexpected(std::move(color.error()));
+        mode.emplace(Mode{std::move(*text), Color::rgb(*color)});
+    }
+    if (auto result = mode_->set_text(mode->text); !result)
+        return result;
+    mode_->set_color(mode->color);
+    displayedMode_ = index;
+    return {};
+}
+
+std::expected<void, StarException> LargeCharPlateWidget::load_trash_() {
+    auto config = config_.get("trashButton");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto trash = std::make_unique<Trash>();
+    for (auto [key, target] :
+         {std::pair{"baseImage", &Images::base}, std::pair{"hoverImage", &Images::hover},
+          std::pair{"pressedImage", &Images::pressed},
+          std::pair{"disabledImage", &Images::disabled}}) {
+        auto image = config->get_string(String(std::string_view(key)));
+        if (!image)
+            return std::unexpected(std::move(image.error()));
+        trash->images.*target = std::move(*image);
+    }
+    auto offset = offset_field(*config, "offset");
+    if (!offset)
+        return std::unexpected(std::move(offset.error()));
+    trash->offset = *offset;
+    trash_ = std::move(trash);
     return {};
 }
 
 std::expected<void, StarException>
-LargeCharPlateWidget::enable_delete(WidgetCallbackFunc const& callback) {
-    disable_delete();
-    auto config = config_.get("trashButton");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto base = config->get_string("baseImage");
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    auto hover = config->get_string("hoverImage");
-    if (!hover)
-        return std::unexpected(std::move(hover.error()));
-    auto pressed = config->get_string("pressedImage");
-    if (!pressed)
-        return std::unexpected(std::move(pressed.error()));
-    auto disabled = config->get_string("disabledImage");
-    if (!disabled)
-        return std::unexpected(std::move(disabled.error()));
-    auto offsetJson = config->get("offset");
-    if (!offsetJson)
-        return std::unexpected(std::move(offsetJson.error()));
-    auto offset = json_to_vec2i(*offsetJson);
-    if (!offset)
-        return std::unexpected(std::move(offset.error()));
-    auto button = ButtonWidget::create(context(), callback, *base, *hover, *pressed, *disabled);
+LargeCharPlateWidget::enable_delete(WidgetCallbackFunc callback) {
+    if (!trash_) {
+        if (auto loaded = load_trash_(); !loaded)
+            return loaded;
+    }
+    auto button = ButtonWidget::create(context(), trash_->defaults);
     if (!button)
         return std::unexpected(std::move(button.error()));
-    auto child = add_child("trashButton", *button);
-    if (!child)
-        return std::unexpected(std::move(child.error()));
+    if (auto images = (*button)->set_images(trash_->images, {}, trash_->defaults); !images)
+        return images;
+    (*button)->set_callback(std::move(callback));
+    (*button)->set_position(trash_->offset);
+    disable_delete();
+    if (auto child = add_child("trashButton", *button); !child)
+        return child;
     delete_ = std::move(*button);
-    delete_->set_position(*offset);
-    deleteOffset_ = *offset;
+    deleteOffset_ = trash_->offset;
     return {};
 }
 
 void LargeCharPlateWidget::disable_delete() {
     if (delete_) {
         remove_child(*delete_);
+        delete_.reset();
     }
+}
 
-    delete_ = {};
+std::expected<void, StarException> LargeCharPlateWidget::mouse_return_still_down() {
+    // Pane sees the plate first. Defer the press until its children have declined it.
+    return mouse_over();
 }
 
 std::expected<bool, StarException> LargeCharPlateWidget::send_event(InputEvent const& event) {
-    if (std::holds_alternative<MouseMoveEvent>(event) && delete_) {
-        auto result = delete_->in_member(*widgetContext.mouse_position(event))
-                          ? delete_->mouse_over()
-                          : delete_->mouse_out();
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+    if (!visibility() || !bound_)
+        return false;
+    bool releasingDelete = delete_ && delete_->is_pressed() &&
+                           std::holds_alternative<MouseButtonUpEvent>(event) &&
+                           std::get<MouseButtonUpEvent>(event).mouseButton == MouseButton::Left;
+    if (delete_ && (std::holds_alternative<MouseMoveEvent>(event) || releasingDelete)) {
+        bool inside = delete_->in_member(*widgetContext.mouse_position(event));
+        if (inside != delete_->is_hovered() || (!inside && delete_->is_pressed())) {
+            auto result = inside ? delete_->mouse_over() : delete_->mouse_out();
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+        }
     }
     auto handled = Widget::send_event(event);
-    if (!handled)
-        return std::unexpected(std::move(handled.error()));
-    if (*handled)
+    if (!handled || *handled)
+        return handled;
+    if (releasingDelete)
         return true;
     return ButtonWidget::send_event(event);
 }
 
 std::expected<void, StarException> LargeCharPlateWidget::update(float dt) {
-    auto result = ButtonWidget::update(dt);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    if (!player_)
+    if (auto updated = ButtonWidget::update(dt); !updated)
+        return updated;
+    if (!player_ || !bound_)
         return {};
-    auto animate = config_.get_bool("animatePortrait", true);
-    if (!animate)
-        return std::unexpected(std::move(animate.error()));
-    if (!*animate)
+    if (!animatePortrait_) {
+        auto animate = config_.get_bool("animatePortrait", true);
+        if (!animate)
+            return std::unexpected(std::move(animate.error()));
+        animatePortrait_ = *animate;
+    }
+    if (!*animatePortrait_)
         return {};
     auto humanoid = player_->humanoid();
-    if (delete_ && delete_->is_hovered()) {
-        result = humanoid->set_emote_state(HumanoidEmote::Sad);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        result = humanoid->set_state(Humanoid::Run);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-    } else {
-        result = humanoid->set_emote_state(HumanoidEmote::Idle);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        result = humanoid->set_state(is_hovered() ? Humanoid::Walk : Humanoid::Idle);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-    }
+    bool deleting = delete_ && delete_->is_hovered();
+    auto emote = deleting ? HumanoidEmote::Sad : HumanoidEmote::Idle;
+    auto movement = deleting ? Humanoid::Run : is_hovered() ? Humanoid::Walk : Humanoid::Idle;
+    if (auto result = humanoid->set_emote_state(emote); !result)
+        return result;
+    if (auto result = humanoid->set_state(movement); !result)
+        return result;
     return humanoid->animate(dt, {});
 }
 

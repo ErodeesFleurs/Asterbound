@@ -36,6 +36,7 @@ import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.pane;
+import star.portrait_widget;
 import star.uuid;
 import star.player_storage;
 
@@ -59,7 +60,8 @@ public:
     using CreateCharCallback = std::function<std::expected<void, StarException>()>;
     using SelectCharacterCallback =
         std::function<std::expected<void, StarException>(std::shared_ptr<Player> const&)>;
-    using DeleteCharacterCallback = std::function<std::expected<void, StarException>(Uuid)>;
+    using DeleteCharacterCallback =
+        std::function<std::expected<void, StarException>(Uuid, PlayerStorage::StoredPlayerSnapshot)>;
 
     [[nodiscard]] static std::expected<std::shared_ptr<CharSelectionPane>, StarException>
     create(GuiContext& guiContext, std::shared_ptr<PlayerStorage> playerStorage,
@@ -83,6 +85,7 @@ private:
         Uuid uuid;
         Snapshot snapshot;
         std::shared_ptr<Player> player;
+        PortraitWidget::Metrics metrics;
     };
 
     struct Plate {

@@ -62,13 +62,30 @@ public:
         return Star::type_name<PortraitWidget>();
     }
 
+    // Travels with one stored player snapshot when a list refresh moves it to another row.
+    class Metrics {
+        friend class PortraitWidget;
+        std::weak_ptr<PortraitEntity> entity_;
+        std::uint64_t generation_{};
+        std::uint64_t epoch_{};
+        PortraitMode mode_{};
+        float scale_{};
+        bool dead_{};
+        Vec2I size_{};
+    };
+
     [[nodiscard]] static std::expected<std::shared_ptr<PortraitWidget>, StarException>
     create(GuiContext& context, std::shared_ptr<PortraitEntity> entity = {},
            PortraitMode mode = PortraitMode::Full);
+    [[nodiscard]] static std::expected<std::shared_ptr<PortraitWidget>, StarException>
+    create_scaled(GuiContext& context, float scale);
     ~PortraitWidget() override = default;
 
     [[nodiscard]] std::expected<void, StarException>
     set_entity(std::shared_ptr<PortraitEntity> entity);
+    [[nodiscard]] std::expected<void, StarException>
+    set_preview(std::shared_ptr<PortraitEntity> entity, Metrics& metrics);
+    void clear_preview() noexcept;
     [[nodiscard]] std::expected<void, StarException> set_mode(PortraitMode mode);
     [[nodiscard]] std::expected<void, StarException> set_scale(float scale);
     [[nodiscard]] std::expected<void, StarException> set_icon_mode();
@@ -78,9 +95,14 @@ protected:
     RectI get_scissor_rect() const override;
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-    PortraitWidget(GuiContext& context, std::shared_ptr<PortraitEntity> entity, PortraitMode mode);
+    PortraitWidget(GuiContext& context, std::shared_ptr<PortraitEntity> entity, PortraitMode mode,
+                   float scale);
+    [[nodiscard]] static std::expected<std::shared_ptr<PortraitWidget>, StarException>
+    create_(GuiContext& context, std::shared_ptr<PortraitEntity> entity, PortraitMode mode,
+            float scale);
     [[nodiscard]] std::expected<void, StarException> init_();
-    [[nodiscard]] std::expected<void, StarException> update_size_();
+    [[nodiscard]] std::expected<void, StarException>
+    update_size_(std::shared_ptr<PortraitEntity> const& entity);
 
     std::shared_ptr<PortraitEntity> entity_;
     PortraitMode portraitMode_;

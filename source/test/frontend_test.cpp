@@ -6279,6 +6279,8 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
         {"op":"replace","path":"/largeCharPlate/noPlayer","value":"/empty.png"},
         {"op":"replace","path":"/largeCharPlate/noPlayerHover","value":"/empty.png"},
         {"op":"replace","path":"/largeCharPlate/noPlayerText","value":"Create"},
+        {"op":"replace","path":"/modeTypeTextAndColor/1/0","value":"Easy"},
+        {"op":"replace","path":"/modeTypeTextAndColor/2/0","value":"Survival mode"},
         {"op":"add","path":"/largeCharPlate/modeNameHAnchor","value":null},
         {"op":"add","path":"/largeCharPlate/modeNameVAnchor","value":null},
         {"op":"add","path":"/largeCharPlate/modeHAnchor","value":null},
@@ -6362,11 +6364,20 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     auto player = (*factory)->create();
     ASSERT_TRUE(player);
     ASSERT_TRUE((*player)->set_name("A"));
+    ASSERT_TRUE((*player)->set_mode_type(PlayerMode::Casual));
     ASSERT_TRUE((*plate)->set_player(*player));
     EXPECT_EQ((*plate)->size(), Vec2I(120, 56));
     ASSERT_TRUE((*plate)->render((*plate)->screen_bound_rect()));
     EXPECT_TRUE((*plate)->in_member({119, 55}));
     EXPECT_FALSE((*plate)->in_member({121, 55}));
+    auto modeLabel = (*plate)->require_child<LabelWidget>("mode");
+    ASSERT_TRUE(modeLabel);
+    EXPECT_EQ((*modeLabel)->text(), "Easy");
+    auto const casualWidth = (*modeLabel)->size()[0];
+    ASSERT_TRUE((*player)->set_mode_type(PlayerMode::Survival));
+    ASSERT_TRUE((*plate)->render((*plate)->screen_bound_rect()));
+    EXPECT_EQ((*modeLabel)->text(), "Survival mode");
+    EXPECT_GT((*modeLabel)->size()[0], casualWidth);
     EXPECT_EQ((*nameLabel)->text(), "A");
     auto const narrow = (*nameLabel)->size();
     ASSERT_TRUE((*player)->set_name("Longer name"));
@@ -6448,6 +6459,9 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
     ASSERT_TRUE(removedId && remainingId);
     ASSERT_TRUE((*storage)->move_to_front(*removedId));
 
+    auto const displayed = (*storage)->player_snapshot(*removedId);
+    ASSERT_TRUE(displayed);
+    std::size_t deleteRequests = 0;
     std::shared_ptr<Player> selected;
     auto pane = CharSelectionPane::create(
         **context, *storage,
@@ -6459,14 +6473,44 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
             selected = player;
             return {};
         },
-        [](Uuid) -> std::expected<void, StarException> {
-            ADD_FAILURE() << "Unexpected delete";
+        [&](Uuid uuid, PlayerStorage::StoredPlayerSnapshot snapshot)
+            -> std::expected<void, StarException> {
+            ++deleteRequests;
+            EXPECT_EQ(uuid, *removedId);
+            EXPECT_EQ(snapshot, *displayed);
             return {};
         });
     ASSERT_TRUE(pane) << pane.error().what();
     ASSERT_TRUE((*pane)->show());
     auto first = (*pane)->require_child<ButtonWidget>("charSelector1");
     ASSERT_TRUE(first);
+    auto trash = (*first)->require_child<ButtonWidget>("trashButton");
+    ASSERT_TRUE(trash);
+    ASSERT_TRUE((*pane)->render((*pane)->screen_bound_rect()));
+    auto point = (*trash)->screen_bound_rect().center();
+    ASSERT_TRUE((*trash)->in_member(point));
+    ASSERT_TRUE((*first)->in_member(point));
+    ASSERT_EQ((*pane)->get_child_at(point), *first);
+    auto const scale = (*context)->interface_scale();
+    auto const target = Vec2F((*trash)->screen_bound_rect().center()) * scale;
+    auto const row = Vec2F((*first)->screen_bound_rect().center()) * scale;
+
+    // No preceding move: the pane establishes hover and press on the same event.
+    ASSERT_TRUE((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, target}));
+    ASSERT_TRUE((*trash)->is_pressed());
+    EXPECT_EQ(deleteRequests, 0u);
+    ASSERT_TRUE((*pane)->send_event(MouseButtonUpEvent{MouseButton::Left, target}));
+    EXPECT_EQ(deleteRequests, 1u);
+    EXPECT_FALSE(selected);
+
+    // Leave the trash button but stay on the same plate; neither action should fire.
+    ASSERT_TRUE((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, target}));
+    ASSERT_TRUE((*trash)->is_pressed());
+    ASSERT_TRUE((*pane)->send_event(MouseMoveEvent{row - target, row}));
+    ASSERT_TRUE((*pane)->send_event(MouseButtonUpEvent{MouseButton::Left, row}));
+    EXPECT_EQ(deleteRequests, 1u);
+    EXPECT_FALSE(selected);
+
     ASSERT_TRUE((*storage)->delete_player(*removedId));
     ASSERT_TRUE((*first)->set_pressed(true));
     auto staleClick = (*first)->set_pressed(false);
@@ -6575,7 +6619,10 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
             selected = player;
             return {};
         },
-        [&](Uuid uuid) -> std::expected<void, StarException> {
+        [&](Uuid uuid, PlayerStorage::StoredPlayerSnapshot snapshot)
+            -> std::expected<void, StarException> {
+            fixture.check((*storage)->player_snapshot(uuid) == snapshot,
+                          "delete targets the displayed save revision");
             deleted.push_back(uuid);
             return {};
         });

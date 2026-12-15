@@ -563,7 +563,9 @@ std::expected<void, StarException> MainInterface::init_character_swap_() {
                     .transform([](bool) {});
             return {};
         },
-        [](Uuid) -> std::expected<void, StarException> { return {}; });
+        [](Uuid, PlayerStorage::StoredPlayerSnapshot) -> std::expected<void, StarException> {
+            return {};
+        });
     if (!selection)
         return std::unexpected(std::move(selection.error()));
     auto charSelectionMenu = std::move(*selection);

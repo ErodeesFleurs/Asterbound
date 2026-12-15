@@ -344,7 +344,7 @@ std::expected<void, StarException> CharSelectionPane::delete_character_(std::siz
     auto const& preview = *plate.preview;
     if (playerStorage_->player_snapshot(preview.uuid) != preview.snapshot)
         return {};
-    return deleteCallback_(preview.uuid);
+    return deleteCallback_(preview.uuid, preview.snapshot);
 }
 
 void CharSelectionPane::update_delete_button_(std::size_t buttonIndex) {
@@ -377,11 +377,8 @@ void CharSelectionPane::clear_previews_() {
             continue;
         plate.widget->disable_delete();
         plate.deleteEnabled = false;
-        if (plate.preview) {
-            plate.preview.reset();
-            if (auto cleared = plate.widget->set_player({}); !cleared)
-                EmergencyLog::warn("Cannot clear character plate: {}", cleared.error().what());
-        }
+        plate.widget->clear_preview();
+        plate.preview.reset();
         plate.bound = false;
         if (auto hidden = plate.widget->hide(); !hidden)
             EmergencyLog::warn("Cannot hide character plate: {}", hidden.error().what());
@@ -445,16 +442,16 @@ std::expected<void, StarException> CharSelectionPane::refresh_plates_() {
             };
             if (!matches(plate.preview)) {
                 std::shared_ptr<Player> player;
-                if (auto old = std::ranges::find_if(plates_,
-                                                    [&](Plate const& row) {
-                                                        return matches(row.preview);
-                                                    });
-                    old != plates_.end())
+                PortraitWidget::Metrics metrics{};
+                if (auto old = std::ranges::find_if(plates_, matches, &Plate::preview);
+                    old != plates_.end()) {
                     player = old->preview->player;
-                else if (auto old = std::ranges::find_if(displaced, matches);
-                         old != displaced.end())
+                    metrics = old->preview->metrics;
+                } else if (auto old = std::ranges::find_if(displaced, matches);
+                           old != displaced.end()) {
                     player = (*old)->player;
-                else {
+                    metrics = (*old)->metrics;
+                } else {
                     auto loaded = playerStorage_->load_player(*snapshot);
                     if (!loaded || !*loaded) {
                         if (!loaded)
@@ -469,14 +466,15 @@ std::expected<void, StarException> CharSelectionPane::refresh_plates_() {
 
                 if (auto hidden = unbind(); !hidden)
                     return hidden;
-                if (auto result = plate.widget->set_player(player); !result) {
+                if (auto result = plate.widget->set_preview(player, metrics); !result) {
                     EmergencyLog::warn("Cannot preview character {}: {}", uuid.hex(),
                                        result.error().what());
                     // Presentation errors can be transient; skip only in this pass.
                     discardCandidate();
                     continue;
                 }
-                plate.preview.emplace(Preview{uuid, std::move(*snapshot), std::move(player)});
+                plate.preview.emplace(uuid, std::move(*snapshot), std::move(player),
+                                      std::move(metrics));
                 plate.bound = true;
                 if (auto shown = plate.widget->show(); !shown)
                     return shown;

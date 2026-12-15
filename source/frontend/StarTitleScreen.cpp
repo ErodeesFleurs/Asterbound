@@ -276,6 +276,7 @@ std::expected<void, StarException> TitleScreen::close() {
             error = std::move(r.error());
         scriptComponent_.reset();
     }
+    paneManager_.reset();
     if (celestialDatabase_) {
         if (auto r = celestialDatabase_->close(); !r) {
             if (error)
@@ -955,19 +956,33 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
     auto deleteDialog = Pane::create(guiContext_);
     if (!deleteDialog)
         return std::unexpected(std::move(deleteDialog.error()));
+    // Only the registered pane's dismissal handler owns the pending request. Retained
+    // buttons cannot keep the dialog alive or confirm a deletion after title shutdown.
+    auto pending = std::make_shared<std::optional<PlayerStorage::StoredPlayerSnapshot>>();
+    std::weak_ptr request{pending};
+    std::weak_ptr dialog{*deleteDialog};
+    std::weak_ptr manager{paneManager_};
     GuiReader reader(guiContext_);
-    reader.register_callback("delete",
-                             [dialog =
-                                  *deleteDialog](Widget&) -> std::expected<void, StarException> {
-                                 dialog->dismiss();
-                                 return {};
-                             });
-    reader.register_callback("cancel",
-                             [dialog =
-                                  *deleteDialog](Widget&) -> std::expected<void, StarException> {
-                                 dialog->dismiss();
-                                 return {};
-                             });
+    reader.register_callback(
+        "delete", [dialog, request, storage = std::weak_ptr{playerStorage_}](
+                      Widget&) -> std::expected<void, StarException> {
+            auto pane = dialog.lock();
+            auto target = request.lock();
+            auto players = storage.lock();
+            if (!pane || pane->is_dismissed() || !target || !*target || !players)
+                return {};
+            if (auto deleted = players->delete_player(**target); !deleted)
+                return std::unexpected(std::move(deleted.error()));
+            // Both a deletion and a stale snapshot require refreshing the list.
+            target->reset();
+            pane->dismiss();
+            return {};
+        });
+    reader.register_callback("cancel", [dialog](Widget&) -> std::expected<void, StarException> {
+        if (auto pane = dialog.lock())
+            pane->dismiss();
+        return {};
+    });
     auto assets = guiContext_.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -978,14 +993,18 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
         return std::unexpected(std::move(r.error()));
     auto charSelectionMenu = CharSelectionPane::create(
         guiContext_, playerStorage_,
-        [this]() -> std::expected<void, StarException> {
+        [this, manager]() -> std::expected<void, StarException> {
+            if (manager.expired())
+                return {};
             if (titleState_ == TitleState::SinglePlayerSelectCharacter)
                 return switch_state_(TitleState::SinglePlayerCreateCharacter);
             if (titleState_ == TitleState::MultiPlayerSelectCharacter)
                 return switch_state_(TitleState::MultiPlayerCreateCharacter);
             return {};
         },
-        [this](std::shared_ptr<Player> mainPlayer) -> std::expected<void, StarException> {
+        [this, manager](std::shared_ptr<Player> mainPlayer) -> std::expected<void, StarException> {
+            if (manager.expired())
+                return {};
             mainAppPlayer_ = std::move(mainPlayer);
             auto uuid = mainAppPlayer_->uuid();
             if (!uuid)
@@ -999,34 +1018,29 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
                                                                 : TitleState::MultiPlayerConnect);
             return {};
         },
-        [this](Uuid playerUuid) -> std::expected<void, StarException> {
-            auto dialog = paneManager_->registered_pane("deleteDialog");
-            if (!dialog)
-                return std::unexpected(std::move(dialog.error()));
-            auto button = (*dialog)->fetch_child<ButtonWidget>("delete");
-            if (!button)
-                return std::unexpected(std::move(button.error()));
-            (*button)->set_callback([this, playerUuid, dialog = *dialog](
-                                        Widget&) -> std::expected<void, StarException> {
-                if (auto r = playerStorage_->delete_player(playerUuid); !r)
-                    return std::unexpected(std::move(r.error()));
-                dialog->dismiss();
+        [manager, request](Uuid, PlayerStorage::StoredPlayerSnapshot snapshot)
+            -> std::expected<void, StarException> {
+            auto panes = manager.lock();
+            auto target = request.lock();
+            if (!panes || !target)
                 return {};
-            });
-            auto r = paneManager_->display_registered_pane("deleteDialog");
-            if (!r)
-                return std::unexpected(std::move(r.error()));
+            auto shown = panes->display_registered_pane("deleteDialog");
+            if (!shown)
+                return std::unexpected(std::move(shown.error()));
+            if (*shown)
+                target->emplace(std::move(snapshot));
             return {};
         });
     if (!charSelectionMenu)
         return std::unexpected(std::move(charSelectionMenu.error()));
     (*charSelectionMenu)->set_anchor(PaneAnchor::Center);
     (*charSelectionMenu)->lock_position();
-    if (auto r =
-            paneManager_->register_pane("deleteDialog", PaneLayer::ModalWindow, *deleteDialog,
-                                        [menu = *charSelectionMenu](std::shared_ptr<Pane> const&) {
-                                            return menu->update_character_plates();
-                                        });
+    if (auto r = paneManager_->register_pane(
+            "deleteDialog", PaneLayer::ModalWindow, *deleteDialog,
+            [menu = *charSelectionMenu, pending = std::move(pending)](std::shared_ptr<Pane> const&) {
+                pending->reset();
+                return menu->update_character_plates();
+            });
         !r)
         return std::unexpected(std::move(r.error()));
     return paneManager_->register_pane("charSelectionMenu", PaneLayer::Hud, *charSelectionMenu);

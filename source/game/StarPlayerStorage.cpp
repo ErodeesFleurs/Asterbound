@@ -630,12 +630,27 @@ std::expected<void, StarException> copy_player_backup_if_regular(String const& s
 
 }  // namespace
 
+std::expected<bool, StarException> PlayerStorage::delete_player(StoredPlayerSnapshot const& snapshot) {
+    std::unique_lock locker(mutex_, std::defer_lock);
+    lock_with_diagnostics(locker);
+    auto current = savedPlayers_.find_ref(snapshot.uuid_);
+    if (!current || current->get() != snapshot.entry_)
+        return false;
+    if (auto deleted = delete_player_locked_(snapshot.uuid_); !deleted)
+        return std::unexpected(std::move(deleted.error()));
+    return true;
+}
+
 std::expected<void, StarException> PlayerStorage::delete_player(Uuid const& uuid) {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     if (!savedPlayers_.contains(uuid))
         return std::unexpected(
             PlayerException(Star::format("No such stored player with uuid '{}'", uuid.hex())));
+    return delete_player_locked_(uuid);
+}
+
+std::expected<void, StarException> PlayerStorage::delete_player_locked_(Uuid const& uuid) {
     auto count = player_backup_count(root_);
     if (!count)
         return std::unexpected(std::move(count.error()));

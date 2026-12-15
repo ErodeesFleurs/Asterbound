@@ -1940,6 +1940,37 @@ const GameTestRegistration VALIDATE_BEFORE_PUBLISH(
                       "resurrects");
     });
 
+const GameTestRegistration SNAPSHOT_DELETE(
+    "PlayerStorageTest", "DeleteRequiresTheConfirmedSaveVersion", [](GameTest& fixture) {
+        PlayerStorageContext setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto& storage = *setup.storage;
+        auto player = create_player(fixture.root(), "Original");
+        ASSERT_TRUE(player);
+        auto uuid = (*player)->uuid();
+        ASSERT_TRUE(uuid);
+        ASSERT_TRUE(storage.save_player(**player));
+        auto confirmed = storage.player_snapshot(*uuid);
+        ASSERT_TRUE(confirmed);
+
+        ASSERT_TRUE((*player)->set_name("Replacement"));
+        ASSERT_TRUE(storage.save_player(**player));
+        auto current = storage.player_snapshot(*uuid);
+        ASSERT_TRUE(current);
+        auto path = File::relative_to(setup.directory, uuid->hex() + ".player");
+        auto bytes = File::read_file(path);
+        ASSERT_TRUE(bytes);
+        ASSERT_TRUE(storage.delete_player(*confirmed) == false);
+        EXPECT_TRUE(storage.player_snapshot(*uuid) == current);
+        EXPECT_TRUE(File::read_file(path) == *bytes);
+
+        ASSERT_TRUE(storage.delete_player(*current) == true);
+        EXPECT_FALSE(storage.player_snapshot(*uuid));
+        EXPECT_TRUE(File::exists(path) == false);
+        EXPECT_TRUE(storage.delete_player(*current) == false);
+        EXPECT_FALSE(storage.delete_player(*uuid));
+    });
+
 class PlayerLoadFailureObserver final : public LogSink {
 public:
     PlayerLoadFailureObserver() {
