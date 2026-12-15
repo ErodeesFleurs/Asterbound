@@ -221,6 +221,9 @@ void check_tcp_loopback(NetworkMode mode) {
     EXPECT_FALSE(*pending);
     auto client = TcpSocket::connect_to(destination);
     ASSERT_TRUE(client) << client.error().what();
+    auto ready = (*listener)->wait_for_data(false, std::chrono::steady_clock::now() +
+                                                       std::chrono::seconds(5));
+    ASSERT_TRUE(ready) << ready.error().what();
     auto peer = (*listener)->accept(logger);
     ASSERT_TRUE(peer) << peer.error().what();
     ASSERT_TRUE(*peer);
