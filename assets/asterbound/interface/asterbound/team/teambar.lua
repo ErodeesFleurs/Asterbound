@@ -91,8 +91,9 @@ function update(_dt)
       local row = rows[index]
       if not widget.getPosition(path) then
         widget.addChild("list", {type = "container", children = style.entry}, tostring(index))
+        row = nil
       end
-      if not row then row = {}; rows[index] = row end
+      if not row or row.uuid ~= member.uuid then row = {}; rows[index] = row end
       y = y - style.memberSize
       widget.setPosition(path, {0, y})
       widget.setVisible(path, true)
@@ -112,8 +113,14 @@ function update(_dt)
         local direction = world.distance(position, player.position())
         widget.setImageRotation(path .. ".compass", float(math.atan(direction[2], direction[1])) - math.pi / 2)
       end
-      widget.setProgress(path .. ".healthBar", member.healthPercentage)
-      widget.setProgress(path .. ".energyBar", member.energyPercentage)
+      if row.health ~= member.healthPercentage then
+        widget.setProgress(path .. ".healthBar", member.healthPercentage)
+        row.health = member.healthPercentage
+      end
+      if row.energy ~= member.energyPercentage then
+        widget.setProgress(path .. ".energyBar", member.energyPercentage)
+        row.energy = member.energyPercentage
+      end
       y = y - style.memberSpacing
       index = index + 1
     end

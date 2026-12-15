@@ -525,7 +525,10 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
     Vec2U const innerSize = (*inner)->size();
     int const offset = static_cast<int>(beginSize[axis]);
     int const endLength = static_cast<int>(endSize[axis]);
-    int const length = std::max(0, static_cast<int>(screenPos.size(axis)) - offset - endLength);
+    float const span = screenPos.size(axis);
+    if (!is_finite(span) || double(span) > std::numeric_limits<int>::max())
+        return std::unexpected(GuiContextException("Invalid stretch-set length"));
+    int const length = std::max(0, static_cast<int>(std::max(0.0f, span)) - offset - endLength);
     auto appendSection = [&](TexturePtr texture, Vec2U const& size, int position, int extent) {
         auto screen = screenPos;
         screen.min()[axis] += position;
@@ -548,14 +551,26 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
         origin[axis] += offset;
         Vec2F tileSize(innerSize);
         RectF uv({}, tileSize);
-        int position{};
-        for (; length - position > tileLength; position += tileLength) {
+        // Cull whole tiles only. The actual tail (not the clip edge) determines its UVs.
+        RectD visible({}, Vec2D(target->get().screen_size()));
+        if (auto clip = target->get().scissor_rect())
+            visible.limit(RectD(*clip));
+        auto distance = [&](double pixel) {
+            return std::clamp(pixel / scale - origin[axis], 0.0, double(length));
+        };
+        auto const first = static_cast<int>(distance(visible.min()[axis])) / tileLength;
+        auto const stop = static_cast<int>(std::ceil(distance(visible.max()[axis])));
+        int position = first * tileLength;
+        constexpr int MAX_VISIBLE_TILES = 1 << 20;
+        if (stop - position > std::int64_t(MAX_VISIBLE_TILES) * tileLength)
+            return std::unexpected(GuiContextException("Stretch set exceeds visible tile limit"));
+        for (; position < stop && length - position > tileLength; position += tileLength) {
             auto start = origin;
             start[axis] += position;
             append_quad_region(primitives, *inner, uv,
                                RectF::with_size(start, tileSize).scaled(scale), color);
         }
-        if (position < length) {
+        if (position < stop) {
             int const part = length - position;
             origin[axis] += position;
             tileSize[axis] = part;

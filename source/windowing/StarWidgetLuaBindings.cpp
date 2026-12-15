@@ -1299,18 +1299,13 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
     if (auto registered =
             callbacks
                 .register_callback("setProgress",
-                                   [parentWidget](String const& widgetName, float value)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ProgressWidget>(parentWidget, widgetName,
-                                                           [&](std::shared_ptr<ProgressWidget>
-                                                                   widget)
-                                                               -> std::expected<void,
-                                                                                StarException> {
-                                                               widget->set_current_progress_level(
-                                                                   value);
-                                                               return {};
-                                                           });
+                                   [parentWidget](String const& widgetName, float const& value) {
+                                       return with_widget<ProgressWidget>(
+                                           parentWidget, widgetName,
+                                           [&](auto const& widget) -> std::expected<void, StarException> {
+                                               widget->set_current_progress_level(value);
+                                               return {};
+                                           });
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));

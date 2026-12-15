@@ -1442,12 +1442,20 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
         EXPECT_EQ(quad.c.screenCoordinate, Vec2F(14, 6) * gui.interface_scale());
     };
     checkStretch(original);
+    ImageStretchSet fill{{}, AssetPath(icon), {}};
+    auto natural = ProgressWidget::create(gui, icon, {}, fill, GuiDirection::Horizontal);
+    auto fixed = ProgressWidget::create(gui, {}, icon, fill, GuiDirection::Horizontal);
+    ASSERT_TRUE(natural && fixed);
+    EXPECT_EQ((*natural)->size(), Vec2I(4, 5));
+    (*fixed)->set_size({21, 8});
     auto regular = ImageWidget::create(gui, icon);
     ASSERT_TRUE(regular);
     ASSERT_TRUE((*regular)->set_scale(2));
     (*regular)->set_size({1, 1});
     ASSERT_TRUE((*regular)->set_scale(2));
     EXPECT_EQ((*regular)->size(), Vec2I(8, 10));
+    // The direct draw is outside the preceding widget's scissor.
+    ASSERT_TRUE(gui.reset_interface_scissor_rect());
     ImageStretchSet repeat{{}, AssetPath(icon), {}, ImageStretchSet::ImageStretchType::Repeat};
     ASSERT_TRUE(gui.draw_image_stretch_set(repeat, screen));
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.textureCoordinate, Vec2F(0, 0));
@@ -1471,6 +1479,10 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(7, 3));
     auto refreshed = std::get<RenderQuad>(draws.back()).texture;
     checkStretch(refreshed);
+    ASSERT_TRUE((*natural)->render({5, 0, 7, 3}));
+    ASSERT_TRUE((*fixed)->render({0, 0, 21, 8}));
+    EXPECT_EQ((*natural)->size(), Vec2I(7, 3));
+    EXPECT_EQ((*fixed)->size(), Vec2I(21, 8));
     ASSERT_TRUE((*regular)->set_scale(2));
     EXPECT_EQ((*regular)->size(), Vec2I(14, 6));
     EXPECT_FALSE(gui.cleanup());
@@ -1770,6 +1782,50 @@ void exercise_reader_stretch_bars(GameTest& fixture, Application const& applicat
     checkProgress(bar, {16, 28}, {6, 28});
     bar["direction"] = "VeRtIcAl";
     checkProgress(bar, {34, 14}, {34, 8});
+
+    auto repeated = bar;
+    repeated["progressSet"] = JsonObject{{"inner", image}, {"type", "repeat"}};
+    auto result = reader.make_single("repeated", repeated);
+    ASSERT_TRUE(result);
+    auto progress = as<ProgressWidget>(*result);
+    ASSERT_TRUE(progress);
+    auto drawBar = [&] { return progress->render(progress->screen_bound_rect()); };
+    // Materialize IEEE inputs as storage, not fast-math floating-point results.
+    auto const invalid = std::bit_cast<std::array<float, 2>>(
+        std::array<std::uint32_t, 2>{0x7f800000u, 0x7fc00000u});
+    for (auto const& value : invalid) {
+        progress->set_current_progress_level(value);
+        EXPECT_FALSE(drawBar());
+    }
+    progress->set_current_progress_level(1000000);
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(drawBar());
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(4, 5));
+    progress->set_max_progress_level(0);
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(drawBar());
+    EXPECT_EQ(draws.size(), 2u);
+    progress->set_max_progress_level(std::numeric_limits<float>::min());
+    EXPECT_FALSE(drawBar());
+    progress->set_max_progress_level(1);
+    progress->set_current_progress_level(-1);
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(drawBar());
+    EXPECT_TRUE(draws.empty());
+
+    auto const tint = Color::rgba(32, 51, 129, 143).mix(Color::PALETTE_WHITE, 0.33f);
+    progress->set_color(tint);
+    progress->set_current_progress_level(0.5f);
+    progress->set_overlay(image);
+    ASSERT_TRUE(drawBar());
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(std::get<RenderQuad>(draws.front()).a.color, tint.to_rgba());
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.color, Vec4B::filled(255));
+    progress->set_overlay({});
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(drawBar());
+    EXPECT_EQ(draws.size(), 1u);
 
     for (auto const& field : {"begin", "inner", "end", "type"}) {
         JsonObject set{{"inner", image}};

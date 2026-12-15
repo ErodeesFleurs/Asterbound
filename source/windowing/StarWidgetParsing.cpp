@@ -1521,16 +1521,21 @@ WidgetParser::fuel_gauge_handler(String const& name, Json const& config) {
 
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::progress_handler(String const& name, Json const& config) {
-    auto backgroundConfig = config.get("background", "");
-    if (!backgroundConfig)
-        return std::unexpected(std::move(backgroundConfig.error()));
-    auto background = backgroundConfig->to_string();
+    auto object = config.object_ref();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    auto const& fields = object->get();
+    String const empty;
+    auto image = [&](std::string_view key) -> std::expected<std::reference_wrapper<String const>,
+                                                           StarException> {
+        if (auto field = fields.find_ref(key))
+            return field->get().string_ref();
+        return std::cref(empty);
+    };
+    auto background = image("background");
     if (!background)
         return std::unexpected(std::move(background.error()));
-    auto overlayConfig = config.get("overlay", "");
-    if (!overlayConfig)
-        return std::unexpected(std::move(overlayConfig.error()));
-    auto overlay = overlayConfig->to_string();
+    auto overlay = image("overlay");
     if (!overlay)
         return std::unexpected(std::move(overlay.error()));
     auto progressConfig = json_detail::require_field(config, "progressSet");
@@ -1549,29 +1554,20 @@ WidgetParser::progress_handler(String const& name, Json const& config) {
     auto progress = std::move(*progressResult);
     if (auto applied = apply_common_(*progress, config); !applied)
         return std::unexpected(std::move(applied.error()));
-    auto barColor = config.find("barColor");
-    if (!barColor)
-        return std::unexpected(std::move(barColor.error()));
-    if (*barColor) {
-        auto color = json_to_color((*barColor)->get());
+    if (auto barColor = fields.find_ref("barColor")) {
+        auto color = json_to_color(barColor->get());
         if (!color)
             return std::unexpected(std::move(color.error()));
         progress->set_color(*color);
     }
-    auto maximum = config.find("max");
-    if (!maximum)
-        return std::unexpected(std::move(maximum.error()));
-    if (*maximum) {
-        auto level = (*maximum)->get().to_float();
+    if (auto maximum = fields.find_ref("max")) {
+        auto level = maximum->get().to_float();
         if (!level)
             return std::unexpected(std::move(level.error()));
         progress->set_max_progress_level(*level);
     }
-    auto initial = config.find("initial");
-    if (!initial)
-        return std::unexpected(std::move(initial.error()));
-    if (*initial) {
-        auto level = (*initial)->get().to_float();
+    if (auto initial = fields.find_ref("initial")) {
+        auto level = initial->get().to_float();
         if (!level)
             return std::unexpected(std::move(level.error()));
         progress->set_current_progress_level(*level);
