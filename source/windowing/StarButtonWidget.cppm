@@ -144,6 +144,7 @@ protected:
 private:
     friend class ButtonGroup;
     friend class TabSetWidget;
+    friend class SliderBarWidget;
 
     [[nodiscard]] std::expected<void, StarException> press_from_pointer_();
     [[nodiscard]] std::expected<void, StarException> invoke_callback_();

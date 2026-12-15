@@ -677,28 +677,16 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
     if (!rightHoverImage)
         return std::unexpected(std::move(rightHoverImage.error()));
     auto& defaults = buttonBatch_->get().defaults();
-    auto downResult =
-        create_button(context, defaults, callbackDown->get(),
-                      {std::move(*leftBaseImage), std::move(*leftHoverImage), {}, {}});
-    if (!downResult)
-        return std::unexpected(std::move(downResult.error()));
-    auto down = std::move(*downResult);
-    auto upResult =
-        create_button(context, defaults, callbackUp->get(),
-                      {std::move(*rightBaseImage), std::move(*rightHoverImage), {}, {}});
-    if (!upResult)
-        return std::unexpected(std::move(upResult.error()));
-    auto up = std::move(*upResult);
-    up->set_position(up->position() + Vec2I(*upOffset, 0));
-    auto result2 = container->add_child("down", down);
-    if (!result2)
-        return std::unexpected(std::move(result2.error()));
-    auto result3 = container->add_child("up", up);
-    if (!result3)
-        return std::unexpected(std::move(result3.error()));
-    container->disable_scissoring();
-    container->mark_as_container();
-    container->determine_size_from_children();
+    if (!std::isfinite(*upOffset) || *upOffset < std::numeric_limits<int>::min() ||
+        double(*upOffset) > std::numeric_limits<int>::max())
+        return std::unexpected(GuiException("Spinner offset out of range"));
+    auto buttons = SpinnerButtons::attach(
+        *container, defaults, static_cast<int>(*upOffset),
+        {std::move(*leftBaseImage), std::move(*leftHoverImage), {}, {}},
+        {std::move(*rightBaseImage), std::move(*rightHoverImage), {}, {}},
+        callbackDown->get(), callbackUp->get());
+    if (!buttons)
+        return std::unexpected(std::move(buttons.error()));
     return finish_widget_(std::move(container), name, config);
 }
 
@@ -1219,22 +1207,11 @@ WidgetParser::slider_handler(String const& name, Json const& config) {
     auto showSpinner = config.get_bool("showSpinner", true);
     if (!showSpinner)
         return std::unexpected(std::move(showSpinner.error()));
-    auto sliderResult = SliderBarWidget::create(context, *grid, *showSpinner);
-    if (!sliderResult)
-        return std::unexpected(std::move(sliderResult.error()));
-    auto slider = std::move(*sliderResult);
-    if (auto applied = apply_common_(*slider, config); !applied)
-        return std::unexpected(std::move(applied.error()));
-    auto callback = callback_name(config, name);
-    if (!callback)
-        return std::unexpected(std::move(callback.error()));
-    auto callbackFunc = callbacks.find_ref(*callback);
-    if (callbackFunc && callbackFunc->get())
-        slider->set_callback(callbackFunc->get());
     auto object = config.object_ref();
     if (!object)
         return std::unexpected(std::move(object.error()));
     auto const& fields = object->get();
+    std::optional<Vec3I> limits;
     if (auto range = fields.find_ref("range")) {
         auto range0 = range->get().get_int(0);
         if (!range0)
@@ -1245,10 +1222,12 @@ WidgetParser::slider_handler(String const& name, Json const& config) {
         auto range2 = range->get().get_int(2);
         if (!range2)
             return std::unexpected(std::move(range2.error()));
-        auto result2 = slider->set_range(*range0, *range1, *range2);
-        if (!result2)
-            return std::unexpected(std::move(result2.error()));
+        if (!std::in_range<int>(*range0) || !std::in_range<int>(*range1) ||
+            !std::in_range<int>(*range2))
+            return std::unexpected(GuiException("Slider range out of bounds"));
+        limits.emplace(static_cast<int>(*range0), static_cast<int>(*range1), static_cast<int>(*range2));
     }
+    std::optional<ButtonWidget::Images> images;
     if (auto jog = fields.find_ref("jogImages")) {
         auto const& jogConfig = jog->get();
         auto baseImage = jogConfig.get_string("baseImage");
@@ -1263,10 +1242,25 @@ WidgetParser::slider_handler(String const& name, Json const& config) {
         auto disabledImage = jogConfig.get_string("disabledImage", "");
         if (!disabledImage)
             return std::unexpected(std::move(disabledImage.error()));
-        auto result3 =
-            slider->set_jog_images(*baseImage, *hoverImage, *pressedImage, *disabledImage);
-        if (!result3)
-            return std::unexpected(std::move(result3.error()));
+        images = ButtonWidget::Images{std::move(*baseImage), std::move(*hoverImage),
+                                      std::move(*pressedImage), std::move(*disabledImage)};
+    }
+    auto result = SliderBarWidget::create(context, *grid, *showSpinner,
+                                          buttonBatch_->get().defaults(), std::move(images));
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    auto slider = std::move(*result);
+    if (auto applied = apply_common_(*slider, config); !applied)
+        return std::unexpected(std::move(applied.error()));
+    auto callback = callback_name(config, name);
+    if (!callback)
+        return std::unexpected(std::move(callback.error()));
+    auto callbackFunc = callbacks.find_ref(*callback);
+    if (callbackFunc && callbackFunc->get())
+        slider->set_callback(callbackFunc->get());
+    if (limits) {
+        if (auto set = slider->set_range((*limits)[0], (*limits)[1], (*limits)[2]); !set)
+            return std::unexpected(std::move(set.error()));
     }
     if (auto field = fields.find_ref("disabled")) {
         auto disabled = field->get().to_bool();

@@ -142,6 +142,7 @@ import star.graphics_menu;
 import star.label_widget;
 import star.gui_reader;
 import star.scroll_area;
+import star.slider_bar;
 import star.large_char_plate_widget;
 import star.ordered_set;
 import star.main_application;
@@ -6498,6 +6499,76 @@ void exercise_update_mutation(GameTest& fixture, Application const& application)
         EXPECT_TRUE(tree.remove_child("skipped"));
         return tree.add_child("added", added);
     });
+    {
+        auto result = reader.make_single("range", JsonObject{{"type", "slider"},
+                                                             {"gridImage", "/assetmissing.png"}});
+        ASSERT_TRUE(result) << result.error().what();
+        auto bar = as<SliderBarWidget>(*result);
+        ASSERT_TRUE(bar);
+        auto grid = bar->require_child("grid");
+        auto handle = bar->require_child("jog");
+        ASSERT_TRUE(grid && handle);
+        auto up = bar->require_child("spinner.up");
+        ASSERT_TRUE(up && bar->require_child("spinner.down"));
+        (*grid)->set_size({100, 10});
+        (*up)->set_position({140, 0});
+        int calls{};
+        bar->set_callback([&](Widget&) -> std::expected<void, StarException> {
+            ++calls;
+            bar->set_callback({});
+            return {};
+        });
+        ASSERT_TRUE(bar->set_range(50, 150, 7));
+        ASSERT_TRUE(bar->set_val(0));
+        EXPECT_EQ(calls, 0);
+        ASSERT_TRUE(bar->set_val(100));
+        EXPECT_EQ(calls, 1);
+        auto position = [&] {
+            return (*handle)->relative_position()[0] + (*handle)->size()[0] / 2 -
+                   (*grid)->relative_position()[0];
+        };
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(position(), 50);
+        ASSERT_TRUE(bar->set_range(50, 250, 7));
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(position(), 25);
+        ASSERT_TRUE(bar->set_range(-100, 100, 7));
+        ASSERT_TRUE(bar->set_val(0));
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(position(), 50);
+        ASSERT_TRUE(bar->render(tree.screen_bound_rect()));
+        Vec2F grip((*handle)->screen_bound_rect().center());
+        ASSERT_EQ(bar->send_event(MouseButtonDownEvent{MouseButton::Left, grip}), true);
+        ASSERT_TRUE(bar->send_event(MouseButtonUpEvent{MouseButton::Right, grip}));
+        EXPECT_EQ(bar->has_focus(), true);
+        auto end = grip + Vec2F(25, 0);
+        ASSERT_EQ(bar->send_event(MouseMoveEvent{{}, end}), true);
+        ASSERT_EQ(bar->send_event(MouseButtonUpEvent{MouseButton::Left, end}), true);
+        EXPECT_EQ(bar->val(), 0);
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(bar->val(), 50);
+        ASSERT_TRUE(bar->render(tree.screen_bound_rect()));
+        grip = Vec2F((*handle)->screen_bound_rect().center());
+        ASSERT_EQ(bar->send_event(MouseButtonDownEvent{MouseButton::Left, grip}), true);
+        ASSERT_EQ(bar->send_event(MouseMoveEvent{{}, grip - Vec2F(90, 0)}), true);
+        bar->set_enabled(false);
+        bar->set_enabled(true);
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(bar->val(), 50);
+        constexpr int MAX = std::numeric_limits<int>::max();
+        ASSERT_TRUE(bar->set_range(std::numeric_limits<int>::min(), MAX, MAX));
+        ASSERT_TRUE(bar->set_val(MAX));
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(position(), 100);
+        ASSERT_TRUE(bar->set_range(MAX, MAX, 0));
+        ASSERT_TRUE(bar->set_val(0));
+        EXPECT_EQ(bar->val(), MAX);
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(position(), 0);
+        (*grid)->set_size({0, 10});
+        ASSERT_TRUE(bar->update(0));
+        EXPECT_EQ(position(), 0);
+    }
     auto slider = reader.make_single("drag", JsonObject{{"type", "slider"},
                                                         {"gridImage", "/assetmissing.png"},
                                                         {"showSpinner", false},

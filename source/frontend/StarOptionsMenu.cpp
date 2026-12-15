@@ -302,6 +302,8 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
     auto sfxDelta = sfxDeltaJson->to_int();
     if (!sfxDelta)
         return std::unexpected(std::move(sfxDelta.error()));
+    if (!std::in_range<int>(*sfxDelta))
+        return std::unexpected(GuiException("Sound effect slider step out of range"));
     if (auto result = instrumentSlider_->set_range(sfxRange_, *sfxDelta); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = sfxSlider_->set_range(sfxRange_, *sfxDelta); !result)
@@ -312,6 +314,8 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
     auto musicDelta = musicDeltaJson->to_int();
     if (!musicDelta)
         return std::unexpected(std::move(musicDelta.error()));
+    if (!std::in_range<int>(*musicDelta))
+        return std::unexpected(GuiException("Music slider step out of range"));
     if (auto result = musicSlider_->set_range(musicRange_, *musicDelta); !result)
         return std::unexpected(std::move(result.error()));
     auto voicePath = config->get_string("voiceSettingsPanePath",

@@ -191,20 +191,20 @@ function widget.setSliderEnabled(widgetName, enabled) end
 
 --- Gets the current value of a SliderBarWidget. ---
 ---@param widgetName string
----@return number
+---@return integer?
 function widget.getSliderValue(widgetName) end
 
 --- Sets the current value of a SliderBarWidget. ---
 ---@param widgetName string
----@param newValue number
+---@param newValue integer
 function widget.setSliderValue(widgetName, newValue) end
 
 --- Sets the minimum, maximum and (optionally) delta values of a SliderBarWidget. ---
 ---@param widgetName string
----@param newMin number
----@param newMax number
----@param newDelta number
-function widget.getSliderRange(widgetName, newMin, newMax, newDelta) end
+---@param newMin integer
+---@param newMax integer
+---@param newDelta? integer
+function widget.setSliderRange(widgetName, newMin, newMax, newDelta) end
 
 --- Clears all items in a ListWidget. ---
 ---@param widgetName string

@@ -652,7 +652,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         std::size_t index = std::min<std::size_t>(resIt - resList_.begin(), resList_.size() - 1);
         if (auto result = (*resSlider)->set_val(index, false); !result)
             return std::unexpected(std::move(result.error()));
-    } else if (auto result = (*resSlider)->set_val(resList_.size() - 1); !result) {
+    } else if (auto result = (*resSlider)->set_val(resList_.size() - 1, false); !result) {
         return std::unexpected(std::move(result.error()));
     }
     if (auto result = setRequiredLabel("resValueLabel",

@@ -16,6 +16,7 @@ import star.gui_context;
 import star.widget;
 import star.casting;
 import star.scroll_area;
+import star.slider_bar;
 import star.pane;
 import star.game_timers;
 import star.pane_manager;
@@ -474,6 +475,8 @@ void PaneManager::cancel_drags_(InputRange blocked) {
         // A thumb owns focus during capture. Don't cancel unrelated editors or queued canvas input.
         if (auto area = as<ScrollArea>(pane.focusWidget_); area && area->drag_)
             area->end_drag_();
+        else if (auto slider = as<SliderBarWidget>(pane.focusWidget_); slider && slider->drag_)
+            slider->cancel_drag_();
     }
 }
 

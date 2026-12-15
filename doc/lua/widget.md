@@ -253,7 +253,7 @@ Sets whether the SliderBarWidget should be enabled.
 
 ---
 
-#### `float` widget.getSliderValue(`String` widgetName)
+#### `int` widget.getSliderValue(`String` widgetName)
 
 Gets the current value of a SliderBarWidget.
 
@@ -265,9 +265,9 @@ Sets the current value of a SliderBarWidget.
 
 ---
 
-#### `void` widget.getSliderRange(`String` widgetName, `int` newMin, `int` newMax, [`int` newDelta])
+#### `void` widget.setSliderRange(`String` widgetName, `int` newMin, `int` newMax, [`int` newDelta])
 
-Sets the minimum, maximum and (optionally) delta values of a SliderBarWidget.
+Sets the inclusive range and arrow step (default 1). Equal endpoints fix the value. Dragging and direct assignments are not quantized to the arrow step.
 
 ---
 
