@@ -3,68 +3,20 @@ import star.memory;
 import star.json;
 import star.json_extra;
 import star.vector;
-import star.casting;
 import star.input_event;
-import star.color;
-import star.font;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.format;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
 import star.set;
-import star.audio;
-import star.map;
-import star.strong_typedef;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
 import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
-import star.item_descriptor;
-import star.celestial_coordinate;
-import star.quest_descriptor;
 import star.item;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
+import star.item_bag;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
-import star.progress_widget;
-import star.animation;
 import star.item_slot_widget;
 import star.item_grid_widget;
-
-import star.item_bag;
 
 import star.format;
 namespace Star {
@@ -81,35 +33,48 @@ std::expected<std::shared_ptr<ItemGridWidget>, StarException>
 ItemGridWidget::create(GuiContext& context, std::shared_ptr<ItemBag const> bag,
                        Vec2I const& dimensions, Vec2I const& rowSpacing, Vec2I const& columnSpacing,
                        String const& backingImage, unsigned bagOffset) {
-    auto widget =
-        std::shared_ptr<ItemGridWidget>(new ItemGridWidget(context, dimensions, rowSpacing,
-                                                           columnSpacing, backingImage, bagOffset));
+    auto const width = std::int64_t{dimensions.x()};
+    auto const height = std::int64_t{dimensions.y()};
+    if (width < 0 || height < 0 || !std::in_range<std::size_t>(width * height))
+        return std::unexpected(GuiException("Invalid item grid dimensions"));
+
+    Vec2I calculatedSize;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        auto const row = width * rowSpacing[axis];
+        auto const column = height * columnSpacing[axis];
+        // Opposing contributions can cancel in the total but overflow at a corner.
+        if (!std::in_range<int>(row + column) ||
+            (width && height && (!std::in_range<int>(row - rowSpacing[axis]) ||
+                                 !std::in_range<int>(column - columnSpacing[axis]) ||
+                                 !std::in_range<int>(row + column - rowSpacing[axis] -
+                                                     columnSpacing[axis]))))
+            return std::unexpected(GuiException("Item grid coordinates out of range"));
+        calculatedSize[axis] = static_cast<int>(row + column);
+    }
     auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto areaJson = (*assets)->json("/interface.config:itemDraggableArea");
-    if (!areaJson)
-        return std::unexpected(std::move(areaJson.error()));
-    auto area = json_to_recti(*areaJson);
+    auto config = (*assets)->json("/interface.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto area = json_detail::require_field(*config, "itemDraggableArea")
+                    .and_then([](auto value) { return json_to_recti(value.get()); });
     if (!area)
         return std::unexpected(std::move(area.error()));
-    widget->itemDraggableArea_ = *area;
-    auto durabilityJson = (*assets)->json("/interface.config:itemIconDurabilityOffset");
-    if (!durabilityJson)
-        return std::unexpected(std::move(durabilityJson.error()));
-    auto durabilityOffset = json_to_vec2i(*durabilityJson);
-    if (!durabilityOffset)
-        return std::unexpected(std::move(durabilityOffset.error()));
-    auto anchorJson = (*assets)->json("/interface.config:itemCountRightAnchor");
-    if (!anchorJson)
-        return std::unexpected(std::move(anchorJson.error()));
-    auto anchor = json_to_vec2i(*anchorJson);
+    auto offset = [&](std::string_view key) {
+        return json_detail::require_field(*config, key)
+            .and_then([](auto value) { return json_to_vec2i(value.get()); });
+    };
+    auto durability = offset("itemIconDurabilityOffset");
+    if (!durability)
+        return std::unexpected(std::move(durability.error()));
+    auto anchor = offset("itemCountRightAnchor");
     if (!anchor)
         return std::unexpected(std::move(anchor.error()));
-    widget->scissorExtra_ =
-        (*durabilityOffset * -1).piecewise_max(*anchor * -1).piecewise_max(Vec2I());
-    Vec2I calculatedSize = {dimensions[0] * rowSpacing[0] + dimensions[1] * columnSpacing[0],
-                            dimensions[0] * rowSpacing[1] + dimensions[1] * columnSpacing[1]};
+    auto widget = std::make_shared<ItemGridWidget>(ConstructionKey{}, context, dimensions,
+                                                   rowSpacing, columnSpacing, backingImage, bagOffset);
+    widget->itemDraggableArea_ = *area;
+    widget->scissorExtra_ = (*durability * -1).piecewise_max(*anchor * -1).piecewise_max(Vec2I());
     widget->set_size(calculatedSize.piecewise_max(area->size()));
     auto result = widget->set_item_bag(std::move(bag));
     if (!result)
@@ -117,7 +82,7 @@ ItemGridWidget::create(GuiContext& context, std::shared_ptr<ItemBag const> bag,
     return widget;
 }
 
-ItemGridWidget::ItemGridWidget(GuiContext& context, Vec2I const& dimensions,
+ItemGridWidget::ItemGridWidget(ConstructionKey, GuiContext& context, Vec2I const& dimensions,
                                Vec2I const& rowSpacing, Vec2I const& columnSpacing,
                                String const& backingImage, unsigned bagOffset)
     : Widget(context),
@@ -126,11 +91,6 @@ ItemGridWidget::ItemGridWidget(GuiContext& context, Vec2I const& dimensions,
       rowSpacing_(rowSpacing),
       columnSpacing_(columnSpacing),
       backingImage_(backingImage) {
-    progress_ = 1;
-    drawBackingImageWhenFull_ = false;
-    drawBackingImageWhenEmpty_ = true;
-    showDurability_ = false;
-    highlightEmpty_ = false;
     disable_scissoring();
     mark_as_container();
 }
@@ -159,12 +119,9 @@ std::expected<std::shared_ptr<Item>, StarException> ItemGridWidget::selected_ite
     return item_at(selected_index());
 }
 
-std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
-ItemGridWidget::item_widget_at(Vec2I const& position) const {
+std::shared_ptr<ItemSlotWidget> ItemGridWidget::item_widget_at(Vec2I const& position) const {
     auto pos = bag_location_at(position);
-    if (pos == npos)
-        return std::shared_ptr<ItemSlotWidget>{};
-    return item_widget_at(pos - bagOffset_);
+    return pos == npos ? nullptr : slots_[pos - bagOffset_];
 }
 
 std::shared_ptr<ItemSlotWidget> ItemGridWidget::item_widget_at(std::size_t index) const {
@@ -178,7 +135,7 @@ Vec2I ItemGridWidget::dimensions() const {
 }
 
 std::size_t ItemGridWidget::item_slots() const {
-    return dimensions_.x() * dimensions_.y();
+    return static_cast<std::size_t>(dimensions_.x()) * dimensions_.y();
 }
 
 std::size_t ItemGridWidget::bag_size() const {
@@ -195,9 +152,19 @@ std::size_t ItemGridWidget::effective_size() const {
 
 std::size_t ItemGridWidget::bag_location_at(Vec2I const& position) const {
     auto count = std::min(effective_size(), slots_.size());
-    auto local = position - screen_position();
+    if (!count)
+        return npos;
+    auto const origin = screen_position();
+    auto const x = std::int64_t{position.x()} - origin.x();
+    auto const y = std::int64_t{position.y()} - origin.y();
+    auto const left = x - itemDraggableArea_.max().x();
+    auto const right = x - itemDraggableArea_.min().x();
+    auto const bottom = y - itemDraggableArea_.max().y();
+    auto const top = y - itemDraggableArea_.min().y();
+    // Children can move independently. First match wins even for overlapping slots.
     for (std::size_t i = 0; i < count; ++i) {
-        if (itemDraggableArea_.contains(local - slots_[i]->position()))
+        auto const p = slots_[i]->position();
+        if (p.x() >= left && p.x() <= right && p.y() >= bottom && p.y() <= top)
             return bagOffset_ + i;
     }
     return npos;
@@ -233,20 +200,12 @@ std::expected<bool, StarException> ItemGridWidget::send_event(InputEvent const& 
     return true;
 }
 
-Vec2I ItemGridWidget::loc_of_item_slot_(unsigned slot) const {
-    Vec2I loc = {
-        static_cast<int>(slot) % static_cast<int>(dimensions_[0]) *
-                rowSpacing_[0] +  // x contribution from row
-            static_cast<int>(slot) / static_cast<int>(dimensions_[0]) *
-                columnSpacing_[0],  // x contribution from column
-        (dimensions_[0] - 1) * rowSpacing_[1] -
-            static_cast<int>(slot) % static_cast<int>(dimensions_[0]) *
-                rowSpacing_[1] +  // y contribution from row
-            (dimensions_[1] - 1) * columnSpacing_[1] -
-            static_cast<int>(slot) / static_cast<int>(dimensions_[0]) *
-                columnSpacing_[1]  // y contribution from column
-    };
-    return loc;
+Vec2I ItemGridWidget::loc_of_item_slot_(std::size_t slot) const {
+    auto const column = static_cast<int>(slot % dimensions_.x());
+    auto const row = static_cast<int>(slot / dimensions_.x());
+    return {column * rowSpacing_.x() + row * columnSpacing_.x(),
+            (dimensions_.x() - 1 - column) * rowSpacing_.y() +
+                (dimensions_.y() - 1 - row) * columnSpacing_.y()};
 }
 
 void ItemGridWidget::set_callback(WidgetCallbackFunc callback) {
@@ -263,44 +222,46 @@ void ItemGridWidget::set_middle_click_callback(WidgetCallbackFunc callback) {
 
 std::expected<void, StarException>
 ItemGridWidget::set_item_bag(std::shared_ptr<ItemBag const> bag) {
-    bag_ = std::move(bag);
+    auto const size = bag ? bag->size() : 0;
+    auto const count = size > bagOffset_ ? std::min(item_slots(), size - bagOffset_) : 0;
+    List<std::shared_ptr<ItemSlotWidget>> slots;
+    List<SlotState> states;
+    if (count) {
+        slots.reserve(count);
+        states.reserve(count);
+        ItemSlotWidget::Batch batch(context(), backingImage_);
+        std::shared_ptr<Item> const empty;
+        for (auto const& entry : bag->item_slots().subspan(bagOffset_, count)) {
+            auto const& item = entry && !entry->empty() ? entry : empty;
+            auto slot = batch.create(item);
+            if (!slot)
+                return std::unexpected(std::move(slot.error()));
+            (*slot)->set_highlight_enabled(!item && highlightEmpty_);
+            (*slot)->set_backing_image_affinity(drawBackingImageWhenFull_, drawBackingImageWhenEmpty_);
+            (*slot)->set_progress(progress_);
+            (*slot)->set_position(loc_of_item_slot_(slots.size()));
+            (*slot)->show_durability(showDurability_);
+            slots.push_back(std::move(*slot));
+            states.push_back(SlotState{item ? item->name() : String{}});
+        }
+    }
+
+    // Only attach fresh, parentless children after all resource-dependent work succeeded.
     remove_all_children();
-    slots_.clear();
-    itemNames_.clear();
-    changedSlots_.clear();
+    bag_ = std::move(bag);
+    slots_ = std::move(slots);
+    states_ = std::move(states);
+    changedCount_ = 0;
     selectedIndex_ = bagOffset_;
-    auto count = effective_size();
-    if (!count)
-        return {};
-    slots_.reserve(count);
-    itemNames_.reserve(count);
-    ItemSlotWidget::Batch batch(context(), backingImage_);
     for (std::size_t i = 0; i < count; ++i) {
-        auto item = bag_->at(bagOffset_ + i);
-        if (!item)
-            return std::unexpected(std::move(item.error()));
-        auto slot = batch.create(*item);
-        if (!slot)
-            return std::unexpected(std::move(slot.error()));
-        auto child = add_child(Star::to_string(i), *slot);
-        if (!child)
-            return std::unexpected(std::move(child.error()));
-        itemNames_.push_back(*item ? (*item)->name() : String());
-        (*slot)->set_highlight_enabled(!*item && highlightEmpty_);
-        (*slot)->set_backing_image_affinity(drawBackingImageWhenFull_, drawBackingImageWhenEmpty_);
-        (*slot)->set_progress(progress_);
-        (*slot)->set_position(loc_of_item_slot_(i));
-        (*slot)->show_durability(showDurability_);
-        slots_.push_back(std::move(*slot));
+        if (auto child = add_child(Star::to_string(i), slots_[i]); !child)
+            return child;
     }
     return {};
 }
 
-std::expected<void, StarException> ItemGridWidget::set_progress(float progress) {
-    progress_ = progress;
-    for (auto const& slot : slots_)
-        slot->set_progress(progress_);
-    return {};
+std::expected<void, StarException> ItemGridWidget::update_all_item_slots(float progress) {
+    return refresh_slots_(false, {}, progress);
 }
 
 std::size_t ItemGridWidget::selected_index() const {
@@ -315,38 +276,69 @@ std::expected<void, StarException> ItemGridWidget::update_item_state() {
     return refresh_slots_(true);
 }
 
-std::expected<void, StarException> ItemGridWidget::refresh_slots_(bool trackChanges) {
-    auto count = effective_size();
-    if (count != slots_.size())
-        return set_item_bag(bag_);
+std::expected<void, StarException>
+ItemGridWidget::update_item_state(HashSet<std::shared_ptr<Item>> const& linkedItems) {
+    return refresh_slots_(true, std::cref(linkedItems));
+}
+
+std::expected<void, StarException>
+ItemGridWidget::refresh_slots_(bool trackChanges, Links links, std::optional<float> progress) {
+    auto const count = effective_size();
+    if (count != slots_.size()) {
+        if (auto rebound = set_item_bag(bag_); !rebound)
+            return rebound;
+        if (!links && !progress)
+            return {};
+    }
+    if (progress)
+        progress_ = *progress;
     if (!count)
         return {};
 
-    // A borrowed slot can retain a stack exhausted in place between update and render.
+    // Count can reach zero between update and render without replacing the stack.
     auto items = bag_->item_slots().subspan(bagOffset_, count);
     std::shared_ptr<Item> const empty;
     for (std::size_t i = 0; i < count; ++i) {
         auto const& item = items[i] && !items[i]->empty() ? items[i] : empty;
         auto& slot = *slots_[i];
-        slot.set_item(item);
-        slot.set_highlight_enabled(!item && highlightEmpty_);
-        if (trackChanges) {
-            auto name = item ? item->name() : String();
-            if (name == itemNames_[i])
-                continue;
-            if (name.empty())
-                changedSlots_.remove(i);
-            else
-                changedSlots_.insert(i);
-            itemNames_[i] = std::move(name);
+        // The frame-end pass still observes changes made by later panes.
+        if (slot.item_ != item)
+            slot.set_item(item);
+        auto const highlight = !item && highlightEmpty_;
+        if (slot.highlightEnabled_ != highlight)
+            slot.set_highlight_enabled(highlight);
+        if (progress)
+            slot.set_progress(*progress);
+        if (links)
+            slot.show_link_indicator(item && links->get().contains(item));
+        if (!trackChanges)
+            continue;
+
+        auto& state = states_[i];
+        if (!item || item->name_ref().empty()) {
+            if (state.changed) {
+                state.changed = false;
+                --changedCount_;
+            }
+            if (!state.name.empty())
+                state.name.clear();
+        } else if (state.name != item->name_ref()) {
+            state.name = item->name_ref();
+            if (!state.changed) {
+                state.changed = true;
+                ++changedCount_;
+            }
         }
     }
     return {};
 }
 
 void ItemGridWidget::indicate_changed_slots() {
-    for (auto i : changedSlots_)
-        slots_[i]->indicate_new();
+    if (changedCount_) {
+        for (std::size_t i = 0; i < states_.size(); ++i)
+            if (states_[i].changed)
+                slots_[i]->indicate_new();
+    }
 }
 
 void ItemGridWidget::set_highlight_empty(bool highlight) {
@@ -354,38 +346,28 @@ void ItemGridWidget::set_highlight_empty(bool highlight) {
 }
 
 void ItemGridWidget::clear_changed_slots() {
-    changedSlots_.clear();
+    if (!changedCount_)
+        return;
+    for (auto& state : states_)
+        state.changed = false;
+    changedCount_ = 0;
 }
 
-bool ItemGridWidget::slots_changed() {
-    return changedSlots_.size() > 0;
+bool ItemGridWidget::slots_changed() const noexcept {
+    return changedCount_ != 0;
 }
 
-HashSet<ItemDescriptor> ItemGridWidget::unique_item_state() {
-    HashSet<ItemDescriptor> state;
-    if (!bag_)
-        return state;
-    for (auto const& item : bag_->items()) {
-        if (item)
-            state.add(item->descriptor().singular());
-    }
-    return state;
-}
-
-std::expected<void, StarException> ItemGridWidget::set_backing_image_affinity(bool full,
-                                                                              bool empty) {
+void ItemGridWidget::set_backing_image_affinity(bool full, bool empty) {
     drawBackingImageWhenFull_ = full;
     drawBackingImageWhenEmpty_ = empty;
     for (auto const& slot : slots_)
         slot->set_backing_image_affinity(full, empty);
-    return {};
 }
 
-std::expected<void, StarException> ItemGridWidget::show_durability(bool show) {
+void ItemGridWidget::show_durability(bool show) {
     showDurability_ = show;
     for (auto const& slot : slots_)
         slot->show_durability(show);
-    return {};
 }
 
 RectI ItemGridWidget::get_scissor_rect() const {

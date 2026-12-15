@@ -56,6 +56,10 @@ public:
 
     // Unique identifying item name
     String name() const;
+    [[nodiscard]] String const& name_ref() const& noexcept {
+        return name_;
+    }
+    String const& name_ref() const&& = delete;
 
     // Number of this item that is available.
     std::uint64_t count() const;

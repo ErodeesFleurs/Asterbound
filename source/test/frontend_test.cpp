@@ -5953,6 +5953,48 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     EXPECT_EQ(click(point), false);
     ASSERT_TRUE(grid.set_item_bag({}));
     EXPECT_EQ(click(point), false);
+
+    auto owner = std::make_shared<Widget>(**context);
+    ASSERT_TRUE(owner->add_child("grid", *created));
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    auto lua = (*engine)->create_context();
+    ASSERT_TRUE(lua);
+    auto callbacks = lua_bindings::make_widget_callbacks(**context, *owner);
+    ASSERT_TRUE(callbacks && lua->set_callbacks("widget", *callbacks));
+    auto empty = lua->eval<bool>("return #widget.itemGridItems('grid') == 0");
+    ASSERT_TRUE(empty && *empty);
+    auto small = std::make_shared<ItemBag>(root, 1);
+    auto invalid = ItemGridWidget::create(**context, small, {2, 1}, {40, 40},
+                                          "relative-slot.png", 1);
+    ASSERT_TRUE(invalid);
+    std::expected<void, StarException> rebound;
+    EXPECT_NONFATAL_FAILURE(rebound = (*invalid)->set_item_bag(bag),
+                            "Path 'relative-slot.png' must be absolute");
+    EXPECT_FALSE(rebound);
+    EXPECT_EQ((*invalid)->bag(), small);
+    EXPECT_EQ((*invalid)->effective_size(), 0u);
+    ASSERT_FALSE(ItemGridWidget::create(**context, bag, {-1, 2}, {40, 40}, {}, 0));
+    ASSERT_FALSE(ItemGridWidget::create(**context, bag, {3, 1},
+                                        {std::numeric_limits<int>::max(), 40}, {}, 0));
+    auto zero = ItemGridWidget::create(**context, bag, {0, 2}, {40, 40}, {}, 0);
+    ASSERT_TRUE(zero);
+    EXPECT_EQ((*zero)->effective_size(), 0u);
+    auto skew = ItemGridWidget::create(**context, bag, {2, 2}, {40, 4}, {-3, 40}, {}, 1);
+    ASSERT_TRUE(skew);
+    auto last = (*skew)->item_widget_at(std::size_t{3});
+    ASSERT_TRUE(last);
+    EXPECT_EQ(last->position(), Vec2I(37, 0));
+    auto first = (*skew)->item_widget_at(std::size_t{0});
+    ASSERT_TRUE(first);
+    first->set_position(last->position());
+    EXPECT_EQ((*skew)->bag_location_at(last->screen_position() + area->center()), 1u);
+    ASSERT_TRUE(bag->resize(2));
+    ASSERT_TRUE((*skew)->update_all_item_slots(0.5f));
+    EXPECT_FALSE((*skew)->item_widget_at(std::size_t{1}));
+    ASSERT_TRUE(bag->resize(5));
+    ASSERT_TRUE((*skew)->update_item_state());
+    EXPECT_TRUE((*skew)->item_widget_at(std::size_t{3}));
 }
 
 const GameTestRegistration ITEM_GRID_OFFSET("ItemGridWidget", "OffsetSelectionAndLiveStackRefresh",

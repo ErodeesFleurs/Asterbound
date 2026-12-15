@@ -1601,7 +1601,9 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                                                         widget)
                                                                     -> std::expected<
                                                                         Json, StarException> {
-                                                                    return widget->bag()->to_json();
+                                                                    if (auto bag = widget->bag())
+                                                                        return bag->to_json();
+                                                                    return Json(JsonArray{});
                                                                 });
                                         });
         !registered)

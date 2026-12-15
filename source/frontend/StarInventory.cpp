@@ -823,11 +823,8 @@ std::expected<void, StarException> InventoryPane::displayed() {
         return std::unexpected(std::move(displayedResult102.error()));
     expectingSwap_ = false;
 
-    for (auto const& grid : itemGrids_) {
-        auto updateItemStateResult103 = grid.second->update_item_state();
-        if (!updateItemStateResult103)
-            return std::unexpected(std::move(updateItemStateResult103.error()));
-    }
+    if (auto updated = update_items(); !updated)
+        return updated;
     itemGrids_[selectedTab_]->indicate_changed_slots();
     return {};
 }
@@ -1276,21 +1273,9 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
         }
     }
 
-    for (auto const& p : itemGrids_) {
-        auto updateItemStateResult146 = p.second->update_item_state();
-        if (!updateItemStateResult146)
-            return std::unexpected(std::move(updateItemStateResult146.error()));
-        for (std::size_t i = 0; i < p.second->item_slots(); ++i) {
-            if (auto itemWidget = p.second->item_widget_at(i))
-                itemWidget->show_link_indicator(customBarItems.contains(itemWidget->item()));
-            else {
-                auto warnResult147 =
-                    context.root().logger().warn("Could not find item widget {} in item grid {}!",
-                                                 i, p.first);
-                if (!warnResult147)
-                    return std::unexpected(std::move(warnResult147.error()));
-            }
-        }
+    for (auto const& [name, grid] : itemGrids_) {
+        if (auto updated = grid->update_item_state(customBarItems); !updated)
+            return updated;
     }
 
     itemGrids_[selectedTab_]->clear_changed_slots();

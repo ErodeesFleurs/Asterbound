@@ -1241,6 +1241,8 @@ WidgetParser::item_grid_handler(String const& name, Json const& config) {
     auto slotOffset = config.get_int("slotOffset", 0);
     if (!slotOffset)
         return std::unexpected(std::move(slotOffset.error()));
+    if (!std::in_range<unsigned>(*slotOffset))
+        return std::unexpected(WidgetParserException("Invalid item grid slotOffset"));
     auto backingImage = config.get_string("backingImage", "");
     if (!backingImage)
         return std::unexpected(std::move(backingImage.error()));
@@ -1256,15 +1258,11 @@ WidgetParser::item_grid_handler(String const& name, Json const& config) {
     auto showEmpty = config.get_bool("showBackingImageWhenEmpty", true);
     if (!showEmpty)
         return std::unexpected(std::move(showEmpty.error()));
-    auto backingAffinity = itemGrid->set_backing_image_affinity(*showFull, *showEmpty);
-    if (!backingAffinity)
-        return std::unexpected(std::move(backingAffinity.error()));
+    itemGrid->set_backing_image_affinity(*showFull, *showEmpty);
     auto durability = config.get_bool("showDurability", false);
     if (!durability)
         return std::unexpected(std::move(durability.error()));
-    auto showDurability = itemGrid->show_durability(*durability);
-    if (!showDurability)
-        return std::unexpected(std::move(showDurability.error()));
+    itemGrid->show_durability(*durability);
     if (auto bound = bind_item_callbacks(*itemGrid, "itemGrid", callbacks, *names); !bound)
         return std::unexpected(std::move(bound.error()));
     if (auto applied = apply_common_(*itemGrid, config); !applied)

@@ -1,62 +1,29 @@
 module;
 import std;
 import star.type_identity;
-import star.json;
-
 import star.vector;
-import star.casting;
 import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
 import star.rect;
-import star.application_controller;
-import star.color;
-import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
 import star.set;
-import star.audio;
-import star.map;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
-import star.progress_widget;
-import star.animation;
 import star.item_slot_widget;
-import star.item_descriptor;
-
 import star.format;
 namespace Star {
 
 class ItemBag;
 
 class ItemGridWidget : public Widget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
+    ItemGridWidget(ConstructionKey, GuiContext& context, Vec2I const& dimensions,
+                   Vec2I const& rowSpacing, Vec2I const& columnSpacing, String const& backingImage,
+                   unsigned bagOffset);
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ItemGridWidget, Widget>(*this, query);
     }
@@ -81,8 +48,7 @@ public:
     item_at(std::size_t index) const;
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> selected_item() const;
 
-    [[nodiscard]] std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
-    item_widget_at(Vec2I const& position) const;
+    [[nodiscard]] std::shared_ptr<ItemSlotWidget> item_widget_at(Vec2I const& position) const;
     // Widget and position indices are local to the visible grid.
     std::shared_ptr<ItemSlotWidget> item_widget_at(std::size_t index) const;
 
@@ -107,7 +73,7 @@ public:
     void set_middle_click_callback(WidgetCallbackFunc callback);
     [[nodiscard]] std::expected<void, StarException>
     set_item_bag(std::shared_ptr<ItemBag const> bag);
-    [[nodiscard]] std::expected<void, StarException> set_progress(float progress);
+    [[nodiscard]] std::expected<void, StarException> update_all_item_slots(float progress);
 
     std::size_t selected_index() const;
 
@@ -115,26 +81,26 @@ public:
 
     // Item states, keeping track of new items
     [[nodiscard]] std::expected<void, StarException> update_item_state();
+    [[nodiscard]] std::expected<void, StarException>
+    update_item_state(HashSet<std::shared_ptr<Item>> const& linkedItems);
     void clear_changed_slots();
-    bool slots_changed();
+    [[nodiscard]] bool slots_changed() const noexcept;
     void indicate_changed_slots();
 
     void set_highlight_empty(bool highlight);
 
-    [[nodiscard]] std::expected<void, StarException> set_backing_image_affinity(bool full,
-                                                                                bool empty);
-    [[nodiscard]] std::expected<void, StarException> show_durability(bool show);
+    void set_backing_image_affinity(bool full, bool empty);
+    void show_durability(bool show);
 
     RectI get_scissor_rect() const override;
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
-    HashSet<ItemDescriptor> unique_item_state();
 private:
-    [[nodiscard]] std::expected<void, StarException> refresh_slots_(bool trackChanges);
-    ItemGridWidget(GuiContext& context, Vec2I const& dimensions, Vec2I const& rowSpacing,
-                   Vec2I const& columnSpacing, String const& backingImage, unsigned bagOffset);
+    using Links = std::optional<std::reference_wrapper<HashSet<std::shared_ptr<Item>> const>>;
+    [[nodiscard]] std::expected<void, StarException>
+    refresh_slots_(bool trackChanges, Links links = {}, std::optional<float> progress = {});
     Vec2I scissorExtra_;
-    Vec2I loc_of_item_slot_(unsigned slot) const;
+    Vec2I loc_of_item_slot_(std::size_t slot) const;
 
     std::shared_ptr<ItemBag const> bag_;
     List<std::shared_ptr<ItemSlotWidget>> slots_;
@@ -143,19 +109,21 @@ private:
     Vec2I rowSpacing_;
     Vec2I columnSpacing_;
 
-    List<String> itemNames_;
-    Set<std::size_t> changedSlots_;
+    struct SlotState {
+        String name;
+        bool changed{};
+    };
+    List<SlotState> states_;
+    std::size_t changedCount_{};
 
     RectI itemDraggableArea_;
 
     String backingImage_;
-    bool drawBackingImageWhenFull_;
-    bool drawBackingImageWhenEmpty_;
-    bool showDurability_;
-
-    float progress_;
-
-    bool highlightEmpty_;
+    bool drawBackingImageWhenFull_{};
+    bool drawBackingImageWhenEmpty_{true};
+    bool showDurability_{};
+    float progress_{1.0f};
+    bool highlightEmpty_{};
 
     std::size_t selectedIndex_{};
     WidgetCallbackFunc callback_;

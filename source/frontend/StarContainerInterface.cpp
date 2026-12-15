@@ -821,9 +821,7 @@ std::expected<void, StarException> ContainerPane::update(float dt) {
             return std::unexpected(std::move(grid.error()));
         if (!*grid)
             continue;
-        if (auto result = (*grid)->set_progress(progress); !result)
-            return result;
-        if (auto result = (*grid)->update_all_item_slots(); !result)
+        if (auto result = (*grid)->update_all_item_slots(progress); !result)
             return result;
     }
     if (auto updated = update_fuel_(); !updated)
