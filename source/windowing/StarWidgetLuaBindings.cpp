@@ -1447,9 +1447,8 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                                        [&](std::shared_ptr<ListWidget> widget)
                                                            -> std::expected<std::optional<String>,
                                                                             StarException> {
-                                                           if (widget->selected_item() != npos)
-                                                               return widget->selected_widget()
-                                                                   ->name();
+                                                           if (auto selected = widget->selected_widget())
+                                                               return selected->name();
                                                            return {};
                                                        });
                                    });

@@ -590,9 +590,11 @@ std::expected<void, StarException> AiInterface::populate_missions_(AiState const
     auto result = missionListWidget_->clear();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    auto addMission = [this](String const& missionName,
-                             bool completed) -> std::expected<void, StarException> {
-        auto widget = missionListWidget_->add_item();
+    std::vector<std::shared_ptr<Widget>> rows;
+    rows.reserve(state.availableMissions.size() + state.completedMissions.size());
+    auto addMission = [&](String const& missionName,
+                          bool completed) -> std::expected<void, StarException> {
+        auto widget = missionListWidget_->construct_widget();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto label = (*widget)->fetch_child<LabelWidget>("itemName");
@@ -608,6 +610,7 @@ std::expected<void, StarException> AiInterface::populate_missions_(AiState const
         if (!image)
             return std::unexpected(std::move(image.error()));
         auto const& missionText = aiDatabase_->mission_text(mission->get(), species_);
+        rows.push_back(std::move(*widget));
         return (*label)->set_text(completed ? missionText.repeatButtonText
                                             : missionText.buttonText);
     };
@@ -621,7 +624,7 @@ std::expected<void, StarException> AiInterface::populate_missions_(AiState const
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    return {};
+    return missionListWidget_->add_items(rows);
 }
 
 std::expected<void, StarException> AiInterface::start_mission_() {
@@ -646,8 +649,10 @@ std::expected<void, StarException> AiInterface::populate_crew_(CompanionGroup co
     auto result = crewListWidget_->clear();
     if (!result)
         return std::unexpected(std::move(result.error()));
+    std::vector<std::shared_ptr<Widget>> rows;
+    rows.reserve(crew.size());
     for (auto const& recruit : crew) {
-        auto widget = crewListWidget_->add_item();
+        auto widget = crewListWidget_->construct_widget();
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto label = (*widget)->fetch_child<LabelWidget>("itemName");
@@ -665,8 +670,9 @@ std::expected<void, StarException> AiInterface::populate_crew_(CompanionGroup co
         result = (*label)->set_text(std::move(*name).value_or(defaultRecruitName_));
         if (!result)
             return std::unexpected(std::move(result.error()));
+        rows.push_back(std::move(*widget));
     }
-    return {};
+    return crewListWidget_->add_items(rows);
 }
 
 std::expected<void, StarException> AiInterface::dismiss_recruit_() {

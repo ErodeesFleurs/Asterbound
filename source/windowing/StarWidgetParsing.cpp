@@ -1187,10 +1187,10 @@ WidgetParser::item_grid_handler(String const& name, Json const& config) {
 
 std::expected<WidgetConstructResult, StarException> WidgetParser::list_handler(String const& name,
                                                                                Json const& config) {
-    auto schema = config.get("schema");
+    auto schema = json_detail::require_field(config, "schema");
     if (!schema)
         return std::unexpected(std::move(schema.error()));
-    auto listResult = ListWidget::create(context, *schema);
+    auto listResult = ListWidget::create(context, schema->get());
     if (!listResult)
         return std::unexpected(std::move(listResult.error()));
     auto list = std::move(*listResult);

@@ -5096,7 +5096,266 @@ const GameTestRegistration ITEM_SLOT_INDICATOR(
         EXPECT_TRUE((*looping)->indicating_new());
     });
 
+JsonObject list_test_schema() {
+    JsonObject background{{"type", "image"}, {"file", ""}};
+    return {{"spacing", JsonArray{2, 1}},
+            {"memberSize", JsonArray{8, 5}},
+            {"listTemplate", JsonObject{{"background", background}}},
+            {"selectedBG", "/asterbound/modicon.png?crop=0;0;3;2"},
+            {"hoverBG", "/asterbound/modicon.png?crop=0;0;4;3"},
+            {"disabledBG", "/asterbound/modicon.png"}};
+}
+
+const GameTestRegistration LIST_SELECTION(
+    "ListWidget", "SelectionAndDisabledStateFollowRows", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto created = ListWidget::create(**context, list_test_schema());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& list = **created;
+        auto selected = list.add_item();
+        auto disabled = list.add_item();
+        ASSERT_TRUE(selected && disabled);
+        auto background = (*disabled)->require_child<ImageWidget>("background");
+        ASSERT_TRUE(background);
+        ASSERT_TRUE(list.set_enabled(1, false));
+        ASSERT_TRUE(list.set_selected(0));
+        auto inserted = list.add_item(std::size_t{0});
+        ASSERT_TRUE(inserted);
+        EXPECT_EQ(list.selected_item(), 1u);
+        ASSERT_TRUE(list.set_selected(2));
+        EXPECT_EQ(list.selected_widget(), *selected);
+        ASSERT_TRUE(list.remove_item(*inserted));
+        EXPECT_EQ(list.selected_item(), 0u);
+        ASSERT_TRUE(list.set_selected(1));
+        EXPECT_EQ(list.selected_widget(), *selected);
+
+        // Removing the selection must not reset the next row's disabled image.
+        ASSERT_TRUE(list.remove_item(*selected));
+        EXPECT_FALSE(list.selected_widget());
+        EXPECT_EQ((*background)->size(), Vec2I(16, 16));
+        ASSERT_TRUE(list.set_selected(0));
+        EXPECT_FALSE(list.selected_widget());
+        ASSERT_TRUE(list.clear());
+        auto replacement = list.add_item();
+        ASSERT_TRUE(replacement);
+        ASSERT_TRUE(list.set_selected(0));
+        EXPECT_EQ(list.selected_widget(), *replacement);
+    });
+
+const GameTestRegistration LIST_LUA_CHILDREN(
+    "ListWidget", "LuaGenericRemovalAndReparentingKeepSelectionValid", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto owner = std::make_shared<Widget>(**context);
+        auto list = ListWidget::create(**context, list_test_schema());
+        ASSERT_TRUE(list && owner->add_child("list", *list));
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine) << engine.error().what();
+        auto lua = (*engine)->create_context();
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto callbacks = lua_bindings::make_widget_callbacks(**context, *owner);
+        ASSERT_TRUE(callbacks && lua->set_callbacks("widget", *callbacks));
+        auto result = lua->eval<bool>(R"LUA(
+            local first = widget.addListItem("list")
+            widget.addChild("list", {type="widget", size={8,5}}, "second")
+            widget.setListSelected("list", "second")
+            widget.removeChild("list", first)
+            assert(widget.getListSelected("list") == "second")
+            assert(widget.getSize("list")[2] == 6)
+            widget.removeChild("list", "second")
+            assert(widget.getListSelected("list") == nil)
+            local row = widget.addListItem("list")
+            widget.setListSelected("list", row)
+            widget.removeAllChildren("list")
+            assert(widget.getListSelected("list") == nil and widget.getSize("list")[2] == 0)
+            row = widget.addListItem("list")
+            widget.setListSelected("list", row)
+            return widget.getListSelected("list") == row
+        )LUA");
+        ASSERT_TRUE(result) << result.error().what();
+        ASSERT_TRUE(*result);
+        auto row = (*list)->selected_widget();
+        ASSERT_TRUE(row && owner->add_child("moved", row));
+        EXPECT_EQ((*list)->size(), Vec2I());
+        EXPECT_EQ(lua->eval<bool>("return widget.getListSelected('list') == nil"), true);
+    });
+
+const GameTestRegistration LIST_REENTRY(
+    "ListWidget", "DisableCallbackCanClearAndReselectReplacement", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto created = ListWidget::create(**context, list_test_schema());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& list = **created;
+        auto original = list.add_item();
+        auto replacement = list.construct_widget();
+        ASSERT_TRUE(original && replacement);
+        ASSERT_TRUE(list.set_selected(0));
+        int calls{};
+        list.set_callback([&](Widget&) -> std::expected<void, StarException> {
+            ++calls;
+            if (calls == 1) {
+                EXPECT_FALSE(list.selected_widget());
+                if (auto cleared = list.clear(); !cleared)
+                    return cleared;
+                auto added = list.add_item(*replacement);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+                return list.set_selected(0);
+            }
+            EXPECT_EQ(list.selected_widget(), *replacement);
+            return {};
+        });
+        ASSERT_TRUE(list.set_enabled(0, false));
+        EXPECT_EQ(calls, 2);
+        EXPECT_FALSE((*original)->parent());
+        EXPECT_EQ(list.selected_widget(), *replacement);
+        auto background = (*replacement)->require_child<ImageWidget>("background");
+        ASSERT_TRUE(background);
+        EXPECT_EQ((*background)->size(), Vec2I(3, 2));
+    });
+
+const GameTestRegistration LIST_SCHEMA(
+    "ListWidget", "SchemaAndGeometryFailuresKeepRowsAndTemplate", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto created = ListWidget::create(**context, list_test_schema());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& list = **created;
+        auto first = list.add_item();
+        ASSERT_TRUE(first && list.set_selected(0));
+        EXPECT_FALSE(list.set_schema(JsonObject{{"spacing", JsonArray{9, 9}},
+                                                {"memberSize", JsonArray{4}}}));
+        EXPECT_FALSE(list.set_columns(0));
+        EXPECT_FALSE(list.set_columns(std::numeric_limits<std::uint64_t>::max()));
+        EXPECT_EQ(list.selected_widget(), *first);
+        auto second = list.add_item();
+        ASSERT_TRUE(second && (*second)->require_child<ImageWidget>("background"));
+        EXPECT_EQ(list.size(), Vec2I(10, 12));
+        EXPECT_EQ((*first)->relative_position(), Vec2I(0, 7));
+
+        // A single row fits, but the second would overflow the list's height.
+        constexpr int HEIGHT = std::numeric_limits<int>::max() / 2 + 1;
+        ASSERT_TRUE(list.set_schema(JsonObject{{"spacing", JsonArray{0, 0}},
+                                               {"memberSize", JsonArray{8, HEIGHT}}}));
+        std::array rows{*first, *second};
+        EXPECT_FALSE(list.add_items(rows));
+        EXPECT_FALSE((*first)->parent());
+        EXPECT_FALSE((*second)->parent());
+        EXPECT_EQ(list.size(), Vec2I());
+        ASSERT_TRUE(list.add_item(*first));
+        EXPECT_FALSE(list.add_item(*second));
+        EXPECT_EQ(list.size(), Vec2I(8, HEIGHT));
+        EXPECT_EQ((*first)->relative_position(), Vec2I());
+        EXPECT_FALSE((*second)->parent());
+    });
+
+const GameTestRegistration LIST_BATCH(
+    "ListWidget", "BatchLayoutRestoresMovedRowsAndWrapsBothWays", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        for (bool down : {false, true}) {
+            SCOPED_TRACE(down);
+            auto created = ListWidget::create(**context, list_test_schema());
+            ASSERT_TRUE(created) << created.error().what();
+            auto& list = **created;
+            list.set_fill_down(down);
+            ASSERT_TRUE(list.set_columns(2));
+            std::array<std::shared_ptr<Widget>, 3> rows;
+            for (auto& row : rows) {
+                auto item = list.construct_widget();
+                ASSERT_TRUE(item);
+                row = std::move(*item);
+            }
+            ASSERT_TRUE(rows[1]->hide());
+            ASSERT_TRUE(list.add_items(rows));
+            EXPECT_EQ(list.local_bound_rect(), down ? RectI(0, -12, 20, 0) : RectI(0, 0, 20, 12));
+            for (auto const& row : rows) {
+                auto found = list.require_child(row->name());
+                ASSERT_TRUE(found && *found == row);
+            }
+            EXPECT_EQ(rows[1]->relative_position(), Vec2I(10, down ? -6 : 7));
+            EXPECT_EQ(rows[2]->relative_position(), Vec2I(0, down ? -12 : 1));
+            rows[0]->set_position({71, 32});
+            auto fourth = list.add_item();
+            ASSERT_TRUE(fourth);
+            EXPECT_EQ(rows[0]->relative_position(), Vec2I(0, down ? -6 : 7));
+            EXPECT_EQ((*fourth)->relative_position(), Vec2I(10, down ? -12 : 1));
+            auto fifth = list.add_item();
+            ASSERT_TRUE(fifth);
+            EXPECT_EQ(rows[0]->relative_position(), Vec2I(0, down ? -6 : 13));
+            EXPECT_EQ((*fifth)->relative_position(), Vec2I(0, down ? -18 : 1));
+            ASSERT_TRUE(list.remove_item(rows[1]));
+            EXPECT_EQ(rows[2]->relative_position(), Vec2I(10, down ? -6 : 7));
+            EXPECT_EQ((*fifth)->relative_position(), Vec2I(10, down ? -12 : 1));
+        }
+    });
+
 #if defined(__linux__)
+void exercise_list_pointer(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    auto created = ListWidget::create(**context, list_test_schema());
+    ASSERT_TRUE(created) << created.error().what();
+    auto& list = **created;
+    auto lower = list.add_item();
+    auto upper = list.add_item();
+    ASSERT_TRUE(lower && upper);
+    (*upper)->set_position((*lower)->relative_position());
+    ASSERT_TRUE(list.render(list.screen_bound_rect()));
+    auto center = (*lower)->screen_bound_rect().center();
+    ASSERT_TRUE((*lower)->in_member(center) && (*upper)->in_member(center));
+    auto pixel = (Vec2F(center) + Vec2F(0.25f, 0.25f)) * (*context)->interface_scale();
+    volatile std::uint32_t infinityBits{0x7f800000u};
+    for (float x : {std::bit_cast<float>(infinityBits | 0x400000u),
+                    std::numeric_limits<float>::max()}) {
+        EXPECT_EQ(list.send_event(MouseMoveEvent{{}, {x, pixel[1]}}), false);
+        EXPECT_EQ(list.send_event(MouseButtonDownEvent{MouseButton::Left, {x, pixel[1]}}), false);
+        EXPECT_FALSE(list.selected_widget());
+    }
+
+    auto front = (*upper)->require_child<ImageWidget>("background");
+    auto back = (*lower)->require_child<ImageWidget>("background");
+    ASSERT_TRUE(front && back);
+    // The empty image accepts this layout, but measuring the next image overflows.
+    ImageWidget::Layout overflow{.scale = std::numeric_limits<float>::max(),
+                                 .maxSize = Vec2I::filled(std::numeric_limits<int>::max())};
+    auto move = [&] { return list.send_event(MouseMoveEvent{{}, pixel}); };
+    ASSERT_TRUE((*front)->set_image("", overflow));
+    EXPECT_FALSE(move());
+    ASSERT_TRUE((*front)->set_scale(1));
+    ASSERT_EQ(move(), false);
+    EXPECT_EQ((*front)->size(), Vec2I(4, 3));
+    EXPECT_EQ((*back)->size(), Vec2I(4, 3));
+    ASSERT_TRUE((*front)->set_image("/asterbound/modicon.png"));
+    ASSERT_EQ(move(), false);
+    EXPECT_EQ((*front)->size(), Vec2I(4, 3));
+    auto click = [&] { return list.send_event(MouseButtonDownEvent{MouseButton::Left, pixel}); };
+    ASSERT_EQ(click(), true);
+    EXPECT_EQ(list.selected_widget(), *upper);
+    ASSERT_TRUE((*upper)->hide());
+    ASSERT_EQ(click(), true);
+    EXPECT_EQ(list.selected_widget(), *lower);
+    ASSERT_TRUE((*front)->set_image("", overflow));
+    EXPECT_FALSE(list.set_enabled(1, false));
+    ASSERT_TRUE((*front)->set_scale(1));
+    ASSERT_TRUE(list.set_enabled(1, false));
+    EXPECT_EQ((*front)->size(), Vec2I(16, 16));
+    ASSERT_TRUE(list.set_selected(1));
+    EXPECT_EQ(list.selected_widget(), *lower);
+}
+
+const GameTestRegistration LIST_POINTER(
+    "ListWidget", "OverlappingHoverInvalidMouseAndImageRetry", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_list_pointer);
+    });
+
 void exercise_radio_images(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
     ASSERT_TRUE(directory);

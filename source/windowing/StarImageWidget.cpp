@@ -6,6 +6,7 @@ import star.vector;
 import star.rect;
 import star.list;
 import star.string;
+import star.directives;
 import star.asset_path;
 import star.drawable;
 import star.image_metadata_database;
@@ -17,6 +18,23 @@ import star.image_widget;
 
 namespace Star {
 namespace {
+
+// A set_image source has at most one directives group entry, retaining the
+// original '?' suffix. Compare its parts without joining or parsing another path.
+bool matches_image(AssetPath const& source, String const& image) {
+    std::string_view remaining{image.utf8()};
+    if (!remaining.starts_with(source.basePath.utf8()))
+        return false;
+    remaining.remove_prefix(source.basePath.utf8().size());
+    if (source.subPath) {
+        if (!remaining.starts_with(':') || !remaining.substr(1).starts_with(source.subPath->utf8()))
+            return false;
+        remaining.remove_prefix(1 + source.subPath->utf8().size());
+    }
+    auto const& directives = source.directives.list();
+    return directives.empty() ? remaining.empty()
+                              : remaining == directives.front().maybe_string()->get().utf8();
+}
 
 bool valid_layout(ImageWidget::Layout const& layout) {
     return is_finite(layout.scale) && is_finite(layout.rotation) &&
@@ -111,7 +129,19 @@ std::expected<void, StarException> ImageWidget::set_image(String const& image, L
         return result;
     lastUpdate_.reset();
     baseDrawables_ = std::move(source);
+    imageSource_ = true;
     return {};
+}
+
+std::expected<void, StarException> ImageWidget::set_list_background(String const& image) {
+    // Lua may have replaced the source (including a custom drawable with the
+    // same path) or overridden its size. Reuse only our own plain image.
+    if (image.empty() && baseDrawables_.empty() && size() == Vec2I{})
+        return {};
+    if (imageSource_ && !image.empty() &&
+        matches_image(baseDrawables_.front().image_part().image, image))
+        return apply_layout_(layout_);
+    return set_image(image);
 }
 
 std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> drawables) {
@@ -135,6 +165,7 @@ std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> dra
     }
     lastUpdate_.reset();
     baseDrawables_ = std::move(drawables);
+    imageSource_ = false;
     return {};
 }
 
@@ -182,7 +213,7 @@ RectI ImageWidget::screen_bound_rect() const {
     return RectI::with_size(origin, extent);
 }
 
-std::expected<void, StarException> ImageWidget::apply_layout_(Layout layout) {
+std::expected<void, StarException> ImageWidget::apply_layout_(Layout const& layout) {
     if (baseDrawables_.empty())
         return set_drawables({}, layout);
     // Even an unchanged setter restores the measured size after widget.setSize.
@@ -194,7 +225,8 @@ std::expected<void, StarException> ImageWidget::apply_layout_(Layout layout) {
     auto epoch = (*assets)->reload_epoch();
     if (lastUpdate_ && lastUpdate_->generation == generation && lastUpdate_->epoch == epoch &&
         layout == layout_) {
-        set_size(lastUpdate_->size);
+        if (size() != lastUpdate_->size)
+            set_size(lastUpdate_->size);
         return {};
     }
     auto metadata = root.image_metadata_database();

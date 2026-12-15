@@ -46,6 +46,7 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_image(String const& image);
     [[nodiscard]] std::expected<void, StarException> set_image(String const& image,
                                                                Layout const& layout);
+    [[nodiscard]] std::expected<void, StarException> set_list_background(String const& image);
     [[nodiscard]] std::expected<String, StarException> image() const;
     [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables);
     [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables,
@@ -61,7 +62,7 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-    [[nodiscard]] std::expected<void, StarException> apply_layout_(Layout layout);
+    [[nodiscard]] std::expected<void, StarException> apply_layout_(Layout const& layout);
     [[nodiscard]] std::expected<void, StarException> transform_(ImageMetadataDatabase const& metadata,
                                                                List<Drawable> const& source,
                                                                Layout const& layout);
@@ -69,6 +70,7 @@ private:
     List<Drawable> transformed_;
     Layout layout_;
     Vec2I offset_{};
+    bool imageSource_{};
     struct LayoutRevision {
         std::uint64_t generation;
         std::uint64_t epoch;

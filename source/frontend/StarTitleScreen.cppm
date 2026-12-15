@@ -87,7 +87,7 @@ enum class TitleState {
     Quit
 };
 
-class TitleScreen {
+class TitleScreen : public std::enable_shared_from_this<TitleScreen> {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<TitleScreen>, StarException>
     create(GuiContext& context, std::shared_ptr<PlayerStorage> playerStorage,
@@ -160,7 +160,10 @@ private:
     [[nodiscard]] std::expected<void, StarException> switch_state_(TitleState titleState);
     [[nodiscard]] std::expected<void, StarException> back_();
 
-    [[nodiscard]] std::expected<void, StarException> populate_server_list_(ListWidget& list);
+    [[nodiscard]] std::expected<void, StarException>
+    populate_server_list_(ListWidget& list, Json const& servers);
+    [[nodiscard]] std::expected<void, StarException> save_server_list_(ListWidget& list, Json servers);
+    [[nodiscard]] std::expected<void, StarException> select_server_(ListWidget& list);
 
     float interface_scale_() const;
 

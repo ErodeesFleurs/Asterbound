@@ -95,11 +95,13 @@ std::expected<void, StarException> ModsMenu::init_() {
     if (!modList)
         return std::unexpected(std::move(modList.error()));
     modList_ = std::move(*modList);
+    std::vector<std::shared_ptr<Widget>> rows;
+    rows.reserve(assetsSources_.size());
     for (auto const& assetsSource : assetsSources_) {
         auto metadata = (*assets)->asset_source_metadata(assetsSource);
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto listItem = modList_->add_item();
+        auto listItem = modList_->construct_widget();
         if (!listItem)
             return std::unexpected(std::move(listItem.error()));
         auto modName = (*listItem)->require_child<LabelWidget>("name");
@@ -120,7 +122,10 @@ std::expected<void, StarException> ModsMenu::init_() {
             if (auto result = (*icon)->set_image(*image); !result)
                 return std::unexpected(std::move(result.error()));
         }
+        rows.push_back(std::move(*listItem));
     }
+    if (auto added = modList_->add_items(rows); !added)
+        return added;
 
     for (auto const& [name, member] :
          {std::pair{String("modname"), &ModsMenu::modName_},

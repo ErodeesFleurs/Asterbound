@@ -460,7 +460,8 @@ std::expected<void, StarException> TeleportDialog::initialize_(Request request) 
             if (!setup)
                 return std::unexpected(std::move(setup.error()));
             if (bookmark == currentLocation_) {
-                auto disabled = (*destList)->set_enabled((*destList)->item_position(*entry), false);
+                // setup_bookmark_entry only updates children of the just-appended row.
+                auto disabled = (*destList)->set_enabled((*destList)->list_size() - 1, false);
                 if (!disabled)
                     return std::unexpected(std::move(disabled.error()));
                 auto editButton = (*entry)->fetch_child<ButtonWidget>("editButton");

@@ -216,7 +216,7 @@ protected:
     String widgetName;
     List<std::shared_ptr<Widget>> members;
     StringMap<std::shared_ptr<Widget>> memberHash;
-    Vec2I memberSize;
+    bool childPositionChanged{};
     bool focused;
     bool doScissor;
     bool container;

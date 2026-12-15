@@ -747,16 +747,15 @@ std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selection
     if (auto result = guiList_->clear(); !result)
         return std::unexpected(std::move(result.error()));
 
+    std::vector<std::shared_ptr<Widget>> rows;
+    rows.reserve(listing->recipes.size());
     std::size_t restoredSelection = npos;
     bool selectedAvailable = false;
     for (std::size_t row = 0; row < listing->recipes.size(); ++row) {
         auto const& recipe = listing->recipes[row];
         auto widget = recipeWidgets_.value_right(recipe);
-        if (widget) {
-            if (auto added = guiList_->add_item(widget); !added)
-                return std::unexpected(std::move(added.error()));
-        } else {
-            auto added = guiList_->add_item();
+        if (!widget) {
+            auto added = guiList_->construct_widget();
             if (!added)
                 return std::unexpected(std::move(added.error()));
             widget = std::move(*added);
@@ -773,7 +772,10 @@ std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selection
             restoredSelection = row;
             selectedAvailable = available && !recipe.is_null();
         }
+        rows.push_back(std::move(widget));
     }
+    if (auto added = guiList_->add_items(rows); !added)
+        return added;
 
     // Restore only after every row exists; setSelected can invoke a callback.
     if (restoredSelection != npos) {

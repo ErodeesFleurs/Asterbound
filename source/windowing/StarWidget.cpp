@@ -243,6 +243,8 @@ void Widget::enable_scissoring() {
 }
 
 void Widget::set_position(Vec2I const& position) {
+    if (parentWidget && localPosition != position)
+        parentWidget->get().childPositionChanged = true;
     localPosition = position;
 }
 

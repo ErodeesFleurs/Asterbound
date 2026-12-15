@@ -691,16 +691,17 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
     }
     itemList_ = std::move(availableItems);
 
-    for (auto itemConfig : itemList_) {
-        auto addItemResult649 = itemGuiList_->add_item();
-        if (!addItemResult649)
-            return std::unexpected(std::move(addItemResult649.error()));
-        auto widget = std::move(*addItemResult649);
-        auto setupWidgetResult650 = setup_widget_(widget, itemConfig);
-        if (!setupWidgetResult650)
-            return std::unexpected(std::move(setupWidgetResult650.error()));
+    std::vector<std::shared_ptr<Widget>> rows;
+    rows.reserve(itemList_.size());
+    for (auto const& itemConfig : itemList_) {
+        auto widget = itemGuiList_->construct_widget();
+        if (!widget)
+            return std::unexpected(std::move(widget.error()));
+        if (auto setup = setup_widget_(*widget, itemConfig); !setup)
+            return setup;
+        rows.push_back(std::move(*widget));
     }
-    return {};
+    return itemGuiList_->add_items(rows);
 }
 
 std::expected<void, StarException>
