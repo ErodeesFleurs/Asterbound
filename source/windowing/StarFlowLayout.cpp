@@ -74,14 +74,17 @@ std::expected<void, StarException> FlowLayout::update_layout() {
 }
 
 void FlowLayout::set_spacing(Vec2I const& spacing) {
+    childPositionChanged |= spacing_ != spacing;
     spacing_ = spacing;
 }
 
 void FlowLayout::set_wrapping(bool wrap) {
+    childPositionChanged |= wrap_ != wrap;
     wrap_ = wrap;
 }
 
 void FlowLayout::set_fit_height(bool fit) {
+    childPositionChanged |= fitHeight_ != fit;
     fitHeight_ = fit;
 }
 

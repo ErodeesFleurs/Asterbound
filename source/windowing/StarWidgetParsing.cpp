@@ -1287,81 +1287,70 @@ WidgetParser::large_char_plate_handler(String const& name, Json const& config) {
 
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::tab_set_handler(String const& name, Json const& config) {
-    TabSetConfig tabSetConfig;
-    auto tabButtonBaseImage = config.get_string("tabButtonBaseImage");
-    if (!tabButtonBaseImage)
-        return std::unexpected(std::move(tabButtonBaseImage.error()));
-    tabSetConfig.tabButtonBaseImage = std::move(*tabButtonBaseImage);
-    auto tabButtonHoverImage = config.get_string("tabButtonHoverImage");
-    if (!tabButtonHoverImage)
-        return std::unexpected(std::move(tabButtonHoverImage.error()));
-    tabSetConfig.tabButtonHoverImage = std::move(*tabButtonHoverImage);
-    auto tabButtonPressedImage =
-        config.get_string("tabButtonPressedImage", tabSetConfig.tabButtonHoverImage);
-    if (!tabButtonPressedImage)
-        return std::unexpected(std::move(tabButtonPressedImage.error()));
-    tabSetConfig.tabButtonPressedImage = std::move(*tabButtonPressedImage);
-    auto tabButtonBaseImageSelected =
-        config.get_string("tabButtonBaseImageSelected", tabSetConfig.tabButtonBaseImage);
-    if (!tabButtonBaseImageSelected)
-        return std::unexpected(std::move(tabButtonBaseImageSelected.error()));
-    tabSetConfig.tabButtonBaseImageSelected = std::move(*tabButtonBaseImageSelected);
-    auto tabButtonHoverImageSelected =
-        config.get_string("tabButtonHoverImageSelected", tabSetConfig.tabButtonHoverImage);
-    if (!tabButtonHoverImageSelected)
-        return std::unexpected(std::move(tabButtonHoverImageSelected.error()));
-    tabSetConfig.tabButtonHoverImageSelected = std::move(*tabButtonHoverImageSelected);
-    auto tabButtonPressedImageSelected =
-        config.get_string("tabButtonPressedImageSelected",
-                          tabSetConfig.tabButtonHoverImageSelected);
-    if (!tabButtonPressedImageSelected)
-        return std::unexpected(std::move(tabButtonPressedImageSelected.error()));
-    tabSetConfig.tabButtonPressedImageSelected = std::move(*tabButtonPressedImageSelected);
-    auto assets = context.root().assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto defaultPressedOffset = (*assets)->json("/interface.config:buttonPressedOffset");
-    if (!defaultPressedOffset)
-        return std::unexpected(std::move(defaultPressedOffset.error()));
-    auto pressedOffsetConfig = config.get("tabButtonPressedOffset", *defaultPressedOffset);
-    if (!pressedOffsetConfig)
-        return std::unexpected(std::move(pressedOffsetConfig.error()));
-    auto pressedOffset = json_to_vec2i(*pressedOffsetConfig);
-    if (!pressedOffset)
-        return std::unexpected(std::move(pressedOffset.error()));
-    tabSetConfig.tabButtonPressedOffset = *pressedOffset;
-    auto tabButtonTextOffset = config.opt("tabButtonTextOffset");
-    if (!tabButtonTextOffset)
-        return std::unexpected(std::move(tabButtonTextOffset.error()));
-    if (*tabButtonTextOffset) {
-        auto tabButtonTextOffsetVector = json_to_vec2i(**tabButtonTextOffset);
-        if (!tabButtonTextOffsetVector)
-            return std::unexpected(std::move(tabButtonTextOffsetVector.error()));
-        tabSetConfig.tabButtonTextOffset = *tabButtonTextOffsetVector;
-    } else {
-        tabSetConfig.tabButtonTextOffset = Vec2I{};
+    TabSetConfig style;
+    auto image = [&](std::string_view key, String& target,
+                     std::optional<std::reference_wrapper<String const>> fallback = {})
+        -> std::expected<void, StarException> {
+        auto value = config.find(key);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (fallback && (!*value || (*value)->get().is_null())) {
+            target = fallback->get();
+            return {};
+        }
+        if (!*value)
+            return std::unexpected(GuiException::format("Missing tab image: {}", key));
+        auto path = (*value)->get().string_ref();
+        if (!path)
+            return std::unexpected(std::move(path.error()));
+        target = path->get();
+        return {};
+    };
+    auto& normal = style.normal;
+    auto& selected = style.selected;
+    if (auto r = image("tabButtonBaseImage", normal.base); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = image("tabButtonHoverImage", normal.hover); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = image("tabButtonPressedImage", normal.pressed, std::cref(normal.hover)); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = image("tabButtonBaseImageSelected", selected.base, std::cref(normal.base)); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = image("tabButtonHoverImageSelected", selected.hover, std::cref(normal.hover)); !r)
+        return std::unexpected(std::move(r.error()));
+    if (auto r = image("tabButtonPressedImageSelected", selected.pressed, std::cref(selected.hover)); !r)
+        return std::unexpected(std::move(r.error()));
+    auto pressed = config.find("tabButtonPressedOffset");
+    if (!pressed)
+        return std::unexpected(std::move(pressed.error()));
+    if (*pressed) {
+        auto offset = json_to_vec2i((*pressed)->get());
+        if (!offset)
+            return std::unexpected(std::move(offset.error()));
+        style.pressedOffset = *offset;
     }
-    auto tabButtonSpacing = config.opt("tabButtonSpacing");
-    if (!tabButtonSpacing)
-        return std::unexpected(std::move(tabButtonSpacing.error()));
-    if (*tabButtonSpacing) {
-        auto tabButtonSpacingVector = json_to_vec2i(**tabButtonSpacing);
-        if (!tabButtonSpacingVector)
-            return std::unexpected(std::move(tabButtonSpacingVector.error()));
-        tabSetConfig.tabButtonSpacing = *tabButtonSpacingVector;
-    } else {
-        tabSetConfig.tabButtonSpacing = Vec2I{};
+    for (auto [key, target] : {std::pair{"tabButtonTextOffset", std::ref(style.textOffset)},
+                               std::pair{"tabButtonSpacing", std::ref(style.spacing)}}) {
+        auto value = config.find(std::string_view(key));
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (*value && !(*value)->get().is_null()) {
+            auto offset = json_to_vec2i((*value)->get());
+            if (!offset)
+                return std::unexpected(std::move(offset.error()));
+            target.get() = *offset;
+        }
     }
-    auto tabSetResult = TabSetWidget::create(context, tabSetConfig);
+    auto tabSetResult = TabSetWidget::create(context, std::move(style));
     if (!tabSetResult)
         return std::unexpected(std::move(tabSetResult.error()));
     auto tabSet = std::move(*tabSetResult);
     if (auto applied = apply_common_(*tabSet, config); !applied)
         return std::unexpected(std::move(applied.error()));
-    auto tabsConfig = config.get("tabs");
+    auto tabsConfig = json_detail::require_field(config, "tabs");
     if (!tabsConfig)
         return std::unexpected(std::move(tabsConfig.error()));
-    auto tabs = tabsConfig->array_ref();
+    auto tabs = tabsConfig->get().array_ref();
     if (!tabs)
         return std::unexpected(std::move(tabs.error()));
     for (auto const& entry : tabs->get()) {
@@ -1371,13 +1360,13 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
         auto widget = construct_page_(children->get());
         if (!widget)
             return std::unexpected(std::move(widget.error()));
-        auto tabName = entry.get_string("tabName");
+        auto tabName = json_detail::string_field(entry, "tabName");
         if (!tabName)
             return std::unexpected(std::move(tabName.error()));
-        auto tabTitle = entry.get_string("tabTitle");
+        auto tabTitle = json_detail::string_field(entry, "tabTitle");
         if (!tabTitle)
             return std::unexpected(std::move(tabTitle.error()));
-        auto result3 = tabSet->add_tab(*tabName, std::move(*widget), *tabTitle,
+        auto result3 = tabSet->add_tab(tabName->get(), std::move(*widget), tabTitle->get(),
                                        buttonBatch_->get().defaults());
         if (!result3)
             return std::unexpected(std::move(result3.error()));

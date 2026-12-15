@@ -252,6 +252,7 @@ private:
     [[nodiscard]] std::expected<KeyboardCapturer, StarException> active_capturer_() const;
     friend class Pane;
     friend class StackWidget;
+    friend class TabSetWidget;
     void changing_children_();
     void stop_traversals_() noexcept;
 };

@@ -359,25 +359,21 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     auto findChildResult596 = find_child<TabSetWidget>("buySellTabs");
     if (!findChildResult596)
         return std::unexpected(std::move(findChildResult596.error()));
+    if (!*findChildResult596)
+        return std::unexpected(GuiException("Merchant requires a buySellTabs tab set"));
     tabSet_ = std::move(*findChildResult596);
-    tabSet_->set_callback([this](Widget&) -> std::expected<void, StarException> {
-        auto bgResult = get_bg();
-        if (tabSet_->selected_tab() == 0) {
-            auto getStringResult597 = settings_.get_string("buyBody");
-            if (!getStringResult597)
-                return std::unexpected(std::move(getStringResult597.error()));
-            bgResult.body = std::move(*getStringResult597);
-        } else {
-            auto getStringResult598 = settings_.get_string("sellBody");
-            if (!getStringResult598)
-                return std::unexpected(std::move(getStringResult598.error()));
-            bgResult.body = std::move(*getStringResult598);
-        }
-        auto setBGResult599 = set_bg(bgResult);
-        if (!setBGResult599)
-            return std::unexpected(std::move(setBGResult599.error()));
-
-        return {};
+    tabSet_->set_callback([owner = std::weak_ptr(as<MerchantPane>(shared_from_this()))](Widget&)
+                              -> std::expected<void, StarException> {
+        auto pane = owner.lock();
+        if (!pane)
+            return std::unexpected(GuiException("Merchant tab owner no longer exists"));
+        auto body = pane->tabSet_->selected_tab() == 0 ? pane->settings_.get_string("buyBody")
+                                                      : pane->settings_.get_string("sellBody");
+        if (!body)
+            return std::unexpected(std::move(body.error()));
+        auto background = pane->get_bg();
+        background.body = std::move(*body);
+        return pane->set_bg(background);
     });
     auto findChildResult600 = find_child<ListWidget>("itemList");
     if (!findChildResult600)

@@ -142,6 +142,7 @@ import star.graphics_menu;
 import star.label_widget;
 import star.gui_reader;
 import star.scroll_area;
+import star.tab_set;
 import star.slider_bar;
 import star.large_char_plate_widget;
 import star.ordered_set;
@@ -5010,6 +5011,11 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
     ASSERT_TRUE(created) << created.error().what();
     Pane& pane = **created;
     ASSERT_TRUE(pane.displayed());
+    auto merchantTabs = pane.find_child<TabSetWidget>("buySellTabs");
+    ASSERT_TRUE(merchantTabs && *merchantTabs);
+    ASSERT_TRUE((*merchantTabs)->tab_select(1));
+    EXPECT_EQ((*merchantTabs)->selected_tab(), 1u);
+    ASSERT_TRUE((*merchantTabs)->tab_select(0));
     auto list = pane.find_child<ListWidget>("itemList");
     auto count = pane.find_child<TextBoxWidget>("tbCount");
     auto total = pane.find_child<LabelWidget>("lblBuyTotal");
@@ -6137,6 +6143,33 @@ void exercise_scroll_buttons(GameTest& fixture, Application const& application) 
     EXPECT_EQ((*bar)->size(), Vec2I(22, 11));
     EXPECT_EQ((*bar)->position(), Vec2I(0, 9));
     EXPECT_EQ((*pages)->size(), Vec2I(22, 9));
+
+    auto control = as<TabSetWidget>(*tabs);
+    ASSERT_TRUE(control);
+    (*first)->set_size({15, 11});
+    ASSERT_TRUE(control->render(RectI(0, 0, 60, 50)));
+    EXPECT_EQ((*second)->position(), Vec2I());
+    EXPECT_EQ((*first)->position(), Vec2I(0, 10));
+    int notifications{};
+    control->set_callback([&](Widget&) -> std::expected<void, StarException> {
+        ++notifications;
+        control->set_callback({});
+        return control->tab_select(1);
+    });
+    ASSERT_TRUE(click(**second));
+    EXPECT_TRUE((*second)->is_checked());
+    EXPECT_EQ(notifications, 0);
+    ASSERT_TRUE(click(**first));
+    EXPECT_EQ(notifications, 1);
+    EXPECT_EQ(control->selected_tab(), 1u);
+    EXPECT_TRUE((*second)->is_checked());
+    ASSERT_TRUE((*bar)->remove_child_at(0));
+    ASSERT_TRUE((*bar)->add_child_at("0", std::make_shared<Widget>(**context), 0));
+    EXPECT_FALSE(control->tab_select(0));
+    EXPECT_FALSE(click(**first));
+    EXPECT_EQ(control->selected_tab(), 1u);
+    auto current = (*pages)->require_child("second");
+    ASSERT_TRUE(current && (*current)->visibility());
 }
 
 const GameTestRegistration SCROLL_BUTTONS("ScrollArea", "IndependentClicksCancellationAndTabImages",
