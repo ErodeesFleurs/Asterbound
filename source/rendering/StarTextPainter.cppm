@@ -103,6 +103,8 @@ public:
     set_text_style(TextStyle const& textStyle);
     [[nodiscard]] std::expected<void, StarException> clear_text_style();
     [[nodiscard]] std::expected<void, StarException> reload_fonts();
+    // Refresh pending changes before identifying the installed font set, even across painters.
+    [[nodiscard]] std::expected<std::uint64_t, StarException> font_revision();
 
     void cleanup(std::int64_t textureTimeout);
     [[nodiscard]] std::expected<void, StarException> apply_commands(StringView unsplitCommands);
@@ -118,16 +120,33 @@ private:
     apply_measurement_commands_(MeasurementFonts& fonts, std::string_view commands) const;
     [[nodiscard]] std::expected<int, StarException>
     string_width_(StringView text, unsigned charLimit, MeasurementFonts fonts) const;
-    struct LayoutLine {
-        StringView text;
-        std::optional<unsigned> width;
+    struct LineMetrics {
+        std::size_t glyphs;
+        unsigned width;
     };
+    struct LayoutLine {
+        std::size_t offset, length, firstGlyph;
+        LineMetrics metrics;
+    };
+    struct TextLayout {
+        SmallVector<LayoutLine, 4> lines;
+        std::vector<unsigned> prefixWidths;
+    };
+    struct CachedLayout {
+        std::string text;
+        std::shared_ptr<Font> font;
+        unsigned fontSize{};
+        std::optional<unsigned> wrapWidth;
+        TextLayout layout;
+    };
+    using PrefixWidths = std::optional<std::reference_wrapper<std::vector<unsigned>>>;
     template <typename Visit>
     [[nodiscard]] std::expected<bool, StarException>
     split_lines_(StringView text, std::optional<std::reference_wrapper<unsigned>> wrapWidth,
-                 Visit&& visit, std::optional<unsigned> deferredWidths);
-    [[nodiscard]] std::expected<SmallVector<LayoutLine, 4>, StarException>
-    layout_lines_(StringView text, TextPositioning const& position);
+                 Visit&& visit, PrefixWidths prefixes = {});
+    [[nodiscard]] std::expected<std::reference_wrapper<TextLayout const>, StarException>
+    layout_lines_(StringView text, TextPositioning const& position,
+                  std::optional<TextLayout>& transient);
     template <typename Draw>
     [[nodiscard]] std::expected<RectF, StarException> render_batch_(Draw&& draw);
     [[nodiscard]] std::expected<RectF, StarException>
@@ -136,7 +155,7 @@ private:
     [[nodiscard]] std::expected<RectF, StarException>
     do_render_line_(StringView s, TextPositioning const& position, MeasureOnly measure,
                     std::optional<std::reference_wrapper<unsigned>> charLimit,
-                    std::optional<unsigned> knownWidth = {});
+                    std::optional<LineMetrics> metrics = {});
     [[nodiscard]] std::expected<RectF, StarException>
     do_render_glyph_(String::Char c, TextPositioning const& position, bool reallyRender,
                      std::shared_ptr<Font> const& active);
@@ -155,6 +174,9 @@ private:
     TextStyle renderSettings_;
     TextStyle savedRenderSettings_;
 
+    CachedLayout fullLayout_;
+    CachedLayout revealLayout_;
+    std::uint64_t fontRevision_{};
     bool reloadPending_ = false;
     std::shared_ptr<TrackerListener> reloadTracker_;
     ListenerSubscription reloadSubscription_;

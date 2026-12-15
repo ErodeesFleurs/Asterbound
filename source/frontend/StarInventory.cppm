@@ -124,6 +124,25 @@ private:
     std::optional<std::reference_wrapper<TechConfig const>>
     equipped_tech_config_(TechDatabase const& catalog, TechType type) const;
     [[nodiscard]] std::expected<void, StarException> update_tech_icons_();
+
+    struct StatText {
+        enum class Style { Decimal, Percentage, Protection };
+
+        Style style{Style::Decimal};
+        std::uint32_t bits{};
+        String text{};
+
+        String const& format(float value);
+    };
+
+    struct CurrencyText {
+        std::uint64_t amount{};
+        String text;
+
+        String const& format(std::uint64_t value);
+    };
+
+    [[nodiscard]] std::expected<void, StarException> update_stats_();
     [[nodiscard]] std::expected<void, StarException> update_pet_panel_();
 
     std::optional<std::reference_wrapper<MainInterface>> parent_;
@@ -155,6 +174,15 @@ private:
     std::array<TechIconBinding, TECH_TYPE_NAMES.size()> techIcons_;
     std::weak_ptr<TechDatabase const> techIconCatalog_;
 
+    StatText healthText_;
+    StatText energyText_;
+    StatText weaponText_{StatText::Style::Percentage};
+    StatText defenseText_{StatText::Style::Protection};
+    CurrencyText moneyText_;
+    CurrencyText essenceText_;
+
+    StatText petAttackText_;
+    StatText petDefenseText_;
     std::weak_ptr<ImageWidget> petPortraitWidget_;
     std::weak_ptr<Companion const> petPortraitCompanion_;
 };

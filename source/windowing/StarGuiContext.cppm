@@ -169,6 +169,7 @@ public:
     set_text_style(TextStyle const& textStyle, float pixelRatio);
     [[nodiscard]] std::expected<std::reference_wrapper<TextStyle>, StarException>
     set_text_style(TextStyle const& textStyle);
+    [[nodiscard]] std::expected<TextStyle, StarException> label_style();
     [[nodiscard]] std::expected<void, StarException> clear_text_style();
     [[nodiscard]] std::expected<void, StarException> set_line_spacing(float lineSpacing);
     [[nodiscard]] std::expected<int, StarException> string_width(String const& s);
@@ -207,6 +208,8 @@ private:
 
     std::shared_ptr<AssetTextureGroup> textureCollection_;
     std::shared_ptr<TextPainter> textPainter_;
+    std::unique_ptr<TextStyle> labelStyle_;
+    std::uint64_t labelStyleRevision_{};
     std::unique_ptr<DrawablePainter> drawablePainter_;
 
     KeyBindings keyBindings_;

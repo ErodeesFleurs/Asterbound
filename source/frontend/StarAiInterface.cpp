@@ -308,14 +308,25 @@ std::expected<void, StarException> AiInterface::update(float dt) {
 }
 
 std::expected<void, StarException> AiInterface::update_breadcrumbs_(AiPages page) {
+    bool const detail = page == AiPages::MissionPage || page == AiPages::CrewPage;
+    bool const home = page == AiPages::StatusPage;
+    if (auto refreshed = homeBreadcrumbWidget_->refresh_layout(); !refreshed)
+        return refreshed;
+    if (!home) {
+        if (auto refreshed = pageBreadcrumbWidget_->refresh_layout(); !refreshed)
+            return refreshed;
+    }
+    if (detail) {
+        if (auto refreshed = itemBreadcrumbWidget_->refresh_layout(); !refreshed)
+            return refreshed;
+    }
+
     // Home breadcrumb
     auto width = homeBreadcrumbWidget_->size()[0];
     width += breadcrumbLeftPadding_ + breadcrumbRightPadding_;
     homeBreadcrumbBackground_->set_size(Vec2I(width, homeBreadcrumbBackground_->size()[1]));
 
     // Middle breadcrumb
-    bool detail = page == AiPages::MissionPage || page == AiPages::CrewPage;
-    bool home = page == AiPages::StatusPage;
     if (!home) {
         Vec2I pagePosition = homeBreadcrumbBackground_->position() + Vec2I(width, 0);
         pageBreadcrumbWidget_->set_position(

@@ -705,6 +705,27 @@ GuiContext::set_text_style(TextStyle const& textStyle) {
     return set_text_style(textStyle, interface_scale());
 }
 
+std::expected<TextStyle, StarException> GuiContext::label_style() {
+    auto textures = asset_texture_group();
+    if (!textures)
+        return std::unexpected(std::move(textures.error()));
+    auto revision = textures->get().revision();
+    if (!labelStyle_ || revision != labelStyleRevision_) {
+        auto assets = root_.assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto json = (*assets)->json("/interface.config:labelTextStyle");
+        if (!json)
+            return std::unexpected(std::move(json.error()));
+        auto style = TextStyle::create(*json);
+        if (!style)
+            return std::unexpected(std::move(style.error()));
+        labelStyle_ = std::make_unique<TextStyle>(std::move(*style));
+        labelStyleRevision_ = revision;
+    }
+    return *labelStyle_;
+}
+
 std::expected<void, StarException> GuiContext::clear_text_style() {
     auto painter = text_painter();
     if (!painter)

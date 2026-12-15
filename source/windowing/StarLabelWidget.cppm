@@ -1,47 +1,14 @@
 module;
 import std;
 import star.type_identity;
-import star.json;
-
-import star.casting;
-import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
+import star.vector;
 import star.rect;
-import star.application_controller;
 import star.color;
-import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
 import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 
@@ -59,15 +26,24 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<LabelWidget>, StarException>
     create(GuiContext& context, String text = {}, Color const& color = Color::PALETTE_WHITE,
-           HorizontalAnchor const& hAnchor = HorizontalAnchor::LeftAnchor,
-           VerticalAnchor const& vAnchor = VerticalAnchor::BottomAnchor,
+           HorizontalAnchor hAnchor = HorizontalAnchor::LeftAnchor,
+           VerticalAnchor vAnchor = VerticalAnchor::BottomAnchor,
            std::optional<unsigned> wrapWidth = {}, std::optional<float> lineSpacing = {});
 
-    String const& text() const;
-    std::optional<unsigned> get_text_char_limit() const;
-    [[nodiscard]] std::expected<void, StarException> set_text(String newText);
+    [[nodiscard]] static std::expected<std::shared_ptr<LabelWidget>, StarException>
+    create_styled(GuiContext& context, String text, TextStyle style, TextPositioning positioning);
+
+    [[nodiscard]] String const& text() const noexcept {
+        return text_;
+    }
+    [[nodiscard]] std::optional<unsigned> get_text_char_limit() const noexcept {
+        return positioning_.charLimit;
+    }
+    [[nodiscard]] std::expected<void, StarException> refresh_layout();
+    [[nodiscard]] std::expected<void, StarException> set_text(String const& text);
+    [[nodiscard]] std::expected<void, StarException> set_text(String&& text);
     [[nodiscard]] std::expected<void, StarException> set_limited_text(String newText,
-                                                                     unsigned charLimit);
+                                                                      unsigned charLimit);
     [[nodiscard]] std::expected<void, StarException> set_font_size(int fontSize);
     void set_font_mode(FontMode fontMode);
     void set_color(Color newColor);
@@ -83,23 +59,35 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_text_style(TextStyle const& style);
     [[nodiscard]] std::expected<void, StarException> set_font(String const& font);
 
+    void set_size(Vec2I const& size) override {
+        explicitSize_ = true;
+        Widget::set_size(size);
+    }
+    void restore_intrinsic_size() {
+        explicitSize_ = false;
+        Widget::set_size(textRegion_.size());
+    }
     RectI relative_bound_rect() const override;
 protected:
     RectI get_scissor_rect() const override;
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-    LabelWidget(GuiContext& context, HorizontalAnchor hAnchor, VerticalAnchor vAnchor,
-                std::optional<unsigned> wrapWidth);
-    [[nodiscard]] std::expected<void, StarException> update_text_region_();
+    explicit LabelWidget(GuiContext& context) : Widget(context) {}
+    [[nodiscard]] std::expected<void, StarException> measure_(String const& text,
+                                                              TextStyle const& style,
+                                                              TextPositioning const& position,
+                                                              bool refresh = false);
 
+    [[nodiscard]] std::expected<void, StarException>
+    set_positioning_(TextPositioning const& position);
+
+    bool explicitSize_{};
     String text_;
     TextStyle style_;
-    HorizontalAnchor hAnchor_;
-    VerticalAnchor vAnchor_;
-    std::optional<unsigned> wrapWidth_;
-    std::optional<float> lineSpacing_;
-    std::optional<unsigned> textCharLimit_;
+    TextPositioning positioning_;
     RectI textRegion_;
+    std::uint64_t fontRevision_{};
+    float scale_{};
 };
 
 }  // namespace Star

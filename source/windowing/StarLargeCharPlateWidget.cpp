@@ -259,17 +259,7 @@ std::expected<bool, StarException> LargeCharPlateWidget::setup_draw_region(RectI
 }
 
 std::expected<void, StarException> LargeCharPlateWidget::refresh_name_() {
-    auto const& name = player_ ? player_->identity().name : createCharText_;
-    auto const revision = image_revision();
-    if (bindingRevision_ == revision && playerName_->text() == name)
-        return {};
-
-    // LabelWidget stores text before measuring it, so equality alone cannot indicate success.
-    bindingRevision_.reset();
-    if (auto measured = playerName_->set_text(name); !measured)
-        return measured;
-    bindingRevision_ = revision;
-    return {};
+    return playerName_->set_text(player_ ? player_->identity().name : createCharText_);
 }
 
 std::expected<void, StarException> LargeCharPlateWidget::render_impl() {
@@ -344,7 +334,10 @@ LargeCharPlateWidget::set_player(std::shared_ptr<Player> player) {
     mode_->set_color(Color::rgb(*modeColor));
     modeName_->set_color(player_ ? regularTextColor_ : disabledTextColor_);
     playerName_->set_color(player_ ? regularTextColor_ : createCharTextColor_);
-    return refresh_name_();
+    if (auto refreshed = refresh_name_(); !refreshed)
+        return refreshed;
+    bindingRevision_ = image_revision();
+    return {};
 }
 
 std::expected<void, StarException>

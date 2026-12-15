@@ -1045,51 +1045,55 @@ WidgetParser::label_handler(String const& name, Json const& config) {
     auto anchors = widget_anchors(config, VerticalAnchor::BottomAnchor);
     if (!anchors)
         return std::unexpected(std::move(anchors.error()));
-    auto labelResult = LabelWidget::create(context, *text, color, anchors->first, anchors->second);
-    if (!labelResult)
-        return std::unexpected(std::move(labelResult.error()));
-    auto label = std::move(*labelResult);
-    if (auto applied = apply_common_(*label, config); !applied)
-        return std::unexpected(std::move(applied.error()));
-    if (auto field = fields.find_ref("fontSize")) {
-        auto size = field->get().to_int();
-        if (!size)
-            return std::unexpected(std::move(size.error()));
-        if (auto set = label->set_font_size(*size); !set)
-            return std::unexpected(std::move(set.error()));
-    }
-    if (auto field = fields.find_ref("wrapWidth")) {
-        auto width = field->get().to_int();
-        if (!width)
-            return std::unexpected(std::move(width.error()));
-        if (auto set = label->set_wrap_width(*width); !set)
-            return std::unexpected(std::move(set.error()));
-    }
-    if (auto field = fields.find_ref("charLimit")) {
-        auto limit = field->get().to_int();
-        if (!limit)
-            return std::unexpected(std::move(limit.error()));
-        if (auto set = label->set_text_char_limit(*limit); !set)
-            return std::unexpected(std::move(set.error()));
+    auto style = context.label_style();
+    if (!style)
+        return std::unexpected(std::move(style.error()));
+    style->color = color.to_rgba();
+    TextPositioning position(Vec2F{}, anchors->first, anchors->second);
+    bool overridesSize = false;
+    for (std::string_view key : {"fontSize", "wrapWidth", "charLimit"}) {
+        if (auto field = fields.find_ref(key)) {
+            auto number = field->get().exact_int();
+            if (!number || !std::in_range<unsigned>(*number) || (key == "fontSize" && !*number))
+                return std::unexpected(StarException::format("Invalid label {}", key));
+            auto value = static_cast<unsigned>(*number);
+            if (key == "fontSize")
+                style->fontSize = value;
+            else if (key == "wrapWidth")
+                position.wrapWidth = value;
+            else
+                position.charLimit = value;
+            overridesSize = true;
+        }
     }
     if (auto field = fields.find_ref("lineSpacing")) {
         auto spacing = field->get().to_float();
         if (!spacing)
             return std::unexpected(std::move(spacing.error()));
-        if (auto set = label->set_line_spacing(*spacing); !set)
-            return std::unexpected(std::move(set.error()));
+        style->lineSpacing = *spacing;
+        overridesSize = true;
     }
-    for (auto [key, setter] : {std::pair{"directives", &LabelWidget::set_directives},
-                               std::pair{"font", &LabelWidget::set_font}}) {
-        if (auto field = fields.find_ref(std::string_view(key))) {
+    for (std::string_view key : {"directives", "font"}) {
+        if (auto field = fields.find_ref(key)) {
             auto value = field->get().string_ref();
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            if (auto set = ((*label).*setter)(value->get()); !set)
-                return std::unexpected(std::move(set.error()));
+            if (key == "font")
+                style->font = value->get();
+            else
+                style->directives = value->get();
+            overridesSize = true;
         }
     }
-    return finish_widget_(std::move(label), name, config);
+    auto label = LabelWidget::create_styled(context, std::move(*text), std::move(*style), position);
+    if (!label)
+        return std::unexpected(std::move(label.error()));
+    if (auto applied = apply_common_(**label, config); !applied)
+        return std::unexpected(std::move(applied.error()));
+    // Historically any label-specific setter after apply_common_ restored intrinsic size.
+    if (overridesSize)
+        (*label)->restore_intrinsic_size();
+    return finish_widget_(std::move(*label), name, config);
 }
 
 namespace {

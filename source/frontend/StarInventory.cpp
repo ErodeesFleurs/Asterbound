@@ -1057,6 +1057,72 @@ std::expected<void, StarException> InventoryPane::update_tech_icons_() {
     return {};
 }
 
+// Cache only the formatted value. A script may edit or replace the label between updates.
+String const& InventoryPane::StatText::format(float value) {
+    // Signed zeros compare equal but format differently.
+    auto const key = std::bit_cast<std::uint32_t>(value);
+    if (text.empty() || bits != key) {
+        if (style == Style::Percentage)
+            text = Star::format("{:.1f}%", value * 100);
+        else if (style == Style::Protection && value == 0)
+            text = "--";
+        else
+            text = Star::format("{:.1f}", value);
+        bits = key;
+    }
+    return text;
+}
+
+String const& InventoryPane::CurrencyText::format(std::uint64_t value) {
+    if (text.empty() || amount != value) {
+        text = Star::to_string(value);
+        amount = value;
+    }
+    return text;
+}
+
+std::expected<void, StarException> InventoryPane::update_stats_() {
+    auto updateStat = [&](String const& name, StatText& cache,
+                          std::expected<float, StarException> value)
+        -> std::expected<void, StarException> {
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        auto label = require_child<LabelWidget>(name);
+        if (!label)
+            return std::unexpected(std::move(label.error()));
+        return (*label)->set_text(cache.format(*value));
+    };
+    if (auto health = updateStat("healthtext", healthText_, player_->max_health()); !health)
+        return health;
+    if (auto energy = updateStat("energytext", energyText_, player_->max_energy()); !energy)
+        return energy;
+    if (auto weapon = updateStat("weapontext", weaponText_, player_->power_multiplier()); !weapon)
+        return weapon;
+    if (auto defense = updateStat("defensetext", defenseText_, player_->protection()); !defense)
+        return defense;
+
+    auto money = require_child<LabelWidget>("lblMoney");
+    if (!money)
+        return std::unexpected(std::move(money.error()));
+    if (auto set = (*money)->set_text(moneyText_.format(player_->currency("money"))); !set)
+        return set;
+
+    auto const essence = player_->currency("essence");
+    auto icon = require_child<ImageWidget>("imgEssenceIcon");
+    if (!icon)
+        return std::unexpected(std::move(icon.error()));
+    if (auto shown = (*icon)->set_visibility(essence > 0); !shown)
+        return shown;
+    auto label = require_child<LabelWidget>("lblEssence");
+    if (!label)
+        return std::unexpected(std::move(label.error()));
+    if (auto shown = (*label)->set_visibility(essence > 0); !shown)
+        return shown;
+    if (essence > 0)
+        return (*label)->set_text(essenceText_.format(essence));
+    return {};
+}
+
 std::expected<void, StarException> InventoryPane::update_pet_panel_() {
     auto pet = player_->companions()->first_companion("pets");
     auto portrait = require_child<ImageWidget>("companionSlot");
@@ -1111,8 +1177,8 @@ std::expected<void, StarException> InventoryPane::update_pet_panel_() {
     if (auto labeled = (*nameLabel)->set_text(std::move(*nameText)); !labeled)
         return std::unexpected(std::move(labeled.error()));
 
-    auto updateStat = [&](String const& labelName,
-                          String const& statName) -> std::expected<void, StarException> {
+    auto updateStat = [&](String const& labelName, String const& statName,
+                          StatText& cache) -> std::expected<void, StarException> {
         auto label = require_child<LabelWidget>(labelName);
         if (!label)
             return std::unexpected(std::move(label.error()));
@@ -1121,14 +1187,14 @@ std::expected<void, StarException> InventoryPane::update_pet_panel_() {
             if (!stat)
                 return std::unexpected(std::move(stat.error()));
             if (*stat)
-                return (*label)->set_text(Star::format("{:.1f}", **stat));
+                return (*label)->set_text(cache.format(**stat));
         }
         return (*label)->set_text({});
     };
-    if (auto attack = updateStat("companionAttackStat", "attack"); !attack)
-        return std::unexpected(std::move(attack.error()));
-    if (auto defense = updateStat("companionDefenseStat", "defense"); !defense)
-        return std::unexpected(std::move(defense.error()));
+    if (auto attack = updateStat("companionAttackStat", "attack", petAttackText_); !attack)
+        return attack;
+    if (auto defense = updateStat("companionDefenseStat", "defense", petDefenseText_); !defense)
+        return defense;
 
     auto healthWidget = fetch_child("companionHealthBar");
     if (!healthWidget)
@@ -1299,95 +1365,8 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
             return std::unexpected(std::move(setVisibilityResult150.error()));
     }
 
-    auto fetchChildResult151 = fetch_child<LabelWidget>("healthtext");
-    if (!fetchChildResult151)
-        return std::unexpected(std::move(fetchChildResult151.error()));
-    auto healthLabel = std::move(*fetchChildResult151);
-    auto maxHealthResult152 = player_->max_health();
-    if (!maxHealthResult152)
-        return std::unexpected(std::move(maxHealthResult152.error()));
-    auto setTextResult153 =
-        healthLabel->set_text(Star::format("{:.1f}", std::move(*maxHealthResult152)));
-    if (!setTextResult153)
-        return std::unexpected(std::move(setTextResult153.error()));
-    auto fetchChildResult154 = fetch_child<LabelWidget>("energytext");
-    if (!fetchChildResult154)
-        return std::unexpected(std::move(fetchChildResult154.error()));
-    auto energyLabel = std::move(*fetchChildResult154);
-    auto maxEnergyResult155 = player_->max_energy();
-    if (!maxEnergyResult155)
-        return std::unexpected(std::move(maxEnergyResult155.error()));
-    auto setTextResult156 =
-        energyLabel->set_text(Star::format("{:.1f}", std::move(*maxEnergyResult155)));
-    if (!setTextResult156)
-        return std::unexpected(std::move(setTextResult156.error()));
-    auto fetchChildResult157 = fetch_child<LabelWidget>("weapontext");
-    if (!fetchChildResult157)
-        return std::unexpected(std::move(fetchChildResult157.error()));
-    auto weaponLabel = std::move(*fetchChildResult157);
-    auto powerMultiplierResult158 = player_->power_multiplier();
-    if (!powerMultiplierResult158)
-        return std::unexpected(std::move(powerMultiplierResult158.error()));
-    auto setTextResult159 =
-        weaponLabel->set_text(Star::format("{:.1f}%", std::move(*powerMultiplierResult158) * 100));
-    if (!setTextResult159)
-        return std::unexpected(std::move(setTextResult159.error()));
-    auto fetchChildResult160 = fetch_child<LabelWidget>("defensetext");
-    if (!fetchChildResult160)
-        return std::unexpected(std::move(fetchChildResult160.error()));
-    auto defenseLabel = std::move(*fetchChildResult160);
-    if (player_->protection() == 0) {
-        auto setTextResult161 = defenseLabel->set_text("--");
-        if (!setTextResult161)
-            return std::unexpected(std::move(setTextResult161.error()));
-
-    } else {
-        auto setTextResult162 =
-            defenseLabel->set_text(Star::format("{:.1f}", player_->protection()));
-        if (!setTextResult162)
-            return std::unexpected(std::move(setTextResult162.error()));
-    }
-
-    auto fetchChildResult163 = fetch_child<LabelWidget>("lblMoney");
-    if (!fetchChildResult163)
-        return std::unexpected(std::move(fetchChildResult163.error()));
-    auto moneyLabel = std::move(*fetchChildResult163);
-    auto setTextResult164 = moneyLabel->set_text(Star::to_string(player_->currency("money")));
-    if (!setTextResult164)
-        return std::unexpected(std::move(setTextResult164.error()));
-
-    if (player_->currency("essence") > 0) {
-        auto fetchChildResult165 = fetch_child<ImageWidget>("imgEssenceIcon");
-        if (!fetchChildResult165)
-            return std::unexpected(std::move(fetchChildResult165.error()));
-        auto showResult166 = std::move(*fetchChildResult165)->show();
-        if (!showResult166)
-            return std::unexpected(std::move(showResult166.error()));
-        auto fetchChildResult167 = fetch_child<LabelWidget>("lblEssence");
-        if (!fetchChildResult167)
-            return std::unexpected(std::move(fetchChildResult167.error()));
-        auto essenceLabel = std::move(*fetchChildResult167);
-        auto showResult168 = essenceLabel->show();
-        if (!showResult168)
-            return std::unexpected(std::move(showResult168.error()));
-        auto setTextResult169 =
-            essenceLabel->set_text(Star::to_string(player_->currency("essence")));
-        if (!setTextResult169)
-            return std::unexpected(std::move(setTextResult169.error()));
-    } else {
-        auto fetchChildResult170 = fetch_child<ImageWidget>("imgEssenceIcon");
-        if (!fetchChildResult170)
-            return std::unexpected(std::move(fetchChildResult170.error()));
-        auto hideResult171 = std::move(*fetchChildResult170)->hide();
-        if (!hideResult171)
-            return std::unexpected(std::move(hideResult171.error()));
-        auto fetchChildResult172 = fetch_child<LabelWidget>("lblEssence");
-        if (!fetchChildResult172)
-            return std::unexpected(std::move(fetchChildResult172.error()));
-        auto hideResult173 = std::move(*fetchChildResult172)->hide();
-        if (!hideResult173)
-            return std::unexpected(std::move(hideResult173.error()));
-    }
+    if (auto stats = update_stats_(); !stats)
+        return stats;
 
     if (auto petPanel = update_pet_panel_(); !petPanel)
         return std::unexpected(std::move(petPanel.error()));

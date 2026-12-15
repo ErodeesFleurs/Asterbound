@@ -6097,6 +6097,168 @@ const GameTestRegistration ITEM_GRID_OFFSET("ItemGridWidget", "OffsetSelectionAn
                                                 run_surface_scenario(fixture, exercise_offset_grid);
                                             });
 
+void exercise_label_layout(GameTest& fixture, Application const& application) {
+    auto config = fixture.root().configuration();
+    ASSERT_TRUE(config && (*config)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(1);
+    GuiReader reader(gui);
+    JsonObject spec{{"type", "label"},
+                    {"value", "i^reset;iWWW"},
+                    {"hAnchor", "right"},
+                    {"vAnchor", "top"},
+                    {"rect", JsonArray{160, 80, 360, 120}},
+                    {"size", JsonArray{10, 10}}};
+    auto plain = reader.make_single("plain", spec);
+    ASSERT_TRUE(plain) << plain.error().what();
+    auto label = as<LabelWidget>(*plain);
+    ASSERT_TRUE(label);
+    auto const intrinsic = label->relative_bound_rect();
+    EXPECT_EQ(label->position(), Vec2I(160, 80));
+    EXPECT_EQ(label->size(), Vec2I(200, 40));
+    EXPECT_NE(intrinsic.size(), label->size());
+    ASSERT_TRUE(label->refresh_layout());
+    EXPECT_EQ(label->size(), Vec2I(200, 40));
+    ASSERT_TRUE(label->set_text(label->text()));
+    EXPECT_EQ(label->size(), intrinsic.size());
+    label->set_size({100, 20});
+    EXPECT_EQ(label->relative_bound_rect(), intrinsic);
+    ASSERT_TRUE(label->set_text("i^reset;iWWW"));
+    EXPECT_EQ(label->size(), intrinsic.size());
+
+    // Label-specific fields historically restore measured size after applying the rect.
+    spec.set("font", "hobo");
+    spec.set("fontSize", 13);
+    spec.set("charLimit", 2);
+    auto styled = reader.make_single("styled", spec);
+    ASSERT_TRUE(styled) << styled.error().what();
+    label = as<LabelWidget>(*styled);
+    ASSERT_TRUE(label);
+    TextStyle style;
+    style.font = "hobo";
+    style.fontSize = 13;
+    style.shadow = Vec4B::filled(0);
+    auto checkPrefix = [&] {
+        ASSERT_TRUE(gui.set_text_style(style));
+        auto measured = gui.determine_interface_text_size(
+            "ii", {Vec2F{}, HorizontalAnchor::RightAnchor, VerticalAnchor::TopAnchor});
+        ASSERT_TRUE(measured) << measured.error().what();
+        auto const bounds = RectI(*measured).translated({160, 80});
+        EXPECT_EQ(label->relative_bound_rect(), bounds);
+        EXPECT_EQ(label->size(), bounds.size());
+    };
+    checkPrefix();
+    auto const initial = label->size();
+    gui.set_interface_scale(1.5f);
+    auto refreshed = label->refresh_layout();
+    ASSERT_TRUE(refreshed) << refreshed.error().what();
+    EXPECT_NE(label->size(), initial);
+    checkPrefix();
+
+    // A paint-only style change must reach the renderer even with a reusable layout.
+    ASSERT_TRUE(label->set_text_style(style));
+    auto& renderer = *application.renderer();
+    auto const clip = RectI::with_size({}, {320, 200});
+    ASSERT_TRUE(label->render(clip));
+    ASSERT_TRUE(renderer.flush());
+    style.color = Vec4B(57, 123, 211, 255);
+    ASSERT_TRUE(label->set_text_style(style));
+    ASSERT_TRUE(label->render(clip));
+    auto const& draws = renderer.immediate_primitives();
+    ASSERT_EQ(draws.size(), 2u);
+    for (auto const& draw : draws) {
+        auto quad = std::get_if<RenderQuad>(&draw);
+        ASSERT_TRUE(quad);
+        EXPECT_EQ(quad->a.color, style.color);
+    }
+    checkPrefix();
+    auto const bounds = label->relative_bound_rect();
+    EXPECT_TRUE(label->in_member(bounds.center()));
+    EXPECT_FALSE(label->in_member(bounds.min() - Vec2I(1, 0)));
+    auto const prefixWidth = label->size()[0];
+    ASSERT_TRUE(label->set_text_char_limit(0));
+    EXPECT_EQ(label->size()[0], 0);
+    ASSERT_TRUE(label->set_text_char_limit(std::nullopt));
+    EXPECT_GT(label->size()[0], prefixWidth);
+    ASSERT_TRUE(label->set_limited_text("i^reset;iWWW", 2));
+    checkPrefix();
+}
+
+const GameTestRegistration LABEL_LAYOUT(
+    "LabelWidget", "ExplicitSizeFractionalScaleAndStyledReveal",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_label_layout); });
+
+void exercise_label_recovery(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    auto patch = File::relative_to(overlay, "interface.config.patch");
+    ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"hobo"}})"), patch));
+    auto owned =
+        create_private_overlay_root(fixture.root_settings(), *directory, overlay, "label.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto config = root.configuration();
+    ASSERT_TRUE(config && (*config)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(1);
+    auto created = LabelWidget::create(gui, "iii");
+    ASSERT_TRUE(created) << created.error().what();
+    auto& label = **created;
+    TextStyle style;
+    style.fontSize = 32;
+    ASSERT_TRUE(label.set_text_style(style));
+    ASSERT_TRUE(label.set_text_char_limit(2));
+    auto const before = label.relative_bound_rect();
+    style.font = "unifont";
+    ASSERT_TRUE(gui.set_text_style(style));
+    TextPositioning const origin{Vec2F{}, HorizontalAnchor::LeftAnchor, VerticalAnchor::BottomAnchor};
+    auto expected = gui.determine_interface_text_size("ii", origin);
+    auto replacement = gui.determine_interface_text_size("W", origin);
+    ASSERT_TRUE(expected && replacement);
+    ASSERT_NE(before.width(), RectI(*expected).width());
+
+    ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"missing"}})"), patch));
+    ASSERT_TRUE(root.hot_reload());
+    EXPECT_FALSE(label.set_text("iii"));
+    EXPECT_FALSE(label.set_text("WWW"));
+    EXPECT_FALSE(label.set_limited_text("WW", 1));
+    EXPECT_FALSE(label.set_anchor(HorizontalAnchor::RightAnchor, VerticalAnchor::TopAnchor));
+    EXPECT_FALSE(label.set_font_size(16));
+    EXPECT_FALSE(label.refresh_layout());
+    EXPECT_EQ(label.text(), "iii");
+    EXPECT_EQ(label.get_text_char_limit(), 2u);
+    EXPECT_EQ(label.relative_bound_rect(), before);
+    EXPECT_EQ(label.size(), before.size());
+
+    // Retry the same text without a second root notification. The original style,
+    // anchors and visible prefix must all survive the rejected changes.
+    ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"unifont"}})"), patch));
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    (*assets)->hot_reload();
+    auto retry = label.set_text("iii");
+    ASSERT_TRUE(retry) << retry.error().what();
+    EXPECT_EQ(label.relative_bound_rect(), RectI(*expected));
+    EXPECT_EQ(label.size(), RectI(*expected).size());
+    ASSERT_TRUE(label.set_limited_text("WW", 1));
+    EXPECT_EQ(label.text(), "WW");
+    EXPECT_EQ(label.get_text_char_limit(), 1u);
+    EXPECT_EQ(label.relative_bound_rect(), RectI(*replacement));
+}
+
+const GameTestRegistration LABEL_RECOVERY(
+    "LabelWidget", "RejectedChangesAndFontReloadRetry",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_label_recovery); });
+
 void exercise_widget_anchors(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
     ASSERT_TRUE(directory);
@@ -6212,8 +6374,9 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     EXPECT_EQ((*nameLabel)->text(), "Longer name");
     EXPECT_GT((*nameLabel)->size()[0], narrow[0]);
 
-    // The new edge must be visible before clipping. A failed measurement has already
-    // stored the new string, but the next render still needs to update its bounds.
+    // The backing grows before clipping, but a failed name measurement leaves the
+    // previously displayed name and bounds intact until the next render.
+    auto const previousNameSize = (*nameLabel)->size();
     ASSERT_TRUE((*player)->set_name("A"));
     ASSERT_TRUE(background("occupied.png", {144, 56}));
     ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"missing"}})"), patch));
@@ -6221,13 +6384,15 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     auto const edge = RectI::with_size({124, 0}, {8, 40});
     EXPECT_FALSE((*plate)->render(edge));
     EXPECT_EQ((*plate)->size(), Vec2I(144, 56));
-    EXPECT_EQ((*nameLabel)->text(), "A");
+    EXPECT_EQ((*nameLabel)->text(), "Longer name");
+    EXPECT_EQ((*nameLabel)->size(), previousNameSize);
     ASSERT_TRUE(File::write_file(String("{}"), patch));
     auto assets = root.assets();
     ASSERT_TRUE(assets);
     (*assets)->hot_reload();  // No second notification to the widget.
     auto recovered = (*plate)->render(edge);
     ASSERT_TRUE(recovered) << recovered.error().what();
+    EXPECT_EQ((*nameLabel)->text(), "A");
     EXPECT_EQ((*nameLabel)->size(), narrow);
     ASSERT_TRUE((*plate)->set_player());
     EXPECT_EQ((*plate)->size(), Vec2I(80, 40));

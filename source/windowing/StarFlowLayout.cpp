@@ -1,9 +1,11 @@
 import std;
+import star.casting;
 import star.format;
 import star.vector;
 import star.list;
 import star.gui_context;
 import star.widget;
+import star.label_widget;
 import star.layout;
 import star.flow_layout;
 
@@ -21,6 +23,14 @@ std::expected<void, StarException> FlowLayout::update_layout() {
     if (members.empty()) {
         occupiedHeight_ = 0;
         return {};
+    }
+
+    // Finish fallible measurements before moving any children.
+    for (auto const& child : members) {
+        if (auto label = as_ref<LabelWidget>(*child)) {
+            if (auto refreshed = label->get().refresh_layout(); !refreshed)
+                return refreshed;
+        }
     }
 
     auto const layoutSize = size();
