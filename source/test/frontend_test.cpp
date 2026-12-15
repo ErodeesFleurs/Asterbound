@@ -35,6 +35,7 @@ import star.map;
 import star.pane;
 import star.pane_manager;
 import star.registered_pane_manager;
+import star.title_screen;
 import star.main_interface;
 import star.assets;
 import star.asset_path;
@@ -10250,6 +10251,90 @@ const GameTestRegistration PANE_UPDATE_MUTATION(
         EXPECT_EQ(order, "DC");
     });
 
+#if defined(__linux__)
+const GameTestRegistration TITLE_REGISTERED_TRANSITION(
+    "RegisteredPaneManager", "TitleNavigationDoesNotReopenMainMenu", [](GameTest& fixture) {
+        auto scenario = [](GameTest& game, Application const& application) {
+            auto& root = game.root();
+            auto config = root.configuration();
+            ASSERT_TRUE(config);
+            for (auto const& [name, value] : JsonObject{{"bindings", JsonObject{}},
+                                                        {"instrumentVol", 100},
+                                                        {"sfxVol", 100},
+                                                        {"musicVol", 100},
+                                                        {"tutorialMessages", true},
+                                                        {"allowAssetsMismatch", false},
+                                                        {"fullscreenResolution", JsonArray{800, 600}},
+                                                        {"fullscreen", false},
+                                                        {"borderless", false},
+                                                        {"speechBubbles", true},
+                                                        {"interactiveHighlight", true},
+                                                        {"monochromeLighting", false}})
+                ASSERT_TRUE((*config)->set(name, value));
+            auto input = Input::create(root);
+            auto voice = Voice::create(root, application.app_controller());
+            auto mixer = std::make_shared<Mixer>(root.logger(), 44100, 2);
+            auto context = GuiContext::create(root, mixer, application.app_controller());
+            ASSERT_TRUE(input && voice && context);
+            (*context)->bind_input(**input);
+            (*context)->bind_voice(**voice);
+            ASSERT_TRUE((*context)->render_init(application.renderer()));
+            auto universe = TestUniverse::create(root, {800, 600});
+            ASSERT_TRUE(universe) << universe.error().what();
+            auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+            auto client = (*universe)->client();
+            auto screen = TitleScreen::create(**context, client->player_storage(), mixer, client);
+            ASSERT_TRUE(screen) << screen.error().what();
+            auto& panes = (*screen)->pane_manager();
+            auto main = panes.registered_pane("mainMenu");
+            ASSERT_TRUE(main);
+            for (auto const& key : {String("options"), String("mods")}) {
+                auto button = (*main)->require_child<ButtonWidget>(key);
+                ASSERT_TRUE(button);
+                ASSERT_TRUE((*button)->set_pressed(true));
+                auto opened = (*button)->set_pressed(false);
+                ASSERT_TRUE(opened) << key.utf8() << ": " << opened.error().what();
+                EXPECT_FALSE(panes.is_displayed(*main));
+                ASSERT_TRUE((*screen)->go_to_multi_player_select_character(true));
+                EXPECT_FALSE(panes.is_displayed(*main));
+                EXPECT_EQ(panes.registered_pane_is_displayed("charSelectionMenu"), true);
+                ASSERT_TRUE((*screen)->reset_state());
+                EXPECT_TRUE(panes.is_displayed(*main));
+            }
+            ASSERT_TRUE((*screen)->close());
+        };
+        run_surface_scenario(fixture, *scenario);
+    });
+#endif
+
+const GameTestRegistration REGISTERED_REPLACE(
+    "RegisteredPaneManager", "ReplaceRetriesAndProtectsReentrantRegistration", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        RegisteredPaneManager<unsigned> manager(**context);
+        auto old = Pane::create(**context);
+        auto next = Pane::create(**context);
+        ASSERT_TRUE(old && next);
+        (*old)->set_anchor(PaneAnchor::BottomLeft);
+        (*next)->set_anchor(PaneAnchor::BottomLeft);
+        EXPECT_FALSE(manager.register_pane(1, PaneLayer::Hud, {}));
+        EXPECT_FALSE(manager.registered_pane(1));
+        ASSERT_TRUE(manager.register_pane(1, PaneLayer::Hud, *old,
+            [](auto const&) -> std::expected<void, StarException> {
+                return std::unexpected(GuiException("Dismiss failed"));
+            }));
+        ASSERT_EQ(manager.display_registered_pane(1), true);
+        EXPECT_FALSE(manager.replace_pane(1, PaneLayer::Window, *next));
+        EXPECT_EQ(manager.registered_pane(1), *old);
+        ASSERT_TRUE(manager.replace_pane(1, PaneLayer::Window, *next,
+            [&](auto const& pane) { return manager.replace_pane(1, PaneLayer::Hud, pane); }));
+        ASSERT_EQ(manager.display_registered_pane(1), true);
+        EXPECT_FALSE(manager.replace_pane(1, PaneLayer::Window, *old));
+        EXPECT_EQ(manager.registered_pane(1), *next);
+        ASSERT_EQ(manager.display_registered_pane(1), true);
+        EXPECT_EQ(manager.top_pane({PaneLayer::Hud}), *next);
+    });
+
 const GameTestRegistration REGISTERED_PANE_TOGGLE(
     "RegisteredPaneManager", "DuplicateKeyPreservesNameAndOriginalCallback", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
@@ -11148,6 +11233,10 @@ const GameTestRegistration UI_INPUT_AND_QUEUE(
         LuaCallbacks callbacks;
         ASSERT_TRUE(
             callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
+        ASSERT_TRUE(callbacks.register_callback("paneDisplayed", [&](String const& id) {
+            auto instance = instances.find_ref(id);
+            return instance && instance->get()->is_displayed();
+        }));
         ASSERT_TRUE(
             callbacks.register_callback("bindRegisteredPane",
                                         [&](String const& id)
@@ -11266,6 +11355,12 @@ const GameTestRegistration UI_INPUT_AND_QUEUE(
   )LUA";
         ASSERT_TRUE(controller.eval<Json>(setup));
         auto initial = controller.eval<Json>(R"LUA(
+    local order = UiManager.new({}, {b = {config = {}, order = 1}}, {})
+    assert(order:ordered()[1] == "b")
+    order:register("a", {config = {}, order = 1})
+    assert(table.concat(order:ordered()) == "ab")
+    order:register("a", {config = {}, order = 2})
+    assert(table.concat(order:ordered()) == "ba")
     local configured = pcall(UiManager.new, {}, {Inventory = {config = {}}}, {})
     local registered = pcall(function() manager:register("Inventory", {config = {}, open = true}) end)
     local handled = manager:input({type = "keyDown", key = 1, actions = {"Probe"}})
@@ -11995,6 +12090,9 @@ const GameTestRegistration UI_RETAINED_WINDOW(
         LuaCallbacks callbacks;
         ASSERT_TRUE(
             callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
+        ASSERT_TRUE(callbacks.register_callback("paneDisplayed", [&](String const&) {
+            return instance && instance->is_displayed();
+        }));
         ASSERT_TRUE(
             callbacks.register_callback("bindRegisteredPane",
                                         [&](String const&)
@@ -12292,6 +12390,9 @@ const GameTestRegistration UI_GLOBAL_ACTIONS(
                                             ++created;
                                             return instance->set_lua_root(*luaRoot);
                                         }));
+        ASSERT_TRUE(callbacks.register_callback("paneDisplayed", [&](String const&) {
+            return instance && instance->is_displayed();
+        }));
         ASSERT_TRUE(
             callbacks.register_callback("bindRegisteredPane",
                                         [&](String const&)
@@ -12722,6 +12823,9 @@ const GameTestRegistration CODEX_PRESENTATION(
             interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
             return panes.has_pane({PaneLayer::ModalWindow});
+        }));
+        ASSERT_TRUE(interface.register_callback("paneDisplayed", [&](String const&) {
+            return pane && pane->is_displayed();
         }));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",
@@ -13772,6 +13876,9 @@ const GameTestRegistration QUEST_LOG_PRESENTATION(
         LuaCallbacks interface;
         ASSERT_TRUE(
             interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
+        ASSERT_TRUE(interface.register_callback("paneDisplayed", [&](String const&) {
+            return pane && pane->is_displayed();
+        }));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",
                                         [&](String const&)
@@ -14029,6 +14136,9 @@ const GameTestRegistration QUEST_DIALOGS(
             interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
             return panes.has_pane({PaneLayer::ModalWindow});
+        }));
+        ASSERT_TRUE(interface.register_callback("paneDisplayed", [&](String const&) {
+            return pane && pane->is_displayed();
         }));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",

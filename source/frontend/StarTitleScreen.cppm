@@ -185,6 +185,8 @@ private:
     Vec2I cursorScreenPos_;
     std::shared_ptr<InterfaceCursor> cursor_;
     TitleState titleState_;
+    bool switchingState_{};
+    bool stateReady_{};
 
     std::shared_ptr<Pane> mainMenu_;
     std::shared_ptr<Pane> backgroundMenu_;

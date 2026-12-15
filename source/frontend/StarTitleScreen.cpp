@@ -124,6 +124,7 @@ import star.celestial_types;
 import star.interface_cursor;
 import star.ambient;
 import star.title_screen;
+import star.algorithm;
 import star.release_check;
 import star.font_texture_group;
 import star.anchor_types;
@@ -1344,8 +1345,13 @@ std::expected<void, StarException> TitleScreen::init_mods_menu_() {
 }
 
 std::expected<void, StarException> TitleScreen::switch_state_(TitleState titleState) {
-    if (titleState_ == titleState)
+    if (stateReady_ && titleState_ == titleState)
         return {};
+    if (switchingState_)
+        return std::unexpected(GuiException("Nested title screen transition"));
+    switchingState_ = true;
+    auto finish = make_scope_exit([this] { switchingState_ = false; });
+    stateReady_ = false;
     if (auto r = paneManager_->dismiss_all_panes(); !r)
         return std::unexpected(std::move(r.error()));
     titleState_ = titleState;
@@ -1396,10 +1402,14 @@ std::expected<void, StarException> TitleScreen::switch_state_(TitleState titleSt
     }
     if (titleState == TitleState::Quit)
         musicTrackManager_.cancel_all();
+    stateReady_ = true;
     return {};
 }
 
 std::expected<void, StarException> TitleScreen::back_() {
+    // Closing Options or Mods as part of navigation must not start another transition.
+    if (switchingState_)
+        return {};
     if (titleState_ == TitleState::Options || titleState_ == TitleState::Mods ||
         titleState_ == TitleState::SinglePlayerSelectCharacter ||
         titleState_ == TitleState::MultiPlayerSelectCharacter)

@@ -315,6 +315,15 @@ install_pane(MainInterfacePaneManager& paneManager, MainInterfacePanes id, PaneL
     destination = std::move(*pane);
     return {};
 }
+
+std::expected<float, StarException> adjacent_gap(GuiContext& context) {
+    auto assets = context.root().assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    return (*assets)->json("/interface.config:bringAdjacentWindowGap")
+        .and_then([](Json const& gap) { return gap.to_float(); });
+}
+
 template <typename ScriptHost>
 std::expected<void, StarException>
 bind_ui_capabilities(ScriptHost& host, std::shared_ptr<LuaRoot> const& root,
@@ -488,12 +497,15 @@ std::expected<void, StarException> MainInterface::bind_player_panes_() {
     auto replace =
         [&](MainInterfacePanes id, PaneLayer layer, auto& destination, auto pane,
             PaneManager::DismissCallback dismissed = {}) -> std::expected<void, StarException> {
-        if (destination) {
-            if (auto removed = paneManager_.deregister_pane(id); !removed)
-                return std::unexpected(std::move(removed.error()));
-        }
-        return install_pane(paneManager_, id, layer, std::move(pane), destination,
-                            std::move(dismissed));
+        if (!pane)
+            return std::unexpected(std::move(pane.error()));
+        auto installed = destination
+            ? paneManager_.replace_pane(id, layer, *pane, std::move(dismissed))
+            : paneManager_.register_pane(id, layer, *pane, std::move(dismissed));
+        if (!installed)
+            return installed;
+        destination = std::move(*pane);
+        return {};
     };
     auto oldInventory = inventoryWindow_;
     auto inventoryDismissed = [this](std::shared_ptr<Pane> const&) {
@@ -831,7 +843,8 @@ std::expected<void, StarException> MainInterface::synchronize_ui_session_() {
 std::expected<bool, StarException> MainInterface::pane_id_available(String const& id) {
     if (id.empty() || id == "$ui")
         return false;
-    return !enum_value<MAIN_INTERFACE_PANES_NAMES>(id).has_value();
+    return maybe_enum_value<MAIN_INTERFACE_PANES_NAMES>(id)
+        .transform([](auto type) { return !type; });
 }
 
 std::expected<JsonArray, StarException> MainInterface::pane_input_targets() const {
@@ -898,13 +911,12 @@ std::expected<std::shared_ptr<Pane>, StarException>
 MainInterface::find_registered_pane(String const& id) {
     if (auto instance = paneInstances_.find_ref(id))
         return std::shared_ptr<Pane>(instance->get().first);
-    auto type = enum_value<MAIN_INTERFACE_PANES_NAMES>(id);
+    auto type = maybe_enum_value<MAIN_INTERFACE_PANES_NAMES>(id);
     if (!type)
+        return std::unexpected(std::move(type.error()));
+    if (!*type)
         return std::shared_ptr<Pane>{};
-    auto pane = paneManager_.maybe_registered_pane(*type);
-    if (!pane)
-        return std::unexpected(std::move(pane.error()));
-    return *pane;
+    return paneManager_.maybe_registered_pane(**type);
 }
 
 std::expected<void, StarException> MainInterface::display_registered_pane(String const& id) {
@@ -917,34 +929,34 @@ std::expected<void, StarException> MainInterface::display_registered_pane(String
         }
         return paneManager_.display_pane(layer, pane);
     }
-    auto type = enum_value<MAIN_INTERFACE_PANES_NAMES>(id);
-    if (!type) {
+    auto type = maybe_enum_value<MAIN_INTERFACE_PANES_NAMES>(id);
+    if (!type)
+        return std::unexpected(std::move(type.error()));
+    if (!*type) {
         if (!uiController_)
-            return std::unexpected(std::move(type.error()));
+            return std::unexpected(GuiException("UI controller is not initialized"));
         auto opened = recover_lua_script_error(uiController_->invoke<Json>("open", id));
         if (!opened)
             return std::unexpected(std::move(opened.error()));
         return {};
     }
-    auto displayed = paneManager_.display_registered_pane(*type);
-    if (!displayed)
-        return std::unexpected(std::move(displayed.error()));
-    return {};
+    return paneManager_.display_registered_pane(**type).transform([](bool) {});
 }
 
 std::expected<void, StarException> MainInterface::toggle_pane(String const& id) {
-    auto type = enum_value<MAIN_INTERFACE_PANES_NAMES>(id);
-    if (type) {
-        if (*type == MainInterfacePanes::CraftingPlain)
+    auto type = maybe_enum_value<MAIN_INTERFACE_PANES_NAMES>(id);
+    if (!type)
+        return std::unexpected(std::move(type.error()));
+    if (*type) {
+        if (**type == MainInterfacePanes::CraftingPlain)
             return toggle_plain_crafting_window();
-        auto toggled = paneManager_.toggle_registered_pane(*type);
-        if (!toggled)
-            return std::unexpected(std::move(toggled.error()));
-    } else {
-        auto toggled = recover_lua_script_error(uiController_->invoke<Json>("toggle", id));
-        if (!toggled)
-            return std::unexpected(std::move(toggled.error()));
+        return paneManager_.toggle_registered_pane(**type).transform([](bool) {});
     }
+    if (!uiController_)
+        return std::unexpected(GuiException("UI controller is not initialized"));
+    auto toggled = recover_lua_script_error(uiController_->invoke<Json>("toggle", id));
+    if (!toggled)
+        return std::unexpected(std::move(toggled.error()));
     return {};
 }
 
@@ -1179,11 +1191,8 @@ std::expected<void, StarException> MainInterface::open_merchant_window(Json cons
     auto openWithInventory = config.get_bool("openWithInventory", true);
     if (!openWithInventory)
         return std::unexpected(std::move(openWithInventory.error()));
-    auto inventoryDisplayed =
-        paneManager_.registered_pane_is_displayed(MainInterfacePanes::Inventory);
-    if (!inventoryDisplayed)
-        return std::unexpected(std::move(inventoryDisplayed.error()));
-    auto closeWithInventory = config.get_bool("closeWithInventory", !*inventoryDisplayed);
+    auto closeWithInventory =
+        config.get_bool("closeWithInventory", !paneManager_.is_displayed(inventoryWindow_));
     if (!closeWithInventory)
         return std::unexpected(std::move(closeWithInventory.error()));
     auto window = MerchantPane::create(context(), client_->world_client(), client_->main_player(),
@@ -1210,19 +1219,10 @@ std::expected<void, StarException> MainInterface::open_merchant_window(Json cons
         if (!opened)
             return std::unexpected(std::move(opened.error()));
     }
-    auto inventory = paneManager_.registered_pane(MainInterfacePanes::Inventory);
-    if (!inventory)
-        return std::unexpected(std::move(inventory.error()));
-    auto assets = context().root().assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto gapConfig = (*assets)->json("/interface.config:bringAdjacentWindowGap");
-    if (!gapConfig)
-        return std::unexpected(std::move(gapConfig.error()));
-    auto gap = gapConfig->to_float();
+    auto gap = adjacent_gap(context());
     if (!gap)
         return std::unexpected(std::move(gap.error()));
-    return paneManager_.bring_pane_adjacent(*inventory, merchantWindow_, *gap);
+    return paneManager_.bring_pane_adjacent(inventoryWindow_, merchantWindow_, *gap);
 }
 
 std::expected<void, StarException> MainInterface::toggle_plain_crafting_window() {
@@ -1477,13 +1477,7 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
         auto entity = world->get<ContainerEntity>(interactAction.entityId);
         if (!entity)
             return {};
-        auto inventoryDisplayed =
-            paneManager_.registered_pane_is_displayed(MainInterfacePanes::Inventory);
-        if (!inventoryDisplayed)
-            return std::unexpected(std::move(inventoryDisplayed.error()));
-        auto assets = context().root().assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
+        bool const inventoryDisplayed = paneManager_.is_displayed(inventoryWindow_);
         auto opened = containerInteractor_->open_container(entity);
         if (!opened)
             return std::unexpected(std::move(opened.error()));
@@ -1512,7 +1506,7 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
         auto displayed =
             paneManager_.display_pane(PaneLayer::Window, containerPane_,
                                       [this, closeWithInventory =
-                                                 !*inventoryDisplayed](std::shared_ptr<Pane> const&)
+                                                 !inventoryDisplayed](std::shared_ptr<Pane> const&)
                                           -> std::expected<void, StarException> {
                                           if (closeWithInventory) {
                                               auto dismissed = paneManager_.dismiss_registered_pane(
@@ -1538,16 +1532,10 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
                                       "Closing container after pane display failure also failed"));
             return std::unexpected(std::move(displayed.error()));
         }
-        auto inventoryPane = paneManager_.registered_pane(MainInterfacePanes::Inventory);
-        if (!inventoryPane)
-            return std::unexpected(std::move(inventoryPane.error()));
-        auto gapConfig = (*assets)->json("/interface.config:bringAdjacentWindowGap");
-        if (!gapConfig)
-            return std::unexpected(std::move(gapConfig.error()));
-        auto gap = gapConfig->to_float();
+        auto gap = adjacent_gap(context());
         if (!gap)
             return std::unexpected(std::move(gap.error()));
-        return paneManager_.bring_pane_adjacent(*inventoryPane, containerPane_, *gap);
+        return paneManager_.bring_pane_adjacent(inventoryWindow_, containerPane_, *gap);
     } else if (interactAction.type == InteractActionType::SitDown) {
         auto index = interactAction.data.to_uint();
         if (!index)
@@ -1812,7 +1800,7 @@ std::expected<void, StarException> MainInterface::update(float dt) {
             return std::unexpected(std::move(displayed.error()));
         player->set_wire_connector(std::ref(*wireInterface_));
     } else {
-        auto dismissed = paneManager_.dismiss_registered_pane(MainInterfacePanes::WireInterface);
+        auto dismissed = paneManager_.dismiss_if_displayed(wireInterface_);
         if (!dismissed)
             return std::unexpected(std::move(dismissed.error()));
     }
@@ -2625,16 +2613,7 @@ MainInterface::display_script_pane_(std::shared_ptr<ScriptPane>& scriptPane,
         auto close = scriptPane->close_with_inventory();
         if (!close)
             return std::unexpected(std::move(close.error()));
-        auto inventoryPane = paneManager_.registered_pane(MainInterfacePanes::Inventory);
-        if (!inventoryPane)
-            return std::unexpected(std::move(inventoryPane.error()));
-        auto assets = context().root().assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto gapConfig = (*assets)->json("/interface.config:bringAdjacentWindowGap");
-        if (!gapConfig)
-            return std::unexpected(std::move(gapConfig.error()));
-        auto gap = gapConfig->to_float();
+        auto gap = adjacent_gap(context());
         if (!gap)
             return std::unexpected(std::move(gap.error()));
         auto displayed =
@@ -2656,7 +2635,7 @@ MainInterface::display_script_pane_(std::shared_ptr<ScriptPane>& scriptPane,
             paneManager_.display_registered_pane(MainInterfacePanes::Inventory);
         if (!inventoryDisplayed)
             return std::unexpected(std::move(inventoryDisplayed.error()));
-        if (auto positioned = paneManager_.bring_pane_adjacent(*inventoryPane, scriptPane, *gap);
+        if (auto positioned = paneManager_.bring_pane_adjacent(inventoryWindow_, scriptPane, *gap);
             !positioned)
             return std::unexpected(std::move(positioned.error()));
     } else {

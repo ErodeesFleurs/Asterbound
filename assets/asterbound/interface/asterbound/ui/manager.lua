@@ -28,6 +28,7 @@ function UiManager.new(checkpoint, definitions, session)
 end
 
 function UiManager:restore()
+  self.orderedIds = nil
   local checkpoint, session, previous = self.state, self.state.session, self.previous
   for id, definition in pairs(checkpoint.registered) do
     self:validate(id, definition)
@@ -58,12 +59,14 @@ function UiManager:restore()
 end
 
 function UiManager:ordered()
+  if self.orderedIds then return self.orderedIds end
   local ids = {}
   for id in pairs(self.definitions) do ids[#ids + 1] = id end
   table.sort(ids, function(a, b)
     local x, y = self.definitions[a].order or 0, self.definitions[b].order or 0
     return x == y and a < b or x < y
   end)
+  self.orderedIds = ids
   return ids
 end
 
@@ -78,6 +81,7 @@ function UiManager:register(id, definition)
   self:validate(id, definition)
   if self.state.open[id] ~= nil then self:close(id) end
   self.definitions[id] = definition
+  self.orderedIds = nil
   self.state.registered[id] = definition
   self.state.open[id] = nil
   if definition.open then self:open(id) end
@@ -208,8 +212,7 @@ function UiManager:input(event)
   if self.pressed[key] and not self.pressed[key].action then return true end
   for _, id in ipairs(interface.paneInputTargets()) do
     local definition = self.definitions[id]
-    local pane = self.state.open[id] and interface.bindRegisteredPane(id)
-    if pane and pane.isDisplayed() and definition and definition.actions then
+    if definition and definition.actions and self.state.open[id] and interface.paneDisplayed(id) then
       for _, engineAction in ipairs(event.actions) do
         local action = definition.actions[engineAction]
         if action and interface.callPane(id, "onAction", {action, true, event}) then
@@ -240,13 +243,14 @@ end
 
 function UiManager:update()
   self:flush()
-  local closed = {}
+  local closed
   for id, open in pairs(self.state.open) do
-    if open then
-      local pane = interface.bindRegisteredPane(id)
-      if not pane or not pane.isDisplayed() then closed[#closed + 1] = id end
+    if open and not interface.paneDisplayed(id) then
+      closed = closed or {}
+      closed[#closed + 1] = id
     end
   end
+  if not closed then return end
   for _, id in ipairs(closed) do
     -- Ordinary dismissal may retain a window's native widgets and script
     -- storage for reopening. Explicit close and scope expiry still destroy it.
