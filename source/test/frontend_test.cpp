@@ -1440,6 +1440,12 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
         EXPECT_EQ(quad.c.screenCoordinate, Vec2F(14, 6) * gui.interface_scale());
     };
     checkStretch(original);
+    auto regular = ImageWidget::create(gui, icon);
+    ASSERT_TRUE(regular);
+    ASSERT_TRUE((*regular)->set_scale(2));
+    (*regular)->set_size({1, 1});
+    ASSERT_TRUE((*regular)->set_scale(2));
+    EXPECT_EQ((*regular)->size(), Vec2I(8, 10));
     ImageStretchSet repeat{{}, AssetPath(icon), {}, ImageStretchSet::ImageStretchType::Repeat};
     ASSERT_TRUE(gui.draw_image_stretch_set(repeat, screen));
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).a.textureCoordinate, Vec2F(0, 0));
@@ -1463,6 +1469,8 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     EXPECT_EQ(std::get<RenderQuad>(draws.back()).c.textureCoordinate, Vec2F(7, 3));
     auto refreshed = std::get<RenderQuad>(draws.back()).texture;
     checkStretch(refreshed);
+    ASSERT_TRUE((*regular)->set_scale(2));
+    EXPECT_EQ((*regular)->size(), Vec2I(14, 6));
     EXPECT_FALSE(gui.cleanup());
     EXPECT_FALSE(gui.cleanup());
 
@@ -3622,6 +3630,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
     };
     String const firstIcon = "/tech-icon-fixture/one.png";
     String const secondIcon = "/tech-icon-fixture/two.png";
+    String const missingIcon = "/tech-icon-fixture/missing.png";
     String const firstHead = "inventory-icon-fixture-head-one";
     String const secondHead = "inventory-icon-fixture-head-two";
     String const sharedHead = "inventory-icon-fixture-head-shared";
@@ -3632,7 +3641,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         !writeTech(firstHead, "Head", firstIcon, "First head tech") ||
         !writeTech(secondHead, "Head", secondIcon, "Second head tech") ||
         !writeTech(sharedHead, "Head", secondIcon, "Same icon, different tech") ||
-        !writeTech(missingHead, "Head", "/tech-icon-fixture/missing.png", "Missing image") ||
+        !writeTech(missingHead, "Head", missingIcon, "Missing image") ||
         !writeTech(bodyName, "Body", firstIcon, "Body tech") ||
         !writeTech(legsName, "Legs", secondIcon, "Legs tech"))
         return;
@@ -3801,9 +3810,42 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         return;
     head = std::move(replacement);
 
+    auto retainedIcon = [&] {
+        return expectIcon(**head, secondIcon) &&
+               fixture.check((*head)->size() == Vec2I{10, 8}, "failed update retains icon bounds");
+    };
     if (!equip(missingHead) || !fixture.check(!pane.update(0), "a missing image is diagnosed") ||
+        !retainedIcon() ||
         !fixture.check(!pane.update(0), "an unsuccessful image assignment is not a cache hit") ||
-        !equip(sharedHead) || !refresh() || !expectIcon(**head, secondIcon))
+        !retainedIcon() || !equip(sharedHead) || !refresh() || !retainedIcon())
+        return;
+
+    auto metadata = root.image_metadata_database();
+    if (!succeeded(metadata, "get private icon metadata"))
+        return;
+    auto layer = Drawable::make_image(**metadata, firstIcon, 1, false, {});
+    if (!succeeded(layer, "prepare a replacement layer"))
+        return;
+    auto missing = *layer;
+    missing.image_part().image = missingIcon;
+    auto const originalBounds = (*head)->screen_bound_rect();
+    auto const& draws = application.renderer()->immediate_primitives();
+    if (!succeeded(application.renderer()->flush(), "flush before testing the retained image"))
+        return;
+    auto first = draws.size();
+    if (!fixture.check(!(*head)->set_drawables({*layer, missing}, {.scale = 2, .centered = true}),
+                       "a missing second layer rejects the whole replacement") ||
+        !retainedIcon() ||
+        !fixture.check((*head)->screen_bound_rect() == originalBounds, "old alignment survives") ||
+        !succeeded((*head)->render((*head)->screen_bound_rect()), "render the retained icon") ||
+        !fixture.check(draws.size() == first + 1 && std::holds_alternative<RenderQuad>(draws.back()) &&
+                           std::get<RenderQuad>(draws.back()).c.textureCoordinate == Vec2F{10, 8},
+                       "only the old icon is submitted") ||
+        !succeeded((*head)->set_rotation(0), "rebuild from the retained base layer") ||
+        !retainedIcon() || !succeeded((*head)->set_image(firstIcon), "retry with a valid icon") ||
+        !expectIcon(**head, firstIcon) ||
+        !fixture.check((*head)->size() == Vec2I{8, 8}, "failed scale was not committed") ||
+        !succeeded((*head)->set_image(secondIcon), "restore the equipped tech icon"))
         return;
 
     auto previousCatalog = root.tech_database();
@@ -11340,6 +11382,101 @@ const GameTestRegistration
         ASSERT_TRUE((*widget)->set_drawables({}));
         EXPECT_EQ((*widget)->size(), (Vec2I{0, 0}));
     });
+
+const GameTestRegistration IMAGE_WIDGET_LIMITS(
+    "ImageWidget", "UniformLimitsPreserveRequestedScaleAcrossReplacements", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        auto widget = ImageWidget::create(**context);
+        ASSERT_TRUE(widget);
+        auto& image = **widget;
+        String const icon = "/asterbound/modicon.png";
+        String const strip = icon + "?crop=0;0;6;2";
+        ASSERT_TRUE(image.set_image(icon, {.scale = 2, .maxSize = {32, 8}}));
+        EXPECT_EQ(image.size(), (Vec2I{8, 8}));
+        ASSERT_TRUE(image.set_image(strip));
+        EXPECT_EQ(image.size(), (Vec2I{12, 4}));
+        ASSERT_TRUE(image.set_rotation(std::numbers::pi_v<float> / 4));
+        EXPECT_EQ(image.size(), (Vec2I{8, 8}));
+        ASSERT_TRUE(image.set_rotation(0));
+        EXPECT_EQ(image.size(), (Vec2I{12, 4}));
+
+        ASSERT_TRUE(image.set_min_size({0, 6}));
+        EXPECT_EQ(image.size(), (Vec2I{18, 6}));
+        ASSERT_TRUE(image.set_max_size({9, 8}));
+        EXPECT_EQ(image.size(), (Vec2I{9, 3}));
+        ASSERT_TRUE(image.set_min_size({0, 0}));
+        EXPECT_EQ(image.size(), (Vec2I{9, 3}));
+        ASSERT_TRUE(image.set_max_size({32, 8}));
+        EXPECT_EQ(image.size(), (Vec2I{12, 4}));
+
+        volatile std::uint32_t infinityBits{0x7f800000u};
+        for (float invalid : {std::bit_cast<float>(std::uint32_t{infinityBits}),
+                              std::bit_cast<float>(infinityBits | 0x400000u)}) {
+            EXPECT_FALSE(image.set_scale(invalid));
+            EXPECT_FALSE(image.set_rotation(invalid));
+        }
+        EXPECT_FALSE(image.set_min_size({-1, 0}));
+        EXPECT_FALSE(image.set_max_size({32, -1}));
+        EXPECT_FALSE(image.set_image(icon, {.scale = std::numeric_limits<float>::max(),
+                                            .maxSize = Vec2I::filled(std::numeric_limits<int>::max())}));
+        EXPECT_EQ(image.size(), (Vec2I{12, 4}));
+        image.set_size({1, 1});
+        ASSERT_TRUE(image.set_image(strip));
+        EXPECT_EQ(image.size(), (Vec2I{12, 4}));
+        ASSERT_TRUE(image.set_image(""));
+        image.set_size({1, 1});
+        ASSERT_TRUE(image.set_image(""));
+        EXPECT_EQ(image.size(), (Vec2I{0, 0}));
+    });
+
+void exercise_image_widget_projection(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context && (*context)->render_init(application.renderer()));
+    (*context)->set_interface_scale(2);
+    auto metadata = fixture.root().image_metadata_database();
+    ASSERT_TRUE(metadata);
+    String const icon = "/asterbound/modicon.png?crop=0;0;4;4";
+    auto layer = Drawable::make_image(**metadata, icon, 1, false, {});
+    ASSERT_TRUE(layer);
+    auto mirrored = *layer;
+    mirrored.scale(Vec2F{-1, 1});
+    mirrored.translate({12, 4});
+    auto widget = ImageWidget::create(**context);
+    ASSERT_TRUE(widget);
+    auto& image = **widget;
+    image.set_position({10, 20});
+    image.set_offset({3, -5});
+    ASSERT_TRUE(image.set_drawables({*layer, mirrored}, {.scale = -2,
+                                                        .rotation = std::numbers::pi_v<float> / 2,
+                                                        .centered = true,
+                                                        .maxSize = {4, 100}}));
+
+    // The union is centered at (6,4). After rotation and signed clamping, each
+    // relative point (x,y) maps to (y,-x) at the physical origin (23,35).
+    auto const& draws = application.renderer()->immediate_primitives();
+    auto first = draws.size();
+    ASSERT_TRUE(image.render(image.screen_bound_rect()));
+    ASSERT_EQ(draws.size(), first + 2);
+    auto checkLayer = [&](std::size_t index, Vec2F a, Vec2F c) {
+        auto quad = std::get_if<RenderQuad>(&draws[first + index]);
+        ASSERT_TRUE(quad);
+        EXPECT_EQ(quad->a.textureCoordinate, Vec2F());
+        EXPECT_EQ(quad->c.textureCoordinate, Vec2F(4, 4));
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            EXPECT_NEAR(quad->a.screenCoordinate[axis], a[axis], 0.0001f);
+            EXPECT_NEAR(quad->c.screenCoordinate[axis], c[axis], 0.0001f);
+        }
+    };
+    checkLayer(0, {19, 41}, {23, 37});
+    checkLayer(1, {23, 29}, {27, 33});
+}
+
+const GameTestRegistration IMAGE_WIDGET_PROJECTION(
+    "ImageWidget", "MirroredLayersRotateAroundSharedCenterWithPhysicalOffset",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_image_widget_projection); });
 
 const GameTestRegistration QUEST_LOG_PRESENTATION(
     "LuaQuestLog", "StableSelectionReadOrderPresentationDeltasReplacementReloadAndPlayerScope",

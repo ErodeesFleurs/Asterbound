@@ -1,204 +1,251 @@
 import std;
+import star.format;
 import star.json;
+import star.math_common;
 import star.vector;
-import star.casting;
-import star.input_event;
-import star.color;
-import star.font;
-import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
+import star.list;
 import star.string;
-import star.text;
 import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
 import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
+import star.image_metadata_database;
+import star.assets;
+import star.root;
 import star.gui_context;
 import star.widget;
 import star.image_widget;
 
-import star.format;
 namespace Star {
+namespace {
+
+bool valid_layout(ImageWidget::Layout const& layout) {
+    return is_finite(layout.scale) && is_finite(layout.rotation) &&
+           layout.minSize[0] >= 0 && layout.minSize[1] >= 0 &&
+           layout.maxSize[0] >= 0 && layout.maxSize[1] >= 0;
+}
+
+// Preserve the requested scale across content changes. If the aspect ratio makes
+// the constraints incompatible, the maximum is the hard limit.
+float fit_scale(ImageWidget::Layout const& layout, Vec2F extent) {
+    float lower{};
+    float upper{std::numeric_limits<float>::max()};
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        if (extent[axis] > 0) {
+            lower = std::max(lower, layout.minSize[axis] / extent[axis]);
+            upper = std::min(upper, layout.maxSize[axis] / extent[axis]);
+        }
+    }
+    return std::copysign(std::min(upper, std::max(lower, std::abs(layout.scale))), layout.scale);
+}
+
+}  // namespace
 
 std::expected<std::shared_ptr<ImageWidget>, StarException>
 ImageWidget::create(GuiContext& context, String const& image) {
-    auto widget = std::shared_ptr<ImageWidget>(new ImageWidget(context));
-    auto result = widget->set_image(image);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    auto widget = std::make_shared<ImageWidget>(ConstructionKey{}, context);
+    if (!image.empty()) {
+        if (auto result = widget->set_image(image); !result)
+            return std::unexpected(std::move(result.error()));
+    }
     return widget;
 }
 
-ImageWidget::ImageWidget(GuiContext& context) : Widget(context) {
-    centered_ = false;
-    trim_ = false;
-    scale_ = 1;
-    rotation_ = 0;
-    maxSize_ = Vec2I{4096, 4096};
-    minSize_ = Vec2I{0, 0};
-    offset_ = Vec2I{0, 0};
+std::expected<List<Drawable>, StarException>
+ImageWidget::parse_drawables(GuiContext& context, Json const& config) {
+    auto entries = config.array_ref();
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+    List<Drawable> result;
+    if (entries->get().empty())
+        return result;
+    auto metadata = context.root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    result.reserve(entries->get().size());
+    for (auto const& entry : entries->get()) {
+        auto drawable = Drawable::create(**metadata, entry);
+        if (!drawable)
+            return std::unexpected(std::move(drawable.error()));
+        result.push_back(std::move(*drawable));
+    }
+    return result;
 }
 
 std::expected<void, StarException> ImageWidget::render_impl() {
-    auto screenPos = screen_position();
-    for (auto const& drawable : drawables_) {
-        auto result =
-            context().draw_drawable(drawable,
-                                    Vec2F(screenPos) * context().interface_scale() + Vec2F(offset_),
-                                    context().interface_scale(), Vec4B::filled(255));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+    if (baseDrawables_.empty())
+        return {};
+    auto& gui = context();
+    float const scale{gui.interface_scale()};
+    auto const origin = Vec2F(screen_position()) * scale + Vec2F(offset_);
+    for (auto const& drawable : transformed_.empty() ? baseDrawables_ : transformed_) {
+        if (auto result = gui.draw_drawable(drawable, origin, scale); !result)
+            return result;
     }
     return {};
 }
 
-bool ImageWidget::interactive() const {
-    return false;
+std::expected<String, StarException> ImageWidget::image() const {
+    if (baseDrawables_.empty())
+        return String{};
+    if (!baseDrawables_.front().is_image())
+        return std::unexpected(GuiException("Image widget drawable is not an image"));
+    return AssetPath::join(baseDrawables_.front().image_part().image);
 }
 
 std::expected<void, StarException> ImageWidget::set_image(String const& image) {
+    return set_image(image, layout_);
+}
+
+std::expected<void, StarException> ImageWidget::set_image(String const& image, Layout const& layout) {
     if (image.empty())
-        return set_drawables({});
+        return set_drawables({}, layout);
     auto metadata = context().root().image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto drawable = Drawable::make_image(**metadata, image, 1.0f, false, Vec2F());
+    auto drawable = Drawable::make_image(**metadata, image, 1.0f, false, {});
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
-    return set_drawables({std::move(*drawable)});
-}
-
-std::expected<void, StarException> ImageWidget::set_scale(float scale) {
-    scale_ = scale;
-    return transform_drawables_();
-}
-
-std::expected<void, StarException> ImageWidget::set_rotation(float rotation) {
-    rotation_ = rotation;
-    return transform_drawables_();
-}
-
-std::expected<String, StarException> ImageWidget::image() const {
-    if (!drawables_.empty() && !drawables_[0].is_image())
-        return std::unexpected(GuiException("Image widget drawable is not an image"));
-    if (drawables_.empty())
-        return "";
-    else
-        return AssetPath::join(drawables_[0].image_part().image);
+    List<Drawable> source;
+    source.push_back(std::move(*drawable));
+    if (auto result = transform_(**metadata, source, layout); !result)
+        return result;
+    lastUpdate_.reset();
+    baseDrawables_ = std::move(source);
+    return {};
 }
 
 std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> drawables) {
+    return set_drawables(std::move(drawables), layout_);
+}
+
+std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> drawables,
+                                                               Layout const& layout) {
+    if (drawables.empty()) {
+        if (!valid_layout(layout))
+            return std::unexpected(GuiException("Invalid image layout"));
+        layout_ = layout;
+        transformed_.clear();
+        set_size({});
+    } else {
+        auto metadata = context().root().image_metadata_database();
+        if (!metadata)
+            return std::unexpected(std::move(metadata.error()));
+        if (auto result = transform_(**metadata, drawables, layout); !result)
+            return result;
+    }
+    lastUpdate_.reset();
     baseDrawables_ = std::move(drawables);
-    return transform_drawables_();
+    return {};
 }
 
-Vec2I ImageWidget::offset() {
-    return offset_;
+std::expected<void, StarException> ImageWidget::set_scale(float scale) {
+    auto layout = layout_;
+    layout.scale = scale;
+    return apply_layout_(layout);
 }
 
-void ImageWidget::set_offset(Vec2I const& offset) {
-    offset_ = offset;
-}
-
-bool ImageWidget::centered() {
-    return centered_;
+std::expected<void, StarException> ImageWidget::set_rotation(float rotation) {
+    auto layout = layout_;
+    layout.rotation = rotation;
+    return apply_layout_(layout);
 }
 
 std::expected<void, StarException> ImageWidget::set_centered(bool centered) {
-    centered_ = centered;
-    return transform_drawables_();
-}
-
-bool ImageWidget::trim() {
-    return trim_;
+    auto layout = layout_;
+    layout.centered = centered;
+    return apply_layout_(layout);
 }
 
 std::expected<void, StarException> ImageWidget::set_trim(bool trim) {
-    trim_ = trim;
-    return transform_drawables_();
+    auto layout = layout_;
+    layout.trim = trim;
+    return apply_layout_(layout);
 }
 
 std::expected<void, StarException> ImageWidget::set_max_size(Vec2I const& size) {
-    maxSize_ = size;
-    return transform_drawables_();
+    auto layout = layout_;
+    layout.maxSize = size;
+    return apply_layout_(layout);
 }
 
 std::expected<void, StarException> ImageWidget::set_min_size(Vec2I const& size) {
-    minSize_ = size;
-    return transform_drawables_();
+    auto layout = layout_;
+    layout.minSize = size;
+    return apply_layout_(layout);
 }
 
 RectI ImageWidget::screen_bound_rect() const {
-    RectI base = RectI::with_size(screen_position(), size());
-    if (centered_) {
-        base.translate(-Vec2I::floor(size() / 2));
-    }
-
-    return base;
+    auto origin = screen_position();
+    auto const extent = size();
+    if (layout_.centered)
+        origin -= extent / 2;
+    return RectI::with_size(origin, extent);
 }
 
-std::expected<void, StarException> ImageWidget::transform_drawables_() {
-    drawables_ = baseDrawables_;
-
-    if (rotation_ != 0)
-        Drawable::rotate_all(drawables_, rotation_);
-
-    auto metadata = context().root().image_metadata_database();
+std::expected<void, StarException> ImageWidget::apply_layout_(Layout layout) {
+    if (baseDrawables_.empty())
+        return set_drawables({}, layout);
+    // Even an unchanged setter restores the measured size after widget.setSize.
+    auto& root = context().root();
+    auto generation = root.assets_generation();
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto epoch = (*assets)->reload_epoch();
+    if (lastUpdate_ && lastUpdate_->generation == generation && lastUpdate_->epoch == epoch &&
+        layout == layout_) {
+        set_size(lastUpdate_->size);
+        return {};
+    }
+    auto metadata = root.image_metadata_database();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto bounds = Drawable::bound_box_all(**metadata, drawables_, trim_);
+    if (auto result = transform_(**metadata, baseDrawables_, layout); !result)
+        return result;
+    lastUpdate_ = LayoutRevision{generation, epoch, size()};
+    return {};
+}
+
+std::expected<void, StarException> ImageWidget::transform_(ImageMetadataDatabase const& metadata,
+                                                          List<Drawable> const& source,
+                                                          Layout const& layout) {
+    if (!valid_layout(layout))
+        return std::unexpected(GuiException("Invalid image layout"));
+    List<Drawable> rotated;
+    if (layout.rotation != 0) {
+        rotated = source;
+        Drawable::rotate_all(rotated, layout.rotation);
+    }
+    auto bounds = Drawable::bound_box_all(metadata, rotated.empty() ? source : rotated, layout.trim);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
-    if (centered_ && !bounds->is_null())
-        Drawable::translate_all(drawables_, -bounds->center());
-    auto size = bounds->is_null() ? Vec2F() : bounds->size().piecewise_max({0, 0});
-    if (size[0] && size[1]) {
-        if ((size[0] > maxSize_[0]) || (size[1] > maxSize_[1])) {
-            scale_ = std::min(maxSize_[0] / size[0], maxSize_[1] / size[1]);
-        } else if ((size[0] < minSize_[0]) || (size[1] < minSize_[1])) {
-            scale_ = std::min(minSize_[0] / size[0], minSize_[1] / size[1]);
-        }
+    auto const extent = bounds->is_null() ? Vec2F{} : bounds->size();
+    auto const center = layout.centered && !bounds->is_null() ? bounds->center() : Vec2F{};
+    if (!is_finite(extent[0]) || !is_finite(extent[1]))
+        return std::unexpected(GuiException("Invalid image extent"));
+    auto const scale = fit_scale(layout, extent);
+    auto pixels = (extent * std::abs(scale)).ceil();
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        if (!is_finite(center[axis]) || !is_finite(pixels[axis]) || pixels[axis] < 0 ||
+            static_cast<double>(pixels[axis]) > std::numeric_limits<int>::max())
+            return std::unexpected(GuiException("Image bounds exceed widget coordinate range"));
+        // A rounded ratio multiplied back by the extent can overshoot by one ulp.
+        pixels[axis] = std::min(pixels[axis], static_cast<float>(layout.maxSize[axis]));
     }
 
-    Drawable::scale_all(drawables_, scale_);
-
-    set_size(Vec2I((size * scale_).ceil()));
+    // No fallible work after this point. Identity layouts render the original list.
+    if (!rotated.empty())
+        transformed_ = std::move(rotated);
+    else if (center != Vec2F{} || scale != 1)
+        transformed_ = source;
+    else
+        transformed_.clear();
+    if (center != Vec2F{})
+        Drawable::translate_all(transformed_, -center);
+    if (scale != 1)
+        Drawable::scale_all(transformed_, scale);
+    layout_ = layout;
+    set_size(Vec2I(pixels));
     return {};
 }
 

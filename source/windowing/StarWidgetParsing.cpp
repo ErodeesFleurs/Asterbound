@@ -605,77 +605,72 @@ WidgetParser::image_handler(String const& name, Json const& config) {
     if (!object)
         return std::unexpected(std::move(object.error()));
     auto const& fields = object->get();
+    auto drawableField = fields.find_ref("drawables");
+    std::optional<std::reference_wrapper<String const>> imagePath;
     if (auto file = fields.find_ref("file")) {
         auto path = file->get().string_ref();
         if (!path)
             return std::unexpected(std::move(path.error()));
-        if (auto set = image->set_image(path->get()); !set)
-            return std::unexpected(std::move(set.error()));
-    }
-    if (auto field = fields.find_ref("drawables")) {
-        auto configs = field->get().array_ref();
-        if (!configs)
-            return std::unexpected(std::move(configs.error()));
-        auto metadata = context.root().image_metadata_database();
-        if (!metadata)
-            return std::unexpected(std::move(metadata.error()));
-        List<Drawable> drawables;
-        drawables.reserve(configs->get().size());
-        for (auto const& drawableConfig : configs->get()) {
-            auto drawable = Drawable::create(**metadata, drawableConfig);
-            if (!drawable)
-                return std::unexpected(std::move(drawable.error()));
-            drawables.push_back(std::move(*drawable));
+        if (drawableField) {
+            // A drawable list replaces the file, but the file must still load first.
+            if (auto set = image->set_image(path->get()); !set)
+                return std::unexpected(std::move(set.error()));
+        } else {
+            imagePath = *path;
         }
-        if (auto set = image->set_drawables(std::move(drawables)); !set)
-            return std::unexpected(std::move(set.error()));
     }
+    List<Drawable> drawables;
+    if (drawableField) {
+        auto parsed = ImageWidget::parse_drawables(context, drawableField->get());
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        drawables = std::move(*parsed);
+    }
+    ImageWidget::Layout layout;
     if (auto field = fields.find_ref("scale")) {
         auto scale = field->get().to_float();
         if (!scale)
             return std::unexpected(std::move(scale.error()));
-        if (auto set = image->set_scale(*scale); !set)
-            return std::unexpected(std::move(set.error()));
+        layout.scale = *scale;
     }
     if (auto field = fields.find_ref("rotation")) {
         auto rotation = field->get().to_float();
         if (!rotation)
             return std::unexpected(std::move(rotation.error()));
-        if (auto set = image->set_rotation(*rotation); !set)
-            return std::unexpected(std::move(set.error()));
+        layout.rotation = *rotation;
     }
     if (auto field = fields.find_ref("centered")) {
         auto centered = field->get().to_bool();
         if (!centered)
             return std::unexpected(std::move(centered.error()));
-        if (auto set = image->set_centered(*centered); !set)
-            return std::unexpected(std::move(set.error()));
+        layout.centered = *centered;
     }
-    bool trim = image->centered();
+    layout.trim = layout.centered;
     if (auto field = fields.find_ref("trim")) {
         auto value = field->get().to_bool();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        trim = *value;
+        layout.trim = *value;
     }
-    if (auto set = image->set_trim(trim); !set)
-        return std::unexpected(std::move(set.error()));
     if (auto field = fields.find_ref("offset")) {
         auto offset = json_to_vec2i(field->get());
         if (!offset)
             return std::unexpected(std::move(offset.error()));
         image->set_offset(*offset);
     }
-    for (auto [key, setter] : {std::pair{"maxSize", &ImageWidget::set_max_size},
-                               std::pair{"minSize", &ImageWidget::set_min_size}}) {
+    for (auto [key, limit] : {std::pair{"maxSize", &ImageWidget::Layout::maxSize},
+                              std::pair{"minSize", &ImageWidget::Layout::minSize}}) {
         if (auto field = fields.find_ref(std::string_view(key))) {
             auto size = json_to_vec2i(field->get());
             if (!size)
                 return std::unexpected(std::move(size.error()));
-            if (auto set = ((*image).*setter)(*size); !set)
-                return std::unexpected(std::move(set.error()));
+            layout.*limit = *size;
         }
     }
+    auto set = imagePath ? image->set_image(imagePath->get(), layout)
+                         : image->set_drawables(std::move(drawables), layout);
+    if (!set)
+        return std::unexpected(std::move(set.error()));
     return finish_widget_(std::move(image), name, config);
 }
 

@@ -1,56 +1,34 @@
 module;
 import std;
 import star.type_identity;
-import star.json;
 import star.format;
-
+import star.json;
 import star.vector;
-import star.casting;
-import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
 import star.rect;
-import star.application_controller;
-import star.color;
-import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
 import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
+import star.image_metadata_database;
 import star.gui_context;
 import star.widget;
 
 namespace Star {
 
 class ImageWidget : public Widget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
+    struct Layout {
+        float scale{1};
+        float rotation{};
+        bool centered{};
+        bool trim{};
+        Vec2I maxSize{4096, 4096};
+        Vec2I minSize{};
+        bool operator==(Layout const&) const = default;
+    };
+
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ImageWidget, Widget>(*this, query);
     }
@@ -58,42 +36,45 @@ public:
         return Star::type_name<ImageWidget>();
     }
 
+    ImageWidget(ConstructionKey, GuiContext& context) : Widget(context) {}
     [[nodiscard]] static std::expected<std::shared_ptr<ImageWidget>, StarException>
     create(GuiContext& context, String const& image = {});
+    [[nodiscard]] static std::expected<List<Drawable>, StarException>
+    parse_drawables(GuiContext& context, Json const& config);
 
-    bool interactive() const override;
+    bool interactive() const override { return false; }
     [[nodiscard]] std::expected<void, StarException> set_image(String const& image);
+    [[nodiscard]] std::expected<void, StarException> set_image(String const& image,
+                                                               Layout const& layout);
+    [[nodiscard]] std::expected<String, StarException> image() const;
+    [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables);
+    [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables,
+                                                                   Layout const& layout);
     [[nodiscard]] std::expected<void, StarException> set_scale(float scale);
     [[nodiscard]] std::expected<void, StarException> set_rotation(float rotation);
-    [[nodiscard]] std::expected<String, StarException> image() const;
-
-    [[nodiscard]] std::expected<void, StarException> set_drawables(List<Drawable> drawables);
-    Vec2I offset();
-    void set_offset(Vec2I const& offset);
-    bool centered();
     [[nodiscard]] std::expected<void, StarException> set_centered(bool centered);
-    bool trim();
     [[nodiscard]] std::expected<void, StarException> set_trim(bool trim);
-
     [[nodiscard]] std::expected<void, StarException> set_max_size(Vec2I const& size);
     [[nodiscard]] std::expected<void, StarException> set_min_size(Vec2I const& size);
-
+    void set_offset(Vec2I const& offset) { offset_ = offset; }
     RectI screen_bound_rect() const override;
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-    explicit ImageWidget(GuiContext& context);
-    [[nodiscard]] std::expected<void, StarException> transform_drawables_();
-
+    [[nodiscard]] std::expected<void, StarException> apply_layout_(Layout layout);
+    [[nodiscard]] std::expected<void, StarException> transform_(ImageMetadataDatabase const& metadata,
+                                                               List<Drawable> const& source,
+                                                               Layout const& layout);
     List<Drawable> baseDrawables_;
-    List<Drawable> drawables_;
-    bool centered_;
-    bool trim_;
-    float scale_;
-    float rotation_;
-    Vec2I offset_;
-    Vec2I maxSize_;
-    Vec2I minSize_;
+    List<Drawable> transformed_;
+    Layout layout_;
+    Vec2I offset_{};
+    struct LayoutRevision {
+        std::uint64_t generation;
+        std::uint64_t epoch;
+        Vec2I size;
+    };
+    std::optional<LayoutRevision> lastUpdate_;
 };
 
 }  // namespace Star

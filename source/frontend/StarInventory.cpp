@@ -1051,13 +1051,10 @@ std::expected<void, StarException> InventoryPane::update_tech_icons_() {
             }
         }
 
-        auto desiredPath = path;
-        // A failed transform can mutate the widget, so even the previous path
-        // cannot be regarded as displayed until the next successful update.
-        binding.displayedPath.reset();
-        if (auto set = widget->set_image(desiredPath); !set)
-            return std::unexpected(std::move(set.error()));
-        binding.displayedPath = std::move(desiredPath);
+        // A failed replacement leaves both the displayed icon and its binding intact.
+        if (auto set = widget->set_image(path); !set)
+            return set;
+        binding.displayedPath = path;
     }
 
     return {};
@@ -1071,25 +1068,25 @@ std::expected<void, StarException> InventoryPane::update_pet_panel_() {
 
     auto previousWidget = petPortraitWidget_.lock();
     if (pet && (previousWidget != *portrait || petPortraitCompanion_.lock() != pet)) {
-        // An unsuccessful transform can leave new drawables in the widget. Keep
-        // it hidden and remember the companion only after a successful upload.
-        if (auto hidden = (*portrait)->hide(); !hidden)
-            return std::unexpected(std::move(hidden.error()));
+        if (auto uploaded = (*portrait)->set_drawables(pet->portrait()); !uploaded) {
+            // The previous portrait is intact but belongs to a different binding.
+            // Hide it and retry the new binding on the next update.
+            if (auto hidden = (*portrait)->hide(); !hidden)
+                return hidden;
+            return uploaded;
+        }
         petPortraitWidget_ = *portrait;
-        petPortraitCompanion_.reset();
-        if (auto uploaded = (*portrait)->set_drawables(pet->portrait()); !uploaded)
-            return std::unexpected(std::move(uploaded.error()));
         petPortraitCompanion_ = pet;
     }
     if (auto visible = (*portrait)->set_visibility(bool(pet)); !visible)
         return std::unexpected(std::move(visible.error()));
 
     if (!pet) {
-        petPortraitCompanion_.reset();
         if (previousWidget == *portrait) {
             if (auto cleared = (*portrait)->set_drawables({}); !cleared)
-                return std::unexpected(std::move(cleared.error()));
+                return cleared;
         }
+        petPortraitCompanion_.reset();
         petPortraitWidget_.reset();
     }
 

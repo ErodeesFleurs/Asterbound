@@ -128,11 +128,14 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
     std::shared_ptr<ImageWidget> titleIcon;
-    auto icon = config.opt_string("icon");
+    auto icon = config.find("icon");
     if (!icon)
         return std::unexpected(std::move(icon.error()));
-    if (*icon) {
-        auto created = ImageWidget::create(context(), **icon);
+    if (*icon && !(*icon)->get().is_null()) {
+        auto path = (*icon)->get().string_ref();
+        if (!path)
+            return std::unexpected(std::move(path.error()));
+        auto created = ImageWidget::create(context(), path->get());
         if (!created)
             return std::unexpected(std::move(created.error()));
         titleIcon = std::move(*created);
@@ -143,7 +146,7 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
     auto subtitle = config.get_string("subtitle", "");
     if (!subtitle)
         return std::unexpected(std::move(subtitle.error()));
-    auto titled = set_title(titleIcon, *title, *subtitle);
+    auto titled = set_title(std::move(titleIcon), *title, *subtitle);
     if (!titled)
         return std::unexpected(std::move(titled.error()));
     auto message = config.get_string("message");
@@ -183,11 +186,14 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
     if (!source)
         return std::unexpected(std::move(source.error()));
     sourceEntityId_ = *source;
-    auto images = config.opt_object("images");
+    auto images = config.find("images");
     if (!images)
         return std::unexpected(std::move(images.error()));
-    if (*images) {
-        for (auto const& image : **images) {
+    if (*images && !(*images)->get().is_null()) {
+        auto entries = (*images)->get().object_ref();
+        if (!entries)
+            return std::unexpected(std::move(entries.error()));
+        for (auto const& image : entries->get()) {
             auto widget = fetch_child<ImageWidget>(image.first);
             if (!widget)
                 return std::unexpected(std::move(widget.error()));
@@ -195,29 +201,17 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
                 return std::unexpected(
                     GUIBuilderException::format("Missing confirmation image '{}'", image.first));
             if (image.second.is_type(Json::Type::String)) {
-                auto path = image.second.to_string();
+                auto path = image.second.string_ref();
                 if (!path)
                     return std::unexpected(std::move(path.error()));
-                auto set = (*widget)->set_image(*path);
-                if (!set)
-                    return std::unexpected(std::move(set.error()));
+                if (auto set = (*widget)->set_image(path->get()); !set)
+                    return set;
             } else {
-                auto array = image.second.to_array();
-                if (!array)
-                    return std::unexpected(std::move(array.error()));
-                auto metadata = context().root().image_metadata_database();
-                if (!metadata)
-                    return std::unexpected(std::move(metadata.error()));
-                List<Drawable> drawables;
-                for (auto const& entry : *array) {
-                    auto drawable = Drawable::create(**metadata, entry);
-                    if (!drawable)
-                        return std::unexpected(std::move(drawable.error()));
-                    drawables.push_back(std::move(*drawable));
-                }
-                auto set = (*widget)->set_drawables(std::move(drawables));
-                if (!set)
-                    return std::unexpected(std::move(set.error()));
+                auto drawables = ImageWidget::parse_drawables(context(), image.second);
+                if (!drawables)
+                    return std::unexpected(std::move(drawables.error()));
+                if (auto set = (*widget)->set_drawables(std::move(*drawables)); !set)
+                    return set;
             }
         }
     }
