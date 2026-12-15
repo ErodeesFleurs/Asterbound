@@ -9,9 +9,30 @@ set (star_game_SOURCES
     scripting/StarScriptableThread.cpp
   )
 
+add_library(star_game_types STATIC)
+target_sources(star_game_types PUBLIC FILE_SET CXX_MODULES FILES
+    StarGameTypes.cppm)
+target_include_directories(star_game_types PRIVATE
+    ${STAR_EXTERN_INCLUDES}
+    ${STAR_CORE_INCLUDES}
+    ${STAR_BASE_INCLUDES}
+    ${STAR_GAME_INCLUDES})
+target_link_libraries(star_game_types PUBLIC star_base_modules PRIVATE star_build_config)
+set_target_properties(star_game_types PROPERTIES CXX_SCAN_FOR_MODULES ON)
+
+add_library(star_simulation_boundary STATIC)
+target_sources(star_simulation_boundary PUBLIC FILE_SET CXX_MODULES FILES
+    StarSimulationBoundary.cppm)
+target_include_directories(star_simulation_boundary PRIVATE
+    ${STAR_EXTERN_INCLUDES}
+    ${STAR_CORE_INCLUDES}
+    ${STAR_BASE_INCLUDES}
+    ${STAR_GAME_INCLUDES})
+target_link_libraries(star_simulation_boundary PUBLIC star_base_modules star_game_types PRIVATE star_build_config)
+set_target_properties(star_simulation_boundary PROPERTIES CXX_SCAN_FOR_MODULES ON)
+
 add_library (star_game_module_interfaces OBJECT)
 target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
-    StarGameTypes.cppm
     StarMessageTypes.cppm
     StarEntityMessagePromiseQueue.cppm
     scripting/StarLuaRoot.cppm
@@ -287,7 +308,9 @@ target_include_directories (star_game_module_interfaces PRIVATE
     ${STAR_PLATFORM_INCLUDES}
     ${STAR_GAME_INCLUDES}
   )
-target_link_libraries (star_game_module_interfaces PUBLIC star_base_modules star_platform_modules PRIVATE star_modules star_build_config)
+target_link_libraries (star_game_module_interfaces PUBLIC
+    star_base_modules star_platform_modules star_game_types star_simulation_boundary
+    PRIVATE star_modules star_build_config)
 
 # Keep implementation template instantiations out of interface BMIs.
 add_library (star_game_modules STATIC

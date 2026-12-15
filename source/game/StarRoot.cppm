@@ -20,7 +20,9 @@ import star.string;
 
 import star.asset_source;
 import star.assets;
+import star.asset_graph;
 import star.root_base;
+import star.engine_kernel;
 import star.configuration;
 import star.random;
 import star.game_types;
@@ -173,13 +175,13 @@ public:
     // All of the Root member accessors are safe to call at any time after Root
     // initialization, if they are not loaded they will load before returning.
 
+    [[nodiscard]] std::expected<AssetGraph, StarException> asset_graph();
     [[nodiscard]] std::expected<std::shared_ptr<Assets const>, StarException> assets() override;
     // Asset replacement, distinct from a hot reload of the same Assets instance.
     [[nodiscard]] std::uint64_t assets_generation() const noexcept {
         return assetsGeneration_.load(std::memory_order_relaxed);
     }
-    [[nodiscard]] std::expected<std::shared_ptr<Configuration>, StarException>
-    configuration();
+    [[nodiscard]] std::expected<std::shared_ptr<Configuration>, StarException> configuration();
 
     // Persistent services survive resource reloads and are borrowed until Root shutdown.
     [[nodiscard]] std::expected<std::reference_wrapper<ModStorage>, StarException> mod_storage() &;
@@ -265,6 +267,14 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<CollectionDatabase const>, StarException>
     collection_database();
 
+    EngineKernel& kernel() noexcept {
+        return kernel_;
+    }
+
+    EngineKernel const& kernel() const noexcept {
+        return kernel_;
+    }
+
     Settings& settings();
 
     Logger& logger() {
@@ -345,8 +355,7 @@ private:
     std::optional<curve25519::KeySet> identity_;
     SongbookSynchronization songbookSynchronization_;
     WorkerPool workers_;
-    std::mutex workersStartMutex_;
-    bool workersStarted_ = false;
+    EngineKernel kernel_;
 
     Settings settings_;
 
@@ -461,6 +470,8 @@ using ::Star::SpawnTypeDatabase;
 using ::Star::RadioMessageDatabase;
 using ::Star::CollectionDatabase;
 using ::Star::ModStorage;
+using ::Star::AssetGraph;
+using ::Star::EngineKernel;
 using ::Star::Root;
 using ::Star::root_resource_type;
 using ::Star::root_resource_factory_for;

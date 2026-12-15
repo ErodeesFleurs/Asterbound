@@ -78,6 +78,8 @@ import star.item_descriptor;
 import star.item_recipe;
 import star.collision_block;
 import star.assets;
+import star.asset_graph;
+import star.engine_kernel;
 import star.root_base;
 import star.root;
 import star.configuration;
@@ -172,7 +174,11 @@ unsigned const ROOT_MAINTENANCE_SLEEP = 5000;
 constexpr unsigned ROOT_LOAD_THREADS = 4;
 }  // namespace
 
-Root::Root(Settings settings) : random_(0), workers_("Root CPU"), settings_(std::move(settings)) {}
+Root::Root(Settings settings)
+    : random_(0),
+      workers_("Root CPU"),
+      kernel_(logger_, workers_),
+      settings_(std::move(settings)) {}
 
 std::expected<std::unique_ptr<Root>, StarException> Root::create(Settings settings) {
     auto root = std::unique_ptr<Root>(new Root(std::move(settings)));
@@ -294,7 +300,7 @@ Root::~Root() {
             EmergencyLog::error("Root: Maintenance failed during shutdown: {}",
                                 Star::output_exception(finished.error(), true));
     }
-    if (auto finished = workers_.finish(); !finished)
+    if (auto finished = kernel_.finish_workers(); !finished)
         EmergencyLog::error("Root: Worker shutdown failed: {}",
                             Star::output_exception(finished.error(), true));
 
@@ -504,6 +510,13 @@ std::expected<std::shared_ptr<Assets const>, StarException> Root::assets() {
                                      });
     }
     return assets_.value;
+}
+
+std::expected<AssetGraph, StarException> Root::asset_graph() {
+    auto loaded = assets();
+    if (!loaded)
+        return std::unexpected(std::move(loaded.error()));
+    return AssetGraph::create(assets_generation(), std::move(*loaded));
 }
 
 std::expected<std::reference_wrapper<ModStorage>, StarException> Root::mod_storage() & {
@@ -926,14 +939,10 @@ std::expected<void, StarException> Root::write_config_() {
 }
 
 std::expected<std::reference_wrapper<WorkerPool>, StarException> Root::workers() {
-    std::lock_guard locker(workersStartMutex_);
-    if (!workersStarted_) {
-        auto started = workers_.start(std::max(1u, std::thread::hardware_concurrency()));
-        if (!started)
-            return std::unexpected(std::move(started.error()));
-        workersStarted_ = true;
-    }
-    return std::ref(workers_);
+    auto started = kernel_.start_workers(std::max(1u, std::thread::hardware_concurrency()));
+    if (!started)
+        return std::unexpected(std::move(started.error()));
+    return std::ref(kernel_.workers());
 }
 
 std::expected<bool, StarException> Root::humanoid_head_rotation_enabled() {

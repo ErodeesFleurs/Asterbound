@@ -7,6 +7,7 @@ endif()
 
 set (star_core_tests_SOURCES
       core_tests_main.cpp
+      engine_kernel_test.cpp
 
       a_star_test.cpp
       algorithm_test.cpp
@@ -161,6 +162,22 @@ set_target_properties(fixed_scheduler_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_test(NAME fixed_scheduler_tests
   WORKING_DIRECTORY $<TARGET_FILE_DIR:fixed_scheduler_tests>
   COMMAND fixed_scheduler_tests)
+add_executable(simulation_boundary_tests
+  $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core>
+  core_tests_main.cpp simulation_boundary_test.cpp)
+target_include_directories(simulation_boundary_tests PRIVATE
+  ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
+  ${STAR_PLATFORM_INCLUDES} ${STAR_GAME_INCLUDES} ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(simulation_boundary_tests PRIVATE
+  GTest::gtest star_simulation_boundary star_build_config
+  star_vorbis_dependencies star_lua
+  $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
+set_target_properties(simulation_boundary_tests PROPERTIES CXX_SCAN_FOR_MODULES ON)
+add_test(NAME simulation_boundary_tests
+  WORKING_DIRECTORY $<TARGET_FILE_DIR:simulation_boundary_tests>
+  COMMAND simulation_boundary_tests)
+set_tests_properties(simulation_boundary_tests PROPERTIES LABELS "NoAssets")
+
 set_tests_properties(fixed_scheduler_tests PROPERTIES LABELS "NoAssets")
 
 if(STAR_BUILD_GUI AND CMAKE_SYSTEM_NAME STREQUAL "Linux"

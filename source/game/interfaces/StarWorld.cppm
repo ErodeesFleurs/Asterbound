@@ -11,6 +11,7 @@ import star.casting;
 import star.vector;
 import star.data_stream;
 import star.game_types;
+import star.simulation_boundary;
 import star.liquid_types;
 import star.material_types;
 import star.strong_typedef;
@@ -78,6 +79,10 @@ public:
     // updated, not the *last* frame, so during the first call to update(), this
     // would return 1
     virtual std::uint64_t current_step() const = 0;
+
+    [[nodiscard]] WorldSnapshot snapshot() const {
+        return {connection(), geometry(), current_step()};
+    }
 
     // All methods that take int parameters wrap around or clamp so that all int
     // values are valid world indexes.
@@ -205,11 +210,10 @@ public:
     line_tile_collision(Vec2F const& begin, Vec2F const& end,
                         CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const = 0;
     // Excluded positions use the unwrapped coordinates of the line traversal.
-    [[nodiscard]] virtual std::expected<bool, StarException>
-    line_tile_collision_excluding(Vec2F const& begin, Vec2F const& end,
-                                  Vec2I const& excludedPosition, Set<Vec2I> const& excludedSpaces,
-                                  CollisionSet const& collisionSet = DEFAULT_COLLISION_SET)
-        const = 0;
+    [[nodiscard]] virtual std::expected<bool, StarException> line_tile_collision_excluding(
+        Vec2F const& begin, Vec2F const& end, Vec2I const& excludedPosition,
+        Set<Vec2I> const& excludedSpaces,
+        CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const = 0;
     [[nodiscard]] virtual std::expected<std::optional<std::pair<Vec2F, Vec2I>>, StarException>
     line_tile_collision_point(Vec2F const& begin, Vec2F const& end,
                               CollisionSet const& collisionSet = DEFAULT_COLLISION_SET) const = 0;
@@ -506,6 +510,7 @@ export module star.world;
 
 export namespace Star {
 using ::Star::World;
+using ::Star::WorldSnapshot;
 using ::Star::TileEntity;
 using ::Star::ScriptedEntity;
 using ::Star::WorldAction;
