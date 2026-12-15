@@ -106,6 +106,7 @@ import star.buffer;
 import star.byte_array;
 import star.main_mixer;
 import star.mixer;
+import star.widget_parsing;
 #if defined(__linux__)
 #include <SDL3/SDL.h>
 #include "StarTestDisplay.hpp"
@@ -137,7 +138,6 @@ import star.input;
 import star.options_menu;
 import star.graphics_menu;
 import star.label_widget;
-import star.widget_parsing;
 import star.gui_reader;
 import star.scroll_area;
 import star.large_char_plate_widget;
@@ -1594,10 +1594,11 @@ void exercise_stretch_replacement(GameTest& fixture, Application const& applicat
     ASSERT_NE(*capTexture, *nextTexture);
 
     GuiReader reader(gui);
-    auto frame = reader.make_single("frame", JsonObject{{"type", "imageStretch"},
-                                                        {"size", JsonArray{9, 7}},
-                                                        {"stretchSet", JsonObject{{"inner", next},
-                                                                                  {"type", "repeat"}}}});
+    auto frame =
+        reader.make_single("frame", JsonObject{{"type", "imageStretch"},
+                                               {"size", JsonArray{9, 7}},
+                                               {"stretchSet",
+                                                JsonObject{{"inner", next}, {"type", "repeat"}}}});
     ASSERT_TRUE(frame) << frame.error().what();
     auto owner = std::make_shared<Widget>(gui);
     ASSERT_TRUE(owner->add_child("frame", *frame));
@@ -7252,6 +7253,7 @@ std::expected<std::shared_ptr<TextBoxWidget>, StarException> text_editor(GuiCont
                                  [](Widget&) -> std::expected<void, StarException> { return {}; });
 }
 
+#if defined(__linux__)
 void exercise_editor_metrics(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration);
@@ -7326,6 +7328,7 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
 const GameTestRegistration TEXT_EDITOR_METRICS(
     "TextEditor", "ScaledRichSelectionMaskAndInvalidFontRatios",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_editor_metrics); });
+#endif
 
 void send_editor_event(TextBoxWidget& editor, InputEvent const& event) {
     auto handled = editor.send_event(event);
@@ -8041,6 +8044,7 @@ const GameTestRegistration CANVAS_KEY_BUFFER(
         EXPECT_TRUE(canvas.pull_key_events().empty());
     });
 
+#if defined(__linux__)
 void exercise_canvas_pointer_input(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration);
@@ -8166,6 +8170,7 @@ void exercise_canvas_rebinding(GameTest& fixture, Application const& application
 const GameTestRegistration CANVAS_REBINDING(
     "CanvasWidget", "RebindingInterfaceCanvasUpdatesSizeImmediately",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_canvas_rebinding); });
+#endif
 
 const GameTestRegistration CANVAS_SESSION_LIFETIME(
     "ScriptPane", "CanvasCapabilitiesRetireWithoutChangingSurfaceOwnership", [](GameTest& fixture) {
