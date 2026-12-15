@@ -479,7 +479,7 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
     if (!textures)
         return std::unexpected(std::move(textures.error()));
     auto loadCap = [&](AssetPath const& path) -> std::expected<TexturePtr, StarException> {
-        if (path.basePath.empty())
+        if (!ImageStretchSet::has_image(path))
             return TexturePtr{};
         return textures->get().load_texture(path);
     };
@@ -528,18 +528,23 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
         origin[axis] += offset;
         Vec2F tileSize(innerSize);
         RectF uv({}, tileSize);
-        for (int position = 0; position < length;) {
-            int const part = std::min(tileLength, length - position);
+        int position{};
+        for (; length - position > tileLength; position += tileLength) {
             auto start = origin;
             start[axis] += position;
+            append_quad_region(primitives, *inner, uv,
+                               RectF::with_size(start, tileSize).scaled(scale), color);
+        }
+        if (position < length) {
+            int const part = length - position;
+            origin[axis] += position;
             tileSize[axis] = part;
             if (horizontal)
                 uv.max()[0] = part;
             else
                 uv.min()[1] = tileLength - part;
-            position += part;
-            append_quad_region(primitives, position == length ? std::move(*inner) : *inner, uv,
-                               RectF::with_size(start, tileSize).scaled(scale), color);
+            append_quad_region(primitives, std::move(*inner), uv,
+                               RectF::with_size(origin, tileSize).scaled(scale), color);
         }
     }
     if (*end)

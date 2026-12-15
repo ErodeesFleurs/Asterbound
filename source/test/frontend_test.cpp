@@ -1571,6 +1571,139 @@ const GameTestRegistration GUI_READER_STRETCH_BARS(
     "GuiReader", "StretchDirectionsProgressAndInvalidFields",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_reader_stretch_bars); });
 
+void exercise_stretch_replacement(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2);
+    auto& renderer = *application.renderer();
+    auto const& draws = renderer.immediate_primitives();
+
+    String const cap = "/interface/cooldown.png:3?crop=0;0;2;3";
+    String const tile = "/interface/cooldown.png:3?crop=0;0;4;5";
+    String const next = "/interface/cooldown.png:4?crop=0;0;2;3";
+    auto textures = gui.asset_texture_group();
+    ASSERT_TRUE(textures);
+    auto capTexture = textures->get().load_texture(cap);
+    auto tileTexture = textures->get().load_texture(tile);
+    auto nextTexture = textures->get().load_texture(next);
+    ASSERT_TRUE(capTexture && tileTexture && nextTexture);
+    ASSERT_NE(*capTexture, *nextTexture);
+
+    GuiReader reader(gui);
+    auto frame = reader.make_single("frame", JsonObject{{"type", "imageStretch"},
+                                                        {"size", JsonArray{9, 7}},
+                                                        {"stretchSet", JsonObject{{"inner", next},
+                                                                                  {"type", "repeat"}}}});
+    ASSERT_TRUE(frame) << frame.error().what();
+    auto owner = std::make_shared<Widget>(gui);
+    ASSERT_TRUE(owner->add_child("frame", *frame));
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine) << engine.error().what();
+    auto lua = (*engine)->create_context();
+    ASSERT_TRUE(lua) << lua.error().what();
+    auto callbacks = lua_bindings::make_widget_callbacks(gui, *owner);
+    ASSERT_TRUE(callbacks) << callbacks.error().what();
+    ASSERT_TRUE(lua->set_callbacks("widget", *callbacks));
+    ASSERT_TRUE(lua->set("cap", cap));
+    ASSERT_TRUE(lua->set("tile", tile));
+    ASSERT_TRUE(lua->set("nextFrame", next));
+
+    auto render = [&] {
+        return renderer.flush() && (*frame)->render((*frame)->screen_bound_rect());
+    };
+    auto check = [&](std::size_t index, TexturePtr const& texture, RectF screen, Vec2F uv) {
+        auto quad = std::get_if<RenderQuad>(&draws[index]);
+        ASSERT_TRUE(quad);
+        EXPECT_EQ(quad->texture, texture);
+        EXPECT_EQ(quad->a.screenCoordinate, screen.min() * gui.interface_scale());
+        EXPECT_EQ(quad->c.screenCoordinate, screen.max() * gui.interface_scale());
+        EXPECT_EQ(quad->c.textureCoordinate, uv);
+    };
+    auto checkCapped = [&] {
+        ASSERT_TRUE(render());
+        ASSERT_EQ(draws.size(), 4u);
+        check(0, *capTexture, {0, 0, 2, 7}, {2, 3});
+        check(1, *tileTexture, {2, 0, 6, 5}, {4, 5});
+        check(2, *tileTexture, {6, 0, 7, 5}, {1, 5});
+        check(3, *capTexture, {7, 0, 9, 7}, {2, 3});
+    };
+    for (int i = 0; i < 2; ++i) {
+        auto updated = lua->load(R"LUA(
+            widget.setImageStretchSet("frame", {begin=cap, inner=tile, ["end"]=cap, type="stretch"})
+        )LUA");
+        ASSERT_TRUE(updated) << updated.error().what();
+        checkCapped();
+    }
+    EXPECT_FALSE(lua->load(R"LUA(
+        widget.setImageStretchSet("frame", {begin=tile, inner=nextFrame, ["end"]=false})
+    )LUA"));
+    checkCapped();
+
+    // Omit begin and explicitly send JSON null for end. Only the inner directives change.
+    auto cleared = lua->load(R"LUA(
+        local images = jobject()
+        images.inner = cap
+        images["end"] = nil
+        widget.setImageStretchSet("frame", images)
+    )LUA");
+    ASSERT_TRUE(cleared) << cleared.error().what();
+    ASSERT_TRUE(render());
+    ASSERT_EQ(draws.size(), 5u);
+    check(0, *capTexture, {0, 0, 2, 3}, {2, 3});
+    check(4, *capTexture, {8, 0, 9, 3}, {1, 3});
+
+    ASSERT_TRUE(lua->load("widget.setImageStretchSet('frame', {inner=nextFrame})"));
+    ASSERT_TRUE(render());
+    ASSERT_EQ(draws.size(), 5u);
+    check(0, *nextTexture, {0, 0, 2, 3}, {2, 3});
+    ASSERT_TRUE(lua->load("widget.setPosition('frame', {3, 4}); widget.setSize('frame', {5, 8})"));
+    ASSERT_TRUE(render());
+    ASSERT_EQ(draws.size(), 3u);
+    check(0, *nextTexture, {3, 4, 5, 7}, {2, 3});
+    check(2, *nextTexture, {7, 4, 8, 7}, {1, 3});
+
+    // A nonempty path without a base must go through the same asset policy in any slot.
+    RectF const bounds(0, 0, 32, 7);
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE(gui.draw_image_stretch_set({{}, AssetPath(tile), {}}, bounds));
+    ASSERT_EQ(draws.size(), 1u);
+    for (AssetPath const& path : {AssetPath(":frame"), AssetPath("?flipx")}) {
+        SCOPED_TRACE(AssetPath::join(path).utf8());
+        ASSERT_TRUE(renderer.flush());
+        std::expected<void, StarException> inner;
+        EXPECT_NONFATAL_FAILURE(inner = gui.draw_image_stretch_set({{}, path, {}}, bounds),
+                                "Path '' must be absolute");
+        TexturePtr fallback;
+        if (inner) {
+            ASSERT_EQ(draws.size(), 1u);
+            fallback = std::get<RenderQuad>(draws.front()).texture;
+            ASSERT_TRUE(fallback);
+        }
+        auto checkCap = [&](ImageStretchSet const& set, std::size_t index) {
+            ASSERT_TRUE(renderer.flush());
+            auto result = gui.draw_image_stretch_set(set, bounds);
+            ASSERT_EQ(result.has_value(), inner.has_value());
+            if (inner) {
+                ASSERT_EQ(draws.size(), 2u);
+                EXPECT_EQ(std::get<RenderQuad>(draws[index]).texture, fallback);
+            } else {
+                EXPECT_EQ(result.error().what(), inner.error().what());
+                EXPECT_TRUE(draws.empty());
+            }
+        };
+        checkCap({path, AssetPath(tile), {}}, 0);
+        checkCap({{}, AssetPath(tile), path}, 1);
+    }
+}
+
+const GameTestRegistration GUI_STRETCH_REPLACEMENT(
+    "GuiReader", "LuaStretchReplacementAndMalformedCaps",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_stretch_replacement); });
+
 void exercise_gui_stretch_set(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));

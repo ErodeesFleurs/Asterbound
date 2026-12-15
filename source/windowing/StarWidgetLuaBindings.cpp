@@ -1776,17 +1776,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                            parentWidget, widgetName,
                                            [&](std::shared_ptr<ImageStretchWidget> widget)
                                                -> std::expected<void, StarException> {
-                                               auto begin = images.get_string("begin", "");
-                                               if (!begin)
-                                                   return std::unexpected(std::move(begin.error()));
-                                               auto inner = images.get_string("inner", "");
-                                               if (!inner)
-                                                   return std::unexpected(std::move(inner.error()));
-                                               auto end = images.get_string("end", "");
-                                               if (!end)
-                                                   return std::unexpected(std::move(end.error()));
-                                               widget->set_image_stretch_set(*begin, *inner, *end);
-                                               return {};
+                                               return widget->set_image_stretch_set(images);
                                            });
                                    });
         !registered)

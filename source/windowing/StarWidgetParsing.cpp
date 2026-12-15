@@ -693,20 +693,17 @@ static std::expected<GuiDirection, StarException> parse_gui_direction(Json const
 
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::image_stretch_handler(String const& name, Json const& config) {
-    auto stretchConfig = config.get("stretchSet");
+    auto stretchConfig = json_detail::require_field(config, "stretchSet");
     if (!stretchConfig)
         return std::unexpected(std::move(stretchConfig.error()));
-    auto stretchSet = parse_image_stretch_set(*stretchConfig);
+    auto stretchSet = parse_image_stretch_set(stretchConfig->get());
     if (!stretchSet)
         return std::unexpected(std::move(stretchSet.error()));
     auto direction = parse_gui_direction(config);
     if (!direction)
         return std::unexpected(std::move(direction.error()));
-    auto imageStretchResult =
-        ImageStretchWidget::create(context, std::move(*stretchSet), *direction);
-    if (!imageStretchResult)
-        return std::unexpected(std::move(imageStretchResult.error()));
-    auto imageStretch = std::move(*imageStretchResult);
+    auto imageStretch =
+        std::make_shared<ImageStretchWidget>(context, std::move(*stretchSet), *direction);
     if (auto applied = apply_common_(*imageStretch, config); !applied)
         return std::unexpected(std::move(applied.error()));
     return finish_widget_(std::move(imageStretch), name, config);
@@ -1607,10 +1604,10 @@ WidgetParser::progress_handler(String const& name, Json const& config) {
     auto overlay = overlayConfig->to_string();
     if (!overlay)
         return std::unexpected(std::move(overlay.error()));
-    auto progressConfig = config.get("progressSet");
+    auto progressConfig = json_detail::require_field(config, "progressSet");
     if (!progressConfig)
         return std::unexpected(std::move(progressConfig.error()));
-    auto progressSet = parse_image_stretch_set(*progressConfig);
+    auto progressSet = parse_image_stretch_set(progressConfig->get());
     if (!progressSet)
         return std::unexpected(std::move(progressSet.error()));
     auto direction = parse_gui_direction(config);
@@ -1813,24 +1810,8 @@ std::expected<void, StarException> WidgetParser::apply_common_(Widget& widget, J
 std::expected<ImageStretchSet, StarException>
 WidgetParser::parse_image_stretch_set(Json const& config) {
     ImageStretchSet result;
-    auto readPath = [&](String const& key, AssetPath& path) -> std::expected<void, StarException> {
-        auto field = config.find(key);
-        if (!field)
-            return std::unexpected(std::move(field.error()));
-        if (*field) {
-            auto value = (*field)->get().string_ref();
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            path = AssetPath(value->get());
-        }
-        return {};
-    };
-    if (auto r = readPath("begin", result.begin); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = readPath("inner", result.inner); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = readPath("end", result.end); !r)
-        return std::unexpected(std::move(r.error()));
+    if (auto paths = result.set_images(config, ImageStretchSet::NullImage::Reject); !paths)
+        return std::unexpected(std::move(paths.error()));
     auto field = config.find("type");
     if (!field)
         return std::unexpected(std::move(field.error()));
