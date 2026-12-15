@@ -255,6 +255,7 @@ protected:
 private:
     [[nodiscard]] std::expected<KeyboardCapturer, StarException> active_capturer_() const;
     friend class Pane;
+    friend class WidgetParser;
     friend class StackWidget;
     friend class TabSetWidget;
     void set_parent(std::optional<std::reference_wrapper<Widget>> parent);

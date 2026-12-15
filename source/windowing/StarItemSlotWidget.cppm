@@ -67,6 +67,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
     friend class ItemGridWidget;
+    friend class WidgetParser;
 
     // One backing image and one asset snapshot per grid bind, never across reloads.
     class Batch {

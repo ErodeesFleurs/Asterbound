@@ -12,6 +12,7 @@ import star.list;
 import star.set;
 import star.widget;
 import star.gui_reader;
+import star.widget_parsing;
 
 namespace Star {
 
@@ -37,6 +38,9 @@ public:
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
     [[nodiscard]] std::expected<void, StarException> set_schema(Json const& schema);
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> construct_widget();
+    using RowDefaults = WidgetParser::RowDefaults;
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
+    construct_widget(RowDefaults& defaults);
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> add_item();
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException> add_item(std::size_t at);
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>

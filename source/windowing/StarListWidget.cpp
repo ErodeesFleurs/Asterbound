@@ -301,6 +301,12 @@ ListWidget::add_child_at(String const& name, std::shared_ptr<Widget> member, std
 }
 
 std::expected<std::shared_ptr<Widget>, StarException> ListWidget::construct_widget() {
+    RowDefaults defaults;
+    return construct_widget(defaults);
+}
+
+std::expected<std::shared_ptr<Widget>, StarException>
+ListWidget::construct_widget(RowDefaults& defaults) {
     // Lists populated with existing widgets don't require a template.
     if (!listTemplate_) {
         auto value = json_detail::require_field(schema_, "listTemplate");
@@ -309,7 +315,7 @@ std::expected<std::shared_ptr<Widget>, StarException> ListWidget::construct_widg
         listTemplate_ = *value;
     }
     auto item = std::make_shared<Widget>(context());
-    auto constructed = reader_.construct(listTemplate_->get(), *item);
+    auto constructed = reader_.construct_row(listTemplate_->get(), *item, defaults);
     if (!constructed)
         return std::unexpected(std::move(constructed.error()));
     item->set_size(memberSize_);

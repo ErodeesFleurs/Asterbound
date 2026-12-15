@@ -10447,6 +10447,36 @@ const GameTestRegistration GUI_READER_DEPTH(
         EXPECT_TRUE(parent->require_child<Widget>(leafPath + "leaf"));
     });
 
+const GameTestRegistration GUI_READER_NESTED(
+    "GuiReader", "NestedFocusAndInvalidSiblings", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto pane = Pane::create(**context);
+        ASSERT_TRUE(pane);
+        GuiReader reader(**context);
+        auto layout = Json::parse(R"({"body":{"type":"widget","children":{
+            "field":{"type":"widget","focus":true}}}})");
+        ASSERT_TRUE(layout);
+        ASSERT_TRUE(reader.construct(*layout, **pane));
+        auto field = (*pane)->require_child("body.field");
+        ASSERT_TRUE(field);
+        EXPECT_TRUE((*pane)->has_focused_child());
+        for (auto name : {"fresh", "body"}) {
+            auto first = JsonObject{{"name", "fresh"}, {"type", "widget"}, {"zlevel", -1}};
+            auto second = JsonObject{{"name", String(std::string_view(name))}, {"type", "widget"}};
+            EXPECT_FALSE(reader.construct(JsonArray{first, second}, **pane));
+            EXPECT_EQ((*pane)->num_children(), 1u);
+            EXPECT_EQ((*field)->has_focus(), true);
+        }
+        constexpr int low = std::numeric_limits<int>::min();
+        for (auto spec : {JsonObject{{"type", "widget"}, {"zlevel", 1e100}},
+                          JsonObject{{"type", "widget"}, {"position", JsonArray{0, 4294967296.0}}},
+                          JsonObject{{"type", "widget"}, {"rect", JsonArray{low, 0, 1, 1}}},
+                          JsonObject{{"type", "widget"}, {"rect", JsonArray{JsonArray{low, 0},
+                                                                             JsonArray{0, 1}}}}})
+            EXPECT_FALSE(reader.make_single("bad", spec));
+    });
+
 const GameTestRegistration GUI_READER_MEMBERS(
     "GuiReader", "MemberNamesMalformedLayoutsAndFocusTransfer", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);

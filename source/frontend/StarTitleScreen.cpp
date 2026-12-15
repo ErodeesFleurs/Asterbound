@@ -1079,8 +1079,9 @@ std::expected<void, StarException> TitleScreen::populate_server_list_(ListWidget
         return std::unexpected(std::move(entries.error()));
     std::vector<std::shared_ptr<Widget>> rows;
     rows.reserve(entries->get().size());
+    ListWidget::RowDefaults rowDefaults;
     for (auto const& server : entries->get()) {
-        auto item = list.construct_widget();
+        auto item = list.construct_widget(rowDefaults);
         if (!item)
             return std::unexpected(std::move(item.error()));
         auto addressLabel = (*item)->require_child<LabelWidget>("address");

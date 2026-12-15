@@ -97,11 +97,12 @@ std::expected<void, StarException> ModsMenu::init_() {
     modList_ = std::move(*modList);
     std::vector<std::shared_ptr<Widget>> rows;
     rows.reserve(assetsSources_.size());
+    ListWidget::RowDefaults rowDefaults;
     for (auto const& assetsSource : assetsSources_) {
         auto metadata = (*assets)->asset_source_metadata(assetsSource);
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto listItem = modList_->construct_widget();
+        auto listItem = modList_->construct_widget(rowDefaults);
         if (!listItem)
             return std::unexpected(std::move(listItem.error()));
         auto modName = (*listItem)->require_child<LabelWidget>("name");

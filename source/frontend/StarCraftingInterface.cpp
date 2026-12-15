@@ -746,12 +746,13 @@ std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selection
     std::vector<std::shared_ptr<Widget>> rows;
     rows.reserve(listing->recipes.size());
     std::size_t restoredSelection = npos;
+    ListWidget::RowDefaults rowDefaults;
     bool selectedAvailable = false;
     for (std::size_t row = 0; row < listing->recipes.size(); ++row) {
         auto const& recipe = listing->recipes[row];
         auto widget = recipeWidgets_.value_right(recipe);
         if (!widget) {
-            auto added = guiList_->construct_widget();
+            auto added = guiList_->construct_widget(rowDefaults);
             if (!added)
                 return std::unexpected(std::move(added.error()));
             widget = std::move(*added);

@@ -596,9 +596,10 @@ std::expected<void, StarException> AiInterface::populate_missions_(AiState const
         return std::unexpected(std::move(result.error()));
     std::vector<std::shared_ptr<Widget>> rows;
     rows.reserve(state.availableMissions.size() + state.completedMissions.size());
+    ListWidget::RowDefaults rowDefaults;
     auto addMission = [&](String const& missionName,
                           bool completed) -> std::expected<void, StarException> {
-        auto widget = missionListWidget_->construct_widget();
+        auto widget = missionListWidget_->construct_widget(rowDefaults);
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto label = (*widget)->fetch_child<LabelWidget>("itemName");
@@ -655,8 +656,9 @@ std::expected<void, StarException> AiInterface::populate_crew_(CompanionGroup co
         return std::unexpected(std::move(result.error()));
     std::vector<std::shared_ptr<Widget>> rows;
     rows.reserve(crew.size());
+    ListWidget::RowDefaults rowDefaults;
     for (auto const& recruit : crew) {
-        auto widget = crewListWidget_->construct_widget();
+        auto widget = crewListWidget_->construct_widget(rowDefaults);
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         auto label = (*widget)->fetch_child<LabelWidget>("itemName");

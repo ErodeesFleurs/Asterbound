@@ -689,8 +689,9 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
 
     std::vector<std::shared_ptr<Widget>> rows;
     rows.reserve(itemList_.size());
+    ListWidget::RowDefaults defaults;
     for (auto const& itemConfig : itemList_) {
-        auto widget = itemGuiList_->construct_widget();
+        auto widget = itemGuiList_->construct_widget(defaults);
         if (!widget)
             return std::unexpected(std::move(widget.error()));
         if (auto setup = setup_widget_(*widget, itemConfig); !setup)
