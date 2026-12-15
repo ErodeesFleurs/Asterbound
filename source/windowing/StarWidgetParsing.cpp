@@ -99,6 +99,7 @@ class WidgetParser::ButtonBatch {
     std::optional<std::reference_wrapper<ButtonBatch>> previous_;
     std::optional<ButtonWidget::Defaults> defaults_;
 public:
+    TextBoxWidget::Batch textBoxes;
     std::vector<std::reference_wrapper<String const>> includes;
     unsigned depth{};
     explicit ButtonBatch(WidgetParser& parser)
@@ -827,7 +828,8 @@ WidgetParser::textbox_handler(String const& name, Json const& config) {
     if (!hintText)
         return std::unexpected(std::move(hintText.error()));
     auto textboxResult =
-        TextBoxWidget::create(context, *initialText, *hintText, callbackFunc->get());
+        TextBoxWidget::create(context, std::move(*initialText), std::move(*hintText),
+                              callbackFunc->get(), std::ref(buttonBatch_->get().textBoxes));
     if (!textboxResult)
         return std::unexpected(std::move(textboxResult.error()));
     auto textbox = std::move(*textboxResult);
@@ -872,9 +874,9 @@ WidgetParser::textbox_handler(String const& name, Json const& config) {
                                           "right, or center, got {}",
                                           *hAnchor));
     if (auto field = fields.find_ref("fontSize")) {
-        auto size = field->get().to_int();
-        if (!size)
-            return std::unexpected(std::move(size.error()));
+        auto size = field->get().exact_int();
+        if (!size || *size <= 0 || *size > std::numeric_limits<int>::max() - 2)
+            return std::unexpected(WidgetParserException("Invalid text box font size"));
         textbox->set_font_size(*size);
     }
     if (auto field = fields.find_ref("color")) {
@@ -899,9 +901,9 @@ WidgetParser::textbox_handler(String const& name, Json const& config) {
         textbox->set_draw_border(*border);
     }
     if (auto field = fields.find_ref("maxWidth")) {
-        auto width = field->get().to_int();
-        if (!width)
-            return std::unexpected(std::move(width.error()));
+        auto width = field->get().exact_int();
+        if (!width || *width < -1 || *width > std::numeric_limits<int>::max() - 6)
+            return std::unexpected(WidgetParserException("Invalid text box width"));
         textbox->set_max_width(*width);
     }
     if (auto field = fields.find_ref("regex")) {

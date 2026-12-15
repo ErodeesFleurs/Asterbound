@@ -7,52 +7,29 @@ import star.json;
 import star.vector;
 import star.casting;
 import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
 import star.rect;
-import star.application_controller;
 import star.color;
 import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
 import star.string_view;
-import star.thread;
 import star.directives;
 import star.string;
 import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 
 namespace Star {
 
-enum class SpecialRepeatKeyCodes : String::Char { None, Delete, Backspace, Left, Right };
-
-class TextBoxWidget : public Widget {
+class TextBoxWidget final : public Widget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
+    enum class SpecialRepeatKeyCodes { None, Delete, Backspace, Left, Right };
 public:
+    TextBoxWidget(ConstructionKey, GuiContext& context, String text, String hint,
+                  WidgetCallbackFunc callback);
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<TextBoxWidget, Widget>(*this, query);
     }
@@ -60,9 +37,15 @@ public:
         return Star::type_name<TextBoxWidget>();
     }
 
+    struct Defaults {
+        TextStyle style;
+        int width;
+        Vec2I horizontal, vertical;
+    };
+    using Batch = std::optional<Defaults>;
     [[nodiscard]] static std::expected<std::shared_ptr<TextBoxWidget>, StarException>
-    create(GuiContext& context, String const& startingText, String const& hint,
-           WidgetCallbackFunc callback);
+    create(GuiContext& context, String startingText, String hint, WidgetCallbackFunc callback,
+           std::optional<std::reference_wrapper<Batch>> batch = {});
 
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
 
@@ -73,7 +56,7 @@ public:
     String const& get_hint() const;
     void set_hint(String const& hint);
 
-    int const& get_cursor_position() const;
+    int get_cursor_position() const;
     [[nodiscard]] std::expected<void, StarException> set_cursor_position(int cursorPosition);
     [[nodiscard]] std::expected<void, StarException> set_selection(int anchor, int cursor);
     [[nodiscard]] std::expected<Json, StarException> editor_state() const;
@@ -83,8 +66,7 @@ public:
     bool get_hidden() const;
     void set_hidden(bool hidden);
 
-    // Set the regex that the text-box must match.  Defaults to .*
-    String get_regex();
+    String const& get_regex() const;
     void set_regex(String const& regex);
 
     void set_color(Color const& color);
@@ -124,46 +106,62 @@ protected:
     void reset_pointer_state_() noexcept override;
     void reset_focus_state_() noexcept override;
 private:
-    TextBoxWidget(GuiContext& context, String const& startingText, String const& hint,
-                  WidgetCallbackFunc callback);
+    struct Widths {
+        int cursor, selectionStart, selection, full;
+    };
+    struct Measurement {
+        Widths widths;
+        int cursor, anchor;
+        float scale;
+        std::uint64_t revision;
+    };
+    mutable std::optional<Measurement> measurement_;
+    mutable std::optional<String> display_;
+    mutable std::optional<CompiledRegex> pattern_;
+    int textLength_{};
+    [[nodiscard]] std::expected<Widths, StarException>
+    widths_(StringView text, int anchor) const;
+    [[nodiscard]] float shift_(float cursor) const;
+    [[nodiscard]] std::expected<void, StarException> notify_();
+    [[nodiscard]] std::expected<void, StarException> step_(SpecialRepeatKeyCodes code,
+                                                           int steps, bool selecting);
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<std::reference_wrapper<String const>, StarException>
-    display_text_(String& storage) const;
+    display_text_() const;
     [[nodiscard]] std::expected<int, StarException> cursor_offset_(String const& display) const;
     [[nodiscard]] std::expected<bool, StarException> inner_send_event_(InputEvent const& event);
-    [[nodiscard]] std::expected<bool, StarException> mod_text_(String const& text);
+    void commit_(String text, int length);
     [[nodiscard]] std::expected<bool, StarException>
     edit_text_(std::size_t start, std::size_t count, String const& replacement);
     [[nodiscard]] std::expected<bool, StarException> new_text_valid_(String const& text) const;
     [[nodiscard]] std::expected<bool, StarException> replace_selection_(String const& replacement);
 
-    bool textHidden_;
+    bool textHidden_{};
     String text_;
     String hint_;
-    String regex_;
-    HorizontalAnchor hAnchor_;
-    VerticalAnchor vAnchor_;
+    static constexpr std::string_view DEFAULT_REGEX = "[\\s\\S]*";
+    String regex_{DEFAULT_REGEX};
+    HorizontalAnchor hAnchor_{HorizontalAnchor::LeftAnchor};
     TextStyle textStyle_;
-    int maxWidth_;
-    int cursorOffset_;
-    int selectionAnchor_;
-    bool repeatSelecting_;
-    bool editorRendering_;
-    bool isHover_;
-    bool isPressed_;
-    SpecialRepeatKeyCodes repeatCode_;
+    int maxWidth_{};
+    int cursorOffset_{};
+    int selectionAnchor_{};
+    bool repeatSelecting_{};
+    bool editorRendering_{true};
+    bool isHover_{};
+    bool isPressed_{};
+    SpecialRepeatKeyCodes repeatCode_{};
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
         repeatKeyThreshold_;
     WidgetCallbackFunc callback_;
-    WidgetCallbackFunc onBlur_;
-    WidgetCallbackFunc onEnterKey_;
-    WidgetCallbackFunc onEscapeKey_;
+    using Hook = std::shared_ptr<WidgetCallbackFunc const>;
+    Hook onBlur_, onEnterKey_, onEscapeKey_;
     std::optional<String> nextFocus_;
     std::optional<String> prevFocus_;
-    bool drawBorder_;
-    Vec2I cursorHoriz_;
-    Vec2I cursorVert_;
-    bool overfillMode_;
+    bool drawBorder_{};
+    Vec2I cursorHoriz_{};
+    Vec2I cursorVert_{};
+    bool overfillMode_{true};
 };
 
 }  // namespace Star
@@ -171,6 +169,5 @@ private:
 export module star.text_box_widget;
 
 export namespace Star {
-using ::Star::SpecialRepeatKeyCodes;
 using ::Star::TextBoxWidget;
 }  // namespace Star

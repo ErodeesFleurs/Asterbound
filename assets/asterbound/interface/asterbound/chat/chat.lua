@@ -40,9 +40,9 @@ local function formatMessage(template, tags)
   return table.concat(pieces)
 end
 
-local function checkpoint()
+local function checkpoint(editor)
   if not state or restoring then return end
-  local editor = assert(widget.getTextEditorState("input"))
+  editor = editor or assert(widget.getTextEditorState("input"))
   state.input = editor.text
   state.cursor = editor.cursor
   state.anchor = editor.anchor
@@ -117,7 +117,7 @@ function init()
   widget.setTextSelection("input", state.anchor or 0, state.cursor or 0)
   if state.focused then widget.focus("input") else widget.blur("input") end
   restoring = false
-  elapsed, lastAlpha, dirty, editorSnapshot = 0, -1, true, ""
+  elapsed, lastAlpha, dirty, editorSnapshot = 0, -1, true, {}
   party = player and #(player.teamMembers() or {}) > 0 or false
   resize()
 end
@@ -337,8 +337,12 @@ local function cursorAt(x)
   local target = x - 44 + math.max(0, editor.cursorOffset - 241)
   local text = editor.displayText
   local best, distance = 0, math.abs(target)
-  for i = 1, utf8.len(text) do
-    local bounds = chrome:measureText(prefix(text, i), {position = {0, 0}}, inputStyle)
+  local position = {position = {0, 0}}
+  local i = 0
+  for byte in utf8.codes(text) do
+    i = i + 1
+    local nextByte = utf8.offset(text, 2, byte) or (#text + 1)
+    local bounds = chrome:measureText(text:sub(1, nextByte - 1), position, inputStyle)
     local nextDistance = math.abs(bounds[3] - bounds[1] - target)
     if nextDistance > distance then break end
     best, distance = i, nextDistance
@@ -409,8 +413,14 @@ function update(dt)
     checkpoint()
   end
   local editor = assert(widget.getTextEditorState("input"))
-  local snapshot = editor.text .. ":" .. editor.cursor .. ":" .. editor.anchor .. ":" .. tostring(hasFocus())
-  if snapshot ~= editorSnapshot then editorSnapshot = snapshot; dirty = true; checkpoint() end
+  local focused = hasFocus()
+  if editor.text ~= editorSnapshot.text or editor.cursor ~= editorSnapshot.cursor
+      or editor.anchor ~= editorSnapshot.anchor or focused ~= editorSnapshot.focused then
+    editorSnapshot.text, editorSnapshot.cursor = editor.text, editor.cursor
+    editorSnapshot.anchor, editorSnapshot.focused = editor.anchor, focused
+    dirty = true
+    checkpoint(editor)
+  end
 end
 
 local function image(name, position, color)

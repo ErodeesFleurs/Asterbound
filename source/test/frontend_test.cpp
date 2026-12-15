@@ -8672,6 +8672,35 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
     auto stars = gui.string_width("***");
     ASSERT_TRUE(stars);
     EXPECT_FLOAT_EQ(masked->get_float("cursorOffset").value_or(-1), *stars / 1.5f);
+
+    ASSERT_TRUE(editor.focus());
+    editor.set_max_width(4);
+    editor.set_text_align(HorizontalAnchor::LeftAnchor);
+    auto area = editor.keyboard_capture_area();
+    ASSERT_TRUE(area && *area);
+    EXPECT_EQ((*area)->second, 6);
+    editor.set_text_align(HorizontalAnchor::RightAnchor);
+    area = editor.keyboard_capture_area();
+    ASSERT_TRUE(area && *area);
+    EXPECT_EQ((*area)->second, 15);
+    ASSERT_TRUE(editor.set_cursor_position(0));
+    area = editor.keyboard_capture_area();
+    ASSERT_TRUE(area && *area);
+    EXPECT_EQ((*area)->second, 9);
+    editor.set_text_align(HorizontalAnchor::HMidAnchor);
+    editor.set_overfill_mode(false);
+    auto offset = editor.get_cursor_draw_offset();
+    ASSERT_TRUE(offset);
+    area = editor.keyboard_capture_area();
+    ASSERT_TRUE(area && *area);
+    EXPECT_EQ((*area)->second, std::round(7.5 + *offset));
+    gui.set_interface_scale(1.f);
+    ASSERT_TRUE(editor.set_cursor_position(999));
+    editor.set_text_align(HorizontalAnchor::LeftAnchor);
+    ASSERT_TRUE(gui.set_text_style(style));
+    auto resized = gui.string_width(editor.get_text());
+    ASSERT_TRUE(resized);
+    EXPECT_EQ(editor.get_cursor_draw_offset().value_or(-1), *resized);
 }
 
 const GameTestRegistration TEXT_EDITOR_METRICS(
@@ -8800,6 +8829,24 @@ const GameTestRegistration TEXT_EDITOR_REJECTED_EDIT(
         send_editor_event(editor, TextInputEvent{"Q"});
         EXPECT_EQ(editor.get_text(), String("AQ中Z"));
         EXPECT_EQ(editor.get_cursor_position(), 2);
+
+        editor.set_regex("(?:abc)?");
+        ASSERT_TRUE(editor.set_text("abc").value_or(false));
+        send_editor_event(editor, KeyDownEvent{Key::Backspace, KeyMod::LCtrl});
+        EXPECT_EQ(editor.get_text(), "abc");
+        editor.set_regex("[a-z]*");
+        ASSERT_TRUE(editor.set_selection(3, 0));
+        send_editor_event(editor, TextInputEvent{"abc"});
+        EXPECT_EQ(editor.get_cursor_position(), 3);
+        send_editor_event(editor, KeyDownEvent{Key::Backspace, KeyMod::LCtrl});
+        EXPECT_TRUE(editor.get_text().empty());
+        editor.set_regex("[");
+        EXPECT_FALSE(editor.set_text("abc").has_value());
+        editor.set_regex("[\\s\\S]*");
+        ASSERT_TRUE(editor.set_text("abc").value_or(false));
+        ASSERT_TRUE(editor.set_cursor_position(0));
+        send_editor_event(editor, KeyDownEvent{Key::Delete, KeyMod::LCtrl});
+        EXPECT_TRUE(editor.get_text().empty());
     });
 
 const GameTestRegistration TEXT_EDITOR_LEGACY(
@@ -8841,6 +8888,27 @@ const GameTestRegistration TEXT_EDITOR_LEGACY(
         EXPECT_EQ(submitted, 1);
         EXPECT_EQ(editor.get_text(), String("ba\n"));
         EXPECT_EQ(editor.get_cursor_position(), 3);
+
+        editor.set_on_enter_key_callback([&](Widget&) -> std::expected<void, StarException> {
+            editor.set_on_enter_key_callback({});
+            return editor.set_cursor_position(0);
+        });
+        send_editor_event(editor, KeyDownEvent{Key::Return, KeyMod::NoMod});
+        EXPECT_EQ(editor.get_cursor_position(), 0);
+        EXPECT_EQ(editor.send_event(KeyDownEvent{Key::Return, KeyMod::NoMod}), false);
+
+        TextBoxWidget::Batch batch;
+        auto make = [&] {
+            return TextBoxWidget::create(**context, "", "", {}, std::ref(batch));
+        };
+        auto first = make();
+        ASSERT_TRUE(first);
+        auto size = (*first)->size();
+        (*first)->set_max_width(3);
+        (*first)->set_font_size(21);
+        auto second = make();
+        ASSERT_TRUE(second);
+        EXPECT_EQ((*second)->size(), size);
     });
 
 class ScriptTestPane : public BaseScriptPane {
