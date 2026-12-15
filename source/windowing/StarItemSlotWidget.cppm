@@ -4,45 +4,13 @@ import star.type_identity;
 import star.json;
 
 import star.vector;
-import star.casting;
 import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
 import star.rect;
-import star.application_controller;
-import star.color;
-import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
-import star.text;
 import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.font_texture_group;
-import star.anchor_types;
+import star.text;
 import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.widget_parsing;
@@ -67,7 +35,7 @@ public:
     }
 
     ItemSlotWidget(ConstructionKey, GuiContext& context, std::shared_ptr<Item> const& item,
-                   String const& backingImage, Animation&& newItemIndicator,
+                   std::shared_ptr<AssetPath const> backingImage, Animation&& newItemIndicator,
                    Animation&& highlightAnimation);
     [[nodiscard]] static std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
     create(GuiContext& context, std::shared_ptr<Item> const& item, String const& backingImage);
@@ -79,10 +47,11 @@ public:
     void set_middle_click_callback(WidgetCallbackFunc callback);
     void set_item(std::shared_ptr<Item> const& item);
     std::shared_ptr<Item> item() const;
+    [[nodiscard]] std::shared_ptr<Item> const& item_ref() const& noexcept { return item_; }
+    std::shared_ptr<Item> const& item_ref() const&& = delete;
     void set_progress(float progress);
     void set_backing_image_affinity(bool full, bool empty);
     void set_count_position(TextPositioning textPositioning);
-    void set_count_font_mode(FontMode fontMode);
 
     void show_durability(bool show);
     void show_count(bool show);
@@ -111,6 +80,7 @@ private:
 
         GuiContext& context_;
         String const& backingImage_;
+        std::shared_ptr<AssetPath const> backingPath_;
         Json newItemAnimation_;
         Json highlightAnimation_;
         TextPositioning countPosition_;
@@ -124,17 +94,20 @@ private:
 
     std::shared_ptr<Item> item_;
 
-    String backingImage_;
-    bool drawBackingImageWhenFull_;
-    bool drawBackingImageWhenEmpty_;
-    bool showDurability_;
-    bool showCount_;
-    bool showRarity_;
-    bool showLinkIndicator_;
-    bool showSecondaryIcon_;
+    [[nodiscard]] std::expected<void, StarException> update_durability_();
+    [[nodiscard]] std::expected<void, StarException> draw_count_(Vec2F position);
+
+    std::shared_ptr<AssetPath const> backingImage_;
+    bool drawBackingImageWhenFull_{};
+    bool drawBackingImageWhenEmpty_{true};
+    bool showDurability_{};
+    bool showCount_{true};
+    bool showRarity_{true};
+    bool showLinkIndicator_{};
+    bool showSecondaryIcon_{};
+    std::uint8_t cooldownFrame_{18};
 
     TextPositioning countPosition_;
-    FontMode countFontMode_;
 
     Vec2I durabilityOffset_;
     RectI itemDraggableArea_;
@@ -144,7 +117,6 @@ private:
     WidgetCallbackFunc callback_;
     WidgetCallbackFunc rightClickCallback_;
     WidgetCallbackFunc middleClickCallback_;
-    float progress_;
 
     std::shared_ptr<ProgressWidget> durabilityBar_;
 

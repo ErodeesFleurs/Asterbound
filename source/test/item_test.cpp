@@ -1404,8 +1404,10 @@ const GameTestRegistration ITEM_ICON_NORMALIZATION(
         ASSERT_TRUE(secondary);
         ASSERT_TRUE(*secondary);
         EXPECT_TRUE((*secondary)->empty());
+        EXPECT_TRUE(item.display_icon(true).layers.empty());
         ASSERT_TRUE(item.set_secondary_icon_drawables(std::nullopt));
         EXPECT_FALSE(item.has_secondary_drawables());
+        EXPECT_TRUE(std::ranges::equal(item.display_icon(true).layers, *authored));
     });
 
 const GameTestRegistration BAG_STACK_QUERIES_AND_TRANSFERS_PRESERVE_BEHAVIOR(

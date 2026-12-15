@@ -126,7 +126,7 @@ public:
     std::expected<void, StarException> fire_triggered() override;
 
     [[nodiscard]]
-    std::expected<List<Drawable>, StarException> icon_drawables() const override;
+    IconView primary_icon() const override;
     [[nodiscard]]
     std::expected<List<Drawable>, StarException>
         drop_drawables(std::optional<std::reference_wrapper<TileDrawer>>) const override;
@@ -215,14 +215,8 @@ std::expected<void, StarException> BlueprintItem::fire_triggered() {
     return {};
 }
 
-std::expected<List<Drawable>, StarException> BlueprintItem::icon_drawables() const {
-    List<Drawable> result;
-    result.push_back(recipeIconUnderlay_);
-    auto icons = Item::icon_drawables();
-    if (!icons)
-        return std::unexpected(std::move(icons.error()));
-    result.append_range(std::move(*icons));
-    return result;
+Item::IconView BlueprintItem::primary_icon() const {
+    return {std::cref(recipeIconUnderlay_), Item::primary_icon().layers};
 }
 
 std::expected<List<Drawable>, StarException>

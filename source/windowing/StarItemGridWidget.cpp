@@ -1,5 +1,6 @@
 import std;
 import star.memory;
+import star.math_common;
 import star.json;
 import star.json_extra;
 import star.vector;
@@ -184,7 +185,10 @@ std::expected<bool, StarException> ItemGridWidget::send_event(InputEvent const& 
     if (button != MouseButton::Left && !(button == MouseButton::Right && rightClickCallback_) &&
         !(button == MouseButton::Middle && middleClickCallback_))
         return false;
-    auto index = bag_location_at(*context().mouse_position(event));
+    auto mouse = context().mouse_position(event);
+    if (!mouse)
+        return false;
+    auto index = bag_location_at(*mouse);
     if (index == npos)
         return false;
 
@@ -261,7 +265,9 @@ ItemGridWidget::set_item_bag(std::shared_ptr<ItemBag const> bag) {
 }
 
 std::expected<void, StarException> ItemGridWidget::update_all_item_slots(float progress) {
-    return refresh_slots_(false, {}, progress);
+    if (!is_finite(progress))
+        return std::unexpected(GuiException("Non-finite grid progress"));
+    return refresh_slots_(false, {}, std::clamp(progress, 0.0f, 1.0f));
 }
 
 std::size_t ItemGridWidget::selected_index() const {

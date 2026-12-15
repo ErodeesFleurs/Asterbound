@@ -28,7 +28,7 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException> clone() const override;
     [[nodiscard]] std::expected<void, StarException> fire_triggered() override;
     [[nodiscard]] std::expected<List<Drawable>, StarException> drawables() const override;
-    [[nodiscard]] std::expected<List<Drawable>, StarException> icon_drawables() const override;
+    [[nodiscard]] IconView primary_icon() const override;
     [[nodiscard]] std::expected<List<Drawable>, StarException>
         drop_drawables(std::optional<std::reference_wrapper<TileDrawer>>) const override;
 private:

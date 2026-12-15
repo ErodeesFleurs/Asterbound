@@ -3,65 +3,28 @@ import star.json;
 import star.json_extra;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
+import star.math_common;
 import star.asset_path;
 import star.string;
 import star.color;
+import star.font;
 import star.vector;
 import star.casting;
 import star.input_event;
-import star.font;
-import star.bi_map;
 import star.text;
-import star.listener;
 import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.format;
-import star.game_types;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.strong_typedef;
-
 import star.drawable;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
 import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
-import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.progress_widget;
 import star.animation;
 import star.item_slot_widget;
 import star.widget_parsing;
-import star.item_descriptor;
-import star.celestial_coordinate;
-import star.quest_descriptor;
 import star.item;
 import star.durability_item;
 
@@ -74,26 +37,14 @@ static String format_short_size(std::uint64_t n) {
     if (n < 10000)
         return Star::to_string(n);
 
-    std::uint64_t divisor = 1000ull;
-    char suffix = 'k';
-
-    if (n >= 1000000000000000000ull) {
-        divisor = 1000000000000000000ull;
-        suffix = 'Q';
-    } else if (n >= 1000000000000000ull) {
-        divisor = 1000000000000000ull;
-        suffix = 'q';
-    } else if (n >= 1000000000000ull) {
-        divisor = 1000000000000ull;
-        suffix = 't';
-    } else if (n >= 1000000000ull) {
-        divisor = 1000000000ull;
-        suffix = 'b';
-    } else if (n >= 1000000ull) {
-        divisor = 1000000ull;
-        suffix = 'm';
+    constexpr std::string_view SUFFIXES{"kmbtqQ"};
+    std::uint64_t divisor{1000};
+    std::size_t unit{};
+    while (unit + 1 < SUFFIXES.size() && n >= divisor * 1000) {
+        divisor *= 1000;
+        ++unit;
     }
-
+    char const suffix = SUFFIXES[unit];
     std::uint64_t whole = n / divisor;
     if (whole >= 100ull)
         return Star::format("{}{:c}", whole, suffix);
@@ -110,22 +61,13 @@ static String format_short_size(std::uint64_t n) {
 }
 
 ItemSlotWidget::ItemSlotWidget(ConstructionKey, GuiContext& context,
-                               std::shared_ptr<Item> const& item, String const& backingImage,
+                               std::shared_ptr<Item> const& item, std::shared_ptr<AssetPath const> backingImage,
                                Animation&& newItemIndicator, Animation&& highlightAnimation)
     : Widget(context),
       item_(item),
-      backingImage_(backingImage),
+      backingImage_(std::move(backingImage)),
       newItemIndicator_(std::move(newItemIndicator)),
       highlightAnimation_(std::move(highlightAnimation)) {
-    drawBackingImageWhenFull_ = false;
-    drawBackingImageWhenEmpty_ = true;
-    progress_ = 1;
-    countFontMode_ = FontMode::Normal;
-    showDurability_ = false;
-    showCount_ = true;
-    showRarity_ = true;
-    showLinkIndicator_ = false;
-    showSecondaryIcon_ = false;
     disable_scissoring();
 }
 
@@ -150,6 +92,7 @@ std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json co
     if (!style)
         return std::unexpected(std::move(style.error()));
     textStyle_ = std::move(*style);
+    textStyle_.shadow = font_mode_to_color(FontMode::Normal).to_rgba();
     auto areaJson = json_detail::require_field(config, "itemDraggableArea");
     if (!areaJson)
         return std::unexpected(std::move(areaJson.error()));
@@ -173,6 +116,7 @@ std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json co
         if (!size)
             return std::unexpected(std::move(size.error()));
         backingSize = Vec2I(*size);
+        backingPath_ = std::make_shared<AssetPath const>(backingImage_);
     }
     size_ = area->max().piecewise_max(backingSize);
     return {};
@@ -224,7 +168,7 @@ ItemSlotWidget::Batch::create(std::shared_ptr<Item> const& item) {
         parser_.emplace(context_);
     }
 
-    auto widget = std::make_shared<ItemSlotWidget>(ConstructionKey{}, context_, item, backingImage_,
+    auto widget = std::make_shared<ItemSlotWidget>(ConstructionKey{}, context_, item, backingPath_,
                                                    std::move(*indicator), std::move(*highlight));
     widget->countPosition_ = countPosition_;
     widget->textStyle_ = textStyle_;
@@ -261,9 +205,8 @@ std::expected<bool, StarException> ItemSlotWidget::send_event(InputEvent const& 
             if (mouseButton.mouseButton == MouseButton::Left ||
                 (rightClickCallback_ && mouseButton.mouseButton == MouseButton::Right) ||
                 (middleClickCallback_ && mouseButton.mouseButton == MouseButton::Middle)) {
-                Vec2I mousePos = *context().mouse_position(event);
-                RectI itemArea = itemDraggableArea_.translated(screen_position());
-                if (itemArea.contains(mousePos)) {
+                auto mouse = context().mouse_position(event);
+                if (mouse && itemDraggableArea_.translated(screen_position()).contains(*mouse)) {
                     auto const& callback =
                         mouseButton.mouseButton == MouseButton::Right    ? rightClickCallback_
                         : mouseButton.mouseButton == MouseButton::Middle ? middleClickCallback_
@@ -304,7 +247,8 @@ std::shared_ptr<Item> ItemSlotWidget::item() const {
 }
 
 void ItemSlotWidget::set_progress(float progress) {
-    progress_ = progress;
+    if (is_finite(progress))
+        cooldownFrame_ = static_cast<std::uint8_t>(std::round(std::clamp(progress, 0.0f, 1.0f) * 18));
 }
 
 void ItemSlotWidget::set_backing_image_affinity(bool full, bool empty) {
@@ -313,11 +257,7 @@ void ItemSlotWidget::set_backing_image_affinity(bool full, bool empty) {
 }
 
 void ItemSlotWidget::set_count_position(TextPositioning textPositioning) {
-    countPosition_ = textPositioning;
-}
-
-void ItemSlotWidget::set_count_font_mode(FontMode fontMode) {
-    countFontMode_ = fontMode;
+    countPosition_ = std::move(textPositioning);
 }
 
 void ItemSlotWidget::show_durability(bool show) {
@@ -350,13 +290,23 @@ bool ItemSlotWidget::indicating_new() const noexcept {
 }
 
 void ItemSlotWidget::set_highlight_enabled(bool highlight) {
-    if (!highlightEnabled_ && highlight)
-        highlightAnimation_.reset();
+    if (highlightEnabled_ == highlight)
+        return;
     highlightEnabled_ = highlight;
+    if (highlight)
+        highlightAnimation_.reset();
 }
 
 static std::expected<void, StarException> draw_rarity_border(GuiContext& context, Item const& item,
                                                           Vec2F position) {
+    static std::array const borders{
+        AssetPath("/interface/inventory/itembordercommon.png"),
+        AssetPath("/interface/inventory/itemborderuncommon.png"),
+        AssetPath("/interface/inventory/itemborderrare.png"),
+        AssetPath("/interface/inventory/itemborderlegendary.png"),
+        AssetPath("/interface/inventory/itemborderessential.png"),
+    };
+    static_assert(borders.size() == RARITY_NAMES.size());
     auto value = item.instance_value("rarityBorder");
     if (!value)
         return std::unexpected(std::move(value.error()));
@@ -373,6 +323,15 @@ static std::expected<void, StarException> draw_rarity_border(GuiContext& context
             constexpr std::string_view SUFFIX = ".png";
             auto const& bytes = name.utf8();
             bool absolute = bytes.front() == '/';
+            if (!absolute) {
+                constexpr std::array<std::string_view, 5> NAMES{
+                    "common", "uncommon", "rare", "legendary", "essential"};
+                for (std::size_t i = 0; i < NAMES.size(); ++i)
+                    if (std::ranges::equal(bytes, NAMES[i], {}, [](char c) {
+                            return char(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+                        }))
+                        return context.draw_interface_quad(borders[i], position);
+            }
             std::string path;
             path.reserve(bytes.size() + (absolute ? 0 : PREFIX.size() + SUFFIX.size()));
             if (!absolute)
@@ -387,125 +346,100 @@ static std::expected<void, StarException> draw_rarity_border(GuiContext& context
         }
     }
 
-    // Invalid or empty presentation overrides fall back to the item's current rarity.
-    static std::array const BORDERS{
-        AssetPath("/interface/inventory/itembordercommon.png"),
-        AssetPath("/interface/inventory/itemborderuncommon.png"),
-        AssetPath("/interface/inventory/itemborderrare.png"),
-        AssetPath("/interface/inventory/itemborderlegendary.png"),
-        AssetPath("/interface/inventory/itemborderessential.png"),
-    };
-    static_assert(BORDERS.size() == RARITY_NAMES.size());
     auto index = static_cast<std::size_t>(item.rarity());
-    if (index >= BORDERS.size())
+    if (index >= borders.size())
         return std::unexpected(GuiException("Invalid item rarity"));
-    return context.draw_interface_quad(BORDERS[index], position);
+    return context.draw_interface_quad(borders[index], position);
+}
+
+std::expected<void, StarException> ItemSlotWidget::update_durability_() {
+    bool show{};
+    if (item_ && showDurability_) {
+        if (auto durable = as_ref<DurabilityItem>(*item_)) {
+            auto amount = durable->get().durability_status();
+            if (!amount)
+                return std::unexpected(std::move(amount.error()));
+            show = is_finite(*amount) && *amount < 1;
+            if (show)
+                durabilityBar_->set_current_progress_level(std::max(0.0f, *amount));
+        }
+    }
+    if (durabilityBar_->visibility() != show)
+        return durabilityBar_->set_visibility(show);
+    return {};
+}
+
+std::expected<void, StarException> ItemSlotWidget::draw_count_(Vec2F position) {
+    auto const count = item_->count();
+    if (count <= 1)
+        return {};
+    auto& gui = context();
+    auto style = gui.set_text_style(textStyle_);
+    if (!style)
+        return std::unexpected(std::move(style.error()));
+    auto text = gui.render_interface_text(format_short_size(count), countPosition_.translated(position));
+    auto cleared = gui.clear_text_style();
+    if (!text)
+        return std::unexpected(std::move(text.error()));
+    return cleared;
 }
 
 std::expected<void, StarException> ItemSlotWidget::render_impl() {
-    auto drawCooldown = [&slot = *this]() -> std::expected<void, StarException> {
-        int frame = static_cast<int>(std::roundf(slot.progress_ * 18));
-        return slot.context().draw_interface_quad(AssetPath(String(
-                                                      Star::format("/interface/cooldown.png:{}",
-                                                                   frame))),
-                                                  Vec2F(slot.screen_position()));
-    };
-    if (item_) {
-        if (drawBackingImageWhenFull_ && !backingImage_.empty()) {
-            auto result = context().draw_interface_quad(backingImage_, Vec2F(screen_position()));
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        auto icons = item_->icon_drawables();
-        if (!icons)
-            return std::unexpected(std::move(icons.error()));
-        if (showSecondaryIcon_) {
-            auto secondary = item_->secondary_drawables();
-            if (!secondary)
-                return std::unexpected(std::move(secondary.error()));
-            if (*secondary)
-                *icons = std::move(**secondary);
-        }
-        if (showRarity_) {
-            auto drawn = draw_rarity_border(context(), *item_, Vec2F(screen_position()));
-            if (!drawn)
-                return std::unexpected(std::move(drawn.error()));
-        }
-        if (showLinkIndicator_) {
-            auto result =
-                context().draw_interface_quad("/interface/inventory/itemlinkindicator.png",
-                                              Vec2F(screen_position() - Vec2I(1, 1)));
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        for (auto const& icon : *icons) {
-            auto result =
-                context().draw_interface_drawable(icon, Vec2F(screen_position() + size() / 2));
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        if (indicating_new()) {
-            auto drawable = newItemIndicator_.drawable(1.0f);
-            if (!drawable)
-                return std::unexpected(std::move(drawable.error()));
-            auto result =
-                context().draw_interface_drawable(*drawable, Vec2F(screen_position() + size() / 2),
-                                                  Color::PALETTE_WHITE.to_rgba());
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        if (showDurability_) {
-            bool visible = false;
-            if (auto item = as<DurabilityItem>(item_)) {
-                auto amount = item->durability_status();
-                if (!amount)
-                    return std::unexpected(std::move(amount.error()));
-                durabilityBar_->set_current_progress_level(*amount);
-                visible = *amount < 1;
-            }
-            auto result = durabilityBar_->set_visibility(visible);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        auto cooldown = drawCooldown();
-        if (!cooldown)
-            return std::unexpected(std::move(cooldown.error()));
-        if (item_->count() > 1 && showCount_) {
-            auto style = context().set_text_style(textStyle_);
-            if (!style)
-                return std::unexpected(std::move(style.error()));
-            auto mode = context().set_font_mode(countFontMode_);
-            if (!mode)
-                return std::unexpected(std::move(mode.error()));
-            auto text = context().render_interface_text(format_short_size(item_->count()),
-                                                        countPosition_.translated(
-                                                            Vec2F(screen_position())));
-            auto cleared = context().clear_text_style();
-            if (!text)
-                return std::unexpected(std::move(text.error()));
-            if (!cleared)
-                return std::unexpected(std::move(cleared.error()));
-        }
-    } else if (drawBackingImageWhenEmpty_ && !backingImage_.empty()) {
-        auto result = context().draw_interface_quad(backingImage_, Vec2F(screen_position()));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        auto cooldown = drawCooldown();
-        if (!cooldown)
-            return std::unexpected(std::move(cooldown.error()));
-    }
-    if (highlightEnabled_) {
-        auto drawable = highlightAnimation_.drawable(1.0f);
+    auto& gui = context();
+    bool const backing = backingImage_ &&
+                         (item_ ? drawBackingImageWhenFull_ : drawBackingImageWhenEmpty_);
+    if (!item_ && !backing && !highlightEnabled_)
+        return update_durability_();
+
+    auto const origin = screen_position();
+    Vec2F const position(origin);
+    Vec2F const center(origin + size() / 2);
+    auto drawAnimation = [&](Animation const& animation) -> std::expected<void, StarException> {
+        auto drawable = animation.drawable(1.0f);
         if (!drawable)
             return std::unexpected(std::move(drawable.error()));
-        auto result =
-            context().draw_interface_drawable(*drawable, Vec2F(screen_position() + size() / 2),
-                                              Color::PALETTE_WHITE.to_rgba());
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        return gui.draw_interface_drawable(*drawable, center, Color::PALETTE_WHITE.to_rgba());
+    };
+    if (backing)
+        if (auto drawn = gui.draw_interface_quad(*backingImage_, position); !drawn)
+            return drawn;
+    if (item_) {
+        if (showRarity_)
+            if (auto drawn = draw_rarity_border(gui, *item_, position); !drawn)
+                return drawn;
+        if (showLinkIndicator_) {
+            static AssetPath const link{"/interface/inventory/itemlinkindicator.png"};
+            if (auto drawn = gui.draw_interface_quad(link, Vec2F(origin - Vec2I(1, 1))); !drawn)
+                return drawn;
+        }
+        auto const icons = item_->display_icon(showSecondaryIcon_);
+        if (icons.underlay)
+            if (auto drawn = gui.draw_interface_drawable(icons.underlay->get(), center); !drawn)
+                return drawn;
+        for (auto const& icon : icons.layers)
+            if (auto drawn = gui.draw_interface_drawable(icon, center); !drawn)
+                return drawn;
+        if (indicating_new())
+            if (auto drawn = drawAnimation(newItemIndicator_); !drawn)
+                return drawn;
     }
-    if (!item_)
-        return durabilityBar_->hide();
+    if (auto updated = update_durability_(); !updated)
+        return updated;
+    if (item_ || backing) {
+        static auto const frames = [] {
+            std::array<AssetPath, 19> frames;
+            for (std::size_t i = 0; i < frames.size(); ++i)
+                frames[i] = AssetPath(String(Star::format("/interface/cooldown.png:{}", i)));
+            return frames;
+        }();
+        if (auto drawn = gui.draw_interface_quad(frames[cooldownFrame_], position); !drawn)
+            return drawn;
+    }
+    if (item_ && showCount_)
+        if (auto drawn = draw_count_(position); !drawn)
+            return drawn;
+    if (highlightEnabled_)
+        return drawAnimation(highlightAnimation_);
     return {};
 }
 

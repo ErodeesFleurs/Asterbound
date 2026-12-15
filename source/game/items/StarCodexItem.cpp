@@ -103,8 +103,8 @@ std::expected<List<Drawable>, StarException> CodexItem::drawables() const {
     return List<Drawable>(1, worldDrawable_);
 }
 
-std::expected<List<Drawable>, StarException> CodexItem::icon_drawables() const {
-    return List<Drawable>(1, icon_);
+Item::IconView CodexItem::primary_icon() const {
+    return {std::cref(icon_), {}};
 }
 
 std::expected<List<Drawable>, StarException>

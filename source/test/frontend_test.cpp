@@ -2369,6 +2369,35 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     expectBorder(Rarity::Common, "/interface/cooldown.png:3?flipx");
     ASSERT_TRUE(current->set_instance_value("rarityBorder", false));
     expectBorder(Rarity::Common, "/interface/inventory/itembordercommon.png");
+    (*slot)->show_durability(false);
+    ASSERT_TRUE((*durability)->show());
+    ASSERT_TRUE((*slot)->render((*slot)->screen_bound_rect()));
+    EXPECT_FALSE((*durability)->active());
+    (*slot)->show_count(false);
+    auto checkFrame = [&](float progress, int frame) {
+        auto expected = textures->get().load_texture(
+            AssetPath(String(Star::format("/interface/cooldown.png:{}", frame))));
+        ASSERT_TRUE(expected);
+        (*slot)->set_progress(progress);
+        auto& renderer = *application.renderer();
+        ASSERT_TRUE(renderer.flush());
+        ASSERT_TRUE((*slot)->render((*slot)->screen_bound_rect()));
+        auto const& draws = renderer.immediate_primitives();
+        ASSERT_FALSE(draws.empty());
+        auto quad = std::get_if<RenderQuad>(&draws.back());
+        ASSERT_TRUE(quad);
+        EXPECT_EQ(quad->texture, *expected);
+    };
+    checkFrame(-1, 0);
+    checkFrame(0.5f, 9);
+    // Supply runtime bit patterns so fast-math cannot fold nonfinite arguments.
+    volatile std::uint32_t infinityBits{0x7f800000u};
+    auto const infinity = std::bit_cast<float>(std::uint32_t{infinityBits});
+    checkFrame(std::bit_cast<float>(infinityBits | 0x400000u), 9);
+    checkFrame(infinity, 9);
+    checkFrame(2, 18);
+    auto invalidClick = MouseButtonDownEvent{MouseButton::Left, {infinity, 0}};
+    EXPECT_EQ((*slot)->send_event(invalidClick), false);
     ASSERT_TRUE(cinema.load(definition));
     ASSERT_TRUE(cinema.load_optional(std::unexpected(StarException("invalid cinematic asset"))));
     EXPECT_TRUE(cinema.completed());
@@ -5919,6 +5948,10 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     });
     EXPECT_EQ(click(point), true);
     EXPECT_EQ(click(point + Vec2I(40, 0)), false);
+    volatile std::uint32_t infinityBits{0x7f800000u};
+    EXPECT_EQ(grid.send_event(MouseButtonDownEvent{
+                  MouseButton::Left, {std::bit_cast<float>(infinityBits | 0x400000u), 0}}), false);
+    EXPECT_FALSE(grid.update_all_item_slots(std::bit_cast<float>(std::uint32_t{infinityBits})));
     ASSERT_TRUE((*stack)->consume(1));
     ASSERT_TRUE(grid.update_item_state());
     EXPECT_FALSE(grid.slots_changed());
@@ -5964,6 +5997,17 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(callbacks && lua->set_callbacks("widget", *callbacks));
     auto empty = lua->eval<bool>("return #widget.itemGridItems('grid') == 0");
     ASSERT_TRUE(empty && *empty);
+    auto standalone = ItemSlotWidget::create(**context, {}, {});
+    ASSERT_TRUE(standalone);
+    ASSERT_TRUE(owner->add_child("standalone", *standalone));
+    ASSERT_FALSE(lua->eval<LuaValue>(
+        "widget.setItemSlotDisplay('standalone', {highlight=true,countPosition='bad'})"));
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE((*standalone)->render((*standalone)->screen_bound_rect()));
+    EXPECT_TRUE(renderer.immediate_primitives().empty());
+    ASSERT_TRUE(lua->eval<LuaValue>("widget.setItemSlotDisplay('standalone', {highlight=true})"));
+    ASSERT_TRUE((*standalone)->render((*standalone)->screen_bound_rect()));
+    EXPECT_FALSE(renderer.immediate_primitives().empty());
     auto small = std::make_shared<ItemBag>(root, 1);
     auto invalid = ItemGridWidget::create(**context, small, {2, 1}, {40, 40},
                                           "relative-slot.png", 1);

@@ -374,8 +374,24 @@ Rarity Item::rarity() const {
     return rarity_;
 }
 
+Item::IconView Item::primary_icon() const {
+    return {{}, iconDrawables_};
+}
+
+Item::IconView Item::display_icon(bool secondary) const& {
+    if (secondary && secondaryIconDrawables_)
+        return {{}, *secondaryIconDrawables_};
+    return primary_icon();
+}
+
 std::expected<List<Drawable>, StarException> Item::icon_drawables() const {
-    return iconDrawables_;
+    auto const icon = primary_icon();
+    List<Drawable> result;
+    result.reserve(icon.layers.size() + icon.underlay.has_value());
+    if (icon.underlay)
+        result.push_back(icon.underlay->get());
+    result.append_range(icon.layers);
+    return result;
 }
 
 std::expected<std::optional<List<Drawable>>, StarException> Item::secondary_drawables() const {

@@ -1619,7 +1619,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                                                    widget)
                                                                -> std::expected<std::optional<Json>,
                                                                                 StarException> {
-                                                               if (auto item = widget->item())
+                                                               if (auto const& item = widget->item_ref())
                                                                    return item->descriptor()
                                                                        .to_json();
                                                                return {};
@@ -1662,40 +1662,35 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                     ItemSlotWidget>(parentWidget, name,
                                     [&](std::shared_ptr<ItemSlotWidget> slot)
                                         -> std::expected<void, StarException> {
-                                        static auto const fields = std::
-                                            array{std::pair{String("durability"),
-                                                            &ItemSlotWidget::show_durability},
-                                                  std::pair{String("count"),
-                                                            &ItemSlotWidget::show_count},
-                                                  std::pair{String("secondaryIcon"),
-                                                            &ItemSlotWidget::show_secondary_icon},
-                                                  std::
-                                                      pair{String("highlight"),
-                                                           &ItemSlotWidget::set_highlight_enabled}};
-                                        for (auto const& [field, setter] : fields) {
-                                            auto found = display.contains(field);
-                                            if (!found)
-                                                return std::unexpected(std::move(found.error()));
-                                            if (!*found)
+                                        auto object = display.object_ref();
+                                        if (!object)
+                                            return std::unexpected(std::move(object.error()));
+                                        static constexpr std::array fields{
+                                            std::pair{"durability", &ItemSlotWidget::show_durability},
+                                            std::pair{"count", &ItemSlotWidget::show_count},
+                                            std::pair{"secondaryIcon", &ItemSlotWidget::show_secondary_icon},
+                                            std::pair{"highlight", &ItemSlotWidget::set_highlight_enabled}};
+                                        std::array<std::optional<bool>, fields.size()> flags{};
+                                        for (std::size_t i = 0; i < fields.size(); ++i) {
+                                            auto field = object->get().find_ref(
+                                                std::string_view(fields[i].first));
+                                            if (!field)
                                                 continue;
-                                            auto enabled = display.get_bool(field);
-                                            if (!enabled)
-                                                return std::unexpected(std::move(enabled.error()));
-                                            std::invoke(setter, *slot, *enabled);
+                                            auto value = field->get().to_bool();
+                                            if (!value)
+                                                return std::unexpected(std::move(value.error()));
+                                            flags[i] = *value;
                                         }
-                                        auto hasCountPosition = display.contains("countPosition");
-                                        if (!hasCountPosition)
-                                            return std::unexpected(
-                                                std::move(hasCountPosition.error()));
-                                        if (*hasCountPosition) {
-                                            auto config = display.get("countPosition");
-                                            if (!config)
-                                                return std::unexpected(std::move(config.error()));
-                                            auto position = TextPositioning::create(*config);
+                                        if (auto field = object->get().find_ref(
+                                                std::string_view("countPosition"))) {
+                                            auto position = TextPositioning::create(field->get());
                                             if (!position)
                                                 return std::unexpected(std::move(position.error()));
-                                            slot->set_count_position(*position);
+                                            slot->set_count_position(std::move(*position));
                                         }
+                                        for (std::size_t i = 0; i < fields.size(); ++i)
+                                            if (flags[i])
+                                                std::invoke(fields[i].second, *slot, *flags[i]);
                                         return {};
                                     });
             });
@@ -1739,6 +1734,9 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                                                         widget)
                                                                     -> std::expected<
                                                                         void, StarException> {
+                                                                    if (!is_finite(progress))
+                                                                        return std::unexpected(
+                                                                            GuiException("Non-finite slot progress"));
                                                                     widget->set_progress(progress);
                                                                     return {};
                                                                 });

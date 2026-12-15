@@ -110,10 +110,17 @@ public:
     std::uint64_t price() const;
 
     [[nodiscard]]
-    virtual std::expected<List<Drawable>, StarException> icon_drawables() const;
+    std::expected<List<Drawable>, StarException> icon_drawables() const;
+    struct IconView {
+        std::optional<std::reference_wrapper<Drawable const>> underlay;
+        std::span<Drawable const> layers;
+    };
+    // Borrow only until the next icon mutation.
+    [[nodiscard]] IconView display_icon(bool secondary) const&;
+    IconView display_icon(bool) const&& = delete;
     [[nodiscard]]
-    virtual std::expected<std::optional<List<Drawable>>, StarException> secondary_drawables() const;
-    virtual bool has_secondary_drawables() const;
+    std::expected<std::optional<List<Drawable>>, StarException> secondary_drawables() const;
+    bool has_secondary_drawables() const;
 
     [[nodiscard]]
     virtual std::expected<List<Drawable>, StarException>
@@ -165,6 +172,7 @@ public:
     static bool items_equal(std::optional<std::reference_wrapper<Item const>> a,
                             std::optional<std::reference_wrapper<Item const>> b);
 protected:
+    [[nodiscard]] virtual IconView primary_icon() const;
     explicit Item(Root& root);
     [[nodiscard]]
     std::expected<void, StarException> initialize(Json config, String directory,
