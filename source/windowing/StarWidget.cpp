@@ -306,22 +306,28 @@ void Widget::mark_as_container() {
     container = true;
 }
 
-std::expected<std::shared_ptr<Widget>, StarException> Widget::keyboard_capturer() const {
-    if (active()) {
-        for (auto const& member : members) {
-            auto mode = member->keyboard_capture_mode();
-            if (!mode)
-                return std::unexpected(std::move(mode.error()));
-            if (*mode != KeyboardCaptureMode::None)
-                return member;
-            auto capturer = member->keyboard_capturer();
-            if (!capturer)
-                return std::unexpected(std::move(capturer.error()));
-            if (*capturer)
+std::expected<Widget::KeyboardCapturer, StarException> Widget::keyboard_capturer() const {
+    if (!active())
+        return {};
+    return active_capturer_();
+}
+
+std::expected<Widget::KeyboardCapturer, StarException> Widget::active_capturer_() const {
+    for (auto const& member : members) {
+        if (!member->active())
+            continue;
+        auto mode = member->keyboard_capture_mode();
+        if (!mode)
+            return std::unexpected(std::move(mode.error()));
+        if (*mode != KeyboardCaptureMode::None)
+            return KeyboardCapturer{member, *mode};
+        if (!member->members.empty()) {
+            auto capturer = member->active_capturer_();
+            if (!capturer || capturer->widget)
                 return capturer;
         }
     }
-    return std::shared_ptr<Widget>{};
+    return {};
 }
 
 std::expected<KeyboardCaptureMode, StarException> Widget::keyboard_capture_mode() const {

@@ -284,7 +284,7 @@ std::expected<void, StarException> CanvasWidget::cancel_pointer_input() {
 }
 
 std::expected<KeyboardCaptureMode, StarException> CanvasWidget::keyboard_capture_mode() const {
-    return captureKeyboard_ ? KeyboardCaptureMode::KeyEvents : KeyboardCaptureMode::None;
+    return visible && captureKeyboard_ ? KeyboardCaptureMode::KeyEvents : KeyboardCaptureMode::None;
 }
 
 std::expected<void, StarException> CanvasWidget::render_impl() {

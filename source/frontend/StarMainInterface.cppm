@@ -303,6 +303,8 @@ private:
     StringMap<std::shared_ptr<CanvasWidget>> canvases_;
 
     Map<String, std::pair<std::shared_ptr<BaseScriptPane>, PaneLayer>> paneInstances_;
+    // Borrow stable Map keys only while the corresponding registration exists.
+    HashMap<std::shared_ptr<Pane>, std::reference_wrapper<String const>> paneIds_;
     std::unique_ptr<LuaUpdateScript> uiController_;
     Map<String, LuaCallbacks> uiCapabilities_;
     std::shared_ptr<Player> uiPlayer_;

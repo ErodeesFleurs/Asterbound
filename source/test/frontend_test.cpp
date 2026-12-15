@@ -34,6 +34,7 @@ import star.lua_game_converters;
 import star.map;
 import star.pane;
 import star.pane_manager;
+import star.registered_pane_manager;
 import star.main_interface;
 import star.assets;
 import star.asset_path;
@@ -8936,7 +8937,10 @@ const GameTestRegistration CANVAS_POINTER_INPUT(
     "CanvasWidget", "InterfaceHitsAndCanvasLocalPointerEvents",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_canvas_pointer_input); });
 
-void exercise_canvas_rebinding(GameTest& fixture, Application const& application) {
+using MainInterfaceScenario = void(MainInterface&, Application const&);
+
+template <MainInterfaceScenario& scenario>
+void exercise_main_interface(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();
     auto configuration = root.configuration();
     ASSERT_TRUE(configuration);
@@ -8976,29 +8980,90 @@ void exercise_canvas_rebinding(GameTest& fixture, Application const& application
     auto interface = MainInterface::create(gui, client, *painter, *cinema);
     ASSERT_TRUE(interface) << interface.error().what();
 
+    scenario(**interface, application);
+}
+
+void exercise_canvas_rebinding(MainInterface& interface, Application const& application) {
+    auto& gui = interface.context();
     gui.set_interface_scale(2);
-    auto surface = (*interface)->fetch_canvas("scaleProbe");
+    auto surface = interface.fetch_canvas("scaleProbe");
     ASSERT_TRUE(surface) << surface.error().what();
     auto logical = gui.window_interface_size();
     ASSERT_TRUE(logical);
     EXPECT_EQ((*surface)->size(), Vec2I(*logical));
     // Both bindings must see the change before any update or render.
-    auto physical = (*interface)->fetch_canvas("scaleProbe", true);
+    auto physical = interface.fetch_canvas("scaleProbe", true);
     ASSERT_TRUE(physical) << physical.error().what();
     ASSERT_EQ(*surface, *physical);
     EXPECT_EQ((*surface)->size(), Vec2I(application.renderer()->screen_size()));
-    ASSERT_TRUE((*interface)->fetch_canvas("scaleProbe", false));
+    ASSERT_TRUE(interface.fetch_canvas("scaleProbe", false));
     EXPECT_EQ((*physical)->size(), Vec2I(*logical));
     gui.set_interface_scale(2.5f);
     auto resized = gui.window_interface_size();
     ASSERT_TRUE(resized);
-    ASSERT_TRUE((*interface)->fetch_canvas("scaleProbe", false));
+    ASSERT_TRUE(interface.fetch_canvas("scaleProbe", false));
     EXPECT_EQ((*surface)->size(), Vec2I(*resized));
 }
 
 const GameTestRegistration CANVAS_REBINDING(
     "CanvasWidget", "RebindingInterfaceCanvasUpdatesSizeImmediately",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_canvas_rebinding); });
+    [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_main_interface<exercise_canvas_rebinding>);
+    });
+
+void exercise_pane_instances(MainInterface& ui, Application const&) {
+    auto& panes = ui.pane_manager();
+    String const id = "instanceProbe";
+    Json config = JsonObject{{"gui", JsonObject{}}, {"size", JsonArray{24, 16}},
+                             {"paneLayer", "ModalWindow"}};
+    ASSERT_TRUE(ui.create_pane(id, config, "ModalWindow"));
+    auto original = ui.find_registered_pane(id);
+    ASSERT_TRUE(original && *original);
+    auto replace = [&ui, id, config](std::shared_ptr<Pane> const&)
+        -> std::expected<void, StarException> {
+        if (auto removed = ui.destroy_pane(id); !removed)
+            return removed;
+        if (auto created = ui.create_pane(id, config, "ModalWindow"); !created)
+            return created;
+        return ui.display_registered_pane(id);
+    };
+    ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *original, std::move(replace)));
+    ASSERT_TRUE(ui.destroy_pane(id));
+    auto replacement = ui.find_registered_pane(id);
+    ASSERT_TRUE(replacement && *replacement && *replacement != *original);
+    EXPECT_EQ(panes.top_pane({PaneLayer::ModalWindow}), *replacement);
+    auto targets = ui.pane_input_targets();
+    ASSERT_TRUE(targets);
+    EXPECT_EQ(*targets, JsonArray{id});
+
+    // A retained native handle must not claim the new instance's Lua actions.
+    ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *original));
+    targets = ui.pane_input_targets();
+    ASSERT_TRUE(targets);
+    EXPECT_TRUE(targets->empty());
+    ASSERT_TRUE(panes.dismiss_pane(*original));
+    ASSERT_TRUE(ui.destroy_pane(id));
+
+    ASSERT_TRUE(ui.handle_interact_action({InteractActionType::ScriptPane, NULL_ENTITY_ID, config}));
+    auto hidden = panes.top_pane({PaneLayer::ModalWindow});
+    ASSERT_TRUE(hidden);
+    Vec2I const position{9, 13};
+    hidden->set_position(position);
+    ASSERT_TRUE(hidden->hide());
+    ASSERT_TRUE(ui.prepare_player_reload());
+    EXPECT_FALSE(panes.is_displayed(hidden));
+    ASSERT_TRUE(ui.finish_player_reload(true, false));
+    auto revived = panes.top_pane({PaneLayer::ModalWindow});
+    ASSERT_TRUE(revived && revived != hidden);
+    EXPECT_FALSE(revived->visibility());
+    EXPECT_FALSE(revived->is_dismissed());
+    EXPECT_EQ(revived->relative_position(), position);
+}
+
+const GameTestRegistration PANE_INSTANCES(
+    "MainInterface", "ReentrantReplacementAndHiddenScriptReload", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_main_interface<exercise_pane_instances>);
+    });
 #endif
 
 const GameTestRegistration CANVAS_SESSION_LIFETIME(
@@ -9909,6 +9974,245 @@ const GameTestRegistration PANE_UPDATE_MUTATION(
         EXPECT_EQ(order, "DC");
     });
 
+const GameTestRegistration REGISTERED_PANE_TOGGLE(
+    "RegisteredPaneManager", "DuplicateKeyPreservesNameAndOriginalCallback", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        RegisteredPaneManager<std::string> manager(**context);
+        auto pane = Pane::create(**context);
+        auto duplicate = Pane::create(**context);
+        ASSERT_TRUE(pane && duplicate);
+        (*pane)->set_anchor(PaneAnchor::BottomLeft);
+        std::string const key{"registered-pane-with-a-long-string-key"};
+        unsigned dismissed{};
+        auto notify = [&](std::shared_ptr<Pane> const& closed) -> std::expected<void, StarException> {
+            EXPECT_EQ(closed, *pane);
+            ++dismissed;
+            return {};
+        };
+        ASSERT_TRUE(manager.register_pane(key, PaneLayer::Window, *pane, notify));
+        auto rejected = manager.register_pane(key, PaneLayer::Hud, *duplicate);
+        ASSERT_FALSE(rejected);
+        EXPECT_TRUE(std::string_view(rejected.error().what()).contains(key));
+        ASSERT_EQ(manager.toggle_registered_pane(key), true);
+        EXPECT_EQ(manager.top_pane({PaneLayer::Window}), *pane);
+        EXPECT_EQ(manager.display_registered_pane(key), false);
+        ASSERT_TRUE((*pane)->hide());
+        EXPECT_EQ(manager.toggle_registered_pane(key), false);
+        EXPECT_FALSE(manager.is_displayed(*pane));
+        EXPECT_EQ(manager.dismiss_registered_pane(key), false);
+        EXPECT_EQ(dismissed, 1u);
+        ASSERT_EQ(manager.display_registered_pane(key), true);
+        EXPECT_EQ(manager.dismiss_registered_pane(key), true);
+        EXPECT_EQ(dismissed, 2u);
+    });
+
+const GameTestRegistration REGISTERED_PANE_BATCH(
+    "RegisteredPaneManager", "BatchSkipsRemovedAndReregisteredPeers", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        enum class Change { Remove, Replace, Reuse };
+        for (auto change : {Change::Remove, Change::Replace, Change::Reuse}) {
+            RegisteredPaneManager<unsigned> manager(**context);
+            unsigned dismissed{};
+            unsigned peer{};
+            std::shared_ptr<Pane> replacement;
+            // Whichever key is visited first, its callback removes the other.
+            auto close = [&](std::shared_ptr<Pane> const& pane) -> std::expected<void, StarException> {
+                if (++dismissed != 1)
+                    return {};
+                auto removed = manager.deregister_pane(peer);
+                if (!removed)
+                    return std::unexpected(std::move(removed.error()));
+                if (change == Change::Remove)
+                    return {};
+                replacement = change == Change::Reuse ? *removed : pane;
+                auto added = manager.register_pane(peer, PaneLayer::Hud, replacement);
+                if (!added)
+                    return added;
+                auto shown = manager.display_registered_pane(peer);
+                if (!shown)
+                    return std::unexpected(std::move(shown.error()));
+                EXPECT_TRUE(*shown);
+                return {};
+            };
+            for (unsigned id : {0u, 1u}) {
+                auto pane = Pane::create(**context);
+                ASSERT_TRUE(pane);
+                (*pane)->set_anchor(PaneAnchor::BottomLeft);
+                ASSERT_TRUE(manager.register_pane(id, PaneLayer::Window, *pane,
+                    [&, id](std::shared_ptr<Pane> const& closed) {
+                        if (!dismissed)
+                            peer = 1 - id;
+                        return close(closed);
+                    }));
+                ASSERT_EQ(manager.display_registered_pane(id), true);
+            }
+            auto result = manager.deregister_all_panes();
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ(dismissed, 2u);
+            EXPECT_EQ(manager.maybe_registered_pane(peer), replacement);
+            EXPECT_EQ(manager.top_pane(), replacement);
+            ASSERT_TRUE(manager.deregister_all_panes());
+            EXPECT_FALSE(manager.top_pane());
+        }
+    });
+
+const GameTestRegistration REGISTERED_PANE_BATCH_ERROR(
+    "RegisteredPaneManager", "FailedDismissStopsBatchAndAllowsRetry", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        RegisteredPaneManager<unsigned> manager(**context);
+        unsigned dismissed{};
+        auto close = [&](std::shared_ptr<Pane> const&) -> std::expected<void, StarException> {
+            if (++dismissed == 1)
+                return std::unexpected(StarException("registration dismissal failed"));
+            return {};
+        };
+        for (unsigned id : {0u, 1u}) {
+            auto pane = Pane::create(**context);
+            ASSERT_TRUE(pane);
+            (*pane)->set_anchor(PaneAnchor::BottomLeft);
+            ASSERT_TRUE(manager.register_pane(id, PaneLayer::Window, *pane, close));
+            ASSERT_EQ(manager.display_registered_pane(id), true);
+        }
+        auto failed = manager.deregister_all_panes();
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("registration dismissal failed"));
+        EXPECT_EQ(dismissed, 1u);
+        EXPECT_TRUE(manager.top_pane());
+        ASSERT_TRUE(manager.deregister_all_panes());
+        EXPECT_EQ(dismissed, 2u);
+        EXPECT_FALSE(manager.top_pane());
+    });
+
+const GameTestRegistration PANE_MODAL_CAPTURE(
+    "PaneManager", "ModalBlocksFocusedEditorAndOnlyVisibleCanvasInterceptsClose",
+    [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto configuration = fixture.root().configuration();
+        ASSERT_TRUE(configuration);
+        ASSERT_TRUE((*configuration)->set(
+            "bindings", JsonObject{{"GuiClose", JsonArray{JsonObject{{"type", "key"},
+                                                                     {"value", "Esc"},
+                                                                     {"mods", JsonArray{}}}}}}));
+        ASSERT_TRUE((*context)->refresh_keybindings());
+        PaneManager manager(**context);
+        auto window = Pane::create(**context);
+        auto modal = Pane::create(**context);
+        auto editor = text_editor(**context, "A");
+        auto canvas = CanvasWidget::create(**context);
+        ASSERT_TRUE(window && modal && editor && canvas);
+        (*window)->set_anchor(PaneAnchor::BottomLeft);
+        (*modal)->set_anchor(PaneAnchor::BottomLeft);
+        ASSERT_TRUE((*window)->add_child("editor", *editor));
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *window));
+        ASSERT_TRUE((*editor)->focus());
+        ASSERT_EQ(manager.keyboard_captured_for_text_input(), true);
+
+        ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, *modal));
+        auto capture = manager.keyboard_capture();
+        ASSERT_TRUE(capture);
+        EXPECT_FALSE(capture->pane);
+        EXPECT_FALSE(capture->widget);
+        EXPECT_EQ(capture->mode, KeyboardCaptureMode::None);
+        EXPECT_EQ(manager.keyboard_captured_for_text_input(), false);
+        auto targets = manager.input_target_panes();
+        ASSERT_TRUE(targets);
+        EXPECT_EQ(*targets, (List<std::shared_ptr<Pane>>{*modal}));
+        EXPECT_EQ(manager.send_input_event(TextInputEvent{"B"}), false);
+        EXPECT_EQ((*editor)->get_text(), String("A"));
+
+        auto group = std::make_shared<Widget>(**context);
+        ASSERT_TRUE((*modal)->add_child("group", group));
+        ASSERT_TRUE(group->add_child("canvas", *canvas));
+        (*canvas)->set_capture_keyboard_events(true);
+        ASSERT_TRUE((*canvas)->focus());
+        ASSERT_TRUE(group->hide());
+        EXPECT_EQ(manager.keyboard_captured_widget(), std::shared_ptr<Widget>{});
+        ASSERT_TRUE(group->show());
+        capture = manager.keyboard_capture();
+        ASSERT_TRUE(capture);
+        EXPECT_EQ(capture->pane, *modal);
+        EXPECT_EQ(capture->widget, *canvas);
+        EXPECT_EQ(capture->mode, KeyboardCaptureMode::KeyEvents);
+        KeyDownEvent const close{Key::Escape, KeyMod::NoMod};
+        ASSERT_EQ(manager.send_input_event(close), true);
+        ASSERT_TRUE(manager.is_displayed(*modal));
+        ASSERT_EQ(manager.send_input_event(KeyUpEvent{Key::Escape}), true);
+        auto keys = (*canvas)->pull_key_events();
+        ASSERT_EQ(keys.size(), 2u);
+        EXPECT_EQ(keys[0].key, Key::Escape);
+        EXPECT_TRUE(keys[0].keyDown);
+        EXPECT_EQ(keys[1].key, Key::Escape);
+        EXPECT_FALSE(keys[1].keyDown);
+
+        ASSERT_TRUE((*canvas)->hide());
+        EXPECT_EQ((*canvas)->keyboard_capture_mode(), KeyboardCaptureMode::None);
+        EXPECT_EQ(manager.keyboard_captured_widget(), std::shared_ptr<Widget>{});
+        ASSERT_TRUE((*canvas)->show());
+        EXPECT_EQ(manager.keyboard_captured_widget(), *canvas);
+        ASSERT_TRUE((*canvas)->hide());
+        ASSERT_EQ(manager.send_input_event(close), true);
+        EXPECT_FALSE(manager.is_displayed(*modal));
+        EXPECT_EQ(manager.keyboard_captured_widget(), *editor);
+        EXPECT_EQ(manager.keyboard_captured_for_text_input(), true);
+        EXPECT_EQ(manager.send_input_event(TextInputEvent{"C"}), true);
+        EXPECT_EQ((*editor)->get_text(), String("AC"));
+        ASSERT_TRUE(manager.dismiss_all_panes());
+    });
+
+const GameTestRegistration PANE_MODAL_DRAG(
+    "PaneManager", "FirstVisibleModalBlocksHitsAndCancelsUnderlyingDrags", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        PaneManager manager(**context);
+        auto window = Pane::create(**context);
+        auto modal = Pane::create(**context);
+        auto front = Pane::create(**context);
+        ASSERT_TRUE(window && modal && front);
+        for (auto const& pane : {*window, *modal, *front}) {
+            pane->set_anchor(PaneAnchor::BottomLeft);
+            pane->set_size({40, 40});
+        }
+        (*modal)->set_position({20, 20});
+        (*front)->set_position({60, 60});
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *window));
+        MouseButtonDownEvent const press{MouseButton::Left, {4, 4}};
+        ASSERT_EQ(manager.send_input_event(press), true);
+        ASSERT_TRUE((*window)->drag_active());
+        ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, *modal));
+        EXPECT_FALSE((*window)->drag_active());
+        EXPECT_FALSE(manager.get_pane_at({4, 4}));
+        EXPECT_FALSE(manager.get_pane_at({PaneLayer::Window}, {24, 24}));
+        EXPECT_EQ(manager.get_pane_at({24, 24}), *modal);
+        EXPECT_EQ(manager.send_input_event(MouseMoveEvent{{}, {8, 10}}), false);
+        EXPECT_EQ((*window)->relative_position(), Vec2I());
+
+        ASSERT_EQ(manager.send_input_event(MouseButtonDownEvent{MouseButton::Left, {24, 24}}), true);
+        ASSERT_TRUE((*modal)->drag_active());
+        ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, *front));
+        EXPECT_FALSE((*modal)->drag_active());
+        EXPECT_FALSE(manager.get_pane_at({PaneLayer::ModalWindow}, {24, 24}));
+        ASSERT_TRUE((*front)->hide());
+        EXPECT_EQ(manager.get_pane_at({24, 24}), *modal);
+        EXPECT_FALSE(manager.get_pane_at({4, 4}));
+        ASSERT_TRUE((*modal)->hide());
+        EXPECT_EQ(manager.get_pane_at({PaneLayer::Window}, {4, 4}), *window);
+        EXPECT_FALSE(manager.get_pane_at({}, {4, 4}));
+        EXPECT_EQ(manager.send_input_event(MouseMoveEvent{{}, {8, 10}}), false);
+        EXPECT_EQ((*window)->relative_position(), Vec2I());
+
+        // Showing an attached modal bypasses display_pane; never resume the old drag.
+        ASSERT_EQ(manager.send_input_event(press), true);
+        ASSERT_TRUE((*window)->drag_active());
+        ASSERT_TRUE((*modal)->show());
+        EXPECT_EQ(manager.send_input_event(MouseButtonUpEvent{MouseButton::Left, {8, 10}}), false);
+        EXPECT_FALSE((*window)->drag_active());
+        ASSERT_TRUE(manager.dismiss_all_panes());
+    });
+
 const GameTestRegistration PANE_DRAG_VISIBILITY(
     "Pane", "HiddenPaneReleasesDragAndInvalidMotionDoesNotMoveIt", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
@@ -10040,6 +10344,107 @@ const GameTestRegistration PANE_LUA_SOUNDS(
     });
 
 #if defined(__linux__)
+void exercise_pane_manager_layout(GameTest& fixture, Application const& application) {
+    auto configuration = fixture.root().configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto input = Input::create(fixture.root());
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(fixture.root(), application, **input);
+    ASSERT_TRUE(context);
+    auto& gui = **context;
+    PaneManager manager(gui);
+    gui.set_interface_scale(2);
+    auto bounds = gui.window_interface_size();
+    ASSERT_TRUE(bounds);
+    auto centered = Pane::create(gui);
+    auto existing = Pane::create(gui);
+    auto hidden = Pane::create(gui);
+    ASSERT_TRUE(centered && existing && hidden);
+    (*centered)->set_size({35, 23});
+    ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *centered));
+    for (auto const& pane : {*existing, *hidden}) {
+        pane->set_anchor(PaneAnchor::BottomLeft);
+        pane->set_size({20, 10});
+        pane->set_position({14, 18});
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Hud, pane));
+    }
+    ASSERT_TRUE(manager.render());
+    EXPECT_EQ((*centered)->relative_position(), (Vec2I(*bounds) - (*centered)->size()) / 2);
+    EXPECT_EQ((*existing)->relative_position(), Vec2I(14, 18));
+    ASSERT_TRUE((*hidden)->hide());
+
+    gui.set_interface_scale(3);
+    auto added = Pane::create(gui);
+    ASSERT_TRUE(added);
+    (*added)->set_anchor(PaneAnchor::BottomLeft);
+    (*added)->set_size({8, 8});
+    (*added)->set_position({9, 11});
+    ASSERT_TRUE(manager.display_pane(PaneLayer::World, *added));
+    ASSERT_TRUE(manager.render_layers(PaneLayer::Background, PaneLayer::Background));
+    EXPECT_EQ((*existing)->relative_position(), Vec2I(21, 27));
+    ASSERT_TRUE((*hidden)->show());
+    ASSERT_TRUE(manager.render_layers(PaneLayer::Tooltip, PaneLayer::World));
+    EXPECT_EQ((*existing)->relative_position(), Vec2I(21, 27));
+    EXPECT_EQ((*hidden)->relative_position(), Vec2I(21, 27));
+    EXPECT_EQ((*added)->relative_position(), Vec2I(9, 11));
+
+    // The manager sees the same scale twice, but this display began in between.
+    ASSERT_TRUE(manager.dismiss_pane(*added));
+    gui.set_interface_scale(2);
+    (*added)->set_position({6, 8});
+    ASSERT_TRUE(manager.display_pane(PaneLayer::World, *added));
+    gui.set_interface_scale(3);
+    ASSERT_TRUE(manager.render());
+    EXPECT_EQ((*added)->relative_position(), Vec2I(9, 12));
+    EXPECT_EQ((*existing)->relative_position(), Vec2I(21, 27));
+
+    // A failed scale migration after the HUD must not rescale its prefix on retry.
+    (*added)->set_position({std::numeric_limits<int>::max() / 2, 0});
+    gui.set_interface_scale(9);
+    EXPECT_FALSE(manager.render());
+    (*added)->set_position({1, 1});
+    ASSERT_TRUE(manager.render());
+    EXPECT_EQ((*existing)->relative_position(), Vec2I(63, 81));
+    EXPECT_EQ((*added)->relative_position(), Vec2I(3, 3));
+
+    gui.set_interface_scale(1);
+    (*existing)->set_anchor_offset({4, 2});
+    (*added)->set_anchor(PaneAnchor::TopRight);
+    (*added)->set_anchor_offset({-3, -1});
+    ASSERT_TRUE(manager.bring_pane_adjacent(*existing, *added, -2.5f));
+    // Anchor origin (11, 11), 20x10 with a two-unit overlap, target 8x8.
+    EXPECT_EQ((*added)->position(), Vec2I(29, 12));
+    ASSERT_TRUE(manager.render());
+    EXPECT_EQ((*added)->position(), Vec2I(29, 12));
+    EXPECT_FALSE(manager.bring_pane_adjacent(*existing, *added,
+                                            std::numeric_limits<float>::max()));
+    EXPECT_EQ((*added)->position(), Vec2I(29, 12));
+    bounds = gui.window_interface_size();
+    ASSERT_TRUE(bounds);
+    (*added)->set_size(Vec2I(*bounds) + Vec2I(4, 6));
+    ASSERT_TRUE(manager.bring_pane_adjacent(*existing, *added, 3));
+    EXPECT_EQ((*added)->position(), Vec2I());
+
+    // A real canvas error occurs after the widget installs its scissor.
+    auto canvas = CanvasWidget::create(gui);
+    ASSERT_TRUE(canvas);
+    (*canvas)->set_size({10, 10});
+    (*canvas)->draw_tiled_image("/interface/title/joinserverUp.png", 0, {}, {0, 0, 8, 8},
+                                Vec4B::filled(255));
+    ASSERT_TRUE((*existing)->add_child("invalid", *canvas));
+    ASSERT_TRUE(manager.render_layers(PaneLayer::Background, PaneLayer::Background));
+    EXPECT_FALSE(manager.render_layers(PaneLayer::Hud, PaneLayer::Hud));
+    EXPECT_FALSE(application.renderer()->scissor_rect());
+    ASSERT_TRUE((*existing)->remove_child("invalid"));
+    manager.set_background_widget(*canvas);
+    EXPECT_FALSE(manager.render());
+    EXPECT_FALSE(application.renderer()->scissor_rect());
+}
+
+const GameTestRegistration PANE_MANAGER_LAYOUT(
+    "PaneManager", "SplitScaleAdjacentPlacementAndFailureClip",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_pane_manager_layout); });
+
 void exercise_pane_input_and_clip(GameTest& fixture, Application const& application) {
     auto& root = fixture.root();
     auto configuration = root.configuration();
@@ -10099,6 +10504,144 @@ void exercise_pane_input_and_clip(GameTest& fixture, Application const& applicat
 const GameTestRegistration PANE_INPUT_CLIP(
     "Pane", "TitleRestoresClipAndTopButtonOwnsClickAtFractionalScale",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_pane_input_and_clip); });
+
+void exercise_manager_tooltip(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    auto patch = File::relative_to(overlay, "panes.config.patch");
+    ASSERT_TRUE(File::write_file(String(R"({
+        "tooltipMouseoverRadius":1.4142135623730951,
+        "tooltipMouseoverOffset":[4,-3],
+        "tooltipMouseoverTime":1
+    })"), patch));
+    auto root =
+        create_private_overlay_root(fixture.root_settings(), *directory, overlay, "hover.config");
+    ASSERT_TRUE(root) << root.error().what();
+    auto config = (*root)->configuration();
+    ASSERT_TRUE(config && (*config)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(**root, {}, application.app_controller());
+    ASSERT_TRUE(context);
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    auto const pixels = application.renderer()->screen_size();
+    gui.set_interface_scale(1);
+    gui.set_interface_scale(pixels[0] / (128.5f * gui.interface_scale()));
+    Vec2I const bounds{Vec2F(pixels) / gui.interface_scale()};
+    ASSERT_EQ(bounds[0], 128);
+    ASSERT_GT(bounds[1], 20);
+
+    struct HoverPane final : Pane {
+        explicit HoverPane(GuiContext& gui) : Pane(gui) {
+            set_anchor(PaneAnchor::BottomLeft);
+        }
+        std::expected<std::shared_ptr<Pane>, StarException> create_tooltip(Vec2I const&) override {
+            ++requests;
+            if (onCreate)
+                onCreate();
+            return tip;
+        }
+        std::expected<void, StarException> displayed() override {
+            auto shown = Pane::displayed();
+            if (shown && onDisplay)
+                onDisplay();
+            return shown;
+        }
+        std::expected<void, StarException> dismissed() override {
+            auto closed = Pane::dismissed();
+            if (closed && onDismiss)
+                onDismiss();
+            return closed;
+        }
+        unsigned requests{};
+        std::shared_ptr<Pane> tip;
+        std::function<void()> onCreate, onDisplay, onDismiss;
+    };
+    auto created = PaneManager::create(gui);
+    ASSERT_TRUE(created) << created.error().what();
+    auto& manager = **created;
+    auto parent = std::make_shared<HoverPane>(gui);
+    auto tip = std::make_shared<HoverPane>(gui);
+    parent->tip = tip;
+    parent->set_size(bounds);
+    tip->set_size({10, 6});
+    ASSERT_TRUE(manager.display_pane(PaneLayer::Window, parent));
+    auto move = [&](Vec2I point) {
+        auto pixel = (Vec2F(point) + Vec2F(0.5f, 0.5f)) * gui.interface_scale();
+        return manager.send_input_event(MouseMoveEvent{{}, pixel});
+    };
+    ASSERT_TRUE(move({114, 10}));
+    ASSERT_TRUE(manager.update(0.5f));
+    EXPECT_FALSE(manager.is_displayed(tip));
+    ASSERT_TRUE(manager.update(0.5f));
+    ASSERT_TRUE(manager.is_displayed(tip));
+    EXPECT_EQ(tip->position(), Vec2I(118, 1));
+    // A one-pixel diagonal is on the rounded radius. The preferred right edge
+    // would be 129, which fits ceil(window / scale) but not the physical surface.
+    ASSERT_TRUE(move({115, 11}));
+    ASSERT_TRUE(manager.update(0));
+    EXPECT_EQ(parent->requests, 1u);
+    EXPECT_EQ(tip->position(), Vec2I(101, 2));
+    ASSERT_TRUE(move({116, 10}));
+    ASSERT_TRUE(manager.update(0));
+    EXPECT_EQ(parent->requests, 2u);
+    tip->set_size({20, 8});
+    ASSERT_TRUE(manager.update(0));
+    EXPECT_EQ(tip->position(), Vec2I(92, 13));
+    ASSERT_TRUE(manager.update(1));
+    EXPECT_EQ(parent->requests, 3u);
+
+    tip->set_size(bounds - Vec2I(1, 1));
+    ASSERT_TRUE(move({1, bounds[1] - 1}));
+    ASSERT_TRUE(manager.update(0));
+    EXPECT_EQ(tip->position(), Vec2I(0, 1));
+    tip->set_size(bounds + Vec2I(1, 1));
+    ASSERT_TRUE(manager.update(0));
+    EXPECT_EQ(tip->position(), Vec2I(0, 0));
+
+    // Dismissal can invalidate a still-attached source before the next request.
+    auto const before = parent->requests;
+    tip->onDismiss = [&] { EXPECT_TRUE(parent->hide()); };
+    ASSERT_TRUE(manager.update(1));
+    EXPECT_EQ(parent->requests, before);
+    EXPECT_FALSE(manager.is_displayed(tip));
+    tip->onDismiss = {};
+    ASSERT_TRUE(parent->show());
+
+    // A modal blocks the original source even outside its own bounds.
+    auto modal = std::make_shared<HoverPane>(gui);
+    modal->set_size({1, 1});
+    for (auto& hook : {std::ref(parent->onCreate), std::ref(tip->onDisplay)}) {
+        hook.get() = [&] { EXPECT_TRUE(manager.display_pane(PaneLayer::ModalWindow, modal)); };
+        ASSERT_TRUE(manager.update(1));
+        EXPECT_TRUE(manager.is_displayed(modal));
+        EXPECT_FALSE(manager.is_displayed(tip));
+        hook.get() = {};
+        ASSERT_TRUE(manager.dismiss_pane(modal));
+    }
+    ASSERT_TRUE(manager.dismiss_all_panes());
+
+    ASSERT_TRUE(File::write_file(
+        String(R"({"tooltipMouseoverRadius":-1,"tooltipMouseoverTime":1})"), patch));
+    ASSERT_TRUE((*root)->hot_reload());
+    auto immediate = PaneManager::create(gui);
+    ASSERT_TRUE(immediate);
+    ASSERT_TRUE((*immediate)->display_pane(PaneLayer::Window, parent));
+    ASSERT_TRUE((*immediate)->update(1));
+    ASSERT_TRUE((*immediate)->is_displayed(tip));
+    auto replacement = std::make_shared<HoverPane>(gui);
+    parent->tip = replacement;
+    ASSERT_TRUE((*immediate)->update(0));
+    EXPECT_FALSE((*immediate)->is_displayed(tip));
+    EXPECT_TRUE((*immediate)->is_displayed(replacement));
+    ASSERT_TRUE((*immediate)->dismiss_all_panes());
+}
+
+const GameTestRegistration PANE_MANAGER_TOOLTIP(
+    "PaneManager", "TooltipMovementFractionalBoundsAndCallbackOwnership",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_manager_tooltip); });
 #endif
 
 class InputOrderPane : public Pane {
@@ -10381,7 +10924,7 @@ const GameTestRegistration UI_INPUT_AND_QUEUE(
                                        return {};
                                    }));
         ASSERT_TRUE(callbacks.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
+            return panes.has_pane({PaneLayer::ModalWindow});
         }));
         ASSERT_TRUE(callbacks.register_callback("paneInputTargets",
                                                 [&]() -> std::expected<JsonArray, StarException> {
@@ -10489,6 +11032,14 @@ const GameTestRegistration UI_INPUT_AND_QUEUE(
         auto captured = panes.input_target_panes();
         ASSERT_TRUE(captured) << captured.error().what();
         EXPECT_EQ(*captured, (List<std::shared_ptr<Pane>>{b}));
+        ASSERT_TRUE(panes.display_pane(PaneLayer::ModalWindow, *modal));
+        auto covered = controller.eval<Json>(R"LUA(
+    return #interface.paneInputTargets() == 0 and
+      not manager:input({type = "keyDown", key = 3, actions = {"Probe"}})
+  )LUA");
+        ASSERT_TRUE(covered && *covered);
+        EXPECT_EQ(**covered, Json(true));
+        ASSERT_TRUE(panes.dismiss_pane(*modal));
         ASSERT_TRUE((*editor)->blur());
 
         ASSERT_TRUE(controller.uninit());
@@ -11446,7 +11997,7 @@ const GameTestRegistration UI_GLOBAL_ACTIONS(
         ASSERT_TRUE(
             callbacks.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(callbacks.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
+            return panes.has_pane({PaneLayer::ModalWindow});
         }));
         ASSERT_TRUE(callbacks.register_callback("paneInputTargets", [&] {
             if (!instance || panes.top_pane() != instance)
@@ -11894,7 +12445,7 @@ const GameTestRegistration CODEX_PRESENTATION(
         ASSERT_TRUE(
             interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
+            return panes.has_pane({PaneLayer::ModalWindow});
         }));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",
@@ -13201,7 +13752,7 @@ const GameTestRegistration QUEST_DIALOGS(
         ASSERT_TRUE(
             interface.register_callback("paneIdAvailable", &MainInterface::pane_id_available));
         ASSERT_TRUE(interface.register_callback("paneLayerOccupied", [&](String const&) {
-            return static_cast<bool>(panes.top_pane({PaneLayer::ModalWindow}));
+            return panes.has_pane({PaneLayer::ModalWindow});
         }));
         ASSERT_TRUE(
             interface.register_callback("bindRegisteredPane",
@@ -14046,6 +14597,32 @@ const GameTestRegistration MAINBAR_GEOMETRY(
                 }
             }
         }
+    });
+
+const GameTestRegistration PANE_LAYER_DISMISS(
+    "PaneManager", "LayerDismissKeepsReplacementAndHiddenMembers", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        PaneManager manager(**context);
+        auto first = Pane::create(**context);
+        auto second = Pane::create(**context);
+        ASSERT_TRUE(first && second);
+        (*first)->set_anchor(PaneAnchor::BottomLeft);
+        (*second)->set_anchor(PaneAnchor::BottomLeft);
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *first));
+        ASSERT_TRUE((*first)->hide());
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *second, [&](auto const&) {
+            return manager.dismiss_pane(*first).and_then(
+                [&] { return manager.display_pane(PaneLayer::Window, *first); });
+        }));
+        ASSERT_TRUE(manager.dismiss_all_panes({}));
+        EXPECT_EQ(manager.get_all_panes().size(), 2u);
+        ASSERT_TRUE(manager.dismiss_all_panes({PaneLayer::Window}));
+        EXPECT_TRUE(manager.has_pane({PaneLayer::ModalWindow, PaneLayer::Window}));
+        EXPECT_EQ(manager.top_pane(), *first);
+        EXPECT_EQ(manager.dismiss_if_displayed(*second), false);
+        EXPECT_EQ(manager.dismiss_if_displayed(*first), true);
+        EXPECT_FALSE(manager.has_pane({PaneLayer::Window}));
     });
 
 const GameTestRegistration PANE_LOOP_LIFETIME(

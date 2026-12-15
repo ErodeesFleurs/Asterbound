@@ -156,8 +156,11 @@ public:
     void determine_size_from_children();
     void mark_as_container();
 
-    [[nodiscard]] virtual std::expected<std::shared_ptr<Widget>, StarException>
-    keyboard_capturer() const;
+    struct KeyboardCapturer {
+        std::shared_ptr<Widget> widget;
+        KeyboardCaptureMode mode{KeyboardCaptureMode::None};
+    };
+    [[nodiscard]] std::expected<KeyboardCapturer, StarException> keyboard_capturer() const;
     [[nodiscard]] virtual std::expected<KeyboardCaptureMode, StarException>
     keyboard_capture_mode() const;
     [[nodiscard]] virtual std::expected<std::optional<std::pair<RectI, int>>, StarException>
@@ -246,6 +249,7 @@ protected:
 
     Json widgetData;
 private:
+    [[nodiscard]] std::expected<KeyboardCapturer, StarException> active_capturer_() const;
     friend class Pane;
     void changing_children_();
     void stop_traversals_() noexcept;

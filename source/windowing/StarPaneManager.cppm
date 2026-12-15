@@ -5,7 +5,6 @@ import star.bi_map;
 import star.vector;
 import star.input_event;
 import star.list;
-import star.set;
 import star.gui_context;
 import star.widget;
 import star.pane;
@@ -60,13 +59,16 @@ public:
     // Dismiss a given displayed pane.  Pane must already be displayed.
     [[nodiscard]] std::expected<void, StarException>
     dismiss_pane(std::shared_ptr<Pane> const& pane);
+    [[nodiscard]] std::expected<bool, StarException>
+    dismiss_if_displayed(std::shared_ptr<Pane> const& pane);
 
     // Dismisses all panes in the given layers.
     [[nodiscard]] std::expected<void, StarException>
-    dismiss_all_panes(Set<PaneLayer> const& paneLayers);
+    dismiss_all_panes(std::initializer_list<PaneLayer> paneLayers);
     [[nodiscard]] std::expected<void, StarException> dismiss_all_panes();
 
-    std::shared_ptr<Pane> top_pane(Set<PaneLayer> const& paneLayers) const;
+    [[nodiscard]] bool has_pane(std::initializer_list<PaneLayer> layers) const;
+    std::shared_ptr<Pane> top_pane(std::initializer_list<PaneLayer> paneLayers) const;
     std::shared_ptr<Pane> top_pane() const;
 
     // Bring an already displayed pane to the top of its layer.
@@ -77,22 +79,25 @@ public:
     // it will fit on the screen
     [[nodiscard]] std::expected<void, StarException>
     bring_pane_adjacent(std::shared_ptr<Pane> const& anchor, std::shared_ptr<Pane> const& adjacent,
-                        int gap);
+                        float gap);
 
-    std::shared_ptr<Pane> get_pane_at(Set<PaneLayer> const& paneLayers,
+    std::shared_ptr<Pane> get_pane_at(std::initializer_list<PaneLayer> paneLayers,
                                       Vec2I const& position) const;
     std::shared_ptr<Pane> get_pane_at(Vec2I const& position) const;
-    List<std::shared_ptr<Pane>> get_all_panes();
+    // Includes hidden panes with live scripts, excluding the managed tooltip.
+    List<std::shared_ptr<Pane>> get_all_panes() const;
 
     void set_background_widget(std::shared_ptr<Widget> bg);
 
     [[nodiscard]] std::expected<void, StarException> dismiss_where(
         std::function<std::expected<bool, StarException>(std::shared_ptr<Pane> const&)> func);
 
-    // Returns the pane/widget that has captured the keyboard, if any.
-    [[nodiscard]] std::expected<std::pair<std::shared_ptr<Pane>, std::shared_ptr<Widget>>,
-                                StarException>
-    keyboard_capture() const;
+    struct KeyboardCapture {
+        std::shared_ptr<Pane> pane;
+        std::shared_ptr<Widget> widget;
+        KeyboardCaptureMode mode{KeyboardCaptureMode::None};
+    };
+    [[nodiscard]] std::expected<KeyboardCapture, StarException> keyboard_capture() const;
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
     keyboard_captured_pane() const;
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
@@ -114,6 +119,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 protected:
     [[nodiscard]] std::expected<void, StarException> initialize_pane_manager();
+    // Only after checking membership, without intervening callbacks.
+    [[nodiscard]] std::expected<void, StarException>
+    display_known_absent(PaneLayer layer, std::shared_ptr<Pane> pane, DismissCallback onDismiss);
 private:
     // Identity belongs to one display, not to the pane: callbacks may close and
     // redisplay the same object while a traversal is suspended.
@@ -122,6 +130,7 @@ private:
         std::shared_ptr<Pane> pane;
         DismissCallback onDismiss;
         bool attached{true};
+        float positionScale{};
 
         bool accepts_input() const {
             return attached && !pane->is_dismissed() && pane->active() && pane->interactive();
@@ -130,26 +139,39 @@ private:
     using Displays = std::vector<std::shared_ptr<Display>>;
 
     Displays& writable_displays_();
-    [[nodiscard]] std::shared_ptr<Display> display_at_(Vec2I const& position) const;
+    using InputRange = std::span<std::shared_ptr<Display> const>;
+    [[nodiscard]] static InputRange input_range_(InputRange order);
+    static void cancel_drags_(InputRange blocked);
+    void cancel_blocked_drags_();
+    [[nodiscard]] std::expected<KeyboardCapture, StarException>
+    keyboard_capture_(InputRange input) const;
+    [[nodiscard]] std::shared_ptr<Display>
+    display_at_(Vec2I const& position, std::initializer_list<PaneLayer> layers = {}) const;
     [[nodiscard]] std::expected<void, StarException>
     display_(PaneLayer layer, std::shared_ptr<Pane> pane, DismissCallback onDismiss,
-             std::shared_ptr<Display> tooltipParent);
+             std::shared_ptr<Display> tooltipParent, bool knownAbsent = false);
     [[nodiscard]] std::expected<void, StarException> dismiss_(std::shared_ptr<Display> display);
+    [[nodiscard]] std::expected<void, StarException> dismiss_at_(std::size_t index);
+    [[nodiscard]] std::expected<void, StarException> dismiss_layers_(auto matches);
     [[nodiscard]] std::expected<void, StarException> update_tooltip_(float dt);
     [[nodiscard]] std::expected<void, StarException> position_tooltip_(Pane& tooltip);
     [[nodiscard]] std::expected<Vec2I, StarException> window_size_() const;
+    float new_display_scale_();
+    [[nodiscard]] std::expected<void, StarException> sync_scale_();
+    [[nodiscard]] std::expected<void, StarException>
+    render_contents_(PaneLayer front, PaneLayer back, bool withBackground);
     [[nodiscard]] std::expected<void, StarException>
     render_layers_(PaneLayer front, PaneLayer back, bool withBackground);
 
     GuiContext& context_;
-    float prevInterfaceScale_{1};
+    float commonScale_{};  // Zero while displayed positions use different coordinate scales.
 
     // Front to back. A traversal pins the order with one shared owner; only a
     // concurrent change of order or membership needs a new vector of handles.
     std::shared_ptr<Displays> displays_{std::make_shared<Displays>()};
     std::shared_ptr<Widget> backgroundWidget_;
 
-    float tooltipMouseoverRadius_{};
+    double tooltipRadiusSquared_{};
     Vec2I tooltipMouseOffset_;
     GameTimer tooltipShowTimer_;
     Vec2I tooltipLastMousePos_;

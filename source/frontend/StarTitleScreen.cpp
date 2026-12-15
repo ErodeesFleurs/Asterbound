@@ -453,7 +453,7 @@ std::expected<bool, StarException> TitleScreen::handle_input_event(InputEvent co
     if (std::holds_alternative<MouseMoveEvent>(event))
         cursorScreenPos_ = Vec2I(std::get<MouseMoveEvent>(event).mousePosition);
     if (guiContext_.has_action(event, InterfaceAction::TitleBack)) {
-        if (paneManager_->top_pane({PaneLayer::ModalWindow}))
+        if (paneManager_->has_pane({PaneLayer::ModalWindow}))
             return paneManager_->send_input_event(event);
         if (auto r = back_(); !r)
             return std::unexpected(std::move(r.error()));
