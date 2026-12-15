@@ -17,7 +17,7 @@ struct VerticalLayoutConfig {
     bool fillDown{};
 };
 
-class VerticalLayout : public Layout {
+class VerticalLayout final : public Layout {
 public:
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<VerticalLayout, Layout>(*this, query);
@@ -33,12 +33,21 @@ public:
     RectI local_bound_rect() const override;
 
     void set_fill_down(bool fillDown) {
+        if (config_.fillDown != fillDown)
+            valid_ = false;
         config_.fillDown = fillDown;
     }
 private:
     VerticalLayoutConfig config_;
     RectI bounds_{};
-    std::vector<Vec2I> placements_;
+    struct Placement {
+        Vec2I size;
+        RectI local;
+        Vec2I position;
+    };
+    std::vector<Placement> placements_;
+    bool valid_{};
+    [[nodiscard]] std::expected<void, StarException> arrange_();
 };
 
 }  // namespace Star

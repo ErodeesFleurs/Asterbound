@@ -6460,6 +6460,41 @@ const GameTestRegistration VERTICAL_JSON(
         }
     });
 
+const GameTestRegistration VERTICAL_EXTENT(
+    "VerticalLayout", "ReversedOverlapAndSameSizeReplacement", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        VerticalLayoutConfig config;
+        config.verticalSpacing = -15;
+        VerticalLayout column(**context, config);
+        auto first = std::make_shared<Widget>(**context);
+        auto last = std::make_shared<Widget>(**context);
+        first->set_size({8, 10});
+        last->set_size({8, 10});
+        ASSERT_TRUE(column.add_child("first", first));
+        ASSERT_TRUE(column.add_child("last", last));
+        ASSERT_TRUE(column.update(0));
+        EXPECT_EQ(column.local_bound_rect(), RectI(0, -15, 8, 0));
+        EXPECT_EQ(first->relative_position(), Vec2I(0, -15));
+        EXPECT_EQ(last->relative_position(), Vec2I(0, -10));
+        column.set_fill_down(true);
+        ASSERT_TRUE(column.update(0));
+        EXPECT_EQ(first->relative_position(), Vec2I(0, -10));
+        EXPECT_EQ(last->relative_position(), Vec2I(0, -15));
+        ASSERT_TRUE(column.remove_child_at(1));
+        auto replacement = std::make_shared<Widget>(**context);
+        replacement->set_size(last->size());
+        ASSERT_TRUE(column.add_child("replacement", replacement));
+        ASSERT_TRUE(column.update(0));
+        EXPECT_EQ(replacement->relative_position(), Vec2I(0, -15));
+        first->set_position({4, 3});
+        ASSERT_TRUE(column.update(0));
+        EXPECT_EQ(first->relative_position(), Vec2I(0, -10));
+        column.remove_all_children();
+        ASSERT_TRUE(column.update(0));
+        EXPECT_EQ(column.size(), Vec2I());
+    });
+
 const GameTestRegistration VERTICAL_NESTED(
     "VerticalLayout", "NestedOverflowPreservesPlacementAndRetries", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);

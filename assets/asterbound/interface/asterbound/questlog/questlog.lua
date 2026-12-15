@@ -7,6 +7,7 @@ local rows, detailsId, detailsRevision, refreshTimer, trackLabel, untrackLabel
 local active, tracked, abandonable
 local portraitRevision, rewardsRevision
 local refreshing = false
+local mainVisible, sideVisible
 
 local function details()
   local id = storage.selectedId
@@ -89,8 +90,15 @@ local function refresh(force)
     if not previous or previous.portraitRevision ~= entry.portraitRevision then widget.setImageDrawables(row .. ".imgPortrait", player.questPortrait(entry.id, "QuestStarted") or {}) end
     if entry.id == storage.selectedId then widget.setListSelected(list, name) end
   end
-  widget.setVisible(layout .. "mainQuestHeader", mainCount > 0)
-  widget.setVisible(layout .. "sideQuestHeader", sideCount > 0)
+  if mainVisible ~= (mainCount > 0) then
+    widget.setVisible(layout .. "mainQuestHeader", mainCount > 0)
+    mainVisible = mainCount > 0
+  end
+  if sideVisible ~= (sideCount > 0) then
+    widget.setVisible(layout .. "sideQuestHeader", sideCount > 0)
+    sideVisible = sideCount > 0
+  end
+  -- Scroll areas do not necessarily tick their children.
   widget.refreshLayout("scrollArea.verticalLayout")
   rows = entries
   refreshing = false
@@ -132,6 +140,7 @@ function btnAbandon()
 end
 
 function init()
+  mainVisible, sideVisible = nil, nil
   local config = assert(root.assetJson("/interface/windowconfig/questlog.config"))
   ---@cast config JsonObject
   trackLabel, untrackLabel = config.trackLabel, config.untrackLabel
