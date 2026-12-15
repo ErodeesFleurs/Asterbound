@@ -34,6 +34,7 @@ import star.asset_texture_group;
 import star.drawable_painter;
 import star.gui_types;
 import star.key_bindings;
+import star.humanoid;
 import star.mixer;
 import star.gui_context;
 import star.widget;
@@ -43,6 +44,23 @@ import star.pane_manager;
 import star.registered_pane_manager;
 
 namespace Star {
+
+inline constexpr auto EMOTE_BINDINGS =
+    std::to_array<std::pair<InterfaceAction, HumanoidEmote>>({
+        {InterfaceAction::EmoteBlabbering, HumanoidEmote::Blabbering},
+        {InterfaceAction::EmoteShouting, HumanoidEmote::Shouting},
+        {InterfaceAction::EmoteHappy, HumanoidEmote::Happy},
+        {InterfaceAction::EmoteSad, HumanoidEmote::Sad},
+        {InterfaceAction::EmoteNeutral, HumanoidEmote::Neutral},
+        {InterfaceAction::EmoteLaugh, HumanoidEmote::Laugh},
+        {InterfaceAction::EmoteAnnoyed, HumanoidEmote::Annoyed},
+        {InterfaceAction::EmoteOh, HumanoidEmote::Oh},
+        {InterfaceAction::EmoteOooh, HumanoidEmote::Oooh},
+        {InterfaceAction::EmoteBlink, HumanoidEmote::Blink},
+        {InterfaceAction::EmoteWink, HumanoidEmote::Wink},
+        {InterfaceAction::EmoteEat, HumanoidEmote::Eat},
+        {InterfaceAction::EmoteSleep, HumanoidEmote::Sleep},
+    });
 
 enum class MainInterfacePanes {
     Inventory,
@@ -107,6 +125,7 @@ export module star.main_interface_types;
 export namespace Star {
 using ::Star::MainInterfaceConfig;
 using ::Star::MainInterfacePanes;
+using ::Star::EMOTE_BINDINGS;
 using ::Star::MAIN_INTERFACE_PANES_NAMES;
 using ::Star::MainInterfacePaneManager;
 }  // namespace Star

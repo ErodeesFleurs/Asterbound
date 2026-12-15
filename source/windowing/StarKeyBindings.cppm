@@ -3,12 +3,7 @@ module;
 import std;
 import star.format;
 import star.json;
-import star.string;
-import star.list;
-import star.map;
-import star.bi_map;
 import star.input_event;
-import star.set;
 
 namespace Star {
 
@@ -88,49 +83,70 @@ enum class InterfaceAction {
     // Cardinality for local action snapshots; not a bindable action.
     Count,
 };
-extern std::expected<EnumMap<InterfaceAction>, StarException> const INTERFACE_ACTION_NAMES;
+class InterfaceActions {
+public:
+    constexpr InterfaceActions() = default;
+    constexpr InterfaceActions(std::initializer_list<InterfaceAction> actions) {
+        for (auto action : actions)
+            add(action);
+    }
 
-// Modifier keys accepted in key chords; lock-state bits are excluded.
-inline constexpr std::array<std::pair<Key, KeyMod>, 9> KEY_CHORD_MODS{
-    {{Key::LShift, KeyMod::LShift},
-     {Key::RShift, KeyMod::RShift},
-     {Key::LCtrl, KeyMod::LCtrl},
-     {Key::RCtrl, KeyMod::RCtrl},
-     {Key::LAlt, KeyMod::LAlt},
-     {Key::RAlt, KeyMod::RAlt},
-     {Key::LGui, KeyMod::LGui},
-     {Key::RGui, KeyMod::RGui},
-     {Key::AltGr, KeyMod::AltGr}}};
+    constexpr void add(InterfaceAction action) {
+        bits_.set(std::to_underlying(action));
+    }
+    constexpr InterfaceActions& operator|=(InterfaceActions const& other) noexcept {
+        bits_ |= other.bits_;
+        return *this;
+    }
+    [[nodiscard]] constexpr bool contains(InterfaceAction action) const noexcept {
+        auto index = static_cast<std::size_t>(action);
+        return index < bits_.size() && bits_[index];
+    }
+    [[nodiscard]] constexpr bool empty() const noexcept { return bits_.none(); }
+    bool operator==(InterfaceActions const&) const = default;
+
+    // Preserve the original set's enum order for Lua and native dispatch.
+    [[nodiscard]] auto ordered() const& {
+        return std::views::iota(0, std::to_underlying(InterfaceAction::Count)) |
+               std::views::transform([](int i) { return static_cast<InterfaceAction>(i); }) |
+               std::views::filter([this](InterfaceAction action) { return contains(action); });
+    }
+    void ordered() const&& = delete;
+    [[nodiscard]] JsonArray names() const;
+private:
+    std::bitset<std::to_underlying(InterfaceAction::Count)> bits_;
+};
 
 struct KeyChord {
     Key key;
     KeyMod mods;
 
-    // Was tie(key, mods) < tie(rhs.key, rhs.mods): memberwise order is the same.
     auto operator<=>(KeyChord const& rhs) const = default;
 };
 
-[[nodiscard]] std::expected<KeyChord, StarException> input_descriptor_from_json(Json const& json);
-[[nodiscard]] std::expected<Json, StarException> input_descriptor_to_json(KeyChord const& chord);
-
-[[nodiscard]] std::expected<String, StarException> print_input_descriptor(KeyChord chord);
-
 class KeyBindings {
 public:
-    KeyBindings();
-    [[nodiscard]] static std::expected<KeyBindings, StarException> create(Root& root,
-                                                                          Json const& json);
+    enum class Mode { Runtime, Strict };
+    [[nodiscard]] static std::expected<KeyBindings, StarException>
+    create(Root& root, Json const& json, Mode mode = Mode::Runtime);
 
-    Set<InterfaceAction> actions(Key key) const;
-    Set<InterfaceAction> actions(InputEvent const& event) const;
-    Set<InterfaceAction> actions(KeyChord chord) const;
-    Set<InterfaceAction> actions_for_key(Key key) const;
-    bool has_action(InputEvent const& event, InterfaceAction action) const;
-    bool has_action_for_key(Key key, InterfaceAction action) const;
+    [[nodiscard]] InterfaceActions actions(Key key) const;
+    [[nodiscard]] InterfaceActions actions(InputEvent const& event) const;
+    [[nodiscard]] InterfaceActions actions(KeyChord chord) const;
+    [[nodiscard]] InterfaceActions actions_for_key(Key key) const;
+    [[nodiscard]] bool has_action(InputEvent const& event, InterfaceAction action) const;
+    [[nodiscard]] bool has_action_for_key(Key key, InterfaceAction action) const;
 private:
-    // Maps the primary key to a list of InterfaceActions, and any mods that they
-    // require to be held.
-    Map<Key, List<std::pair<KeyMod, InterfaceAction>>> actions_;
+    struct Binding {
+        Key key;
+        KeyMod required;
+        InterfaceAction action;
+        std::uint8_t priority;
+        bool operator==(Binding const&) const = default;
+    };
+    [[nodiscard]] std::span<Binding const> candidates_(Key key) const noexcept;
+    std::array<std::size_t, KEY_NAMES.size() + 1> offsets_{};
+    std::vector<Binding> bindings_;
 };
 
 }  // namespace Star
@@ -141,9 +157,5 @@ export namespace Star {
 using ::Star::InterfaceAction;
 using ::Star::KeyChord;
 using ::Star::KeyBindings;
-using ::Star::INTERFACE_ACTION_NAMES;
-using ::Star::KEY_CHORD_MODS;
-using ::Star::input_descriptor_from_json;
-using ::Star::input_descriptor_to_json;
-using ::Star::print_input_descriptor;
+using ::Star::InterfaceActions;
 }  // namespace Star

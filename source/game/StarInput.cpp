@@ -35,30 +35,6 @@ static String const INPUT_BINDING_CONFIG_ROOT = "modBindings";
 namespace {
 KeyMod const LOCK_MODS = KeyMod::Num | KeyMod::Caps | KeyMod::Scroll;
 
-KeyMod physical_modifier(Key key) {
-    switch (key) {
-        case Key::LShift:
-            return KeyMod::LShift;
-        case Key::RShift:
-            return KeyMod::RShift;
-        case Key::LCtrl:
-            return KeyMod::LCtrl;
-        case Key::RCtrl:
-            return KeyMod::RCtrl;
-        case Key::LAlt:
-            return KeyMod::LAlt;
-        case Key::RAlt:
-            return KeyMod::RAlt;
-        case Key::LGui:
-            return KeyMod::LGui;
-        case Key::RGui:
-            return KeyMod::RGui;
-        case Key::AltGr:
-            return KeyMod::AltGr;
-        default:
-            return KeyMod::NoMod;
-    }
-}
 }  // namespace
 
 // Keep mod binding wire names separate from the game's LMeta/RMeta spellings.

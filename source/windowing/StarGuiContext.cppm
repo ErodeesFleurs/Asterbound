@@ -90,7 +90,9 @@ public:
     }
     std::optional<Vec2I> mouse_position(InputEvent const& event, float pixelRatio) const;
     std::optional<Vec2I> mouse_position(InputEvent const& event) const;
-    Set<InterfaceAction> actions(InputEvent const& event) const;
+    [[nodiscard]] InterfaceActions actions(InputEvent const& event) const;
+    [[nodiscard]] InterfaceActions actions(std::span<KeyDownEvent const> events) const;
+    [[nodiscard]] std::expected<void, StarException> set_game_bindings(Json const& json);
     bool has_action(InputEvent const& event, InterfaceAction action) const;
     bool has_action_for_key(Key key, InterfaceAction action) const;
     [[nodiscard]] std::expected<void, StarException> refresh_keybindings();
@@ -181,7 +183,8 @@ public:
     play_audio(String const& audioAsset, int loops = 0, float volume = 1.0f, float pitch = 1.0f);
     [[nodiscard]] std::expected<void, StarException> play_optional_audio(String const& audioAsset);
     bool shift_held() const;
-    void set_shift_held(bool held);
+    void set_shift_source(Key key, bool held);
+    void clear_shift_sources() noexcept { shiftSources_.reset(); }
     String get_clipboard() const;
     bool set_clipboard(String text);
     [[nodiscard]] std::expected<bool, StarException>
@@ -213,7 +216,7 @@ private:
     float interfaceScale_{1.0f};
     RenderPreferences renderPreferences_;
 
-    bool shiftHeld_{false};
+    std::bitset<KEY_NAMES.size()> shiftSources_;
 };
 
 }  // namespace Star

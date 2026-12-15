@@ -112,6 +112,7 @@ import star.networked_animator;
 import star.humanoid;
 
 import star.char_creation;
+import star.main_interface_types;
 import star.widget_parsing;
 import star.gui_reader;
 import star.liquid_types;
@@ -409,32 +410,9 @@ std::expected<bool, StarException> CharCreationPane::send_event(InputEvent const
     if (active() && previewPlayer_) {
         if (std::holds_alternative<KeyDownEvent>(event)) {
             auto actions = context().actions(event);
-            if (actions.contains(InterfaceAction::EmoteBlabbering))
-                previewPlayer_->add_emote(HumanoidEmote::Blabbering);
-            if (actions.contains(InterfaceAction::EmoteShouting))
-                previewPlayer_->add_emote(HumanoidEmote::Shouting);
-            if (actions.contains(InterfaceAction::EmoteHappy))
-                previewPlayer_->add_emote(HumanoidEmote::Happy);
-            if (actions.contains(InterfaceAction::EmoteSad))
-                previewPlayer_->add_emote(HumanoidEmote::Sad);
-            if (actions.contains(InterfaceAction::EmoteNeutral))
-                previewPlayer_->add_emote(HumanoidEmote::Neutral);
-            if (actions.contains(InterfaceAction::EmoteLaugh))
-                previewPlayer_->add_emote(HumanoidEmote::Laugh);
-            if (actions.contains(InterfaceAction::EmoteAnnoyed))
-                previewPlayer_->add_emote(HumanoidEmote::Annoyed);
-            if (actions.contains(InterfaceAction::EmoteOh))
-                previewPlayer_->add_emote(HumanoidEmote::Oh);
-            if (actions.contains(InterfaceAction::EmoteOooh))
-                previewPlayer_->add_emote(HumanoidEmote::Oooh);
-            if (actions.contains(InterfaceAction::EmoteBlink))
-                previewPlayer_->add_emote(HumanoidEmote::Blink);
-            if (actions.contains(InterfaceAction::EmoteWink))
-                previewPlayer_->add_emote(HumanoidEmote::Wink);
-            if (actions.contains(InterfaceAction::EmoteEat))
-                previewPlayer_->add_emote(HumanoidEmote::Eat);
-            if (actions.contains(InterfaceAction::EmoteSleep))
-                previewPlayer_->add_emote(HumanoidEmote::Sleep);
+            for (auto [action, emote] : EMOTE_BINDINGS)
+                if (actions.contains(action))
+                    previewPlayer_->add_emote(emote);
         }
     }
     return Pane::send_event(event);

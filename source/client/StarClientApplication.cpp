@@ -765,7 +765,7 @@ std::expected<void, StarException> ClientApplication::window_changed(WindowMode 
 std::expected<void, StarException> ClientApplication::window_focus_lost() {
     clear_local_input_();
     if (guiContext_)
-        guiContext_->set_shift_held(false);
+        guiContext_->clear_shift_sources();
     if (player_)
         player_->clear_local_controls();
     if (errorScreen_)
@@ -798,16 +798,13 @@ std::expected<void, StarException> ClientApplication::process_input(InputEvent c
         auto const& keyUp = std::get<KeyUpEvent>(event);
         heldKeyEvents_.filter([&](auto const& keyEvent) { return keyEvent.key != keyUp.key; });
 
-        auto keyName = enum_name<KEY_NAMES>(keyUp.key);
-        if (!keyName)
-            return std::unexpected(std::move(keyName.error()));
-        auto modKey = maybe_enum_value<KEY_MOD_NAMES>(*keyName);
-        if (!modKey)
-            return std::unexpected(std::move(modKey.error()));
-        if (*modKey)
-            heldKeyEvents_.transform([&](auto& keyEvent) {
-                return KeyDownEvent{keyEvent.key, keyEvent.mods & ~**modKey};
-            });
+        // A release can be consumed before it reaches MainInterface.
+        if (guiContext_)
+            guiContext_->set_shift_source(keyUp.key, false);
+        auto const modifier = physical_modifier(keyUp.key);
+        if (modifier != KeyMod::NoMod)
+            for (auto& held : heldKeyEvents_)
+                held.mods &= ~modifier;
     } else if (std::holds_alternative<ControllerAxisEvent>(event)) {
         auto const& cAxis = std::get<ControllerAxisEvent>(event);
         if (cAxis.controllerAxis == ControllerAxis::LeftX)
@@ -1815,7 +1812,7 @@ void ClientApplication::install_player_reload_callbacks_() {
         player_->set_wire_connector(std::nullopt);
         player_->set_input(std::nullopt);
         clear_local_input_();
-        guiContext_->set_shift_held(false);
+        guiContext_->clear_shift_sources();
         return {};
     };
     universeClient_->player_reload_callback() =
@@ -2606,22 +2603,10 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
         // Events and bindings are stable during this gameplay-input interval.
         // Resolve each event once, after UI focus/consumption and any rebinding,
         // and discard both snapshots before the next input/update dispatch.
-        auto resolveActions = [&](List<KeyDownEvent> const& events) {
-            std::bitset<std::to_underlying(InterfaceAction::Count)> actions;
-            for (auto const& event : events) {
-                for (auto action : guiContext_->actions(event))
-                    actions[std::to_underlying(action)] = true;
-            }
-            return actions;
-        };
-        auto heldActions = resolveActions(heldKeyEvents_);
-        auto edgeActions = resolveActions(edgeKeyEvents_);
-        auto isActionTaken = [&](InterfaceAction action) {
-            return heldActions[std::to_underlying(action)];
-        };
-        auto isActionTakenEdge = [&](InterfaceAction action) {
-            return edgeActions[std::to_underlying(action)];
-        };
+        auto const heldActions = guiContext_->actions(std::span<KeyDownEvent const>(heldKeyEvents_));
+        auto const edgeActions = guiContext_->actions(std::span<KeyDownEvent const>(edgeKeyEvents_));
+        auto isActionTaken = [&](InterfaceAction action) { return heldActions.contains(action); };
+        auto isActionTakenEdge = [&](InterfaceAction action) { return edgeActions.contains(action); };
 
         player_->set_shifting(isActionTaken(InterfaceAction::PlayerShifting));
 
@@ -2659,32 +2644,9 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
                 return std::unexpected(std::move(dropped.error()));
         }
 
-        if (isActionTakenEdge(InterfaceAction::EmoteBlabbering))
-            player_->add_emote(HumanoidEmote::Blabbering);
-        if (isActionTakenEdge(InterfaceAction::EmoteShouting))
-            player_->add_emote(HumanoidEmote::Shouting);
-        if (isActionTakenEdge(InterfaceAction::EmoteHappy))
-            player_->add_emote(HumanoidEmote::Happy);
-        if (isActionTakenEdge(InterfaceAction::EmoteSad))
-            player_->add_emote(HumanoidEmote::Sad);
-        if (isActionTakenEdge(InterfaceAction::EmoteNeutral))
-            player_->add_emote(HumanoidEmote::Neutral);
-        if (isActionTakenEdge(InterfaceAction::EmoteLaugh))
-            player_->add_emote(HumanoidEmote::Laugh);
-        if (isActionTakenEdge(InterfaceAction::EmoteAnnoyed))
-            player_->add_emote(HumanoidEmote::Annoyed);
-        if (isActionTakenEdge(InterfaceAction::EmoteOh))
-            player_->add_emote(HumanoidEmote::Oh);
-        if (isActionTakenEdge(InterfaceAction::EmoteOooh))
-            player_->add_emote(HumanoidEmote::Oooh);
-        if (isActionTakenEdge(InterfaceAction::EmoteBlink))
-            player_->add_emote(HumanoidEmote::Blink);
-        if (isActionTakenEdge(InterfaceAction::EmoteWink))
-            player_->add_emote(HumanoidEmote::Wink);
-        if (isActionTakenEdge(InterfaceAction::EmoteEat))
-            player_->add_emote(HumanoidEmote::Eat);
-        if (isActionTakenEdge(InterfaceAction::EmoteSleep))
-            player_->add_emote(HumanoidEmote::Sleep);
+        for (auto [action, emote] : EMOTE_BINDINGS)
+            if (edgeActions.contains(action))
+                player_->add_emote(emote);
 
         if (int newZoomDirection = static_cast<int>(input_->bind_held("opensb", "zoomIn")) -
                                    static_cast<int>(input_->bind_held("opensb", "zoomOut")))

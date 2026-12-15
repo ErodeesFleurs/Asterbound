@@ -229,8 +229,28 @@ std::optional<Vec2I> GuiContext::mouse_position(InputEvent const& event) const {
         [this](Vec2F position) { return logical_mouse_position(position, interface_scale()); });
 }
 
-Set<InterfaceAction> GuiContext::actions(InputEvent const& event) const {
+InterfaceActions GuiContext::actions(InputEvent const& event) const {
     return keyBindings_.actions(event);
+}
+
+InterfaceActions GuiContext::actions(std::span<KeyDownEvent const> events) const {
+    InterfaceActions result;
+    for (auto const& event : events)
+        result |= keyBindings_.actions(KeyChord{event.key, event.mods});
+    return result;
+}
+
+std::expected<void, StarException> GuiContext::set_game_bindings(Json const& json) {
+    auto bindings = KeyBindings::create(root_, json, KeyBindings::Mode::Strict);
+    if (!bindings)
+        return std::unexpected(std::move(bindings.error()));
+    auto configuration = root_.configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    if (auto saved = (*configuration)->set("bindings", json); !saved)
+        return saved;
+    keyBindings_ = std::move(*bindings);
+    return {};
 }
 
 bool GuiContext::has_action(InputEvent const& event, InterfaceAction action) const {
@@ -723,11 +743,13 @@ GuiContext::wrap_interface_text(String const& s, std::optional<unsigned> wrapWid
 }
 
 bool GuiContext::shift_held() const {
-    return shiftHeld_;
+    return shiftSources_.any();
 }
 
-void GuiContext::set_shift_held(bool held) {
-    shiftHeld_ = held;
+void GuiContext::set_shift_source(Key key, bool held) {
+    auto index = std::to_underlying(key);
+    if (index < shiftSources_.size())
+        shiftSources_[index] = held;
 }
 
 std::expected<void, StarException>

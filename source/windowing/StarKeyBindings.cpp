@@ -1,33 +1,17 @@
 import std;
 import star.json;
-import star.json_extra;
-import star.input_event;
-import star.set;
-import star.ordered_map;
-import star.map;
-import star.string;
-import star.bi_map;
-import star.io_device;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
+import star.root_base;
+import star.input_event;
+import star.string;
 import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
-import star.listener;
+import star.bi_map;
+import star.map;
 import star.format;
 import star.output_proxy;
 import star.logging;
-
 import star.key_bindings;
-import star.asset_source;
-import star.assets;
-import star.root_base;
 import star.root;
-import star.configuration;
 
 namespace Star {
 
@@ -38,8 +22,9 @@ constexpr unsigned KEY_CHORD_MOD_MASK = [] {
     return mask;
 }();
 
-extern std::expected<EnumMap<InterfaceAction>, StarException> const INTERFACE_ACTION_NAMES =
-    EnumMap<InterfaceAction>::create({
+namespace {
+constexpr auto INTERFACE_ACTION_NAMES =
+    std::to_array<std::pair<InterfaceAction, std::string_view>>({
         {InterfaceAction::None, "None"},
         {InterfaceAction::PlayerUp, "PlayerUp"},
         {InterfaceAction::PlayerDown, "PlayerDown"},
@@ -111,185 +96,174 @@ extern std::expected<EnumMap<InterfaceAction>, StarException> const INTERFACE_AC
         {InterfaceAction::InterfaceQuest, "InterfaceQuest"},
         {InterfaceAction::InterfaceCrafting, "InterfaceCrafting"},
     });
+static_assert(valid_enum_names<INTERFACE_ACTION_NAMES>());
+static_assert(INTERFACE_ACTION_NAMES.size() == std::to_underlying(InterfaceAction::Count));
+static_assert([] {
+    for (std::size_t i = 0; i < KEY_NAMES.size(); ++i)
+        if (std::to_underlying(KEY_NAMES[i].first) != i)
+            return false;
+    for (std::size_t i = 0; i < INTERFACE_ACTION_NAMES.size(); ++i)
+        if (static_cast<std::size_t>(INTERFACE_ACTION_NAMES[i].first) != i)
+            return false;
+    return true;
+}());
 
-std::expected<KeyChord, StarException> input_descriptor_from_json(Json const& json) {
-    Key key;
-    auto type = json.get_string("type");
+std::expected<KeyChord, StarException> parse_chord(Json const& json) {
+    auto type = json_detail::require_field(json, "type")
+                    .and_then([](auto field) { return field.get().string_ref(); });
     if (!type)
         return std::unexpected(std::move(type.error()));
-    if (*type != "key")
-        return std::unexpected(StarException::format("Improper bindings type '{}'", *type));
-    auto value = json.get("value");
+    if (type->get() != "key")
+        return std::unexpected(StarException::format("Improper bindings type '{}'", type->get()));
+    auto value = json_detail::require_field(json, "value");
     if (!value)
         return std::unexpected(std::move(value.error()));
-    if (value->is_type(Json::Type::String)) {
-        auto name = value->to_string();
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        auto parsed = enum_value<KEY_NAMES>(*name);
+    KeyChord chord{};
+    if (value->get().is_type(Json::Type::String)) {
+        auto name = value->get().string_ref();
+        auto parsed = enum_value<KEY_NAMES>(name->get());
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
-        key = *parsed;
-    } else if (value->can_convert(Json::Type::Int)) {
-        auto number = value->to_uint();
-        if (!number)
-            return std::unexpected(std::move(number.error()));
-        key = static_cast<Key>(*number);
+        chord.key = *parsed;
     } else {
-        auto repr = value->repr();
-        if (!repr)
-            return std::unexpected(std::move(repr.error()));
-        return std::unexpected(StarException::format("Improper key value '{}'", *repr));
+        auto code = value->get().exact_int();
+        if (!code || *code < 0 || std::cmp_greater_equal(*code, KEY_NAMES.size()))
+            return std::unexpected(StarException("Invalid numeric key code"));
+        chord.key = static_cast<Key>(*code);
     }
-    auto modsJson = json.get("mods");
-    if (!modsJson)
-        return std::unexpected(std::move(modsJson.error()));
-    auto entries = modsJson->iterate_array();
+    auto mods = json_detail::require_field(json, "mods");
+    if (!mods)
+        return std::unexpected(std::move(mods.error()));
+    auto entries = mods->get().iterate_array();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
-    KeyMod mods = KeyMod::NoMod;
     for (auto const& entry : *entries) {
-        auto name = entry.to_string();
+        auto name = entry.string_ref();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto parsed = enum_value<KEY_MOD_NAMES>(*name);
+        auto parsed = enum_value<KEY_MOD_NAMES>(name->get());
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
-        mods |= *parsed;
+        chord.mods |= *parsed;
     }
-    return KeyChord{.key = key, .mods = mods};
+    return chord;
 }
 
-std::expected<Json, StarException> input_descriptor_to_json(KeyChord const& chord) {
-    JsonArray modNames;
-    for (auto const& p : KEY_MOD_NAMES) {
-        if ((chord.mods & p.first) != KeyMod::NoMod)
-            modNames.push_back(String(p.second));
+bool resolve_actions(auto candidates, KeyMod held, auto match) {
+    int best = -1;
+    for (auto const& binding : candidates) {
+        if (binding.priority < best)
+            break;
+        if ((held & binding.required) != binding.required)
+            continue;
+        best = binding.priority;
+        if (match(binding.action))
+            return true;
     }
-    auto name = enum_name<KEY_NAMES>(chord.key);
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    return JsonObject{{"type", "key"}, {"value", String(*name)}, {"mods", modNames}};
+    return false;
+}
+}  // namespace
+
+JsonArray InterfaceActions::names() const {
+    JsonArray names;
+    if (!empty()) {
+        names.reserve(bits_.count());
+        for (auto action : ordered())
+            names.emplace_back(String(INTERFACE_ACTION_NAMES[std::to_underlying(action)].second));
+    }
+    return names;
 }
 
-std::expected<String, StarException> print_input_descriptor(KeyChord chord) {
-    StringList modNames;
-    for (auto const& p : KEY_MOD_NAMES) {
-        if ((chord.mods & p.first) != KeyMod::NoMod)
-            modNames.push_back(String(p.second));
-    }
-    auto name = enum_name<KEY_NAMES>(chord.key);
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    return String::join_with(" + ", modNames.join(" + "), String(*name));
-}
-
-KeyBindings::KeyBindings() = default;
-
-std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json const& json) {
-    if (!INTERFACE_ACTION_NAMES)
-        return std::unexpected(INTERFACE_ACTION_NAMES.error().with_context(
-            "Could not set keybindings from configuration"));
-    KeyBindings bindings;
+std::expected<KeyBindings, StarException>
+KeyBindings::create(Root& root, Json const& json, Mode mode) {
+    KeyBindings result;
     auto entries = json.iterate_object();
     if (!entries)
-        return std::unexpected(
-            entries.error().with_context("Could not set keybindings from configuration"));
-    for (auto const& entry : *entries) {
-        auto action = INTERFACE_ACTION_NAMES->get_left(entry.first);
+        return std::unexpected(entries.error().with_context("Could not set keybindings from configuration"));
+    for (auto const& [name, descriptors] : *entries) {
+        auto action = enum_value<INTERFACE_ACTION_NAMES>(name);
         if (!action)
-            return std::unexpected(
-                action.error().with_context("Could not set keybindings from configuration"));
-        auto inputs = entry.second.iterate_array();
+            return std::unexpected(action.error().with_context("Could not set keybindings from configuration"));
+        auto inputs = descriptors.iterate_array();
         if (!inputs)
-            return std::unexpected(
-                inputs.error().with_context("Could not set keybindings from configuration"));
+            return std::unexpected(inputs.error().with_context(Star::format("Bindings for {}", name)));
         for (auto const& input : *inputs) {
-            auto chord = input_descriptor_from_json(input);
+            auto chord = parse_chord(input);
             if (!chord) {
-                auto logged =
-                    root.logger().warn("Could not load keybinding for {}: {}\n", entry.first,
-                                       Star::output_exception(ExceptionDiagnostic(chord.error()),
-                                                              false));
+                if (mode == Mode::Strict)
+                    return std::unexpected(chord.error().with_context(Star::format("Binding for {}", name)));
+                auto logged = root.logger().warn("Could not load keybinding for {}: {}\n", name,
+                    Star::output_exception(ExceptionDiagnostic(chord.error()), false));
                 if (!logged)
                     return std::unexpected(std::move(logged.error()));
                 continue;
             }
-            bindings.actions_[chord->key].push_back({chord->mods, action->get()});
+            auto priority = std::popcount(std::to_underlying(chord->mods) & KEY_CHORD_MOD_MASK);
+            result.bindings_.push_back({chord->key, chord->mods, *action,
+                                        static_cast<std::uint8_t>(priority)});
         }
     }
-    return bindings;
+    auto& bindings = result.bindings_;
+    std::ranges::sort(bindings, [](Binding const& a, Binding const& b) {
+        if (a.key != b.key)
+            return a.key < b.key;
+        if (a.priority != b.priority)
+            return a.priority > b.priority;
+        return std::tie(a.required, a.action) < std::tie(b.required, b.action);
+    });
+    bindings.erase(std::unique(bindings.begin(), bindings.end()), bindings.end());
+    for (auto const& binding : bindings)
+        ++result.offsets_[std::to_underlying(binding.key) + 1];
+    std::partial_sum(result.offsets_.begin(), result.offsets_.end(), result.offsets_.begin());
+    return result;
 }
 
-Set<InterfaceAction> KeyBindings::actions(Key key) const {
-    return actions(KeyChord{.key = key, .mods = KeyMod::NoMod});
+std::span<KeyBindings::Binding const> KeyBindings::candidates_(Key key) const noexcept {
+    auto const i = std::to_underlying(key);
+    if (i >= KEY_NAMES.size())
+        return {};
+    return std::span(bindings_).subspan(offsets_[i], offsets_[i + 1] - offsets_[i]);
 }
 
-Set<InterfaceAction> KeyBindings::actions(InputEvent const& event) const {
+InterfaceActions KeyBindings::actions(Key key) const {
+    return actions(KeyChord{key, KeyMod::NoMod});
+}
+
+InterfaceActions KeyBindings::actions(InputEvent const& event) const {
     if (!std::holds_alternative<KeyDownEvent>(event))
         return {};
-    auto const& down{std::get<KeyDownEvent>(event)};
+    auto const& down = std::get<KeyDownEvent>(event);
     return actions(KeyChord{down.key, down.mods});
 }
 
-namespace {
-void resolve_actions(auto const& bindings, KeyMod held, auto onMatch) {
-    if (!bindings)
-        return;
-    int best{};
-    for (auto const& [required, action] : bindings->get()) {
-        if ((required & held) != required)
-            continue;
-        // Lock states can be required, but don't increase a chord's priority.
-        int const priority{std::popcount(std::to_underlying(required) & KEY_CHORD_MOD_MASK)};
-        if (priority < best)
-            continue;
-        onMatch(action, priority > best);
-        best = priority;
-    }
-}
-}  // namespace
-
-Set<InterfaceAction> KeyBindings::actions(KeyChord chord) const {
-    Set<InterfaceAction> matching;
-    resolve_actions(actions_.find_ref(chord.key), chord.mods,
-                    [&](InterfaceAction action, bool moreSpecific) {
-                        if (moreSpecific)
-                            matching.clear();
-                        matching.add(action);
-                    });
-    return matching;
+InterfaceActions KeyBindings::actions(KeyChord chord) const {
+    InterfaceActions result;
+    resolve_actions(candidates_(chord.key), chord.mods, [&](InterfaceAction action) {
+        result.add(action);
+        return false;
+    });
+    return result;
 }
 
 bool KeyBindings::has_action(InputEvent const& event, InterfaceAction action) const {
     if (!std::holds_alternative<KeyDownEvent>(event))
         return false;
-    auto const& down{std::get<KeyDownEvent>(event)};
-    bool found{};
-    resolve_actions(actions_.find_ref(down.key), down.mods,
-                    [&](InterfaceAction candidate, bool moreSpecific) {
-                        found = candidate == action || (!moreSpecific && found);
-                    });
-    return found;
+    auto const& down = std::get<KeyDownEvent>(event);
+    return resolve_actions(candidates_(down.key), down.mods,
+                           [action](InterfaceAction candidate) { return candidate == action; });
 }
 
 bool KeyBindings::has_action_for_key(Key key, InterfaceAction action) const {
-    // Key releases have no modifiers, so any binding on the primary key counts.
-    if (auto bindings = actions_.find_ref(key)) {
-        for (auto const& binding : bindings->get())
-            if (binding.second == action)
-                return true;
-    }
-    return false;
+    return std::ranges::any_of(candidates_(key), [action](Binding const& binding) {
+        return binding.action == action;
+    });
 }
 
-Set<InterfaceAction> KeyBindings::actions_for_key(Key key) const {
-    Set<InterfaceAction> matching;
-    if (auto bindings = actions_.find_ref(key)) {
-        for (auto const& pair : bindings->get())
-            matching.add(pair.second);
-    }
-    return matching;
+InterfaceActions KeyBindings::actions_for_key(Key key) const {
+    InterfaceActions result;
+    for (auto const& binding : candidates_(key))
+        result.add(binding.action);
+    return result;
 }
 
 }  // namespace Star

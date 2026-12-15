@@ -550,16 +550,7 @@ std::expected<LuaCallbacks, StarException> BaseScriptPane::make_pane_callbacks()
 
 std::expected<Json, StarException> BaseScriptPane::input_json(InputEvent const& event) const {
     JsonObject result;
-    JsonArray actions;
-    if (!INTERFACE_ACTION_NAMES)
-        return std::unexpected(INTERFACE_ACTION_NAMES.error());
-    for (auto action : context().actions(event)) {
-        auto name = INTERFACE_ACTION_NAMES->get_right(action);
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        actions.emplace_back(name->get());
-    }
-    result.set("actions", std::move(actions));
+    result.set("actions", context().actions(event).names());
     // Non-pointer input does not depend on window geometry or display scaling.
     if (std::holds_alternative<MouseMoveEvent>(event) ||
         std::holds_alternative<MouseButtonDownEvent>(event) ||

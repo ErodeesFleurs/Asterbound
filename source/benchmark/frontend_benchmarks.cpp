@@ -72,17 +72,17 @@ std::expected<bool, StarException> keybinding_preflight(Root& root) {
     if (!bindings)
         return std::unexpected(std::move(bindings.error()));
     auto both = KeyMod::LShift | KeyMod::LCtrl;
-    if (bindings->actions(Key::A) != Set<InterfaceAction>{InterfaceAction::PlayerLeft} ||
+    if (bindings->actions(Key::A) != InterfaceActions{InterfaceAction::PlayerLeft} ||
         bindings->actions(KeyChord{Key::A, KeyMod::LShift}) !=
-            Set<InterfaceAction>{InterfaceAction::PlayerRight} ||
+            InterfaceActions{InterfaceAction::PlayerRight} ||
         bindings->actions(KeyChord{Key::A, KeyMod::LCtrl}) !=
-            Set<InterfaceAction>{InterfaceAction::PlayerUp} ||
+            InterfaceActions{InterfaceAction::PlayerUp} ||
         bindings->actions(InputEvent{KeyDownEvent{Key::A, both | KeyMod::LAlt}}) !=
-            Set<InterfaceAction>{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump} ||
+            InterfaceActions{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump} ||
         !bindings->actions(InputEvent{KeyUpEvent{Key::A}}).empty() ||
         !bindings->actions(Key::B).empty() || !bindings->actions_for_key(Key::B).empty() ||
         bindings->actions_for_key(Key::A) !=
-            Set<InterfaceAction>{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
+            InterfaceActions{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
                                  InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
                                  InterfaceAction::PlayerJump})
         return false;
@@ -96,7 +96,7 @@ std::expected<bool, StarException> keybinding_preflight(Root& root) {
     if (!tied)
         return std::unexpected(std::move(tied.error()));
     return tied->actions(KeyChord{Key::A, both}) ==
-           Set<InterfaceAction>{InterfaceAction::PlayerRight, InterfaceAction::PlayerUp};
+           InterfaceActions{InterfaceAction::PlayerRight, InterfaceAction::PlayerUp};
 }
 
 struct BubbleFixture {

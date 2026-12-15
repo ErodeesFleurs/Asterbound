@@ -1303,17 +1303,8 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
     if (std::holds_alternative<KeyDownEvent>(event) || std::holds_alternative<KeyUpEvent>(event)) {
         bool down = std::holds_alternative<KeyDownEvent>(event);
         auto key = down ? std::get<KeyDownEvent>(event).key : std::get<KeyUpEvent>(event).key;
-        if (!INTERFACE_ACTION_NAMES)
-            return std::unexpected(INTERFACE_ACTION_NAMES.error());
-        auto const matchedActions{context().actions(event)};
-        JsonArray actions;
-        actions.reserve(matchedActions.size());
-        for (auto action : matchedActions) {
-            auto name = INTERFACE_ACTION_NAMES->get_right(action);
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            actions.push_back(name->get());
-        }
+        auto const matchedActions = context().actions(event);
+        auto actions = matchedActions.names();
         auto captured = paneManager_.keyboard_captured_pane();
         if (!captured)
             return std::unexpected(std::move(captured.error()));
@@ -1373,11 +1364,12 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             return std::unexpected(std::move(capturedWidget.error()));
         if (!*capturedWidget) {
             // Pane and Lua input callbacks can change bindings during dispatch.
-            for (auto action : context().actions(event)) {
+            auto const current = context().actions(event);
+            for (auto action : current.ordered()) {
                 auto handled = [&, action]() -> std::expected<void, StarException> {
                     switch (action) {
                         case InterfaceAction::GuiShifting:
-                            context().set_shift_held(true);
+                            context().set_shift_source(std::get<KeyDownEvent>(event).key, true);
                             return {};
                         case InterfaceAction::InterfaceHideHud:
                             disableHud_ = !disableHud_;
@@ -1431,9 +1423,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         }
         return false;
     } else if (std::holds_alternative<KeyUpEvent>(event)) {
-        auto const& keyUp = std::get<KeyUpEvent>(event);
-        if (context().has_action_for_key(keyUp.key, InterfaceAction::GuiShifting))
-            context().set_shift_held(false);
+        // ClientApplication releases physical sources before dispatch, even for consumed events.
         return false;
     } else if (std::holds_alternative<MouseButtonDownEvent>(event)) {
         auto const& mouseDown = std::get<MouseButtonDownEvent>(event);

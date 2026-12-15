@@ -4922,21 +4922,21 @@ const GameTestRegistration KEYBINDING_SPECIFICITY(
         ASSERT_TRUE(config) << config.error().what();
         auto bindings = KeyBindings::create(fixture.root(), *config);
         ASSERT_TRUE(bindings) << bindings.error().what();
-        EXPECT_EQ(bindings->actions(Key::A), (Set<InterfaceAction>{InterfaceAction::PlayerLeft}));
+        EXPECT_EQ(bindings->actions(Key::A), (InterfaceActions{InterfaceAction::PlayerLeft}));
         EXPECT_EQ(bindings->actions(KeyChord{Key::A, KeyMod::LShift}),
-                  (Set<InterfaceAction>{InterfaceAction::PlayerRight}));
+                  (InterfaceActions{InterfaceAction::PlayerRight}));
         EXPECT_EQ(bindings->actions(KeyChord{Key::A, KeyMod::LCtrl}),
-                  (Set<InterfaceAction>{InterfaceAction::PlayerUp}));
+                  (InterfaceActions{InterfaceAction::PlayerUp}));
         auto both = KeyMod::LShift | KeyMod::LCtrl;
         EXPECT_EQ(bindings->actions(KeyChord{Key::A, both}),
-                  (Set<InterfaceAction>{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump}));
+                  (InterfaceActions{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump}));
         EXPECT_EQ(bindings->actions(InputEvent{KeyDownEvent{Key::A, both | KeyMod::LAlt}}),
-                  (Set<InterfaceAction>{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump}));
+                  (InterfaceActions{InterfaceAction::PlayerDown, InterfaceAction::PlayerJump}));
         EXPECT_TRUE(bindings->actions(InputEvent{KeyUpEvent{Key::A}}).empty());
         EXPECT_TRUE(bindings->actions(Key::B).empty());
         EXPECT_TRUE(bindings->actions_for_key(Key::B).empty());
         EXPECT_EQ(bindings->actions_for_key(Key::A),
-                  (Set<InterfaceAction>{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
+                  (InterfaceActions{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
                                         InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
                                         InterfaceAction::PlayerJump}));
 
@@ -4948,7 +4948,59 @@ const GameTestRegistration KEYBINDING_SPECIFICITY(
         auto tied = KeyBindings::create(fixture.root(), *tiedConfig);
         ASSERT_TRUE(tied) << tied.error().what();
         EXPECT_EQ(tied->actions(KeyChord{Key::A, both}),
-                  (Set<InterfaceAction>{InterfaceAction::PlayerRight, InterfaceAction::PlayerUp}));
+                  (InterfaceActions{InterfaceAction::PlayerRight, InterfaceAction::PlayerUp}));
+    });
+
+std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture);
+
+const GameTestRegistration KEYBINDING_REFRESH(
+    "KeyBindings", "AtomicRefreshAndIndependentSources", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto& gui = **context;
+        auto config = fixture.root().configuration();
+        ASSERT_TRUE(config);
+        auto make = [](Json key) {
+            return JsonObject{{"PlayerUp", JsonArray{JsonObject{{"type", "key"},
+                                                               {"value", key}, {"mods", JsonArray{}}}}}};
+        };
+        auto original = (*config)->get("bindings");
+        ASSERT_TRUE(original);
+        auto restore = make_scope_exit([&] { EXPECT_TRUE((*config)->set("bindings", *original)); });
+        auto old = make(static_cast<int>(Key::W));
+        ASSERT_TRUE(gui.set_game_bindings(old));
+        for (Json invalid : {Json(-1), Json(65536), Json(65537), Json(65535), Json(12.9)}) {
+            EXPECT_FALSE(gui.set_game_bindings(make(invalid)));
+            auto saved = (*config)->get("bindings");
+            ASSERT_TRUE(saved);
+            EXPECT_EQ(*saved, Json(old));
+            EXPECT_TRUE(gui.has_action(KeyDownEvent{Key::W, {}}, InterfaceAction::PlayerUp));
+            auto tolerant = KeyBindings::create(fixture.root(), make(invalid));
+            ASSERT_TRUE(tolerant);
+            EXPECT_TRUE(tolerant->actions(Key::Backspace).empty());
+        }
+        auto updated = Json::parse_json(R"({
+            "InterfaceCrafting":[{"type":"key","value":"A","mods":["LMeta"]}],
+            "PlayerLeft":[{"type":"key","value":"A","mods":["LMeta","LMeta"]},
+                          {"type":"key","value":"A","mods":["LMeta"]}],
+            "PlayerUp":[{"type":"key","value":"W","mods":[]}]
+        })");
+        ASSERT_TRUE(updated);
+        gui.set_shift_source(Key::LShift, true);
+        gui.set_shift_source(Key::RShift, true);
+        ASSERT_TRUE(gui.set_game_bindings(*updated));
+        gui.set_shift_source(Key::LShift, false);
+        EXPECT_TRUE(gui.shift_held());
+        gui.set_shift_source(Key::RShift, false);
+        EXPECT_FALSE(gui.shift_held());
+        std::array held{KeyDownEvent{Key::W, {}}, KeyDownEvent{Key::A, KeyMod::LGui}};
+        EXPECT_EQ(gui.actions(std::span<KeyDownEvent const>(held)).names(),
+                  (JsonArray{"PlayerUp", "PlayerLeft", "InterfaceCrafting"}));
+        held[1].mods &= ~physical_modifier(Key::LGui);
+        EXPECT_EQ(gui.actions(std::span<KeyDownEvent const>(held)),
+                  InterfaceActions{InterfaceAction::PlayerUp});
+        EXPECT_EQ(physical_modifier(Key::RGui), KeyMod::RGui);
+        EXPECT_TRUE(gui.actions(KeyDownEvent{static_cast<Key>(65535), {}}).empty());
     });
 
 const GameTestRegistration KEYBINDING_SINGLE_ACTION(
@@ -5698,7 +5750,6 @@ const GameTestRegistration
         run_surface_scenario(fixture, exercise_scroll_geometry);
     });
 
-std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture);
 
 const GameTestRegistration
     GUI_READER_COMMANDS("GuiReader", "PaneCommandsValidateBeforeMutation", [](GameTest& fixture) {

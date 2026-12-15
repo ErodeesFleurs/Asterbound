@@ -87,8 +87,11 @@ local function setBinds(id, binds)
   if category.modId then
     input.setBinds(category.modId, id, binds)
   else
-    currentGame[id] = binds
-    gameBinds.set(currentGame)
+    local candidate = jobject()
+    for name, previous in pairs(currentGame) do candidate[name] = previous end
+    candidate[id] = binds
+    gameBinds.set(candidate)
+    currentGame = candidate
     gameChanged = true
   end
   refresh(id)
@@ -137,8 +140,9 @@ end
 
 function resetGame()
   endCapture()
-  currentGame = gameBinds.defaults()
-  gameBinds.set(currentGame)
+  local candidate = gameBinds.defaults()
+  gameBinds.set(candidate)
+  currentGame = candidate
   gameChanged = true
   if not category.modId then refresh() end
 end
