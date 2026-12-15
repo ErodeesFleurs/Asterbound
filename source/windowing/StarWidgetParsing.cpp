@@ -1605,26 +1605,10 @@ WidgetParser::stack_handler(String const& name, Json const& config) {
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::scroll_area_handler(String const& name, Json const& config) {
     auto& defaults = buttonBatch_->get().defaults();
-    auto scrollAreaResult = ScrollArea::create(context, defaults);
+    auto scrollAreaResult = ScrollArea::create(context, defaults, config);
     if (!scrollAreaResult)
         return std::unexpected(std::move(scrollAreaResult.error()));
     auto scrollArea = std::move(*scrollAreaResult);
-    auto buttons = config.find("buttons");
-    if (!buttons)
-        return std::unexpected(std::move(buttons.error()));
-    if (*buttons) {
-        auto applied = scrollArea->set_button_images((*buttons)->get(), defaults);
-        if (!applied)
-            return std::unexpected(std::move(applied.error()));
-    }
-    auto thumbs = config.find("thumbs");
-    if (!thumbs)
-        return std::unexpected(std::move(thumbs.error()));
-    if (*thumbs) {
-        auto applied = scrollArea->set_thumb_images((*thumbs)->get());
-        if (!applied)
-            return std::unexpected(std::move(applied.error()));
-    }
     auto children = config.find("children");
     if (!children)
         return std::unexpected(std::move(children.error()));

@@ -6198,10 +6198,24 @@ void exercise_scroll_geometry(GameTest& fixture, Application const& application)
     EXPECT_TRUE(*maximum);
 
     auto place = [&](Vec2I offset) {
-        area->scroll_area_by(offset - area->scroll_offset());
+        area->set_scroll_offset(offset);
         return draw();
     };
     Vec2I const middle{73, 113};
+    auto extremes = lua->eval<bool>(R"LUA(
+        widget.setScrollOffset("scroll", {-2147483648, 2147483647})
+        widget.setScrollOffset("scroll", {2147483647, -2147483648})
+        local p = widget.getScrollOffset("scroll")
+        return p[1] == 2147483647 and p[2] == -2147483648
+    )LUA");
+    ASSERT_TRUE(extremes) << extremes.error().what();
+    EXPECT_TRUE(*extremes);
+    area->scroll_area_by({1, -1});
+    EXPECT_EQ(area->scroll_offset(),
+              Vec2I(std::numeric_limits<int>::max(), std::numeric_limits<int>::min()));
+    ASSERT_TRUE(area->update(0));
+    EXPECT_EQ(area->scroll_offset(), Vec2I(200, 0));
+    EXPECT_EQ(area->send_event(TextInputEvent{"text"}), false);
     ASSERT_TRUE(place(middle));
     auto origin = area->screen_position();
     EXPECT_TRUE(content->in_member(origin + Vec2I(90, 10)));
@@ -6242,6 +6256,30 @@ void exercise_scroll_geometry(GameTest& fixture, Application const& application)
         auto last = center();
         ASSERT_TRUE(place(middle));
         auto grip = center();
+        if (!tiny && dual) {
+            EXPECT_EQ(area->get_child_at(grip), *thumb);
+            auto const left = MouseButtonDownEvent{MouseButton::Left, pixel(grip)};
+            ASSERT_EQ(area->send_event(MouseButtonDownEvent{MouseButton::Right, pixel(grip)}), true);
+            EXPECT_FALSE((*thumb)->is_pressed());
+            ASSERT_EQ(area->send_event(left), true);
+            ASSERT_EQ(area->send_event(MouseButtonUpEvent{MouseButton::Right, pixel(grip)}), true);
+            EXPECT_TRUE((*thumb)->is_pressed());
+            if (vertical)
+                area->set_vertical_scroll(false);
+            else
+                area->set_horizontal_scroll(false);
+            EXPECT_FALSE((*thumb)->is_pressed());
+            EXPECT_EQ(area->has_focus(), false);
+            area->set_horizontal_scroll(true);
+            area->set_vertical_scroll(true);
+            ASSERT_EQ(area->send_event(left), true);
+            ASSERT_TRUE((*thumb)->mouse_over());
+            ASSERT_TRUE(area->hide());
+            ASSERT_TRUE(area->show());
+            EXPECT_FALSE((*thumb)->is_hovered());
+            EXPECT_FALSE((*thumb)->is_pressed());
+            ASSERT_TRUE(draw());
+        }
         auto move = [&](Vec2I point) { return area->send_event(MouseMoveEvent{{}, pixel(point)}); };
         ASSERT_EQ(area->send_event(MouseButtonDownEvent{MouseButton::Left, pixel(grip)}), true);
         ASSERT_TRUE((*thumb)->is_pressed());
@@ -6277,6 +6315,31 @@ void exercise_scroll_geometry(GameTest& fixture, Application const& application)
         drag(vertical, true, false);
         drag(vertical, true, true);
     }
+    area->set_size({100, 80});
+    PaneManager manager(**context);
+    auto pane = Pane::create(**context);
+    auto modal = Pane::create(**context);
+    ASSERT_TRUE(pane && modal);
+    (*pane)->set_anchor(PaneAnchor::BottomLeft);
+    (*pane)->set_size({160, 160});
+    ASSERT_TRUE((*pane)->add_child("scroll", area));
+    ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *pane));
+    ASSERT_TRUE((*pane)->render((*pane)->screen_bound_rect()));
+    auto thumb = area->require_child<ScrollThumb>("vScrollBar.thumb");
+    ASSERT_TRUE(thumb);
+    auto const grip = pixel((*thumb)->screen_bound_rect().center());
+    ASSERT_EQ(manager.send_input_event(MouseButtonDownEvent{MouseButton::Left, grip}), true);
+    ASSERT_TRUE((*thumb)->is_pressed());
+    ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, *modal));
+    EXPECT_FALSE((*thumb)->is_pressed());
+    EXPECT_EQ(area->has_focus(), false);
+    ASSERT_TRUE((*modal)->hide());
+    ASSERT_EQ(manager.send_input_event(MouseButtonDownEvent{MouseButton::Left, grip}), true);
+    ASSERT_TRUE((*thumb)->is_pressed());
+    ASSERT_TRUE(parent->add_child("scroll", area));
+    EXPECT_FALSE((*thumb)->is_pressed());
+    EXPECT_EQ(area->has_focus(), false);
+    ASSERT_TRUE(manager.dismiss_all_panes());
     area->set_size({5, 7});
     EXPECT_EQ(area->area_size(), Vec2I());
     ASSERT_TRUE(draw());

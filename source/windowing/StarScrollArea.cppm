@@ -7,51 +7,19 @@ import star.json;
 import star.vector;
 import star.casting;
 import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
 import star.rect;
-import star.application_controller;
-import star.color;
-import star.font;
-import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
-import star.button_group;
 import star.button_widget;
 
 namespace Star {
 
-class ScrollThumb : public Widget {
+class ScrollThumb final : public Widget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ScrollThumb, Widget>(*this, query);
@@ -62,9 +30,8 @@ public:
 
     [[nodiscard]] static std::expected<std::shared_ptr<ScrollThumb>, StarException>
     create(GuiContext& context, GuiDirection direction, Json const& images);
-    ~ScrollThumb() override = default;
-
-    [[nodiscard]] std::expected<void, StarException> set_images(Json const& images);
+    ScrollThumb(ConstructionKey, GuiContext& context, GuiDirection direction);
+    [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
 
     bool is_hovered() const;
     bool is_pressed() const;
@@ -79,7 +46,11 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
 private:
-    ScrollThumb(GuiContext& context, GuiDirection direction);
+    [[nodiscard]] std::expected<void, StarException> set_images_(Json const& images);
+    void reset_pointer_state_() noexcept override;
+
+    mutable std::uint64_t imageRevision_{};
+    mutable Vec2U baseSize_{};
 
     GuiDirection direction_;
 
@@ -91,7 +62,10 @@ private:
     bool pressed_{};
 };
 
-class ScrollBar : public Widget {
+class ScrollBar final : public Widget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ScrollBar, Widget>(*this, query);
@@ -101,11 +75,9 @@ public:
     }
 
     [[nodiscard]] static std::expected<std::shared_ptr<ScrollBar>, StarException>
-    create(GuiContext& context, GuiDirection direction, Json const& config,
+    create(GuiContext& context, GuiDirection direction, Json const& buttons, Json const& thumbs,
            ButtonWidget::Defaults& defaults, WidgetCallbackFunc forward, WidgetCallbackFunc backward);
-
-    [[nodiscard]] std::expected<void, StarException>
-    set_button_images(Json const& images, ButtonWidget::Defaults& defaults);
+    ScrollBar(ConstructionKey, GuiContext& context, GuiDirection direction);
 
     Vec2I size() const override;
     bool in_member(Vec2I const& position) const override;
@@ -117,7 +89,8 @@ protected:
     [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
 private:
     friend class ScrollArea;
-    ScrollBar(GuiContext& context, GuiDirection direction);
+    [[nodiscard]] std::expected<void, StarException>
+    set_button_images_(Json const& images, ButtonWidget::Defaults& defaults);
     void set_enabled_(bool enabled);
 
     GuiDirection direction_;
@@ -128,7 +101,10 @@ private:
     std::shared_ptr<ScrollThumb> thumb_;
 };
 
-class ScrollArea : public Widget {
+class ScrollArea final : public Widget {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
     void query_type(TypeQuery& query) const noexcept override {
         query_type_of<ScrollArea, Widget>(*this, query);
@@ -149,11 +125,9 @@ public:
     };
 
     [[nodiscard]] static std::expected<std::shared_ptr<ScrollArea>, StarException>
-    create(GuiContext& context, ButtonWidget::Defaults& defaults);
-
-    [[nodiscard]] std::expected<void, StarException>
-    set_button_images(Json const& images, ButtonWidget::Defaults& defaults);
-    [[nodiscard]] std::expected<void, StarException> set_thumb_images(Json const& images);
+    create(GuiContext& context, ButtonWidget::Defaults& defaults, Json const& config);
+    ScrollArea(ConstructionKey, GuiContext& context);
+    [[nodiscard]] std::expected<void, StarException> hide() override;
 
     RectI content_bound_rect() const;
     Vec2I content_size() const;
@@ -161,6 +135,7 @@ public:
     Vec2I area_size() const;
 
     void scroll_area_by(Vec2I const& offset);
+    void set_scroll_offset(Vec2I const& offset);
 
     Vec2I scroll_offset() const;
     Vec2I max_scroll_position() const;
@@ -171,7 +146,7 @@ public:
     bool vertical_scroll() const;
     void set_vertical_scroll(bool vertical);
 
-    void set_updates_children(bool slop);
+    void set_updates_children(bool enabled);
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
     [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
@@ -179,15 +154,19 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> draw_children(ChildTraversal& children) override;
 private:
-    explicit ScrollArea(GuiContext& context);
-    [[nodiscard]] std::expected<void, StarException> end_drag_();
+    friend class PaneManager;
+    void reset_focus_state_() noexcept override;
+    void end_drag_() noexcept;
+    struct Drag {
+        GuiDirection direction;
+        std::int64_t offset;
+    };
 
     ButtonRepeat repeat_;
     int buttonAdvance_{};
     Vec2I scrollOffset_{};
     Vec2I lastMaxScroll_{};
-    std::optional<GuiDirection> dragDirection_;
-    int dragOffset_{};
+    std::optional<Drag> drag_;
     bool updatesChildren_{};
 
     std::shared_ptr<ScrollBar> vBar_;

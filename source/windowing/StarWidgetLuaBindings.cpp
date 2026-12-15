@@ -1791,8 +1791,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                            ScrollArea>(parentWidget, widgetName,
                                                        [&](std::shared_ptr<ScrollArea> widget)
                                                            -> std::expected<void, StarException> {
-                                                           widget->scroll_area_by(
-                                                               offset - widget->scroll_offset());
+                                                           widget->set_scroll_offset(offset);
                                                            return {};
                                                        });
                                    });

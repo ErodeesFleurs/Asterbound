@@ -14,6 +14,8 @@ import star.root;
 import star.key_bindings;
 import star.gui_context;
 import star.widget;
+import star.casting;
+import star.scroll_area;
 import star.pane;
 import star.game_timers;
 import star.pane_manager;
@@ -464,8 +466,14 @@ std::expected<List<std::shared_ptr<Pane>>, StarException> PaneManager::input_tar
 
 void PaneManager::cancel_drags_(InputRange blocked) {
     for (auto const& display : blocked) {
-        if (display->attached && display->pane->drag_active())
-            display->pane->set_drag_active(false, {});
+        if (!display->attached)
+            continue;
+        auto& pane = *display->pane;
+        if (pane.drag_active())
+            pane.set_drag_active(false, {});
+        // A thumb owns focus during capture. Don't cancel unrelated editors or queued canvas input.
+        if (auto area = as<ScrollArea>(pane.focusWidget_); area && area->drag_)
+            area->end_drag_();
     }
 }
 
