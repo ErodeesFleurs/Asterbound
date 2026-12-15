@@ -174,6 +174,8 @@ ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
 | `.#default` / `.#asterbound` | Client, server and asset tools; Steam enabled on x86_64 |
 | `.#server` | Headless server without GUI/vendor SDK dependencies |
 | `.#full` | Steam and Qt tools; requires x86_64 |
+| `.#tests` | The default distribution plus asset-free test executables |
+| `.#full-tests` | Steam and Qt tools plus test executables; requires x86_64 |
 | `.#asserts` | Engine assertions enabled |
 | `.#sanitized` | ASan/UBSan instrumentation |
 | `.#benchmarks` / `.#benchmarks-gui` | Opt-in benchmark targets |
@@ -210,7 +212,7 @@ nix build .#server -o result-server
 ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result-server/bin/asterbound_server
 ```
 
-Use `nix develop` for the default development environment or `nix develop .#full` for Qt tools. Limit `--cores` and `--max-jobs` to suit the machine; ThinLTO can use additional memory during linking.
+Use `nix develop` for the default development environment or `nix develop .#full` for Qt tools. Development shells include the test build inputs even though `nix build` defaults to the runtime-only package; use `nix build .#tests` when the test executables are required. Limit `--cores` and `--max-jobs` to suit the machine; ThinLTO can use additional memory during linking.
 
 ## Qt maintenance tools
 

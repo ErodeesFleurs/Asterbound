@@ -370,8 +370,8 @@ stdenv.mkDerivation {
     (lib.cmakeFeature "STAR_SOURCE_IDENTIFIER" sourceIdentifier)
     (lib.cmakeFeature "FETCHCONTENT_SOURCE_DIR_STAR_LUA" "${luaSource}")
     (lib.cmakeBool "STAR_BUILD_GUI" guiSupport)
-    # Include maintenance utilities (map_grep and tileset tools) in package builds.
-    (lib.cmakeBool "STAR_BUILD_DEV_TOOLS" true)
+    # Maintenance utilities are not part of the installed distribution.
+    (lib.cmakeBool "STAR_BUILD_DEV_TOOLS" false)
     (lib.cmakeBool "BUILD_TESTING" withTests)
     (lib.cmakeFeature "STAR_STD_MODULE_MANIFEST" "${stdenv.cc.bundledRuntime}/${stdenv.hostPlatform.config}/usr/lib/libc++.modules.json")
     (lib.cmakeFeature "CMAKE_C_COMPILER" "${stdenv.cc}/bin/clang")

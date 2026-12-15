@@ -57,6 +57,9 @@
           asterbound = pkgs.callPackage ./nix/asterbound.nix {
             inherit dependencies;
             stdenv = dependencies.stdenv;
+            # The default package is the runtime distribution. Test binaries
+            # remain available through the explicit tests variants and checks.
+            withTests = false;
             # Build inputs include version.json, source/, assets/, scripts/, cmake/ and lib/.
             # Keep the flake's own files out of the source tree so that editing
             # them does not force a rebuild of the ten minute C++ build, and
@@ -94,15 +97,21 @@
             };
             inherit sourceIdentifier;
           };
+          tested = asterbound.override { withTests = true; };
         in
         {
           inherit asterbound;
           default = asterbound;
+          tests = tested;
           # Headless server: no SDL3, Vulkan, or client.
           server = asterbound.override { guiSupport = false; };
           # Steam SDK and Qt tools. Discord requires an explicit override with
           # the distributor's own discordApplicationId.
           full = asterbound.override {
+            steamSupport = true;
+            qtSupport = true;
+          };
+          full-tests = tested.override {
             steamSupport = true;
             qtSupport = true;
           };
@@ -112,14 +121,14 @@
           # world generation is much slower under ASan).
           # Note: `nix build .#sanitized` overwrites ./result -- pass
           # `-o result-sanitized` to keep the default package linked there.
-          sanitized = asterbound.override {
+          sanitized = tested.override {
             sanitizers = true;
             dependencies = sanitizedDependencies;
             stdenv = sanitizedDependencies.stdenv;
           };
           # RelWithAsserts build: no -DNDEBUG, so the project's own invariants
           # (starAssert) and debug_enabled paths are live while the tests run.
-          asserts = asterbound.override { asserts = true; };
+          asserts = tested.override { asserts = true; };
           benchmarks = asterbound.override {
             guiSupport = false;
             withBenchmarks = true;
@@ -136,7 +145,7 @@
       apps = forAllSystems (pkgs: {
         game-tests = {
           type = "app";
-          program = "${(packagesFor pkgs).default}/bin/run-game-tests";
+          program = "${(packagesFor pkgs).tests}/bin/run-game-tests";
           meta.description = "Run Asterbound's game_tests against your Starbound assets";
         };
         # Same sweep with ASan/UBSan halting on the first error and a 900s per
@@ -197,13 +206,13 @@
               };
         in
         {
-          default = shellFor packages.default;
-          full = shellFor packages.full;
+          default = shellFor packages.tests;
+          full = shellFor packages.full-tests;
         }
       );
 
       checks = forAllSystems (pkgs: {
-        default = (packagesFor pkgs).default;
+        default = (packagesFor pkgs).tests;
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
