@@ -75,12 +75,11 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     auto scale = config->get_float("portraitScale");
     if (!scale)
         return std::unexpected(std::move(scale.error()));
-    auto portrait = PortraitWidget::create_scaled(context, *scale);
+    auto portrait = PortraitWidget::create(context, {}, {.scale = *scale, .renderHumanoid = true});
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
     widget->portrait_ = std::move(*portrait);
     widget->portrait_->set_position(*portraitOffset);
-    widget->portrait_->set_render_humanoid(true);
     auto portraitChild = widget->add_child("portrait", widget->portrait_);
     if (!portraitChild)
         return std::unexpected(std::move(portraitChild.error()));

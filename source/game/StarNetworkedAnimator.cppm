@@ -204,6 +204,32 @@ public:
         float interpolation_;
     };
     [[nodiscard]] Sample sample(float interpolation) const;
+    // Unposed portraits keep the current animation. Posed portraits apply the
+    // local overrides first and evaluate one zero-duration update before drawing.
+    [[nodiscard]] std::expected<List<Drawable>, StarException> portrait_drawables(bool flipped) const;
+    template <animator_pose<Sample> Pose>
+    requires animator_pose<Pose, NetworkedAnimator>
+    [[nodiscard]] std::expected<List<Drawable>, StarException>
+    portrait_drawables(bool flipped, Pose&& pose) const {
+        if (requires_portrait_clone_()) {
+            auto clone = create(*this);
+            if (!clone)
+                return std::unexpected(std::move(clone.error()));
+            (*clone)->set_flipped(flipped);
+            if (auto applied = pose(**clone); !applied)
+                return std::unexpected(std::move(applied.error()));
+            if (auto updated = (*clone)->update(0, {}); !updated)
+                return std::unexpected(std::move(updated.error()));
+            return (*clone)->drawables();
+        }
+        auto staged = sample(1.f);
+        stage_portrait_(staged);
+        if (auto applied = pose(staged); !applied)
+            return std::unexpected(std::move(applied.error()));
+        if (auto updated = update_portrait_(staged); !updated)
+            return std::unexpected(std::move(updated.error()));
+        return draw_portrait_(staged, flipped);
+    }
     StringList state_types() const;
     [[nodiscard]] std::expected<StringList, StarException> states(String const& stateType) const;
 
@@ -458,6 +484,12 @@ private:
     };
 
     Presentation& acquire_presentation_() const;
+    bool requires_portrait_clone_() const;
+    void stage_portrait_(Sample& staged) const;
+    [[nodiscard]] std::expected<void, StarException> update_portrait_(Sample& staged) const;
+    [[nodiscard]] std::expected<List<Drawable>, StarException>
+    draw_portrait_(Sample& staged, bool flipped) const;
+    Mat3F global_transformation_(bool flipped, float center) const;
     void commit_local_reset_(Sample const& staged);
     [[nodiscard]] std::expected<String, StarException> query_state_(String const& stateType,
                                                                     SampleView sample) const;
@@ -721,6 +753,7 @@ private:
             std::optional<std::reference_wrapper<List<Drawable> const>> drawables;
         };
         std::size_t users = 0;
+        std::optional<bool> portraitFlip;
         // Zero is reserved for never-computed or invalid cache entries.
         std::uint64_t poseGeneration = 0;
         std::uint64_t stateGeneration = 0;

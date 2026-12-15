@@ -2722,72 +2722,68 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
     }
     auto const& personality = selected.get();
     if (useAnimation_) {
-        auto cloned = NetworkedAnimator::create(*networkedAnimator_);
-        if (!cloned)
-            return std::unexpected(std::move(cloned.error()));
-        auto& animator = **cloned;
-        animator.set_flipped(false);
-        animator.set_part_drawables(frontItemPart_, {});
-        animator.set_part_drawables(backItemPart_, {});
-        if (auto reset = animator.reset_local_transformation_group("headRotation"); !reset)
-            return std::unexpected(std::move(reset.error()));
-        for (std::uint8_t i : fashion.wornBacks) {
-            if (i == 0)
-                break;
-            auto reset = animator.reset_local_transformation_group("backCosmetic" +
-                                                                   Star::to_string(i) + "Rotation");
-            if (!reset)
-                return std::unexpected(std::move(reset.error()));
-        }
-        if (auto reset = animator.reset_local_transformation_group("frontArmRotation"); !reset)
-            return std::unexpected(std::move(reset.error()));
-        if (auto reset = animator.reset_local_transformation_group("backArmRotation"); !reset)
-            return std::unexpected(std::move(reset.error()));
-        if (auto set = animator.set_local_state("frontArm", "idle"); !set)
-            return std::unexpected(std::move(set.error()));
-        if (auto set = animator.set_local_state("backArm", "idle"); !set)
-            return std::unexpected(std::move(set.error()));
-        if (auto states = portraitAnimationStates_.find_ref(mode)) {
-            for (auto const& [name, args] : states->get()) {
-                auto set = animator.set_local_state(name, args.state, args.startNew, args.reverse);
-                if (!set)
-                    return std::unexpected(std::move(set.error()));
-            }
-        }
-        if (neutral) {
-            animator.set_local_tag("personalityIdle", personality.idle);
-            animator.set_local_tag("personalityArmIdle", personality.armIdle);
-            auto resetOffset = [&](String const& group,
-                                   Vec2F const& offset) -> std::expected<void, StarException> {
-                if (auto reset = animator.reset_local_transformation_group(group); !reset)
+        auto pose = [&](auto& animator) -> std::expected<void, StarException> {
+            animator.set_part_drawables(frontItemPart_, {});
+            animator.set_part_drawables(backItemPart_, {});
+            if (auto reset = animator.reset_local_transformation_group("headRotation"); !reset)
+                return reset;
+            for (std::uint8_t i : fashion.wornBacks) {
+                if (i == 0)
+                    break;
+                auto reset = animator.reset_local_transformation_group(
+                    "backCosmetic" + Star::to_string(i) + "Rotation");
+                if (!reset)
                     return reset;
-                return animator.translate_local_transformation_group(group, offset / TILE_PIXELS);
-            };
-            if (auto reset = resetOffset("personalityHeadOffset", personality.headOffset); !reset)
-                return std::unexpected(std::move(reset.error()));
-            if (auto reset = resetOffset("personalityArmOffset", personality.armOffset); !reset)
-                return std::unexpected(std::move(reset.error()));
-        }
-        if (!dressed) {
-            animator.set_local_tag("helmetMaskDirectives");
-            auto clearTags = [&](WornAny const& worn) {
-                for (auto const& tag : worn.animationTags)
-                    animator.set_local_tag(tag.first);
-            };
-            for (auto const& wearable : fashion.wearables) {
-                if (std::holds_alternative<WornHead>(wearable))
-                    clearTags(std::get<WornHead>(wearable));
-                else if (std::holds_alternative<WornChest>(wearable))
-                    clearTags(std::get<WornChest>(wearable));
-                else if (std::holds_alternative<WornLegs>(wearable))
-                    clearTags(std::get<WornLegs>(wearable));
-                else if (std::holds_alternative<WornBack>(wearable))
-                    clearTags(std::get<WornBack>(wearable));
             }
-        }
-        if (auto updated = animator.update(0, {}); !updated)
-            return std::unexpected(std::move(updated.error()));
-        auto layers = animator.drawables();
+            if (auto reset = animator.reset_local_transformation_group("frontArmRotation"); !reset)
+                return reset;
+            if (auto reset = animator.reset_local_transformation_group("backArmRotation"); !reset)
+                return reset;
+            if (auto set = animator.set_local_state("frontArm", "idle"); !set)
+                return std::unexpected(std::move(set.error()));
+            if (auto set = animator.set_local_state("backArm", "idle"); !set)
+                return std::unexpected(std::move(set.error()));
+            if (auto states = portraitAnimationStates_.find_ref(mode)) {
+                for (auto const& [name, args] : states->get()) {
+                    auto set = animator.set_local_state(name, args.state, args.startNew, args.reverse);
+                    if (!set)
+                        return std::unexpected(std::move(set.error()));
+                }
+            }
+            if (neutral) {
+                animator.set_local_tag("personalityIdle", personality.idle);
+                animator.set_local_tag("personalityArmIdle", personality.armIdle);
+                auto resetOffset = [&](String const& group,
+                                       Vec2F const& offset) -> std::expected<void, StarException> {
+                    if (auto reset = animator.reset_local_transformation_group(group); !reset)
+                        return reset;
+                    return animator.translate_local_transformation_group(group, offset / TILE_PIXELS);
+                };
+                if (auto reset = resetOffset("personalityHeadOffset", personality.headOffset); !reset)
+                    return reset;
+                if (auto reset = resetOffset("personalityArmOffset", personality.armOffset); !reset)
+                    return reset;
+            }
+            if (!dressed) {
+                animator.set_local_tag("helmetMaskDirectives");
+                auto clearTags = [&](WornAny const& worn) {
+                    for (auto const& tag : worn.animationTags)
+                        animator.set_local_tag(tag.first);
+                };
+                for (auto const& wearable : fashion.wearables) {
+                    if (std::holds_alternative<WornHead>(wearable))
+                        clearTags(std::get<WornHead>(wearable));
+                    else if (std::holds_alternative<WornChest>(wearable))
+                        clearTags(std::get<WornChest>(wearable));
+                    else if (std::holds_alternative<WornLegs>(wearable))
+                        clearTags(std::get<WornLegs>(wearable));
+                    else if (std::holds_alternative<WornBack>(wearable))
+                        clearTags(std::get<WornBack>(wearable));
+                }
+            }
+            return {};
+        };
+        auto layers = networkedAnimator_->portrait_drawables(false, pose);
         if (layers)
             Drawable::scale_all(*layers, TILE_PIXELS);
         return layers;

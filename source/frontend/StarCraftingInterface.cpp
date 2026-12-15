@@ -464,24 +464,20 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
                     }
                 }
             }
-            if (auto portaitEntity = as<PortraitEntity>(entity)) {
-                auto createResult383 =
-                    PortraitWidget::create(context(), portaitEntity, PortraitMode::Bust);
-                if (!createResult383)
-                    return std::unexpected(std::move(createResult383.error()));
-                auto portrait = std::move(*createResult383);
-                auto setIconModeResult384 = portrait->set_icon_mode();
-                if (!setIconModeResult384)
-                    return std::unexpected(std::move(setIconModeResult384.error()));
+            if (auto portraitEntity = as<PortraitEntity>(entity)) {
+                auto portrait = PortraitWidget::create(
+                    context(), portraitEntity, {.mode = PortraitMode::Bust, .icon = true});
+                if (!portrait)
+                    return std::unexpected(std::move(portrait.error()));
                 String title = this->title();
                 if (title.empty()) {
-                    auto nameResult385 = portaitEntity->name();
+                    auto nameResult385 = portraitEntity->name();
                     if (!nameResult385)
                         return std::unexpected(std::move(nameResult385.error()));
                     title = std::move(*nameResult385);
                 }
                 String subTitle = this->sub_title();
-                auto setTitleResult386 = set_title(portrait, title, subTitle);
+                auto setTitleResult386 = set_title(std::move(*portrait), title, subTitle);
                 if (!setTitleResult386)
                     return std::unexpected(std::move(setTitleResult386.error()));
             }

@@ -153,8 +153,9 @@ import star.player_tech;
 import star.tech_database;
 import star.asset_texture_group;
 import star.char_creation;
-import star.humanoid;
-import star.portrait_widget;
+ import star.humanoid;
+ import star.portrait_entity;
+ import star.portrait_widget;
 import star.armors;
 import star.item_tooltip;
 import star.net_packets;
@@ -1494,6 +1495,225 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
 const GameTestRegistration GUI_TEXTURE_RELOAD(
     "GuiContext", "HotReloadRefreshesDrawAndRetriesInvalidTimeout",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_gui_texture_reload); });
+
+void exercise_portrait_layout(GameTest& fixture, Application const& application) {
+    auto directory = File::temporary_directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+    auto overlay = File::relative_to(*directory, "assets");
+    ASSERT_TRUE(File::create_directory(overlay));
+    auto image = [&](String const& name, Vec2U size) {
+        Buffer png;
+        return Image::filled(size, {255, 255, 255, 255}).write_png(fixture.root().logger(), png) &&
+               File::write_file(png.data(), File::relative_to(overlay, name));
+    };
+    ASSERT_TRUE(image("full.png", {13, 17}));
+    ASSERT_TRUE(image("part.png", {5, 7}));
+    ASSERT_TRUE(image("frame.png", {11, 9}));
+    auto patch = File::relative_to(overlay, "interface.config.patch");
+    ASSERT_TRUE(File::write_file(String(R"({
+        "portraitNullPlayerImageFull":"/full.png", "portraitNullPlayerImagePart":"/part.png",
+        "portraitIconImage":"/frame.png", "portraitIconOffset":[3,-2]
+    })"), patch));
+    auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+                                             "portrait.config");
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2);
+    auto const& draws = renderer.immediate_primitives();
+    auto draw = [&](Widget& widget) {
+        return renderer.flush() && widget.render(RectI(0, 0, 120, 100));
+    };
+    auto check = [&](std::size_t index, Vec2U pixels, Vec2F origin, float scale) {
+        ASSERT_LT(index, draws.size());
+        auto quad = std::get_if<RenderQuad>(&draws[index]);
+        ASSERT_TRUE(quad && quad->texture);
+        EXPECT_EQ(quad->texture->size(), pixels);
+        EXPECT_EQ(quad->a.screenCoordinate, origin * gui.interface_scale());
+        EXPECT_EQ(quad->c.screenCoordinate, (origin + Vec2F(pixels) * scale) * gui.interface_scale());
+    };
+
+    auto created = PortraitWidget::create(gui, {}, {.scale = 0.5f});
+    ASSERT_TRUE(created) << created.error().what();
+    auto& portrait = **created;
+    portrait.set_position({40, 30});
+    EXPECT_EQ(portrait.size(), Vec2I(7, 9));
+    ASSERT_TRUE(draw(portrait));
+    check(0, {13, 17}, {37, 26}, 0.5f);
+    ASSERT_TRUE(portrait.set_mode(PortraitMode::Head));
+    EXPECT_EQ(portrait.size(), Vec2I(3, 4));
+    ASSERT_TRUE(draw(portrait));
+    check(0, {5, 7}, {39, 29}, 0.5f);
+
+    // The small head fits at this scale, but neither the full placeholder nor a player does.
+    ASSERT_TRUE(portrait.set_scale(200000000.0f));
+    auto previous = portrait.size();
+    EXPECT_FALSE(portrait.set_mode(PortraitMode::Full));
+    EXPECT_EQ(portrait.size(), previous);
+    auto factory = root.player_factory();
+    ASSERT_TRUE(factory);
+    auto player = (*factory)->create();
+    ASSERT_TRUE(player);
+    EXPECT_FALSE(portrait.set_entity(*player));
+    EXPECT_EQ(portrait.size(), previous);
+    ASSERT_TRUE(portrait.set_scale(0));
+    EXPECT_EQ(portrait.size(), Vec2I());
+    ASSERT_TRUE(portrait.set_scale(-1.5f));
+    EXPECT_EQ(portrait.size(), Vec2I(8, 11));
+    ASSERT_TRUE(portrait.set_scale(1.5f));
+    volatile std::uint32_t infinityBits{0x7f800000u};
+    for (float invalid : {std::bit_cast<float>(std::uint32_t{infinityBits}),
+                          std::bit_cast<float>(infinityBits | 0x400000u),
+                          std::numeric_limits<float>::max()}) {
+        EXPECT_FALSE(portrait.set_scale(invalid));
+        EXPECT_EQ(portrait.size(), Vec2I(8, 11));
+        ASSERT_TRUE(draw(portrait));
+        ASSERT_EQ(draws.size(), 1u);
+        check(0, {5, 7}, {37, 25}, 1.5f);
+    }
+
+    auto icon = PortraitWidget::create(gui, {}, {.mode = PortraitMode::Bust,
+                                                 .scale = 1.5f, .icon = true});
+    ASSERT_TRUE(icon) << icon.error().what();
+    (*icon)->set_position({40, 30});
+    EXPECT_EQ((*icon)->size(), Vec2I(17, 14));
+    ASSERT_TRUE(draw(**icon));
+    ASSERT_EQ(draws.size(), 2u);
+    check(0, {11, 9}, {40, 30}, 1.5f);
+    check(1, {5, 7}, {48, 29}, 1.5f);
+    EXPECT_TRUE((*icon)->in_member({56, 43}));
+    EXPECT_FALSE((*icon)->in_member({58, 43}));
+
+    // An authored size equal to the original natural size must still survive reload.
+    GuiReader reader(gui);
+    auto fixed = reader.make_single("fixed", JsonObject{{"type", "portrait"},
+                                                        {"portraitMode", "bust"}, {"scale", 1.5},
+                                                        {"position", JsonArray{40, 30}},
+                                                        {"size", JsonArray{8, 11}}});
+    ASSERT_TRUE(fixed) << fixed.error().what();
+    ASSERT_TRUE(image("part.png", {9, 11}));
+    ASSERT_TRUE(root.hot_reload());
+    ASSERT_TRUE(draw(portrait));
+    EXPECT_EQ(portrait.size(), Vec2I(14, 17));
+    check(0, {9, 11}, {34, 22}, 1.5f);
+    ASSERT_TRUE(draw(**fixed));
+    EXPECT_EQ((*fixed)->size(), Vec2I(8, 11));
+    check(0, {9, 11}, {34, 22}, 1.5f);
+    ASSERT_TRUE(File::write_file(String(R"({"portraitNullPlayerImagePart":false})"), patch));
+    ASSERT_TRUE(root.hot_reload());
+    EXPECT_FALSE(portrait.render(RectI(0, 0, 120, 100)));
+    EXPECT_EQ(portrait.size(), Vec2I(14, 17));
+    ASSERT_TRUE(File::write_file(String(R"({"portraitNullPlayerImagePart":"/full.png"})"), patch));
+    ASSERT_TRUE(root.reload());
+    ASSERT_TRUE(draw(portrait));
+    EXPECT_EQ(portrait.size(), Vec2I(20, 26));
+    check(0, {13, 17}, {31, 18}, 1.5f);
+}
+
+const GameTestRegistration PORTRAIT_LAYOUT(
+    "PortraitWidget", "FractionalPlaceholdersIconRollbackAndReload",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_portrait_layout); });
+
+void exercise_portrait_player(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(root, {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    auto& renderer = *application.renderer();
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(2);
+    auto factory = root.player_factory();
+    ASSERT_TRUE(factory);
+    auto player = (*factory)->create();
+    ASSERT_TRUE(player) << player.error().what();
+    auto owner = std::make_shared<Widget>(gui);
+    owner->set_position({10, 15});
+    auto portrait = PortraitWidget::create(gui, {}, {.scale = 0.5f});
+    ASSERT_TRUE(portrait);
+    (*portrait)->set_position({60, 45});
+    ASSERT_TRUE(owner->add_child("face", *portrait));
+    auto emptySize = (*portrait)->size();
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    auto lua = (*engine)->create_context();
+    ASSERT_TRUE(lua);
+    auto callbacks = lua_bindings::make_widget_callbacks(gui, *owner);
+    ASSERT_TRUE(callbacks && lua->set_callbacks("widget", *callbacks));
+    auto handle = (*engine)->create_userdata(std::shared_ptr<PortraitEntity>(*player));
+    ASSERT_TRUE(handle && lua->set("actor", *handle));
+    ASSERT_TRUE(lua->load("widget.setPortraitEntity('face', actor)"));
+
+    // Compare each layer with direct GUI projection. Portraits are already pixels;
+    // only the live humanoid pose needs the world-to-pixel conversion.
+    auto check = [&](PortraitWidget& widget, bool live) {
+        // Atlas uploads can flush earlier layers. Warm this pose before capturing the batch.
+        ASSERT_TRUE(widget.render(RectI(0, 0, 140, 120)));
+        ASSERT_TRUE(renderer.flush());
+        ASSERT_TRUE(widget.render(RectI(0, 0, 140, 120)));
+        auto const& draws = renderer.immediate_primitives();
+        auto count = draws.size();
+        ASSERT_GT(count, 0u);
+        auto reference = live ? (*player)->humanoid()->render(false, false)
+                              : (*player)->portrait(PortraitMode::Full);
+        ASSERT_TRUE(reference) << reference.error().what();
+        for (auto& layer : *reference) {
+            layer.scale(live ? 0.5f * TILE_PIXELS : 0.5f);
+            ASSERT_TRUE(gui.draw_interface_drawable(layer, {70, 60}));
+        }
+        ASSERT_EQ(draws.size(), 2 * count);
+        auto bounds = RectF::null();
+        for (std::size_t i = 0; i != count; ++i) {
+            auto actual = std::get_if<RenderQuad>(&draws[i]);
+            auto expected = std::get_if<RenderQuad>(&draws[count + i]);
+            ASSERT_TRUE(actual && expected && actual->texture);
+            EXPECT_EQ(actual->texture, expected->texture);
+            for (auto corner : {&RenderQuad::a, &RenderQuad::b, &RenderQuad::c, &RenderQuad::d}) {
+                auto const& a = actual->*corner;
+                auto const& b = expected->*corner;
+                EXPECT_EQ(a.screenCoordinate, b.screenCoordinate);
+                EXPECT_EQ(a.textureCoordinate, b.textureCoordinate);
+                EXPECT_EQ(a.color, b.color);
+                EXPECT_EQ(a.param1, b.param1);
+                bounds.combine(a.screenCoordinate);
+            }
+        }
+        if (!live)
+            EXPECT_EQ(widget.size(), Vec2I((bounds.size() / gui.interface_scale()).ceil()));
+    };
+    ASSERT_NO_FATAL_FAILURE(check(**portrait, false));
+    auto live = PortraitWidget::create(gui, *player, {.scale = 0.5f, .renderHumanoid = true});
+    ASSERT_TRUE(live) << live.error().what();
+    (*live)->set_position({70, 60});
+    EXPECT_EQ((*live)->size(), (*portrait)->size());
+    gui.set_interface_scale(2.5f);
+    ASSERT_NO_FATAL_FAILURE(check(**live, true));
+    ASSERT_TRUE((*player)->set_body_directives("?multiply=ff0000"));
+    ASSERT_NO_FATAL_FAILURE(check(**live, true));
+    ASSERT_NO_FATAL_FAILURE(check(**portrait, false));
+
+    ASSERT_TRUE(lua->load("widget.setPortraitEntity('face', nil)"));
+    EXPECT_EQ((*portrait)->size(), emptySize);
+    ASSERT_TRUE(renderer.flush());
+    ASSERT_TRUE((*portrait)->render(RectI(0, 0, 140, 120)));
+    auto const& draws = renderer.immediate_primitives();
+    ASSERT_EQ(draws.size(), 1u);
+    auto quad = std::get_if<RenderQuad>(&draws.front());
+    ASSERT_TRUE(quad && quad->texture);
+    EXPECT_EQ(emptySize, Vec2I((Vec2F(quad->texture->size()) * 0.5f).ceil()));
+}
+
+const GameTestRegistration PORTRAIT_PLAYER(
+    "PortraitWidget", "LuaPlayerPixelsAndLiveHumanoidProjection",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_portrait_player); });
 
 void exercise_reader_stretch_bars(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();

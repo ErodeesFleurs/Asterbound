@@ -718,21 +718,16 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     if (!selectTabResult78)
         return std::unexpected(std::move(selectTabResult78.error()));
 
-    auto fetchChildResult79 = fetch_child<PortraitWidget>("portrait");
-    if (!fetchChildResult79)
-        return std::unexpected(std::move(fetchChildResult79.error()));
-    auto centralPortrait = std::move(*fetchChildResult79);
-    auto setEntityResult80 = centralPortrait->set_entity(player_);
-    if (!setEntityResult80)
-        return std::unexpected(std::move(setEntityResult80.error()));
+    auto centralPortrait = require_child<PortraitWidget>("portrait");
+    if (!centralPortrait)
+        return std::unexpected(std::move(centralPortrait.error()));
+    if (auto bound = (*centralPortrait)->set_entity(player_); !bound)
+        return bound;
 
-    auto createResult81 = PortraitWidget::create(context(), player_, PortraitMode::Bust);
-    if (!createResult81)
-        return std::unexpected(std::move(createResult81.error()));
-    auto portrait = std::move(*createResult81);
-    auto setIconModeResult82 = portrait->set_icon_mode();
-    if (!setIconModeResult82)
-        return std::unexpected(std::move(setIconModeResult82.error()));
+    auto portrait =
+        PortraitWidget::create(context(), player_, {.mode = PortraitMode::Bust, .icon = true});
+    if (!portrait)
+        return std::unexpected(std::move(portrait.error()));
     auto nameResult83 = player_->name();
     if (!nameResult83)
         return std::unexpected(std::move(nameResult83.error()));
@@ -740,7 +735,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     if (!getStringResult84)
         return std::unexpected(std::move(getStringResult84.error()));
     auto setTitleResult85 =
-        set_title(portrait, std::move(*nameResult83), std::move(*getStringResult84));
+        set_title(std::move(*portrait), std::move(*nameResult83), std::move(*getStringResult84));
     if (!setTitleResult85)
         return std::unexpected(std::move(setTitleResult85.error()));
 

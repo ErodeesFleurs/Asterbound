@@ -1776,19 +1776,12 @@ std::expected<List<Drawable>, StarException> Monster::portrait(PortraitMode) con
         if (!result242)
             return std::unexpected(std::move(result242.error()));
         return List<Drawable>{std::move(*result242)};
-    } else {
-        auto result243 = NetworkedAnimator::create(*networkedAnimator_);
-        if (!result243)
-            return std::unexpected(std::move(result243.error()));
-        auto animator = std::move(*result243);
-        animator->set_flipped(!monsterVariant_.reversed);
-        auto result244 = animator->drawables();
-        if (!result244)
-            return std::unexpected(std::move(result244.error()));
-        auto drawables = std::move(*result244);
-        Drawable::scale_all(drawables, TILE_PIXELS);
-        return drawables;
     }
+
+    auto drawables = networkedAnimator_->portrait_drawables(!monsterVariant_.reversed);
+    if (drawables)
+        Drawable::scale_all(*drawables, TILE_PIXELS);
+    return drawables;
 }
 
 String Monster::type_name() const {

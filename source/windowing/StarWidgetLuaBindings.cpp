@@ -1031,27 +1031,18 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                    [parentWidget](String const& name,
                                                   std::optional<LuaUserData> const& handle)
                                        -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           PortraitWidget>(parentWidget, name,
-                                                           [&](std::shared_ptr<PortraitWidget>
-                                                                   portrait)
-                                                               -> std::expected<void,
-                                                                                StarException> {
-                                                               std::shared_ptr<PortraitEntity>
-                                                                   entity;
-                                                               if (handle) {
-                                                                   auto value =
-                                                                       handle->get<std::shared_ptr<
-                                                                           PortraitEntity>>();
-                                                                   if (!value)
-                                                                       return std::unexpected(
-                                                                           std::move(
-                                                                               value.error()));
-                                                                   entity = value->get();
-                                                               }
-                                                               return portrait->set_entity(
-                                                                   std::move(entity));
-                                                           });
+                                       return with_widget<PortraitWidget>(
+                                           parentWidget, name,
+                                           [&](std::shared_ptr<PortraitWidget> portrait)
+                                               -> std::expected<void, StarException> {
+                                               if (!handle)
+                                                   return portrait->set_entity({});
+                                               auto entity =
+                                                   handle->get<std::shared_ptr<PortraitEntity>>();
+                                               if (!entity)
+                                                   return std::unexpected(std::move(entity.error()));
+                                               return portrait->set_entity(entity->get());
+                                           });
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));

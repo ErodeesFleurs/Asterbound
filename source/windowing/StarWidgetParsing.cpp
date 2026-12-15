@@ -793,42 +793,38 @@ WidgetParser::radio_group_handler(String const& name, Json const& config) {
 
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::portrait_handler(String const& name, Json const& config) {
-    auto portraitResult = PortraitWidget::create(context);
-    if (!portraitResult)
-        return std::unexpected(std::move(portraitResult.error()));
-    auto portrait = std::move(*portraitResult);
-    auto hasMode = config.contains("portraitMode");
-    if (!hasMode)
-        return std::unexpected(std::move(hasMode.error()));
-    if (*hasMode) {
-        auto modeName = config.get_string("portraitMode");
-        if (!modeName)
-            return std::unexpected(std::move(modeName.error()));
-        auto mode = enum_value<PORTRAIT_MODE_NAMES>(*modeName);
-        if (!mode)
-            return std::unexpected(std::move(mode.error()));
-        auto changedMode = portrait->set_mode(*mode);
-        if (!changedMode)
-            return std::unexpected(std::move(changedMode.error()));
+    PortraitWidget::Layout layout;
+    auto mode = config.find("portraitMode");
+    if (!mode)
+        return std::unexpected(std::move(mode.error()));
+    if (*mode) {
+        auto value = (*mode)->get().to_string();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        auto parsed = enum_value<PORTRAIT_MODE_NAMES>(*value);
+        if (!parsed)
+            return std::unexpected(std::move(parsed.error()));
+        layout.mode = *parsed;
     }
-    auto has1 = config.contains("renderHumanoid");
-    if (!has1)
-        return std::unexpected(std::move(has1.error()));
-    if (*has1) {
-        auto value1 = config.get_bool("renderHumanoid");
-        if (!value1)
-            return std::unexpected(std::move(value1.error()));
-        portrait->set_render_humanoid(*value1);
+    auto humanoid = config.find("renderHumanoid");
+    if (!humanoid)
+        return std::unexpected(std::move(humanoid.error()));
+    if (*humanoid) {
+        auto value = (*humanoid)->get().to_bool();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        layout.renderHumanoid = *value;
     }
     auto scale = config.get_float("scale", 1);
     if (!scale)
         return std::unexpected(std::move(scale.error()));
-    auto changedScale = portrait->set_scale(*scale);
-    if (!changedScale)
-        return std::unexpected(std::move(changedScale.error()));
-    if (auto applied = apply_common_(*portrait, config); !applied)
+    layout.scale = *scale;
+    auto portrait = PortraitWidget::create(context, {}, layout);
+    if (!portrait)
+        return std::unexpected(std::move(portrait.error()));
+    if (auto applied = apply_common_(**portrait, config); !applied)
         return std::unexpected(std::move(applied.error()));
-    return finish_widget_(std::move(portrait), name, config);
+    return finish_widget_(std::move(*portrait), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>

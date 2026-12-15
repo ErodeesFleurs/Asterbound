@@ -564,10 +564,7 @@ std::expected<void, StarException> CharCreationPane::changed_() {
     auto clothing = require_child<ButtonWidget>("btnToggleClothing");
     if (!clothing)
         return std::unexpected(std::move(clothing.error()));
-    if (auto result = (*portrait)->set_mode((*clothing)->is_checked() ? PortraitMode::Full
-                                                                      : PortraitMode::FullNude);
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto const mode = (*clothing)->is_checked() ? PortraitMode::Full : PortraitMode::FullNude;
     auto results =
         (*database)->create_humanoid((*textBox)->get_text(), species.species, genderChoice_,
                                      bodyColor_, alty_, hairChoice_, heady_, shirtChoice_,
@@ -607,7 +604,10 @@ std::expected<void, StarException> CharCreationPane::changed_() {
     }
     if (auto result = previewPlayer_->refresh_equipment(); !result)
         return std::unexpected(std::move(result.error()));
-    return previewPlayer_->finalize_creation();
+    if (auto result = previewPlayer_->finalize_creation(); !result)
+        return result;
+    // The same mode can now have different bounds after a species or outfit change.
+    return (*portrait)->set_mode(mode);
 }
 
 std::expected<void, StarException> CharCreationPane::name_box_callback_(Widget& object) {

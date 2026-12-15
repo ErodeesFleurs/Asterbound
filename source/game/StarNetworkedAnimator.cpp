@@ -184,6 +184,7 @@ NetworkedAnimator::Sample::Sample(NetworkedAnimator const& animator, float inter
       animator_(animator),
       interpolation_(std::clamp(interpolation, 0.f, 1.f)) {
     auto& presentation = presentation_.get();
+    presentation.portraitFlip.reset();
     animator.animatedParts_.prepare_sample(presentation.parts, interpolation_);
     presentation.partTransforms.resize(presentation.parts.parts.size());
     presentation.groups.resize(animator.transformationGroups_.size());
@@ -1285,10 +1286,13 @@ NetworkedAnimator::query_part_next_property_(String const& partName, String cons
 }
 
 Mat3F NetworkedAnimator::global_transformation() const {
+    return global_transformation_(flipped_.get(), flippedRelativeCenterLine_.get());
+}
+
+Mat3F NetworkedAnimator::global_transformation_(bool flipped, float center) const {
     Mat3F transformation = Mat3F::scaling(zoom_.get());
-    if (flipped_.get())
-        transformation = Mat3F::scaling(Vec2F(-1, 1), Vec2F(flippedRelativeCenterLine_.get(), 0)) *
-                         transformation;
+    if (flipped)
+        transformation = Mat3F::scaling(Vec2F(-1, 1), Vec2F(center, 0)) * transformation;
     return transformation;
 }
 
@@ -1333,21 +1337,20 @@ NetworkedAnimator::query_group_transformation_(std::span<String const> groups,
         if (sample) {
             auto& presentation = sample->get().presentation_.get();
             auto& cache = presentation.groups[value.presentationIndex];
-            if (presentation.parts.logicalReset) {
-                mat = cache.transform * cache.localTransform * value.animation_affine_transform() *
-                      mat;
-            } else {
-                if (cache.stateGeneration != presentation.stateGeneration) {
+            if (cache.stateGeneration != presentation.stateGeneration) {
+                if (presentation.parts.logicalReset || presentation.portraitFlip) {
+                    cache.animationTransform = value.animation_affine_transform();
+                } else {
                     auto sampled =
                         animation_group_transformation_(name, value, value.animationBaseTransform,
                                                         sample);
                     if (!sampled)
                         return std::unexpected(std::move(sampled.error()));
                     cache.animationTransform = *sampled;
-                    cache.stateGeneration = presentation.stateGeneration;
                 }
-                mat = cache.transform * cache.localTransform * cache.animationTransform * mat;
+                cache.stateGeneration = presentation.stateGeneration;
             }
+            mat = cache.transform * cache.localTransform * cache.animationTransform * mat;
         } else {
             mat = value.affine_transform() * value.local_affine_transform() *
                   value.animation_affine_transform() * mat;
@@ -1428,9 +1431,10 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
                 return std::unexpected(std::move(configuredCenter.error()));
             center = *configuredCenter;
         }
-        float angle = sample ? angle_lerp(sample->get().interpolation(), value.previousAngle,
-                                          value.currentAngle)
-                             : value.currentAngle;
+        float angle = sample && !sample->get().presentation_.get().portraitFlip
+                          ? angle_lerp(sample->get().interpolation(), value.previousAngle,
+                                       value.currentAngle)
+                          : value.currentAngle;
         transformation = Mat3F::rotation(angle, center) * transformation;
     }
     if (auto anchorJson = part.properties.find_ref("anchorPart")) {
@@ -2100,7 +2104,8 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
     List<Part> parts;
     parts.reserve(partCount);
     std::size_t drawableCount = partCount;
-    bool const flipped = flipped_.get();
+    auto const portraitFlip = sample ? sample->get().presentation_.get().portraitFlip : std::nullopt;
+    bool const flipped = portraitFlip.value_or(flipped_.get());
     bool const hasAnimationTags = version() > 0;
     auto attachmentsFor = [&](String const& name) -> std::span<Drawable const> {
         if (sample) {
@@ -2161,7 +2166,8 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
         }
         return {};
     };
-    Mat3F const globalTransform = global_transformation();
+    Mat3F const globalTransform =
+        global_transformation_(flipped, portraitFlip ? 0.f : flippedRelativeCenterLine_.get());
     for (auto const& entry : parts) {
         auto const& active = entry.active.get();
         auto const& name = entry.name.get();
@@ -2535,6 +2541,127 @@ NetworkedAnimator::update_independent_sounds_(DynamicTarget& target) {
     return {};
 }
 
+namespace {
+// Portraits must validate the same state switches as update(), but never
+// publish them to logical lights or particle emitters.
+template <typename Lights, typename Emitters>
+std::expected<void, StarException> apply_state_switches(JsonObject const& properties,
+                                                        Lights& lights, Emitters& emitters) {
+    auto apply = [&](std::string_view property, auto& targets,
+                     bool active) -> std::expected<void, StarException> {
+        auto names = properties.find_ref(property);
+        if (!names)
+            return {};
+        auto entries = names->get().iterate_array();
+        if (!entries)
+            return std::unexpected(std::move(entries.error()));
+        for (auto const& nameJson : *entries) {
+            auto name = nameJson.to_string();
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            auto entry = targets.get(*name);
+            if (!entry)
+                return std::unexpected(std::move(entry.error()));
+            if constexpr (!std::is_const_v<std::remove_reference_t<decltype(targets)>>)
+                entry->get().active.set(active);
+        }
+        return {};
+    };
+    if (auto result = apply("lightsOn", lights, true); !result)
+        return result;
+    if (auto result = apply("lightsOff", lights, false); !result)
+        return result;
+    if (auto result = apply("particleEmittersOn", emitters, true); !result)
+        return result;
+    return apply("particleEmittersOff", emitters, false);
+}
+}  // namespace
+
+bool NetworkedAnimator::requires_portrait_clone_() const {
+    // A zero tick can snap rotations or restart flash timers. A retained
+    // parts() reference can also add parts that need clone-time tag binding.
+    return animatedParts_.mutablePartsExposed_ || !rotationGroups_.empty() || !effects_.empty() ||
+           !is_finite(animationRate_.get());
+}
+
+void NetworkedAnimator::stage_portrait_(Sample& staged) const {
+    // As with a logical reset, defer property resolution until after the
+    // overrides. update(0) invalidates parts, using their current affine pose
+    // as the base of the next evaluation, not the prior interpolation endpoint.
+    auto& parts = staged.presentation_.get().parts;
+    parts.logicalReset = true;
+    for (auto const& [name, type] : animatedParts_.stateTypes_) {
+        auto& cache = parts.states[type.presentationIndex];
+        cache.state.stateTypeName = name;
+        cache.state.stateName = type.activeState.stateName;
+        cache.state.reverse = type.activeState.reverse;
+        cache.state.timer = type.activeState.timer;
+        cache.initialized = true;
+    }
+}
+
+std::expected<void, StarException> NetworkedAnimator::update_portrait_(Sample& staged) const {
+    auto& presentation = staged.presentation_.get();
+    // Positive cycles already have bounded timers. A negative-duration
+    // transition still validates its target even though dt == 0 cannot advance it.
+    for (auto const& [name, type] : animatedParts_.stateTypes_) {
+        auto& cache = presentation.parts.states[type.presentationIndex];
+        auto const& state = cache.overrideState ? *cache.overrideState : *type.activeStateReference;
+        if (state.cycle <= 0) {
+            if (state.animationMode == AnimatedPartSet::Transition && cache.state.timer > state.cycle) {
+                auto next = type.states.get(state.transitionState);
+                if (!next)
+                    return std::unexpected(std::move(next.error()));
+            }
+            cache.state.timer = 0;
+        }
+    }
+    auto checked = animatedParts_.for_each_active_state(
+        [&](String const&, AnimatedPartSet::ActiveStateInformation const& state) {
+            return apply_state_switches(state.properties, lights_, particleEmitters_);
+        },
+        presentation.parts);
+    if (!checked)
+        return checked;
+    if (version() > 0) {
+        for (auto const& [name, group] : transformationGroups_) {
+            auto transform = animation_group_transformation_(name, group,
+                                                             group.animation_affine_transform(),
+                                                             std::cref(staged));
+            if (!transform)
+                return std::unexpected(std::move(transform.error()));
+            // Match the decomposition and recomposition performed by the logical group.
+            AnimatedPartSet::AffinePose pose;
+            pose.set_animation_affine_transform(*transform);
+            auto& cache = presentation.groups[group.presentationIndex];
+            cache.animationTransform = pose.animation_affine_transform();
+            cache.stateGeneration = presentation.stateGeneration;
+        }
+    }
+    return {};
+}
+
+std::expected<List<Drawable>, StarException>
+NetworkedAnimator::draw_portrait_(Sample& staged, bool flipped) const {
+    auto& presentation = staged.presentation_.get();
+    presentation.portraitFlip = flipped;
+    presentation.invalidate_part_transforms();
+    return staged.drawables({});
+}
+
+std::expected<List<Drawable>, StarException>
+NetworkedAnimator::portrait_drawables(bool flipped) const {
+    if (animatedParts_.mutablePartsExposed_) {
+        auto clone = create(*this);
+        if (!clone)
+            return std::unexpected(std::move(clone.error()));
+        (*clone)->set_flipped(flipped, 0.0f);
+        return (*clone)->drawables({});
+    }
+    auto staged = sample(1.f);
+    return draw_portrait_(staged, flipped);
+}
+
 std::expected<void, StarException>
 NetworkedAnimator::update(float dt,
                           std::optional<std::reference_wrapper<DynamicTarget>> dynamicTarget) {
@@ -2554,65 +2681,7 @@ NetworkedAnimator::update(float dt,
                     return sounds;
             }
 
-            if (auto lightsOn = activeState.properties.find_ref("lightsOn")) {
-                auto entries = lightsOn->get().iterate_array();
-                if (!entries)
-                    return std::unexpected(std::move(entries.error()));
-                for (auto const& nameJson : *entries) {
-                    auto name = nameJson.to_string();
-                    if (!name)
-                        return std::unexpected(std::move(name.error()));
-                    auto entry = lights_.get(*name);
-                    if (!entry)
-                        return std::unexpected(std::move(entry.error()));
-                    entry->get().active.set(true);
-                }
-            }
-            if (auto lightsOff = activeState.properties.find_ref("lightsOff")) {
-                auto entries = lightsOff->get().iterate_array();
-                if (!entries)
-                    return std::unexpected(std::move(entries.error()));
-                for (auto const& nameJson : *entries) {
-                    auto name = nameJson.to_string();
-                    if (!name)
-                        return std::unexpected(std::move(name.error()));
-                    auto entry = lights_.get(*name);
-                    if (!entry)
-                        return std::unexpected(std::move(entry.error()));
-                    entry->get().active.set(false);
-                }
-            }
-
-            if (auto emittersOn = activeState.properties.find_ref("particleEmittersOn")) {
-                auto entries = emittersOn->get().iterate_array();
-                if (!entries)
-                    return std::unexpected(std::move(entries.error()));
-                for (auto const& nameJson : *entries) {
-                    auto name = nameJson.to_string();
-                    if (!name)
-                        return std::unexpected(std::move(name.error()));
-                    auto entry = particleEmitters_.get(*name);
-                    if (!entry)
-                        return std::unexpected(std::move(entry.error()));
-                    entry->get().active.set(true);
-                }
-            }
-            if (auto emittersOff = activeState.properties.find_ref("particleEmittersOff")) {
-                auto entries = emittersOff->get().iterate_array();
-                if (!entries)
-                    return std::unexpected(std::move(entries.error()));
-                for (auto const& nameJson : *entries) {
-                    auto name = nameJson.to_string();
-                    if (!name)
-                        return std::unexpected(std::move(name.error()));
-                    auto entry = particleEmitters_.get(*name);
-                    if (!entry)
-                        return std::unexpected(std::move(entry.error()));
-                    entry->get().active.set(false);
-                }
-            }
-
-            return {};
+            return apply_state_switches(activeState.properties, lights_, particleEmitters_);
         });
     if (!statesUpdated)
         return statesUpdated;

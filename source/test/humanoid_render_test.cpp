@@ -28,8 +28,11 @@ import star.force_regions;
 import star.list;
 import star.light_source;
 import star.mixer;
+import star.monster;
+import star.monster_database;
 import star.movement_controller_lua_bindings;
 import star.particle;
+import star.species_database;
 import star.status_controller;
 import star.status_controller_lua_bindings;
 import star.status_types;
@@ -3801,6 +3804,210 @@ const GameTestRegistration EMOTE_TRANSACTION(
             EXPECT_EQ(animator.sample(0.f).state_timer("emote").value(), 0.f);
             EXPECT_EQ(animator.state_timer("emote").value(),
                       0.f);  // Forced restart even for the same state.
+        }
+    });
+
+const GameTestRegistration HUMANOID_ANIMATED_PORTRAITS(
+    "HumanoidRenderTest", "AnimatedPortraitModesMatchIsolatedZeroTickAndPreserveLivePose",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto created = human_animation_root(fixture, *directory);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        HumanoidIdentity identity;
+        identity.personality = {"idle.2", "idle.3", {3, -2}, {-1, 2}};
+        auto built = Humanoid::create(root, identity, JsonObject{{"useAnimation", true}});
+        ASSERT_TRUE(built) << built.error().what();
+        auto config = (*built)->humanoid_config(false);
+        ASSERT_TRUE(config);
+        auto species = root.species_database();
+        ASSERT_TRUE(species);
+        auto human = (*species)->species(identity.species);
+        ASSERT_TRUE(human);
+        ASSERT_FALSE((*human)->personalities().empty());
+        auto const& neutral = (*human)->personalities().front();
+
+        auto items = root.item_database();
+        ASSERT_TRUE(items);
+        String backName;
+        for (auto const& name : (*items)->all_items()) {
+            if ((backName.empty() || name < backName) &&
+                (*items)->item_type(name) == ItemType::BackArmor)
+                backName = name;
+        }
+        ASSERT_FALSE(backName.empty());
+        auto descriptor = ItemDescriptor::create(backName, 1, JsonObject{{"rotateWithHead", true}});
+        ASSERT_TRUE(descriptor);
+        auto item = (*items)->item(std::move(*descriptor));
+        ASSERT_TRUE(item);
+        auto back = as<BackArmor>(std::move(*item));
+        ASSERT_TRUE(back);
+
+        // The custom group accumulates once per update, including update(0). Only the
+        // head portrait references a missing light, after all local pose overrides.
+        auto custom = Json::parse(R"({
+          "animation":{"animatedParts":{"stateTypes":{
+            "body":{"properties":{"globalTransformation":[["translate",[0.5,0]]]}},
+            "portraitMode":{"states":{"head":{"properties":{"lightsOn":["missingProbe"]}}}}
+          }}}
+        })");
+        ASSERT_TRUE(custom);
+        for (bool authored : {false, true}) {
+            SCOPED_TRACE(authored ? "accumulating transform" : "standard builder");
+            auto made = Humanoid::create(root, authored ? json_merge(*config, *custom) : *config);
+            ASSERT_TRUE(made) << made.error().what();
+            auto& model = **made;
+            ASSERT_TRUE(model.set_identity(identity));
+            model.set_facing_direction(Direction::Left);
+            ASSERT_TRUE(model.set_wearable_from_back(0, *back, identity.gender));
+            ASSERT_TRUE(model.set_state(Humanoid::Run));
+            ASSERT_TRUE(model.set_emote_state(HumanoidEmote::Laugh));
+            model.set_head_rotation(.4f);
+            for (auto hand : {ToolHand::Primary, ToolHand::Alt}) {
+                model.set_hand_frame_overrides(hand, "rotation", "rotation");
+                model.set_hand_parameters(hand, true, .6f, .3f, false, false, false);
+            }
+            ASSERT_TRUE(model.animate(.07f, {}));
+            ASSERT_TRUE(model.animate(.09f, {}));
+            auto handle = model.networked_animator();
+            ASSERT_TRUE(handle);
+            auto& animator = handle->get();
+            auto line = Drawable::make_line(Line2F({0, 0}, {1, 0}), 1, Color::PALETTE_WHITE);
+            animator.set_part_drawables("frontHandItem", {line});
+            animator.set_part_drawables("backHandItem", {line});
+            auto live = animator.drawables();
+            ASSERT_TRUE(live) << live.error().what();
+            ASSERT_EQ(std::ranges::count_if(*live, &Drawable::is_line), 2);
+            auto other = animator.sample(.375f);
+            auto interpolated = other.drawables();
+            ASSERT_TRUE(interpolated);
+            auto timer = animator.state_timer("body");
+            ASSERT_TRUE(timer);
+
+            for (auto mode : {PortraitMode::Full, PortraitMode::FullNeutralNude, PortraitMode::Bust,
+                              PortraitMode::FullNude, PortraitMode::FullNeutral, PortraitMode::Head,
+                              PortraitMode::Full}) {
+                SCOPED_TRACE(static_cast<int>(mode));
+                // Reference the builder's known states on a separate logical animator, not
+                // the presentation sample or a second invocation of render_portrait().
+                auto copy = NetworkedAnimator::create(animator);
+                ASSERT_TRUE(copy);
+                auto& reference = **copy;
+                reference.set_flipped(false);
+                reference.set_part_drawables("frontHandItem", {});
+                reference.set_part_drawables("backHandItem", {});
+                for (auto const& group : std::array<String, 4>{"headRotation", "frontArmRotation",
+                                                               "backArmRotation", "backCosmetic1Rotation"})
+                    ASSERT_TRUE(reference.reset_local_transformation_group(group));
+                ASSERT_TRUE(reference.set_local_state("frontArm", "idle"));
+                ASSERT_TRUE(reference.set_local_state("backArm", "idle"));
+                ASSERT_TRUE(reference.set_local_state("body", "idle", true));
+                if (mode == PortraitMode::Head || mode == PortraitMode::Bust) {
+                    String state = mode == PortraitMode::Head ? "head" : "bust";
+                    ASSERT_TRUE(reference.set_local_state("portraitMode", state, true));
+                }
+                if (mode == PortraitMode::FullNeutral || mode == PortraitMode::FullNeutralNude) {
+                    reference.set_local_tag("personalityIdle", neutral.idle);
+                    reference.set_local_tag("personalityArmIdle", neutral.armIdle);
+                    ASSERT_TRUE(reference.set_local_transformation_group(
+                        "personalityHeadOffset", Mat3F::translation(neutral.headOffset / TILE_PIXELS)));
+                    ASSERT_TRUE(reference.set_local_transformation_group(
+                        "personalityArmOffset", Mat3F::translation(neutral.armOffset / TILE_PIXELS)));
+                }
+                if (mode == PortraitMode::FullNude || mode == PortraitMode::FullNeutralNude) {
+                    reference.set_local_tag("helmetMaskDirectives");
+                    reference.set_local_tag("backCosmetic1Frameset");
+                    reference.set_local_tag("backCosmetic1Directives");
+                }
+                auto tick = reference.update(0, {});
+                auto actual = model.render_portrait(mode);
+                if (authored && mode == PortraitMode::Head) {
+                    ASSERT_FALSE(tick);
+                    ASSERT_FALSE(actual);
+                    EXPECT_EQ(actual.error().what(), tick.error().what());
+                } else {
+                    ASSERT_TRUE(tick) << tick.error().what();
+                    ASSERT_TRUE(actual) << actual.error().what();
+                    auto expected = reference.drawables();
+                    ASSERT_TRUE(expected) << expected.error().what();
+                    Drawable::scale_all(*expected, TILE_PIXELS);
+                    EXPECT_EQ(*actual, *expected);
+                }
+                EXPECT_TRUE(animator.flipped());
+                EXPECT_EQ(animator.state_timer("body"), *timer);
+                EXPECT_EQ(animator.drawables(), *live);
+                EXPECT_EQ(other.drawables(), *interpolated);
+                EXPECT_EQ(animator.sample(.375f).drawables(), *interpolated);
+            }
+        }
+    });
+
+const GameTestRegistration MONSTER_ANIMATED_PORTRAITS(
+    "HumanoidRenderTest", "MonsterPortraitFlipsGeometryImageAndLayerOrderOnlyForPortrait",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto monsters = root.monster_database();
+        ASSERT_TRUE(monsters);
+        auto config = Json::parse(R"({
+          "version":1,
+          "transformationGroups":{"step":{}},
+          "animatedParts":{
+            "stateTypes":{"motion":{"default":"idle","states":{"idle":{
+              "frames":1,"cycle":1,"properties":{"step":[["translate",[4,0]]]}
+            }}}},
+            "parts":{
+              "face":{"properties":{"image":"/humanoid/human/malehead.png",
+                "flippedImage":"/humanoid/human/femalehead.png","centered":false,
+                "offset":[2,-1],"transformationGroups":["step"],"zLevel":0,"flippedZLevel":2}},
+              "mask":{"properties":{"image":"/humanoid/portraitMask.png","zLevel":1}}
+            }
+          }
+        })");
+        ASSERT_TRUE(config);
+        struct Sink final : NullRenderCallback {
+            List<Drawable> layers;
+            std::expected<void, StarException> add_drawable(Drawable layer,
+                                                            EntityRenderLayer) override {
+                layers.push_back(std::move(layer));
+                return {};
+            }
+        };
+        for (bool reversed : {false, true}) {
+            SCOPED_TRACE(reversed);
+            auto variant = (*monsters)->monster_variant("poptop", 53);
+            ASSERT_TRUE(variant) << variant.error().what();
+            variant->animatorConfig = *config;
+            variant->animatorPartTags.clear();
+            variant->portraitIcon.reset();
+            variant->reversed = reversed;
+            variant->scale = 1.5f;
+            auto monster = Monster::create(root, std::move(*variant), 1.f);
+            ASSERT_TRUE(monster) << monster.error().what();
+            Sink before;
+            ASSERT_TRUE((*monster)->render(before));
+            ASSERT_EQ(before.layers.size(), 2u);
+            for (auto mode : {PortraitMode::Full, PortraitMode::Head}) {
+                auto portrait = (*monster)->portrait(mode);
+                ASSERT_TRUE(portrait) << portrait.error().what();
+                ASSERT_EQ(portrait->size(), 2u);
+                auto const& face = (*portrait)[reversed ? 0 : 1];
+                ASSERT_TRUE(face.is_image());
+                auto const& image = face.image_part();
+                std::string_view path = reversed ? "/humanoid/human/malehead.png"
+                                                 : "/humanoid/human/femalehead.png";
+                EXPECT_EQ(image.image.basePath, path);
+                // No zero tick for monsters: the authored step must not move the face.
+                float xScale = reversed ? 1.5f : -1.5f;
+                auto origin = face.position + image.transformation.transform_point(Vec2F{});
+                EXPECT_EQ(origin, Vec2F(2 * xScale, -1.5f) * TILE_PIXELS);
+                EXPECT_EQ(face.position + image.transformation.transform_point(Vec2F{1, 0}),
+                          origin + Vec2F(xScale, 0));
+                Sink after;
+                ASSERT_TRUE((*monster)->render(after));
+                EXPECT_EQ(after.layers, before.layers);
+            }
         }
     });
 
