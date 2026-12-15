@@ -4,71 +4,21 @@ import star.json;
 import star.vector;
 import star.casting;
 import star.input_event;
-import star.color;
-import star.font;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
 import star.string_view;
-import star.thread;
-import star.directives;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
 import star.format;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
 import star.map;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.pane;
 
 import star.label_widget;
-import star.layout;
-import star.flow_layout;
 
-import star.algorithm;
 namespace Star {
 
-Widget::Widget(GuiContext& context) : widgetContext(context) {
-    visible = true;
-    focused = false;
-    doScissor = true;
-    container = false;
-    mouseTransparent = false;
-}
+Widget::Widget(GuiContext& context) : widgetContext(context) {}
 
 Widget::~Widget() {
     remove_all_children();
@@ -156,9 +106,14 @@ void Widget::changing_children_() {
         if (&walk.widget_ != this || !walk.visited_ || walk.snapshot_)
             continue;
         auto& snapshot = walk.snapshot_.emplace();
-        snapshot.reserve(members.size());
-        for (auto const& member : members)
-            snapshot.push_back({member, member->attachment_});
+        // Retain the current child across its callback and only the unvisited tail.
+        auto const done = walk.visited_ - 1;
+        auto const remaining = members.size() - done;
+        auto const first = walk.reverse_ ? 0 : done;
+        snapshot.reserve(remaining);
+        for (auto i = first; i < first + remaining; ++i)
+            snapshot.push_back({members[i], members[i]->attachment_});
+        walk.visited_ = 1;
     }
 }
 
@@ -288,7 +243,7 @@ RectI Widget::relative_bound_rect() const {
 }
 
 RectI Widget::screen_bound_rect() const {
-    return relative_bound_rect().translated(screen_position() - relative_position());
+    return local_bound_rect().translated(screen_position());
 }
 
 void Widget::determine_size_from_children() {
@@ -362,7 +317,7 @@ bool Widget::in_member(Vec2I const& position) const {
     if (mouseTransparent)
         return false;
 
-    if (!drawingArea.is_null() && !drawingArea.contains(Vec2I::floor(position)))
+    if (!drawingArea.is_null() && !drawingArea.contains(position))
         return false;
 
     if (container) {
@@ -527,18 +482,36 @@ std::optional<std::reference_wrapper<Pane const>> Widget::window() const {
 
 std::expected<void, StarException> Widget::add_child(String const& name,
                                                      std::shared_ptr<Widget> member) {
-    if (auto previous = member->parent())
-        previous->get().remove_child(*member);
-    member->set_name(name);
-    changing_children_();
-    members.push_back(member);
-    memberHash[member->name()] = member;
-    member->set_parent(std::ref(*this));
-    return {};
+    return attach_(name, std::move(member), members.size());
 }
 
 std::expected<void, StarException>
 Widget::add_child_at(String const& name, std::shared_ptr<Widget> member, std::size_t at) {
+    return attach_(name, std::move(member), at);
+}
+
+std::expected<void, StarException> Widget::check_attachment_(Widget const& child) const {
+    for (auto node = std::optional{std::cref(*this)}; node; node = node->get().parentWidget)
+        if (&node->get() == &child)
+            return std::unexpected(GuiException("Cannot attach a widget to its own subtree"));
+    return {};
+}
+
+std::expected<void, StarException>
+Widget::check_name_(String const& name, Widget const& child) const {
+    if (auto existing = memberHash.find_ref(name); existing && existing->get().get() != &child)
+        return std::unexpected(GuiException::format("Duplicate child widget '{}'", name));
+    return {};
+}
+
+std::expected<void, StarException>
+Widget::attach_(String const& name, std::shared_ptr<Widget> member, std::size_t at) {
+    if (!member)
+        return std::unexpected(GuiException("Cannot attach a null widget"));
+    if (auto valid = check_attachment_(*member); !valid)
+        return valid;
+    if (auto valid = check_name_(name, *member); !valid)
+        return valid;
     if (at > members.size())
         return std::unexpected(GuiException("Attempted to insert item after the end of the list."));
     if (auto previous = member->parent()) {
@@ -550,47 +523,36 @@ Widget::add_child_at(String const& name, std::shared_ptr<Widget> member, std::si
                 }
             }
         }
-        previous->get().remove_child(*member);
+        if (!previous->get().remove_child(*member))
+            return std::unexpected(GuiException("Cannot detach widget from previous parent"));
     }
 
     changing_children_();
-    members.insert(members.begin() + at, member);
-    memberHash[name] = member;
-    member->set_name(name);
+    member->widgetName = name;
     member->set_parent(std::ref(*this));
+    memberHash[name] = member;
+    if (at == members.size())
+        members.push_back(std::move(member));
+    else
+        members.insert(members.begin() + at, std::move(member));
     return {};
 }
 
 bool Widget::remove_child(Widget& member) {
-    for (auto child = members.begin(); child != members.end(); ++child) {
-        if (std::addressof(**child) == std::addressof(member)) {
-            changing_children_();
-            memberHash.erase(member.name());
-            (*child)->set_parent(std::nullopt);
-            members.erase(child);
+    if (member.parentWidget && &member.parentWidget->get() == this)
+        return Widget::remove_child(member.name());
+    for (auto const& child : members)
+        if (child->remove_child(member))
             return true;
-        } else {
-            if ((*child)->remove_child(member))
-                return true;
-        }
-    }
-
     return false;
 }
 
 bool Widget::remove_child(String const& name) {
-    memberHash.erase(name);
-    for (auto child = members.begin(); child != members.end(); ++child) {
-        auto ptr = *child;
-        if (ptr->name() == name) {
-            changing_children_();
-            members.erase(child);
-            ptr->set_parent(std::nullopt);
-            return true;
-        }
-    }
-
-    return false;
+    auto child = memberHash.find_ref(name);
+    if (!child)
+        return false;
+    auto it = std::ranges::find(members, child->get());
+    return Widget::remove_child_at(it - members.begin());
 }
 
 bool Widget::remove_child_at(std::size_t at) {
@@ -606,8 +568,10 @@ bool Widget::remove_child_at(std::size_t at) {
 }
 
 void Widget::remove_all_children() {
+    if (members.empty())
+        return;
     changing_children_();
-    for (auto child : members)
+    for (auto const& child : members)
         child->set_parent(std::nullopt);
 
     members.clear();
@@ -622,44 +586,56 @@ std::expected<bool, StarException> Widget::contains_child(String const& name) {
 }
 
 std::expected<std::shared_ptr<Widget>, StarException> Widget::fetch_child(String const& name) {
-    auto dotted = name.contains(".");
-    if (!dotted)
-        return std::unexpected(std::move(dotted.error()));
-    if (*dotted) {
-        auto nameList = name.split(".", 1);
-        if (!nameList)
-            return std::unexpected(std::move(nameList.error()));
-        if (auto child = memberHash.value((*nameList)[0], {}))
-            return child->fetch_child((*nameList)[1]);
-    } else {
-        if (auto child = memberHash.value(name, {}))
-            return child;
-    }
-    return std::shared_ptr<Widget>{};
+    return lookup_(name.utf8(), false);
 }
 
 std::expected<std::shared_ptr<Widget>, StarException> Widget::find_child(String const& name) {
-    auto found = fetch_child(name);
-    if (!found)
-        return std::unexpected(std::move(found.error()));
-    if (*found)
-        return found;
-    for (auto const& child : members) {
-        auto nested = child->find_child(name);
-        if (!nested)
-            return std::unexpected(std::move(nested.error()));
-        if (*nested)
-            return nested;
+    return lookup_(name.utf8(), true);
+}
+
+std::expected<std::shared_ptr<Widget>, StarException>
+Widget::lookup_(std::string_view path, bool recursive) const {
+    auto rest = path;
+    auto node = std::cref(*this);
+    for (;;) {
+        auto const dot = rest.find('.');
+        auto const part = rest.substr(0, dot);
+        // As before, validate only the components reached before a miss.
+        if (auto length = StringView(part).size(); !length)
+            return std::unexpected(std::move(length.error()));
+        auto child = node.get().memberHash.find_ref(part);
+        if (!child)
+            break;
+        if (dot == std::string_view::npos)
+            return child->get();
+        node = std::cref(*child->get());
+        rest.remove_prefix(dot + 1);
+    }
+    if (recursive) {
+        for (auto const& child : members) {
+            if (child->members.empty())
+                continue;
+            auto found = child->lookup_(path, true);
+            if (!found || *found)
+                return found;
+        }
     }
     return std::shared_ptr<Widget>{};
 }
 
 std::shared_ptr<Widget> Widget::child_ptr(Widget const& child) const {
-    for (auto const& m : members) {
-        if (std::addressof(*m) == std::addressof(child))
-            return m;
-        if (auto c = m->child_ptr(child))
-            return c;
+    auto current = std::cref(child);
+    std::shared_ptr<Widget> result;
+    while (auto parent = current.get().parentWidget) {
+        auto& owner = parent->get();
+        auto match = owner.memberHash.find_ref(current.get().name());
+        if (!match || match->get().get() != &current.get())
+            return {};
+        if (!result)
+            result = match->get();
+        if (&owner == this)
+            return result;
+        current = std::cref(owner);
     }
     return {};
 }
@@ -692,46 +668,42 @@ String const& Widget::name() const {
     return widgetName;
 }
 
-void Widget::set_name(String const& name) {
-    widgetName = name;
+void Widget::append_name_(String& result) const {
+    if (parentWidget) {
+        parentWidget->get().append_name_(result);
+        result.append(".");
+    }
+    result.append(name());
 }
 
 String Widget::full_name() const {
-    if (parentWidget) {
-        return parentWidget->get().full_name() + "." + name();
-    }
-
-    return name();
+    String result;
+    append_name_(result);
+    return result;
 }
 
-String Widget::to_string_impl(int indentLevel) const {
+void Widget::write_tree_(TextBuffer& buffer, int indentLevel) const {
     auto leader = String(" ") * indentLevel;
-    String childrenString;
-    for (auto const& child : members) {
-        childrenString.append(child->to_string_impl(indentLevel + 4));
-    }
-    String output = Star::format(R"OUTPUT({}{} : {{
+    append_text(buffer, Star::format(R"OUTPUT({}{} : {{
 {}  address : {},
 {}  visible : {},
 {}  position : {},
 {}  size : {},
 {}  children : {{
-{}
-{}  }}
-{}}}
 )OUTPUT",
                                  leader, widgetName, leader, static_cast<void const*>(this), leader,
                                  visible ? "true" : "false", leader, localPosition, leader,
-                                 widgetSize, leader, childrenString, leader, leader);
-
-    return output;
+                                 widgetSize, leader));
+    for (auto const& child : members)
+        child->write_tree_(buffer, indentLevel + 4);
+    append_text(buffer, Star::format("\n{}  }}\n{}}}\n", leader, leader));
 }
 
 std::expected<bool, StarException> Widget::set_label(String const& name, String const& value) {
     auto child = fetch_child(name);
     if (!child)
         return std::unexpected(std::move(child.error()));
-    if (auto label = as<LabelWidget>(*child)) {
+    if (auto label = as<LabelWidget>(std::move(*child))) {
         auto result = label->set_text(value);
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -741,7 +713,7 @@ std::expected<bool, StarException> Widget::set_label(String const& name, String 
 }
 
 void write_text(TextBuffer& buffer, Widget const& widget) {
-    append_text(buffer, widget.to_string_impl(0));
+    widget.write_tree_(buffer, 0);
 }
 
 }  // namespace Star

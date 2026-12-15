@@ -2340,16 +2340,13 @@ std::expected<void, StarException> ClientApplication::update_title_(float dt) {
     mainMixer_->set_speed(root_->timing().time_scale());
 
     auto& app = app_controller();
-    auto active = titleScreen_->text_input_active();
-    if (!active)
-        return std::unexpected(std::move(active.error()));
-    bool inputActive = *active;
+    auto capture = titleScreen_->pane_manager().keyboard_capture();
+    if (!capture)
+        return std::unexpected(std::move(capture.error()));
+    bool inputActive = capture->mode == KeyboardCaptureMode::TextInput;
     input_->set_text_input_active(inputActive);
     if (inputActive) {
-        auto widget = titleScreen_->pane_manager().keyboard_captured_widget();
-        if (!widget)
-            return std::unexpected(std::move(widget.error()));
-        auto area = (*widget)->keyboard_capture_area();
+        auto area = capture->widget->keyboard_capture_area();
         if (!area)
             return std::unexpected(std::move(area.error()));
         app->set_text_area(*area);
@@ -2794,16 +2791,13 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
         return std::unexpected(std::move(mixed.error()));
     mainMixer_->set_speed(root_->timing().time_scale());
 
-    auto active = mainInterface_->text_input_active();
-    if (!active)
-        return std::unexpected(std::move(active.error()));
-    bool inputActive = *active;
+    auto capture = mainInterface_->pane_manager().keyboard_capture();
+    if (!capture)
+        return std::unexpected(std::move(capture.error()));
+    bool inputActive = capture->mode == KeyboardCaptureMode::TextInput;
     input_->set_text_input_active(inputActive);
     if (inputActive) {
-        auto widget = mainInterface_->pane_manager().keyboard_captured_widget();
-        if (!widget)
-            return std::unexpected(std::move(widget.error()));
-        auto area = (*widget)->keyboard_capture_area();
+        auto area = capture->widget->keyboard_capture_area();
         if (!area)
             return std::unexpected(std::move(area.error()));
         app->set_text_area(*area);

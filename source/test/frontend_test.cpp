@@ -7763,6 +7763,35 @@ const GameTestRegistration
                           });
 
 const GameTestRegistration
+    WIDGET_TREE("WidgetBorrow", "PathsAndRejectedMovesPreserveOwnership", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto root = std::make_shared<Widget>(**context);
+        auto left = std::make_shared<Widget>(**context);
+        auto right = std::make_shared<Widget>(**context);
+        auto leaf = std::make_shared<Widget>(**context);
+        ASSERT_TRUE(root->add_child("左", left));
+        ASSERT_TRUE(root->add_child("右", right));
+        ASSERT_TRUE(left->add_child("叶", leaf));
+        EXPECT_FALSE(root->add_child_at("右", leaf, 0));
+        EXPECT_FALSE(leaf->add_child("root", root));
+        EXPECT_FALSE(root->add_child("self", root));
+        EXPECT_EQ(root->fetch_child("左.叶").value_or(nullptr), leaf);
+        EXPECT_EQ(root->find_child("叶").value_or(nullptr), leaf);
+        EXPECT_EQ(root->fetch_child("右").value_or(nullptr), right);
+        EXPECT_EQ(leaf->full_name(), ".左.叶");
+        EXPECT_EQ(root->child_ptr(*leaf), leaf);
+        auto const invalid = static_cast<char>(0xff);
+        EXPECT_FALSE(root->fetch_child(String(std::string("左.") + invalid)));
+        EXPECT_EQ(root->contains_child(String(std::string("missing.") + invalid)), false);
+        ASSERT_TRUE(root->add_child_at("右", right, 0));
+        EXPECT_EQ(root->get_child_num(0).value_or(nullptr), right);
+        ASSERT_TRUE(root->remove_child(*leaf));
+        EXPECT_FALSE(leaf->parent());
+        EXPECT_EQ(root->contains_child("左.叶"), false);
+    });
+
+const GameTestRegistration
     WIDGET_PARENT_LIFETIME("WidgetBorrow", "ReparentAndDestructionDetachEscapedChild",
                            [](GameTest& fixture) {
                                auto configuration = fixture.root().configuration();

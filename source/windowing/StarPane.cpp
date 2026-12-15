@@ -629,6 +629,8 @@ void Pane::set_title_string(String const& title, String const& subTitle) {
 
 std::expected<void, StarException> Pane::set_title_icon(std::shared_ptr<Widget> icon) {
     if (icon) {
+        if (auto valid = check_attachment_(*icon); !valid)
+            return valid;
         auto shown = icon->show();
         if (!shown)
             return std::unexpected(std::move(shown.error()));

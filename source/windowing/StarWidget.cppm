@@ -9,7 +9,6 @@ import star.vector;
 import star.casting;
 import star.input_event;
 import star.string;
-import star.poly;
 import star.list;
 import star.map;
 
@@ -104,7 +103,6 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException> blur();
 
     virtual std::optional<std::reference_wrapper<Widget>> parent() const;
-    virtual void set_parent(std::optional<std::reference_wrapper<Widget>> parent);
 
     virtual std::optional<std::reference_wrapper<Pane const>> window() const;
     virtual std::optional<std::reference_wrapper<Pane>> window();
@@ -144,7 +142,6 @@ public:
     virtual void remove_all_children();
 
     virtual String const& name() const;
-    virtual void set_name(String const& name);
     String full_name() const;
 
     [[nodiscard]] std::expected<unsigned, StarException> window_height() const;
@@ -173,7 +170,11 @@ public:
                                                                String const& value);
 protected:
     friend void write_text(TextBuffer& buffer, Widget const& widget);
-    String to_string_impl(int indentLevel) const;
+    void write_tree_(TextBuffer& buffer, int indentLevel) const;
+    [[nodiscard]] std::expected<void, StarException>
+    check_attachment_(Widget const& child) const;
+    [[nodiscard]] std::expected<void, StarException>
+    check_name_(String const& name, Widget const& child) const;
 
     [[nodiscard]] virtual std::expected<void, StarException> render_impl();
     // Detachment must not run user callbacks while the parent is editing its child list.
@@ -230,9 +231,7 @@ protected:
 
     GuiContext& widgetContext;
 
-    bool visible;
     std::uint32_t attachment_{};
-    PolyF boundPoly;
 
     Vec2I localPosition;
     Vec2I widgetSize;
@@ -242,10 +241,11 @@ protected:
     List<std::shared_ptr<Widget>> members;
     StringMap<std::shared_ptr<Widget>> memberHash;
     bool childPositionChanged{};
-    bool focused;
-    bool doScissor;
-    bool container;
-    bool mouseTransparent;
+    bool visible{true};
+    bool focused{};
+    bool doScissor{true};
+    bool container{};
+    bool mouseTransparent{};
 
     Json widgetData;
 private:
@@ -253,6 +253,12 @@ private:
     friend class Pane;
     friend class StackWidget;
     friend class TabSetWidget;
+    void set_parent(std::optional<std::reference_wrapper<Widget>> parent);
+    [[nodiscard]] std::expected<void, StarException>
+    attach_(String const& name, std::shared_ptr<Widget> member, std::size_t at);
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
+    lookup_(std::string_view path, bool recursive) const;
+    void append_name_(String& result) const;
     void changing_children_();
     void stop_traversals_() noexcept;
 };
@@ -265,7 +271,7 @@ Widget::get_child_num(std::size_t num) const {
     auto child = get_child_num(num);
     if (!child)
         return std::unexpected(std::move(child.error()));
-    return as<WidgetType>(*child);
+    return as<WidgetType>(std::move(*child));
 }
 
 template <typename WidgetType>
@@ -274,7 +280,7 @@ Widget::fetch_child(String const& name) {
     auto child = fetch_child(name);
     if (!child)
         return std::unexpected(std::move(child.error()));
-    return as<WidgetType>(*child);
+    return as<WidgetType>(std::move(*child));
 }
 
 template <typename WidgetType>
@@ -285,7 +291,7 @@ Widget::require_child(String const& name) {
         return std::unexpected(std::move(child.error()));
     if (!*child)
         return std::unexpected(GuiException::format("Required widget '{}' is missing", name));
-    auto typed = as<WidgetType>(*child);
+    auto typed = as<WidgetType>(std::move(*child));
     if (!typed)
         return std::unexpected(
             GuiException::format("Required widget '{}' has an incompatible type", name));
@@ -298,7 +304,7 @@ Widget::find_child(String const& name) {
     auto child = find_child(name);
     if (!child)
         return std::unexpected(std::move(child.error()));
-    return as<WidgetType>(*child);
+    return as<WidgetType>(std::move(*child));
 }
 
 }  // namespace Star

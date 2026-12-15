@@ -247,6 +247,8 @@ ListWidget::add_items(std::span<std::shared_ptr<Widget> const> items) {
         if (!item || item.get() == this || item->parent()
             || (items.size() > 1 && !seen.add(std::cref(item))))
             return std::unexpected(GuiException("List batch requires distinct detached rows"));
+        if (auto valid = check_attachment_(*item); !valid)
+            return valid;
     }
 
     if (items.size() > 1)
@@ -275,6 +277,8 @@ ListWidget::add_child_at(String const& name, std::shared_ptr<Widget> member, std
     if (!member || member.get() == this)
         return std::unexpected(GuiException("Invalid list item"));
 
+    if (auto valid = check_name_(name, *member); !valid)
+        return valid;
     auto const parent = member->parent();
     auto const from = parent && &parent->get() == this ? item_position(member) : npos;
     if (from != npos) {
