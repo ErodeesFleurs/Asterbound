@@ -836,21 +836,12 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
                              [](Pane& pane, Json const& config,
                                 std::optional<String> const& widgetName)
                                  -> std::expected<std::optional<LuaCallbacks>, StarException> {
-                                 // Keep the shared random sequence independent of explicit names.
-                                 auto const id = pane.context().root().random().next_u64();
-                                 String generated;
-                                 if (!widgetName)
-                                     generated = Star::to_string(id);
-                                 auto const& name = widgetName ? *widgetName : generated;
                                  auto guiReader = pane.reader();
-                                 auto widget = guiReader->make_single(name, config);
+                                 auto widget = lua_bindings::add_widget(pane, *guiReader, config, widgetName);
                                  if (!widget)
                                      return std::unexpected(std::move(widget.error()));
                                  if (!*widget)
                                      return std::optional<LuaCallbacks>{};
-                                 auto added = pane.add_child(name, *widget);
-                                 if (!added)
-                                     return std::unexpected(std::move(added.error()));
                                  auto bindings =
                                      lua_bindings::make_widget_callbacks(pane.context(), **widget,
                                                                          guiReader);

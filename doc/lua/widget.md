@@ -17,9 +17,9 @@ These callbacks are available for all widgets.
 
 ---
 
-#### `void` widget.playSound(`String` audio, [`int` loops = 0], [`float` volume = 1.0f])
+#### `AudioInstance` widget.playSound(`String` audio, [`int` loops = 0], [`float` volume = 1.0f])
 
-Plays a sound.
+Plays a sound and returns the playing instance.
 
 ---
 
@@ -53,7 +53,7 @@ Sets the visibility of a widget.
 
 ---
 
-#### `void` widget.active(`String` widgetName)
+#### `Maybe<bool>` widget.active(`String` widgetName)
 
 Returns whether the widget is visible.
 
@@ -65,7 +65,7 @@ Sets focus on the specified widget.
 
 ---
 
-#### `void` widget.hasFocus(`String` widgetName)
+#### `Maybe<bool>` widget.hasFocus(`String` widgetName)
 
 Returns whether the specified widget is currently focused.
 

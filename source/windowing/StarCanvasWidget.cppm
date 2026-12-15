@@ -86,6 +86,7 @@ public:
 
     void draw_drawable(Drawable drawable, Vec2F const& screenPos, float scale = 1,
                        Vec2F const& translation = Vec2F(), float finalScale = 1);
+    void reserve_drawables(std::size_t count);
     void draw_drawables(List<Drawable> drawables, Vec2F const& screenPos, float scale = 1,
                         Vec2F const& translation = Vec2F(), float finalScale = 1);
 

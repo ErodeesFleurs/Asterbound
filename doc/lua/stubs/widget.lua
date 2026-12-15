@@ -8,6 +8,7 @@ widget = {}
 ---@param audio string
 ---@param loops? number
 ---@param volume? number
+---@return userdata
 function widget.playSound(audio, loops, volume) end
 
 --- Returns the position of a widget. ---
@@ -37,6 +38,7 @@ function widget.setVisible(widgetName, visible) end
 
 --- Returns whether the widget is visible. ---
 ---@param widgetName string
+---@return boolean?
 function widget.active(widgetName) end
 
 --- Sets focus on the specified widget. ---
@@ -45,6 +47,7 @@ function widget.focus(widgetName) end
 
 --- Returns whether the specified widget is currently focused. ---
 ---@param widgetName string
+---@return boolean?
 function widget.hasFocus(widgetName) end
 
 --- Unsets focus on the specified focused widget. ---

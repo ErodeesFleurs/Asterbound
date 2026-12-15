@@ -118,6 +118,10 @@ public:
     [[nodiscard]] virtual std::expected<bool, StarException> contains_child(String const& name);
     [[nodiscard]] virtual std::expected<std::shared_ptr<Widget>, StarException>
     fetch_child(String const& name);
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
+    fetch_child_view(std::string_view path) const {
+        return lookup_(path, false);
+    }
     template <typename WidgetType>
     [[nodiscard]] std::expected<std::shared_ptr<WidgetType>, StarException>
     fetch_child(String const& name);

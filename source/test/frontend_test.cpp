@@ -6966,6 +6966,23 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(callbacks && lua->set_callbacks("widget", *callbacks));
     auto empty = lua->eval<bool>("return #widget.itemGridItems('grid') == 0");
     ASSERT_TRUE(empty && *empty);
+    ASSERT_TRUE(owner->add_child("23", std::make_shared<Widget>(**context)));
+    ASSERT_TRUE(owner->add_child("较长的控件路径用于测试名称借用", std::make_shared<Widget>(**context)));
+    auto capacities = lua->eval<bool>(R"LUA(
+        widget.setPosition(23, {4, 7})
+        assert(widget.getPosition("23")[1] == 4)
+        local path = "较长的控件路径用于测试名称借用"
+        widget.setPosition(path, {3, 9})
+        assert(widget.getPosition(path)[2] == 9)
+        widget.setItemGridItems("grid", {}, 5)
+        for _, size in ipairs({-1, 65537, math.maxinteger}) do
+            assert(not pcall(widget.setItemGridItems, "grid", {}, size))
+        end
+        return widget.active("missing") == nil and widget.getText("grid") == nil
+    )LUA");
+    ASSERT_TRUE(capacities && *capacities);
+    EXPECT_EQ(grid.bag_size(), 5u);
+    ASSERT_TRUE(grid.set_item_bag({}));
     auto standalone = ItemSlotWidget::create(**context, {}, {});
     ASSERT_TRUE(standalone);
     ASSERT_TRUE(owner->add_child("standalone", *standalone));
@@ -9825,6 +9842,10 @@ const GameTestRegistration CANVAS_HOST_LIFETIME(
             assert(not pcall(function()
                 surface:drawTriangles({{{0, 0}, {1, 0}, {1, 1}, {0, 1}}})
             end))
+            assert(not pcall(function()
+                surface:drawTriangles({{{0,0},{1,0},{0,1}}, {{0,0},{1,0}}})
+            end))
+            surface:drawTriangles({{{0,0},{1,0},{0,1}}})
             surface:drawText("x", pos, 12)
             surface:drawText("x", pos, {fontSize = 12})
             surface:pushClipRect({0, 0, 8, 8})
@@ -15405,6 +15426,9 @@ const GameTestRegistration PANE_LOOP_LIFETIME(
         ASSERT_TRUE((*pane)->displayed());
         auto played = lua->eval<bool>(R"LUA(
             local path = "/sfx/interface/voice_on.ogg"
+            local sound = pane.toWidget().playSound(path)
+            sound:setPosition({3, 7})
+            assert(sound:position()[2] == 7)
             pane.playSound(path, -1)
             pane.playSound(path, -1)
             assert(not pane.stopAllSounds("/different"))

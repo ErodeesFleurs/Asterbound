@@ -144,11 +144,15 @@ void CanvasWidget::draw_drawable(Drawable drawable, Vec2F const& screenPos, floa
                             translation, finalScale);
 }
 
-void CanvasWidget::draw_drawables(List<Drawable> drawables, Vec2F const& screenPos, float scale,
-                                  Vec2F const& translation, float finalScale) {
-    auto needed = renderOps_.size() + drawables.size();
+void CanvasWidget::reserve_drawables(std::size_t count) {
+    auto needed = renderOps_.size() + count;
     if (auto capacity = renderOps_.capacity(); needed > capacity)
         renderOps_.reserve(std::max(needed, std::min(capacity * 2, renderOps_.max_size())));
+}
+
+void CanvasWidget::draw_drawables(List<Drawable> drawables, Vec2F const& screenPos, float scale,
+                                  Vec2F const& translation, float finalScale) {
+    reserve_drawables(drawables.size());
     for (auto& drawable : drawables)
         renderOps_.emplace_back(std::in_place_type<DrawableOp>, std::move(drawable), screenPos,
                                 scale, translation, finalScale);

@@ -1,102 +1,34 @@
-import star.json_extra;
 import std;
 import star.algorithm;
-import star.memory;
+import star.format;
 import star.json;
-import star.id_map;
-import star.ordered_map;
-import star.lru_cache;
-import star.thread;
-import star.time;
+import star.json_extra;
 import star.random;
-import star.ttl_cache;
 import star.casting;
-import star.game_types;
-import star.strong_typedef;
-import star.rpc_promise;
 import star.vector;
 import star.rect;
-import star.bi_map;
-import star.a_star;
-import star.data_stream;
 import star.lua;
-import star.input_event;
+import star.lua_converters;
 import star.color;
-import star.font;
 import star.list;
-import star.image_processing;
-import star.hash;
 import star.string_view;
-import star.directives;
 import star.string;
 import star.text;
 import star.poly;
-import star.asset_path;
-import star.listener;
-import star.set;
-import star.audio;
 import star.map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.format;
-
-import star.lua_root;
 import star.lua_components;
-
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.tile_damage;
-import star.interaction_types;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.collision_block;
-import star.tile_entity;
-import star.tile_modification;
-import star.force_regions;
-import star.world;
-import star.physics_entity;
-import star.movement_controller;
-import star.platformer_astar_types;
-import star.anchorable_entity;
-
-import star.game_timers;
-import star.actor_movement_controller;
 import star.item;
 import star.item_descriptor;
 import star.item_database;
-import star.item_recipe;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.widget_parsing;
 import star.gui_reader;
+import star.drawable;
+import star.mixer;
+import star.gui_types;
+import star.text_painter;
 import star.widget_lua_bindings;
 import star.lua_game_converters;
 import star.canvas_widget;
@@ -126,6 +58,71 @@ namespace Star {
 
 namespace {
 
+constexpr std::size_t MAX_GRID_CAPACITY = 65536;
+// Only used as an argument of synchronous Lua callbacks. Numeric names need owned formatting.
+struct WidgetPath {
+    std::variant<std::string_view, String> value;
+    std::string_view view() const {
+        if (auto text = std::get_if<String>(&value))
+            return text->utf8();
+        return std::get<std::string_view>(value);
+    }
+};
+struct CanvasTriangles {
+    CanvasWidget::TriangleList values;
+};
+}  // namespace
+template <>
+struct LuaConverter<WidgetPath> {
+    static std::expected<std::optional<WidgetPath>, StarException> to(LuaStackValue v) {
+        if (v.is<LuaString>())
+            return WidgetPath{v.string_view().utf8()};
+        auto name = v.maybe_to<String>();
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        if (!*name)
+            return std::nullopt;
+        return WidgetPath{std::move(**name)};
+    }
+};
+template <>
+struct LuaConverter<CanvasTriangles> {
+    static std::expected<std::optional<CanvasTriangles>, StarException> to(LuaStackValue v) {
+        if (!v.is<LuaTable>())
+            return std::nullopt;
+        CanvasTriangles result;
+        auto read = v.iterate([&](LuaStackValue key,
+                                  LuaStackValue triangle) -> std::expected<bool, StarException> {
+            if (!key.is<LuaInt>() || !triangle.is<LuaTable>())
+                return std::unexpected(GuiException("Expected triangle array"));
+            std::array<Vec2F, 3> points;
+            std::size_t count{};
+            auto vertices =
+                triangle.iterate([&](LuaStackValue index,
+                                     LuaStackValue point) -> std::expected<bool, StarException> {
+                    if (!index.is<LuaInt>() || count == points.size())
+                        return std::unexpected(GuiException("Triangle must have exactly 3 sides"));
+                    auto vertex = point.maybe_to<Vec2F>();
+                    if (!vertex)
+                        return std::unexpected(std::move(vertex.error()));
+                    if (!*vertex)
+                        return std::unexpected(GuiException("Invalid triangle vertex"));
+                    points[count++] = **vertex;
+                    return true;
+                });
+            if (!vertices)
+                return std::unexpected(std::move(vertices.error()));
+            if (count != points.size())
+                return std::unexpected(GuiException("Triangle must have exactly 3 sides"));
+            result.values.emplace_back(points[0], points[1], points[2]);
+            return true;
+        });
+        if (!read)
+            return std::unexpected(std::move(read.error()));
+        return std::optional<CanvasTriangles>(std::move(result));
+    }
+};
+namespace {
 template <typename T, typename Function>
 [[nodiscard]] auto with_widget(std::weak_ptr<Widget> const& parent, String const& name,
                                Function&& function)
@@ -143,20 +140,29 @@ template <typename T, typename Function>
 
 std::expected<void, StarException> apply_button_images(ButtonWidget& button, Json const& images,
                                                        bool checked) {
-    auto base = images.get_string("base");
-    if (!base)
-        return std::unexpected(std::move(base.error()));
-    auto hover = images.get_string("hover", "");
-    if (!hover)
-        return std::unexpected(std::move(hover.error()));
-    auto pressed = images.get_string("pressed", "");
-    if (!pressed)
-        return std::unexpected(std::move(pressed.error()));
-    auto disabled = images.get_string("disabled", "");
-    if (!disabled)
-        return std::unexpected(std::move(disabled.error()));
-    return checked ? button.set_checked_images(*base, *hover, *pressed, *disabled)
-                   : button.set_images(*base, *hover, *pressed, *disabled);
+    auto object = images.object_ref();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    constexpr std::array<std::string_view, 4> keys{"base", "hover", "pressed", "disabled"};
+    String empty;
+    std::array fields{std::cref(empty), std::cref(empty), std::cref(empty), std::cref(empty)};
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        auto field = object->get().find_ref(keys[i]);
+        if (!field) {
+            if (!i)
+                return std::unexpected(GuiException("Missing base button image"));
+            continue;
+        }
+        if (i && field->get().is_type(Json::Type::Null))
+            continue;
+        auto text = field->get().string_ref();
+        if (!text)
+            return std::unexpected(std::move(text.error()));
+        fields[i] = *text;
+    }
+    auto const& [base, hover, pressed, disabled] = fields;
+    return checked ? button.set_checked_images(base, hover, pressed, disabled)
+                   : button.set_images(base, hover, pressed, disabled);
 }
 
 Vec4B canvas_color(std::optional<Color> const& color) {
@@ -186,6 +192,22 @@ std::expected<TextStyle, StarException> canvas_text_style(Json const& sizeOrStyl
     return style;
 }
 
+std::expected<void, StarException> draw_json(CanvasWidget& canvas, std::span<Json const> configs,
+                                             Vec2F position) {
+    auto metadata = canvas.context().root().image_metadata_database();
+    if (!metadata)
+        return std::unexpected(std::move(metadata.error()));
+    // Keep the successfully parsed prefix queued on error.
+    if (configs.size() > 1)
+        canvas.reserve_drawables(configs.size());
+    for (auto const& config : configs) {
+        auto drawable = Drawable::create(**metadata, config);
+        if (!drawable)
+            return std::unexpected(std::move(drawable.error()));
+        canvas.draw_drawable(std::move(*drawable), position);
+    }
+    return {};
+}
 struct RetireMemberCallback {
     std::reference_wrapper<std::optional<LuaFunction>> callback;
     void operator()() const {
@@ -294,37 +316,18 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                  [](CanvasWidget& canvas, Json config,
                                     std::optional<Vec2F> position)
                                      -> std::expected<void, StarException> {
-                                     auto metadata =
-                                         canvas.context().root().image_metadata_database();
-                                     if (!metadata)
-                                         return std::unexpected(std::move(metadata.error()));
-                                     auto drawable = Drawable::create(**metadata, config);
-                                     if (!drawable)
-                                         return std::unexpected(std::move(drawable.error()));
-                                     canvas.draw_drawable(std::move(*drawable),
-                                                          position.value_or(Vec2F()));
-                                     return {};
+                                     return draw_json(canvas, std::span<Json const>(&config, 1),
+                                                      position.value_or(Vec2F()));
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            registerCanvasMethod("drawJsonDrawables",
-                                 [](CanvasWidget& canvas, JsonArray configs,
-                                    std::optional<Vec2F> position)
-                                     -> std::expected<void, StarException> {
-                                     auto metadata =
-                                         canvas.context().root().image_metadata_database();
-                                     if (!metadata)
-                                         return std::unexpected(std::move(metadata.error()));
-                                     for (auto const& config : configs) {
-                                         auto drawable = Drawable::create(**metadata, config);
-                                         if (!drawable)
-                                             return std::unexpected(std::move(drawable.error()));
-                                         canvas.draw_drawable(std::move(*drawable),
-                                                              position.value_or(Vec2F()));
-                                     }
-                                     return {};
-                                 });
+    if (auto registered = registerCanvasMethod("drawJsonDrawables",
+                                               [](CanvasWidget& canvas, JsonArray configs,
+                                                  std::optional<Vec2F> position)
+                                                   -> std::expected<void, StarException> {
+                                                   return draw_json(canvas, configs,
+                                                                    position.value_or(Vec2F()));
+                                               });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -423,22 +426,10 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             registerCanvasMethod("drawTriangles",
-                                 [](CanvasWidget& canvas, List<PolyF> polygons,
-                                    std::optional<Color> color)
-                                     -> std::expected<void, StarException> {
-                                     List<std::tuple<Vec2F, Vec2F, Vec2F>> triangles;
-                                     triangles.reserve(polygons.size());
-                                     for (auto const& polygon : polygons) {
-                                         if (polygon.sides() != 3)
-                                             return std::unexpected(StarException(
-                                                 "Triangle must have exactly 3 sides"));
-                                         triangles.emplace_back(polygon.vertex(0),
-                                                                polygon.vertex(1),
-                                                                polygon.vertex(2));
-                                     }
-                                     canvas.draw_triangles(std::move(triangles),
+                                 [](CanvasWidget& canvas, CanvasTriangles triangles,
+                                    std::optional<Color> color) {
+                                     canvas.draw_triangles(std::move(triangles.values),
                                                            canvas_color(color));
-                                     return {};
                                  });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -475,31 +466,64 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
 }
 
 namespace lua_bindings {
+std::expected<std::shared_ptr<Widget>, StarException>
+add_widget(Widget& parent, GuiReader& reader, Json const& config,
+           std::optional<String> const& name) {
+    // Explicit names consume the same random draw as generated names.
+    auto id = parent.context().root().random().next_u64();
+    String generated;
+    if (!name)
+        generated = Star::to_string(id);
+    auto const& key = name ? *name : generated;
+    auto child = reader.make_single(key, config);
+    if (!child || !*child)
+        return child;
+    if (auto added = parent.add_child(key, *child); !added)
+        return std::unexpected(std::move(added.error()));
+    return child;
+}
 
 std::expected<LuaCallbacks, StarException>
 make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiReader> reader) {
     auto parentWidget = widget.weak_from_this();
-    if (!reader)
-        reader = std::make_shared<GuiReader>(context);
     LuaCallbacks callbacks;
+    callbacks.reserve(76);
+    auto bindChild = [&]<typename Function>(String name, Function action) {
+        auto guarded = [parentWidget, action = std::move(action)]<typename T, typename... Args>(
+                           std::type_identity<std::tuple<T&, Args...>>) mutable {
+            return [parentWidget, action = std::move(action)](WidgetPath const& path,
+                                                              Args... args) mutable
+                       -> std::invoke_result_t<Function&, T&, Args...> {
+                auto owner = parentWidget.lock();
+                if (!owner)
+                    return std::unexpected(GuiException("Widget callback target no longer exists"));
+                auto child = owner->fetch_child_view(path.view());
+                if (!child)
+                    return std::unexpected(std::move(child.error()));
+                if (!*child)
+                    return {};
+                auto target = as_ref<T>(**child);
+                if (!target)
+                    return {};
+                return std::invoke(action, target->get(), std::forward<Args>(args)...);
+            };
+        }(std::type_identity<typename FunctionTraits<Function>::ArgumentTypes>{});
+        return callbacks.register_callback(std::move(name), std::move(guarded));
+    };
     if (auto registered =
-            callbacks.register_callback("playSound",
-                                        [parentWidget](String const& audio,
-                                                       std::optional<int> loops,
-                                                       std::optional<float> volume)
-                                            -> std::expected<void, StarException> {
-                                            auto owner = parentWidget.lock();
-                                            if (!owner)
-                                                return std::unexpected(GuiException(
-                                                    "Widget callback target no longer exists"));
-                                            auto played =
-                                                owner->context().play_audio(audio,
-                                                                            loops.value_or(0),
-                                                                            volume.value_or(1.0f));
-                                            if (!played)
-                                                return std::unexpected(std::move(played.error()));
-                                            return {};
-                                        });
+            callbacks
+                .register_callback("playSound",
+                                   [parentWidget](String const& audio, std::optional<int> loops,
+                                                  std::optional<float> volume)
+                                       -> std::expected<std::shared_ptr<AudioInstance>,
+                                                        StarException> {
+                                       auto owner = parentWidget.lock();
+                                       if (!owner)
+                                           return std::unexpected(GuiException(
+                                               "Widget callback target no longer exists"));
+                                       return owner->context().play_audio(audio, loops.value_or(0),
+                                                                          volume.value_or(1.0f));
+                                   });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered = callbacks.register_callback(
@@ -520,190 +544,103 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("getPosition",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<std::optional<Vec2I>, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<std::optional<Vec2I>,
-                                                                             StarException> {
-                                                            return widget->relative_position();
-                                                        });
-                                        });
+            bindChild("getPosition",
+                      [](Widget& widget) -> std::expected<std::optional<Vec2I>, StarException> {
+                          return widget.relative_position();
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setPosition",
-                                        [parentWidget](String const& widgetName,
-                                                       Vec2I const& position)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            widget->set_position(position);
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("setPosition",
+                      [](Widget& widget,
+                         Vec2I const& position) -> std::expected<void, StarException> {
+                          widget.set_position(position);
+                          return {};
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("getSize",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<std::optional<Vec2I>, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<std::optional<Vec2I>,
-                                                                             StarException> {
-                                                            return widget->size();
-                                                        });
-                                        });
+            bindChild("getSize",
+                      [](Widget& widget) -> std::expected<std::optional<Vec2I>, StarException> {
+                          return widget.size();
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setSize",
-                                        [parentWidget](String const& widgetName, Vec2I const& size)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            widget->set_size(size);
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("setSize",
+                      [](Widget& widget, Vec2I const& size) -> std::expected<void, StarException> {
+                          widget.set_size(size);
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setDrawingOffset",
+                                    [](Widget& widget,
+                                       Vec2I const& offset) -> std::expected<void, StarException> {
+                                        widget.set_drawing_offset(offset);
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setDrawingOffset",
-                                        [parentWidget](String const& widgetName,
-                                                       Vec2I const& offset)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            widget->set_drawing_offset(offset);
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("setScissoringEnabled",
+                      [](Widget& widget, bool enabled) -> std::expected<void, StarException> {
+                          if (enabled)
+                              widget.enable_scissoring();
+                          else
+                              widget.disable_scissoring();
+                          return {};
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setScissoringEnabled",
-                                        [parentWidget](String const& widgetName, bool enabled)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            if (enabled)
-                                                                widget->enable_scissoring();
-                                                            else
-                                                                widget->disable_scissoring();
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("setVisible",
+                      [](Widget& widget, bool visible) -> std::expected<void, StarException> {
+                          return widget.set_visibility(visible);
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setVisible",
-                                        [parentWidget](String const& widgetName, bool visible)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            return widget->set_visibility(visible);
-                                                        });
-                                        });
+            bindChild("active",
+                      [](Widget& widget) -> std::expected<std::optional<bool>, StarException> {
+                          return widget.active();
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("focus",
+                                    [](Widget& widget) -> std::expected<void, StarException> {
+                                        return widget.focus();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("active",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<std::optional<bool>, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<std::optional<bool>,
-                                                                             StarException> {
-                                                            return widget->active();
-                                                        });
-                                        });
+            bindChild("hasFocus",
+                      [](Widget& widget) -> std::expected<std::optional<bool>, StarException> {
+                          auto focused = widget.has_focus();
+                          if (!focused)
+                              return std::unexpected(std::move(focused.error()));
+                          return *focused;
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("blur",
+                                    [](Widget& widget) -> std::expected<void, StarException> {
+                                        return widget.blur();
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("getData",
+                                    [](Widget& widget) -> std::expected<Json, StarException> {
+                                        return widget.data();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("focus",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            return widget->focus();
-                                                        });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("hasFocus",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<std::optional<bool>, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<std::optional<bool>,
-                                                                             StarException> {
-                                                            auto focused = widget->has_focus();
-                                                            if (!focused)
-                                                                return std::unexpected(
-                                                                    std::move(focused.error()));
-                                                            return *focused;
-                                                        });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("blur",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            return widget->blur();
-                                                        });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("getData",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<Json, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<Json, StarException> {
-                                                            return widget->data();
-                                                        });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("setData",
-                                        [parentWidget](String const& widgetName, Json const& data)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            widget->set_data(data);
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("setData",
+                      [](Widget& widget, Json const& data) -> std::expected<void, StarException> {
+                          widget.set_data(data);
+                          return {};
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -720,185 +657,88 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("inMember",
-                                        [parentWidget](String const& widgetName,
-                                                       Vec2I const& position)
-                                            -> std::expected<std::optional<bool>, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<std::optional<bool>,
-                                                                             StarException> {
-                                                            return widget->in_member(position);
-                                                        });
-                                        });
+    if (auto registered = bindChild("inMember",
+                                    [](Widget& widget, Vec2I const& position)
+                                        -> std::expected<std::optional<bool>, StarException> {
+                                        return widget.in_member(position);
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("addChild",
+                                    [reader = std::move(reader),
+                                     &context](Widget& parent, Json const& config,
+                                               std::optional<String> const& name) mutable
+                                        -> std::expected<void, StarException> {
+                                        if (!reader)
+                                            reader = std::make_shared<GuiReader>(context);
+                                        auto added = add_widget(parent, *reader, config, name);
+                                        if (!added)
+                                            return std::unexpected(std::move(added.error()));
+                                        return {};
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("removeAllChildren",
+                                    [](Widget& widget) -> std::expected<void, StarException> {
+                                        widget.remove_all_children();
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("addChild",
-                                        [parentWidget,
-                                         reader](String const& widgetName, Json const& config,
-                                                 std::optional<String> const& childName)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            auto const id =
-                                                                widget->context().root().random().next_u64();
-                                                            String generated;
-                                                            if (!childName)
-                                                                generated = Star::to_string(id);
-                                                            auto const& name = childName ? *childName : generated;
-                                                            auto child =
-                                                                reader->make_single(name, config);
-                                                            if (!child)
-                                                                return std::unexpected(
-                                                                    std::move(child.error()));
-                                                            if (*child)
-                                                                return widget
-                                                                    ->add_child(name,
-                                                                                std::move(*child));
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("removeChild",
+                      [](Widget& widget,
+                         String const& childName) -> std::expected<void, StarException> {
+                          widget.remove_child(childName);
+                          return {};
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("removeAllChildren",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            widget->remove_all_children();
-                                                            return {};
-                                                        });
-                                        });
+    if (auto registered = bindChild("setHint",
+                                    [](TextBoxWidget& widget,
+                                       String const& hint) -> std::expected<void, StarException> {
+                                        widget.set_hint(hint);
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("removeChild",
-                                        [parentWidget](String const& widgetName,
-                                                       String const& childName)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            widget->remove_child(childName);
-                                                            return {};
-                                                        });
-                                        });
+    if (auto registered = bindChild("getHint",
+                                    [](TextBoxWidget& widget)
+                                        -> std::expected<std::optional<String>, StarException> {
+                                        return widget.get_hint();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setHint",
-                                   [parentWidget](String const& widgetName, String const& hint)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           TextBoxWidget>(parentWidget, widgetName,
-                                                          [&](std::shared_ptr<TextBoxWidget> widget)
-                                                              -> std::expected<void,
-                                                                               StarException> {
-                                                              widget->set_hint(hint);
-                                                              return {};
-                                                          });
-                                   });
+    if (auto registered = bindChild("setCursorPosition",
+                                    [](TextBoxWidget& widget,
+                                       int position) -> std::expected<void, StarException> {
+                                        return widget.set_cursor_position(position);
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("getHint",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<String>, StarException> {
-                                       return with_widget<
-                                           TextBoxWidget>(parentWidget, widgetName,
-                                                          [&](std::shared_ptr<TextBoxWidget> widget)
-                                                              -> std::expected<
-                                                                  std::optional<String>,
-                                                                  StarException> {
-                                                              return widget->get_hint();
-                                                          });
-                                   });
+    if (auto registered = bindChild("getCursorPosition",
+                                    [](TextBoxWidget& widget)
+                                        -> std::expected<std::optional<int>, StarException> {
+                                        return widget.get_cursor_position();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setCursorPosition",
-                                   [parentWidget](String const& widgetName, int position)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           TextBoxWidget>(parentWidget, widgetName,
-                                                          [&](std::shared_ptr<TextBoxWidget> widget)
-                                                              -> std::expected<void,
-                                                                               StarException> {
-                                                              return widget->set_cursor_position(
-                                                                  position);
-                                                          });
-                                   });
+    if (auto registered = bindChild("setTextEditorRendering",
+                                    [](TextBoxWidget& editor,
+                                       bool enabled) -> std::expected<void, StarException> {
+                                        editor.set_editor_rendering(enabled);
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("getCursorPosition",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<int>, StarException> {
-                                       return with_widget<
-                                           TextBoxWidget>(parentWidget, widgetName,
-                                                          [&](std::shared_ptr<TextBoxWidget> widget)
-                                                              -> std::expected<std::optional<int>,
-                                                                               StarException> {
-                                                              return widget->get_cursor_position();
-                                                          });
-                                   });
+    if (auto registered = bindChild("getTextEditorState",
+                                    [](TextBoxWidget& editor) { return editor.editor_state(); });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setTextEditorRendering",
-                                   [parentWidget](String const& name, bool enabled)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           TextBoxWidget>(parentWidget, name,
-                                                          [&](std::shared_ptr<TextBoxWidget> editor)
-                                                              -> std::expected<void,
-                                                                               StarException> {
-                                                              editor->set_editor_rendering(enabled);
-                                                              return {};
-                                                          });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("getTextEditorState",
-                                        [parentWidget](String const& name)
-                                            -> std::expected<Json, StarException> {
-                                            return with_widget<
-                                                TextBoxWidget>(parentWidget, name,
-                                                               [&](std::shared_ptr<TextBoxWidget>
-                                                                       editor) {
-                                                                   return editor->editor_state();
-                                                               });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("setTextSelection",
-                                        [parentWidget](String const& name, int anchor, int cursor)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                TextBoxWidget>(parentWidget, name,
-                                                               [&](std::shared_ptr<TextBoxWidget>
-                                                                       editor) {
-                                                                   return editor
-                                                                       ->set_selection(anchor,
-                                                                                       cursor);
-                                                               });
-                                        });
+    if (auto registered = bindChild("setTextSelection",
+                                    [](TextBoxWidget& editor, int anchor, int cursor) {
+                                        return editor.set_selection(anchor, cursor);
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -913,568 +753,319 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
                                                             if (auto label =
-                                                                    as<LabelWidget>(widget))
-                                                                return label->set_text_style(
+                                                                    as_ref<LabelWidget>(*widget))
+                                                                return label->get().set_text_style(
                                                                     *style);
                                                             if (auto editor =
-                                                                    as<TextBoxWidget>(widget))
-                                                                editor->set_text_style(*style);
+                                                                    as_ref<TextBoxWidget>(*widget))
+                                                                editor->get().set_text_style(
+                                                                    *style);
                                                             return {};
                                                         });
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("getText",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<std::optional<String>,
-                                                                             StarException> {
-                                                            if (auto label =
-                                                                    as<LabelWidget>(widget))
-                                                                return label->text();
-                                                            if (auto button =
-                                                                    as<ButtonWidget>(widget))
-                                                                return button->get_text();
-                                                            if (auto textBox =
-                                                                    as<TextBoxWidget>(widget))
-                                                                return textBox->get_text();
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("getText",
+                      [](Widget& widget) -> std::expected<std::optional<String>, StarException> {
+                          if (auto label = as_ref<LabelWidget>(widget))
+                              return label->get().text();
+                          if (auto button = as_ref<ButtonWidget>(widget))
+                              return button->get().get_text();
+                          if (auto textBox = as_ref<TextBoxWidget>(widget))
+                              return textBox->get().get_text();
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            bindChild("setText",
+                      [](Widget& widget, String text) -> std::expected<void, StarException> {
+                          if (auto label = as_ref<LabelWidget>(widget))
+                              return label->get().set_text(std::move(text));
+                          if (auto button = as_ref<ButtonWidget>(widget))
+                              button->get().set_text(text);
+                          else if (auto textBox = as_ref<TextBoxWidget>(widget)) {
+                              auto changed = textBox->get().set_text(text);
+                              if (!changed)
+                                  return std::unexpected(std::move(changed.error()));
+                          }
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            bindChild("setTextCharLimit",
+                      [](LabelWidget& label,
+                         std::optional<LuaInt> limit) -> std::expected<void, StarException> {
+                          if (limit && !std::in_range<unsigned>(*limit))
+                              return std::unexpected(GuiException("Invalid text character limit"));
+                          return label.set_text_char_limit(std::optional<unsigned>(limit));
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            bindChild("setProgressColor",
+                      [](ProgressWidget& progress, Color color, std::optional<Color> mix,
+                         std::optional<float> amount) -> std::expected<void, StarException> {
+                          progress.set_color(mix ? color.mix(*mix, amount.value_or(0)) : color);
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setProgressOverlay",
+                                    [](ProgressWidget& progress,
+                                       String const& image) -> std::expected<void, StarException> {
+                                        progress.set_overlay(image);
+                                        return {};
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            bindChild("setPortraitEntity",
+                      [](PortraitWidget& portrait, std::optional<LuaUserData> const& handle)
+                          -> std::expected<void, StarException> {
+                          if (!handle)
+                              return portrait.set_entity({});
+                          auto entity = handle->get<std::shared_ptr<PortraitEntity>>();
+                          if (!entity)
+                              return std::unexpected(std::move(entity.error()));
+                          return portrait.set_entity(entity->get());
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
             callbacks
-                .register_callback("setText",
-                                   [parentWidget](String const& widgetName, String const& text)
+                .register_callback("setFontColor",
+                                   [parentWidget](String const& widgetName, Color color,
+                                                  std::optional<float> alpha)
                                        -> std::expected<void, StarException> {
+                                       if (alpha && !is_finite(*alpha))
+                                           return std::unexpected(GuiException("Non-finite alpha"));
+                                       if (alpha)
+                                           color.set_alpha_f(*alpha);
                                        return with_widget<
                                            Widget>(parentWidget, widgetName,
                                                    [&](std::shared_ptr<Widget> widget)
                                                        -> std::expected<void, StarException> {
-                                                       if (auto label = as<LabelWidget>(widget))
-                                                           return label->set_text(text);
-                                                       if (auto button = as<ButtonWidget>(widget))
-                                                           button->set_text(text);
+                                                       if (auto label =
+                                                               as_ref<LabelWidget>(*widget))
+                                                           label->get().set_color(color);
+                                                       else if (auto button =
+                                                                    as_ref<ButtonWidget>(*widget))
+                                                           button->get().set_font_color(color);
                                                        else if (auto textBox =
-                                                                    as<TextBoxWidget>(widget)) {
-                                                           auto changed = textBox->set_text(text);
-                                                           if (!changed)
-                                                               return std::unexpected(
-                                                                   std::move(changed.error()));
-                                                       }
+                                                                    as_ref<TextBoxWidget>(*widget))
+                                                           textBox->get().set_color(color);
                                                        return {};
                                                    });
                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setTextCharLimit",
-                                   [parentWidget](String const& name, std::optional<unsigned> limit)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           LabelWidget>(parentWidget, name,
-                                                        [&](std::shared_ptr<LabelWidget> label) {
-                                                            return label->set_text_char_limit(
-                                                                limit);
-                                                        });
-                                   });
+    if (auto registered = bindChild("setImage",
+                                    [](ImageWidget& widget,
+                                       String const& image) -> std::expected<void, StarException> {
+                                        return widget.set_image(image);
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setProgressColor",
-                                   [parentWidget](String const& name, Color color,
-                                                  std::optional<Color> mix,
-                                                  std::optional<float> amount)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ProgressWidget>(parentWidget, name,
-                                                           [&](std::shared_ptr<ProgressWidget>
-                                                                   progress)
-                                                               -> std::expected<void,
-                                                                                StarException> {
-                                                               progress->set_color(
-                                                                   mix ? color.mix(*mix,
-                                                                                   amount.value_or(
-                                                                                       0))
-                                                                       : color);
-                                                               return {};
-                                                           });
-                                   });
+            bindChild("setImageScale",
+                      [](ImageWidget& widget, float scale) -> std::expected<void, StarException> {
+                          return widget.set_scale(scale);
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setImageRotation",
+                                    [](ImageWidget& widget,
+                                       float rotation) -> std::expected<void, StarException> {
+                                        return widget.set_rotation(rotation);
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setProgressOverlay",
-                                        [parentWidget](String const& name, String const& image)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                ProgressWidget>(parentWidget, name,
-                                                                [&](std::shared_ptr<ProgressWidget>
-                                                                        progress)
-                                                                    -> std::expected<
-                                                                        void, StarException> {
-                                                                    progress->set_overlay(image);
-                                                                    return {};
-                                                                });
-                                        });
+            bindChild("setButtonEnabled",
+                      [](ButtonWidget& widget, bool enabled) -> std::expected<void, StarException> {
+                          widget.set_enabled(enabled);
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setButtonImage",
+                                    [](ButtonWidget& widget,
+                                       String const& image) -> std::expected<void, StarException> {
+                                        return widget.set_images(image);
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setButtonImages",
+                                    [](ButtonWidget& button, Json const& images) {
+                                        return apply_button_images(button, images, false);
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setButtonCheckedImages",
+                                    [](ButtonWidget& button, Json const& images) {
+                                        return apply_button_images(button, images, true);
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setButtonOverlayImage",
+                                    [](ButtonWidget& widget,
+                                       String const& image) -> std::expected<void, StarException> {
+                                        widget.set_overlay_image(image);
+                                        return {};
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("getChecked",
+                                    [](ButtonWidget& widget)
+                                        -> std::expected<std::optional<bool>, StarException> {
+                                        return widget.is_checked();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setPortraitEntity",
-                                   [parentWidget](String const& name,
-                                                  std::optional<LuaUserData> const& handle)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<PortraitWidget>(
-                                           parentWidget, name,
-                                           [&](std::shared_ptr<PortraitWidget> portrait)
-                                               -> std::expected<void, StarException> {
-                                               if (!handle)
-                                                   return portrait->set_entity({});
-                                               auto entity =
-                                                   handle->get<std::shared_ptr<PortraitEntity>>();
-                                               if (!entity)
-                                                   return std::unexpected(std::move(entity.error()));
-                                               return portrait->set_entity(entity->get());
-                                           });
-                                   });
+            bindChild("setChecked",
+                      [](ButtonWidget& widget, bool checked) -> std::expected<void, StarException> {
+                          widget.set_checked(checked);
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("getSelectedOption",
+                                    [](ButtonGroupWidget& group)
+                                        -> std::expected<std::optional<int>, StarException> {
+                                        return group.checked_id();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setFontColor",
-                                        [parentWidget](String const& widgetName, Color color,
-                                                       std::optional<float> alpha)
-                                            -> std::expected<void, StarException> {
-                                            if (alpha)
-                                                color.set_alpha_f(*alpha);
-                                            return with_widget<
-                                                Widget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<Widget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            if (auto label =
-                                                                    as<LabelWidget>(widget))
-                                                                label->set_color(color);
-                                                            else if (auto button =
-                                                                         as<ButtonWidget>(widget))
-                                                                button->set_font_color(color);
-                                                            else if (auto textBox =
-                                                                         as<TextBoxWidget>(widget))
-                                                                textBox->set_color(color);
-                                                            return {};
-                                                        });
-                                        });
+            bindChild("getSelectedData",
+                      [](ButtonGroupWidget& group) -> std::expected<Json, StarException> {
+                          if (auto button = group.checked_button())
+                              return button->get().data();
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setSelectedOption",
+                                    [](ButtonGroupWidget& group, std::optional<int> index) {
+                                        return group.select(index.value_or(ButtonGroup::NO_BUTTON));
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setOptionEnabled",
+                                    [](ButtonGroupWidget& group, int index,
+                                       bool enabled) -> std::expected<void, StarException> {
+                                        if (auto button = group.button(index))
+                                            button->get().set_enabled(enabled);
+                                        return {};
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setOptionVisible",
+                                    [](ButtonGroupWidget& group, int index,
+                                       bool visible) -> std::expected<void, StarException> {
+                                        if (auto button = group.button(index))
+                                            return button->get().set_visibility(visible);
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setImage",
-                                   [parentWidget](String const& widgetName, String const& image)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ImageWidget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<ImageWidget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            return widget->set_image(image);
-                                                        });
-                                   });
+            bindChild("setProgress",
+                      [](ProgressWidget& widget,
+                         float const& value) -> std::expected<void, StarException> {
+                          if (!is_finite(value))
+                              return std::unexpected(GuiException("Non-finite progress"));
+                          widget.set_current_progress_level(value);
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setSliderEnabled",
+                                    [](SliderBarWidget& widget,
+                                       bool enabled) -> std::expected<void, StarException> {
+                                        widget.set_enabled(enabled);
+                                        return {};
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("getSliderValue",
+                                    [](SliderBarWidget& widget)
+                                        -> std::expected<std::optional<int>, StarException> {
+                                        return widget.val();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setImageScale",
-                                   [parentWidget](String const& widgetName, float scale)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ImageWidget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<ImageWidget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            return widget->set_scale(scale);
-                                                        });
-                                   });
+            bindChild("setSliderValue",
+                      [](SliderBarWidget& widget, int value) -> std::expected<void, StarException> {
+                          return widget.set_val(value);
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setImageRotation",
-                                   [parentWidget](String const& widgetName, float rotation)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ImageWidget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<ImageWidget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            return widget->set_rotation(rotation);
-                                                        });
-                                   });
+            bindChild("setSliderRange",
+                      [](SliderBarWidget& widget, LuaInt min, LuaInt max,
+                         std::optional<LuaInt> delta) -> std::expected<void, StarException> {
+                          if (!std::in_range<int>(min) || !std::in_range<int>(max) ||
+                              !std::in_range<int>(delta.value_or(1)))
+                              return std::unexpected(GuiException("Slider range out of bounds"));
+                          return widget.set_range(static_cast<int>(min), static_cast<int>(max),
+                                                  static_cast<int>(delta.value_or(1)));
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setButtonEnabled",
-                                   [parentWidget](String const& widgetName, bool enabled)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ButtonWidget>(parentWidget, widgetName,
-                                                         [&](std::shared_ptr<ButtonWidget> widget)
-                                                             -> std::expected<void, StarException> {
-                                                             widget->set_enabled(enabled);
-                                                             return {};
-                                                         });
-                                   });
+    if (auto registered = bindChild("clearListItems",
+                                    [](ListWidget& widget) -> std::expected<void, StarException> {
+                                        return widget.clear();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setButtonImage",
-                                   [parentWidget](String const& widgetName, String const& image)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ButtonWidget>(parentWidget, widgetName,
-                                                         [&](std::shared_ptr<ButtonWidget> widget)
-                                                             -> std::expected<void, StarException> {
-                                                             return widget->set_images(image);
-                                                         });
-                                   });
+    if (auto registered = bindChild("addListItem",
+                                    [](ListWidget& widget)
+                                        -> std::expected<std::optional<String>, StarException> {
+                                        auto item = widget.add_item();
+                                        if (!item)
+                                            return std::unexpected(std::move(item.error()));
+                                        return (*item)->name();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setButtonImages",
-                                   [parentWidget](String const& name, Json const& images) {
-                                       return with_widget<
-                                           ButtonWidget>(parentWidget, name,
-                                                         [&](auto const& button) {
-                                                             return apply_button_images(*button,
-                                                                                        images,
-                                                                                        false);
-                                                         });
-                                   });
+    if (auto registered = bindChild("removeListItem",
+                                    [](ListWidget& widget,
+                                       std::size_t index) -> std::expected<void, StarException> {
+                                        return widget.remove_item(index);
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setButtonCheckedImages",
-                                   [parentWidget](String const& name, Json const& images) {
-                                       return with_widget<
-                                           ButtonWidget>(parentWidget, name,
-                                                         [&](auto const& button) {
-                                                             return apply_button_images(*button,
-                                                                                        images,
-                                                                                        true);
-                                                         });
-                                   });
+    if (auto registered = bindChild("getListSelected",
+                                    [](ListWidget& widget)
+                                        -> std::expected<std::optional<String>, StarException> {
+                                        if (auto selected = widget.selected_widget())
+                                            return selected->name();
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setButtonOverlayImage",
-                                   [parentWidget](String const& widgetName, String const& image)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ButtonWidget>(parentWidget, widgetName,
-                                                         [&](std::shared_ptr<ButtonWidget> widget)
-                                                             -> std::expected<void, StarException> {
-                                                             widget->set_overlay_image(image);
-                                                             return {};
-                                                         });
-                                   });
+    if (auto registered = bindChild("setListSelected",
+                                    [](ListWidget& widget,
+                                       String const& name) -> std::expected<void, StarException> {
+                                        auto selected = widget.fetch_child(name);
+                                        if (!selected)
+                                            return std::unexpected(std::move(selected.error()));
+                                        if (*selected)
+                                            return widget.set_selected_widget(*selected);
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("getChecked",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<bool>, StarException> {
-                                       return with_widget<
-                                           ButtonWidget>(parentWidget, widgetName,
-                                                         [&](std::shared_ptr<ButtonWidget> widget)
-                                                             -> std::expected<std::optional<bool>,
-                                                                              StarException> {
-                                                             return widget->is_checked();
-                                                         });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setChecked",
-                                   [parentWidget](String const& widgetName, bool checked)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ButtonWidget>(parentWidget, widgetName,
-                                                         [&](std::shared_ptr<ButtonWidget> widget)
-                                                             -> std::expected<void, StarException> {
-                                                             widget->set_checked(checked);
-                                                             return {};
-                                                         });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("getSelectedOption",
-                                        [parentWidget](String const& name) {
-                                            return with_widget<
-                                                ButtonGroupWidget>(parentWidget, name,
-                                                                   [](auto const& group)
-                                                                       -> std::expected<
-                                                                           std::optional<int>,
-                                                                           StarException> {
-                                                                       return group->checked_id();
-                                                                   });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("getSelectedData",
-                                   [parentWidget](String const& name) {
-                                       return with_widget<
-                                           ButtonGroupWidget>(parentWidget, name,
-                                                              [](auto const& group)
-                                                                  -> std::expected<Json,
-                                                                                   StarException> {
-                                                                  if (auto button =
-                                                                          group->checked_button())
-                                                                      return button->get().data();
-                                                                  return {};
-                                                              });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setSelectedOption",
-                                   [parentWidget](String const& name, std::optional<int> index) {
-                                       return with_widget<
-                                           ButtonGroupWidget>(parentWidget, name,
-                                                              [&](auto const& group) {
-                                                                  return group->select(
-                                                                      index.value_or(
-                                                                          ButtonGroup::NO_BUTTON));
-                                                              });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setOptionEnabled",
-                                   [parentWidget](String const& name, int index, bool enabled) {
-                                       return with_widget<
-                                           ButtonGroupWidget>(parentWidget, name,
-                                                              [&](auto const& group)
-                                                                  -> std::expected<void,
-                                                                                   StarException> {
-                                                                  if (auto button =
-                                                                          group->button(index))
-                                                                      button->get().set_enabled(
-                                                                          enabled);
-                                                                  return {};
-                                                              });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setOptionVisible",
-                                   [parentWidget](String const& name, int index, bool visible) {
-                                       return with_widget<
-                                           ButtonGroupWidget>(parentWidget, name,
-                                                              [&](auto const& group)
-                                                                  -> std::expected<void,
-                                                                                   StarException> {
-                                                                  if (auto button =
-                                                                          group->button(index))
-                                                                      return button->get()
-                                                                          .set_visibility(visible);
-                                                                  return {};
-                                                              });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setProgress",
-                                   [parentWidget](String const& widgetName, float const& value) {
-                                       return with_widget<ProgressWidget>(
-                                           parentWidget, widgetName,
-                                           [&](auto const& widget) -> std::expected<void, StarException> {
-                                               widget->set_current_progress_level(value);
-                                               return {};
-                                           });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setSliderEnabled",
-                                   [parentWidget](String const& widgetName, bool enabled)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           SliderBarWidget>(parentWidget, widgetName,
-                                                            [&](std::shared_ptr<SliderBarWidget>
-                                                                    widget)
-                                                                -> std::expected<void,
-                                                                                 StarException> {
-                                                                widget->set_enabled(enabled);
-                                                                return {};
-                                                            });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("getSliderValue",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<int>, StarException> {
-                                       return with_widget<
-                                           SliderBarWidget>(parentWidget, widgetName,
-                                                            [&](std::shared_ptr<SliderBarWidget>
-                                                                    widget)
-                                                                -> std::expected<std::optional<int>,
-                                                                                 StarException> {
-                                                                return widget->val();
-                                                            });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setSliderValue",
-                                   [parentWidget](String const& widgetName,
-                                                  int value) -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           SliderBarWidget>(parentWidget, widgetName,
-                                                            [&](std::shared_ptr<SliderBarWidget>
-                                                                    widget)
-                                                                -> std::expected<void,
-                                                                                 StarException> {
-                                                                return widget->set_val(value);
-                                                            });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setSliderRange",
-                                   [parentWidget](String const& widgetName, int min, int max,
-                                                  std::optional<int> delta)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           SliderBarWidget>(parentWidget, widgetName,
-                                                            [&](std::shared_ptr<SliderBarWidget>
-                                                                    widget)
-                                                                -> std::expected<void,
-                                                                                 StarException> {
-                                                                return widget
-                                                                    ->set_range(min, max,
-                                                                                delta.value_or(1));
-                                                            });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("clearListItems",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ListWidget>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ListWidget> widget)
-                                                           -> std::expected<void, StarException> {
-                                                           return widget->clear();
-                                                       });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("addListItem",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<String>, StarException> {
-                                       return with_widget<
-                                           ListWidget>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ListWidget> widget)
-                                                           -> std::expected<std::optional<String>,
-                                                                            StarException> {
-                                                           auto item = widget->add_item();
-                                                           if (!item)
-                                                               return std::unexpected(
-                                                                   std::move(item.error()));
-                                                           return (*item)->name();
-                                                       });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("removeListItem",
-                                   [parentWidget](String const& widgetName, std::size_t index)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ListWidget>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ListWidget> widget)
-                                                           -> std::expected<void, StarException> {
-                                                           return widget->remove_item(index);
-                                                       });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("getListSelected",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<String>, StarException> {
-                                       return with_widget<
-                                           ListWidget>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ListWidget> widget)
-                                                           -> std::expected<std::optional<String>,
-                                                                            StarException> {
-                                                           if (auto selected = widget->selected_widget())
-                                                               return selected->name();
-                                                           return {};
-                                                       });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setListSelected",
-                                   [parentWidget](String const& widgetName, String const& name)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ListWidget>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ListWidget> widget)
-                                                           -> std::expected<void, StarException> {
-                                                           auto selected =
-                                                               widget->fetch_child(name);
-                                                           if (!selected)
-                                                               return std::unexpected(
-                                                                   std::move(selected.error()));
-                                                           if (*selected)
-                                                               return widget->set_selected_widget(
-                                                                   *selected);
-                                                           return {};
-                                                       });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("clearListSelected",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ListWidget>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ListWidget> widget)
-                                                           -> std::expected<void, StarException> {
-                                                           return widget->clear_selected();
-                                                       });
-                                   });
+    if (auto registered = bindChild("clearListSelected",
+                                    [](ListWidget& widget) -> std::expected<void, StarException> {
+                                        return widget.clear_selected();
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered = callbacks.register_callback(
@@ -1518,303 +1109,185 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("refreshLayout",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<Layout>(parentWidget, widgetName,
-                                                                       [](std::shared_ptr<Layout>
-                                                                              widget) {
-                                                                           return widget->update(0);
-                                                                       });
-                                        });
+            bindChild("refreshLayout", [](Layout& widget) { return widget.update(0); });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setImageDrawables",
-                                   [parentWidget](String const& widgetName,
-                                                  List<Drawable> drawables,
-                                                  std::optional<Vec2F> scale)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ImageWidget>(parentWidget, widgetName,
-                                                        [&](std::shared_ptr<ImageWidget> widget)
-                                                            -> std::expected<void, StarException> {
-                                                            if (scale)
-                                                                Drawable::scale_all(drawables,
-                                                                                    *scale);
-                                                            return widget->set_drawables(
-                                                                std::move(drawables));
-                                                        });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback(
-            "setItemGridItems",
-            [parentWidget](String const& widgetName, JsonArray const& items,
-                           std::optional<std::size_t> size) -> std::expected<void, StarException> {
-                return with_widget<
-                    ItemGridWidget>(parentWidget, widgetName,
-                                    [&](std::shared_ptr<ItemGridWidget> widget)
-                                        -> std::expected<void, StarException> {
-                                        auto database = widget->context().root().item_database();
-                                        if (!database)
-                                            return std::unexpected(std::move(database.error()));
-                                        auto bag =
-                                            std::make_shared<ItemBag>(widget->context().root(),
-                                                                      size.value_or(
-                                                                          widget->item_slots()));
-                                        for (auto const& descriptor : items) {
-                                            auto item = (*database)->from_json(descriptor);
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            auto added = bag->add_items(std::move(*item));
-                                            if (!added)
-                                                return std::unexpected(std::move(added.error()));
-                                        }
-                                        return widget->set_item_bag(std::move(bag));
-                                    });
-            });
+            bindChild("setImageDrawables",
+                      [](ImageWidget& widget, List<Drawable> drawables,
+                         std::optional<Vec2F> scale) -> std::expected<void, StarException> {
+                          if (scale)
+                              Drawable::scale_all(drawables, *scale);
+                          return widget.set_drawables(std::move(drawables));
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("itemGridItems",
-                                        [parentWidget](String const& widgetName)
-                                            -> std::expected<Json, StarException> {
-                                            return with_widget<
-                                                ItemGridWidget>(parentWidget, widgetName,
-                                                                [&](std::shared_ptr<ItemGridWidget>
-                                                                        widget)
-                                                                    -> std::expected<
-                                                                        Json, StarException> {
-                                                                    if (auto bag = widget->bag())
-                                                                        return bag->to_json();
-                                                                    return Json(JsonArray{});
-                                                                });
-                                        });
+            bindChild("setItemGridItems",
+                      [](ItemGridWidget& widget, JsonArray const& items,
+                         std::optional<LuaInt> size) -> std::expected<void, StarException> {
+                          auto capacity = widget.item_slots();
+                          if (size) {
+                              if (!std::in_range<std::size_t>(*size))
+                                  return std::unexpected(GuiException("Invalid grid capacity"));
+                              capacity = static_cast<std::size_t>(*size);
+                          }
+                          if (capacity > MAX_GRID_CAPACITY)
+                              return std::unexpected(GuiException("Grid capacity exceeds limit"));
+                          auto database = widget.context().root().item_database();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto bag = std::make_shared<ItemBag>(widget.context().root(), capacity);
+                          for (auto const& descriptor : items) {
+                              auto item = (*database)->from_json(descriptor);
+                              if (!item)
+                                  return std::unexpected(std::move(item.error()));
+                              auto added = bag->add_items(std::move(*item));
+                              if (!added)
+                                  return std::unexpected(std::move(added.error()));
+                          }
+                          return widget.set_item_bag(std::move(bag));
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("itemSlotItem",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<Json>, StarException> {
-                                       return with_widget<
-                                           ItemSlotWidget>(parentWidget, widgetName,
-                                                           [&](std::shared_ptr<ItemSlotWidget>
-                                                                   widget)
-                                                               -> std::expected<std::optional<Json>,
-                                                                                StarException> {
-                                                               if (auto const& item = widget->item_ref())
-                                                                   return item->descriptor()
-                                                                       .to_json();
-                                                               return {};
-                                                           });
-                                   });
+            bindChild("itemGridItems",
+                      [](ItemGridWidget& widget) -> std::expected<Json, StarException> {
+                          if (auto bag = widget.bag())
+                              return bag->to_json();
+                          return Json(JsonArray{});
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setItemSlotHandle",
-                                   [parentWidget](String const& name,
-                                                  std::optional<LuaUserData> const& handle)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ItemSlotWidget>(parentWidget, name,
-                                                           [&](std::shared_ptr<ItemSlotWidget> slot)
-                                                               -> std::expected<void,
-                                                                                StarException> {
-                                                               std::shared_ptr<Item> item;
-                                                               if (handle) {
-                                                                   auto value = handle->get<
-                                                                       std::shared_ptr<Item>>();
-                                                                   if (!value)
-                                                                       return std::unexpected(
-                                                                           std::move(
-                                                                               value.error()));
-                                                                   item = value->get();
-                                                               }
-                                                               slot->set_item(item);
-                                                               return {};
-                                                           });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback(
-            "setItemSlotDisplay",
-            [parentWidget](String const& name,
-                           Json const& display) -> std::expected<void, StarException> {
-                return with_widget<
-                    ItemSlotWidget>(parentWidget, name,
-                                    [&](std::shared_ptr<ItemSlotWidget> slot)
-                                        -> std::expected<void, StarException> {
-                                        auto object = display.object_ref();
-                                        if (!object)
-                                            return std::unexpected(std::move(object.error()));
-                                        static constexpr std::array fields{
-                                            std::pair{"durability", &ItemSlotWidget::show_durability},
-                                            std::pair{"count", &ItemSlotWidget::show_count},
-                                            std::pair{"secondaryIcon", &ItemSlotWidget::show_secondary_icon},
-                                            std::pair{"highlight", &ItemSlotWidget::set_highlight_enabled}};
-                                        std::array<std::optional<bool>, fields.size()> flags{};
-                                        for (std::size_t i = 0; i < fields.size(); ++i) {
-                                            auto field = object->get().find_ref(
-                                                std::string_view(fields[i].first));
-                                            if (!field)
-                                                continue;
-                                            auto value = field->get().to_bool();
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            flags[i] = *value;
-                                        }
-                                        if (auto field = object->get().find_ref(
-                                                std::string_view("countPosition"))) {
-                                            auto position = TextPositioning::create(field->get());
-                                            if (!position)
-                                                return std::unexpected(std::move(position.error()));
-                                            slot->set_count_position(std::move(*position));
-                                        }
-                                        for (std::size_t i = 0; i < fields.size(); ++i)
-                                            if (flags[i])
-                                                std::invoke(fields[i].second, *slot, *flags[i]);
+    if (auto registered = bindChild("itemSlotItem",
+                                    [](ItemSlotWidget& widget)
+                                        -> std::expected<std::optional<Json>, StarException> {
+                                        if (auto const& item = widget.item_ref())
+                                            return item->descriptor().to_json();
                                         return {};
                                     });
-            });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setItemSlotItem",
-                                   [parentWidget](String const& widgetName, Json const& config)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ItemSlotWidget>(parentWidget, widgetName,
-                                                           [&](std::shared_ptr<ItemSlotWidget>
-                                                                   widget)
-                                                               -> std::expected<void,
-                                                                                StarException> {
-                                                               auto database = widget->context()
-                                                                                   .root()
-                                                                                   .item_database();
-                                                               if (!database)
-                                                                   return std::unexpected(
-                                                                       std::move(database.error()));
-                                                               auto item =
-                                                                   (*database)->from_json(config);
-                                                               if (!item)
-                                                                   return std::unexpected(
-                                                                       std::move(item.error()));
-                                                               widget->set_item(*item);
-                                                               return {};
-                                                           });
-                                   });
+            bindChild("setItemSlotHandle",
+                      [](ItemSlotWidget& slot, std::optional<LuaUserData> const& handle)
+                          -> std::expected<void, StarException> {
+                          if (!handle) {
+                              slot.set_item({});
+                              return {};
+                          }
+                          auto item = handle->get<std::shared_ptr<Item>>();
+                          if (!item)
+                              return std::unexpected(std::move(item.error()));
+                          slot.set_item(item->get());
+                          return {};
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks.register_callback("setItemSlotProgress",
-                                        [parentWidget](String const& widgetName, float progress)
-                                            -> std::expected<void, StarException> {
-                                            return with_widget<
-                                                ItemSlotWidget>(parentWidget, widgetName,
-                                                                [&](std::shared_ptr<ItemSlotWidget>
-                                                                        widget)
-                                                                    -> std::expected<
-                                                                        void, StarException> {
-                                                                    if (!is_finite(progress))
-                                                                        return std::unexpected(
-                                                                            GuiException("Non-finite slot progress"));
-                                                                    widget->set_progress(progress);
-                                                                    return {};
-                                                                });
-                                        });
+            bindChild("setItemSlotDisplay",
+                      [](ItemSlotWidget& slot,
+                         Json const& display) -> std::expected<void, StarException> {
+                          auto object = display.object_ref();
+                          if (!object)
+                              return std::unexpected(std::move(object.error()));
+                          static constexpr std::array
+                              fields{std::pair{"durability", &ItemSlotWidget::show_durability},
+                                     std::pair{"count", &ItemSlotWidget::show_count},
+                                     std::pair{"secondaryIcon",
+                                               &ItemSlotWidget::show_secondary_icon},
+                                     std::pair{"highlight",
+                                               &ItemSlotWidget::set_highlight_enabled}};
+                          std::array<std::optional<bool>, fields.size()> flags{};
+                          for (std::size_t i = 0; i < fields.size(); ++i) {
+                              auto field =
+                                  object->get().find_ref(std::string_view(fields[i].first));
+                              if (!field)
+                                  continue;
+                              auto value = field->get().to_bool();
+                              if (!value)
+                                  return std::unexpected(std::move(value.error()));
+                              flags[i] = *value;
+                          }
+                          if (auto field =
+                                  object->get().find_ref(std::string_view("countPosition"))) {
+                              auto position = TextPositioning::create(field->get());
+                              if (!position)
+                                  return std::unexpected(std::move(position.error()));
+                              slot.set_count_position(std::move(*position));
+                          }
+                          for (std::size_t i = 0; i < fields.size(); ++i)
+                              if (flags[i])
+                                  std::invoke(fields[i].second, slot, *flags[i]);
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setItemSlotItem",
+                                    [](ItemSlotWidget& widget,
+                                       Json const& config) -> std::expected<void, StarException> {
+                                        auto database = widget.context().root().item_database();
+                                        if (!database)
+                                            return std::unexpected(std::move(database.error()));
+                                        auto item = (*database)->from_json(config);
+                                        if (!item)
+                                            return std::unexpected(std::move(item.error()));
+                                        widget.set_item(*item);
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("addFlowImage",
-                                   [parentWidget](String const& widgetName, String const& name,
-                                                  String const& image)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           FlowLayout>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<FlowLayout> widget)
-                                                           -> std::expected<void, StarException> {
-                                                           auto child =
-                                                               ImageWidget::create(widget
-                                                                                       ->context(),
-                                                                                   image);
-                                                           if (!child)
-                                                               return std::unexpected(
-                                                                   std::move(child.error()));
-                                                           return widget->add_child(name,
-                                                                                    std::move(
-                                                                                        *child));
-                                                       });
-                                   });
+            bindChild("setItemSlotProgress",
+                      [](ItemSlotWidget& widget,
+                         float progress) -> std::expected<void, StarException> {
+                          if (!is_finite(progress))
+                              return std::unexpected(GuiException("Non-finite slot progress"));
+                          widget.set_progress(progress);
+                          return {};
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("addFlowImage",
+                                    [](FlowLayout& widget, String const& name,
+                                       String const& image) -> std::expected<void, StarException> {
+                                        auto child = ImageWidget::create(widget.context(), image);
+                                        if (!child)
+                                            return std::unexpected(std::move(child.error()));
+                                        return widget.add_child(name, std::move(*child));
+                                    });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setImageStretchSet",
+                                    [](ImageStretchWidget& widget,
+                                       Json const& images) -> std::expected<void, StarException> {
+                                        return widget.set_image_stretch_set(images);
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("setImageStretchSet",
-                                   [parentWidget](String const& widgetName, Json const& images)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<ImageStretchWidget>(
-                                           parentWidget, widgetName,
-                                           [&](std::shared_ptr<ImageStretchWidget> widget)
-                                               -> std::expected<void, StarException> {
-                                               return widget->set_image_stretch_set(images);
-                                           });
-                                   });
+            bindChild("getScrollOffset",
+                      [](ScrollArea& widget) -> std::expected<std::optional<Vec2I>, StarException> {
+                          return widget.scroll_offset();
+                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = bindChild("setScrollOffset",
+                                    [](ScrollArea& widget,
+                                       Vec2I const& offset) -> std::expected<void, StarException> {
+                                        widget.set_scroll_offset(offset);
+                                        return {};
+                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
-            callbacks
-                .register_callback("getScrollOffset",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<Vec2I>, StarException> {
-                                       return with_widget<
-                                           ScrollArea>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ScrollArea> widget)
-                                                           -> std::expected<std::optional<Vec2I>,
-                                                                            StarException> {
-                                                           return widget->scroll_offset();
-                                                       });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("setScrollOffset",
-                                   [parentWidget](String const& widgetName, Vec2I const& offset)
-                                       -> std::expected<void, StarException> {
-                                       return with_widget<
-                                           ScrollArea>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ScrollArea> widget)
-                                                           -> std::expected<void, StarException> {
-                                                           widget->set_scroll_offset(offset);
-                                                           return {};
-                                                       });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("getMaxScrollPosition",
-                                   [parentWidget](String const& widgetName)
-                                       -> std::expected<std::optional<Vec2I>, StarException> {
-                                       return with_widget<
-                                           ScrollArea>(parentWidget, widgetName,
-                                                       [&](std::shared_ptr<ScrollArea> widget)
-                                                           -> std::expected<std::optional<Vec2I>,
-                                                                            StarException> {
-                                                           return widget->max_scroll_position();
-                                                       });
-                                   });
+            bindChild("getMaxScrollPosition",
+                      [](ScrollArea& widget) -> std::expected<std::optional<Vec2I>, StarException> {
+                          return widget.max_scroll_position();
+                      });
         !registered)
         return std::unexpected(std::move(registered.error()));
     return callbacks;
 }
-
 }  // namespace lua_bindings
-
 }  // namespace Star

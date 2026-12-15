@@ -448,6 +448,10 @@ inline const LuaValue LUA_NIL = LuaValue();
 
 class LuaCallbacks {
 public:
+    void reserve(std::size_t count) {
+        callbacks_.reserve(count);
+    }
+
     [[nodiscard]] std::expected<void, StarException> copy_callback(String srcName, String dstName);
 
     template <lua_detail::signature_deducible Function>

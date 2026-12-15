@@ -107,7 +107,8 @@ Builds a native ItemBag from item descriptors and assigns it to the grid.
 Items merge and split using native stacking rules; items beyond the bag
 capacity do not fit in the display bag. This does not alter player inventory.
 The default capacity is the grid's visible slot count. Pass an explicit
-capacity when the logical bag is larger; the bundled quest log uses **5** for
+capacity when the logical bag is larger. Capacities outside 0–65,536 are
+rejected without replacing the bag. The bundled quest log uses **5** for
 its two visible reward slots. An empty array clears the bag.
 The existing `widget.itemGridItems` getter returns its native bag JSON.
 
