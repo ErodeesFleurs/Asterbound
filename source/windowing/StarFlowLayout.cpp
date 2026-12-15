@@ -1,11 +1,9 @@
 import std;
-import star.casting;
 import star.format;
 import star.vector;
 import star.list;
 import star.gui_context;
 import star.widget;
-import star.label_widget;
 import star.layout;
 import star.flow_layout;
 
@@ -25,19 +23,17 @@ std::expected<void, StarException> FlowLayout::update_layout() {
         return {};
     }
 
-    // Finish fallible measurements before moving any children.
-    for (auto const& child : members) {
-        if (auto label = as_ref<LabelWidget>(*child)) {
-            if (auto refreshed = label->get().refresh_layout(); !refreshed)
-                return refreshed;
-        }
-    }
+    if (auto refreshed = refresh_labels_(); !refreshed)
+        return refreshed;
 
     auto const layoutSize = size();
     std::int64_t x{};
     std::int64_t rowTop{layoutSize[1]};
     int rowHeight{};
     std::int64_t bottom{rowTop};
+    // Stage the whole pass: a late coordinate error must not move earlier children.
+    positions_.resize(members.size());
+    auto position = positions_.begin();
     // Zero-width children and negative spacing can leave an occupied row at x == 0.
     bool occupied{};
     for (auto const& child : members) {
@@ -51,16 +47,29 @@ std::expected<void, StarException> FlowLayout::update_layout() {
         auto const y = rowTop - childSize[1];
         if (!std::in_range<int>(x) || !std::in_range<int>(y))
             return std::unexpected(GuiException("Flow layout position out of range"));
-        Vec2I const target{static_cast<int>(x), static_cast<int>(y)};
-        if (child->relative_position() != target)
-            child->set_position(target);
+        *position++ = {static_cast<int>(x), static_cast<int>(y)};
         bottom = std::min(bottom, y);
         rowHeight = std::max(rowHeight, childSize[1]);
         x += std::int64_t{childSize[0]} + spacing_[0];
         occupied = true;
     }
-    occupiedHeight_ = static_cast<int>(
+    auto const height = static_cast<int>(
         std::min<std::int64_t>(layoutSize[1] - bottom, std::numeric_limits<int>::max()));
+    if (fitHeight_ && height != layoutSize[1]) {
+        // Wrapping only depends on width. Move the row origin once instead of
+        // measuring and placing every child again at the new height.
+        auto const shift = std::int64_t{height} - layoutSize[1];
+        for (auto& target : positions_) {
+            auto const y = target[1] + shift;
+            if (!std::in_range<int>(y))
+                return std::unexpected(GuiException("Flow layout position out of range"));
+            target[1] = static_cast<int>(y);
+        }
+        set_size({layoutSize[0], height});
+    }
+    for (std::size_t i = 0; i < members.size(); ++i)
+        members[i]->set_position_if_changed(positions_[i]);
+    occupiedHeight_ = height;
     return {};
 }
 
@@ -70,6 +79,10 @@ void FlowLayout::set_spacing(Vec2I const& spacing) {
 
 void FlowLayout::set_wrapping(bool wrap) {
     wrap_ = wrap;
+}
+
+void FlowLayout::set_fit_height(bool fit) {
+    fitHeight_ = fit;
 }
 
 }  // namespace Star

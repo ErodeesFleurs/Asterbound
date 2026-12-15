@@ -30,10 +30,14 @@ public:
     }
     void set_spacing(Vec2I const& spacing);
     void set_wrapping(bool wrap);
+    // Fit non-empty rows to their occupied height before placing the children.
+    void set_fit_height(bool fit);
 private:
+    std::vector<Vec2I> positions_;
     Vec2I spacing_{};
     int occupiedHeight_{};
     bool wrap_{true};
+    bool fitHeight_{};
 };
 
 }  // namespace Star

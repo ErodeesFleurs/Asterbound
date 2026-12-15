@@ -1,63 +1,27 @@
 import std;
+import star.algorithm;
+import star.format;
 import star.json;
 import star.json_extra;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-import star.vector;
-import star.casting;
-import star.input_event;
-import star.color;
-import star.font;
-import star.bi_map;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.format;
-import star.string;
-import star.text;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
 import star.map;
-import star.id_map;
-import star.rpc_promise;
-import star.strong_typedef;
-import star.a_star;
-import star.ordered_set;
-import star.random;
-import star.periodic_function;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.lua_root;
-import star.asset_source;
+import star.string;
+import star.string_view;
+import star.vector;
+import star.rect;
+import star.casting;
+import star.color;
+import star.bi_map;
+import star.text;
+import star.game_types;
 import star.assets;
 import star.root_base;
-import star.configuration;
 import star.root;
-import star.font_texture_group;
+import star.image_metadata_database;
 import star.anchor_types;
 import star.text_painter;
 import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
 import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.widget_parsing;
@@ -67,62 +31,12 @@ import star.button_widget;
 import star.canvas_widget;
 import star.image_widget;
 import star.image_stretch_widget;
-import star.uuid;
-import star.item_descriptor;
-import star.particle;
-import star.animated_part_set;
-import star.light_source;
-import star.networked_animator;
-import star.humanoid;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.entity;
-import star.interaction_types;
-import star.tile_damage;
-import star.interactive_entity;
-import star.collision_block;
-import star.tile_entity;
-import star.tile_modification;
-import star.force_regions;
-import star.world;
-import star.physics_entity;
-import star.anchorable_entity;
-import star.mobile_entity;
-import star.actor_entity;
-import star.tool_user_entity;
-import star.lounging_entities;
-import star.chat_action;
-import star.chatty_entity;
-import star.emote_entity;
-import star.portrait_entity;
-import star.damage_bar_entity;
-import star.nametag_entity;
-import star.inspectable_entity;
-import star.inventory_types;
-import star.movement_controller;
-import star.platformer_astar_types;
-import star.game_timers;
-import star.actor_movement_controller;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.ai_types;
-import star.entity_rendering_types;
-import star.entity_rendering;
-import star.player_types;
-import star.lua_components;
-import star.lua_actor_movement_component;
-import star.lua_animation_component;
-import star.radio_message_database;
-import star.player;
 import star.portrait_widget;
 import star.fuel_widget;
 import star.progress_widget;
 import star.label_widget;
 import star.large_char_plate_widget;
 import star.text_box_widget;
-import star.animation;
 import star.item_slot_widget;
 import star.item;
 import star.item_grid_widget;
@@ -136,9 +50,6 @@ import star.flow_layout;
 import star.vertical_layout;
 import star.tab_set;
 
-import star.image_metadata_database;
-
-import star.algorithm;
 namespace Star {
 
 WidgetConstructResult::WidgetConstructResult() : zlevel() {}
@@ -1503,48 +1414,73 @@ WidgetParser::container_handler(String const& name, Json const& config) {
     return std::move(*widget);
 }
 
+static std::expected<int, StarException> layout_spacing(Json const& value) {
+    auto spacing = value.to_int();
+    if (!spacing)
+        return std::unexpected(std::move(spacing.error()));
+    if (!std::in_range<int>(*spacing))
+        return std::unexpected(WidgetParserException("Layout spacing out of range"));
+    return static_cast<int>(*spacing);
+}
+
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::layout_handler(String const& name, Json const& config) {
-    auto type = config.get_string("layoutType");
-    if (!type)
-        return std::unexpected(std::move(type.error()));
+    auto field = json_detail::require_field(config, "layoutType");
+    if (!field)
+        return std::unexpected(std::move(field.error()));
+    auto typeName = field->get().string_ref();
+    if (!typeName)
+        return std::unexpected(std::move(typeName.error()));
+    std::string_view type = typeName->get().utf8();
     std::shared_ptr<Widget> widget;
-    if (*type == "flow") {
-        auto spacingConfig = config.get("spacing");
+    if (type == "flow") {
+        auto spacingConfig = json_detail::require_field(config, "spacing");
         if (!spacingConfig)
             return std::unexpected(std::move(spacingConfig.error()));
-        auto spacing = json_to_vec2i(*spacingConfig);
-        if (!spacing)
-            return std::unexpected(std::move(spacing.error()));
+        auto components = spacingConfig->get().array_ref();
+        if (!components || components->get().size() != 2)
+            return std::unexpected(JsonException("Flow layout spacing requires two components"));
+        Vec2I spacing;
+        for (std::size_t i = 0; i < 2; ++i) {
+            auto component = layout_spacing(components->get()[i]);
+            if (!component)
+                return std::unexpected(std::move(component.error()));
+            spacing[i] = *component;
+        }
         auto wrap = config.get_bool("wrap", true);
         if (!wrap)
             return std::unexpected(std::move(wrap.error()));
         auto flow = std::make_shared<FlowLayout>(context);
-        flow->set_spacing(*spacing);
+        flow->set_spacing(spacing);
         flow->set_wrapping(*wrap);
         widget = std::move(flow);
-    } else if (*type == "vertical") {
-        auto vert = std::make_shared<VerticalLayout>(context);
-        auto anchors = widget_anchors(config, VerticalAnchor::TopAnchor);
+    } else if (type == "vertical") {
+        VerticalLayoutConfig layout;
+        auto anchors = widget_anchors(config, layout.verticalAnchor);
         if (!anchors)
             return std::unexpected(std::move(anchors.error()));
-        vert->set_horizontal_anchor(anchors->first);
-        vert->set_vertical_anchor(anchors->second);
-        auto spacing = config.get_int("spacing", 0);
+        layout.horizontalAnchor = anchors->first;
+        layout.verticalAnchor = anchors->second;
+        auto spacing = config.find("spacing");
         if (!spacing)
             return std::unexpected(std::move(spacing.error()));
-        auto fillDown = config.get_bool("fillDown", false);
+        if (*spacing && !(*spacing)->get().is_null()) {
+            auto value = layout_spacing((*spacing)->get());
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            layout.verticalSpacing = *value;
+        }
+        auto fillDown = config.get_bool("fillDown", layout.fillDown);
         if (!fillDown)
             return std::unexpected(std::move(fillDown.error()));
-        vert->set_vertical_spacing(*spacing);
-        vert->set_fill_down(*fillDown);
-        widget = std::move(vert);
-    } else if (*type == "basic") {
+        layout.fillDown = *fillDown;
+        widget = std::make_shared<VerticalLayout>(context, layout);
+    } else if (type == "basic") {
         widget = std::make_shared<Layout>(context);
     } else {
         return std::unexpected(
             WidgetParserException::
-                format("Invalid layout type {}. Options are basic, flow, vertical.", *type));
+                format("Invalid layout type {}. Options are basic, flow, vertical.", type));
     }
     if (auto applied = apply_common_(*widget, config); !applied)
         return std::unexpected(std::move(applied.error()));

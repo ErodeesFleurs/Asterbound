@@ -1,5 +1,6 @@
 module;
 import std;
+import star.format;
 import star.type_identity;
 import star.widget;
 
@@ -16,7 +17,11 @@ public:
         return Star::type_name<Layout>();
     }
 
-    Layout(GuiContext& context);
+    explicit Layout(GuiContext& context) : Widget(context) {
+        mark_as_container();
+    }
+protected:
+    [[nodiscard]] std::expected<void, StarException> refresh_labels_();
 };
 
 }  // namespace Star

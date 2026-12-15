@@ -75,10 +75,13 @@ Widget::~Widget() {
 }
 
 std::expected<void, StarException> Widget::update(float dt) {
-    for (auto& widget : members) {
-        auto result = widget->update(dt);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+    if (members.empty())
+        return {};
+
+    ChildTraversal children(*this);
+    while (auto child = children.next()) {
+        if (auto result = child->get().update(dt); !result)
+            return result;
     }
     return {};
 }
@@ -251,8 +254,12 @@ void Widget::set_size(Vec2I const& size) {
     widgetSize = size;
 }
 
+RectI Widget::local_bound_rect() const {
+    return RectI::with_size({}, size());
+}
+
 RectI Widget::relative_bound_rect() const {
-    return RectI::with_size(relative_position(), size());
+    return local_bound_rect().translated(relative_position());
 }
 
 RectI Widget::screen_bound_rect() const {
@@ -328,7 +335,7 @@ bool Widget::in_member(Vec2I const& position) const {
         return false;
 
     if (container) {
-        for (auto child : members)
+        for (auto const& child : members)
             if (child->in_member(position))
                 return true;
     } else {
@@ -611,14 +618,14 @@ std::shared_ptr<Widget> Widget::child_ptr(Widget const& child) const {
 }
 
 std::shared_ptr<Widget> Widget::get_child_at(Vec2I const& pos) {
-    for (auto child : std::views::reverse(members)) {
-        if (child->in_member(pos)) {
-            auto res = child->get_child_at(pos);
-            if (res) {
-                return res;
-            }
-            return child;
-        }
+    for (auto const& child : std::views::reverse(members)) {
+        if (!child->in_member(pos))
+            continue;
+        // Keep only the hit alive across the virtual lookup, which can detach it.
+        auto hit = child;
+        if (auto nested = hit->get_child_at(pos))
+            return nested;
+        return hit;
     }
 
     return {};

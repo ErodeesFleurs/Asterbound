@@ -67,7 +67,7 @@ public:
         explicitSize_ = false;
         Widget::set_size(textRegion_.size());
     }
-    RectI relative_bound_rect() const override;
+    RectI local_bound_rect() const override;
 protected:
     RectI get_scissor_rect() const override;
     [[nodiscard]] std::expected<void, StarException> render_impl() override;

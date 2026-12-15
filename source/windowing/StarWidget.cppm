@@ -72,6 +72,8 @@ public:
     virtual Vec2I size() const;
     virtual void set_size(Vec2I const& size);
 
+    // Bounds at a zero local position, retaining any anchor offset.
+    virtual RectI local_bound_rect() const;
     virtual RectI relative_bound_rect() const;
     virtual RectI screen_bound_rect() const;
 

@@ -85,11 +85,9 @@ std::expected<std::shared_ptr<ListWidget>, StarException> ListWidget::create(Gui
     return widget;
 }
 
-RectI ListWidget::relative_bound_rect() const {
-    if (fillDown_)
-        return RectI::with_size(relative_position() - Vec2I(0, size()[1]), size());
-    else
-        return RectI::with_size(relative_position(), size());
+RectI ListWidget::local_bound_rect() const {
+    auto const extent = size();
+    return RectI::with_size(Vec2I{0, fillDown_ ? -extent[1] : 0}, extent);
 }
 
 void ListWidget::set_callback(WidgetCallbackFunc callback) {

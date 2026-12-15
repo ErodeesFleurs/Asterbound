@@ -65,7 +65,7 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<ListWidget>, StarException>
     create(GuiContext& context);
 
-    RectI relative_bound_rect() const override;
+    RectI local_bound_rect() const override;
 
     // Callback is called when the selection changes
     void set_callback(WidgetCallbackFunc callback);

@@ -47,6 +47,7 @@ TabSetWidget::create(GuiContext& context, TabSetConfig const& config) {
     }
     tabs->tabBar_ = std::make_shared<FlowLayout>(context);
     tabs->tabBar_->set_spacing(config.tabButtonSpacing);
+    tabs->tabBar_->set_fit_height(true);
     auto bar = tabs->Widget::add_child("tabBar", tabs->tabBar_);
     if (!bar)
         return std::unexpected(std::move(bar.error()));
@@ -54,7 +55,8 @@ TabSetWidget::create(GuiContext& context, TabSetConfig const& config) {
     auto stack = tabs->add_child("tabs", tabs->stack_);
     if (!stack)
         return std::unexpected(std::move(stack.error()));
-    tabs->set_bar_height_(height);
+    tabs->tabBar_->set_size({0, height});
+    tabs->fit_rows_();
     tabs->mark_as_container();
     return tabs;
 }
@@ -63,16 +65,17 @@ void TabSetWidget::set_size(Vec2I const& size) {
     if (size.x() != requestedSize_.x())
         layoutPending_ = true;
     requestedSize_ = size;
-    set_bar_height_(tabBar_->size().y());
+    tabBar_->set_size({size.x(), tabBar_->size().y()});
+    fit_rows_();
 }
 
-void TabSetWidget::set_bar_height_(int height) {
+void TabSetWidget::fit_rows_() {
+    auto const height = tabBar_->size().y();
     auto const width = requestedSize_.x();
     auto const totalHeight = std::max(requestedSize_.y(), height);
     auto const pageHeight = totalHeight - height;
     Widget::set_size({width, totalHeight});
-    tabBar_->set_size({width, height});
-    tabBar_->set_position({0, pageHeight});
+    tabBar_->set_position_if_changed({0, pageHeight});
     stack_->set_size({width, pageHeight});
 }
 
@@ -103,25 +106,14 @@ std::expected<void, StarException> TabSetWidget::refresh_buttons_() {
     return {};
 }
 
-std::expected<void, StarException> TabSetWidget::fit_rows_() {
-    // A changed height moves the top edge in local coordinates. Reposition
-    // without ticking the children a second time, only when that edge moved.
-    auto const height = tabBar_->occupied_height();
-    if (tab_count() && height != tabBar_->size().y()) {
-        set_bar_height_(height);
-        if (auto positioned = tabBar_->update_layout(); !positioned)
-            return positioned;
-    }
-    layoutPending_ = false;
-    return {};
-}
-
 std::expected<void, StarException> TabSetWidget::update(float dt) {
     if (auto refreshed = refresh_buttons_(); !refreshed)
         return refreshed;
     if (auto updated = Widget::update(dt); !updated)
         return updated;
-    return fit_rows_();
+    fit_rows_();
+    layoutPending_ = false;
+    return {};
 }
 
 std::expected<bool, StarException> TabSetWidget::setup_draw_region(RectI const& region) {
@@ -131,8 +123,8 @@ std::expected<bool, StarException> TabSetWidget::setup_draw_region(RectI const& 
     if (layoutPending_) {
         if (auto positioned = tabBar_->update_layout(); !positioned)
             return std::unexpected(std::move(positioned.error()));
-        if (auto fitted = fit_rows_(); !fitted)
-            return std::unexpected(std::move(fitted.error()));
+        fit_rows_();
+        layoutPending_ = false;
     }
     return Widget::setup_draw_region(region);
 }

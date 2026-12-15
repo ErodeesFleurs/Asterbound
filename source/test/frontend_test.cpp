@@ -5790,6 +5790,145 @@ const GameTestRegistration
         EXPECT_TRUE(unsupported.error().is<WidgetParserException>());
     });
 
+const GameTestRegistration VERTICAL_JSON(
+    "VerticalLayout", "JsonStacksInReverseOrderWithNegativeSpacing", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        GuiReader reader(**context);
+        auto children = Json::parse(R"({
+            "first":{"type":"widget","zlevel":0,"size":[5,4]},
+            "hidden":{"type":"widget","zlevel":1,"size":[9,6],"visible":false},
+            "last":{"type":"widget","zlevel":2,"size":[3,5]}
+        })");
+        ASSERT_TRUE(children);
+        JsonObject spec{{"type", "layout"}, {"layoutType", "vertical"}, {"spacing", -1},
+                        {"hAnchor", "mid"}, {"vAnchor", "mid"}, {"children", *children}};
+        for (bool down : {false, true}) {
+            SCOPED_TRACE(down);
+            if (down)
+                spec.set("fillDown", true);
+            auto column = reader.make_single("column", spec);
+            ASSERT_TRUE(column) << column.error().what();
+            auto first = (*column)->require_child("first");
+            auto hidden = (*column)->require_child("hidden");
+            auto last = (*column)->require_child("last");
+            ASSERT_TRUE(first && hidden && last);
+            EXPECT_FALSE((*hidden)->visibility());
+            EXPECT_EQ((*column)->relative_bound_rect(), RectI(-4, -6, 5, 7));
+            EXPECT_EQ((*last)->relative_position(), Vec2I(-1, down ? 2 : -6));
+            EXPECT_EQ((*hidden)->relative_position(), Vec2I(-4, down ? -3 : -2));
+            EXPECT_EQ((*first)->relative_position(), Vec2I(-2, down ? -6 : 3));
+        }
+        constexpr std::int64_t MAX = std::numeric_limits<int>::max();
+        for (auto spacing : {MAX + 1, -MAX - 2}) {
+            spec.set("spacing", spacing);
+            EXPECT_FALSE(reader.make_single("column", spec));
+        }
+    });
+
+const GameTestRegistration VERTICAL_NESTED(
+    "VerticalLayout", "NestedOverflowPreservesPlacementAndRetries", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        GuiReader reader(**context);
+        auto spec = Json::parse(R"({
+            "type":"layout","layoutType":"vertical","vAnchor":"bottom","spacing":1,
+            "children":{
+                "header":{"type":"widget","zlevel":0,"size":[3,2]},
+                "inner":{"type":"layout","layoutType":"vertical","zlevel":1,
+                         "hAnchor":"right","visible":false,"children":{
+                    "cap":{"type":"widget","zlevel":0,"size":[2,3]},
+                    "body":{"type":"widget","zlevel":1,"size":[5,4]}
+                }}
+            }
+        })");
+        ASSERT_TRUE(spec);
+        auto outer = reader.make_single("outer", *spec);
+        ASSERT_TRUE(outer) << outer.error().what();
+        auto header = (*outer)->require_child("header");
+        auto inner = (*outer)->require_child("inner");
+        auto body = (*outer)->require_child("inner.body");
+        ASSERT_TRUE(header && inner && body);
+        auto checkOriginal = [&] {
+            EXPECT_EQ((*outer)->size(), Vec2I(5, 10));
+            EXPECT_EQ((*header)->relative_position(), Vec2I(0, 8));
+            EXPECT_EQ((*inner)->size(), Vec2I(5, 7));
+            EXPECT_EQ((*inner)->relative_position(), Vec2I(5, 7));
+            EXPECT_EQ((*body)->relative_position(), Vec2I(-5, -7));
+        };
+        checkOriginal();
+        (*header)->set_size({12, 2});
+        (*body)->set_size({11, std::numeric_limits<int>::max()});
+        auto failed = (*outer)->update(0);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<GuiException>()) << failed.error().what();
+        checkOriginal();
+
+        (*body)->set_size({7, 6});
+        ASSERT_TRUE((*outer)->update(0));
+        EXPECT_EQ((*outer)->size(), Vec2I(12, 12));
+        EXPECT_EQ((*header)->relative_position(), Vec2I(0, 10));
+        EXPECT_EQ((*inner)->relative_position(), Vec2I(7, 9));
+        EXPECT_EQ((*inner)->relative_bound_rect(), RectI(0, 0, 7, 9));
+        EXPECT_EQ((*body)->relative_position(), Vec2I(-7, -9));
+    });
+
+void exercise_update_mutation(GameTest& fixture, Application const& application) {
+    auto config = fixture.root().configuration();
+    ASSERT_TRUE(config && (*config)->set("bindings", JsonObject{}));
+    auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
+    ASSERT_TRUE(context) << context.error().what();
+    auto& gui = **context;
+    ASSERT_TRUE(gui.render_init(application.renderer()));
+    gui.set_interface_scale(1);
+    Widget tree(gui);
+    tree.set_size({160, 100});
+    auto skipped = std::make_shared<VerticalLayout>(gui);
+    auto survivor = std::make_shared<VerticalLayout>(gui);
+    auto added = std::make_shared<VerticalLayout>(gui);
+    for (auto const& column : {skipped, survivor, added}) {
+        auto leaf = std::make_shared<Widget>(gui);
+        leaf->set_size({3, 7});
+        ASSERT_TRUE(column->add_child("leaf", leaf));
+    }
+
+    GuiReader reader(gui);
+    reader.register_callback("drag", [&](Widget& self) -> std::expected<void, StarException> {
+        EXPECT_TRUE(tree.remove_child(self));
+        EXPECT_TRUE(tree.remove_child("skipped"));
+        return tree.add_child("added", added);
+    });
+    auto slider = reader.make_single("drag", JsonObject{{"type", "slider"},
+                                                        {"gridImage", "/assetmissing.png"},
+                                                        {"showSpinner", false},
+                                                        {"position", JsonArray{32, 32}}});
+    ASSERT_TRUE(slider) << slider.error().what();
+    auto jog = (*slider)->require_child("jog");
+    ASSERT_TRUE(jog);
+    std::weak_ptr<Widget> lifetime = *slider;
+    ASSERT_TRUE(tree.add_child("drag", std::move(*slider)));
+    ASSERT_TRUE(tree.update(0));
+    ASSERT_TRUE(tree.render(tree.screen_bound_rect()));
+    Vec2F const grip((*jog)->screen_bound_rect().center());
+    ASSERT_TRUE(tree.send_event(MouseButtonDownEvent{MouseButton::Left, grip}));
+    ASSERT_TRUE(tree.send_event(MouseMoveEvent{{}, grip + Vec2F(100, 0)}));
+
+    // The slider applies its drag during update, not when it receives the mouse move.
+    ASSERT_TRUE(tree.add_child("skipped", skipped));
+    ASSERT_TRUE(tree.add_child("survivor", survivor));
+    ASSERT_TRUE(tree.update(0));
+    EXPECT_TRUE(lifetime.expired());
+    EXPECT_EQ(skipped->size(), Vec2I(0, 0));
+    EXPECT_EQ(survivor->size(), Vec2I(3, 7));
+    EXPECT_EQ(added->size(), Vec2I(0, 0));
+    ASSERT_TRUE(tree.update(0));
+    EXPECT_EQ(added->size(), Vec2I(3, 7));
+}
+
+const GameTestRegistration WIDGET_UPDATE_MUTATION(
+    "Widget", "SliderUpdateSkipsRemovedAndDefersAddedChildren",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_update_mutation); });
+
 const GameTestRegistration FLOW_JSON(
     "FlowLayout", "JsonWrapsByEachRowHeightAndKeepsHiddenChildren", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
@@ -5883,6 +6022,46 @@ const GameTestRegistration
         layout.remove_all_children();
         ASSERT_TRUE(layout.update(0));
         EXPECT_EQ(layout.size(), Vec2I(11, 10));
+    });
+
+const GameTestRegistration FLOW_OVERFLOW(
+    "FlowLayout", "LateOverflowKeepsPositionsAndOccupiedHeight", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context) << context.error().what();
+        GuiReader reader(**context);
+        auto spec = Json::parse(R"({
+            "type":"layout","layoutType":"flow","size":[20,10],"spacing":[1,1],"wrap":false,
+            "children":{
+                "first":{"type":"widget","zlevel":0,"size":[3,4]},
+                "middle":{"type":"widget","zlevel":1,"size":[4,5]},
+                "last":{"type":"widget","zlevel":2,"size":[2,6]}
+            }
+        })");
+        ASSERT_TRUE(spec);
+        auto row = reader.make_single("row", *spec);
+        ASSERT_TRUE(row) << row.error().what();
+        auto flow = as<FlowLayout>(*row);
+        ASSERT_TRUE(flow);
+        auto first = flow->require_child("first");
+        auto middle = flow->require_child("middle");
+        auto last = flow->require_child("last");
+        ASSERT_TRUE(first && middle && last);
+        (*first)->set_size({7, 8});
+        (*middle)->set_size({std::numeric_limits<int>::max() - 6, 2});
+        auto failed = flow->update(0);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<GuiException>()) << failed.error().what();
+        EXPECT_EQ((*first)->relative_position(), Vec2I(0, 6));
+        EXPECT_EQ((*middle)->relative_position(), Vec2I(4, 5));
+        EXPECT_EQ((*last)->relative_position(), Vec2I(9, 4));
+        EXPECT_EQ(flow->occupied_height(), 6);
+
+        (*middle)->set_size({1, 2});
+        ASSERT_TRUE(flow->update(0));
+        EXPECT_EQ((*first)->relative_position(), Vec2I(0, 2));
+        EXPECT_EQ((*middle)->relative_position(), Vec2I(8, 8));
+        EXPECT_EQ((*last)->relative_position(), Vec2I(10, 4));
+        EXPECT_EQ(flow->occupied_height(), 8);
     });
 
 const GameTestRegistration FLOW_LUA(

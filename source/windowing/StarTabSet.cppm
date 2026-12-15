@@ -54,8 +54,7 @@ private:
     explicit TabSetWidget(GuiContext& context, TabSetConfig const& config);
     [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> refresh_buttons_();
-    [[nodiscard]] std::expected<void, StarException> fit_rows_();
-    void set_bar_height_(int height);
+    void fit_rows_();
 
     Vec2I requestedSize_{};
     std::uint64_t imageRevision_{};

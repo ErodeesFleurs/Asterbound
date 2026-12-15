@@ -142,8 +142,8 @@ std::expected<void, StarException> LabelWidget::set_text_style(TextStyle const& 
     return result;
 }
 
-RectI LabelWidget::relative_bound_rect() const {
-    return textRegion_.translated(relative_position());
+RectI LabelWidget::local_bound_rect() const {
+    return textRegion_;
 }
 
 RectI LabelWidget::get_scissor_rect() const {
