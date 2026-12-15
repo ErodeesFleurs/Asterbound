@@ -229,36 +229,41 @@ std::expected<bool, StarException> CanvasWidget::send_event(InputEvent const& ev
         events.truncate_back(maximumEventBuffer);
         return events.size() < maximumEventBuffer;
     };
-    auto toLocal = [this](Vec2F const& pixels) {
-        auto point = ignoreInterfaceScale_ ? Vec2I(pixels) : Vec2I(pixels / context().interface_scale());
-        return point - screen_position();
-    };
-
-    if (std::holds_alternative<MouseMoveEvent>(event)) {
-        mousePosition_ = toLocal(std::get<MouseMoveEvent>(event).mousePosition);
-        return false;
-    }
-    if (captureMouse_ && std::holds_alternative<MouseButtonDownEvent>(event)) {
-        auto const& down = std::get<MouseButtonDownEvent>(event);
-        // Widget bounds and ancestor clipping always use interface coordinates.
-        Vec2I hit(down.mousePosition / context().interface_scale());
-        if (in_member(hit)) {
-            if (hasRoom(clickEvents_)) {
-                auto position = ignoreInterfaceScale_ ? Vec2I(down.mousePosition) : hit;
-                clickEvents_.push_back({.position = position - screen_position(),
-                                        .button = down.mouseButton,
-                                        .buttonDown = true});
+    bool const move = std::holds_alternative<MouseMoveEvent>(event);
+    auto const down = std::get_if<MouseButtonDownEvent>(&event);
+    auto const up = std::get_if<MouseButtonUpEvent>(&event);
+    if (move || (captureMouse_ && (down || up))) {
+        // Only presses require a hit in interface coordinates. Releases may be outside.
+        float const scale = ignoreInterfaceScale_ && !down ? 1.0f : context().interface_scale();
+        auto point = context().mouse_position(event, scale);
+        if (!point)
+            return false;
+        if (down) {
+            if (!in_member(*point))
+                return Widget::send_event(event);
+            if (ignoreInterfaceScale_ && scale != 1.0f) {
+                point = context().mouse_position(event, 1.0f);
+                if (!point)
+                    return false;
             }
-            return true;
         }
-    } else if (captureMouse_ && std::holds_alternative<MouseButtonUpEvent>(event)) {
-        // Releases are captured even outside the widget.
-        if (hasRoom(clickEvents_)) {
-            auto const& up = std::get<MouseButtonUpEvent>(event);
-            clickEvents_.push_back({.position = toLocal(up.mousePosition),
-                                    .button = up.mouseButton,
-                                    .buttonDown = false});
+
+        auto const origin = screen_position();
+        Vec2I local;
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            auto const offset = std::int64_t{(*point)[axis]} - origin[axis];
+            if (!std::in_range<int>(offset))
+                return false;
+            local[axis] = static_cast<int>(offset);
         }
+        if (move) {
+            mousePosition_ = local;
+            return false;
+        }
+        if (hasRoom(clickEvents_))
+            clickEvents_.push_back({.position = local,
+                                    .button = down ? down->mouseButton : up->mouseButton,
+                                    .buttonDown = down != nullptr});
         return true;
     } else if (captureKeyboard_ && std::holds_alternative<KeyDownEvent>(event)) {
         if (hasRoom(keyEvents_))

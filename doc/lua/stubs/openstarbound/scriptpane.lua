@@ -40,7 +40,7 @@ function pane.scale() end
 ---@return boolean
 function pane.isDisplayed() end
 
---- Returns `true` if the pane currently has keyboard focus. ---
+--- Returns `true` if the pane or an attached child has focus. ---
 ---@return boolean
 function pane.hasFocus() end
 

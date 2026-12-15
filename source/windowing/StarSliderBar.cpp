@@ -248,7 +248,7 @@ std::expected<void, StarException> SliderBarWidget::update(float dt) {
     float gridHigh = gridLow + grid_->size()[0];
 
     if (jogDragActive_) {
-        auto clampedPos = clamp<float>(jogDragPos_[0], gridLow, gridHigh);
+        auto clampedPos = clamp<float>(jogDragPos_, gridLow, gridHigh);
         float clampedPercent = (clampedPos - gridLow) / (gridHigh - gridLow);
         auto changed = set_val(clampedPercent * (high_ - low_), true);
         if (!changed)
@@ -276,26 +276,27 @@ std::expected<void, StarException> SliderBarWidget::cancel_pointer_input() {
 
 std::expected<bool, StarException> SliderBarWidget::send_event(InputEvent const& event) {
     if (std::holds_alternative<MouseButtonUpEvent>(event)) {
+        if (!context().mouse_position(event))
+            return false;
         auto blurred = blur();
         if (!blurred)
             return std::unexpected(std::move(blurred.error()));
         jogDragActive_ = false;
-    }
-
-    if (enabled_) {
-        if (std::holds_alternative<MouseButtonDownEvent>(event)) {
-            if (jog_->in_member(*context().mouse_position(event))) {
+    } else if (enabled_) {
+        bool const down = std::holds_alternative<MouseButtonDownEvent>(event);
+        if (down || (jogDragActive_ && std::holds_alternative<MouseMoveEvent>(event))) {
+            auto const mouse = context().mouse_position(event);
+            if (!mouse)
+                return false;
+            if (down && jog_->in_member(*mouse)) {
                 auto focused = focus();
                 if (!focused)
                     return std::unexpected(std::move(focused.error()));
-                jogDragPos_ = *context().mouse_position(event) - screen_position();
                 jogDragActive_ = true;
+            } else if (down) {
+                return Widget::send_event(event);
             }
-        }
-
-        if (std::holds_alternative<MouseMoveEvent>(event)) {
-            if (jogDragActive_)
-                jogDragPos_ = *context().mouse_position(event) - screen_position();
+            jogDragPos_ = static_cast<float>(std::int64_t{mouse->x()} - screen_position().x());
         }
     }
 

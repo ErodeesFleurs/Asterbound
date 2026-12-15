@@ -103,7 +103,7 @@ private:
     bool updateJog_;
 
     Vec2I savedJogPos_;
-    Vec2I jogDragPos_;
+    float jogDragPos_{};
     bool jogDragActive_;
 
     bool enabled_;

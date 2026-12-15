@@ -66,7 +66,8 @@ Returns `true` if the pane is currently being displayed.
 
 #### `bool` pane.hasFocus()
 
-Returns `true` if the pane currently has keyboard focus.
+Returns `true` if the pane or one of its attached children has focus. A canvas
+that captures keys without taking focus does not count as a focused child.
 
 ---
 

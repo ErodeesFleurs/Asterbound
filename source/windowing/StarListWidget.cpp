@@ -106,7 +106,7 @@ std::expected<bool, StarException> ListWidget::send_event(InputEvent const& even
 
     ChildTraversal children(*this, true);
     while (auto child = children.next()) {
-        auto handled = child->get().send_event(event);
+        auto handled = dispatch_child_event_(child->get(), event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
         if (!*handled && !mouse && hoveredItems_.empty())

@@ -2,64 +2,22 @@ import std;
 import star.format;
 import star.json;
 import star.json_extra;
-import star.game_types;
 import star.vector;
-import star.casting;
 import star.input_event;
-import star.color;
-import star.font;
 import star.list;
 import star.rect;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.bi_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
 import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
 import star.set;
-import star.audio;
-import star.map;
-import star.ordered_map;
-import star.game_types;
-
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
 import star.assets;
-import star.root_base;
-import star.configuration;
 import star.root;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
 import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.pane;
 import star.game_timers;
 import star.pane_manager;
 
-import star.matrix3;
-import star.algorithm;
 namespace Star {
 
 extern std::expected<EnumMap<PaneLayer>, StarException> const PANE_LAYER_NAMES =
@@ -70,10 +28,7 @@ extern std::expected<EnumMap<PaneLayer>, StarException> const PANE_LAYER_NAMES =
                                 {PaneLayer::World, "World"},
                                 {PaneLayer::Background, "Background"}});
 
-PaneManager::PaneManager(GuiContext& context)
-    : context_(context),
-      prevInterfaceScale_(1),
-      tooltipMouseoverRadius_(0) {}
+PaneManager::PaneManager(GuiContext& context) : context_(context) {}
 
 std::expected<std::shared_ptr<PaneManager>, StarException>
 PaneManager::create(GuiContext& context) {
@@ -112,86 +67,140 @@ std::expected<void, StarException> PaneManager::initialize_pane_manager() {
     return {};
 }
 
+PaneManager::Displays& PaneManager::writable_displays_() {
+    if (displays_.use_count() != 1)
+        displays_ = std::make_shared<Displays>(*displays_);
+    return *displays_;
+}
+
 std::expected<void, StarException> PaneManager::display_pane(PaneLayer paneLayer,
                                                              std::shared_ptr<Pane> const& pane,
                                                              DismissCallback onDismiss) {
-    if (!displayedPanes_[paneLayer].insert_front(pane, std::move(onDismiss)).second)
+    return display_(paneLayer, pane, std::move(onDismiss), {});
+}
+
+std::expected<void, StarException>
+PaneManager::display_(PaneLayer layer, std::shared_ptr<Pane> pane, DismissCallback onDismiss,
+                      std::shared_ptr<Display> tooltipParent) {
+    if (is_displayed(pane))
         return std::unexpected(GuiException("Pane displayed twice in PaneManager::displayPane"));
 
-    if (!pane->has_displayed() && pane->anchor() == PaneAnchor::None) {
+    bool const firstDisplay = !pane->has_displayed();
+    if (firstDisplay && pane->anchor() == PaneAnchor::None) {
         auto size = window_size_();
         if (!size)
             return std::unexpected(std::move(size.error()));
-        pane->set_position(Vec2I((*size - pane->size()) / 2) + pane->center_offset());  // center it
+        if (auto refreshed = pane->refresh_background(); !refreshed)
+            return refreshed;
+        pane->set_position((*size - pane->size()) / 2 + pane->center_offset());
     }
 
-    return pane->displayed();
+    auto display = std::make_shared<Display>(layer, std::move(pane), std::move(onDismiss));
+    auto& order = writable_displays_();
+    order.insert(std::ranges::lower_bound(order, layer, {}, &Display::layer), display);
+    if (tooltipParent) {
+        activeTooltip_ = display;
+        tooltipParent_ = std::move(tooltipParent);
+        tooltipInitialPosition_ = tooltipLastMousePos_;
+    }
+
+    auto shown = display->pane->displayed();
+    if (shown && activeTooltip_ == display)
+        shown = position_tooltip_(*display->pane);
+    if (!shown && display->attached) {
+        // Undo only this attempt, not a replacement installed by displayed().
+        display->onDismiss = {};
+        display->pane->hasDisplayed = !firstDisplay;
+        if (auto removed = dismiss_(display); !removed)
+            return std::unexpected(shown.error().with_related(
+                removed.error(), "Rolling back the failed pane display also failed"));
+    }
+    return shown;
 }
 
 bool PaneManager::is_displayed(std::shared_ptr<Pane> const& pane) const {
-    for (auto const& layerPair : displayedPanes_) {
-        if (layerPair.second.contains(pane))
-            return true;
-    }
-
-    return false;
+    return std::ranges::find(*displays_, pane, &Display::pane) != displays_->end();
 }
 
 std::expected<void, StarException> PaneManager::dismiss_pane(std::shared_ptr<Pane> const& pane) {
-    auto dismissed = dismiss_(pane);
-    if (!dismissed)
-        return std::unexpected(std::move(dismissed.error()));
-    if (!*dismissed)
+    auto found = std::ranges::find(*displays_, pane, &Display::pane);
+    if (found == displays_->end())
         return std::unexpected(GuiException("No such pane in PaneManager::dismissPane"));
-    return {};
+    return dismiss_(*found);
+}
+
+std::expected<void, StarException> PaneManager::dismiss_(std::shared_ptr<Display> display) {
+    if (!display->attached)
+        return {};
+    display->attached = false;
+    std::erase(writable_displays_(), display);
+    auto onDismiss = std::move(display->onDismiss);
+    auto tooltip = display == tooltipParent_ ? activeTooltip_ : nullptr;
+    if (display == activeTooltip_) {
+        activeTooltip_.reset();
+        tooltipParent_.reset();
+    }
+
+    auto result = display->pane->dismissed();
+    auto combine = [&](std::expected<void, StarException> next, std::string_view context) {
+        if (!next) {
+            if (result)
+                result = std::move(next);
+            else
+                result = std::unexpected(
+                    std::move(result.error()).with_related(next.error(), std::string(context)));
+        }
+    };
+    if (tooltip)
+        combine(dismiss_(std::move(tooltip)), "Dismissing the tooltip also failed");
+    if (onDismiss)
+        combine(onDismiss(display->pane), "Pane dismissal callback also failed");
+    return result;
 }
 
 std::expected<void, StarException>
 PaneManager::dismiss_all_panes(Set<PaneLayer> const& paneLayers) {
-    for (auto const& paneLayer : paneLayers) {
-        for (auto const& panePair : auto(displayedPanes_[paneLayer])) {
-            auto dismissed = dismiss_(panePair.first);
-            if (!dismissed)
-                return std::unexpected(std::move(dismissed.error()));
+    for (auto order = displays_; auto const& display : *order) {
+        if (paneLayers.contains(display->layer)) {
+            if (auto removed = dismiss_(display); !removed)
+                return removed;
         }
     }
     return {};
 }
 
 std::expected<void, StarException> PaneManager::dismiss_all_panes() {
-    for (auto const& layerPair : auto(displayedPanes_)) {
-        for (auto const& panePair : layerPair.second) {
-            auto dismissed = dismiss_(panePair.first);
-            if (!dismissed)
-                return std::unexpected(std::move(dismissed.error()));
-        }
+    for (auto order = displays_; auto const& display : *order) {
+        if (auto removed = dismiss_(display); !removed)
+            return removed;
     }
     return {};
 }
 
 std::shared_ptr<Pane> PaneManager::top_pane(Set<PaneLayer> const& paneLayers) const {
-    for (auto const& layerPair : displayedPanes_) {
-        if (paneLayers.contains(layerPair.first) && !layerPair.second.empty())
-            return layerPair.second.begin()->first;
+    for (auto const& display : *displays_) {
+        if (paneLayers.contains(display->layer))
+            return display->pane;
     }
     return {};
 }
 
 std::shared_ptr<Pane> PaneManager::top_pane() const {
-    for (auto const& layerPair : displayedPanes_) {
-        if (!layerPair.second.empty())
-            return layerPair.second.begin()->first;
-    }
-    return {};
+    return displays_->empty() ? nullptr : displays_->front()->pane;
 }
 
 std::expected<void, StarException> PaneManager::bring_to_top(std::shared_ptr<Pane> const& pane) {
-    for (auto& layerPair : displayedPanes_) {
-        if (layerPair.second.contains(pane))
-            return layerPair.second.move_to_front(pane);
+    auto found = std::ranges::find(*displays_, pane, &Display::pane);
+    if (found == displays_->end())
+        return std::unexpected(GuiException("Pane was not displayed in PaneManager::bringToTop"));
+    auto first = std::ranges::lower_bound(*displays_, (*found)->layer, {}, &Display::layer);
+    if (first != found) {
+        auto const from = found - displays_->begin();
+        auto const to = first - displays_->begin();
+        auto begin = writable_displays_().begin();
+        std::rotate(begin + to, begin + from, begin + from + 1);
     }
-
-    return std::unexpected(GuiException("Pane was not displayed in PaneManager::bringToTop"));
+    return {};
 }
 
 std::expected<void, StarException>
@@ -225,39 +234,34 @@ PaneManager::bring_pane_adjacent(std::shared_ptr<Pane> const& anchor,
 
 std::shared_ptr<Pane> PaneManager::get_pane_at(Set<PaneLayer> const& paneLayers,
                                                Vec2I const& position) const {
-    for (auto const& layerPair : displayedPanes_) {
-        if (!paneLayers.contains(layerPair.first))
-            continue;
-
-        for (auto const& panePair : layerPair.second) {
-            if (panePair.first->interactive() && panePair.first->in_window(position) &&
-                panePair.first->active())
-                return panePair.first;
-        }
+    for (auto order = displays_; auto const& display : *order) {
+        if (paneLayers.contains(display->layer) && display->accepts_input() &&
+            display->pane->in_window(position))
+            return display->pane;
     }
+    return {};
+}
 
+std::shared_ptr<PaneManager::Display> PaneManager::display_at_(Vec2I const& position) const {
+    for (auto order = displays_; auto const& display : *order) {
+        if (display != activeTooltip_ && display->accepts_input() &&
+            display->pane->in_window(position))
+            return display;
+    }
     return {};
 }
 
 std::shared_ptr<Pane> PaneManager::get_pane_at(Vec2I const& position) const {
-    for (auto const& layerPair : displayedPanes_) {
-        for (auto const& panePair : layerPair.second) {
-            if (panePair.first != activeTooltip_ && panePair.first->interactive() &&
-                panePair.first->in_window(position) && panePair.first->active())
-                return panePair.first;
-        }
-    }
-
-    return {};
+    auto display = display_at_(position);
+    return display ? display->pane : nullptr;
 }
 
 List<std::shared_ptr<Pane>> PaneManager::get_all_panes() {
     List<std::shared_ptr<Pane>> list;
-    for (auto const& layerPair : displayedPanes_) {
-        for (auto const& panePair : layerPair.second) {
-            if (panePair.first != activeTooltip_ && panePair.first->active())
-                list.push_back(panePair.first);
-        }
+    list.reserve(displays_->size());
+    for (auto order = displays_; auto const& display : *order) {
+        if (display->attached && display != activeTooltip_ && display->pane->active())
+            list.push_back(display->pane);
     }
     return list;
 }
@@ -271,60 +275,41 @@ std::expected<void, StarException> PaneManager::dismiss_where(
     if (!func)
         return {};
 
-    for (auto& layerPair : displayedPanes_) {
-        for (auto it = layerPair.second.begin(); it != layerPair.second.end();) {
-            auto matches = func(it->first);
-            if (!matches)
-                return std::unexpected(std::move(matches.error()));
-            if (!*matches) {
-                ++it;
-                continue;
-            }
-            auto dismissed = it->first->dismissed();
-            if (!dismissed)
-                return std::unexpected(std::move(dismissed.error()));
-            if (it->second) {
-                auto notified = it->second(it->first);
-                if (!notified)
-                    return std::unexpected(std::move(notified.error()));
-            }
-            it = layerPair.second.erase(it);
+    for (auto order = displays_; auto const& display : *order) {
+        if (!display->attached)
+            continue;
+        auto matches = func(display->pane);
+        if (!matches)
+            return std::unexpected(std::move(matches.error()));
+        if (*matches) {
+            if (auto removed = dismiss_(display); !removed)
+                return removed;
         }
     }
     return {};
 }
 
-std::expected<std::shared_ptr<Pane>, StarException> PaneManager::keyboard_captured_pane() const {
-    for (auto const& layerPair : displayedPanes_) {
-        for (auto const& panePair : layerPair.second) {
-            if (!panePair.first->interactive())
-                continue;
-            auto capturer = panePair.first->keyboard_capturer();
-            if (!capturer)
-                return std::unexpected(std::move(capturer.error()));
-            if (*capturer)
-                return panePair.first;
-        }
+std::expected<std::pair<std::shared_ptr<Pane>, std::shared_ptr<Widget>>, StarException>
+PaneManager::keyboard_capture() const {
+    for (auto order = displays_; auto const& display : *order) {
+        if (!display->accepts_input())
+            continue;
+        auto capturer = display->pane->keyboard_capturer();
+        if (!capturer)
+            return std::unexpected(std::move(capturer.error()));
+        if (*capturer && display->attached)
+            return std::pair{display->pane, std::move(*capturer)};
     }
+    return {};
+}
 
-    return std::shared_ptr<Pane>{};
+std::expected<std::shared_ptr<Pane>, StarException> PaneManager::keyboard_captured_pane() const {
+    return keyboard_capture().transform([](auto capture) { return std::move(capture.first); });
 }
 
 std::expected<std::shared_ptr<Widget>, StarException>
 PaneManager::keyboard_captured_widget() const {
-    for (auto const& layerPair : displayedPanes_) {
-        for (auto const& panePair : layerPair.second) {
-            if (!panePair.first->interactive())
-                continue;
-            auto capturer = panePair.first->keyboard_capturer();
-            if (!capturer)
-                return std::unexpected(std::move(capturer.error()));
-            if (*capturer)
-                return std::move(*capturer);
-        }
-    }
-
-    return std::shared_ptr<Widget>{};
+    return keyboard_capture().transform([](auto capture) { return std::move(capture.second); });
 }
 
 std::expected<bool, StarException> PaneManager::keyboard_captured_for_text_input() const {
@@ -338,282 +323,247 @@ std::expected<bool, StarException> PaneManager::keyboard_captured_for_text_input
         return std::unexpected(std::move(mode.error()));
     return *mode == KeyboardCaptureMode::TextInput;
 }
+
 std::expected<List<std::shared_ptr<Pane>>, StarException> PaneManager::input_target_panes() const {
+    auto order = displays_;
     auto captured = keyboard_captured_pane();
     if (!captured)
         return std::unexpected(std::move(captured.error()));
-    if (*captured)
-        return List<std::shared_ptr<Pane>>{*captured};
     List<std::shared_ptr<Pane>> targets;
-    for (auto const& layer : displayedPanes_) {
-        for (auto const& entry : layer.second) {
-            if (!entry.first->interactive())
-                continue;
-            targets.push_back(entry.first);
-            if (layer.first == PaneLayer::ModalWindow)
-                return targets;
-        }
+    if (*captured) {
+        targets.push_back(std::move(*captured));
+        return targets;
+    }
+    for (auto const& display : *order) {
+        if (!display->accepts_input())
+            continue;
+        targets.push_back(display->pane);
+        if (display->layer == PaneLayer::ModalWindow)
+            break;
     }
     return targets;
 }
 
 std::expected<bool, StarException> PaneManager::send_input_event(InputEvent const& event) {
-    if (std::holds_alternative<MouseMoveEvent>(event)) {
-        tooltipLastMousePos_ = *context_.mouse_position(event);
-
-        for (auto const& layerPair : displayedPanes_) {
-            for (auto const& panePair : layerPair.second) {
-                if (panePair.first->interactive() && panePair.first->drag_active()) {
-                    panePair.first->drag(*context_.mouse_position(event));
-                    return true;
-                }
-            }
-        }
-    }
-
-    if (std::holds_alternative<MouseButtonDownEvent>(event)) {
-        tooltipShowTimer_.reset();
-        if (activeTooltip_) {
-            auto dismissed = dismiss_(activeTooltip_);
-            if (!dismissed)
-                return std::unexpected(std::move(dismissed.error()));
-            activeTooltip_.reset();
-            tooltipParentPane_.reset();
-            tooltipShowTimer_.reset();
-        }
-    }
-
-    if (std::holds_alternative<MouseButtonUpEvent>(event)) {
-        for (auto const& layerPair : displayedPanes_) {
-            for (auto const& panePair : layerPair.second) {
-                if (panePair.first->interactive() && panePair.first->drag_active()) {
-                    panePair.first->set_drag_active(false, {});
-                    return true;
-                }
-            }
-        }
-    }
-
-    // The gui close event can only be intercepted by a pane that has captured
-    // the keyboard otherwise it will always be used to close first before being
-    // a normal event. This is so a window can control its own closing if it
-    // really needs to (like the keybindings window).
-    if (context_.has_action(event, InterfaceAction::GuiClose)) {
-        for (auto const& layerPair : displayedPanes_) {
-            if (layerPair.first != PaneLayer::ModalWindow && layerPair.first != PaneLayer::Window)
-                continue;
-            for (auto const& panePair : layerPair.second) {
-                if (!panePair.first->interactive())
+    bool const moving = std::holds_alternative<MouseMoveEvent>(event);
+    bool const pressing = std::holds_alternative<MouseButtonDownEvent>(event);
+    bool const releasing = std::holds_alternative<MouseButtonUpEvent>(event);
+    auto order = displays_;
+    if (moving || pressing || releasing || std::holds_alternative<MouseWheelEvent>(event)) {
+        auto position = context_.mouse_position(event);
+        if (!position)
+            return false;
+        if (moving)
+            tooltipLastMousePos_ = *position;
+        if (moving || releasing) {
+            for (auto const& display : *order) {
+                if (!display->pane->drag_active() || !display->accepts_input())
                     continue;
-                auto capturer = panePair.first->keyboard_capturer();
+                if (moving)
+                    display->pane->drag(*position);
+                else
+                    display->pane->set_drag_active(false, {});
+                return true;
+            }
+        } else if (pressing) {
+            tooltipShowTimer_.reset();
+            if (activeTooltip_) {
+                if (auto removed = dismiss_(activeTooltip_); !removed)
+                    return std::unexpected(std::move(removed.error()));
+            }
+        }
+    } else if (std::holds_alternative<KeyDownEvent>(event) ||
+               std::holds_alternative<KeyUpEvent>(event) ||
+               std::holds_alternative<TextInputEvent>(event)) {
+        // Only the first closeable window can intercept GuiClose, and only
+        // through a key-event capturer. A text editor does not block closing.
+        if (context_.has_action(event, InterfaceAction::GuiClose)) {
+            for (auto const& display : *order) {
+                if ((display->layer != PaneLayer::ModalWindow &&
+                     display->layer != PaneLayer::Window) || !display->accepts_input())
+                    continue;
+                auto capturer = display->pane->keyboard_capturer();
                 if (!capturer)
                     return std::unexpected(std::move(capturer.error()));
-                if (*capturer) {
+                if (*capturer && display->attached) {
                     auto mode = (*capturer)->keyboard_capture_mode();
                     if (!mode)
                         return std::unexpected(std::move(mode.error()));
-                    if (*mode == KeyboardCaptureMode::KeyEvents) {
-                        auto handled = panePair.first->send_event(event);
+                    if (*mode == KeyboardCaptureMode::KeyEvents && display->attached) {
+                        auto handled = display->pane->send_event(event);
                         if (!handled || *handled)
                             return handled;
                     }
                 }
-                auto dismissed = dismiss_(panePair.first);
-                if (!dismissed)
-                    return std::unexpected(std::move(dismissed.error()));
+                if (auto removed = dismiss_(display); !removed)
+                    return std::unexpected(std::move(removed.error()));
                 return true;
             }
         }
+
+        auto captured = keyboard_captured_pane();
+        if (!captured)
+            return std::unexpected(std::move(captured.error()));
+        if (*captured)
+            return (*captured)->send_event(event);
     }
 
-    // If there is a pane that has captured the keyboard, keyboard events will
-    // ONLY be sent to it.
-    auto keyCapturePane = keyboard_captured_pane();
-    if (!keyCapturePane)
-        return std::unexpected(std::move(keyCapturePane.error()));
-    if (*keyCapturePane &&
-        (std::holds_alternative<KeyDownEvent>(event) || std::holds_alternative<KeyUpEvent>(event) ||
-         std::holds_alternative<TextInputEvent>(event)))
-        return (*keyCapturePane)->send_event(event);
-
-    bool foundModal = false;
-    for (auto& layerPair : displayedPanes_) {
-        for (auto const& panePair : auto(layerPair.second)) {
-            if (!panePair.first->interactive())
-                continue;
-            auto consumed = panePair.first->send_event(event);
-            if (!consumed)
-                return std::unexpected(std::move(consumed.error()));
-            if (*consumed) {
-                if (std::holds_alternative<MouseButtonDownEvent>(event) &&
-                    (layerPair.first == PaneLayer::Window ||
-                     layerPair.first == PaneLayer::ModalWindow)) {
-                    auto raised = layerPair.second.move_to_front(panePair.first);
-                    if (!raised)
-                        return std::unexpected(std::move(raised.error()));
-                }
-                return true;
+    for (auto const& display : *order) {
+        if (!display->accepts_input())
+            continue;
+        auto consumed = display->pane->send_event(event);
+        if (!consumed)
+            return std::unexpected(std::move(consumed.error()));
+        if (*consumed) {
+            if (pressing && display->attached &&
+                (display->layer == PaneLayer::Window || display->layer == PaneLayer::ModalWindow)) {
+                if (auto raised = bring_to_top(display->pane); !raised)
+                    return std::unexpected(std::move(raised.error()));
             }
-            // If any modal windows are shown, Only the first modal window should
-            // have a chance to consume the input event and all other panes below it
-            // including different layers should ignore it.
-            if (layerPair.first == PaneLayer::ModalWindow) {
-                foundModal = true;
-                break;
-            }
+            return true;
         }
-        if (foundModal)
+        if (display->layer == PaneLayer::ModalWindow)
             break;
     }
-
     return false;
 }
 
 std::expected<void, StarException> PaneManager::cancel_pointer_input() {
-    for (auto const& pane : get_all_panes())
-        if (auto reset = pane->cancel_pointer_input(); !reset)
-            return reset;
+    for (auto order = displays_; auto const& display : *order) {
+        if (display->attached && display != activeTooltip_ && display->pane->active()) {
+            if (auto reset = display->pane->cancel_pointer_input(); !reset)
+                return reset;
+        }
+    }
     return {};
 }
 
 std::expected<void, StarException> PaneManager::render() {
-    auto bounds = window_size_();
-    if (!bounds)
-        return std::unexpected(std::move(bounds.error()));
-    if (backgroundWidget_) {
-        auto size = backgroundWidget_->size();
-        backgroundWidget_->set_position(
-            Vec2I(((*bounds)[0] - size[0]) / 2, ((*bounds)[1] - size[1]) / 2));
-        auto rendered = backgroundWidget_->render(RectI(Vec2I(), *bounds));
-        if (!rendered)
-            return std::unexpected(std::move(rendered.error()));
-    }
-    return render_layers(PaneLayer::Tooltip, PaneLayer::Background);
+    return render_layers_(PaneLayer::Tooltip, PaneLayer::Background, true);
 }
 
 std::expected<void, StarException> PaneManager::render_layers(PaneLayer front, PaneLayer back) {
+    return render_layers_(front, back, false);
+}
+
+std::expected<void, StarException>
+PaneManager::render_layers_(PaneLayer front, PaneLayer back, bool withBackground) {
     auto bounds = window_size_();
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
-
-    // A split render must not let its first phase consume a scale change before
-    // panes in later phases have had their relative positions adjusted.
-    if (prevInterfaceScale_ != context_.interface_scale()) {
-        for (auto const& layerPair : displayedPanes_) {
-            for (auto const& panePair : layerPair.second) {
-                if (!panePair.first->active())
-                    continue;
-                auto position =
-                    calculate_new_interface_position_(panePair.first, context_.interface_scale() /
-                                                                          prevInterfaceScale_);
-                if (!position)
-                    return std::unexpected(std::move(position.error()));
-                panePair.first->set_position(*position);
-            }
-        }
-        prevInterfaceScale_ = context_.interface_scale();
+    RectI const region{Vec2I(), *bounds};
+    auto const scale = context_.interface_scale();
+    auto order = displays_;
+    if (withBackground && backgroundWidget_) {
+        auto background = backgroundWidget_;
+        background->set_position((*bounds - background->size()) / 2);
+        if (auto rendered = background->render(region); !rendered)
+            return rendered;
     }
 
-    for (auto const& layerPair : std::views::reverse(displayedPanes_)) {
-        if (layerPair.first < front || layerPair.first > back)
+    // Split rendering still consumes a scale change for all layers at once.
+    // Finish fallible refreshes first so a retry cannot double-scale a prefix.
+    if (prevInterfaceScale_ != scale) {
+        for (auto const& display : *order) {
+            if (display->attached && display->pane->active()) {
+                if (auto refreshed = display->pane->refresh_background(); !refreshed)
+                    return refreshed;
+            }
+        }
+        auto const ratio = scale / prevInterfaceScale_;
+        for (auto const& display : *order) {
+            auto& pane = *display->pane;
+            if (display->attached && pane.active())
+                pane.set_position(Vec2I::round(Vec2F(pane.relative_position()) * ratio));
+        }
+        prevInterfaceScale_ = scale;
+    }
+
+    for (auto const& display : std::views::reverse(*order)) {
+        if (!display->attached || display->layer < front || display->layer > back ||
+            !display->pane->active())
             continue;
-        for (auto const& panePair : std::views::reverse(layerPair.second)) {
-            if (panePair.first->active()) {
-                auto offset = calculate_pane_offset_(panePair.first);
-                if (!offset)
-                    return std::unexpected(std::move(offset.error()));
-                panePair.first->set_drawing_offset(*offset);
-                auto rendered = panePair.first->render(RectI(Vec2I(), *bounds));
-                if (!rendered)
-                    return std::unexpected(std::move(rendered.error()));
-            }
+        auto& pane = *display->pane;
+        auto offset = pane.anchor_offset();
+        auto const anchor = pane.anchor();
+        if (anchor != PaneAnchor::None && anchor != PaneAnchor::BottomLeft) {
+            if (auto refreshed = pane.refresh_background(); !refreshed)
+                return refreshed;
+            offset += pane_anchor_base(anchor, *bounds, pane.size());
+        }
+        pane.set_drawing_offset(offset);
+        if (display->attached) {
+            if (auto rendered = pane.render(region); !rendered)
+                return rendered;
         }
     }
+    return context_.reset_interface_scissor_rect();
+}
 
-    auto reset = context_.reset_interface_scissor_rect();
-    if (!reset)
-        return std::unexpected(std::move(reset.error()));
-    prevInterfaceScale_ = context_.interface_scale();
+std::expected<void, StarException> PaneManager::update_tooltip_(float dt) {
+    bool const expired = tooltipShowTimer_.tick(dt);
+    if (!expired && !activeTooltip_)
+        return {};
+
+    auto parent = display_at_(tooltipLastMousePos_);
+    if (expired || parent != tooltipParent_ ||
+        vmag(Vec2F(tooltipInitialPosition_) - Vec2F(tooltipLastMousePos_)) > tooltipMouseoverRadius_) {
+        tooltipShowTimer_.reset();
+        if (activeTooltip_) {
+            if (auto removed = dismiss_(activeTooltip_); !removed)
+                return removed;
+        }
+        if (parent && parent->attached && !activeTooltip_) {
+            auto tooltip = parent->pane->create_tooltip(tooltipLastMousePos_);
+            if (!tooltip)
+                return std::unexpected(std::move(tooltip.error()));
+            if (*tooltip && parent->attached && !activeTooltip_)
+                return display_(PaneLayer::Tooltip, std::move(*tooltip), {}, std::move(parent));
+        }
+        return {};
+    }
+    return position_tooltip_(*activeTooltip_->pane);
+}
+
+std::expected<void, StarException> PaneManager::position_tooltip_(Pane& tooltip) {
+    auto width = context_.window_width();
+    if (!width)
+        return std::unexpected(std::move(width.error()));
+    if (auto refreshed = tooltip.refresh_background(); !refreshed)
+        return refreshed;
+    auto const size = tooltip.size();
+    auto const& mouse = tooltipLastMousePos_;
+    auto const& offset = tooltipMouseOffset_;
+    auto x = std::int64_t{mouse[0]} + offset[0];
+    auto y = std::int64_t{mouse[1]} + offset[1] - size[1];
+    if (x + size[0] > *width / context_.interface_scale())
+        x = std::int64_t{mouse[0]} - offset[0] - size[0];
+    if (y < 0)
+        y = std::int64_t{mouse[1]} - offset[1];
+    if (std::in_range<int>(x) && std::in_range<int>(y))
+        tooltip.set_position({static_cast<int>(x), static_cast<int>(y)});
     return {};
 }
 
 std::expected<void, StarException> PaneManager::update(float dt) {
-    auto newTooltipParentPane = get_pane_at(tooltipLastMousePos_);
-
-    bool updateTooltip = tooltipShowTimer_.tick(dt) ||
-                         (activeTooltip_ && (vmag(tooltipInitialPosition_ - tooltipLastMousePos_) >
-                                                 tooltipMouseoverRadius_ ||
-                                             tooltipParentPane_ != newTooltipParentPane ||
-                                             !tooltipParentPane_->in_window(tooltipLastMousePos_)));
-
-    if (updateTooltip) {
-        if (activeTooltip_) {
-            auto dismissed = dismiss_(activeTooltip_);
-            if (!dismissed)
-                return std::unexpected(std::move(dismissed.error()));
-            activeTooltip_.reset();
-            tooltipParentPane_.reset();
-        }
-
-        tooltipShowTimer_.reset();
-        if (newTooltipParentPane) {
-            auto tooltip = newTooltipParentPane->create_tooltip(tooltipLastMousePos_);
-            if (!tooltip)
-                return std::unexpected(std::move(tooltip.error()));
-            if (*tooltip) {
-                activeTooltip_ = std::move(*tooltip);
-                tooltipParentPane_ = std::move(newTooltipParentPane);
-                tooltipInitialPosition_ = tooltipLastMousePos_;
-                auto displayed = display_pane(PaneLayer::Tooltip, activeTooltip_, {});
-                if (!displayed)
-                    return std::unexpected(std::move(displayed.error()));
-            }
+    auto order = displays_;
+    if (auto tooltip = update_tooltip_(dt); !tooltip)
+        return tooltip;
+    for (auto const& display : *order) {
+        if (display->attached && display->pane->is_dismissed()) {
+            if (auto removed = dismiss_(display); !removed)
+                return removed;
         }
     }
 
-    if (activeTooltip_) {
-        Vec2I offsetDirection = Vec2I::filled(1);
-        Vec2I offsetAdjust = Vec2I();
-
-        auto width = context_.window_width();
-        if (!width)
-            return std::unexpected(std::move(width.error()));
-        if (tooltipLastMousePos_[0] + tooltipMouseOffset_[0] + activeTooltip_->size()[0] >
-            static_cast<int>(*width) / context_.interface_scale()) {
-            offsetDirection[0] = -1;
-            offsetAdjust[0] = -activeTooltip_->size()[0];
-        }
-
-        if (tooltipLastMousePos_[1] + tooltipMouseOffset_[1] - activeTooltip_->size()[1] < 0)
-            offsetDirection[1] = -1;
-        else
-            offsetAdjust[1] = -activeTooltip_->size()[1];
-
-        activeTooltip_->set_position(
-            tooltipLastMousePos_ +
-            (offsetAdjust + tooltipMouseOffset_.piecewise_multiply(offsetDirection)));
-    }
-
-    for (auto const& layerPair : displayedPanes_) {
-        for (auto const& panePair : auto(layerPair.second)) {
-            if (panePair.first->is_dismissed()) {
-                auto dismissed = dismiss_(panePair.first);
-                if (!dismissed)
-                    return std::unexpected(std::move(dismissed.error()));
-            }
-        }
-    }
-
-    for (auto const& layerPair : std::views::reverse(displayedPanes_)) {
-        for (auto const& panePair : std::views::reverse(layerPair.second)) {
-            auto ticked = panePair.first->tick(dt);
-            if (!ticked)
-                return std::unexpected(std::move(ticked.error()));
-            if (panePair.first->active()) {
-                auto updated = panePair.first->update(dt);
-                if (!updated)
-                    return std::unexpected(std::move(updated.error()));
-            }
+    for (auto const& display : std::views::reverse(*order)) {
+        if (!display->attached)
+            continue;
+        if (auto ticked = display->pane->tick(dt); !ticked)
+            return ticked;
+        if (display->attached && display->pane->active()) {
+            if (auto updated = display->pane->update(dt); !updated)
+                return updated;
         }
     }
     return {};
@@ -624,89 +574,6 @@ std::expected<Vec2I, StarException> PaneManager::window_size_() const {
     if (!size)
         return std::unexpected(std::move(size.error()));
     return Vec2I(*size);
-}
-
-std::expected<Vec2I, StarException>
-PaneManager::calculate_pane_offset_(std::shared_ptr<Pane> const& pane) const {
-    auto anchor = pane->anchor();
-    if (anchor == PaneAnchor::None || anchor == PaneAnchor::BottomLeft)
-        return pane->anchor_offset();
-    auto bounds = window_size_();
-    if (!bounds)
-        return std::unexpected(std::move(bounds.error()));
-    return pane->anchor_offset() + pane_anchor_base(anchor, *bounds, pane->size());
-}
-
-std::expected<Vec2I, StarException>
-PaneManager::calculate_new_interface_position_(std::shared_ptr<Pane> const& pane,
-                                               float interfaceScaleRatio) const {
-    Vec2F position(pane->relative_position());
-    Vec2F size(pane->size());
-    Mat3F scale;
-    switch (pane->anchor()) {
-        case PaneAnchor::None:
-            {
-                auto bounds = window_size_();
-                if (!bounds)
-                    return std::unexpected(std::move(bounds.error()));
-                scale = Mat3F::scaling(interfaceScaleRatio, Vec2F(*bounds) / 2);
-                break;
-            }
-        case PaneAnchor::BottomLeft:
-            scale = Mat3F::scaling(interfaceScaleRatio);
-            break;
-        case PaneAnchor::BottomRight:
-            scale = Mat3F::scaling(interfaceScaleRatio, {size[0], 0});
-            break;
-        case PaneAnchor::TopLeft:
-            scale = Mat3F::scaling(interfaceScaleRatio, {0, size[1]});
-            break;
-        case PaneAnchor::TopRight:
-            scale = Mat3F::scaling(interfaceScaleRatio, size);
-            break;
-        case PaneAnchor::CenterTop:
-            scale = Mat3F::scaling(interfaceScaleRatio, {size[0] / 2, size[1]});
-            break;
-        case PaneAnchor::CenterBottom:
-            scale = Mat3F::scaling(interfaceScaleRatio, {size[0] / 2, 0});
-            break;
-        case PaneAnchor::CenterLeft:
-            scale = Mat3F::scaling(interfaceScaleRatio, {0, size[1] / 2});
-            break;
-        case PaneAnchor::CenterRight:
-            scale = Mat3F::scaling(interfaceScaleRatio, {size[0], size[1] / 2});
-            break;
-        case PaneAnchor::Center:
-            scale = Mat3F::scaling(interfaceScaleRatio, size / 2);
-            break;
-        default:
-            {
-                auto bounds = window_size_();
-                if (!bounds)
-                    return std::unexpected(std::move(bounds.error()));
-                scale = Mat3F::scaling(interfaceScaleRatio, Vec2F(*bounds) / 2);
-            }
-    }
-    return Vec2I::round(scale.transform_direction(Vec2F(position)));
-}
-
-std::expected<bool, StarException> PaneManager::dismiss_(std::shared_ptr<Pane> const& pane) {
-    bool dismissed = false;
-    for (auto& layerPair : displayedPanes_) {
-        if (auto panePair = layerPair.second.try_extract_entry(pane)) {
-            dismissed = true;
-            auto hidden = panePair->first->dismissed();
-            if (!hidden)
-                return std::unexpected(std::move(hidden.error()));
-            if (panePair->second) {
-                auto notified = panePair->second(pane);
-                if (!notified)
-                    return std::unexpected(std::move(notified.error()));
-            }
-        }
-    }
-
-    return dismissed;
 }
 
 }  // namespace Star

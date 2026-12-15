@@ -1,48 +1,11 @@
 module;
 import std;
 import star.format;
-import star.json;
-
-import star.game_types;
-import star.vector;
-import star.casting;
-import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.color;
-import star.font;
 import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
+import star.vector;
+import star.input_event;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.string;
-import star.text;
-import star.asset_path;
-import star.listener;
 import star.set;
-import star.audio;
-import star.map;
-import star.ordered_map;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
 import star.gui_context;
 import star.widget;
 import star.pane;
@@ -80,7 +43,9 @@ public:
     using DismissCallback =
         std::function<std::expected<void, StarException>(std::shared_ptr<Pane> const&)>;
 
-    PaneManager(GuiContext& context);
+    explicit PaneManager(GuiContext& context);
+    PaneManager(PaneManager const&) = delete;
+    PaneManager(PaneManager&&) = default;
     [[nodiscard]] static std::expected<std::shared_ptr<PaneManager>, StarException>
     create(GuiContext& context);
 
@@ -104,7 +69,7 @@ public:
     std::shared_ptr<Pane> top_pane(Set<PaneLayer> const& paneLayers) const;
     std::shared_ptr<Pane> top_pane() const;
 
-    // Brign an already displayed pane to the top of its layer.
+    // Bring an already displayed pane to the top of its layer.
     [[nodiscard]] std::expected<void, StarException>
     bring_to_top(std::shared_ptr<Pane> const& pane);
 
@@ -125,6 +90,9 @@ public:
         std::function<std::expected<bool, StarException>(std::shared_ptr<Pane> const&)> func);
 
     // Returns the pane/widget that has captured the keyboard, if any.
+    [[nodiscard]] std::expected<std::pair<std::shared_ptr<Pane>, std::shared_ptr<Widget>>,
+                                StarException>
+    keyboard_capture() const;
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
     keyboard_captured_pane() const;
     [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
@@ -147,29 +115,47 @@ public:
 protected:
     [[nodiscard]] std::expected<void, StarException> initialize_pane_manager();
 private:
+    // Identity belongs to one display, not to the pane: callbacks may close and
+    // redisplay the same object while a traversal is suspended.
+    struct Display {
+        PaneLayer layer;
+        std::shared_ptr<Pane> pane;
+        DismissCallback onDismiss;
+        bool attached{true};
+
+        bool accepts_input() const {
+            return attached && !pane->is_dismissed() && pane->active() && pane->interactive();
+        }
+    };
+    using Displays = std::vector<std::shared_ptr<Display>>;
+
+    Displays& writable_displays_();
+    [[nodiscard]] std::shared_ptr<Display> display_at_(Vec2I const& position) const;
+    [[nodiscard]] std::expected<void, StarException>
+    display_(PaneLayer layer, std::shared_ptr<Pane> pane, DismissCallback onDismiss,
+             std::shared_ptr<Display> tooltipParent);
+    [[nodiscard]] std::expected<void, StarException> dismiss_(std::shared_ptr<Display> display);
+    [[nodiscard]] std::expected<void, StarException> update_tooltip_(float dt);
+    [[nodiscard]] std::expected<void, StarException> position_tooltip_(Pane& tooltip);
     [[nodiscard]] std::expected<Vec2I, StarException> window_size_() const;
-    [[nodiscard]] std::expected<Vec2I, StarException>
-    calculate_pane_offset_(std::shared_ptr<Pane> const& pane) const;
-    [[nodiscard]] std::expected<Vec2I, StarException>
-    calculate_new_interface_position_(std::shared_ptr<Pane> const& pane,
-                                      float interfaceScaleRatio) const;
-    [[nodiscard]] std::expected<bool, StarException> dismiss_(std::shared_ptr<Pane> const& pane);
+    [[nodiscard]] std::expected<void, StarException>
+    render_layers_(PaneLayer front, PaneLayer back, bool withBackground);
 
     GuiContext& context_;
-    float prevInterfaceScale_;
+    float prevInterfaceScale_{1};
 
-    // Map of each pane layer, where the 0th pane is the topmost pane in each layer.
-    Map<PaneLayer, OrderedMap<std::shared_ptr<Pane>, DismissCallback>> displayedPanes_;
-
+    // Front to back. A traversal pins the order with one shared owner; only a
+    // concurrent change of order or membership needs a new vector of handles.
+    std::shared_ptr<Displays> displays_{std::make_shared<Displays>()};
     std::shared_ptr<Widget> backgroundWidget_;
 
-    float tooltipMouseoverRadius_;
+    float tooltipMouseoverRadius_{};
     Vec2I tooltipMouseOffset_;
     GameTimer tooltipShowTimer_;
     Vec2I tooltipLastMousePos_;
     Vec2I tooltipInitialPosition_;
-    std::shared_ptr<Pane> activeTooltip_;
-    std::shared_ptr<Pane> tooltipParentPane_;
+    std::shared_ptr<Display> activeTooltip_;
+    std::shared_ptr<Display> tooltipParent_;
 };
 
 }  // namespace Star

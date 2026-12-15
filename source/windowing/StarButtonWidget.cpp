@@ -207,7 +207,10 @@ std::expected<bool, StarException> ButtonWidget::send_event(InputEvent const& ev
 
     if (auto down = std::get_if<MouseButtonDownEvent>(&event);
         down && down->mouseButton == MouseButton::Left) {
-        if (!in_member(*context().mouse_position(event))) {
+        auto const mouse = context().mouse_position(event);
+        if (!mouse)
+            return false;
+        if (!in_member(*mouse)) {
             if (auto blurred = blur(); !blurred)
                 return std::unexpected(std::move(blurred.error()));
             return false;
@@ -225,6 +228,8 @@ std::expected<bool, StarException> ButtonWidget::send_event(InputEvent const& ev
 
     if (auto up = std::get_if<MouseButtonUpEvent>(&event);
         up && up->mouseButton == MouseButton::Left && pressState_ == PressState::Pressed) {
+        if (!context().mouse_position(event))
+            return false;
         if (auto played = play_button_sound(context(), sounds_->release); !played) {
             pressState_ = PressState::Released;
             return std::unexpected(std::move(played.error()));

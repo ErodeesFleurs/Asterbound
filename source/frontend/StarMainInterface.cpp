@@ -834,18 +834,25 @@ std::expected<bool, StarException> MainInterface::pane_id_available(String const
     return !enum_value<MAIN_INTERFACE_PANES_NAMES>(id).has_value();
 }
 
+namespace {
+String pane_id(auto const& instances, std::shared_ptr<Pane> const& pane) {
+    if (pane) {
+        for (auto const& [id, instance] : instances)
+            if (instance.first == pane)
+                return id;
+    }
+    return {};
+}
+}  // namespace
+
 std::expected<JsonArray, StarException> MainInterface::pane_input_targets() const {
     auto targets = paneManager_.input_target_panes();
     if (!targets)
         return std::unexpected(std::move(targets.error()));
     JsonArray ids;
     for (auto const& pane : *targets) {
-        for (auto const& entry : paneInstances_) {
-            if (entry.second.first == pane) {
-                ids.push_back(entry.first);
-                break;
-            }
-        }
+        if (auto id = pane_id(paneInstances_, pane); !id.empty())
+            ids.push_back(std::move(id));
     }
     return ids;
 }
@@ -1267,13 +1274,16 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             return std::unexpected(std::move(before.error()));
         bool userSubmit = false;
         if (submitTarget) {
-            auto captured = paneManager_.keyboard_captured_pane();
-            if (!captured)
-                return std::unexpected(std::move(captured.error()));
-            auto textInput = paneManager_.keyboard_captured_for_text_input();
-            if (!textInput)
-                return std::unexpected(std::move(textInput.error()));
-            userSubmit = *captured == submitTarget && *textInput;
+            // The flush can change focus. Recheck the actual capture before granting clipboard access.
+            auto capture = paneManager_.keyboard_capture();
+            if (!capture)
+                return std::unexpected(std::move(capture.error()));
+            if (capture->first == submitTarget) {
+                auto mode = capture->second->keyboard_capture_mode();
+                if (!mode)
+                    return std::unexpected(std::move(mode.error()));
+                userSubmit = *mode == KeyboardCaptureMode::TextInput;
+            }
         }
         std::expected<std::optional<bool>, StarException> consumed;
         {
@@ -1307,21 +1317,14 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         auto key = down ? std::get<KeyDownEvent>(event).key : std::get<KeyUpEvent>(event).key;
         auto const matchedActions = context().actions(event);
         auto actions = matchedActions.names();
-        auto captured = paneManager_.keyboard_captured_pane();
-        if (!captured)
-            return std::unexpected(std::move(captured.error()));
-        String capturedId;
-        if (*captured) {
-            for (auto const& entry : paneInstances_) {
-                if (entry.second.first == *captured) {
-                    capturedId = entry.first;
-                    break;
-                }
-            }
-        }
+        auto capture = paneManager_.keyboard_capture();
+        if (!capture)
+            return std::unexpected(std::move(capture.error()));
+        auto const& [captured, editor] = *capture;
+        auto capturedId = pane_id(paneInstances_, captured);
         Json input = JsonObject{{"type", down ? Json("keyDown") : Json("keyUp")},
                                 {"key", static_cast<int>(key)},
-                                {"keyboardCaptured", static_cast<bool>(*captured)},
+                                {"keyboardCaptured", static_cast<bool>(captured)},
                                 {"capturedPane", capturedId},
                                 {"actions", std::move(actions)}};
         // Keep PaneManager's native close/layer/focus priority. Focused Lua panes
@@ -1329,16 +1332,18 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
         // after higher native panes have declined the event.
         bool closingWindow = down && matchedActions.contains(InterfaceAction::GuiClose) &&
                              paneManager_.top_pane({PaneLayer::Window, PaneLayer::ModalWindow});
-        if (down && (!*captured || closingWindow)) {
+        if (down && (!captured || closingWindow)) {
             pendingUiInput = std::move(input);
         } else {
-            auto textInput = paneManager_.keyboard_captured_for_text_input();
-            if (!textInput)
-                return std::unexpected(std::move(textInput.error()));
-            bool userSubmit = down && !capturedId.empty() && *textInput &&
-                              matchedActions.contains(InterfaceAction::ChatSendLine);
+            bool userSubmit{};
+            if (down && !capturedId.empty() && matchedActions.contains(InterfaceAction::ChatSendLine)) {
+                auto mode = editor->keyboard_capture_mode();
+                if (!mode)
+                    return std::unexpected(std::move(mode.error()));
+                userSubmit = *mode == KeyboardCaptureMode::TextInput;
+            }
             auto consumed =
-                dispatchUiInput(input, userSubmit ? *captured : std::shared_ptr<Pane>{});
+                dispatchUiInput(input, userSubmit ? captured : std::shared_ptr<Pane>{});
             if (!consumed)
                 return std::unexpected(std::move(consumed.error()));
             if (*consumed)
@@ -1680,16 +1685,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
             if (!dialog)
                 return std::unexpected(std::move(dialog.error()));
             auto displayed = paneManager_.display_pane(PaneLayer::ModalWindow, *dialog);
-            if (!displayed) {
-                // PaneManager registers the new pane before centering/displaying it.
-                auto removed = paneManager_.dismiss_pane(*dialog);
-                if (!removed)
-                    return std::unexpected(
-                        displayed.error()
-                            .with_related(removed.error(),
-                                          "Removing the undelivered teleport dialog also failed"));
+            if (!displayed)
                 return std::unexpected(std::move(displayed.error()));
-            }
             if (teleportDialog_)
                 teleportDialog_->dismiss();
             teleportDialog_ = std::move(*dialog);

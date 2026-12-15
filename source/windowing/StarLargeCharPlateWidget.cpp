@@ -334,7 +334,10 @@ std::expected<bool, StarException> LargeCharPlateWidget::send_event(InputEvent c
                            std::holds_alternative<MouseButtonUpEvent>(event) &&
                            std::get<MouseButtonUpEvent>(event).mouseButton == MouseButton::Left;
     if (delete_ && (std::holds_alternative<MouseMoveEvent>(event) || releasingDelete)) {
-        bool inside = delete_->in_member(*widgetContext.mouse_position(event));
+        auto const mouse = widgetContext.mouse_position(event);
+        if (!mouse)
+            return false;
+        bool inside = delete_->in_member(*mouse);
         if (inside != delete_->is_hovered() || (!inside && delete_->is_pressed())) {
             auto result = inside ? delete_->mouse_over() : delete_->mouse_out();
             if (!result)

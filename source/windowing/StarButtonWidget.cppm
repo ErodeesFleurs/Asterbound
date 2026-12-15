@@ -140,11 +140,11 @@ protected:
 
     RectI get_scissor_rect() const override;
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
+    void reset_pointer_state_() noexcept override;
 private:
     friend class ButtonGroup;
     friend class TabSetWidget;
 
-    void reset_pointer_state_() noexcept;
     [[nodiscard]] std::expected<void, StarException> press_from_pointer_();
     [[nodiscard]] std::expected<void, StarException> invoke_callback_();
     struct ImageUpdate;

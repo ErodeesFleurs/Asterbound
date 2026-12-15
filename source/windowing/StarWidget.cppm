@@ -173,6 +173,23 @@ protected:
     String to_string_impl(int indentLevel) const;
 
     [[nodiscard]] virtual std::expected<void, StarException> render_impl();
+    // Detachment must not run user callbacks while the parent is editing its child list.
+    virtual void reset_pointer_state_() noexcept {}
+    virtual void reset_focus_state_() noexcept {
+        focused = false;
+    }
+    [[nodiscard]] static std::expected<bool, StarException>
+    dispatch_child_event_(Widget& child, InputEvent const& event);
+
+    // A child removed and reinserted at the same parent is a new attachment.
+    struct ChildHandle {
+        std::shared_ptr<Widget> widget;
+        std::uint32_t attachment{};
+        [[nodiscard]] bool current() const noexcept {
+            return widget && widget->attachment_ == attachment;
+        }
+    };
+
     // Walk the original children in order. Only a mutation during iteration needs a snapshot.
     class ChildTraversal {
         friend class Widget;
@@ -181,7 +198,7 @@ protected:
         Link previous_;
         Widget& widget_;
         std::shared_ptr<Widget> owner_;
-        std::optional<List<std::shared_ptr<Widget>>> snapshot_;
+        std::optional<List<ChildHandle>> snapshot_;
         std::size_t visited_{};
         bool reverse_;
         bool stopped_{};
@@ -192,7 +209,11 @@ protected:
         ~ChildTraversal();
 
         [[nodiscard]] std::optional<std::reference_wrapper<Widget>> next();
+        [[nodiscard]] std::shared_ptr<Widget> const& current_child() const;
         [[nodiscard]] std::optional<std::size_t> current_index() const;
+        [[nodiscard]] bool stopped() const noexcept {
+            return stopped_;
+        }
     };
     [[nodiscard]] bool render_active_() const noexcept;
     [[nodiscard]] virtual std::expected<void, StarException> draw_children(ChildTraversal& children);
@@ -207,6 +228,7 @@ protected:
     GuiContext& widgetContext;
 
     bool visible;
+    std::uint32_t attachment_{};
     PolyF boundPoly;
 
     Vec2I localPosition;
@@ -224,6 +246,7 @@ protected:
 
     Json widgetData;
 private:
+    friend class Pane;
     void changing_children_();
     void stop_traversals_() noexcept;
 };

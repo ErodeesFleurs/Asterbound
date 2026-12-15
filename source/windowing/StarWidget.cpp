@@ -107,14 +107,31 @@ Widget::ChildTraversal::~ChildTraversal() {
 }
 
 std::optional<std::reference_wrapper<Widget>> Widget::ChildTraversal::next() {
-    auto const& children = snapshot_ ? *snapshot_ : widget_.members;
-    while (!stopped_ && visited_ < children.size()) {
-        auto& child = *children[reverse_ ? children.size() - 1 - visited_ : visited_];
+    if (stopped_)
+        return {};
+    if (!snapshot_) {
+        auto const& children = widget_.members;
+        if (visited_ == children.size())
+            return {};
+        auto const index = reverse_ ? children.size() - 1 - visited_ : visited_;
         ++visited_;
-        if (!snapshot_ || (child.parentWidget && &child.parentWidget->get() == &widget_))
-            return child;
+        return *children[index];
+    }
+    while (visited_ < snapshot_->size()) {
+        auto const index = reverse_ ? snapshot_->size() - 1 - visited_ : visited_;
+        ++visited_;
+        auto const& child = (*snapshot_)[index];
+        if (child.current())
+            return *child.widget;
     }
     return {};
+}
+
+std::shared_ptr<Widget> const& Widget::ChildTraversal::current_child() const {
+    if (snapshot_)
+        return (*snapshot_)[reverse_ ? snapshot_->size() - visited_ : visited_ - 1].widget;
+    auto const& children = widget_.members;
+    return children[reverse_ ? children.size() - visited_ : visited_ - 1];
 }
 
 std::optional<std::size_t> Widget::ChildTraversal::current_index() const {
@@ -124,7 +141,9 @@ std::optional<std::size_t> Widget::ChildTraversal::current_index() const {
     if (!snapshot_)
         return reverse_ ? children.size() - visited_ : visited_ - 1;
     auto const& child = (*snapshot_)[reverse_ ? snapshot_->size() - visited_ : visited_ - 1];
-    auto current = std::ranges::find(children, child);
+    if (!child.current())
+        return {};
+    auto current = std::ranges::find(children, child.widget);
     if (current == children.end())
         return {};
     return current - children.begin();
@@ -134,8 +153,12 @@ void Widget::changing_children_() {
     // A callback can re-enter dispatch. Preserve each in-progress walk, not just the inner one.
     for (auto link = ChildTraversal::gActive; link; link = link->get().previous_) {
         auto& walk = link->get();
-        if (&walk.widget_ == this && walk.visited_ && !walk.snapshot_)
-            walk.snapshot_.emplace(members);
+        if (&walk.widget_ != this || !walk.visited_ || walk.snapshot_)
+            continue;
+        auto& snapshot = walk.snapshot_.emplace();
+        snapshot.reserve(members.size());
+        for (auto const& member : members)
+            snapshot.push_back({member, member->attachment_});
     }
 }
 
@@ -347,13 +370,23 @@ bool Widget::in_member(Vec2I const& position) const {
     return false;
 }
 
+std::expected<bool, StarException> Widget::dispatch_child_event_(Widget& child,
+                                                               InputEvent const& event) {
+    // An ancestor can decline an event without forwarding it to its focused descendant.
+    if (child.focused) {
+        if (auto pane = child.window(); pane && pane->get().focusWidget_.get() == &child)
+            pane->get().focusReceived_ = true;
+    }
+    return child.send_event(event);
+}
+
 std::expected<bool, StarException> Widget::send_event(InputEvent const& event) {
     if (!visible || members.empty())
         return false;
 
     ChildTraversal children(*this, true);
     while (auto child = children.next()) {
-        auto handled = child->get().send_event(event);
+        auto handled = dispatch_child_event_(child->get(), event);
         if (!handled)
             return std::unexpected(std::move(handled.error()));
         if (*handled)
@@ -364,9 +397,13 @@ std::expected<bool, StarException> Widget::send_event(InputEvent const& event) {
 }
 
 std::expected<void, StarException> Widget::cancel_pointer_input() {
-    for (auto const& child : members)
-        if (auto reset = child->cancel_pointer_input(); !reset)
+    if (members.empty())
+        return {};
+    ChildTraversal children(*this, false);
+    while (auto child = children.next()) {
+        if (auto reset = child->get().cancel_pointer_input(); !reset)
             return reset;
+    }
     return {};
 }
 
@@ -395,8 +432,12 @@ std::optional<std::reference_wrapper<Widget>> Widget::parent() const {
 }
 
 void Widget::set_parent(std::optional<std::reference_wrapper<Widget>> parent) {
-    if (parentWidget && !parent)
+    if (parentWidget && (!parent || &parent->get() != &parentWidget->get())) {
         stop_traversals_();
+        ++attachment_;
+        if (auto pane = parentWidget->get().window())
+            pane->get().detach_input_(*this);
+    }
     parentWidget = parent;
 }
 
@@ -437,19 +478,17 @@ std::expected<bool, StarException> Widget::has_focus() const {
 }
 
 std::expected<void, StarException> Widget::focus() {
-    if (auto w = window()) {
-        auto result = w->get().set_focus(*this);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-    }
+    if (auto pane = window())
+        return pane->get().set_focus(*this);
     focused = true;
     return {};
 }
 
 std::expected<void, StarException> Widget::blur() {
-    focused = false;
-    if (auto w = window())
-        w->get().remove_focus(*this);
+    if (auto pane = window())
+        pane->get().remove_focus(*this);
+    if (focused)
+        reset_focus_state_();
     return {};
 }
 

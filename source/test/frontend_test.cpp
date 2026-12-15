@@ -9814,6 +9814,293 @@ const GameTestRegistration SCRIPT_PANE_ESTABLISHED_BOUNDS(
         EXPECT_EQ((*pane)->size(), (Vec2I{128, 90}));
     });
 
+const GameTestRegistration PANE_FOCUS_TRANSFER(
+    "Pane", "DetachedSubtreeCannotReceiveInputFromFormerPane", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto first = Pane::create(**context);
+        auto second = Pane::create(**context);
+        auto group = std::make_shared<Widget>(**context);
+        auto editor = text_editor(**context, "");
+        ASSERT_TRUE(first && second && editor);
+        (*editor)->set_editor_rendering(false);
+        ASSERT_TRUE((*first)->displayed() && (*second)->displayed());
+        ASSERT_TRUE((*first)->add_child("group", group));
+        ASSERT_TRUE(group->add_child("editor", *editor));
+        ASSERT_TRUE((*editor)->focus());
+        ASSERT_EQ((*first)->send_event(TextInputEvent{"A"}), true);
+
+        ASSERT_TRUE((*second)->add_child("moved", group));
+        ASSERT_TRUE((*editor)->focus());
+        EXPECT_EQ((*first)->send_event(TextInputEvent{"B"}), false);
+        EXPECT_EQ((*second)->send_event(TextInputEvent{"C"}), true);
+        EXPECT_EQ((*editor)->get_text(), "AC");
+
+        group->remove_all_children();
+        EXPECT_EQ((*second)->send_event(TextInputEvent{"D"}), false);
+        EXPECT_EQ((*editor)->get_text(), "AC");
+        std::weak_ptr<Widget> lifetime = *editor;
+        editor->reset();
+        EXPECT_TRUE(lifetime.expired());
+    });
+
+const GameTestRegistration PANE_REENTRANT_FOCUS(
+    "Pane", "BlurCallbackCanRedirectFocus", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto pane = Pane::create(**context);
+        auto old = text_editor(**context, "");
+        auto requested = text_editor(**context, "");
+        auto redirected = text_editor(**context, "");
+        ASSERT_TRUE(pane && old && requested && redirected);
+        ASSERT_TRUE((*pane)->displayed());
+        ASSERT_TRUE((*pane)->add_child("old", *old));
+        ASSERT_TRUE((*pane)->add_child("requested", *requested));
+        ASSERT_TRUE((*pane)->add_child("redirected", *redirected));
+        (*redirected)->set_editor_rendering(false);
+        unsigned blurs{};
+        (*old)->set_on_blur_callback([&](Widget&) {
+            ++blurs;
+            return (*redirected)->focus();
+        });
+        ASSERT_TRUE((*old)->focus());
+        ASSERT_TRUE((*requested)->focus());
+        EXPECT_EQ(blurs, 1u);
+        EXPECT_EQ((*old)->has_focus(), false);
+        EXPECT_EQ((*requested)->has_focus(), false);
+        EXPECT_EQ((*redirected)->has_focus(), true);
+        EXPECT_EQ((*pane)->send_event(TextInputEvent{"界"}), true);
+        EXPECT_EQ((*redirected)->get_text(), "界");
+    });
+
+const GameTestRegistration PANE_UPDATE_MUTATION(
+    "Pane", "UpdateSkipsRemovedChildrenAndDefersInsertions", [](GameTest& fixture) {
+        struct UpdatingChild final : Widget {
+            UpdatingChild(GuiContext& context, WidgetCallbackFunc callback)
+                : Widget(context), callback_(std::move(callback)) {}
+            std::expected<void, StarException> update(float) override {
+                return callback_(*this);
+            }
+        private:
+            WidgetCallbackFunc callback_;
+        };
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto pane = Pane::create(**context);
+        ASSERT_TRUE(pane && (*pane)->displayed());
+        std::string order;
+        auto record = [&](Widget& child) -> std::expected<void, StarException> {
+            order += child.name().utf8();
+            return {};
+        };
+        auto mutate = [&](Widget& self) -> std::expected<void, StarException> {
+            EXPECT_TRUE((*pane)->remove_child(self));
+            EXPECT_TRUE((*pane)->remove_child("B"));
+            order += self.name().utf8();
+            return (*pane)->add_child_at("D", std::make_shared<UpdatingChild>(**context, record), 0);
+        };
+        ASSERT_TRUE((*pane)->add_child("A", std::make_shared<UpdatingChild>(**context, mutate)));
+        ASSERT_TRUE((*pane)->add_child("B", std::make_shared<UpdatingChild>(**context, record)));
+        ASSERT_TRUE((*pane)->add_child("C", std::make_shared<UpdatingChild>(**context, record)));
+        ASSERT_TRUE((*pane)->update(0));
+        EXPECT_EQ(order, "AC");
+        order.clear();
+        ASSERT_TRUE((*pane)->update(0));
+        EXPECT_EQ(order, "DC");
+    });
+
+const GameTestRegistration PANE_DRAG_VISIBILITY(
+    "Pane", "HiddenPaneReleasesDragAndInvalidMotionDoesNotMoveIt", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto pane = Pane::create(**context);
+        ASSERT_TRUE(pane);
+        (*pane)->set_anchor(PaneAnchor::BottomLeft);
+        (*pane)->set_size({40, 40});
+        PaneManager manager(**context);
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *pane));
+        ASSERT_EQ(manager.send_input_event(MouseButtonDownEvent{MouseButton::Left, {4, 4}}), true);
+        ASSERT_TRUE((*pane)->drag_active());
+        volatile std::uint32_t infinityBits{0x7f800000u};
+        auto invalid = std::bit_cast<float>(std::uint32_t{infinityBits});
+        EXPECT_EQ(manager.send_input_event(MouseMoveEvent{{}, {invalid, 8}}), false);
+        EXPECT_EQ((*pane)->relative_position(), Vec2I());
+        ASSERT_EQ(manager.send_input_event(MouseMoveEvent{{}, {8, 10}}), true);
+        EXPECT_EQ((*pane)->relative_position(), Vec2I(4, 6));
+        ASSERT_TRUE((*pane)->hide());
+        EXPECT_FALSE((*pane)->drag_active());
+        EXPECT_EQ(manager.send_input_event(MouseMoveEvent{{}, {12, 12}}), false);
+        ASSERT_TRUE((*pane)->show());
+        EXPECT_EQ(manager.send_input_event(MouseMoveEvent{{}, {16, 16}}), false);
+        EXPECT_EQ((*pane)->relative_position(), Vec2I(4, 6));
+        ASSERT_TRUE(manager.dismiss_all_panes());
+    });
+
+const GameTestRegistration PANE_DISPLAY_ROLLBACK(
+    "PaneManager", "FailedDisplayDoesNotRetainPaneOrDismissCallback", [](GameTest& fixture) {
+        struct FailingPane final : Pane {
+            explicit FailingPane(GuiContext& context) : Pane(context) {}
+            std::expected<void, StarException> displayed() override {
+                auto shown = Pane::displayed();
+                if (shown && std::exchange(fail, false))
+                    return std::unexpected(StarException("display interrupted"));
+                return shown;
+            }
+            bool fail{true};
+        };
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        PaneManager manager(**context);
+        auto pane = std::make_shared<FailingPane>(**context);
+        unsigned dismissed{};
+        auto notify = [&](std::shared_ptr<Pane> const&) -> std::expected<void, StarException> {
+            ++dismissed;
+            return {};
+        };
+        // Without a window, centering fails before displayed() is called.
+        EXPECT_FALSE(manager.display_pane(PaneLayer::Window, pane, notify));
+        EXPECT_FALSE(manager.is_displayed(pane));
+        pane->set_anchor(PaneAnchor::BottomLeft);
+        auto interrupted = manager.display_pane(PaneLayer::Window, pane, notify);
+        ASSERT_FALSE(interrupted);
+        EXPECT_NE(std::string_view(interrupted.error().what()).find("display interrupted"),
+                  std::string_view::npos);
+        EXPECT_FALSE(manager.is_displayed(pane));
+        EXPECT_FALSE(pane->visibility());
+        EXPECT_TRUE(pane->is_dismissed());
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, pane));
+        ASSERT_TRUE(manager.dismiss_pane(pane));
+        EXPECT_EQ(dismissed, 0u);
+    });
+
+const GameTestRegistration PANE_REENTRANT_CLOSE(
+    "PaneManager", "GuiCloseCanDismissAnotherPaneAndReopenOnAnotherLayer", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        auto configuration = fixture.root().configuration();
+        ASSERT_TRUE(configuration);
+        ASSERT_TRUE((*configuration)->set(
+            "bindings", JsonObject{{"GuiClose", JsonArray{JsonObject{{"type", "key"},
+                                                                     {"value", "Esc"},
+                                                                     {"mods", JsonArray{}}}}}}));
+        ASSERT_TRUE((*context)->refresh_keybindings());
+        PaneManager manager(**context);
+        auto window = Pane::create(**context);
+        auto other = Pane::create(**context);
+        ASSERT_TRUE(window && other);
+        (*window)->set_anchor(PaneAnchor::BottomLeft);
+        (*other)->set_anchor(PaneAnchor::BottomLeft);
+        unsigned closed{};
+        auto reopen = [&](std::shared_ptr<Pane> const& pane) -> std::expected<void, StarException> {
+            ++closed;
+            EXPECT_EQ(pane, *window);
+            EXPECT_FALSE(manager.is_displayed(pane));
+            if (auto removed = manager.dismiss_pane(*other); !removed)
+                return removed;
+            return manager.display_pane(PaneLayer::Hud, pane);
+        };
+        ASSERT_TRUE(manager.display_pane(PaneLayer::World, *other));
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *window, reopen));
+        ASSERT_EQ(manager.send_input_event(KeyDownEvent{Key::Escape, KeyMod::NoMod}), true);
+        EXPECT_FALSE(manager.is_displayed(*other));
+        EXPECT_TRUE((*other)->is_dismissed());
+        EXPECT_EQ(manager.top_pane({PaneLayer::Hud}), *window);
+        EXPECT_TRUE((*window)->visibility());
+        ASSERT_TRUE(manager.dismiss_all_panes());
+        EXPECT_EQ(closed, 1u);
+    });
+
+const GameTestRegistration PANE_LUA_SOUNDS(
+    "Pane", "StopAllSoundsReportsOnlyMatchingPlayback", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto configuration = root.configuration();
+        ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+        auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), {});
+        ASSERT_TRUE(context);
+        auto pane = Pane::create(**context);
+        ASSERT_TRUE(pane && (*pane)->displayed());
+        auto callbacks = (*pane)->make_pane_callbacks();
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(callbacks && engine);
+        auto lua = (*engine)->create_context();
+        ASSERT_TRUE(lua && lua->set_callbacks("pane", *callbacks));
+        auto result = lua->eval<bool>(R"LUA(
+            local sound = "/sfx/interface/voice_on.ogg"
+            assert(pane.stopAllSounds() == false)
+            pane.playSound(sound)
+            assert(pane.stopAllSounds("different") == false)
+            assert(pane.stopAllSounds(sound) == true)
+            assert(pane.stopAllSounds(sound) == false)
+            pane.playSound(sound, -1)
+            return pane.stopAllSounds() == true and pane.stopAllSounds() == false
+        )LUA");
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_TRUE(*result);
+        ASSERT_TRUE((*pane)->dismissed());
+    });
+
+#if defined(__linux__)
+void exercise_pane_input_and_clip(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context);
+    (*context)->set_interface_scale(1.5f);
+    auto pane = Pane::create(**context);
+    ASSERT_TRUE(pane && (*pane)->displayed());
+    ASSERT_TRUE((*pane)->set_bg("/interface/title/joinserverUp.png"));
+    (*pane)->set_size({180, 100});
+    auto icon = std::make_shared<Widget>(**context);
+    icon->set_size({12, 12});
+    ASSERT_TRUE((*pane)->set_title(icon, "Title", "Subtitle"));
+    RectI const clip{0, 0, 160, 90};
+    ASSERT_TRUE((*pane)->render(clip));
+    EXPECT_EQ(application.renderer()->scissor_rect(), RectI(RectF(clip).scaled(1.5f)));
+
+    auto back = ButtonWidget::create(**context);
+    auto front = ButtonWidget::create(**context);
+    ASSERT_TRUE(back && front);
+    std::string clicks;
+    for (auto const& button : {*back, *front}) {
+        button->set_invisible(true);
+        button->set_position({10, 10});
+        button->set_size({40, 20});
+        button->set_callback([&](Widget& self) -> std::expected<void, StarException> {
+            clicks += self.name().utf8();
+            return {};
+        });
+    }
+    ASSERT_TRUE((*pane)->add_child("back", *back));
+    ASSERT_TRUE((*pane)->add_child("front", *front));
+    ASSERT_TRUE((*pane)->render(clip));
+    auto center = (*front)->screen_bound_rect().center();
+    ASSERT_TRUE((*front)->in_member(center) && (*back)->in_member(center));
+    auto pixel = Vec2F(center) * (*context)->interface_scale();
+    volatile std::uint32_t infinityBits{0x7f800000u};
+    for (float x : {std::bit_cast<float>(infinityBits | 0x400000u),
+                    std::numeric_limits<float>::max()}) {
+        EXPECT_EQ((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, {x, pixel[1]}}), false);
+        EXPECT_FALSE((*pane)->drag_active());
+    }
+    ASSERT_EQ((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, pixel}), true);
+    EXPECT_TRUE((*front)->is_pressed());
+    EXPECT_FALSE((*back)->is_pressed());
+    ASSERT_TRUE((*pane)->send_event(MouseButtonUpEvent{MouseButton::Left, pixel}));
+    EXPECT_EQ(clicks, "front");
+    ASSERT_TRUE((*front)->hide());
+    ASSERT_EQ((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, pixel}), true);
+    ASSERT_TRUE((*pane)->send_event(MouseButtonUpEvent{MouseButton::Left, pixel}));
+    EXPECT_EQ(clicks, "frontback");
+}
+
+const GameTestRegistration PANE_INPUT_CLIP(
+    "Pane", "TitleRestoresClipAndTopButtonOwnsClickAtFractionalScale",
+    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_pane_input_and_clip); });
+#endif
+
 class InputOrderPane : public Pane {
 public:
     static std::expected<std::shared_ptr<InputOrderPane>, StarException> create(GuiContext& context,
@@ -13759,6 +14046,46 @@ const GameTestRegistration MAINBAR_GEOMETRY(
                 }
             }
         }
+    });
+
+const GameTestRegistration PANE_LOOP_LIFETIME(
+    "PaneAudio", "DismissStopsInfiniteLoopsButLeavesOneShots", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto mixer = std::make_shared<Mixer>(root.logger(), 44100, 2);
+        auto gui = GuiContext::create(root, mixer, {});
+        ASSERT_TRUE(gui) << gui.error().what();
+        auto pane = Pane::create(**gui);
+        ASSERT_TRUE(pane);
+        auto bindings = (*pane)->make_pane_callbacks();
+        ASSERT_TRUE(bindings);
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine);
+        auto lua = (*engine)->create_context();
+        ASSERT_TRUE(lua);
+        ASSERT_TRUE(lua->set_callbacks("pane", *bindings));
+        ASSERT_TRUE((*pane)->displayed());
+        auto played = lua->eval<bool>(R"LUA(
+            local path = "/sfx/interface/voice_on.ogg"
+            pane.playSound(path, -1)
+            pane.playSound(path, -1)
+            assert(not pane.stopAllSounds("/different"))
+            assert(pane.stopAllSounds(path))
+            assert(not pane.stopAllSounds(path))
+            pane.playSound(path, -1)
+            pane.playSound(path)
+            return true
+        )LUA");
+        ASSERT_TRUE(played) << played.error().what();
+        ASSERT_TRUE((*pane)->dismissed());
+        auto remaining = lua->eval<bool>("return pane.stopAllSounds() and not pane.stopAllSounds()");
+        ASSERT_TRUE(remaining) << remaining.error().what();
+        EXPECT_TRUE(*remaining);
+        ASSERT_TRUE((*pane)->displayed());
+        ASSERT_TRUE(lua->eval<bool>("pane.playSound('/sfx/interface/voice_on.ogg', -1); return true"));
+        ASSERT_TRUE((*pane)->dismissed());
+        auto stopped = lua->eval<bool>("return pane.stopAllSounds()");
+        ASSERT_TRUE(stopped) << stopped.error().what();
+        EXPECT_FALSE(*stopped);
     });
 
 const GameTestRegistration MAIN_MIXER_VOLUME(

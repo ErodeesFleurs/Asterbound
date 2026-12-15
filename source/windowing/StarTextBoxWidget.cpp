@@ -532,9 +532,18 @@ void TextBoxWidget::set_prev_focus(std::optional<String> prevFocus) {
     prevFocus_ = std::move(prevFocus);
 }
 
-std::expected<void, StarException> TextBoxWidget::cancel_pointer_input() {
+void TextBoxWidget::reset_pointer_state_() noexcept {
     isHover_ = false;
     isPressed_ = false;
+}
+
+void TextBoxWidget::reset_focus_state_() noexcept {
+    Widget::reset_focus_state_();
+    repeatCode_ = SpecialRepeatKeyCodes::None;
+}
+
+std::expected<void, StarException> TextBoxWidget::cancel_pointer_input() {
+    reset_pointer_state_();
     return Widget::cancel_pointer_input();
 }
 
@@ -547,12 +556,8 @@ std::expected<void, StarException> TextBoxWidget::mouse_over() {
 }
 
 std::expected<void, StarException> TextBoxWidget::mouse_out() {
-    auto out = Widget::mouse_out();
-    if (!out)
-        return std::unexpected(std::move(out.error()));
-    isHover_ = false;
-    isPressed_ = false;
-    return {};
+    reset_pointer_state_();
+    return Widget::mouse_out();
 }
 
 std::expected<void, StarException> TextBoxWidget::mouse_return_still_down() {
@@ -565,15 +570,12 @@ std::expected<void, StarException> TextBoxWidget::mouse_return_still_down() {
 }
 
 std::expected<void, StarException> TextBoxWidget::blur() {
-    auto blurred = Widget::blur();
-    if (!blurred)
-        return std::unexpected(std::move(blurred.error()));
-    if (onBlur_) {
-        auto called = onBlur_(*this);
-        if (!called)
-            return std::unexpected(std::move(called.error()));
-    }
-    repeatCode_ = SpecialRepeatKeyCodes::None;
+    if (!focused)
+        return {};
+    if (auto blurred = Widget::blur(); !blurred)
+        return blurred;
+    if (onBlur_)
+        return onBlur_(*this);
     return {};
 }
 

@@ -121,6 +121,8 @@ public:
     keyboard_capture_area() const override;
 protected:
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
+    void reset_pointer_state_() noexcept override;
+    void reset_focus_state_() noexcept override;
 private:
     TextBoxWidget(GuiContext& context, String const& startingText, String const& hint,
                   WidgetCallbackFunc callback);

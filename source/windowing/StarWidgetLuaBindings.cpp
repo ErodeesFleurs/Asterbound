@@ -745,11 +745,12 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                                                 Widget>(parentWidget, widgetName,
                                                         [&](std::shared_ptr<Widget> widget)
                                                             -> std::expected<void, StarException> {
-                                                            String name = childName.value_or(
-                                                                Star::to_string(widget->context()
-                                                                                    .root()
-                                                                                    .random()
-                                                                                    .next_u64()));
+                                                            auto const id =
+                                                                widget->context().root().random().next_u64();
+                                                            String generated;
+                                                            if (!childName)
+                                                                generated = Star::to_string(id);
+                                                            auto const& name = childName ? *childName : generated;
                                                             auto child =
                                                                 reader->make_single(name, config);
                                                             if (!child)

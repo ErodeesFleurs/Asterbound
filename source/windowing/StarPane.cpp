@@ -1,64 +1,30 @@
-import star.json_extra;
 import std;
+import star.algorithm;
+import star.json_extra;
 import star.json;
-import star.strong_typedef;
-import star.data_stream;
 import star.bi_map;
-import star.game_types;
 import star.vector;
+import star.rect;
 import star.casting;
 import star.input_event;
 import star.color;
 import star.font;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
 import star.format;
 import star.output_proxy;
 import star.string;
+import star.string_view;
 import star.text;
-import star.asset_path;
-import star.listener;
-import star.set;
-import star.audio;
-import star.map;
 import star.lua;
 import star.lua_converters;
-
-import star.celestial_coordinate;
-import star.quest_descriptor;
 import star.item;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
-import star.renderer;
-import star.asset_source;
 import star.assets;
 import star.root_base;
-import star.configuration;
 import star.root;
 import star.pane;
-import star.item_descriptor;
-import star.item_recipe;
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
+import star.asset_path;
 import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
+import star.text_painter;
 import star.mixer;
 import star.gui_context;
 import star.widget;
@@ -66,11 +32,8 @@ import star.widget_parsing;
 import star.gui_reader;
 import star.widget_lua_bindings;
 import star.image_widget;
-
-import star.item_database;
-
 import star.random;
-import star.algorithm;
+
 namespace Star {
 
 extern std::expected<EnumMap<PaneAnchor>, StarException> const PANE_ANCHOR_NAMES =
@@ -111,13 +74,7 @@ Vec2I pane_anchor_base(PaneAnchor anchor, Vec2I windowSize, Vec2I paneSize) {
 }
 
 Pane::Pane(GuiContext& context) : Widget(context) {
-    dragging = lockPosition = false;
-    paneDismissed = true;
-    centerOffset = Vec2I();
-    paneAnchor = PaneAnchor::None;
-    anchorOffset = Vec2I();
     visible = false;
-    hasDisplayed = false;
 }
 
 std::expected<std::shared_ptr<Pane>, StarException> Pane::create(GuiContext& context) {
@@ -132,40 +89,29 @@ std::expected<void, StarException> Pane::initialize_pane() {
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto text = (*assets)->json("/interface.config:paneTextStyle");
-    if (!text)
-        return std::unexpected(std::move(text.error()));
-    auto style = TextStyle::create(*text);
+    auto config = (*assets)->json("/interface.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto field = [&](String const& key) { return json_detail::require_field(*config, key); };
+    auto offset = [](auto value) { return json_to_vec2i(value.get()); };
+    auto color = [](auto value) { return json_to_color(value.get()); };
+    auto style =
+        field("paneTextStyle").and_then([](auto value) { return TextStyle::create(value.get()); });
     if (!style)
         return std::unexpected(std::move(style.error()));
-    auto iconJson = (*assets)->json("/interface.config:paneIconOffset");
-    if (!iconJson)
-        return std::unexpected(std::move(iconJson.error()));
-    auto icon = json_to_vec2i(*iconJson);
+    auto icon = field("paneIconOffset").and_then(offset);
     if (!icon)
         return std::unexpected(std::move(icon.error()));
-    auto titleJson = (*assets)->json("/interface.config:paneTitleOffset");
-    if (!titleJson)
-        return std::unexpected(std::move(titleJson.error()));
-    auto title = json_to_vec2i(*titleJson);
+    auto title = field("paneTitleOffset").and_then(offset);
     if (!title)
         return std::unexpected(std::move(title.error()));
-    auto subtitleJson = (*assets)->json("/interface.config:paneSubTitleOffset");
-    if (!subtitleJson)
-        return std::unexpected(std::move(subtitleJson.error()));
-    auto subtitle = json_to_vec2i(*subtitleJson);
+    auto subtitle = field("paneSubTitleOffset").and_then(offset);
     if (!subtitle)
         return std::unexpected(std::move(subtitle.error()));
-    auto titleColorJson = (*assets)->json("/interface.config:paneTitleColor");
-    if (!titleColorJson)
-        return std::unexpected(std::move(titleColorJson.error()));
-    auto parsedTitleColor = json_to_color(*titleColorJson);
+    auto parsedTitleColor = field("paneTitleColor").and_then(color);
     if (!parsedTitleColor)
         return std::unexpected(std::move(parsedTitleColor.error()));
-    auto subtitleColorJson = (*assets)->json("/interface.config:paneSubTitleColor");
-    if (!subtitleColorJson)
-        return std::unexpected(std::move(subtitleColorJson.error()));
-    auto subtitleColor = json_to_color(*subtitleColorJson);
+    auto subtitleColor = field("paneSubTitleColor").and_then(color);
     if (!subtitleColor)
         return std::unexpected(std::move(subtitleColor.error()));
     textStyle = std::move(*style);
@@ -177,6 +123,8 @@ std::expected<void, StarException> Pane::initialize_pane() {
     return {};
 }
 Pane::~Pane() {
+    remove_focus();
+    stop_looping_sounds_();
     if (paneTitleIcon)
         paneTitleIcon->set_parent(std::nullopt);
 }
@@ -190,47 +138,48 @@ bool Pane::remove_child(Widget& member) {
     return Widget::remove_child(member);
 }
 
+std::expected<void, StarException> Pane::release_pointer_() {
+    ++pointerRevision_;
+    set_drag_active(false, {});
+    auto pressed = std::move(clickDown_);
+    auto hovered = std::move(mouseOver_);
+    std::expected<void, StarException> result;
+    if (pressed)
+        result = pressed->mouse_out();
+    if (hovered && hovered != pressed) {
+        auto out = hovered->mouse_out();
+        if (!result && !out)
+            return std::unexpected(result.error().with_related(out.error(), "Pane mouse out failed"));
+        if (!out)
+            return out;
+    }
+    return result;
+}
+
+std::expected<void, StarException> Pane::hide() {
+    ++focusRevision_;
+    if (auto hidden = Widget::hide(); !hidden)
+        return hidden;
+    return release_pointer_();
+}
+
 std::expected<void, StarException> Pane::dismissed() {
-    std::optional<StarException> error;
-    if (clickDown) {
-        auto result = clickDown->mouse_out();
-        if (!result)
-            error = std::move(result.error());
-    }
-    clickDown.reset();
-    if (mouseOver) {
-        auto result = mouseOver->mouse_out();
-        if (!result) {
-            if (error)
-                error = GuiException(Star::format("Pane dismissal also failed: {}",
-                                                  Star::output_exception(ExceptionDiagnostic(
-                                                                             result.error()),
-                                                                         true)),
-                                     ExceptionDiagnostic(*error));
-            else
-                error = std::move(result.error());
-        }
-    }
-    mouseOver.reset();
-    auto hidden = hide();
-    if (!hidden) {
-        if (error)
-            error = GuiException(Star::format("Hiding dismissed pane also failed: {}",
-                                              Star::output_exception(ExceptionDiagnostic(
-                                                                         hidden.error()),
-                                                                     true)),
-                                 ExceptionDiagnostic(*error));
-        else
-            error = std::move(hidden.error());
-    }
     paneDismissed = true;
-    if (error)
-        return std::unexpected(std::move(*error));
-    return {};
+    stop_looping_sounds_();
+    auto released = release_pointer_();
+    auto hidden = hide();
+    if (!released && !hidden)
+        return std::unexpected(
+            released.error().with_related(hidden.error(), "Hiding dismissed pane failed"));
+    return released ? std::move(hidden) : std::move(released);
 }
 
 void Pane::dismiss() {
     paneDismissed = true;
+    ++focusRevision_;
+    ++pointerRevision_;
+    set_drag_active(false, {});
+    stop_traversals_();
 }
 
 bool Pane::is_dismissed() const {
@@ -241,149 +190,216 @@ bool Pane::is_displayed() const {
     return !paneDismissed;
 }
 
+bool Pane::accepts_input_(Widget const& widget) const {
+    if (!widget.active() || !widget.interactive())
+        return false;
+    for (auto parent = widget.parentWidget; parent; parent = parent->get().parentWidget) {
+        auto const& ancestor = parent->get();
+        if (&ancestor == this)
+            return visible;
+        if (!ancestor.active())
+            return false;
+    }
+    return false;
+}
+
 std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
-    if (visible) {
-        auto const mousePosition = widgetContext.mouse_position(event);
-        auto const buttonDown = std::get_if<MouseButtonDownEvent>(&event);
-        if (mousePosition) {
-            Vec2I mousePos = *mousePosition;
-            // First, handle preliminary mouse out / click up events
-            if (mouseOver) {
-                if (!mouseOver->in_member(mousePos) || !mouseOver->active()) {
-                    auto result = mouseOver->mouse_out();
-                    if (!result)
-                        return std::unexpected(std::move(result.error()));
-                    mouseOver.reset();
-                }
-            }
+    if (!visible)
+        return false;
 
-            if (std::holds_alternative<MouseButtonUpEvent>(event))
-                clickDown.reset();
+    auto const mouse = widgetContext.mouse_position(event);
+    auto const down = std::get_if<MouseButtonDownEvent>(&event);
+    if (!mouse) {
+        if (down || std::holds_alternative<MouseMoveEvent>(event) ||
+            std::holds_alternative<MouseButtonUpEvent>(event) ||
+            std::holds_alternative<MouseWheelEvent>(event))
+            return false;
+        if (auto target = focusWidget_; target && accepts_input_(*target))
+            return target->send_event(event);
+        return false;
+    }
 
-            std::shared_ptr<Widget> newClickDown;
-            std::shared_ptr<Widget> newMouseOver;
-            std::shared_ptr<Widget> newFocusWidget;
-
-            List<std::shared_ptr<Widget>> validWidgets;
-            // Take a snapshot before dispatch: a widget can change the child list
-            // while handling the event.
-            for (auto const& widget : std::views::reverse(members)) {
-                if (widget->in_member(mousePos) && widget->active() && widget->interactive())
-                    validWidgets.push_back(widget);
-            }
-
-            // Then, go through widgets in highest to lowest z-order and handle mouse
-            // over, focus, and capture events.
-            for (auto const& widget : validWidgets) {
-                std::shared_ptr<Widget> topWidget = widget;
-                std::shared_ptr<Widget> child = get_child_at(mousePos);
-                if (child->active() && child->interactive()) {
-                    if (buttonDown && (buttonDown->mouseButton == MouseButton::Left ||
-                                       buttonDown->mouseButton == MouseButton::Right)) {
-                        if (!newClickDown && buttonDown->mouseButton == MouseButton::Left)
-                            newClickDown = child;
-
-                        if (!newFocusWidget)
-                            newFocusWidget = child;
-                    }
-
-                    if (!newMouseOver)
-                        newMouseOver = child;
-                }
-            }
-
-            if (clickDown != newClickDown)
-                clickDown = newClickDown;
-
-            if (mouseOver != newMouseOver) {
-                if (mouseOver) {
-                    auto result = mouseOver->mouse_out();
-                    if (!result)
-                        return std::unexpected(std::move(result.error()));
-                }
-                mouseOver = newMouseOver;
-                if (mouseOver) {
-                    auto result = clickDown == mouseOver ? mouseOver->mouse_return_still_down()
-                                                         : mouseOver->mouse_over();
-                    if (!result)
-                        return std::unexpected(std::move(result.error()));
-                }
-            }
-
-            if (newFocusWidget && focusWidget != newFocusWidget) {
-                if (auto previousFocus = focusWidget) {
-                    auto result = previousFocus->blur();
-                    if (!result)
-                        return std::unexpected(std::move(result.error()));
-                }
-                auto focused = newFocusWidget->focus();
-                if (!focused)
-                    return std::unexpected(std::move(focused.error()));
-                focusWidget = newFocusWidget;
-            }
-
-            // Finally go through widgets in highest to lowest z-order and send the
-            // raw event, stopping further processing if the widget consumes it.
-            for (auto const& widget : validWidgets) {
-                auto handled = widget->send_event(event);
-                if (!handled)
-                    return std::unexpected(std::move(handled.error()));
-                if (*handled)
-                    return true;
-            }
+    // Freeze hits before invoking callbacks. Most pointer events hit at most one root.
+    ChildHandle first;
+    List<ChildHandle> others;
+    auto const revision = ++pointerRevision_;
+    auto interrupted = [&] { return revision != pointerRevision_; };
+    {
+        ChildTraversal children(*this, true);
+        while (auto child = children.next()) {
+            auto& widget = child->get();
+            auto const attachment = widget.attachment_;
+            if (!widget.in_member(*mouse) || !widget.active() || !widget.interactive() ||
+                attachment != widget.attachment_)
+                continue;
+            ChildHandle hit{children.current_child(), attachment};
+            if (!first.widget)
+                first = std::move(hit);
+            else
+                others.push_back(std::move(hit));
         }
+        if (children.stopped() || interrupted())
+            return false;
+    }
 
-        if (buttonDown) {
-            Vec2I mousePos = *widgetContext.mouse_position(event);
-            if (in_drag_area(mousePos) && !lockPosition) {
-                set_drag_active(true, mousePos);
-                return true;
-            }
-            if (in_window(mousePos))
-                return true;
+    std::shared_ptr<Widget> target;
+    if (first.current()) {
+        target = first.widget->get_child_at(*mouse);
+        if (interrupted())
+            return false;
+        if (!target)
+            target = first.widget;
+        if (!first.current() || !accepts_input_(*target))
+            target.reset();
+    }
+    bool const left = down && down->mouseButton == MouseButton::Left;
+    bool const takeFocus = left || (down && down->mouseButton == MouseButton::Right);
+    auto const focusBeforeHover = focusRevision_;
+    if (mouseOver_ != target) {
+        clickDown_.reset();
+        if (auto old = std::move(mouseOver_)) {
+            auto const attachment = target ? target->attachment_ : 0;
+            if (auto out = old->mouse_out(); !out)
+                return std::unexpected(std::move(out.error()));
+            if (interrupted())
+                return false;
+            if (target && (target->attachment_ != attachment || !first.current() ||
+                           !accepts_input_(*target)))
+                target.reset();
         }
+        if (target) {
+            mouseOver_ = target;
+            if (left)
+                clickDown_ = target;
+            auto over = left ? target->mouse_return_still_down() : target->mouse_over();
+            if (!over)
+                return std::unexpected(std::move(over.error()));
+            if (interrupted())
+                return false;
+        }
+    } else if (left) {
+        clickDown_ = target;
+    } else {
+        clickDown_.reset();
+    }
 
-        if (focusWidget) {
-            auto handled = focusWidget->send_event(event);
-            if (!handled)
-                return std::unexpected(std::move(handled.error()));
-            if (*handled)
-                return true;
+    if (takeFocus && target && mouseOver_ == target && focusWidget_ != target &&
+        focusBeforeHover == focusRevision_ && accepts_input_(*target)) {
+        if (auto focused = target->focus(); !focused)
+            return std::unexpected(std::move(focused.error()));
+        if (interrupted())
+            return false;
+    }
+
+    auto const focusAtDispatch = focusRevision_;
+    bool delivered{};
+    if (first.widget) {
+        auto dispatch = [&](ChildHandle const& hit) -> std::expected<bool, StarException> {
+            if (!hit.current() || !hit.widget->active() || !hit.widget->interactive())
+                return false;
+            return dispatch_child_event_(*hit.widget, event);
+        };
+        // Keep the outer delivery marker intact if a child sends a nested event.
+        bool const previous = std::exchange(focusReceived_, false);
+        auto handled = dispatch(first);
+        for (auto const& hit : others) {
+            if (!handled || *handled || interrupted())
+                break;
+            handled = dispatch(hit);
         }
+        delivered = std::exchange(focusReceived_, previous);
+        if (!handled || *handled || interrupted())
+            return handled;
+    }
+
+    if (down) {
+        if (!lockPosition && in_drag_area(*mouse)) {
+            set_drag_active(true, *mouse);
+            return true;
+        }
+        if (in_window(*mouse))
+            return true;
+    }
+
+    if (!delivered && focusAtDispatch == focusRevision_) {
+        if (auto focus = focusWidget_; focus && accepts_input_(*focus))
+            return focus->send_event(event);
     }
     return false;
 }
 
 std::expected<void, StarException> Pane::cancel_pointer_input() {
+    ++pointerRevision_;
     set_drag_active(false, {});
-    clickDown.reset();
-    mouseOver.reset();
+    clickDown_.reset();
+    mouseOver_.reset();
     return Widget::cancel_pointer_input();
 }
 
+void Pane::detach_input_(Widget const& subtree) {
+    auto detached = [&](std::shared_ptr<Widget> const& target) {
+        if (!target)
+            return false;
+        if (target.get() == &subtree)
+            return true;
+        for (auto parent = target->parentWidget; parent; parent = parent->get().parentWidget) {
+            if (&parent->get() == &subtree)
+                return true;
+            if (&parent->get() == this)
+                break;
+        }
+        return false;
+    };
+    if (detached(clickDown_)) {
+        if (clickDown_ != mouseOver_)
+            clickDown_->reset_pointer_state_();
+        clickDown_.reset();
+    }
+    if (detached(mouseOver_)) {
+        mouseOver_->reset_pointer_state_();
+        mouseOver_.reset();
+    }
+    if (detached(focusWidget_))
+        remove_focus();
+}
+
+bool Pane::has_focused_child() const {
+    return static_cast<bool>(focusWidget_);
+}
+
 std::expected<void, StarException> Pane::set_focus(Widget const& focus) {
-    if (focusWidget && std::addressof(*focusWidget) == std::addressof(focus))
+    if (focusWidget_.get() == &focus)
         return {};
     auto child = child_ptr(focus);
     if (!child)
         return std::unexpected(
             GuiException("Cannot set focus on a widget which is not a child of this pane"));
-    if (focusWidget) {
-        auto blurred = focusWidget->blur();
+    auto const revision = ++focusRevision_;
+    if (auto previous = std::move(focusWidget_)) {
+        auto const attachment = child->attachment_;
+        auto blurred = previous->blur();
         if (!blurred)
             return std::unexpected(std::move(blurred.error()));
+        // An onBlur callback may have selected a different widget or replaced the tree.
+        auto owner = child->window();
+        if (revision != focusRevision_ || attachment != child->attachment_ || !owner ||
+            &owner->get() != this)
+            return {};
     }
-    focusWidget = std::move(child);
+    child->focused = true;
+    focusWidget_ = std::move(child);
     return {};
 }
 
 void Pane::remove_focus(Widget const& focus) {
-    if (focusWidget && std::addressof(*focusWidget) == std::addressof(focus))
-        focusWidget.reset();
+    if (focusWidget_.get() == &focus)
+        remove_focus();
 }
 
 void Pane::remove_focus() {
-    focusWidget.reset();
+    ++focusRevision_;
+    if (auto previous = std::move(focusWidget_))
+        previous->reset_focus_state_();
 }
 
 std::optional<std::reference_wrapper<Pane const>> Pane::window() const {
@@ -395,30 +411,43 @@ std::optional<std::reference_wrapper<Pane>> Pane::window() {
 }
 
 std::expected<void, StarException> Pane::update(float dt) {
-    if (visible) {
-        for (auto const& widget : members) {
-            auto updated = widget->update(dt);
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
-            auto focused = widget->has_focus();
-            if (!focused)
-                return std::unexpected(std::move(focused.error()));
-            if ((focusWidget == widget) != *focused) {
-                auto blurred = widget->blur();
-                if (!blurred)
-                    return std::unexpected(std::move(blurred.error()));
-                focusWidget.reset();
-            }
+    if (!visible || members.empty())
+        return {};
+    ChildTraversal children(*this);
+    while (auto child = children.next()) {
+        auto& widget = child->get();
+        if (auto updated = widget.update(dt); !updated)
+            return updated;
+        // A widget can arrive already focused (e.g. a detached GUI template).
+        if (!children.stopped() && widget.focused && focusWidget_.get() != &widget &&
+            widget.parentWidget && &widget.parentWidget->get() == this) {
+            if (auto blurred = widget.blur(); !blurred)
+                return blurred;
         }
+    }
+    if (!children.stopped() && focusWidget_) {
+        auto current = focusWidget_;
+        auto focused = current->has_focus();
+        if (!focused)
+            return std::unexpected(std::move(focused.error()));
+        if (!*focused && focusWidget_ == current)
+            remove_focus();
     }
     return {};
 }
 
 std::expected<void, StarException> Pane::tick(float) {
-    playingSounds.filter([](std::pair<String, std::shared_ptr<AudioInstance>> const& p) {
-        return p.second->finished() == false;
-    });
+    playingSounds_.filter([](auto const& sound) { return !sound.second->finished(); });
     return {};
+}
+
+void Pane::stop_looping_sounds_() {
+    playingSounds_.filter([](auto const& sound) {
+        if (sound.second->loops() >= 0)
+            return true;
+        sound.second->stop();
+        return false;
+    });
 }
 
 bool Pane::drag_active() const {
@@ -435,9 +464,22 @@ void Pane::set_drag_active(bool dragActive, Vec2I mouseOrigin) {
 }
 
 void Pane::drag(Vec2I mousePosition) {
-    Vec2I delta = mousePosition - dragMouseOrigin;
-    set_position(relative_position() + delta);
-    dragMouseOrigin += delta;
+    auto next = relative_position();
+    auto const offset = drawing_offset();
+    auto const extent = size();
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        auto const delta = std::int64_t{mousePosition[axis]} - dragMouseOrigin[axis];
+        auto const local = next[axis] + delta;
+        auto const screen = local + offset[axis];
+        // Widget bounds are formed in local coordinates, then translated for drawing.
+        if (!std::in_range<int>(delta) || !std::in_range<int>(local) ||
+            !std::in_range<int>(local + extent[axis]) || !std::in_range<int>(screen) ||
+            !std::in_range<int>(screen + extent[axis]))
+            return;
+        next[axis] = static_cast<int>(local);
+    }
+    set_position_if_changed(next);
+    dragMouseOrigin = mousePosition;
 }
 
 bool Pane::in_window(Vec2I const& position) const {
@@ -445,13 +487,22 @@ bool Pane::in_window(Vec2I const& position) const {
 }
 
 bool Pane::in_drag_area(Vec2I const& position) const {
-    return in_window(position) &&
-           (position[1] < (this->position()[1] + bgFooterSize[1]) ||
-            position[1] > (this->position()[1] + (bgFooterSize[1] + bgBodySize[1])));
+    auto const bounds = screen_bound_rect();
+    if (!bounds.contains(position))
+        return false;
+    auto const y = std::int64_t{position.y()} - bounds.y_min() - bgFooterSize_.y();
+    return y < 0 || y > bgBodySize_.y();
 }
 
 Vec2I Pane::cursor_relative_to_pane(Vec2I const& position) const {
-    return position - this->position();
+    auto const origin = screen_position();
+    Vec2I relative;
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        auto const distance = std::int64_t{position[axis]} - origin[axis];
+        relative[axis] = static_cast<int>(std::clamp<std::int64_t>(
+            distance, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    }
+    return relative;
 }
 
 Vec2I Pane::center_offset() const {
@@ -464,38 +515,93 @@ std::expected<void, StarException> Pane::set_bg(BGResult const& res) {
 
 std::expected<void, StarException> Pane::set_bg(String const& header, String const& body,
                                                 String const& footer) {
-    Vec2I headerSize, bodySize, footerSize;
-    if (!header.empty()) {
-        auto size = widgetContext.texture_size(header);
-        if (!size)
-            return std::unexpected(std::move(size.error()));
-        headerSize = Vec2I(*size);
+    std::uint64_t revision{};
+    if (!header.empty() || !body.empty() || !footer.empty()) {
+        auto textures = widgetContext.asset_texture_group();
+        if (!textures)
+            return std::unexpected(std::move(textures.error()));
+        revision = textures->get().revision();
     }
-    if (!body.empty()) {
-        auto size = widgetContext.texture_size(body);
-        if (!size)
-            return std::unexpected(std::move(size.error()));
-        bodySize = Vec2I(*size);
-    }
-    if (!footer.empty()) {
-        auto size = widgetContext.texture_size(footer);
-        if (!size)
-            return std::unexpected(std::move(size.error()));
-        footerSize = Vec2I(*size);
-    }
-    bgHeader = header;
-    bgBody = body;
-    bgFooter = footer;
-    bgHeaderSize = headerSize;
-    bgBodySize = bodySize;
-    bgFooterSize = footerSize;
-    set_size(Vec2I(std::max(std::max(headerSize[0], bodySize[0]), footerSize[0]),
-                   headerSize[1] + bodySize[1] + footerSize[1]));
+    // Even a repeated setBackground restores natural sizing after setSize.
+    if (fitBackground_ && revision == backgroundRevision_ && header == background_.header &&
+        body == background_.body && footer == background_.footer)
+        return {};
+    if (auto result = measure_background_(header, body, footer, revision, true); !result)
+        return result;
+    if (background_.header != header)
+        background_.header = header;
+    if (background_.body != body)
+        background_.body = body;
+    if (background_.footer != footer)
+        background_.footer = footer;
     return {};
 }
 
 Pane::BGResult Pane::get_bg() const {
-    return {.header = bgHeader, .body = bgBody, .footer = bgFooter};
+    return background_;
+}
+
+void Pane::set_size(Vec2I const& size) {
+    fitBackground_ = false;
+    Widget::set_size(size);
+}
+
+std::expected<void, StarException> Pane::refresh_background() {
+    if (!backgroundRevision_)
+        return {};
+    auto textures = widgetContext.asset_texture_group();
+    if (!textures)
+        return std::unexpected(std::move(textures.error()));
+    auto const revision = textures->get().revision();
+    if (revision == backgroundRevision_)
+        return {};
+    return measure_background_(background_.header, background_.body, background_.footer, revision,
+                               fitBackground_);
+}
+
+std::expected<bool, StarException> Pane::setup_draw_region(RectI const& region) {
+    // A pane may also be rendered directly, without a manager to place it.
+    if (auto result = refresh_background(); !result)
+        return std::unexpected(std::move(result.error()));
+    return Widget::setup_draw_region(region);
+}
+
+std::expected<void, StarException> Pane::measure_background_(String const& header,
+                                                            String const& body,
+                                                            String const& footer,
+                                                            std::uint64_t revision, bool fit) {
+    auto measure = [&](String const& path) -> std::expected<Vec2I, StarException> {
+        if (path.empty())
+            return Vec2I{};
+        if (revision == backgroundRevision_) {
+            if (path == background_.header)
+                return bgHeaderSize_;
+            if (path == background_.body)
+                return bgBodySize_;
+            if (path == background_.footer)
+                return bgFooterSize_;
+        }
+        return widgetContext.texture_size(path).transform([](Vec2U size) { return Vec2I(size); });
+    };
+    auto top = measure(header);
+    if (!top)
+        return std::unexpected(std::move(top.error()));
+    auto middle = body == header ? top : measure(body);
+    if (!middle)
+        return std::unexpected(std::move(middle.error()));
+    auto bottom = footer == header ? top : footer == body ? middle : measure(footer);
+    if (!bottom)
+        return std::unexpected(std::move(bottom.error()));
+
+    bgHeaderSize_ = *top;
+    bgBodySize_ = *middle;
+    bgFooterSize_ = *bottom;
+    backgroundRevision_ = revision;
+    fitBackground_ = fit;
+    if (fit)
+        Widget::set_size({std::max({top->x(), middle->x(), bottom->x()}),
+                          top->y() + middle->y() + bottom->y()});
+    return {};
 }
 
 void Pane::lock_position() {
@@ -585,14 +691,15 @@ Pane::shift_item_from_inventory(std::shared_ptr<Item> const&) {
 std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
     LuaCallbacks callbacks;
     // Lua can retain these callbacks after their pane has been released.
+    std::weak_ptr<Pane> owner = as<Pane>(weak_from_this().lock());
     auto registerPaneCallback = [&]<typename Function>(String name, Function function)
     requires requires { typename FunctionTraits<Function>::ArgumentTypes; }
     {
-        auto guarded = [owner = weak_from_this(), function = std::move(function)]<typename... Args>(
+        auto guarded = [owner, function = std::move(function)]<typename... Args>(
                            std::type_identity<std::tuple<Pane&, Args...>>) mutable {
             return [owner, function = std::move(function)](
                        Args... args) mutable -> std::invoke_result_t<Function&, Pane&, Args...> {
-                auto pane = as<Pane>(owner.lock());
+                auto pane = owner.lock();
                 if (!pane)
                     return std::unexpected(GuiException("Pane callback target no longer exists"));
                 return std::invoke(function, *pane, std::forward<Args>(args)...);
@@ -622,21 +729,11 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
         registerPaneCallback("playSound",
                              [](Pane& pane, String const& audio, std::optional<int> loops,
                                 std::optional<float> volume) -> std::expected<void, StarException> {
-                                 auto assets = pane.context().root().assets();
-                                 if (!assets)
-                                     return std::unexpected(std::move(assets.error()));
-                                 auto sound = (*assets)->audio(audio);
-                                 if (!sound)
-                                     return std::unexpected(std::move(sound.error()));
-                                 auto instance = AudioInstance::create(**sound);
+                                 auto instance = pane.context().play_audio(
+                                     audio, loops.value_or(0), volume.value_or(1.0f));
                                  if (!instance)
                                      return std::unexpected(std::move(instance.error()));
-                                 (*instance)->set_volume(volume.value_or(1.0));
-                                 (*instance)->set_loops(loops.value_or(0));
-                                 auto played = pane.context().play_audio(*instance);
-                                 if (!played)
-                                     return std::unexpected(std::move(played.error()));
-                                 pane.playingSounds.push_back({audio, std::move(*instance)});
+                                 pane.playingSounds_.emplace_back(audio, std::move(*instance));
                                  return {};
                              });
     if (!playSound)
@@ -645,17 +742,18 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
     auto stopSounds =
         registerPaneCallback("stopAllSounds",
                              [](Pane& pane, std::optional<String> const& audio)
-                                 -> std::expected<void, StarException> {
-                                 pane.playingSounds.filter(
-                                     [audio](std::pair<String,
-                                                       std::shared_ptr<AudioInstance>> const& p) {
-                                         if (!audio || p.first == *audio) {
-                                             p.second->stop();
-                                             return false;
-                                         }
+                                 -> std::expected<bool, StarException> {
+                                 bool stopped{};
+                                 pane.playingSounds_.filter([&](auto const& sound) {
+                                     if (audio && sound.first != *audio)
                                          return true;
-                                     });
-                                 return {};
+                                     if (!sound.second->finished()) {
+                                         sound.second->stop();
+                                         stopped = true;
+                                     }
+                                     return false;
+                                 });
+                                 return stopped;
                              });
     if (!stopSounds)
         return std::unexpected(std::move(stopSounds.error()));
@@ -736,8 +834,12 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
                              [](Pane& pane, Json const& config,
                                 std::optional<String> const& widgetName)
                                  -> std::expected<std::optional<LuaCallbacks>, StarException> {
-                                 String name = widgetName.value_or(
-                                     Star::to_string(pane.context().root().random().next_u64()));
+                                 // Keep the shared random sequence independent of explicit names.
+                                 auto const id = pane.context().root().random().next_u64();
+                                 String generated;
+                                 if (!widgetName)
+                                     generated = Star::to_string(id);
+                                 auto const& name = widgetName ? *widgetName : generated;
                                  auto guiReader = pane.reader();
                                  auto widget = guiReader->make_single(name, config);
                                  if (!widget)
@@ -780,7 +882,10 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
     if (!displayedCallback)
         return std::unexpected(std::move(displayedCallback.error()));
     auto focusCallback =
-        registerPaneCallback("hasFocus", [](Pane& pane) { return pane.has_focus(); });
+        registerPaneCallback("hasFocus", [](Pane& pane) {
+            return pane.has_focus().transform(
+                [&](bool focused) { return focused || pane.has_focused_child(); });
+        });
     if (!focusCallback)
         return std::unexpected(std::move(focusCallback.error()));
     auto showCallback = registerPaneCallback("show", [](Pane& pane) { return pane.show(); });
@@ -866,77 +971,72 @@ std::shared_ptr<GuiReader> Pane::reader() {
 }
 
 std::expected<void, StarException> Pane::render_impl() {
-    if (!bgFooter.empty()) {
-        auto drawn = widgetContext.draw_interface_quad(bgFooter, Vec2F(position()));
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+    if (!render_active_() || !backgroundRevision_)
+        return {};
+
+    auto const origin = Vec2F(screen_position());
+    if (!background_.footer.empty()) {
+        if (auto drawn = widgetContext.draw_interface_quad(background_.footer, origin); !drawn)
+            return drawn;
     }
-    if (!bgBody.empty()) {
-        auto drawn = widgetContext.draw_interface_quad(bgBody, Vec2F(position()) +
-                                                                   Vec2F(0, bgFooterSize[1]));
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+    if (!background_.body.empty()) {
+        auto const bodyPos = origin + Vec2F(0, bgFooterSize_.y());
+        if (auto drawn = widgetContext.draw_interface_quad(background_.body, bodyPos); !drawn)
+            return drawn;
     }
-    if (!bgHeader.empty()) {
-        auto headerPos = Vec2F(position()) + Vec2F(0, bgFooterSize[1] + bgBodySize[1]);
-        auto header = widgetContext.draw_interface_quad(bgHeader, headerPos);
-        if (!header)
-            return std::unexpected(std::move(header.error()));
-        if (paneTitleIcon) {
-            paneTitleIcon->set_position(Vec2I(0, bgFooterSize[1] + bgBodySize[1]) + iconOffset);
-            auto rendered = paneTitleIcon->render(drawingArea);
-            auto reset = widgetContext.reset_interface_scissor_rect();
-            if (!rendered && !reset)
-                return std::unexpected(
-                    GuiException(Star::format("Restoring pane scissor also failed: {}",
-                                              Star::output_exception(ExceptionDiagnostic(
-                                                                         reset.error()),
-                                                                     true)),
-                                 ExceptionDiagnostic(rendered.error())));
-            if (!rendered)
-                return std::unexpected(std::move(rendered.error()));
-            if (!reset)
-                return std::unexpected(std::move(reset.error()));
-        }
-        auto style = widgetContext.set_text_style(textStyle);
-        if (!style)
-            return std::unexpected(std::move(style.error()));
-        auto drawTitles = [&]() -> std::expected<void, StarException> {
-            auto color = widgetContext.set_font_color(titleColor.to_rgba());
-            if (!color)
-                return std::unexpected(std::move(color.error()));
-            auto mode = widgetContext.set_font_mode(FontMode::Shadow);
-            if (!mode)
-                return std::unexpected(std::move(mode.error()));
-            auto title =
-                widgetContext.render_interface_text(paneTitle, {headerPos + Vec2F(titleOffset)});
-            if (!title)
-                return std::unexpected(std::move(title.error()));
-            auto subtitleColor = widgetContext.set_font_color(subTitleColor.to_rgba());
-            if (!subtitleColor)
-                return std::unexpected(std::move(subtitleColor.error()));
-            auto subtitle =
-                widgetContext.render_interface_text(paneSubTitle,
-                                                    {headerPos + Vec2F(subTitleOffset)});
-            if (!subtitle)
-                return std::unexpected(std::move(subtitle.error()));
-            return {};
-        };
-        auto drawn = drawTitles();
-        auto cleared = widgetContext.clear_text_style();
-        if (!drawn && !cleared)
+    if (background_.header.empty())
+        return {};
+
+    auto const headerOffset = bgFooterSize_.y() + bgBodySize_.y();
+    auto const headerPos = origin + Vec2F(0, headerOffset);
+    if (auto drawn = widgetContext.draw_interface_quad(background_.header, headerPos); !drawn)
+        return drawn;
+
+    auto finish = [](std::expected<void, StarException> drawn,
+                     std::expected<void, StarException> restored,
+                     std::string_view context) -> std::expected<void, StarException> {
+        if (!drawn && !restored)
             return std::unexpected(
-                GuiException(Star::format("Clearing pane text style also failed: {}",
-                                          Star::output_exception(ExceptionDiagnostic(
-                                                                     cleared.error()),
-                                                                 true)),
-                             ExceptionDiagnostic(drawn.error())));
+                std::move(drawn.error()).with_related(restored.error(), std::string(context)));
+        if (!drawn)
+            return drawn;
+        return restored;
+    };
+    if (auto icon = paneTitleIcon) {
+        icon->set_position_if_changed(Vec2I(0, headerOffset) + iconOffset);
+        if (!render_active_() || icon != paneTitleIcon)
+            return {};
+        auto const parentClip = drawingArea;
+        auto rendered = icon->render(parentClip);
+        drawingArea = parentClip;
+        auto result = finish(std::move(rendered), widgetContext.set_interface_scissor_rect(parentClip),
+                             "Restoring pane scissor also failed");
+        if (!result || !render_active_() || icon != paneTitleIcon)
+            return result;
+    }
+
+    // A header leaves the default style for subsequent children, even without text.
+    if (paneTitle.empty() && paneSubTitle.empty())
+        return widgetContext.clear_text_style();
+    auto style = widgetContext.set_text_style(textStyle);
+    if (!style)
+        return std::unexpected(std::move(style.error()));
+    style->get().shadow = font_mode_to_color(FontMode::Shadow).to_rgba();
+    auto drawTitle = [&](String const& text, Vec2I offset,
+                         Color const& color) -> std::expected<void, StarException> {
+        if (text.empty())
+            return {};
+        style->get().color = color.to_rgba();
+        auto drawn = widgetContext.render_interface_text(text, {headerPos + Vec2F(offset)});
         if (!drawn)
             return std::unexpected(std::move(drawn.error()));
-        if (!cleared)
-            return std::unexpected(std::move(cleared.error()));
-    }
-    return {};
+        return {};
+    };
+    auto drawn = drawTitle(paneTitle, titleOffset, titleColor);
+    if (drawn)
+        drawn = drawTitle(paneSubTitle, subTitleOffset, subTitleColor);
+    return finish(std::move(drawn), widgetContext.clear_text_style(),
+                  "Clearing pane text style also failed");
 }
 
 }  // namespace Star

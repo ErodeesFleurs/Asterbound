@@ -17,8 +17,8 @@ function pane.dismiss() end
 ---@param volume? number
 function pane.playSound(sound, loops, volume) end
 
---- Stops all instances of the given sound asset, and returns `true` if any sounds were stopped and `false` otherwise. ---
----@param sound string
+--- Stops matching pane sounds (all if omitted). Returns whether any unfinished sound was stopped.
+---@param sound? string
 ---@return boolean
 function pane.stopAllSounds(sound) end
 

@@ -2,53 +2,19 @@ module;
 import std;
 import star.format;
 import star.type_identity;
-import star.json;
-
 import star.vector;
-import star.casting;
+import star.rect;
 import star.input_event;
-import star.application;
-import star.statistics_service;
-import star.p2p_networking_service;
-import star.user_generated_content_service;
-import star.desktop_service;
-import star.image;
-import star.application_controller;
 import star.color;
-import star.font;
 import star.bi_map;
-import star.ref_ptr;
-import star.renderer;
 import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.thread;
-import star.directives;
 import star.string;
 import star.text;
-import star.asset_path;
-import star.listener;
-import star.game_types;
-import star.set;
-import star.audio;
-import star.map;
-
-import star.font_texture_group;
-import star.anchor_types;
-import star.text_painter;
-import star.drawable;
-import star.asset_texture_group;
-import star.drawable_painter;
-import star.gui_types;
-import star.key_bindings;
-import star.mixer;
-import star.gui_context;
 import star.widget;
 
 namespace Star {
 
+class GuiContext;
 class LuaCallbacks;
 class AudioInstance;
 class GuiReader;
@@ -107,6 +73,8 @@ public:
 
     [[nodiscard]] std::expected<bool, StarException> send_event(InputEvent const& event) override;
     [[nodiscard]] std::expected<void, StarException> cancel_pointer_input() override;
+    [[nodiscard]] std::expected<void, StarException> hide() override;
+    [[nodiscard]] bool has_focused_child() const;
     [[nodiscard]] virtual std::expected<void, StarException> set_focus(Widget const& focus);
     virtual void remove_focus(Widget const& focus);
     virtual void remove_focus();
@@ -127,6 +95,9 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     set_bg(String const& header, String const& body = "", String const& footer = "");
     BGResult get_bg() const;
+    void set_size(Vec2I const& size) override;
+    // Refresh before using the pane's dimensions for placement or clipping.
+    [[nodiscard]] std::expected<void, StarException> refresh_background();
 
     void lock_position();
     void unlock_position();
@@ -159,28 +130,17 @@ public:
 
     [[nodiscard]] virtual std::expected<LuaCallbacks, StarException> make_pane_callbacks();
 protected:
-    Pane(GuiContext& context);
+    explicit Pane(GuiContext& context);
     [[nodiscard]] std::expected<void, StarException> initialize_pane();
     virtual std::shared_ptr<GuiReader> reader();
     [[nodiscard]] std::expected<void, StarException> render_impl() override;
+    [[nodiscard]] std::expected<bool, StarException> setup_draw_region(RectI const& region) override;
 
-    String bgHeader;
-    String bgBody;
-    String bgFooter;
-
-    Vec2I bgFooterSize;
-    Vec2I bgBodySize;
-    Vec2I bgHeaderSize;
-
-    bool paneDismissed;
-    bool dragging;
-    Vec2I dragMouseOrigin;
-    bool lockPosition;
-    Vec2I centerOffset;
-
-    std::shared_ptr<Widget> mouseOver;
-    std::shared_ptr<Widget> clickDown;
-    std::shared_ptr<Widget> focusWidget;
+    bool paneDismissed{true};
+    bool dragging{};
+    Vec2I dragMouseOrigin{};
+    bool lockPosition{};
+    Vec2I centerOffset{};
 
     std::shared_ptr<Widget> paneTitleIcon;
     String paneTitle;
@@ -192,11 +152,35 @@ protected:
     Color titleColor;
     Color subTitleColor;
 
-    PaneAnchor paneAnchor;
-    Vec2I anchorOffset;
-    bool hasDisplayed;
+    PaneAnchor paneAnchor{PaneAnchor::None};
+    Vec2I anchorOffset{};
+    bool hasDisplayed{};
 
-    List<std::pair<String, std::shared_ptr<AudioInstance>>> playingSounds;
+private:
+    friend class PaneManager;
+    [[nodiscard]] std::expected<void, StarException>
+    measure_background_(String const& header, String const& body, String const& footer,
+                        std::uint64_t revision, bool fit);
+    BGResult background_;
+    Vec2I bgFooterSize_;
+    Vec2I bgBodySize_;
+    Vec2I bgHeaderSize_;
+    std::uint64_t backgroundRevision_{};
+    bool fitBackground_{};
+
+    friend class Widget;
+    void detach_input_(Widget const& subtree);
+    [[nodiscard]] bool accepts_input_(Widget const& widget) const;
+    [[nodiscard]] std::expected<void, StarException> release_pointer_();
+    std::shared_ptr<Widget> mouseOver_;
+    std::shared_ptr<Widget> clickDown_;
+    std::shared_ptr<Widget> focusWidget_;
+    std::uint64_t focusRevision_{};
+    std::uint64_t pointerRevision_{};
+    bool focusReceived_{};
+
+    void stop_looping_sounds_();
+    List<std::pair<String, std::shared_ptr<AudioInstance>>> playingSounds_;
 };
 
 std::expected<void, StarException> Pane::displayed() {

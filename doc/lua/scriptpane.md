@@ -24,9 +24,11 @@ Plays the specified sound asset, optionally looping the specified number of time
 
 ---
 
-#### `bool` pane.stopAllSounds(`String` sound)
+#### `bool` pane.stopAllSounds([`String` sound])
 
-Stops all instances of the given sound asset, and returns `true` if any sounds were stopped and `false` otherwise.
+Stops matching sounds played by this pane, or all its sounds when omitted.
+Returns `true` if any unfinished sound was stopped. Dismissing a pane stops
+indefinitely looping sounds but lets one-shot sounds finish.
 
 ---
 

@@ -475,6 +475,8 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
     bool const down = std::holds_alternative<MouseButtonDownEvent>(event);
     bool const up = std::holds_alternative<MouseButtonUpEvent>(event);
     auto const wheel = std::get_if<MouseWheelEvent>(&event);
+    if (!mousePos && (move || down || up || wheel))
+        return false;
     if (dragDirection_) {
         auto& bar = *(*dragDirection_ == GuiDirection::Vertical ? vBar_ : hBar_);
         if (up || !bar.active() || !bar.thumb().is_pressed()) {
@@ -482,7 +484,7 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
                 return std::unexpected(std::move(ended.error()));
             if (up)
                 return true;
-        } else if (move && mousePos) {
+        } else if (move) {
             auto const axis = direction_axis(*dragDirection_);
             auto const target = std::int64_t{(*mousePos)[axis]} - bar.screen_position()[axis] -
                                 dragOffset_;
@@ -492,8 +494,6 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
         }
     }
 
-    if (!mousePos && (move || down || up || wheel))
-        return false;
     if (mousePos && !in_member(*mousePos))
         return false;
 
