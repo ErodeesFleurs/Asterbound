@@ -1365,21 +1365,20 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
     if (!tabs)
         return std::unexpected(std::move(tabs.error()));
     for (auto const& entry : tabs->get()) {
-        auto widget = std::make_shared<Widget>(context);
-        auto children = entry.get("children");
+        auto children = json_detail::require_field(entry, "children");
         if (!children)
             return std::unexpected(std::move(children.error()));
-        auto result2 = construct_impl(*children, *widget);
-        if (!result2)
-            return std::unexpected(std::move(result2.error()));
-        widget->determine_size_from_children();
+        auto widget = construct_page_(children->get());
+        if (!widget)
+            return std::unexpected(std::move(widget.error()));
         auto tabName = entry.get_string("tabName");
         if (!tabName)
             return std::unexpected(std::move(tabName.error()));
         auto tabTitle = entry.get_string("tabTitle");
         if (!tabTitle)
             return std::unexpected(std::move(tabTitle.error()));
-        auto result3 = tabSet->add_tab(*tabName, widget, *tabTitle, buttonBatch_->get().defaults());
+        auto result3 = tabSet->add_tab(*tabName, std::move(*widget), *tabTitle,
+                                       buttonBatch_->get().defaults());
         if (!result3)
             return std::unexpected(std::move(result3.error()));
     }
@@ -1569,6 +1568,15 @@ WidgetParser::progress_handler(String const& name, Json const& config) {
     return finish_widget_(std::move(progress), name, config);
 }
 
+std::expected<std::shared_ptr<Widget>, StarException>
+WidgetParser::construct_page_(Json const& children) {
+    auto page = std::make_shared<Widget>(context);
+    if (auto result = construct_impl(children, *page); !result)
+        return std::unexpected(std::move(result.error()));
+    page->determine_size_from_children();
+    return page;
+}
+
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::stack_handler(String const& name, Json const& config) {
     auto stack = std::make_shared<StackWidget>(context);
@@ -1580,14 +1588,12 @@ WidgetParser::stack_handler(String const& name, Json const& config) {
         if (!stackList)
             return std::unexpected(std::move(stackList.error()));
         for (auto const& widgetCfg : stackList->get()) {
-            auto widget = std::make_shared<Widget>(context);
-            auto result1 = construct_impl(widgetCfg, *widget);
-            if (!result1)
-                return std::unexpected(std::move(result1.error()));
-            widget->determine_size_from_children();
-            auto result2 = stack->add_child(Star::to_string(stack->num_children()), widget);
-            if (!result2)
-                return std::unexpected(std::move(result2.error()));
+            auto page = construct_page_(widgetCfg);
+            if (!page)
+                return std::unexpected(std::move(page.error()));
+            auto added = stack->add_child(Star::to_string(stack->num_children()), std::move(*page));
+            if (!added)
+                return std::unexpected(std::move(added.error()));
         }
     }
     stack->determine_size_from_children();

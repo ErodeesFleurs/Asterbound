@@ -119,6 +119,10 @@ std::expected<void, StarException> AiInterface::initialize_() {
     if (!crewStack)
         return std::unexpected(std::move(crewStack.error()));
     crewStack_ = std::move(*crewStack);
+    // SAIL refreshes its lists and speech explicitly on navigation.
+    for (auto const& stack : {std::ref(mainStack_), std::ref(missionStack_), std::ref(crewStack_)})
+        if (stack.get())
+            stack.get()->set_pause_hidden_pages(true);
     auto leftPadding = config->get_int("breadcrumbLeftPadding");
     if (!leftPadding)
         return std::unexpected(std::move(leftPadding.error()));

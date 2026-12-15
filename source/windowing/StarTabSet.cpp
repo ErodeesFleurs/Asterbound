@@ -164,8 +164,10 @@ std::expected<void, StarException> TabSetWidget::add_tab(String const& widgetNam
         return std::unexpected(std::move(addedButton.error()));
     layoutPending_ = true;
     auto addedPage = stack_->add_child(widgetName, std::move(widget));
-    if (!addedPage)
+    if (!addedPage) {
+        tabBar_->remove_child_at(page);
         return std::unexpected(std::move(addedPage.error()));
+    }
     if (!lastSelected_)
         return tab_select(0);
     return {};
@@ -178,10 +180,9 @@ std::size_t TabSetWidget::tab_count() const {
 std::expected<void, StarException> TabSetWidget::tab_select(std::size_t page) {
     if (page >= tab_count())
         return std::unexpected(GuiException("Tab index out of range"));
+    if (auto shown = stack_->show_page(page); !shown)
+        return shown;
     if (lastSelected_ != page) {
-        auto shown = stack_->show_page(page);
-        if (!shown)
-            return std::unexpected(std::move(shown.error()));
         lastSelected_ = page;
         for (std::size_t i = 0; i < tabBar_->num_children(); ++i) {
             auto button = tabBar_->get_child_num<ButtonWidget>(i);

@@ -7594,6 +7594,60 @@ const GameTestRegistration CHARACTER_PREVIEW_REVISIONS(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_character_preview_revisions); });
 #endif
 
+const GameTestRegistration STACK_TRANSITION(
+    "StackWidget", "FailedSelectionRestoresPageAndHiddenUpdatesAreOptIn", [](GameTest& fixture) {
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        struct Page final : Widget {
+            using Widget::Widget;
+            int updates{};
+            bool fail{};
+            std::function<void()> onHide;
+            std::expected<void, StarException> update(float) override {
+                ++updates;
+                return {};
+            }
+            std::expected<void, StarException> show() override {
+                auto shown = Widget::show();
+                if (fail)
+                    return std::unexpected(GuiException("Page rejected"));
+                return shown;
+            }
+            std::expected<void, StarException> hide() override {
+                if (onHide)
+                    onHide();
+                return Widget::hide();
+            }
+        };
+        StackWidget pages(**context);
+        auto first = std::make_shared<Page>(**context);
+        auto next = std::make_shared<Page>(**context);
+        ASSERT_TRUE(pages.add_child("first", first));
+        ASSERT_TRUE(pages.add_child("next", next));
+        ASSERT_TRUE(pages.update(0));
+        EXPECT_EQ(next->updates, 1);
+        pages.set_pause_hidden_pages(true);
+        ASSERT_TRUE(pages.update(0));
+        EXPECT_EQ(next->updates, 1);
+        EXPECT_EQ(first->updates, 2);
+        next->fail = true;
+        EXPECT_FALSE(pages.show_page("next"));
+        EXPECT_TRUE(first->visibility());
+        EXPECT_FALSE(next->visibility());
+        next->fail = false;
+        first->onHide = [&] {
+            EXPECT_FALSE(pages.show_page(0));
+            EXPECT_TRUE(pages.remove_child("next"));
+        };
+        EXPECT_FALSE(pages.show_page("next"));
+        EXPECT_TRUE(first->visibility());
+        EXPECT_FALSE(next->parent());
+        first->onHide = {};
+        ASSERT_TRUE(pages.add_child("next", next));
+        ASSERT_TRUE(pages.show_page(1));
+        EXPECT_TRUE(next->visibility());
+    });
+
 const GameTestRegistration
     STACK_PAGE_VISIBILITY("StackWidget", "PageSelectionPreservesVisibleChild",
                           [](GameTest& fixture) {
@@ -7617,6 +7671,27 @@ const GameTestRegistration
                               ASSERT_TRUE(stack->show_page(std::size_t{0}));
                               EXPECT_TRUE(first->active());
                               EXPECT_FALSE(second->active());
+                              ASSERT_TRUE(first->hide());
+                              ASSERT_TRUE(stack->show_page("one"));
+                              EXPECT_TRUE(first->active());
+                              ASSERT_TRUE(stack->add_child_at("two", second, 0));
+                              EXPECT_FALSE(second->active());
+                              ASSERT_TRUE(stack->add_child_at("one", first, 0));
+                              EXPECT_TRUE(first->active());
+                              auto other = std::make_shared<StackWidget>(**context);
+                              ASSERT_TRUE(other->add_child("moved", first));
+                              ASSERT_TRUE(stack->update(0));
+                              EXPECT_TRUE(second->active());
+                              EXPECT_TRUE(first->active());
+                              std::weak_ptr<Widget> lifetime = first;
+                              first.reset();
+                              other->remove_all_children();
+                              EXPECT_TRUE(lifetime.expired());
+                              ASSERT_TRUE(stack->remove_child("two"));
+                              ASSERT_TRUE(stack->add_child_at("again", second, 0));
+                              EXPECT_TRUE(second->active());
+                              ASSERT_TRUE(stack->remove_child_at(0));
+                              EXPECT_FALSE(second->parent());
                           });
 
 const GameTestRegistration

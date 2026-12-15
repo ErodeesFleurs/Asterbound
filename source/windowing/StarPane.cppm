@@ -169,6 +169,7 @@ private:
     bool fitBackground_{};
 
     friend class Widget;
+    friend class StackWidget;
     void detach_input_(Widget const& subtree);
     [[nodiscard]] bool accepts_input_(Widget const& widget) const;
     [[nodiscard]] std::expected<void, StarException> release_pointer_();

@@ -151,6 +151,8 @@ private:
     collect_widgets_(Json const& config, List<WidgetConstructResult>& widgets);
     [[nodiscard]] std::expected<void, StarException>
     construct_root_(Json const& config, Widget& widget, bool retainOwner);
+    [[nodiscard]] std::expected<std::shared_ptr<Widget>, StarException>
+    construct_page_(Json const& children);
     class ButtonBatch;
     std::optional<std::reference_wrapper<ButtonBatch>> buttonBatch_;
 };
