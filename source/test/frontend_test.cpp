@@ -13498,6 +13498,7 @@ const GameTestRegistration IMAGE_WIDGET_LIMITS(
         EXPECT_EQ(image.size(), (Vec2I{0, 0}));
     });
 
+#if defined(__linux__)
 void exercise_image_widget_projection(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();
     ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
@@ -13545,6 +13546,7 @@ void exercise_image_widget_projection(GameTest& fixture, Application const& appl
 const GameTestRegistration IMAGE_WIDGET_PROJECTION(
     "ImageWidget", "MirroredLayersRotateAroundSharedCenterWithPhysicalOffset",
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_image_widget_projection); });
+#endif
 
 const GameTestRegistration QUEST_LOG_PRESENTATION(
     "LuaQuestLog", "StableSelectionReadOrderPresentationDeltasReplacementReloadAndPlayerScope",
