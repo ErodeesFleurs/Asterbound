@@ -1,124 +1,77 @@
 module;
-import star.type_identity;
-import star.game_timers;
-import star.json;
-import star.xx_hash;
-import star.id_map;
-import star.list;
+import std;
 import star.bi_map;
+import star.byte_array;
 import star.casting;
-import star.rect;
-import star.image;
-import star.color;
-import star.vector;
-import star.thread;
-import star.game_types;
-import star.message_types;
-import star.entity_message_promise_queue;
-import star.material_types;
-import star.io_device;
-import star.lua;
 import star.format;
-import star.string;
-import star.data_stream;
-import star.image_processing;
 import star.hash;
-import star.string_view;
-import star.directives;
-import star.asset_path;
+import star.io_device;
+import star.json;
+import star.list;
+import star.lua;
+import star.map;
+import star.net_compatibility;
+import star.ordered_map;
 import star.random;
-import star.weighted_pool;
-import star.strong_typedef;
+import star.rect;
 import star.rpc_promise;
 import star.set;
-import star.worker_pool;
-
-import std;
-import star.sector_array_2d;
-import star.ordered_map;
-import star.net_compatibility;
-import star.perlin;
-import star.btree;
-import star.lru_cache;
-import star.data_stream_devices;
-import star.btree_database;
-import star.ordered_set;
-import star.map;
-
-import star.lua_root;
-import star.tile_sector_array;
-import star.collision_block;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.interaction_types;
-import star.item_descriptor;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.tile_entity;
-import star.tile_modification;
-import star.force_regions;
-import star.world;
-import star.simulation_boundary;
-import star.liquid_types;
-import star.tile_damage;
-import star.animation;
-import star.particle;
-import star.weather_types;
-import star.celestial_coordinate;
-import star.sky_types;
-import star.world_parameters;
-import star.celestial_parameters;
-import star.world_layout;
-import star.world_template;
-import star.collision_generator;
-import star.world_tiles;
-import star.celestial_types;
-import star.chat_types;
+import star.string;
+import star.type_identity;
 import star.uuid;
-import star.warping;
-import star.wiring;
-import star.inspectable_entity;
-import star.plant;
-import star.plant_database;
+import star.vector;
+
 import star.biome_placement;
-import star.versioning_database;
-import star.world_storage;
-import star.player_types;
-import star.sky_parameters;
-import star.system_world;
-import star.damage_manager;
-import star.net_packets;
-import star.cellular_light_array;
 import star.cellular_lighting;
 import star.cellular_liquid;
-import star.world_structure;
-import star.lua_components;
-import star.drawable;
-import star.entity_rendering_types;
-import star.sky_render_data;
-import star.parallax;
-import star.world_render_data;
-import star.world_client_state;
+import star.collision_block;
+import star.collision_generator;
+import star.entity;
+import star.entity_message_promise_queue;
+import star.force_regions;
+import star.game_timers;
+import star.game_types;
+import star.interaction_types;
+import star.interactive_entity;
 import star.interpolation_tracker;
-import star.spawn_type_database;
-import star.spawner;
+import star.item_descriptor;
+import star.liquid_types;
+import star.lua_root;
+import star.material_types;
+import star.message_types;
+import star.simulation_boundary;
+import star.tile_damage;
+import star.tile_entity;
+import star.tile_modification;
+import star.tile_sector_array;
+import star.warping;
+import star.wire_processor;
+import star.world;
+import star.world_geometry;
+import star.world_scripts;
+import star.world_simulation;
+import star.world_storage;
+import star.world_structure;
+import star.world_template;
+import star.world_tiles;
 
-import star.byte_array;
 namespace Star {
 
 class Root;
 class ContentSnapshot;
+class Clock;
+class LuaEntityScript;
+class Spawner;
+class WorldClientState;
+struct Packet;
+struct RemoteDamageNotification;
+struct TileArrayUpdatePacket;
 
 class Player;
 class Sky;
 class ServerWeather;
 struct SkyParameters;
 class DamageManager;
-class WireProcessor;
 class EntityMap;
 class EntityFactory;
 class WorldStorage;
@@ -551,38 +504,142 @@ private:
     explicit WorldServer(Root& root);
     [[nodiscard]] std::expected<void, StarException> refresh_physics_();
     void set_liquid_rates_();
-    struct ClientInfo {
-        [[nodiscard]] static std::expected<std::shared_ptr<ClientInfo>, StarException>
-        create(Root& root, ConnectionId clientId, InterpolationTracker const& tracker);
-        ClientInfo(ConnectionId clientId, InterpolationTracker const& tracker);
 
-        bool needs_damage_notification(RemoteDamageNotification const& rdn) const;
+    struct Metadata {
+        WorldStructure centralStructure;
+        Vec2F playerStart;
+        bool adjustPlayerStart = false;
+        bool respawnInWorld = false;
+        JsonObject worldProperties;
+        HashMap<DungeonId, float> dungeonIdGravity;
+        HashMap<DungeonId, bool> dungeonIdBreathable;
+        StableHashSet<DungeonId> protectedDungeonIds;
+    };
 
-        ConnectionId clientId;
-        ClientSubWorldId subWorldId;
-        std::uint64_t skyNetVersion;
-        std::uint64_t weatherNetVersion;
-        std::optional<String> weatherDomain;
-        std::shared_ptr<WorldClientState> clientState;
-        bool pendingForward;
-        bool started;
-        bool detached = false;
-        bool local;
-        bool admin;
+    struct WorldPersistence {
+        std::unique_ptr<WorldStorage> storage;
 
-        List<std::shared_ptr<Packet>> outgoingPackets;
+        void mark_ready() {
+            initialized_ = true;
+        }
+        bool begin_close() {
+            return !std::exchange(closeAttempted_, true);
+        }
+        bool closing() const {
+            return closeAttempted_;
+        }
+        [[nodiscard]] std::expected<void, StarException>
+        finish_close(WorldServer const& world, ContentSnapshot const& content,
+                     std::optional<StarException> error);
+        [[nodiscard]] std::expected<void, StarException>
+        read_metadata(Root& root, ContentSnapshot const& content, Metadata& state,
+                      std::shared_ptr<WorldTemplate>& worldTemplate, Spawner& spawner);
+        [[nodiscard]] std::expected<void, StarException>
+        write_metadata(ContentSnapshot const& content, Metadata const& state,
+                       WorldTemplate const& worldTemplate, Spawner const& spawner);
+        [[nodiscard]] std::expected<void, StarException> sync(WorldServer const& world,
+                                                              ContentSnapshot const& content);
+        [[nodiscard]] std::expected<WorldChunks, StarException>
+        read_chunks(WorldServer const& world, ContentSnapshot const& content);
 
-        // All slave entities for which the player should be knowledgable about.
-        HashMap<EntityId, std::uint64_t> clientSlavesNetVersion;
+        [[nodiscard]] std::expected<void, StarException> update(WorldServer& world);
+        [[nodiscard]] std::expected<bool, StarException> signal_region(RectI const& region,
+                                                                       bool generatingDungeon);
+        [[nodiscard]] std::expected<void, StarException> generate_region(RectI const& region);
+        [[nodiscard]] std::expected<bool, StarException> region_active(RectI const& region);
+    private:
+        bool closeAttempted_ = false;
+        bool initialized_ = false;
+    };
 
-        // Batch send tile updates
-        HashSet<Vec2I> pendingTileUpdates;
-        HashSet<Vec2I> pendingLiquidUpdates;
-        HashSet<std::pair<Vec2I, TileLayer>> pendingTileDamageUpdates;
-        HashSet<ServerTileSectorArray::Sector> pendingSectors;
-        HashSet<ServerTileSectorArray::Sector> activeSectors;
+    struct WorldReplication {
+        struct ClientInfo {
+            [[nodiscard]] static std::expected<std::shared_ptr<ClientInfo>, StarException>
+            create(Root& root, ConnectionId clientId, InterpolationTracker const& tracker);
+            ClientInfo(ConnectionId clientId, InterpolationTracker const& tracker);
 
-        InterpolationTracker interpolationTracker;
+            [[nodiscard]] std::expected<void, StarException>
+            update_interest(ByteArray const& delta, EntityMap const& entities,
+                            ServerTileSectorArray const& tiles);
+            bool needs_damage_notification(RemoteDamageNotification const& rdn) const;
+
+            ConnectionId clientId;
+            ClientSubWorldId subWorldId;
+            std::uint64_t skyNetVersion;
+            std::uint64_t weatherNetVersion;
+            std::optional<String> weatherDomain;
+            std::shared_ptr<WorldClientState> clientState;
+            bool pendingForward;
+            bool started;
+            bool detached = false;
+            bool local;
+            bool admin;
+
+            List<std::shared_ptr<Packet>> outgoingPackets;
+
+            // All slave entities for which the player should be knowledgable about.
+            HashMap<EntityId, std::uint64_t> clientSlavesNetVersion;
+
+            // Batch send tile updates
+            HashSet<Vec2I> pendingTileUpdates;
+            HashSet<Vec2I> pendingLiquidUpdates;
+            HashSet<std::pair<Vec2I, TileLayer>> pendingTileDamageUpdates;
+            HashSet<ServerTileSectorArray::Sector> pendingSectors;
+            HashSet<ServerTileSectorArray::Sector> activeSectors;
+
+            InterpolationTracker interpolationTracker;
+        };
+
+        struct ClientEntityReply {
+            ConnectionId requester;
+            Uuid requestUuid;
+        };
+        struct PendingEntityReply {
+            ConnectionId expectedSender;
+            std::variant<ClientEntityReply, RpcPromiseKeeper<Json>> destination;
+        };
+
+        // One completed simulation step, shared by all observers. Never retained on error.
+        struct Batch {
+            HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>> sectors;
+            HashMap<NetCompatibilityRules, HashMap<std::pair<EntityId, std::uint64_t>,
+                                                   std::pair<ByteArray, std::uint64_t>>>
+                netStates;
+            std::shared_ptr<EntityFactory const> entityFactory;
+        };
+
+        OrderedHashMap<ConnectionId, std::shared_ptr<ClientInfo>> clients;
+        GameTimer entityUpdateTimer;
+        HashMap<Uuid, PendingEntityReply> replies;
+        EntityMessagePromiseQueue<std::pair<ConnectionId, Uuid>> promises;
+
+        [[nodiscard]] std::expected<bool, StarException>
+        admit(WorldServer& world, ConnectionId clientId, Vec2F const& playerStart, bool isLocal,
+              bool isAdmin, NetCompatibilityRules netRules, ClientSubWorldId subWorldId);
+        [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
+        disconnect(ConnectionId clientId, ClientInfo& info);
+        [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
+        take_packets(ConnectionId clientId);
+        Uuid register_reply(RandomService& random, PendingEntityReply reply);
+        [[nodiscard]] std::expected<void, StarException> drain_replies();
+        [[nodiscard]] std::expected<void, StarException> queue_damage(DamageManager& damage);
+        [[nodiscard]] std::expected<void, StarException> retire_entity(Entity& entity, bool andDie);
+        void queue_tile(ServerTileSectorArray const& tiles, Vec2I const& pos);
+        void queue_tile_damage(ServerTileSectorArray const& tiles, Vec2I const& pos,
+                               TileLayer layer);
+        void queue_liquid(ServerTileSectorArray const& tiles, Vec2I const& pos);
+        [[nodiscard]] std::expected<void, StarException>
+        flush(WorldServer& world, ContentSnapshot const& content, float dt);
+        [[nodiscard]] std::expected<void, StarException>
+        queue_update(WorldServer& world, ContentSnapshot const& content, ConnectionId clientId,
+                     bool sendRemoteUpdates, List<RectI> const& monitoringRegions, Batch& batch);
+    private:
+        [[nodiscard]] static std::expected<void, StarException>
+        queue_tiles_(ClientInfo& client, WorldStorage const& storage,
+                     ServerTileSectorArray const& tiles, Batch& batch);
+        [[nodiscard]] std::expected<void, StarException>
+        queue_entities_(ClientInfo& client, ContentSnapshot const& content, EntityMap& entities,
+                        bool sendRemoteUpdates, List<RectI> const& monitoringRegions, Batch& batch);
     };
 
     struct TileEntitySpaces {
@@ -634,36 +691,21 @@ private:
     void update_liquid_(ServerTile& tile, Vec2I const& pos, LiquidId liquid, float level,
                         float pressure);
 
-    using SectorSnapshotCache =
-        HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>>;
-    using NetStateCache =
-        HashMap<NetCompatibilityRules,
-                HashMap<std::pair<EntityId, std::uint64_t>, std::pair<ByteArray, std::uint64_t>>>;
-
-    // Queues pending (step based) updates to the given player
-    [[nodiscard]] std::expected<void, StarException>
-    queue_update_packets_(ContentSnapshot const& content, ConnectionId clientId,
-                          bool sendRemoteUpdates, List<RectI> const& monitoringRegions,
-                          SectorSnapshotCache& sectorSnapshots, NetStateCache& netStates,
-                          std::shared_ptr<EntityFactory const>& entityFactory);
-    [[nodiscard]] std::expected<void, StarException> update_damage_(float dt);
-
+    [[nodiscard]] std::expected<void, StarException> update_entities_(float dt,
+                                                                      List<EntityId>& toRemove);
+    [[nodiscard]] std::expected<void, StarException> update_damage_and_wiring_(float dt);
+    [[nodiscard]] std::expected<void, StarException> update_environment_(float dt);
+    [[nodiscard]] std::expected<void, StarException> update_blocks_(ContentSnapshot const& content,
+                                                                    float dt);
     [[nodiscard]] std::expected<void, StarException>
     update_damaged_blocks_(ContentSnapshot const& content, float dt);
 
     // Check for any newly broken entities in this rect
     [[nodiscard]] std::expected<void, StarException> check_entity_breaks_(RectF const& rect);
-    // Push modified tile data to each client.
-    void queue_tile_updates_(Vec2I const& pos);
-    void queue_tile_damage_updates_(Vec2I const& pos, TileLayer layer);
-    static void write_net_tile_(ServerTile const& tile, NetTile& netTile);
 
     [[nodiscard]] std::expected<Vec2F, StarException>
     find_player_start_(std::optional<Vec2F> firstTry = {});
     [[nodiscard]] std::expected<Vec2F, StarException> find_player_space_start_(float targetX);
-    [[nodiscard]] std::expected<void, StarException> read_metadata_(ContentSnapshot const& content);
-    [[nodiscard]] std::expected<void, StarException>
-    write_metadata_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<float, StarException>
     gravity_from_tile_(ServerTile const& tile) const;
 
@@ -689,24 +731,16 @@ private:
 
     Json serverConfig_;
 
-    std::shared_ptr<WorldTemplate> worldTemplate_;
-    WorldStructure centralStructure_;
-    Vec2F playerStart_;
-    bool adjustPlayerStart_ = false;
-    bool respawnInWorld_ = false;
-    JsonObject worldProperties_;
+    WorldScene<ServerTileSectorArray> worldState_;
+    Metadata metadata_;
     StringMap<WorldPropertyListener> worldPropertyListeners_;
 
     std::optional<std::pair<String, String>> newPlanetType_;
 
     std::shared_ptr<UniverseSettings> universeSettings_;
 
-    std::shared_ptr<EntityMap> entityMap_;
-    std::shared_ptr<ServerTileSectorArray> tileArray_;
     ServerTileGetter tileGetterFunction_;
-    std::shared_ptr<WorldStorage> worldStorage_;
-    bool closeAttempted_ = false;
-    bool initialized_ = false;
+    WorldPersistence persistence_;
     WorldServerFidelity fidelity_ = WorldServerFidelity::Medium;
     Json fidelityConfig_;
     // Json objects are immutable; identity detects replacement without comparing
@@ -719,15 +753,10 @@ private:
 
     HashSet<Vec2I> damagedBlocks_;
     std::shared_ptr<DamageManager> damageManager_;
-    std::shared_ptr<WireProcessor> wireProcessor_;
-    std::shared_ptr<LuaRoot> luaRoot_;
+    WireProcessor wireProcessor_;
+    WorldScripts scripts_;
 
-    StringMap<std::shared_ptr<WorldServer::ScriptComponent>> scriptContexts_;
-
-    WorldState worldState_;
-    double currentTime_;
     mutable CellularLightIntensityCalculator lightIntensityCalculator_;
-    std::shared_ptr<Sky> sky_;
 
     StringMap<std::shared_ptr<ServerWeather>> weatherDomains_;
     std::shared_ptr<ServerWeather> emptyWeather_;
@@ -736,9 +765,7 @@ private:
 
     CollisionGenerator collisionGenerator_;
 
-    OrderedHashMap<ConnectionId, std::shared_ptr<ClientInfo>> clientInfo_;
-
-    GameTimer entityUpdateTimer_;
+    WorldReplication replication_;
     GameTimer tileEntityBreakCheckTimer_;
 
     // Both physics facades use this pair, including when called outside a tick.
@@ -754,36 +781,18 @@ private:
     // is removed / uninitialized
     HashMap<EntityId, TileEntitySpaces> tileEntitySpaces_;
 
-    List<std::pair<float, WorldAction>> timers_;
+    WorldSimulation simulation_;
 
     bool needsGlobalBreakCheck_ = false;
 
     bool generatingDungeon_ = false;
-    HashMap<DungeonId, float> dungeonIdGravity_;
-    HashMap<DungeonId, bool> dungeonIdBreathable_;
-    StableHashSet<DungeonId> protectedDungeonIds_;
     bool tileProtectionEnabled_ = true;
-
-    struct ClientEntityReply {
-        ConnectionId requester;
-        Uuid requestUuid;
-    };
-    struct PendingEntityReply {
-        ConnectionId expectedSender;
-        std::variant<ClientEntityReply, RpcPromiseKeeper<Json>> destination;
-    };
-
-    Uuid register_entity_reply_(PendingEntityReply reply);
-    HashMap<Uuid, PendingEntityReply> entityMessageResponses_;
-    EntityMessagePromiseQueue<std::pair<ConnectionId, Uuid>> entityMessagePromises_;
 
     List<PhysicsForceRegion> forceRegions_;
 
     String worldId_;
 
     GameTimer expiryTimer_;
-
-    StringMap<LuaCallbacks> luaThreadCallbacks_;
 };
 
 }  // namespace Star

@@ -794,7 +794,8 @@ std::expected<void, StarException> MainInterface::synchronize_ui_session_() {
         uiCapabilities_.set("songbook", std::move(*callbacks));
     }
     if (uiInWorld_) {
-        auto callbacks = lua_bindings::make_world_callbacks(context().root(), *uiWorld_);
+        auto callbacks =
+            lua_bindings::make_world_callbacks(context().root().spatial_logger(), *uiWorld_);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         uiCapabilities_.set("world", std::move(*callbacks));

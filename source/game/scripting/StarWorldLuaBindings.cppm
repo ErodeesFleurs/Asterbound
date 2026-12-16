@@ -5,16 +5,16 @@ import star.lua;
 
 namespace Star {
 class World;
-class Root;
+class SpatialLogger;
 namespace lua_bindings {
-// Requires the script domain's root and world; both must outlive the callbacks.
-[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_thread_callbacks(Root& root,
-                                                                                     World& world);
-[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(Root& root,
+// The script domain's debug sink and the target world must outlive the callbacks.
+[[nodiscard]] std::expected<LuaCallbacks, StarException>
+make_world_thread_callbacks(SpatialLogger& debug, World& world);
+[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(SpatialLogger& debug,
                                                                               World& world);
 // Extend the thread-safe base for the main world context only.
-[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(
-    World& world, LuaCallbacks callbacks);
+[[nodiscard]] std::expected<LuaCallbacks, StarException>
+make_world_callbacks(World& world, LuaCallbacks callbacks);
 }  // namespace lua_bindings
 }  // namespace Star
 

@@ -28,6 +28,7 @@ import star.world;
 import star.world_generation;
 import star.world_server;
 import star.world_storage;
+import star.world_services;
 import star.world_tiles;
 
 using namespace Star;
@@ -379,11 +380,12 @@ void with_paged_wires(GameTest& fixture, RectI region, Vec2I placementProbe, Cal
     auto storageFile = File::ephemeral_file(root.random());
     ASSERT_TRUE(storageFile) << storageFile.error().what();
     auto generator = std::make_shared<ObservedWireGenerator>(**world);
-    auto storage = WorldStorage::create(root, size, std::move(*storageFile), generator);
+    auto storage =
+        WorldStorage::create((*world)->services(), size, std::move(*storageFile), generator);
     ASSERT_TRUE(storage) << storage.error().what();
     auto closeStorage = make_scope_exit([&] { EXPECT_TRUE((*storage)->close()); });
     PagedWireWorld paged{**world, **storage, *generator, **database, *name};
-    WireProcessor processor(*storage);
+    WireProcessor processor;
     callback(paged, processor);
 }
 
@@ -442,7 +444,7 @@ const GameTestRegistration WIRE_RETRY(
                                  logger.add_sink(sink);
                                  auto detach = make_scope_exit([&] { logger.remove_sink(sink); });
                                  std::expected<void, StarException> failed;
-                                 EXPECT_NONFATAL_FAILURE(failed = processor.process(),
+                                 EXPECT_NONFATAL_FAILURE(failed = processor.process(paged.storage),
                                                          "for_all_entities callback");
                                  ASSERT_FALSE(failed);
                                  EXPECT_TRUE(std::string_view(failed.error().what())
@@ -451,14 +453,14 @@ const GameTestRegistration WIRE_RETRY(
                              expect_input(**target, false);
                              ASSERT_NO_FATAL_FAILURE(set_output(**overlapping, false));
                              ASSERT_NO_FATAL_FAILURE(set_output(**source, false));
-                             auto retried = processor.process();
+                             auto retried = processor.process(paged.storage);
                              ASSERT_TRUE(retried) << retried.error().what();
                              expect_input(**target, false);
                              expect_connection(**target, WireDirection::Input, invalid, true);
 
                              ASSERT_NO_FATAL_FAILURE(set_output(**source, true));
                              ASSERT_NO_FATAL_FAILURE(set_output(**overlapping, true));
-                             auto next = processor.process();
+                             auto next = processor.process(paged.storage);
                              ASSERT_TRUE(next) << next.error().what();
                              expect_input(**target, true);
                          });
@@ -498,7 +500,7 @@ const GameTestRegistration WIRE_COLD(
                              ASSERT_TRUE(paged.storage.set_sector_time_to_live(aSector, 0.0f));
                              paged.generator.loadedSectors.clear();
 
-                             auto processed = processor.process();
+                             auto processed = processor.process(paged.storage);
                              ASSERT_TRUE(processed) << processed.error().what();
                              EXPECT_EQ(paged.generator.loadedSectors,
                                        (std::vector{bcSector, dSector}));
@@ -533,7 +535,7 @@ const GameTestRegistration WIRE_COLD(
                              WireConnection const missing{missingPosition, 0};
                              ASSERT_TRUE(
                                  liveA->add_node_connection({WireDirection::Input, 0}, missing));
-                             auto pruned = processor.process();
+                             auto pruned = processor.process(paged.storage);
                              ASSERT_TRUE(pruned) << pruned.error().what();
                              expect_connection(*liveA, WireDirection::Input, missing, false);
                              EXPECT_EQ(paged.storage.sector_time_to_live(aSector), 90.0f);
@@ -576,7 +578,7 @@ const GameTestRegistration WIRE_DEEP(
                              ASSERT_TRUE(paged.storage.load_sector(paged.sector_at(rootPosition)));
                              ASSERT_EQ(paged.storage.entity_map()->size(), 1u);
                              paged.generator.loadedSectors.clear();
-                             auto processed = processor.process();
+                             auto processed = processor.process(paged.storage);
                              ASSERT_TRUE(processed) << processed.error().what();
                              ASSERT_EQ(paged.storage.entity_map()->size(), DEPTH + 1u);
 

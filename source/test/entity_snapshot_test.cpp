@@ -67,7 +67,7 @@ struct SnapshotWorld {
         if (!madeContext)
             return std::unexpected(std::move(madeContext.error()));
         context = std::move(*madeContext);
-        auto callbacks = lua_bindings::make_world_callbacks(root, *world);
+        auto callbacks = lua_bindings::make_world_callbacks(root.spatial_logger(), *world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         return context->set_callbacks("world", *callbacks);

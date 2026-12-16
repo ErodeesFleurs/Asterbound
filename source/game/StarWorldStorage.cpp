@@ -82,7 +82,7 @@ import star.asset_source;
 import star.assets;
 
 import star.configuration;
-import star.root;
+import star.world_services;
 import star.content_runtime;
 
 import star.liquids_database;
@@ -174,10 +174,11 @@ WorldStorage::get_world_chunks_from_file(Logger& logger, String const& file) {
     return chunks;
 }
 
-std::expected<std::shared_ptr<WorldStorage>, StarException>
-WorldStorage::create(Root& root, Vec2U const& worldSize, std::unique_ptr<IODevice> device,
+std::expected<std::unique_ptr<WorldStorage>, StarException>
+WorldStorage::create(WorldServices const& services, Vec2U const& worldSize,
+                     std::unique_ptr<IODevice> device,
                      std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
-    auto result = std::shared_ptr<WorldStorage>(new WorldStorage(root));
+    auto result = std::unique_ptr<WorldStorage>(new WorldStorage(services));
     auto initialized = result->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -220,10 +221,10 @@ WorldStorage::create(Root& root, Vec2U const& worldSize, std::unique_ptr<IODevic
     return result;
 }
 
-std::expected<std::shared_ptr<WorldStorage>, StarException>
-WorldStorage::create(Root& root, std::unique_ptr<IODevice> device,
+std::expected<std::unique_ptr<WorldStorage>, StarException>
+WorldStorage::create(WorldServices const& services, std::unique_ptr<IODevice> device,
                      std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
-    auto result = std::shared_ptr<WorldStorage>(new WorldStorage(root));
+    auto result = std::unique_ptr<WorldStorage>(new WorldStorage(services));
     auto initialized = result->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -255,10 +256,10 @@ WorldStorage::create(Root& root, std::unique_ptr<IODevice> device,
     return result;
 }
 
-std::expected<std::shared_ptr<WorldStorage>, StarException>
-WorldStorage::create(Root& root, WorldChunks const& chunks,
+std::expected<std::unique_ptr<WorldStorage>, StarException>
+WorldStorage::create(WorldServices const& services, WorldChunks const& chunks,
                      std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
-    auto result = std::shared_ptr<WorldStorage>(new WorldStorage(root));
+    auto result = std::unique_ptr<WorldStorage>(new WorldStorage(services));
     auto initialized = result->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -266,7 +267,7 @@ WorldStorage::create(Root& root, WorldChunks const& chunks,
     result->generatorFacade_ = generatorFacade;
     result->floatingDungeonWorld_ = false;
     {
-        auto storageFile = File::ephemeral_file(root.random());
+        auto storageFile = File::ephemeral_file(services.random);
         if (!storageFile)
             return std::unexpected(std::move(storageFile.error()));
         auto databaseOpened = open_database_(db, std::move(*storageFile));
@@ -409,7 +410,7 @@ struct WorldStorage::SectorResources {
 };
 
 std::expected<void, StarException> WorldStorage::load_sector(Sector sector) {
-    auto binding = root_.content().pin();
+    auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         {
@@ -432,7 +433,7 @@ std::expected<void, StarException> WorldStorage::load_sector(Sector sector) {
 }
 
 std::expected<void, StarException> WorldStorage::activate_sector(Sector sector) {
-    auto binding = root_.content().pin();
+    auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         {
@@ -474,7 +475,7 @@ std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector 
 }
 
 std::expected<void, StarException> WorldStorage::trigger_terraform_sector(Sector sector) {
-    auto binding = root_.content().pin();
+    auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         {
@@ -566,7 +567,7 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
 std::expected<void, StarException> WorldStorage::generate_queue(
     std::optional<std::size_t> sectorGenerationLevelLimit,
     std::function<GenerationPriorityPositions()> const& collectPriorityPositions) {
-    auto binding = root_.content().pin();
+    auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         if (generationQueue_.size() > 1 && collectPriorityPositions) {
@@ -618,7 +619,7 @@ std::expected<void, StarException> WorldStorage::generate_queue(
 
 std::expected<void, StarException>
 WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>> worldId) {
-    auto binding = root_.content().pin();
+    auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         // Tick down generation queue entries, and erase any that are expired.
@@ -761,10 +762,10 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
             }
         }
         if (worldId) {
-            root_.log_map().set(Star::format("server_{}_storage", worldId->get()),
-                                Star::format("{} active, {}/{} unloaded ({} held)",
-                                             sectorMetadata_.size(), unloaded, skipped + unloaded,
-                                             skipped));
+            services_.logMap.set(Star::format("server_{}_storage", worldId->get()),
+                                 Star::format("{} active, {}/{} unloaded ({} held)",
+                                              sectorMetadata_.size(), unloaded, skipped + unloaded,
+                                              skipped));
         }
         return {};
     }();
@@ -775,7 +776,7 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
 }
 
 std::expected<void, StarException> WorldStorage::unload_all(bool force) {
-    auto binding = root_.content().pin();
+    auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         auto autostorageConfigResult1 = resources.content.get<Assets>();
@@ -825,7 +826,7 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
 }
 
 std::expected<void, StarException> WorldStorage::sync_sectors_() {
-    auto binding = root_.content().pin();
+    auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     for (auto const& [sector, metadata] : sectorMetadata_) {
         auto synced = sync_sector_(resources, sector);
@@ -1273,16 +1274,18 @@ std::expected<void, StarException> WorldStorage::open_database_(BTreeDatabase& d
     return {};
 }
 
-WorldStorage::WorldStorage(Root& root) : root_(root), db_(root.logger()) {}
+WorldStorage::WorldStorage(WorldServices const& services)
+    : services_(services),
+      db_(services.logger) {}
 
 std::expected<void, StarException> WorldStorage::initialize_() {
-    auto autostorageConfigResult1 = root_.assets();
-    if (!autostorageConfigResult1)
-        return std::unexpected(std::move(autostorageConfigResult1.error()));
-    auto autostorageConfigResult2 = (*autostorageConfigResult1)->json("/worldstorage.config");
-    if (!autostorageConfigResult2)
-        return std::unexpected(std::move(autostorageConfigResult2.error()));
-    auto storageConfig = std::move((*autostorageConfigResult2));
+    auto assets = services_.content.get<Assets>();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/worldstorage.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto const& storageConfig = *config;
     auto encodedSectorLifetime = storageConfig.get("sectorTimeToLive");
     if (!encodedSectorLifetime)
         return std::unexpected(std::move(encodedSectorLifetime.error()));
@@ -1317,7 +1320,7 @@ bool WorldStorage::belongs_in_sector_(Sector const& sector, Vec2F const& positio
 }
 
 std::expected<float, StarException> WorldStorage::randomized_sector_ttl_() const {
-    return root_.random().uniform_float(sectorTimeToLive_[0], sectorTimeToLive_[1]);
+    return services_.random.uniform_float(sectorTimeToLive_[0], sectorTimeToLive_[1]);
 }
 
 std::expected<std::pair<bool, std::size_t>, StarException>
@@ -1478,17 +1481,17 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                         addedEntities.push_back(std::move(*entity));
                     } else {
                         auto logged =
-                            root_.logger().warn_exception(Star::format("Failed to deserialize "
-                                                                       "entity in sector {}",
-                                                                       sector),
-                                                          ExceptionDiagnostic(entity.error()));
+                            services_.logger.warn_exception(Star::format("Failed to deserialize "
+                                                                         "entity in sector {}",
+                                                                         sector),
+                                                            ExceptionDiagnostic(entity.error()));
                         if (!logged)
                             return std::unexpected(std::move(logged.error()));
-                        if (root_.logger().loggable(LogLevel::Debug)) {
+                        if (services_.logger.loggable(LogLevel::Debug)) {
                             auto stored = entityStore.to_json().repr();
                             if (!stored)
                                 return std::unexpected(std::move(stored.error()));
-                            if (auto details = root_.logger().debug("Stored entity: {}", *stored);
+                            if (auto details = services_.logger.debug("Stored entity: {}", *stored);
                                 !details)
                                 return std::unexpected(std::move(details.error()));
                         }

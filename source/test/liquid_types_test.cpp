@@ -39,6 +39,7 @@ import star.tile_sector_array;
 import star.world_generation;
 import star.world_layout;
 import star.world_storage;
+import star.world_services;
 import star.world_template;
 import star.world_tiles;
 import star.lua;
@@ -272,7 +273,8 @@ void with_cave_liquid(GameTest& fixture, Vec2U const& size, auto&& test) {
     auto storageFile = File::ephemeral_file(root.random());
     ASSERT_TRUE(storageFile) << storageFile.error().what();
     auto generator = std::make_shared<WorldGenerator>(**world);
-    auto storage = WorldStorage::create(root, size, std::move(*storageFile), generator);
+    auto storage =
+        WorldStorage::create(WorldServices(root), size, std::move(*storageFile), generator);
     ASSERT_TRUE(storage) << storage.error().what();
     auto closeStorage = make_scope_exit([&] { EXPECT_TRUE((*storage)->close()); });
 
@@ -466,7 +468,7 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
 
         auto storageFile = File::ephemeral_file(root.random());
         ASSERT_TRUE(storageFile) << storageFile.error().what();
-        auto storage = WorldStorage::create(root, size, std::move(*storageFile),
+        auto storage = WorldStorage::create(WorldServices(root), size, std::move(*storageFile),
                                             std::make_shared<WorldGenerator>(**world));
         ASSERT_TRUE(storage) << storage.error().what();
         auto closeStorage = make_scope_exit([&] { EXPECT_TRUE((*storage)->close()); });
@@ -625,7 +627,8 @@ const GameTestRegistration TILE_SECTOR_VERSIONS(
         auto generator = std::make_shared<WorldGenerator>(**world);
         auto seedDevice = File::ephemeral_file(root.random());
         ASSERT_TRUE(seedDevice) << seedDevice.error().what();
-        auto seed = WorldStorage::create(root, SIZE, std::move(*seedDevice), generator);
+        auto seed =
+            WorldStorage::create(WorldServices(root), SIZE, std::move(*seedDevice), generator);
         ASSERT_TRUE(seed) << seed.error().what();
         auto chunks = (*seed)->read_chunks();
         ASSERT_TRUE(chunks) << chunks.error().what();
@@ -698,7 +701,7 @@ const GameTestRegistration TILE_SECTOR_VERSIONS(
                 auto compressed = compress(ByteArray(payload));
                 ASSERT_TRUE(compressed) << compressed.error().what();
                 (*chunks)[key] = std::move(*compressed);
-                auto storage = WorldStorage::create(root, *chunks, generator);
+                auto storage = WorldStorage::create(WorldServices(root), *chunks, generator);
                 ASSERT_TRUE(storage) << storage.error().what();
                 auto close = make_scope_exit([&] { EXPECT_TRUE((*storage)->close()); });
                 auto loaded = (*storage)->load_sector(sector);
@@ -733,7 +736,7 @@ const GameTestRegistration TILE_SECTOR_PERSISTENCE(
         ASSERT_TRUE(file) << file.error().what();
         auto path = (*file)->file_name();
         auto removeFile = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
-        auto created = WorldStorage::create(root, SIZE, std::move(*file), generator);
+        auto created = WorldStorage::create(WorldServices(root), SIZE, std::move(*file), generator);
         ASSERT_TRUE(created) << created.error().what();
         auto& storage = **created;
         auto closeStorage = make_scope_exit([&] { EXPECT_TRUE(storage.close()); });
@@ -806,7 +809,8 @@ const GameTestRegistration TILE_SECTOR_PERSISTENCE(
 
         auto reopenedFile = File::open(path, IOMode::ReadWrite);
         ASSERT_TRUE(reopenedFile) << reopenedFile.error().what();
-        auto reopened = WorldStorage::create(root, std::move(*reopenedFile), generator);
+        auto reopened =
+            WorldStorage::create(WorldServices(root), std::move(*reopenedFile), generator);
         ASSERT_TRUE(reopened) << reopened.error().what();
         auto closeReopened = make_scope_exit([&] { EXPECT_TRUE((*reopened)->close()); });
         ASSERT_TRUE((*reopened)->load_sector(sector));
@@ -1000,7 +1004,7 @@ const GameTestRegistration LIQUID_ALONG_LINE(
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = lua_bindings::make_world_callbacks(root, world);
+        auto callbacks = lua_bindings::make_world_callbacks(root.spatial_logger(), world);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("world", *callbacks));
         auto checked = context->eval<bool>(R"LUA(

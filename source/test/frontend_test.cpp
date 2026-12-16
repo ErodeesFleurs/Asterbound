@@ -15182,7 +15182,7 @@ const GameTestRegistration PLANET_TEXT_PRESENTATION(
             EXPECT_TRUE((*emptyWorld)->close());
         });
         auto bindWorld = [&](WorldServer& world) -> std::expected<void, StarException> {
-            auto callbacks = lua_bindings::make_world_callbacks(root, world);
+            auto callbacks = lua_bindings::make_world_callbacks(root.spatial_logger(), world);
             if (!callbacks)
                 return std::unexpected(std::move(callbacks.error()));
             auto removed = pane->remove_callbacks("world");

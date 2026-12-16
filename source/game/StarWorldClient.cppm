@@ -1,114 +1,62 @@
 module;
+import std;
 import star.type_identity;
-import star.xx_hash;
+import star.casting;
+import star.format;
 import star.json;
-import star.id_map;
+import star.string;
+import star.string_view;
+import star.list;
+import star.vector;
+import star.rect;
+import star.thread;
+import star.map;
+import star.set;
+import star.hash;
+import star.rpc_promise;
+import star.uuid;
+import star.random;
+import star.curve25519;
+import star.worker_pool;
+import star.logging;
+import star.lua;
+import star.net_compatibility;
 import star.game_types;
 import star.message_types;
 import star.entity_message_promise_queue;
 import star.material_types;
-import star.image;
-import star.list;
-import star.bi_map;
-import star.vector;
-import star.lua;
-import star.format;
-import star.color;
-import star.string;
-import star.data_stream;
-import star.rect;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-import star.random;
-import star.weighted_pool;
-import star.casting;
-import star.strong_typedef;
-import star.audio;
-import star.map;
-import star.set;
-import star.rpc_promise;
-import star.ordered_map;
-import star.net_compatibility;
-import std;
-import star.worker_pool;
-import star.curve25519;
-
-import star.sector_array_2d;
-import star.perlin;
-import star.btree;
-import star.lru_cache;
-import star.data_stream_devices;
-import star.btree_database;
-import star.ordered_set;
-
-import star.collision_block;
 import star.liquid_types;
+import star.collision_block;
 import star.tile_damage;
-import star.tile_sector_array;
-import star.animation;
-import star.particle;
-import star.weather_types;
-import star.celestial_coordinate;
-import star.sky_types;
-import star.force_regions;
-import star.world_parameters;
-import star.celestial_parameters;
-import star.world_layout;
+import star.tile_modification;
+import star.tile_entity;
 import star.collision_generator;
 import star.world_tiles;
+import star.force_regions;
+import star.world_parameters;
 import star.item_descriptor;
-import star.celestial_types;
-import star.chat_types;
-import star.uuid;
-import star.tile_modification;
-import star.damage_types;
-import star.status_types;
-import star.damage;
 import star.light_source;
 import star.entity;
 import star.interaction_types;
-import star.warping;
+import star.interactive_entity;
 import star.world_geometry;
 import star.wiring;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.tile_entity;
-import star.inspectable_entity;
-import star.plant;
-import star.plant_database;
-import star.biome_placement;
-import star.lua_root;
-import star.versioning_database;
-import star.world_storage;
-import star.player_types;
-import star.sky_parameters;
-import star.system_world;
-import star.damage_manager;
-import star.net_packets;
+import star.lua_components;
+import star.world;
+import star.world_simulation;
+import star.world_scripts;
+import star.world_structure;
+import star.game_timers;
+import star.interpolation_tracker;
+import star.directives;
 import star.drawable;
+import star.particle;
 import star.entity_rendering_types;
-import star.sky_render_data;
-import star.parallax;
-import star.cellular_light_array;
+import star.entity_rendering;
 import star.cellular_lighting;
 import star.world_render_data;
-import star.world_structure;
 import star.chat_action;
-import star.mixer;
-import star.entity_rendering;
-import star.world;
-import star.simulation_boundary;
-import star.lua_components;
-import star.world_client_state;
-import star.interpolation_tracker;
 import star.ambient;
-import star.weather;
-import star.game_timers;
-import star.logging;
 
 namespace Star {
 
@@ -135,6 +83,14 @@ struct OverheadBar;
 
 class MaterialDatabase;
 class LiquidsDatabase;
+class WorldClientState;
+class ClientWeather;
+struct Packet;
+struct WorldStartPacket;
+struct EntityMessagePacket;
+struct EntityMessageResponsePacket;
+struct EntityInteractResultPacket;
+struct FindUniqueEntityResponsePacket;
 
 // Gather a stable client tile snapshot into the calculator's current region.
 // The caller excludes tile mutation until all borrowed parallel work completes.
@@ -498,18 +454,15 @@ public:
 private:
     explicit WorldClient(Root& root, UniverseClient& universe);
     [[nodiscard]] std::expected<void, StarException> initialize_config_();
-    [[nodiscard]] std::expected<void, StarException> initialize_(std::shared_ptr<Player> mainPlayer,
+    [[nodiscard]] std::expected<void, StarException> initialize_(ContentSnapshot const& content,
+                                                                 std::shared_ptr<Player> mainPlayer,
                                                                  std::shared_ptr<LuaRoot> luaRoot,
                                                                  UniverseClient& universe);
     [[nodiscard]] std::expected<void, StarException> initialize_(ClientSubWorldId subWorldId,
                                                                  UniverseClient& universe);
     std::shared_ptr<VisitableWorldParameters const> directive_parameters_() const;
-    bool verify_broadcast_signature_(std::shared_ptr<Player> const& player, bool legacy,
-                                     std::span<char const> publicKey,
-                                     std::span<char const> signature,
-                                     std::span<char const> message);
 
-    static const float DROP_DIST;
+    using ClientScene = WorldScene<ClientTileSectorArray>;
 
     struct ClientRenderCallback : RenderCallback {
         explicit ClientRenderCallback(std::optional<std::reference_wrapper<TileDrawer>> drawer,
@@ -556,6 +509,7 @@ private:
     };
 
     struct EntityPresentation {
+        bool continues(std::shared_ptr<Entity> const& entity);
         std::weak_ptr<Entity> instance;
         std::uint64_t epoch = 0;
         PresentationPosition position;
@@ -590,8 +544,6 @@ private:
         Directives directive;
     };
 
-    void publish_entity_events_(ClientRenderCallback& events,
-                                std::optional<std::reference_wrapper<Directives const>> directive);
     [[nodiscard]] std::expected<void, StarException> collect_detached_projectile_effects_();
     [[nodiscard]] std::expected<void, StarException>
     report_projectile_effect_failure_(EntityId id, StarException const& error);
@@ -659,144 +611,6 @@ private:
         ThreadFunction<void> worker_;
     };
 
-    void refresh_lighting_generation_();
-    [[nodiscard]] std::expected<void, StarException>
-    lighting_tile_gather_(ContentSnapshot const& content);
-    [[nodiscard]] std::expected<void, StarException>
-    prepare_lighting_(ContentSnapshot const& content, RectI const& lightRange,
-                      List<LightSource> const& lights, WorldRenderData& renderData);
-
-    [[nodiscard]] std::expected<void, StarException> init_world_(WorldStartPacket const& packet);
-    [[nodiscard]] std::expected<void, StarException>
-    initialize_world_(WorldStartPacket const& packet);
-    [[nodiscard]] std::expected<void, StarException> clear_world_();
-    void sync_main_player_id_();
-    bool secondary_respawn_allowed_() const;
-    [[nodiscard]] std::expected<void, StarException> apply_world_tech_(Player& player) const;
-    [[nodiscard]] std::expected<void, StarException>
-    spawn_player_(std::shared_ptr<Player> const& player, Vec2F const& footPosition);
-    [[nodiscard]] std::expected<void, StarException> revive_secondary_players_();
-    [[nodiscard]] std::expected<void, StarException>
-    give_player_item_(Player& player, std::shared_ptr<Item> item, bool silent = false);
-
-    using TileEditKey = std::pair<Vec2I, std::size_t>;
-    struct TileEditBatch {
-        std::uint64_t sequence;
-        std::shared_ptr<Player> owner;
-        ItemDescriptor refund;
-    };
-    [[nodiscard]] TileEditKey tile_edit_key_(Vec2I const& position,
-                                             TileModification const& modification) const;
-    [[nodiscard]] std::expected<TileModificationList, StarException>
-    apply_tile_edits_(TileModificationList const& modifications, bool allowOverlap,
-                      std::shared_ptr<Player> const& owner,
-                      std::optional<std::reference_wrapper<Item const>> consumed);
-    [[nodiscard]] std::expected<TileModificationList, StarException>
-    replace_tile_edits_(TileModificationList const& modifications, TileDamage const& damage,
-                        bool applyDamage, std::shared_ptr<Player> const& owner,
-                        std::optional<std::reference_wrapper<Item const>> consumed);
-    void queue_ping_(bool measureLatency);
-    void receive_pong_(std::int64_t timestamp);
-
-    [[nodiscard]] std::expected<void, StarException>
-    notify_entity_create_(std::shared_ptr<Entity> const& entity,
-                          std::shared_ptr<EntityFactory const>& entityFactory);
-
-    // Queues pending (step based) updates to server,
-    [[nodiscard]] std::expected<void, StarException> queue_update_packets_(bool sendEntityUpdates);
-    [[nodiscard]] std::expected<void, StarException>
-    handle_damage_notifications_(ContentSnapshot const& content);
-
-    [[nodiscard]] std::expected<void, StarException>
-    spark_damaged_blocks_(ContentSnapshot const& content);
-
-    Vec2I environment_biome_track_position_() const;
-    [[nodiscard]] std::expected<std::reference_wrapper<std::optional<String> const>, StarException>
-    current_weather_domain_() const;
-    [[nodiscard]] std::expected<void, StarException>
-    update_weather_parallax_(Assets const& assets,
-                             std::optional<std::reference_wrapper<String const>> asset,
-                             std::shared_ptr<Biome const> const& biome);
-
-    void play_alt_music_(StringList tracks, float fadeTime, int loops);
-    void stop_alt_music_(float fadeTime);
-
-    [[nodiscard]] std::expected<std::shared_ptr<Biome const>, StarException>
-    main_environment_biome_() const;
-
-    CollisionKind effective_collision_(Vec2I const& pos, ClientTile const& tile) const;
-    void invalidate_prediction_change_(Vec2I const& pos, std::optional<CollisionKind> before,
-                                       std::optional<CollisionKind> after);
-    [[nodiscard]] std::expected<void, StarException> render_collision_debug_();
-
-    [[nodiscard]] std::expected<void, StarException>
-    inform_tile_prediction_(Vec2I const& pos, TileModification const& modification,
-                            std::optional<PredictedTile>& previous);
-
-    void set_tile_protection_(DungeonId dungeonId, bool isProtected);
-
-    [[nodiscard]] std::expected<void, StarException> setup_force_regions_();
-
-    Json clientConfig_;
-    std::shared_ptr<WorldTemplate> worldTemplate_;
-    WorldStructure centralStructure_;
-    Vec2F playerStart_;
-    bool respawnInWorld_ = false;
-    JsonObject worldProperties_;
-
-    std::shared_ptr<EntityMap> entityMap_;
-    Map<EntityId, EntityPresentation> entityPresentation_;
-    Map<EntityId, HiddenEntityAudio> hiddenEntityAudio_;
-    std::vector<DetachedPlantEffects> detachedPlantEffects_;
-    std::vector<DetachedProjectileEffects> detachedProjectileEffects_;
-    float inspectionFlickerMultiplier_ = 1.0f;
-    float presentationTimestep_ = 0.0f;
-    ClientRenderCallback eventRenderCallback_{std::nullopt};
-    std::shared_ptr<ClientTileSectorArray> tileArray_;
-    ClientTileGetter tileGetterFunction_;
-    std::shared_ptr<DamageManager> damageManager_;
-    std::shared_ptr<LuaRoot> luaRoot_;
-
-    WorldState worldState_;
-    double currentTime_;
-    bool fullBright_ = false;
-    bool asyncLighting_ = false;
-    std::uint64_t lightingContentPublication_ = 0;
-    LightingFrame gatherLighting_;
-    LightingPipeline lighting_;
-    mutable CellularLightIntensityCalculator lightIntensityCalculator_;
-    List<LightSource> gatherLights_;
-    List<PreviewTile> previewTiles_;
-
-    std::shared_ptr<Sky> sky_;
-
-    CollisionGenerator collisionGenerator_;
-
-    std::shared_ptr<WorldClientState> clientState_;
-    std::uint64_t clientStateUpdatePeriod_ = 0;  // Validated on first send.
-    bool mainPlayerStatePending_ = false;
-    std::optional<ConnectionId> clientId_;
-
-    std::shared_ptr<Player> mainPlayer_;
-
-    bool collisionDebug_ = false;
-
-    // Client side entity updates are not done until inWorld_ is true, which is
-    // set to true after we have entered a world *and* the first batch of updates
-    // are received.
-    bool inWorld_ = false;
-
-    bool headless_ = false;
-
-    ClientSubWorldId subWorldId_;
-    bool requestedDestroy_ = false;
-
-    GameTimer worldDimTimer_;
-    float worldDimLevel_;
-    Vec3B worldDimColor_;
-
-    bool interactiveHighlightMode_ = false;
-
     template <std::size_t count>
     struct HighlightSettings {
         std::weak_ptr<Assets const> assets;
@@ -809,113 +623,349 @@ private:
     highlight_settings_(std::shared_ptr<Assets const> const& assets,
                         HighlightSettings<count>& cached, std::array<String, count> const& keys);
 
-    HighlightSettings<2> interactivePulseSettings_;
-    HighlightSettings<1> inspectionFlickerSettings_;
+    // Display history and frame scratch are owned by the logic thread. Only a
+    // prepared lighting frame crosses to the worker. Events are drained on ticks.
+    class WorldPresentation {
+    public:
+        explicit WorldPresentation(Root& root);
+        [[nodiscard]] std::expected<void, StarException> configure_timers(Json const& config);
+        [[nodiscard]] std::expected<void, StarException>
+        configure_effects(Root& root, Assets const& assets, Json const& config);
+        [[nodiscard]] std::expected<void, StarException> begin_update(EntityMap& entities,
+                                                                      float dt);
+        [[nodiscard]] std::expected<void, StarException>
+        finish_update(EntityMap& entities, WorldGeometry const& geometry, float dt);
+        void forget(EntityId id);
+        void reset(std::shared_ptr<Sky> const& sky);
+        EntityRenderSample sample(WorldGeometry const& geometry, Entity const& entity,
+                                  PresentationContext context) const;
+        void publish_events(ClientRenderCallback& events,
+                            std::optional<std::reference_wrapper<Directives const>> directive);
+        [[nodiscard]] std::expected<void, StarException>
+        update_flicker(std::shared_ptr<Assets const> const& assets, RandomService& random);
+        [[nodiscard]] std::expected<void, StarException>
+        update_audio(Assets const& assets, ClientScene const& scene, ClientWeather const& weather,
+                     std::shared_ptr<Player> const& player, Vec2I const& trackPosition,
+                     bool weatherInDomain);
+        void stop_alt_music(float fadeTime);
+        void clear_audio();
 
-    GameTimer parallaxFadeTimer_;
-    std::shared_ptr<Parallax const> currentParallax_;
-    std::shared_ptr<Parallax const> nextParallax_;
-    struct WeatherParallax {
-        std::optional<String> asset;
-        std::shared_ptr<Biome const> biome;
-        std::shared_ptr<Parallax const> overlay;
+        void set_parallax(std::shared_ptr<Parallax> const& parallax);
+        void clear_parallax();
+        [[nodiscard]] std::expected<void, StarException>
+        update_weather_parallax(Root& root, Assets const& assets, ClientScene const& scene,
+                                std::optional<std::reference_wrapper<String const>> asset,
+                                std::shared_ptr<Biome const> const& biome);
+        [[nodiscard]] std::expected<void, StarException>
+        sample_parallax(ContentSnapshot const& content, Sky const& sky,
+                        ClientWeather const& weather, float interpolation,
+                        WorldRenderData& renderData) const;
+
+        void refresh_lighting(std::uint64_t publication);
+        [[nodiscard]] std::expected<void, StarException>
+        begin_frame(ContentSnapshot const& content, WorldRenderData& renderData, bool inWorld);
+        [[nodiscard]] std::expected<void, StarException>
+        prepare_lighting(Root& root, LogMap& log, ContentSnapshot const& content,
+                         ClientScene const& scene, RectI const& window,
+                         std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
+                         PresentationContext presentation, WorldRenderData& renderData);
+
+        Map<EntityId, HiddenEntityAudio> hiddenEntityAudio;
+        std::vector<DetachedPlantEffects> detachedPlantEffects;
+        std::vector<DetachedProjectileEffects> detachedProjectileEffects;
+        float inspectionFlickerMultiplier = 1.0f;
+        float timestep = 0.0f;
+        ClientRenderCallback eventSink{std::nullopt};
+        bool fullBright = false;
+        bool asyncLighting = false;
+        LightingFrame gatherLighting;
+        LightingPipeline lighting;
+        List<PreviewTile> previewTiles;
+        GameTimer worldDimTimer;
+        float worldDimLevel = 0.0f;
+        Vec3B worldDimColor;
+
+        bool interactiveHighlightMode = false;
+        HighlightSettings<2> interactivePulseSettings;
+        GameTimer parallaxFadeTimer;
+        ParallaxWindTime windTime;
+        std::shared_ptr<ParticleManager> particles;
+
+        List<std::shared_ptr<AudioInstance>> samples;
+        List<std::shared_ptr<AudioInstance>> music;
+
+        Particle blockDamageParticle;
+        Particle blockDamageParticleVariance;
+        float blockDamageParticleProbability;
+
+        Particle blockDingParticle;
+        Particle blockDingParticleVariance;
+        float blockDingParticleProbability;
+
+        HashSet<Vec2I> damagedBlocks;
+
+        std::map<DamageNumberKey, DamageNumber, std::less<>> damageNumbers;
+        std::chrono::duration<float> damageNotificationBatchDuration;
+
+        HashSet<EntityId> hidden;
+    private:
+        void play_alt_music_(StringList tracks, float fadeTime, int loops);
+        [[nodiscard]] std::expected<void, StarException>
+        gather_tiles_(Root& root, LogMap& log, ContentSnapshot const& content,
+                      ClientScene const& scene);
+
+        Map<EntityId, EntityPresentation> entityPresentation_;
+        std::uint64_t lightingContentPublication_ = 0;
+        List<LightSource> gatherLights_;
+        HighlightSettings<1> inspectionFlickerSettings_;
+
+        std::shared_ptr<Parallax const> currentParallax_;
+        std::shared_ptr<Parallax const> nextParallax_;
+        struct WeatherParallax {
+            std::optional<String> asset;
+            std::shared_ptr<Biome const> biome;
+            std::shared_ptr<Parallax const> overlay;
+        };
+        WeatherParallax weatherParallax_;
+        AmbientManager ambientSounds_;
+        AmbientManager musicTrack_;
+        AmbientManager altMusicTrack_;
+
+        std::shared_ptr<AudioInstance> spaceSound_;
+        String activeSpaceSound_;
+
+        std::shared_ptr<AmbientNoisesDescription const> altMusicDescription_;
     };
-    WeatherParallax weatherParallax_;
-    std::optional<String> weatherDomain_;
-    ParallaxWindTime parallaxWindTime_;
 
+    using TileEditKey = std::pair<Vec2I, std::size_t>;
+    struct TileEditBatch {
+        std::uint64_t sequence;
+        std::shared_ptr<Player> owner;
+        ItemDescriptor refund;
+    };
+
+    // Connection-scoped state survives world switches; reset only stream-local data.
+    class ClientReplication {
+    public:
+        explicit ClientReplication(Root& root);
+        [[nodiscard]] std::expected<void, StarException> configure(Root& root, Json const& config,
+                                                                   bool localInterpolation);
+        void reset_stream();
+        void reset_focus();
+        void sync_player(EntityId id);
+        bool handoff_pending() const;
+        [[nodiscard]] bool prepare_handoff();
+        void receive_pong(std::int64_t timestamp);
+        [[nodiscard]] std::expected<void, StarException>
+        request_drops(ClientScene const& scene, Json const& config,
+                      std::shared_ptr<Player> const& player, HashSet<EntityId>& hidden);
+        [[nodiscard]] std::expected<void, StarException>
+        publish_broadcast_key(std::shared_ptr<Player> const& player) const;
+        bool verify_signature(std::shared_ptr<Player> const& player, bool legacy,
+                              std::span<char const> publicKey, std::span<char const> signature,
+                              std::span<char const> message);
+
+        // Resolve the factory only on the first actual birth in this generation.
+        struct Births {
+            ContentSnapshot const& content;
+            std::shared_ptr<EntityFactory const> factory;
+        };
+        [[nodiscard]] std::expected<void, StarException>
+        notify_create(std::shared_ptr<Entity> const& entity, Births& births);
+        [[nodiscard]] std::expected<void, StarException> notify_destroy(Entity& entity, EntityId id,
+                                                                        bool andDie);
+        [[nodiscard]] std::expected<void, StarException>
+        resend(ContentSnapshot const& content, std::shared_ptr<Entity> const& entity);
+        [[nodiscard]] std::expected<void, StarException>
+        queue_updates(ContentSnapshot const& content, ClientScene const& scene, Json const& config,
+                      std::shared_ptr<DamageManager> const& damageManager, float dt);
+
+        [[nodiscard]] RpcPromise<InteractAction> interact(RandomService& random,
+                                                          InteractRequest const& request);
+        [[nodiscard]] RpcPromise<Vec2F> find_unique(String const& uniqueId);
+        [[nodiscard]] RpcPromise<Json> send_message(RandomService& random,
+                                                    std::variant<EntityId, String> const& targetId,
+                                                    String const& message, JsonArray const& args);
+        [[nodiscard]] std::expected<void, StarException>
+        deliver(EntityMessagePacket const& request, ClientScene const& scene, Logger& logger);
+        [[nodiscard]] std::expected<void, StarException>
+        deliver(EntityMessageResponsePacket const& reply, Logger& logger);
+        [[nodiscard]] std::expected<void, StarException>
+        deliver(EntityInteractResultPacket const& reply);
+        [[nodiscard]] std::expected<void, StarException>
+        deliver(FindUniqueEntityResponsePacket const& reply);
+        bool pending_replies() const {
+            return !entityMessagePromises_.empty();
+        }
+        [[nodiscard]] std::expected<void, StarException> drain_replies();
+        template <typename Remember>
+        void cancel_pending(Remember&& remember) {
+            for (auto&& response : std::exchange(entityMessageResponses_, {}))
+                remember(response.second.cancel("Client world closed"));
+            for (auto&& responses : std::exchange(findUniqueEntityResponses_, {})) {
+                for (auto& response : responses.second)
+                    remember(response.cancel("Client world closed"));
+            }
+            for (auto&& response : std::exchange(entityInteractionResponses_, {}))
+                remember(response.second.cancel("Client world closed"));
+        }
+
+        std::shared_ptr<WorldClientState> clientState;
+        InterpolationTracker interpolation;
+        List<std::shared_ptr<Packet>> packets;
+        std::uint64_t requestSequence = 0;
+        bool drainingItemRequests = false;
+        HashMap<TileEditKey, std::shared_ptr<TileEditBatch const>> pendingTileEdits;
+        std::chrono::milliseconds latency{0};
+
+        Set<EntityId> requestedDrops;
+        BroadcastCallback broadcastCallback;
+        struct BroadcastVerifiers {
+            std::weak_ptr<Player> player;
+            std::optional<curve25519::Verifier> modern;
+            curve25519::PublicKey modernKey{};
+            std::optional<curve25519::Verifier> legacy;
+            curve25519::PublicKey legacyKey{};
+        };
+        // Entries exist only for current player entities and are erased on removal.
+        std::unordered_map<EntityId, BroadcastVerifiers> broadcastVerifiers;
+        String const broadcastPublicKey;
+    private:
+        void queue_ping_(std::optional<std::uint64_t> probeStep);
+
+        std::uint64_t clientStateUpdatePeriod_ = 0;  // Validated on first send.
+        bool mainPlayerStatePending_ = false;
+        HashMap<EntityId, std::uint64_t> masterEntitiesNetVersion_;
+
+        GameTimer entityUpdateTimer_;
+
+        std::optional<std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>>
+            pingTime_;
+        struct ItemRequestFence {
+            std::int64_t token;
+            std::uint64_t sequence;
+            std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> sentAt;
+            bool latencyProbe;
+        };
+        std::optional<ItemRequestFence> itemRequestFence_;
+        std::int64_t nextItemFenceToken_ = -1;
+        std::uint64_t acknowledgedItemRequests_ = 0;
+        HashMap<String, List<RpcPromiseKeeper<Vec2F>>> findUniqueEntityResponses_;
+        HashMap<Uuid, RpcPromiseKeeper<Json>> entityMessageResponses_;
+        EntityMessagePromiseQueue<Uuid> entityMessagePromises_;
+        HashMap<Uuid, RpcPromiseKeeper<InteractAction>> entityInteractionResponses_;
+    };
+
+    [[nodiscard]] std::expected<void, StarException> retire_entity_(EntityId id, bool andDie);
+    void expire_predictions_();
+    [[nodiscard]] std::expected<void, StarException>
+    update_entities_(float dt, List<EntityId>& toRemove, RectI& particleRegion);
+    [[nodiscard]] std::expected<void, StarException>
+    update_effects_(ContentSnapshot const& content, std::shared_ptr<Assets const> const& assets,
+                    float dt, RectI const& particleRegion, List<EntityId> const& toRemove);
+    [[nodiscard]] std::expected<void, StarException>
+    collect_entity_events_(List<EntityId> const& toRemove,
+                           std::shared_ptr<VisitableWorldParameters const> const& directives);
+    [[nodiscard]] std::expected<void, StarException> finish_sectors_();
+
+    [[nodiscard]] std::expected<void, StarException> init_world_(ContentSnapshot const& content,
+                                                                 WorldStartPacket const& packet);
+    [[nodiscard]] std::expected<void, StarException>
+    initialize_world_(ContentSnapshot const& content, WorldStartPacket const& packet);
+    [[nodiscard]] std::expected<void, StarException> clear_world_();
+    void sync_main_player_id_();
+    bool secondary_respawn_allowed_() const;
+    [[nodiscard]] std::expected<void, StarException> apply_world_tech_(Player& player) const;
+    [[nodiscard]] std::expected<void, StarException>
+    spawn_player_(std::shared_ptr<Player> const& player, Vec2F const& footPosition);
+    [[nodiscard]] std::expected<void, StarException> revive_secondary_players_();
+    [[nodiscard]] std::expected<void, StarException>
+    give_player_item_(Player& player, std::shared_ptr<Item> item, bool silent = false);
+
+    [[nodiscard]] TileEditKey tile_edit_key_(Vec2I const& position,
+                                             TileModification const& modification) const;
+    [[nodiscard]] std::expected<TileModificationList, StarException>
+    apply_tile_edits_(TileModificationList const& modifications, bool allowOverlap,
+                      std::shared_ptr<Player> const& owner,
+                      std::optional<std::reference_wrapper<Item const>> consumed);
+    [[nodiscard]] std::expected<TileModificationList, StarException>
+    replace_tile_edits_(TileModificationList const& modifications, TileDamage const& damage,
+                        bool applyDamage, std::shared_ptr<Player> const& owner,
+                        std::optional<std::reference_wrapper<Item const>> consumed);
+    [[nodiscard]] std::expected<void, StarException>
+    handle_damage_notifications_(ContentSnapshot const& content);
+
+    [[nodiscard]] std::expected<void, StarException>
+    spark_damaged_blocks_(ContentSnapshot const& content);
+
+    Vec2I environment_biome_track_position_() const;
+    [[nodiscard]] std::expected<std::reference_wrapper<std::optional<String> const>, StarException>
+    current_weather_domain_() const;
+    [[nodiscard]] std::expected<std::shared_ptr<Biome const>, StarException>
+    main_environment_biome_() const;
+
+    CollisionKind effective_collision_(Vec2I const& pos, ClientTile const& tile) const;
+    void invalidate_prediction_change_(Vec2I const& pos, std::optional<CollisionKind> before,
+                                       std::optional<CollisionKind> after);
+    [[nodiscard]] std::expected<void, StarException> render_collision_debug_();
+
+    [[nodiscard]] std::expected<void, StarException>
+    inform_tile_prediction_(ContentSnapshot const& content, Vec2I const& pos,
+                            TileModification const& modification,
+                            std::optional<PredictedTile>& previous);
+
+    void set_tile_protection_(DungeonId dungeonId, bool isProtected);
+
+    [[nodiscard]] std::expected<void, StarException> setup_force_regions_(Assets const& assets);
+
+    Json clientConfig_;
+    ClientScene worldState_;
+    WorldSimulation simulation_;
+    WorldScripts scripts_;
+    WorldPresentation presentation_;
+    ClientReplication replication_;
+
+    WorldStructure centralStructure_;
+    Vec2F playerStart_;
+    bool respawnInWorld_ = false;
+    JsonObject worldProperties_;
+
+    ClientTileGetter tileGetterFunction_;
+    std::shared_ptr<DamageManager> damageManager_;
+    mutable CellularLightIntensityCalculator lightIntensityCalculator_;
+    CollisionGenerator collisionGenerator_;
+
+    std::shared_ptr<Player> mainPlayer_;
+
+    bool collisionDebug_ = false;
+
+    // Client side entity updates are not done until inWorld_ is true, which is
+    // set to true after we have entered a world *and* the first batch of updates
+    // are received.
+    bool inWorld_ = false;
+
+    bool headless_ = false;
+
+    ClientSubWorldId subWorldId_ = MAIN_CLIENT_WORLD_ID;
+    bool requestedDestroy_ = false;
+
+    std::optional<String> weatherDomain_;
     std::optional<float> overrideGravity_;
 
     std::shared_ptr<ClientWeather> weather_;
-    std::shared_ptr<ParticleManager> particles_;
-
-    List<std::shared_ptr<AudioInstance>> samples_;
-    List<std::shared_ptr<AudioInstance>> music_;
-
-    HashMap<EntityId, std::uint64_t> masterEntitiesNetVersion_;
-
-    InterpolationTracker interpolationTracker_;
-    GameTimer entityUpdateTimer_;
-
-    List<std::shared_ptr<Packet>> outgoingPackets_;
-    std::optional<std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>>
-        pingTime_;
-    struct ItemRequestFence {
-        std::int64_t token;
-        std::uint64_t sequence;
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> sentAt;
-        bool latencyProbe;
-    };
-    std::optional<ItemRequestFence> itemRequestFence_;
-    std::int64_t nextItemFenceToken_ = -1;
-    std::uint64_t itemRequestSequence_ = 0;
-    std::uint64_t acknowledgedItemRequests_ = 0;
-    bool drainingItemRequests_ = false;
-    HashMap<TileEditKey, std::shared_ptr<TileEditBatch const>> pendingTileEdits_;
-    std::chrono::milliseconds latency_;
-
-    Set<EntityId> requestedDrops_;
-
-    Particle blockDamageParticle_;
-    Particle blockDamageParticleVariance_;
-    float blockDamageParticleProbability_;
-
-    Particle blockDingParticle_;
-    Particle blockDingParticleVariance_;
-    float blockDingParticleProbability_;
-
-    HashSet<Vec2I> damagedBlocks_;
-
-    AmbientManager ambientSounds_;
-    AmbientManager musicTrack_;
-    AmbientManager altMusicTrack_;
-
-    List<std::pair<float, WorldAction>> timers_;
-
-    std::map<DamageNumberKey, DamageNumber, std::less<>> damageNumbers_;
-    std::chrono::duration<float> damageNotificationBatchDuration_;
-
-    std::shared_ptr<AudioInstance> spaceSound_;
-    String activeSpaceSound_;
-
-    std::shared_ptr<AmbientNoisesDescription const> altMusicDescription_;
-
     HashMap<Vec2I, PredictedTile> predictedTiles_;
-    HashSet<EntityId> startupHiddenEntities_;
-
     HashMap<DungeonId, float> dungeonIdGravity_;
     HashMap<DungeonId, bool> dungeonIdBreathable_;
     StableHashSet<DungeonId> protectedDungeonIds_;
 
-    HashMap<String, List<RpcPromiseKeeper<Vec2F>>> findUniqueEntityResponses_;
-    HashMap<Uuid, RpcPromiseKeeper<Json>> entityMessageResponses_;
-    EntityMessagePromiseQueue<Uuid> entityMessagePromises_;
-    HashMap<Uuid, RpcPromiseKeeper<InteractAction>> entityInteractionResponses_;
-
     List<PhysicsForceRegion> forceRegions_;
-
-    BroadcastCallback broadcastCallback_;
-    struct BroadcastVerifiers {
-        std::weak_ptr<Player> player;
-        std::optional<curve25519::Verifier> modern;
-        curve25519::PublicKey modernKey{};
-        std::optional<curve25519::Verifier> legacy;
-        curve25519::PublicKey legacyKey{};
-    };
-    // Entries exist only for current player entities and are erased on removal.
-    std::unordered_map<EntityId, BroadcastVerifiers> broadcastVerifiers_;
-    String const broadcastPublicKey_;
 
     // used to keep track of already-printed stack traces caused by remote entities, so they don't clog the log
     HashSet<std::uint64_t> entityExceptionsLogged_;
 
-    StringMap<std::shared_ptr<WorldClient::ScriptComponent>> scriptContexts_;
-
     GameTimer expiryTimer_;
 
     std::reference_wrapper<UniverseClient> universe_;
-
-    StringMap<LuaCallbacks> luaThreadCallbacks_;
 };
 
 }  // namespace Star

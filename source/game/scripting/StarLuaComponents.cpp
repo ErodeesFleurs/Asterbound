@@ -814,7 +814,8 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
     }
     if (auto result = host_.set_lua_root(world.lua_root()); !result)
         return std::unexpected(std::move(result.error()));
-    auto threadWorldCallbacks = lua_bindings::make_world_thread_callbacks(host_.root(), world);
+    auto threadWorldCallbacks =
+        lua_bindings::make_world_thread_callbacks(host_.root().spatial_logger(), world);
     if (!threadWorldCallbacks)
         return std::unexpected(std::move(threadWorldCallbacks.error()));
     auto worldCallbacks = lua_bindings::make_world_callbacks(world, *threadWorldCallbacks);

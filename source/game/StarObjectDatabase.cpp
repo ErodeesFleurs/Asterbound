@@ -75,6 +75,7 @@ import star.tile_entity;
 import star.tile_modification;
 import star.force_regions;
 import star.world;
+import star.world_services;
 import star.asset_source;
 import star.assets;
 import star.root_base;
@@ -197,7 +198,7 @@ std::expected<bool, StarException> ObjectOrientation::anchors_valid(World const&
                                                                     Vec2I const& position) const {
     if (anchors.empty())
         return true;
-    auto materialDatabaseResult = world.root().content().get<MaterialDatabase>();
+    auto materialDatabaseResult = world.services().content.get<MaterialDatabase>();
     if (!materialDatabaseResult)
         return std::unexpected(std::move(materialDatabaseResult.error()));
     auto materialDatabase = std::move(*materialDatabaseResult);

@@ -37,6 +37,7 @@ import star.world_client_state;
 import star.tile_sector_array;
 import star.world_generation;
 import star.world_server;
+import star.world_simulation;
 import star.world_template;
 import star.world_tiles;
 
@@ -52,12 +53,12 @@ struct WorldServerTestAccess {
             world.liquidEngine_->active_cells() != 0)
             return std::unexpected(
                 StarException("Snapshot liquid seed requires a world without active simulation"));
-        auto sectors = world.tileArray_->loaded_sectors();
+        auto sectors = world.worldState_.tiles->loaded_sectors();
         for (auto const& sector : sectors) {
-            auto region = world.tileArray_->sector_region(sector);
+            auto region = world.worldState_.tiles->sector_region(sector);
             for (int x = region.x_min(); x < region.x_max(); ++x) {
                 for (int y = region.y_min(); y < region.y_max(); ++y) {
-                    auto const& liquid = world.tileArray_->tile(Vec2I(x, y)).liquid;
+                    auto const& liquid = world.worldState_.tiles->tile(Vec2I(x, y)).liquid;
                     if (liquid.liquid != EMPTY_LIQUID_ID || liquid.level != 0.0f || liquid.source)
                         return std::unexpected(
                             StarException("Snapshot liquid seed would discard generated liquid"));
@@ -79,7 +80,7 @@ struct WorldServerTestAccess {
         // World generation schedules visits even for empty sectors. Replay those
         // visits so replacing the empty engine does not remove the queued scan.
         for (auto const& sector : sectors)
-            engine->visit_region(world.tileArray_->sector_region(sector));
+            engine->visit_region(world.worldState_.tiles->sector_region(sector));
         world.liquidEngine_ = std::move(engine);
         return {};
     }

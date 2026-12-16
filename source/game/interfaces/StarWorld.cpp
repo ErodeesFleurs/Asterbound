@@ -29,6 +29,8 @@ import star.tile_entity;
 import star.tile_modification;
 import star.lua_root;
 import star.force_regions;
+import star.root;
+import star.world_services;
 import star.world;
 import star.scripted_entity;
 
@@ -36,6 +38,8 @@ import star.line;
 import star.rect;
 import star.math_common;
 namespace Star {
+
+World::World(Root& root) : root_(root), services_(root) {}
 
 bool World::is_server() const {
     return connection() == SERVER_CONNECTION_ID;

@@ -239,7 +239,8 @@ std::expected<void, StarException> ScriptPane::displayed() {
         auto configured = script.set_lua_root(world->lua_root());
         if (!configured)
             return std::unexpected(std::move(configured.error()));
-        auto callbacks = lua_bindings::make_world_callbacks(context().root(), *world);
+        auto callbacks =
+            lua_bindings::make_world_callbacks(context().root().spatial_logger(), *world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         auto added = script.add_callbacks("world", std::move(*callbacks));

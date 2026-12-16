@@ -19,7 +19,7 @@ import star.warping;
 import star.thread;
 import star.rpc_promise;
 import star.owner_scheduler;
-import star.content_runtime;
+import star.simulation_runtime;
 
 namespace Star {
 
@@ -130,7 +130,7 @@ private:
     [[nodiscard]]
     std::expected<void, StarException> record_error_(StarException const& error) const;
     [[nodiscard]]
-    std::expected<void, StarException> run_loop_(std::stop_token stopToken);
+    std::expected<void, StarException> run_loop_();
     [[nodiscard]]
     std::expected<void, StarException> drain_messages_(MessageState state);
     [[nodiscard]]
@@ -147,7 +147,7 @@ private:
     HashSet<ConnectionId> removingClients_;
 
     std::shared_ptr<WorldServer> worldServer_;
-    std::optional<ContentSnapshot> startupContent_;
+    SimulationRuntime runtime_;
     WorldId worldId_;
     String worldName_;
     WorldServerAction updateAction_;
@@ -156,14 +156,9 @@ private:
     Map<ConnectionId, List<std::shared_ptr<Packet>>> incomingPacketQueue_;
     Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
 
-    mutable std::recursive_mutex messageMutex_;
     MessageState messageState_ = MessageState::Stopped;
-    std::optional<OwnerScheduler> simulation_;
     List<Message> messages_;
 
-    std::stop_source stopSource_;
-    std::condition_variable_any stopWake_;
-    std::shared_ptr<const std::atomic<bool>> pause_;
     mutable std::atomic<bool> errorOccurred_;
     mutable std::atomic<bool> shouldExpire_;
 };

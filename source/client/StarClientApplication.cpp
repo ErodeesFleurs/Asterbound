@@ -2111,7 +2111,7 @@ std::expected<void, StarException> ClientApplication::prepare_session_interface_
         return installed;
     if (auto installed =
             install_lua_callbacks_("world",
-                                   lua_bindings::make_world_callbacks(*root_,
+                                   lua_bindings::make_world_callbacks(root_->spatial_logger(),
                                                                       *universeClient_
                                                                            ->world_client()));
         !installed)

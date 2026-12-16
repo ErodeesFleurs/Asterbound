@@ -92,6 +92,9 @@ import star.biome;
 import star.biome_placement;
 import star.versioning_database;
 import star.world_storage;
+import star.world_services;
+import star.world_simulation;
+import star.world_scripts;
 import star.tile_modification;
 import star.world;
 import star.celestial_types;
@@ -186,14 +189,12 @@ struct WorldServerTestAccess {
     static std::expected<void, StarException>
     snapshot_region(WorldServer& world, std::initializer_list<ConnectionId> observers,
                     Vec2F position) {
-        WorldServer::SectorSnapshotCache sectors;
-        WorldServer::NetStateCache netStates;
-        std::shared_ptr<EntityFactory const> factory;
+        WorldServer::WorldReplication::Batch batch;
         List<RectI> const regions{RectI::with_center(Vec2I::floor(position), {16, 16})};
+        auto content = world.root().content().capture();
         for (auto observer : observers) {
             if (auto queued =
-                    world.queue_update_packets_(world.root().content().capture(), observer, true,
-                                                regions, sectors, netStates, factory);
+                    world.replication_.queue_update(world, content, observer, true, regions, batch);
                 !queued)
                 return queued;
         }
@@ -206,9 +207,9 @@ struct WorldServerTestAccess {
     }
 
     static auto withhold_snapshot_tiles(WorldServer& world, ConnectionId observer, Vec2I position) {
-        auto& tiles = *world.tileArray_;
+        auto& tiles = *world.worldState_.tiles;
         auto const sector = tiles.sector_for(position);
-        world.clientInfo_.get(observer).value().get()->pendingSectors.add(sector);
+        world.replication_.clients.get(observer).value().get()->pendingSectors.add(sector);
         return make_scope_exit([&tiles, sector, block = tiles.unload_sector(sector)]() mutable {
             tiles.load_sector(sector, std::move(block));
         });
@@ -216,15 +217,15 @@ struct WorldServerTestAccess {
 
     static auto limit_entity_ids(WorldServer& world, EntityId first, EntityId last) {
         auto original =
-            std::exchange(world.entityMap_,
+            std::exchange(world.worldState_.entities,
                           std::make_shared<EntityMap>(world.geometry().size(), first, last));
         return make_scope_exit([&world, original = std::move(original)]() mutable {
-            world.entityMap_ = std::move(original);
+            world.worldState_.entities = std::move(original);
         });
     }
 
     static void start_break_clock(WorldServer& world) {
-        world.currentTime_ = 120;
+        world.worldState_.reset_clock(world.current_step(), 120);
         world.tileEntityBreakCheckTimer_ = GameTimer(0.125f);
     }
 
@@ -236,7 +237,7 @@ struct WorldServerTestAccess {
 
     static std::expected<std::optional<unsigned>, StarException>
     schedule(WorldServer& world, Timing timing, std::uint64_t step) {
-        world.worldState_.set_current_step(step);
+        world.worldState_.reset_clock(step, world.worldState_.elapsed());
         return world.should_run_this_step_(timing);
     }
 
@@ -246,24 +247,24 @@ struct WorldServerTestAccess {
     }
 
     static WorldStorage& world_storage(WorldServer& world) {
-        return *world.worldStorage_;
+        return *world.persistence_.storage;
     }
 
     static std::expected<void, StarException> generate_queued_sectors(WorldServer& world) {
-        return world.worldStorage_->generate_queue({});
+        return world.persistence_.storage->generate_queue({});
     }
 
     static std::expected<void, StarException> unload_sectors(WorldServer& world) {
-        return world.worldStorage_->unload_all(true);
+        return world.persistence_.storage->unload_all(true);
     }
 
     static WorldStructure& central_structure(WorldServer& world) {
-        return world.centralStructure_;
+        return world.metadata_.centralStructure;
     }
 
     static void install_join_script(WorldServer& world,
                                     std::shared_ptr<WorldServer::ScriptComponent> script) {
-        world.scriptContexts_.set("joinProbe", std::move(script));
+        world.scripts_.contexts.set("joinProbe", std::move(script));
     }
 };
 
@@ -2434,7 +2435,8 @@ const GameTestRegistration SECTOR_UNIQUE_INDEX(
 
         auto seedFile = File::ephemeral_file(root.random());
         ASSERT_TRUE(seedFile) << seedFile.error().what();
-        auto seed = WorldStorage::create(root, size, std::move(*seedFile), generator);
+        auto seed =
+            WorldStorage::create(WorldServices(root), size, std::move(*seedFile), generator);
         ASSERT_TRUE(seed) << seed.error().what();
         ASSERT_TRUE((*seed)->load_sector(source));
         ASSERT_NO_FATAL_FAILURE(add(**seed, original, existingId));
@@ -2461,7 +2463,7 @@ const GameTestRegistration SECTOR_UNIQUE_INDEX(
             // valid zlib encoding makes a needless membership rewrite visible.
             if (alreadyListed)
                 originalMembers->second = *alternateMembers;
-            auto opened = WorldStorage::create(root, *saved, generator);
+            auto opened = WorldStorage::create(WorldServices(root), *saved, generator);
             ASSERT_TRUE(opened) << opened.error().what();
             auto& storage = **opened;
             auto close = make_scope_exit([&] { EXPECT_TRUE(storage.close()); });
@@ -2495,7 +2497,7 @@ const GameTestRegistration SECTOR_UNIQUE_INDEX(
             auto unchangedMembers = shiftedChunks->find(memberKey);
             ASSERT_NE(unchangedMembers, shiftedChunks->end());
             EXPECT_EQ(unchangedMembers->second, members->second);
-            auto shiftedSave = WorldStorage::create(root, *shiftedChunks, generator);
+            auto shiftedSave = WorldStorage::create(WorldServices(root), *shiftedChunks, generator);
             ASSERT_TRUE(shiftedSave) << shiftedSave.error().what();
             expectPosition(**shiftedSave, movingId, shifted);
             ASSERT_TRUE((*shiftedSave)->close());

@@ -1130,6 +1130,38 @@ const GameTestRegistration WORLD_TIMERS_PRESERVE_ORDER_AND_DEFER_REENTRANT_ACTIO
         EXPECT_EQ(fired, (std::vector<int>{1, 2, 3, 4}));
     });
 
+const GameTestRegistration
+    WORLD_TIMER_FAILURE("WorldTimers", "FailedActionRetiresOnlyItsDueBatch", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+
+        std::vector<std::uint64_t> steps;
+        auto record = [&](World& owner) -> std::expected<void, StarException> {
+            steps.push_back(owner.current_step());
+            return {};
+        };
+        world.timer(0.25f, record);
+        world.timer(0, [&](World& owner) -> std::expected<void, StarException> {
+            steps.push_back(owner.current_step());
+            owner.timer(0, record);
+            return std::unexpected(StarException("timer failed"));
+        });
+        world.timer(0, record);
+        auto failed = world.update(0.125f);
+        ASSERT_FALSE(failed);
+        EXPECT_NE(std::string_view(failed.error().what()).find("timer failed"),
+                  std::string_view::npos);
+        EXPECT_EQ(steps, (std::vector<std::uint64_t>{1}));
+        ASSERT_TRUE(world.update(0.125f));
+        ASSERT_TRUE(world.update(0.125f));
+        EXPECT_EQ(steps, (std::vector<std::uint64_t>{1, 2, 2}));
+    });
+
 const GameTestRegistration CELESTIAL_CHUNK_RESPONSE(
     "CelestialDatabase", "ChunkResponsePreservesWireBytesAndCachedSystems", [](GameTest& fixture) {
         auto& root = fixture.root();

@@ -849,7 +849,9 @@ const GameTestRegistration WORLD_ACTION_LIFETIMES(
         world.timer(2 * DT, retired);
         ASSERT_TRUE(world.update(DT));
         EXPECT_EQ(newActions, 0u);
+        EXPECT_EQ(world.current_step(), 0u);
         ASSERT_TRUE(world.update(DT));
+        EXPECT_EQ(world.current_step(), 1u);
         EXPECT_EQ(newActions, 1u);
         EXPECT_EQ(retiredActions, 0u);
     });

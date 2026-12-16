@@ -715,7 +715,7 @@ const GameTestRegistration LUA_FLAG_REPLAY(
         ASSERT_TRUE(lua) << lua.error().what();
         auto context = (*lua)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = lua_bindings::make_world_callbacks(**root, **world);
+        auto callbacks = lua_bindings::make_world_callbacks((**root).spatial_logger(), **world);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("world", *callbacks));
 

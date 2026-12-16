@@ -2189,7 +2189,8 @@ const GameTestRegistration LUA_ENTITY_IDENTIFIERS(
                 ASSERT_TRUE((*luaRoot)->restart());
             auto context = (*luaRoot)->lua_engine().create_context();
             ASSERT_TRUE(context);
-            auto callbacks = lua_bindings::make_world_callbacks(fixture.root(), **world);
+            auto callbacks =
+                lua_bindings::make_world_callbacks(fixture.root().spatial_logger(), **world);
             ASSERT_TRUE(callbacks);
             ASSERT_TRUE(context->set_callbacks("world", *callbacks));
             ASSERT_TRUE(context->set("id", (*npc)->entity_id()));

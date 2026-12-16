@@ -61,6 +61,7 @@ import star.celestial_parameters;
 import star.world_layout;
 import star.collision_generator;
 import star.world_tiles;
+import star.world_services;
 import star.interaction_types;
 import star.item_descriptor;
 import star.quest_descriptor;
@@ -166,9 +167,8 @@ struct WorldGeneratorFacade {
 // indeterminate world state cause the underlying database to be rolled back
 // and then immediately closed.  The underlying database is committed by
 // explicit close() or sync(); destruction never commits.
-class Root;
 class WorldStorage {
-    Root& root_;
+    WorldServices services_;
     struct SectorResources;
 public:
     using Sector = ServerTileSectorArray::Sector;
@@ -186,16 +186,16 @@ public:
     get_world_chunks_from_file(Logger& logger, String const& file);
 
     // Create a new world of the given size.
-    [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException>
-    create(Root& root, Vec2U const& worldSize, std::unique_ptr<IODevice> device,
+    [[nodiscard]] static std::expected<std::unique_ptr<WorldStorage>, StarException>
+    create(WorldServices const& services, Vec2U const& worldSize, std::unique_ptr<IODevice> device,
            std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
     // Read an existing world.
-    [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException>
-    create(Root& root, std::unique_ptr<IODevice> device,
+    [[nodiscard]] static std::expected<std::unique_ptr<WorldStorage>, StarException>
+    create(WorldServices const& services, std::unique_ptr<IODevice> device,
            std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
     // Read an in-memory world.
-    [[nodiscard]] static std::expected<std::shared_ptr<WorldStorage>, StarException>
-    create(Root& root, WorldChunks const& chunks,
+    [[nodiscard]] static std::expected<std::unique_ptr<WorldStorage>, StarException>
+    create(WorldServices const& services, WorldChunks const& chunks,
            std::shared_ptr<WorldGeneratorFacade> const& generatorFacade);
     ~WorldStorage();
     // Unload and save all sectors, reporting persistence errors to the caller.
@@ -369,7 +369,7 @@ private:
     [[nodiscard]] static std::expected<void, StarException>
     open_database_(BTreeDatabase& db, std::unique_ptr<IODevice> device);
 
-    WorldStorage(Root& root);
+    explicit WorldStorage(WorldServices const& services);
     [[nodiscard]] std::expected<void, StarException> initialize_();
     StarException invalidate_(StarException error, std::string context);
 

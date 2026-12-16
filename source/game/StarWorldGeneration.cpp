@@ -91,6 +91,7 @@ import star.biome_placement;
 
 import star.tile_modification;
 import star.world;
+import star.world_services;
 import star.celestial_types;
 import star.chat_types;
 import star.uuid;
@@ -425,7 +426,7 @@ LiquidWorld::set_flow(Vec2I const& location, CellularLiquidFlowCell<LiquidId> co
 std::expected<void, StarException> LiquidWorld::liquid_interaction(Vec2I const& a, LiquidId aLiquid,
                                                                    Vec2I const& b,
                                                                    LiquidId bLiquid) {
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     if (auto ready = worldServer_.refresh_physics_(); !ready)
         return ready;
     auto handleInteraction = [this](Vec2I const& target, LiquidId current,
@@ -582,7 +583,7 @@ std::expected<BlockMoveResult, BlockMoveError> FallingBlocksWorld::move_block(Ve
     if (source.foreground == EMPTY_MATERIAL_ID || target.foreground != EMPTY_MATERIAL_ID)
         return BlockMoveResult::Unchanged;
 
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     if (worldServer_.is_tile_protected(targetPos)) {
         auto material = source.foreground;
         auto mod = source.foregroundMod;
@@ -632,11 +633,11 @@ WorldGeometry DungeonGeneratorWorld::get_world_geometry() const {
 }
 
 std::expected<void, StarException> DungeonGeneratorWorld::mark_region(RectI const& region) {
-    auto& generationRoot = worldServer_.root();
+    auto const& services = worldServer_.services();
     if (!markForActivation_)
         return {};
     {
-        auto logged = generationRoot.logger().debug("Marking {} as dungeon region", region);
+        auto logged = services.logger.debug("Marking {} as dungeon region", region);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
@@ -655,13 +656,12 @@ std::expected<void, StarException> DungeonGeneratorWorld::mark_region(RectI cons
 }
 
 std::expected<void, StarException> DungeonGeneratorWorld::mark_terrain(PolyF const& region) {
-    auto& generationRoot = worldServer_.root();
+    auto const& services = worldServer_.services();
     auto const& worldTemplate = worldServer_.world_template();
     if (!markForActivation_)
         return {};
     {
-        auto logged =
-            generationRoot.logger().debug("Marking poly as dungeon terrain region: {}", region);
+        auto logged = services.logger.debug("Marking poly as dungeon terrain region: {}", region);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
@@ -671,13 +671,12 @@ std::expected<void, StarException> DungeonGeneratorWorld::mark_terrain(PolyF con
 }
 
 std::expected<void, StarException> DungeonGeneratorWorld::mark_space(PolyF const& region) {
-    auto& generationRoot = worldServer_.root();
+    auto const& services = worldServer_.services();
     auto const& worldTemplate = worldServer_.world_template();
     if (!markForActivation_)
         return {};
     {
-        auto logged =
-            generationRoot.logger().debug("Marking poly as dungeon space region: {}", region);
+        auto logged = services.logger.debug("Marking poly as dungeon space region: {}", region);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
@@ -690,7 +689,7 @@ std::expected<void, StarException>
 DungeonGeneratorWorld::set_foreground_material(Vec2I const& position, MaterialId material,
                                                MaterialHue hueShift,
                                                MaterialColorVariant colorVariant) {
-    auto& generationRoot = worldServer_.root();
+    auto const& services = worldServer_.services();
     auto tileResult = worldServer_.modify_server_tile(position);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
@@ -705,7 +704,7 @@ DungeonGeneratorWorld::set_foreground_material(Vec2I const& position, MaterialId
         tile->get().foregroundColorVariant = colorVariant;
         tile->get().foregroundMod = NO_MOD_ID;
         tile->get().foregroundModHueShift = MaterialHue();
-        auto materialDatabaseResult = generationRoot.content().get<MaterialDatabase>();
+        auto materialDatabaseResult = services.content.get<MaterialDatabase>();
         if (!materialDatabaseResult)
             return std::unexpected(std::move(materialDatabaseResult.error()));
         auto tileCollisionResult =
@@ -745,8 +744,8 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I con
                                                                        String const& objectName,
                                                                        Star::Direction direction,
                                                                        Json const& parameters) {
-    auto& generationRoot = worldServer_.root();
-    auto binding = generationRoot.content().pin();
+    auto const& services = worldServer_.services();
+    auto binding = services.content.pin();
     {
         auto operationResult = worldServer_.signal_region(RectI::with_size(pos, {1, 1}));
         if (!operationResult)
@@ -765,9 +764,9 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I con
         if (!operationResult)
             return std::unexpected(std::move(operationResult.error()));
     } else {
-        auto logged = generationRoot.logger()
-                          .warn("Failed to place dungeon object: {} direction: {} position: {}",
-                                objectName, static_cast<int>(direction), pos);
+        auto logged =
+            services.logger.warn("Failed to place dungeon object: {} direction: {} position: {}",
+                                 objectName, static_cast<int>(direction), pos);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
@@ -778,7 +777,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I con
 std::expected<void, StarException> DungeonGeneratorWorld::place_vehicle(Vec2F const& pos,
                                                                         String const& vehicleName,
                                                                         Json const& parameters) {
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     {
         auto operationResult = worldServer_.signal_region(RectI::with_size(Vec2I(pos), {1, 1}));
         if (!operationResult)
@@ -807,7 +806,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_vehicle(Vec2F co
 
 std::expected<void, StarException>
 DungeonGeneratorWorld::place_surface_biome_items(Vec2I const& pos) {
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     WorldTemplate::PotentialBiomeItems items;
     auto sampled = worldServer_.world_template()->potential_biome_items_at(pos[0], pos[1], items);
     if (!sampled)
@@ -816,7 +815,7 @@ DungeonGeneratorWorld::place_surface_biome_items(Vec2I const& pos) {
 }
 
 std::expected<void, StarException> DungeonGeneratorWorld::place_biome_tree(Vec2I const& pos) {
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     auto const& worldTemplate = worldServer_.world_template();
     auto biome = worldTemplate->block_biome(pos[0], pos[1]);
     if (!biome)
@@ -977,9 +976,8 @@ DungeonGeneratorWorld::place_biome_items_(ContentSnapshot const& content, Vec2I 
 
 std::expected<void, StarException> DungeonGeneratorWorld::add_drop(Vec2F const& position,
                                                                    ItemDescriptor const& item) {
-    auto& generationRoot = worldServer_.root();
     {
-        auto dropResult = ItemDrop::create_randomized_drop(generationRoot, item, position);
+        auto dropResult = ItemDrop::create_randomized_drop(worldServer_.root(), item, position);
         if (!dropResult)
             return std::unexpected(std::move(dropResult.error()));
         auto operationResult = worldServer_.add_entity((*dropResult));
@@ -992,12 +990,12 @@ std::expected<void, StarException> DungeonGeneratorWorld::add_drop(Vec2F const& 
 
 std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const& position,
                                                                     Json const& parameters) {
-    auto& generationRoot = worldServer_.root();
+    auto const& services = worldServer_.services();
     auto kindResult = parameters.get_string("kind");
     if (!kindResult)
         return std::unexpected(std::move(kindResult.error()));
     auto kind = std::move((*kindResult));
-    auto binding = generationRoot.content().pin();
+    auto binding = services.content.pin();
     if (auto isNpc = [&]() -> std::expected<bool, StarException> {
             auto kindMatch = kind.equals("npc", String::CaseInsensitive);
             if (!kindMatch)
@@ -1012,7 +1010,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         if (!npcDatabaseResult)
             return std::unexpected(std::move(npcDatabaseResult.error()));
         auto npcDatabase = std::move((*npcDatabaseResult));
-        auto seedResult = parameters.get_uint("seed", generationRoot.random().next_u64());
+        auto seedResult = parameters.get_uint("seed", services.random.next_u64());
         if (!seedResult)
             return std::unexpected(std::move(seedResult.error()));
         std::uint64_t seed = std::move((*seedResult));
@@ -1065,7 +1063,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         auto database = binding.snapshot().get<MonsterDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
-        auto seed = parameters.get_uint("seed", generationRoot.random().next_u64());
+        auto seed = parameters.get_uint("seed", services.random.next_u64());
         if (!seed)
             return std::unexpected(std::move(seed.error()));
         auto typeName = parameters.get_string("typeName");
@@ -1097,7 +1095,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
 
 std::expected<void, StarException> DungeonGeneratorWorld::spawn_stagehand(Vec2F const& position,
                                                                           Json const& definition) {
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     auto database = binding.snapshot().get<StagehandDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -1138,7 +1136,7 @@ DungeonGeneratorWorld::set_player_start(Vec2F const& startPosition) {
 
 std::expected<void, StarException>
 DungeonGeneratorWorld::connect_wire_group(List<Vec2I> const& wireGroup) {
-    auto& generationRoot = worldServer_.root();
+    auto const& services = worldServer_.services();
     List<WireConnection> outbounds;
     List<WireConnection> inbounds;
 
@@ -1189,8 +1187,7 @@ DungeonGeneratorWorld::connect_wire_group(List<Vec2I> const& wireGroup) {
             }
         }
         if (!found) {
-            auto logged =
-                generationRoot.logger().warn("Dungeon wire endpoint not found. {}", entry);
+            auto logged = services.logger.warn("Dungeon wire endpoint not found. {}", entry);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
@@ -1198,7 +1195,7 @@ DungeonGeneratorWorld::connect_wire_group(List<Vec2I> const& wireGroup) {
 
     if (!outbounds.size() || !inbounds.size()) {
         {
-            auto logged = generationRoot.logger().warn("Dungeon wires did not make a circuit.");
+            auto logged = services.logger.warn("Dungeon wires did not make a circuit.");
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
@@ -1485,7 +1482,7 @@ WorldGenerator::WorldGenerator(WorldServer& server)
 std::expected<void, StarException>
 WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& sector,
                                       SectorGenerationLevel generationLevel) {
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     if (generationLevel == SectorGenerationLevel::BaseTiles) {
         {
             auto operationResult1 = prepare_tiles_(binding.snapshot(), worldStorage, sector);
@@ -1540,7 +1537,7 @@ WorldGenerator::sector_load_level_changed(WorldStorage& worldStorage, Sector con
 
 std::expected<void, StarException> WorldGenerator::terraform_sector(WorldStorage& worldStorage,
                                                                     Sector const& sector) {
-    auto binding = worldServer_.root().content().pin();
+    auto binding = worldServer_.services().content.pin();
     return reapply_biome_(binding.snapshot(), worldStorage, sector);
 }
 
@@ -1645,7 +1642,7 @@ resolve_biome_blocks(MaterialDatabase const& materials,
 }
 
 std::expected<void, StarException> WorldGenerator::replace_biome_blocks(ServerTile& tile) {
-    auto materials = worldServer_.root().content().get<MaterialDatabase>();
+    auto materials = worldServer_.services().content.get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     auto biome = worldServer_.world_template()->biome(tile.blockBiomeIndex);

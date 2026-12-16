@@ -74,6 +74,7 @@ import star.tile_modification;
 import star.lua_root;
 import star.force_regions;
 import star.world;
+import star.world_services;
 import star.asset_source;
 import star.assets;
 import star.root_base;
@@ -1272,7 +1273,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
                                                   Vec2I position(x, y);
                                                   auto material = world.material(position, layer);
                                                   // Empty cells also consumed a draw in the original scan.
-                                                  if (world.root().random().uniform_float() <=
+                                                  if (world.services().random.uniform_float() <=
                                                           chance &&
                                                       is_real_material(material) &&
                                                       (!previousMod ||

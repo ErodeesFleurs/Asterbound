@@ -79,9 +79,6 @@ import star.entity_map;
 
 namespace Star {
 
-WireProcessor::WireProcessor(std::shared_ptr<WorldStorage> worldStorage)
-    : worldStorage_(std::move(worldStorage)) {}
-
 // All traversal scratch is local to one wiring step. Node references in the
 // stable map survive insertions while loading sectors; its iterators do not.
 struct WireProcessor::Scan {
@@ -109,10 +106,10 @@ struct WireProcessor::Scan {
     std::expected<void, StarException> load_network(Vec2I position);
 };
 
-std::expected<void, StarException> WireProcessor::process() {
+std::expected<void, StarException> WireProcessor::process(WorldStorage& storage) {
     auto clearWorking = make_scope_exit([&] { workingWireEntities_.clear(); });
-    Scan scan{*worldStorage_, workingWireEntities_};
-    auto populated = worldStorage_->entity_map()->for_all_entities(
+    Scan scan{storage, workingWireEntities_};
+    auto populated = storage.entity_map()->for_all_entities(
         [&](auto const& entity) { return scan.collect(*entity, false); });
     if (!populated)
         return populated;

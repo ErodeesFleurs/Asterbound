@@ -12,6 +12,7 @@ import star.vector;
 import star.data_stream;
 import star.game_types;
 import star.simulation_boundary;
+import star.world_services;
 import star.liquid_types;
 import star.material_types;
 import star.strong_typedef;
@@ -54,8 +55,6 @@ class Root;
 class TileEntity;
 class ScriptedEntity;
 
-using WorldAction = std::function<std::expected<void, StarException>(World&)>;
-
 class World {
 public:
     virtual void query_type(TypeQuery& query) const noexcept {
@@ -65,7 +64,11 @@ public:
         return Star::type_name<World>();
     }
 
-    explicit World(Root& root) : root_(root) {}
+    explicit World(Root& root);
+    WorldServices const& services() const& noexcept {
+        return services_;
+    }
+    WorldServices const& services() const&& = delete;
     Root& root() const {
         return root_;
     }
@@ -375,6 +378,7 @@ public:
     at_tile(Vec2I const& pos) const;
 private:
     Root& root_;
+    WorldServices services_;
 };
 
 template <typename EntityT>

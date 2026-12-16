@@ -10682,7 +10682,7 @@ const GameTestRegistration HUD_WORLD_VIEWS(
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
         auto context = (*luaRoot)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto callbacks = lua_bindings::make_world_callbacks(root, **world);
+        auto callbacks = lua_bindings::make_world_callbacks(root.spatial_logger(), **world);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE(context->set_callbacks("world", *callbacks));
         ASSERT_TRUE(context->set("firstId", (*first)->entity_id()));

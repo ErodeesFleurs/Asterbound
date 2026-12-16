@@ -1,157 +1,37 @@
-#include <stdio.h>
-
-import star.json;
-import star.xx_hash;
-import star.id_map;
-import star.list;
-import star.bi_map;
-import star.casting;
-import star.image;
-import star.color;
-import star.vector;
-import star.game_types;
-import star.math_common;
-import star.time;
-import star.format;
-import star.string;
-import star.data_stream;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-import star.random;
-import star.weighted_pool;
-import star.strong_typedef;
-import star.set;
-import star.worker_pool;
-import star.owner_scheduler;
-
 import std;
-import star.sector_array_2d;
-import star.ordered_map;
-import star.net_compatibility;
-import star.perlin;
-import star.btree;
-import star.lru_cache;
-import star.data_stream_devices;
-import star.btree_database;
-import star.ordered_set;
-import star.map;
-import star.rpc_promise;
-import star.a_star;
-import star.lua;
-import star.periodic_function;
-import star.audio;
-import star.io_device;
-import star.ref_ptr;
-import star.listener;
-import star.logging;
-import star.output_proxy;
-
-import star.lua_root;
-import star.tile_sector_array;
-import star.collision_block;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.interaction_types;
-import star.item_descriptor;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.tile_entity;
-import star.tile_modification;
-import star.force_regions;
-import star.world;
-import star.liquid_types;
-import star.tile_damage;
-import star.animation;
-import star.particle;
-import star.weather_types;
+import star.assets;
+import star.bi_map;
+import star.byte_array;
 import star.celestial_coordinate;
-import star.sky_types;
-import star.world_parameters;
-import star.celestial_parameters;
-import star.world_layout;
-import star.collision_generator;
-import star.world_tiles;
-import star.celestial_types;
-import star.chat_types;
-import star.uuid;
-import star.warping;
-import star.wiring;
-import star.inspectable_entity;
-import star.plant;
-import star.plant_database;
-import star.biome_placement;
-import star.versioning_database;
-import star.world_storage;
-import star.player_types;
-import star.sky_parameters;
-import star.system_world;
-import star.damage_manager;
+import star.configuration;
+import star.content_runtime;
+import star.format;
+import star.game_types;
+import star.json;
+import star.list;
+import star.logging;
+import star.map;
+import star.message_types;
+import star.net_compatibility;
 import star.net_packets;
-import star.cellular_light_array;
-import star.cellular_lighting;
-import star.cellular_liquid;
-import star.world_structure;
-import star.lua_components;
-import star.drawable;
-import star.entity_rendering_types;
-import star.sky_render_data;
-import star.parallax;
-import star.world_render_data;
-import star.world_client_state;
-import star.interpolation_tracker;
-import star.spawn_type_database;
-import star.spawner;
+import star.owner_scheduler;
+import star.player;
+import star.root;
+import star.rpc_promise;
+import star.set;
+import star.simulation_runtime;
+import star.string;
+import star.thread;
+import star.tick_rate_monitor;
+import star.time;
+import star.uuid;
+import star.vector;
+import star.warping;
+import star.world;
 import star.world_server;
 import star.world_server_thread;
-import star.physics_entity;
-import star.movement_controller;
-import star.platformer_astar_types;
-import star.anchorable_entity;
-import star.game_timers;
-import star.actor_movement_controller;
-import star.animated_part_set;
-import star.mixer;
-import star.networked_animator;
-import star.humanoid;
-import star.portrait_entity;
-import star.damage_bar_entity;
-import star.nametag_entity;
-import star.scripted_entity;
-import star.chat_action;
-import star.chatty_entity;
-import star.emote_entity;
-import star.lounging_entities;
-import star.mobile_entity;
-import star.actor_entity;
-import star.tool_user_entity;
-import star.lua_actor_movement_component;
-import star.lua_animation_component;
-import star.npc_database;
-import star.effect_emitter;
-import star.npc;
-import star.asset_source;
-import star.assets;
+import star.world_services;
 
-import star.configuration;
-import star.root;
-import star.content_runtime;
-import star.inventory_types;
-import star.ai_types;
-import star.entity_rendering;
-import star.radio_message_database;
-import star.player;
-
-import star.tick_rate_monitor;
-
-import star.algorithm;
 namespace Star {
 
 std::expected<std::shared_ptr<WorldServerThread>, StarException>
@@ -171,7 +51,6 @@ WorldServerThread::WorldServerThread(std::shared_ptr<WorldServer> server, WorldI
       worldServer_(std::move(server)),
       worldId_(std::move(worldId)),
       worldName_(std::move(worldName)),
-      stopSource_(std::nostopstate),
       errorOccurred_(false),
       shouldExpire_(true) {
     worldServer_->set_world_id(worldName_);
@@ -190,8 +69,8 @@ WorldServerThread::~WorldServerThread() {
 std::expected<void, StarException>
 WorldServerThread::record_error_(StarException const& error) const {
     errorOccurred_ = true;
-    auto logged = worldServer_->root().logger().error_exception("WorldServerThread error",
-                                                                ExceptionDiagnostic(error));
+    auto logged = worldServer_->services().logger.error_exception("WorldServerThread error",
+                                                                  ExceptionDiagnostic(error));
     if (!logged)
         return std::unexpected(
             error.with_related(logged.error(), "World error logging also failed"));
@@ -204,31 +83,23 @@ WorldId WorldServerThread::world_id() const {
 
 std::expected<void, StarException> WorldServerThread::start() {
     // Publish acceptance with launch, before the worker can extract or seal the queue.
-    std::unique_lock locker(messageMutex_, std::defer_lock);
+    std::unique_lock locker(runtime_.control(), std::defer_lock);
     lock_with_diagnostics(locker);
     if (messageState_ == MessageState::Closed)
         return std::unexpected(StarException("Cannot start a closed world server"));
     if (!is_joined())
         return {};
-    stopSource_ = std::stop_source();
     errorOccurred_ = false;
-    startupContent_ = worldServer_->root().content().capture();
-    auto started = Thread::start();
-    if (!started) {
-        startupContent_.reset();
+    auto started = runtime_.launch(*this, worldServer_->services().content);
+    if (!started)
         return std::unexpected(std::move(started.error()));
-    }
     if (*started)
         messageState_ = MessageState::Accepting;
     return {};
 }
 
 std::expected<void, StarException> WorldServerThread::stop() {
-    std::unique_lock lock(messageMutex_);
-    bool const requested = stopSource_.request_stop();
-    lock.unlock();
-    if (requested)
-        stopWake_.notify_one();
+    runtime_.request_stop(std::unique_lock(runtime_.control()));
     auto joined = Thread::join();
     if (!joined)
         return std::unexpected(std::move(joined.error()));
@@ -256,7 +127,7 @@ std::expected<void, StarException> WorldServerThread::close() {
 
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto binding = worldServer_->root().content().pin();
+    auto binding = worldServer_->services().content.pin();
     for (auto clientId : worldServer_->client_ids()) {
         auto removed = remove_client(clientId);
         if (!removed && !error)
@@ -276,7 +147,7 @@ std::expected<void, StarException> WorldServerThread::close() {
 }
 
 void WorldServerThread::set_pause(std::shared_ptr<const std::atomic<bool>> pause) {
-    pause_ = std::move(pause);
+    runtime_.set_pause(std::move(pause));
 }
 
 bool WorldServerThread::server_error_occurred() {
@@ -343,7 +214,7 @@ std::expected<List<std::shared_ptr<Packet>>, StarException>
 WorldServerThread::remove_client(ConnectionId clientId) {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    auto binding = worldServer_->root().content().pin();
+    auto binding = worldServer_->services().content.pin();
     std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
     auto incomingPackets = take_packet_batch(incomingPacketQueue_, clientId);
@@ -476,7 +347,7 @@ std::expected<void, StarException> WorldServerThread::execute_action(WorldServer
     lock_with_diagnostics(locker);
     if (!action)
         return std::unexpected(StarException("Cannot execute an empty server world action"));
-    auto binding = worldServer_->root().content().pin();
+    auto binding = worldServer_->services().content.pin();
     return action(*this, *worldServer_);
 }
 
@@ -488,7 +359,7 @@ void WorldServerThread::set_update_action(WorldServerAction updateAction) {
 
 std::expected<void, StarException> WorldServerThread::pass_messages(List<Message> messages) {
     {
-        std::unique_lock locker(messageMutex_, std::defer_lock);
+        std::unique_lock locker(runtime_.control(), std::defer_lock);
         lock_with_diagnostics(locker);
         if (messageState_ == MessageState::Accepting) {
             if (messages_.empty())
@@ -528,7 +399,7 @@ std::expected<WorldChunks, StarException> WorldServerThread::read_chunks() {
 std::expected<void, StarException> WorldServerThread::drain_messages_(MessageState state) {
     List<Message> messages;
     {
-        std::unique_lock locker(messageMutex_, std::defer_lock);
+        std::unique_lock locker(runtime_.control(), std::defer_lock);
         lock_with_diagnostics(locker);
         if (messageState_ != MessageState::Closed)
             messageState_ = state;
@@ -550,16 +421,11 @@ std::expected<void, StarException> WorldServerThread::fail_messages_(List<Messag
 }
 
 std::optional<OwnerScheduler> WorldServerThread::simulation_scheduler() const {
-    std::lock_guard lock(messageMutex_);
-    return simulation_;
+    return runtime_.scheduler();
 }
 
 std::expected<void, StarException> WorldServerThread::run() {
-    auto result = run_loop_(stopSource_.get_token());
-    {
-        std::lock_guard lock(messageMutex_);
-        simulation_.reset();
-    }
+    auto result = run_loop_();
     if (auto drained = drain_messages_(MessageState::Stopped); !drained) {
         if (result)
             result = std::move(drained);
@@ -575,12 +441,12 @@ std::expected<void, StarException> WorldServerThread::run() {
     return result;
 }
 
-std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token stopToken) {
-    auto& root = worldServer_->root();
+std::expected<void, StarException> WorldServerThread::run_loop_() {
+    auto const& services = worldServer_->services();
     auto startup = [&]() -> std::expected<std::pair<Json, Json>, StarException> {
         // Inherit the loader's generation only for initialization. Each
         // simulation tick below acquires its own lease, including after restart.
-        auto content = std::exchange(startupContent_, {});
+        auto content = runtime_.take_startup();
         auto binding = content->bind();
         auto assets = content->get<Assets>();
         if (!assets)
@@ -588,7 +454,7 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
         auto config = (*assets)->json("/universe_server.config");
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto configuration = root.configuration();
+        auto configuration = worldServer_->root().configuration();
         if (!configuration)
             return std::unexpected(std::move(configuration.error()));
         auto fidelity = (*configuration)->get("serverFidelity");
@@ -628,56 +494,38 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
         return std::unexpected(std::move(storageIntervalConfig.error()));
     double storageInterval = *storageIntervalConfig / 1000.0;
     Timer storageTimer = Timer::with_time(storageInterval);
-    double initialStep = root.timing().server_time_step();
-    if (!valid_tick_interval(initialStep) || !valid_tick_interval(*updateMeasureWindow))
-        return std::unexpected(StarException("Invalid tick interval or measurement window"));
-    TickRateApproacher tickApproacher(1.0 / initialStep, *updateMeasureWindow);
+    auto rate = SimulationRuntime::pacing(services.timing.server_time_step(), *updateMeasureWindow);
+    if (!rate)
+        return std::unexpected(std::move(rate.error()));
     double fidelityScore = 0.0;
     WorldServerFidelity automaticFidelity = WorldServerFidelity::Medium;
-    auto& logMap = root.log_map();
     auto const fidelityKey = Star::format("server_{}_fidelity", worldName_);
     auto const rateKey = Star::format("server_{}_update", worldName_);
     auto fidelity = lockedFidelity.value_or(automaticFidelity);
     auto fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
     if (!fidelityName)
         return std::unexpected(std::move(fidelityName.error()));
-    OwnerQueue simulation(OwnerDomain::Simulation);
-    {
-        std::lock_guard lock(messageMutex_);
-        simulation_ = simulation.scheduler();
-    }
-    while (!stopToken.stop_requested() && !errorOccurred_) {
-        double spareTime;
-        {
-            auto binding = root.content().pin();
-            // Pump one batch outside world and message locks at the tick boundary.
-            if (auto drained = simulation.drain(); !drained)
-                return drained;
-            if (!lockedFidelity && fidelity != automaticFidelity) {
-                fidelity = automaticFidelity;
-                fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
-                if (!fidelityName)
-                    return std::unexpected(std::move(fidelityName.error()));
-            }
-            logMap.set_value(fidelityKey, fidelityName->get());
-            logMap.set_value(rateKey, Star::format("{:4.2f}Hz", tickApproacher.rate()));
-            auto updated = update_(fidelity);
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
-            double currentStep = root.timing().server_time_step();
-            if (!valid_tick_interval(currentStep))
-                return std::unexpected(
-                    StarException("Invalid tick interval or measurement window"));
-            tickApproacher.set_target_rate(1.0 / currentStep);
-            tickApproacher.tick();
-            if (storageTimer.time_up()) {
-                auto synced = sync_();
-                if (!synced)
-                    return std::unexpected(std::move(synced.error()));
-                storageTimer.restart(storageInterval);
-            }
-            spareTime = tickApproacher.spare_time();
+
+    auto update = [&]() -> std::expected<void, StarException> {
+        if (!lockedFidelity && fidelity != automaticFidelity) {
+            fidelity = automaticFidelity;
+            fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
+            if (!fidelityName)
+                return std::unexpected(std::move(fidelityName.error()));
         }
+        services.logMap.set_value(fidelityKey, fidelityName->get());
+        services.logMap.set_value(rateKey, Star::format("{:4.2f}Hz", rate->rate()));
+        return update_(fidelity);
+    };
+    auto sync = [&]() -> std::expected<void, StarException> {
+        if (storageTimer.time_up()) {
+            if (auto synced = sync_(); !synced)
+                return synced;
+            storageTimer.restart(storageInterval);
+        }
+        return {};
+    };
+    auto adjustFidelity = [&](double spareTime) {
         fidelityScore += spareTime;
         if (fidelityScore <= *fidelityDecrementScore) {
             if (automaticFidelity > WorldServerFidelity::Minimum)
@@ -691,22 +539,8 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
                     static_cast<WorldServerFidelity>(static_cast<int>(automaticFidelity) + 1);
             fidelityScore = 0.0;
         }
-        auto const spareMs = std::floor(spareTime * 1000);
-        if (spareMs >= 1) {
-            using Clock = std::chrono::steady_clock;
-            auto const now = Clock::now();
-            auto const horizon = std::chrono::duration_cast<std::chrono::milliseconds>(
-                Clock::time_point::max() - now);
-            auto const deadline =
-                spareMs >= static_cast<double>(horizon.count())
-                    ? Clock::time_point::max()
-                    : now + std::chrono::milliseconds(static_cast<std::int64_t>(spareMs));
-            std::unique_lock lock(messageMutex_);
-            if (stopWake_.wait_until(lock, deadline, [&] { return stopToken.stop_requested(); }))
-                break;
-        }
-    }
-    return {};
+    };
+    return runtime_.run_server(services, *rate, errorOccurred_, update, sync, adjustFidelity);
 }
 
 std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelity fidelity) {
@@ -725,12 +559,12 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
         queueLocker.unlock();
         auto handled = worldServer_->handle_incoming_packets(clientId, incomingPackets);
         if (!handled) {
-            auto logged = worldServer_->root()
-                              .logger()
-                              .error_exception(Star::format("WorldServerThread error handling "
-                                                            "incoming packets for client {}",
-                                                            clientId),
-                                               ExceptionDiagnostic(handled.error()));
+            auto logged =
+                worldServer_->services()
+                    .logger.error_exception(Star::format("WorldServerThread error handling "
+                                                         "incoming packets for client {}",
+                                                         clientId),
+                                            ExceptionDiagnostic(handled.error()));
             auto removed = worldServer_->remove_client(clientId);
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
@@ -747,11 +581,11 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
     }
     unerroredClientIds.erase(kept, unerroredClientIds.end());
 
-    auto const& timing = worldServer_->root().timing();
+    auto const& timing = worldServer_->services().timing;
     float dt = timing.server_time_step() * timing.time_scale();
     if (auto set = worldServer_->set_fidelity(fidelity); !set)
         return std::unexpected(std::move(set.error()));
-    if (dt > 0.0f && (!pause_ || *pause_ == false)) {
+    if (runtime_.should_advance(dt)) {
         auto updated = worldServer_->update(dt);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
@@ -759,7 +593,7 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
 
     List<Message> messages;
     {
-        std::unique_lock messageLocker(messageMutex_, std::defer_lock);
+        std::unique_lock messageLocker(runtime_.control(), std::defer_lock);
         lock_with_diagnostics(messageLocker);
         messages = std::move(messages_);
     }
@@ -789,8 +623,8 @@ std::expected<void, StarException> WorldServerThread::sync_() {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     auto logged =
-        worldServer_->root().logger().debug("WorldServer: periodic sync to disk of world {}",
-                                            worldName_);
+        worldServer_->services().logger.debug("WorldServer: periodic sync to disk of world {}",
+                                              worldName_);
     if (!logged)
         return std::unexpected(std::move(logged.error()));
     return worldServer_->sync();

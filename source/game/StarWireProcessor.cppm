@@ -15,13 +15,11 @@ namespace Star {
 class WireEntity;
 class WorldStorage;
 
-// Propogates WireEntity signals, and keeps networks of WireEntities alive
-// together.
+// Borrow the pager for one scan. Wiring must not prolong storage lifetime
+// or defer rollback after an unsuccessful world shutdown.
 class WireProcessor : public WireCoordinator {
 public:
-    WireProcessor(std::shared_ptr<WorldStorage> worldStorage);
-
-    [[nodiscard]] std::expected<void, StarException> process();
+    [[nodiscard]] std::expected<void, StarException> process(WorldStorage& storage);
 
     [[nodiscard]] std::expected<bool, StarException>
     read_input_connection(WireConnection const& connection) override;
@@ -34,7 +32,6 @@ private:
 
     struct Scan;
 
-    std::shared_ptr<WorldStorage> worldStorage_;
     StableHashMap<Vec2I, WireEntityState> workingWireEntities_;
 };
 

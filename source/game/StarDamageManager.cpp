@@ -36,7 +36,7 @@ import star.tile_modification;
 import star.lua_root;
 import star.force_regions;
 import star.world;
-import star.root;
+import star.world_services;
 
 import star.damage_manager;
 
@@ -151,11 +151,11 @@ std::expected<void, StarException> DamageManager::update_entity_(Entity& causing
             source.translate(causingEntity.position());
 
         if (std::holds_alternative<PolyF>(source.damageArea))
-            world.root().spatial_logger().log_poly("world", std::get<PolyF>(source.damageArea),
-                                                   Color::PALETTE_ORANGE.to_rgba());
+            world.services().spatialLogger.log_poly("world", std::get<PolyF>(source.damageArea),
+                                                    Color::PALETTE_ORANGE.to_rgba());
         else if (std::holds_alternative<Line2F>(source.damageArea))
-            world.root().spatial_logger().log_line("world", std::get<Line2F>(source.damageArea),
-                                                   Color::PALETTE_ORANGE.to_rgba());
+            world.services().spatialLogger.log_line("world", std::get<Line2F>(source.damageArea),
+                                                    Color::PALETTE_ORANGE.to_rgba());
 
         auto hits = query_hit_(source, causingId);
         if (!hits)

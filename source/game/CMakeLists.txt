@@ -22,7 +22,9 @@ set_target_properties(star_game_types PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
 add_library(star_simulation_boundary STATIC)
 target_sources(star_simulation_boundary PUBLIC FILE_SET CXX_MODULES FILES
-    StarSimulationBoundary.cppm)
+    StarSimulationBoundary.cppm
+    StarWorldSimulation.cppm)
+target_sources(star_simulation_boundary PRIVATE StarWorldSimulation.cpp)
 target_include_directories(star_simulation_boundary PRIVATE
     ${STAR_EXTERN_INCLUDES}
     ${STAR_CORE_INCLUDES}
@@ -79,6 +81,9 @@ target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
     items/StarAugmentItem.cppm
     items/StarTools.cppm
     objects/StarContainerObject.cppm
+    StarWorldServices.cppm
+    StarWorldScripts.cppm
+    StarSimulationRuntime.cppm
     StarWorldServer.cppm
     StarWorldClient.cppm
     StarWorldImpl.cppm
@@ -339,10 +344,17 @@ add_library (star_game_modules STATIC
     items/StarArmors.cpp
     StarWorldTemplate.cpp
     StarWorldStorage.cpp
+    StarWorldServices.cpp
+    StarWorldScripts.cpp
     StarWorldServer.cpp
+    StarWorldPersistence.cpp
+    StarWorldReplication.cpp
     StarWorldLayout.cpp
+    StarSimulationRuntime.cpp
     StarWorldClientThread.cpp
     StarWorldClient.cpp
+    StarWorldPresentation.cpp
+    StarClientReplication.cpp
     StarVehicle.cpp
     StarUniverseServer.cpp
     StarUniverseClient.cpp
