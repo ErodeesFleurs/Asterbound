@@ -114,6 +114,7 @@ import star.interpolation_tracker;
 import star.spawn_type_database;
 import star.spawner;
 import star.world_server;
+import star.world_actor;
 import star.world_server_thread;
 import star.world_template;
 import star.system_world_server;
@@ -606,7 +607,7 @@ private:
     };
     HashMap<ConnectionId, List<PendingChat>> pendingChat_;
     std::optional<WorkerPoolPromise<CelestialCoordinate>> nextRandomizedStarterWorld_;
-    Map<WorldId, List<WorldServerThread::Message>> pendingWorldMessages_;
+    Map<WorldId, List<WorldRequest<WorldServer>>> pendingWorldMessages_;
 
     List<TimeoutBan> tempBans_;
 

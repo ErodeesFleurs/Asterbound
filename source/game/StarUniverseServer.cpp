@@ -102,6 +102,7 @@ import star.plant_database;
 import star.biome_placement;
 import star.world_storage;
 import star.tile_modification;
+import star.world_actor;
 import star.world;
 import star.chat_types;
 import star.warping;

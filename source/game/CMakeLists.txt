@@ -83,6 +83,7 @@ target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
     objects/StarContainerObject.cppm
     StarWorldServices.cppm
     StarWorldScripts.cppm
+    StarWorldActor.cppm
     StarSimulationRuntime.cppm
     StarWorldServer.cppm
     StarWorldClient.cppm

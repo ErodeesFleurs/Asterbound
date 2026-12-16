@@ -120,6 +120,7 @@ import star.world_structure;
 import star.chat_action;
 import star.mixer;
 import star.entity_rendering;
+import star.world_actor;
 import star.world;
 import star.lua_components;
 import star.lua_converters;

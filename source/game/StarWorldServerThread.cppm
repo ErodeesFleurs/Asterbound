@@ -20,6 +20,7 @@ import star.thread;
 import star.rpc_promise;
 import star.owner_scheduler;
 import star.simulation_runtime;
+import star.world_actor;
 
 namespace Star {
 
@@ -32,12 +33,6 @@ using WorldChunks = HashMap<ByteArray, std::optional<ByteArray>>;
 // original recovery boundaries and are also returned to synchronous callers.
 class WorldServerThread : public Thread {
 public:
-    struct Message {
-        String message;
-        JsonArray args;
-        RpcPromiseKeeper<Json> promise;
-    };
-
     using WorldServerAction =
         std::function<std::expected<void, StarException>(WorldServerThread&, WorldServer&)>;
 
@@ -111,7 +106,7 @@ public:
 
     // Takes ownership of the batch. If not accepting messages, fails its promises here.
     [[nodiscard]]
-    std::expected<void, StarException> pass_messages(List<Message> messages);
+    std::expected<void, StarException> pass_messages(List<WorldRequest<WorldServer>> messages);
 
     [[nodiscard]]
     std::expected<void, StarException> unload_all(bool force = false);
@@ -124,30 +119,21 @@ protected:
     [[nodiscard]]
     std::expected<void, StarException> run() override;
 private:
-    enum class MessageState { Stopped, Accepting, Closed };
-
     WorldServerThread(std::shared_ptr<WorldServer> server, WorldId worldId, String worldName);
     [[nodiscard]]
     std::expected<void, StarException> record_error_(StarException const& error) const;
     [[nodiscard]]
     std::expected<void, StarException> run_loop_();
     [[nodiscard]]
-    std::expected<void, StarException> drain_messages_(MessageState state);
-    [[nodiscard]]
-    static std::expected<void, StarException> fail_messages_(List<Message>& messages);
-    [[nodiscard]]
     std::expected<void, StarException> update_(WorldServerFidelity fidelity);
     [[nodiscard]]
     std::expected<void, StarException> sync_();
-
-    mutable std::recursive_mutex mutex_;
 
     HashSet<ConnectionId> clients_;
     // A failed removal may be retried, but its incoming packets must not run again.
     HashSet<ConnectionId> removingClients_;
 
-    std::shared_ptr<WorldServer> worldServer_;
-    SimulationRuntime runtime_;
+    WorldActor<WorldServer> actor_;
     WorldId worldId_;
     String worldName_;
     WorldServerAction updateAction_;
@@ -155,9 +141,6 @@ private:
     mutable std::recursive_mutex queueMutex_;
     Map<ConnectionId, List<std::shared_ptr<Packet>>> incomingPacketQueue_;
     Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
-
-    MessageState messageState_ = MessageState::Stopped;
-    List<Message> messages_;
 
     mutable std::atomic<bool> errorOccurred_;
     mutable std::atomic<bool> shouldExpire_;

@@ -121,6 +121,7 @@ import star.interpolation_tracker;
 import star.spawn_type_database;
 import star.spawner;
 import star.world_server;
+import star.world_actor;
 import star.world_server_thread;
 import star.owner_scheduler;
 import star.task;
@@ -676,7 +677,7 @@ namespace {
 const GameTestRegistration WORLD_MESSAGE_BATCH_DRAINS_AFTER_FAILURE(
     "WorldSnapshot", "WorldMessageBatchDrainsAfterFailure", [](GameTest&) {
         for (bool handlerFailure : {true, false}) {
-            List<WorldServerThread::Message> messages;
+            List<WorldRequest<WorldServer>> messages;
             List<RpcPromise<Json>> promises;
             for (unsigned i = 0; i != 5; ++i) {
                 auto [promise, keeper] = RpcPromise<Json>::make_pair();
@@ -853,6 +854,51 @@ void check_world_worker_message_lifecycle(Root& root, bool workerFails) {
     EXPECT_TRUE(thread.is_joined());
 }
 }  // namespace
+
+const GameTestRegistration WORLD_ACTOR_CONCURRENT_POSTS(
+    "WorldSnapshot", "ConcurrentPostsDuringReentrantWorldTurn", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
+        ASSERT_TRUE(world);
+        auto worker = WorldServerThread::create(*world, ClientShipWorldId(Uuid::nil()));
+        ASSERT_TRUE(worker);
+        auto& thread = **worker;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(thread.close()); });
+        thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+        auto [first, firstKeeper] = RpcPromise<Json>::make_pair();
+        auto [second, secondKeeper] = RpcPromise<Json>::make_pair();
+        auto submitted =
+            thread.execute_action([&](WorldServerThread& owner,
+                                      WorldServer& target) -> std::expected<void, StarException> {
+                if (auto started = owner.start(); !started)
+                    return started;
+                std::jthread producer([&] {
+                    EXPECT_TRUE(owner.pass_messages({{"first", {}, std::move(firstKeeper)}}));
+                });
+                auto nested =
+                    owner.execute_action([&](WorldServerThread& inner, WorldServer& same) {
+                        EXPECT_EQ(&same, &target);
+                        return inner.pass_messages({{"second", {}, std::move(secondKeeper)}});
+                    });
+                producer.join();
+                EXPECT_FALSE(first.finished().value());
+                EXPECT_FALSE(second.finished().value());
+                return nested;
+            });
+        ASSERT_TRUE(submitted) << submitted.error().what();
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while ((!first.finished().value() || !second.finished().value()) &&
+               std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ASSERT_TRUE(thread.stop());
+        for (auto const& reply : {first, second}) {
+            auto error = reply.error();
+            ASSERT_TRUE(error);
+            EXPECT_EQ(*error, "Message not handled by world");
+        }
+    });
 
 const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_STOP(
     "WorldSnapshot", "WorldWorkerMessageFenceOnStop",
