@@ -48,7 +48,7 @@ struct WorldServerTestAccess {
         // A newly created blank world has generated sectors but has never run
         // simulation. Check both scheduled liquid work and the actual tile data:
         // active_cells() alone does not include pending generation-region visits.
-        if (!world.liquidEngine_ || world.currentStep_ != 0 ||
+        if (!world.liquidEngine_ || world.current_step() != 0 ||
             world.liquidEngine_->active_cells() != 0)
             return std::unexpected(
                 StarException("Snapshot liquid seed requires a world without active simulation"));

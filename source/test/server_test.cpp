@@ -125,6 +125,7 @@ import star.world_client;
 import star.interpolation_tracker;
 import star.spawn_type_database;
 import star.spawner;
+import star.simulation_boundary;
 import star.world_server;
 import star.world_server_thread;
 import star.world_template;
@@ -231,7 +232,7 @@ struct WorldServerTestAccess {
 
     static std::expected<std::optional<unsigned>, StarException>
     schedule(WorldServer& world, Timing timing, std::uint64_t step) {
-        world.currentStep_ = step;
+        world.worldState_.set_current_step(step);
         return world.should_run_this_step_(timing);
     }
 

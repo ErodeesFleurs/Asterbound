@@ -65,6 +65,51 @@ TEST(Task, InlineCompletionDoesNotGrowTheCoroutineStack) {
     EXPECT_EQ(result.get()->get(), 40000u);
 }
 
+TEST(Task, SuspendedFramesOutliveCreatorAndCanCompleteReentrantly) {
+    std::array<TaskReceiver<int>, 2> pending;
+    std::array<std::weak_ptr<int>, 2> increments;
+    std::array<int, 2> outputs{};
+    auto launch = [&](this auto& self, unsigned index) -> void {
+        auto increment = std::make_shared<int>(index + 1);
+        increments[index] = increment;
+        auto input = Task<int>::defer(
+            [&, index](TaskReceiver<int> next) { pending[index] = std::move(next); });
+        chain(std::move(input), std::move(increment)).start([&, index](TaskResult<int> result) {
+            EXPECT_TRUE(increments[index].expired());
+            outputs[index] = result.value_or(-1);
+            if (index == 0)
+                self(1);
+        });
+    };
+    std::jthread creator([&] { launch(0); });
+    creator.join();
+    ASSERT_TRUE(pending[0]);
+    EXPECT_FALSE(increments[0].expired());
+    ASSERT_TRUE(pending[0](10));
+    EXPECT_EQ(outputs[0], 11);
+    ASSERT_TRUE(pending[1]);
+    EXPECT_FALSE(increments[1].expired());
+    ASSERT_TRUE(pending[1](20));
+    EXPECT_EQ(outputs[1], 22);
+}
+
+TEST(Task, BatchPreservesEarliestErrorWhenCompletionOrderIsReversed) {
+    std::array<TaskReceiver<int>, 4> pending;
+    std::vector<Task<int>> tasks;
+    for (auto& slot : pending)
+        tasks.push_back(
+            Task<int>::defer([&slot](TaskReceiver<int> next) { slot = std::move(next); }));
+    TaskFuture batch(when_all(std::move(tasks)));
+    ASSERT_TRUE(pending[3](std::unexpected(StarException("later"))));
+    ASSERT_TRUE(pending[2](std::unexpected(StarException("first"))));
+    ASSERT_TRUE(pending[1](std::unexpected(TaskStopped{})));
+    EXPECT_FALSE(batch.done());
+    ASSERT_TRUE(pending[0](42));
+    auto result = batch.get();
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().what(), StarException("first").what());
+}
+
 TEST(Task, ParallelMoveOnlyResultsAreOrderedAndRemainObservable) {
     ExecutionRuntime runtime("parallel", 2);
     auto worker = runtime.scheduler();

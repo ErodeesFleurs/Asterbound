@@ -484,6 +484,32 @@ void thread_sleep_precise(benchmark::State& state) {
         state.SkipWithError("Median sleep did not reach half the requested duration");
 }
 
+// Measure a real suspended frame separately: startup_batch composes callbacks
+// without creating a coroutine. Resume only after start has returned.
+Star::Task<unsigned> suspend_once(Star::Task<unsigned> input) {
+    auto value = co_await std::move(input);
+    if (!value)
+        co_return std::unexpected(std::move(value.error()));
+    co_return *value + 1;
+}
+
+void task_frame(benchmark::State& state) {
+    for (auto _ : state) {
+        Star::TaskReceiver<unsigned> next;
+        unsigned output = 0;
+        auto task = suspend_once(Star::Task<unsigned>::defer(
+            [&](Star::TaskReceiver<unsigned> receiver) { next = std::move(receiver); }));
+        std::move(task).start(
+            [&](Star::TaskResult<unsigned> value) { output = value.value_or(0); });
+        if (!next || output != 0 || !next(41u) || output != 42) {
+            state.SkipWithError("Incorrect suspended task completion");
+            break;
+        }
+        benchmark::DoNotOptimize(output);
+    }
+}
+BENCHMARK(task_frame);
+
 // Compare the four-worker startup fan-out with and without typed composition.
 // Keep disk and catalog caches out of the scheduler measurement.
 template <bool compose>
