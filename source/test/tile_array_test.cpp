@@ -1,5 +1,6 @@
 import star.rect;
 import star.list;
+import star.map;
 import star.multi_array;
 import star.set;
 import star.vector;
@@ -8,12 +9,12 @@ import star.material_types;
 import star.random;
 import star.thread;
 import star.worker_pool;
+import star.execution;
+import star.simulation_batches;
 
 import std;
 import star.format;
 import star.sector_array_2d;
-
-import star.worker_pool;
 import star.tile_sector_array;
 import star.assets;
 import star.data_stream;
@@ -876,6 +877,115 @@ TEST(CollisionGenerator, MarchingMasksAndSpecialCornersPreserveOrderedShapes) {
         }
         EXPECT_TRUE(sequence.empty());
     }
+}
+
+CollisionKind deterministic_collision_kind(int x, int y) {
+    std::uint32_t hash = static_cast<std::uint32_t>(x) * 0x9e3779b1u +
+                         static_cast<std::uint32_t>(y) * 0x85ebca6bu + 0x27d4eb2fu;
+    hash ^= hash >> 16;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15;
+    hash *= 0x846ca68bu;
+    hash ^= hash >> 16;
+    auto const roll = hash % 16;
+    if (roll < 7)
+        return CollisionKind::None;
+    if (roll < 10)
+        return CollisionKind::Platform;
+    if (roll < 13)
+        return CollisionKind::Dynamic;
+    if (roll < 14)
+        return CollisionKind::Slippery;
+    return CollisionKind::Block;
+}
+
+void expect_same_collision_blocks(List<CollisionBlock> const& actual,
+                                  List<CollisionBlock> const& expected) {
+    ASSERT_EQ(actual.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(actual[i].kind, expected[i].kind);
+        EXPECT_EQ(actual[i].space, expected[i].space);
+        EXPECT_EQ(actual[i].polyBounds, expected[i].polyBounds);
+        EXPECT_EQ(actual[i].poly, expected[i].poly);
+    }
+}
+
+void expect_same_collision_blocks_by_space(List<CollisionBlock> const& observed,
+                                           List<CollisionBlock> const& expected) {
+    Map<Vec2I, List<CollisionBlock>> observedBySpace;
+    for (auto const& block : observed)
+        observedBySpace[block.space].push_back(block);
+    Map<Vec2I, List<CollisionBlock>> expectedBySpace;
+    for (auto const& block : expected)
+        expectedBySpace[block.space].push_back(block);
+    EXPECT_EQ(observedBySpace.size(), expectedBySpace.size());
+    for (auto const& [space, blocks] : expectedBySpace) {
+        SCOPED_TRACE(space[0]);
+        SCOPED_TRACE(space[1]);
+        auto const found = observedBySpace.find(space);
+        ASSERT_NE(found, observedBySpace.end());
+        expect_same_collision_blocks(found->second, blocks);
+    }
+}
+
+TEST(CollisionGenerator, ParallelOutputMatchesSerialAndGathersOnlyOnOwner) {
+    auto const owner = std::this_thread::get_id();
+    ExecutionRuntime runtime("collision parity", 4);
+    SimulationBatches batches(runtime);
+
+    auto makeAccessor = [&](std::atomic<std::size_t>& ownerReads,
+                            std::atomic<std::size_t>& offOwnerReads) {
+        return [&, owner](int x, int y) -> std::expected<CollisionKind, StarException> {
+            if (std::this_thread::get_id() == owner)
+                ++ownerReads;
+            else
+                ++offOwnerReads;
+            return deterministic_collision_kind(x, y);
+        };
+    };
+    std::atomic<std::size_t> serialOwnerReads{0};
+    std::atomic<std::size_t> serialOffOwnerReads{0};
+    std::atomic<std::size_t> parallelOwnerReads{0};
+    std::atomic<std::size_t> parallelOffOwnerReads{0};
+    CollisionGenerator serial;
+    serial.init(makeAccessor(serialOwnerReads, serialOffOwnerReads));
+    CollisionGenerator parallel;
+    parallel.init(makeAccessor(parallelOwnerReads, parallelOffOwnerReads), batches);
+
+    std::array<RectI, 4> const regions = {
+        RectI::with_size({-7, 11}, {32, 32}),
+        RectI::with_size({0, 0}, {64, 32}),
+        RectI::with_size({-1, -1}, {3, 3}),
+        RectI::with_size({5, -3}, {33, 17}),
+    };
+    for (std::size_t index = 0; index < regions.size(); ++index) {
+        SCOPED_TRACE(index);
+        auto const& region = regions[index];
+        auto const reads = static_cast<std::size_t>(region.width() + 4) *
+                           static_cast<std::size_t>(region.height() + 4);
+        serialOwnerReads = 0;
+        serialOffOwnerReads = 0;
+        parallelOwnerReads = 0;
+        parallelOffOwnerReads = 0;
+
+        auto serialBlocks = serial.get_blocks(region);
+        ASSERT_TRUE(serialBlocks) << serialBlocks.error().what();
+        EXPECT_EQ(serialOwnerReads.load(), reads);
+        EXPECT_EQ(serialOffOwnerReads.load(), 0u);
+
+        auto parallelBlocks = parallel.get_blocks(region);
+        ASSERT_TRUE(parallelBlocks) << parallelBlocks.error().what();
+        EXPECT_EQ(parallelOwnerReads.load(), reads);
+        EXPECT_EQ(parallelOffOwnerReads.load(), 0u);
+        expect_same_collision_blocks(*parallelBlocks, *serialBlocks);
+
+        auto repeated = parallel.get_blocks(region);
+        ASSERT_TRUE(repeated) << repeated.error().what();
+        expect_same_collision_blocks(*repeated, *serialBlocks);
+        EXPECT_EQ(parallelOffOwnerReads.load(), 0u);
+    }
+    ASSERT_TRUE(runtime.finish());
 }
 
 using VisitGrid = SectorArray2D<int, 2>;
@@ -1890,6 +2000,103 @@ const GameTestRegistration
         EXPECT_FALSE(tile.collisionCacheDirty);
         EXPECT_TRUE(tile.update_object_collision(CollisionKind::None));
         EXPECT_EQ(tile.get_collision(), CollisionKind::Block);
+    });
+
+const GameTestRegistration
+    PARALLEL_WORLD_COLLISIONS("TileSectorArrayTest",
+                              "ParallelCollisionMatchesSerialWorldPaths", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        RectI const patternRegion(62, 30, 98, 66);
+        RectI const queryRegion(64, 32, 96, 64);
+        CollisionGenerator reference;
+        reference.init([](int x, int y) -> std::expected<CollisionKind, StarException> {
+            return deterministic_collision_kind(x, y);
+        });
+        auto expected = reference.get_blocks(queryRegion);
+        ASSERT_TRUE(expected) << expected.error().what();
+        ASSERT_FALSE(expected->empty());
+        bool sawPlatform = false;
+        bool sawSolid = false;
+        for (auto const& block : *expected) {
+            sawPlatform |= block.kind == CollisionKind::Platform;
+            sawSolid |= block.kind >= CollisionKind::Dynamic;
+        }
+        EXPECT_TRUE(sawPlatform);
+        EXPECT_TRUE(sawSolid);
+
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto server = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(server) << server.error().what();
+        auto closeServer = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto generated = (*server)->generate_region(patternRegion);
+        ASSERT_TRUE(generated) << generated.error().what();
+        for (int x = patternRegion.x_min(); x < patternRegion.x_max(); ++x) {
+            for (int y = patternRegion.y_min(); y < patternRegion.y_max(); ++y) {
+                auto tile = (*server)->modify_server_tile({x, y}, false);
+                ASSERT_TRUE(tile) << tile.error().what();
+                ASSERT_TRUE(*tile);
+                (*tile)->get().update_collision(deterministic_collision_kind(x, y));
+            }
+        }
+        List<CollisionBlock> serverObserved;
+        auto serverBlocks = (*server)->collision_blocks_satisfy(
+            queryRegion,
+            [&](CollisionBlock const& block) -> std::expected<bool, StarException> {
+                serverObserved.push_back(block);
+                return false;
+            });
+        ASSERT_TRUE(serverBlocks) << serverBlocks.error().what();
+        EXPECT_FALSE(*serverBlocks);
+        expect_same_collision_blocks_by_space(serverObserved, *expected);
+
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe =
+            UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
+        ASSERT_TRUE(client) << client.error().what();
+        auto closeClient = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
+        auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
+                                              SpawnTargetPosition(Vec2F(31, 42)), true);
+        ASSERT_TRUE(accepted) << accepted.error().what();
+        ASSERT_TRUE(*accepted);
+        auto start = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(start) << start.error().what();
+        auto started = (*client)->handle_incoming_packets(*start);
+        ASSERT_TRUE(started) << started.error().what();
+        auto acknowledged = (*server)->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID,
+                                                               (*client)->get_outgoing_packets());
+        ASSERT_TRUE(acknowledged) << acknowledged.error().what();
+        ASSERT_TRUE((*client)->in_world());
+
+        auto packet = std::make_shared<TileArrayUpdatePacket>();
+        packet->min = {patternRegion.x_min(), patternRegion.y_min()};
+        NetTile empty;
+        empty.foreground = empty.background = EMPTY_MATERIAL_ID;
+        auto sized = packet->array.set_size({std::size_t(patternRegion.width()),
+                                             std::size_t(patternRegion.height())}, empty);
+        ASSERT_TRUE(sized) << sized.error().what();
+        for (int x = patternRegion.x_min(); x < patternRegion.x_max(); ++x) {
+            for (int y = patternRegion.y_min(); y < patternRegion.y_max(); ++y) {
+                packet->array(x - patternRegion.x_min(), y - patternRegion.y_min()).collision =
+                    deterministic_collision_kind(x, y);
+            }
+        }
+        auto loaded = (*client)->handle_incoming_packets({packet});
+        ASSERT_TRUE(loaded) << loaded.error().what();
+
+        List<CollisionBlock> clientObserved;
+        auto clientBlocks = (*client)->collision_blocks_satisfy(
+            queryRegion, [&](CollisionBlock const& block) -> std::expected<bool, StarException> {
+                clientObserved.push_back(block);
+                return false;
+            });
+        ASSERT_TRUE(clientBlocks) << clientBlocks.error().what();
+        EXPECT_FALSE(*clientBlocks);
+        expect_same_collision_blocks_by_space(clientObserved, *expected);
     });
 
 using FallingMove = std::pair<Vec2I, Vec2I>;

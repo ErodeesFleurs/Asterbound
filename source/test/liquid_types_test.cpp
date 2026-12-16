@@ -46,6 +46,8 @@ import star.lua;
 import star.lua_root;
 import star.world_impl;
 import star.world_lua_bindings;
+import star.execution;
+import star.simulation_batches;
 #include "gtest/gtest.h"
 
 using namespace Star;
@@ -2180,5 +2182,268 @@ const GameTestRegistration LIQUID_READBACK_SCALES(
             }
         }
         testing::Test::RecordProperty("read_write_trace", std::to_string(basin->trace));
+    });
+
+class ParityLiquidBasin final : public CellularLiquidWorld<LiquidId> {
+public:
+    struct Write {
+        Vec2I position;
+        std::optional<LiquidId> liquid;
+        float level;
+        float pressure;
+        bool operator==(Write const&) const = default;
+    };
+    struct Interaction {
+        Vec2I a;
+        LiquidId aLiquid;
+        Vec2I b;
+        LiquidId bLiquid;
+        bool operator==(Interaction const&) const = default;
+    };
+    struct Collision {
+        Vec2I position;
+        LiquidId liquid;
+        Vec2I block;
+        bool operator==(Collision const&) const = default;
+    };
+
+    ParityLiquidBasin(int width, int height)
+        : width(width),
+          height(height),
+          cells(static_cast<std::size_t>(width * height)) {
+        for (auto& cell : cells)
+            cell = CellularLiquidFlowCell<LiquidId>{};
+    }
+
+    Vec2I unique_location(Vec2I const& position) const override {
+        return {(position[0] % width + width) % width, position[1]};
+    }
+
+    std::expected<CellularLiquidCell<LiquidId>, StarException>
+    cell(Vec2I const& position) const override {
+        if (readsBeforeFailure) {
+            if (*readsBeforeFailure == 0) {
+                readsBeforeFailure.reset();
+                return std::unexpected(StarException("Parity basin read failure"));
+            }
+            --*readsBeforeFailure;
+        }
+        ++reads;
+        auto point = unique_location(position);
+        if (point[1] < 0 || point[1] >= height)
+            return CellularLiquidCollisionCell{};
+        return cells[static_cast<std::size_t>(point[1] * width + point[0])];
+    }
+
+    std::expected<void, StarException>
+    set_flow(Vec2I const& position, CellularLiquidFlowCell<LiquidId> const& flow) override {
+        auto point = unique_location(position);
+        if (point[1] < 0 || point[1] >= height)
+            return std::unexpected(StarException("Parity basin flow outside bounds"));
+        auto& target = cells[static_cast<std::size_t>(point[1] * width + point[0])];
+        if (!std::holds_alternative<CellularLiquidFlowCell<LiquidId>>(target)) {
+            ++invalidWrites;
+            return std::unexpected(StarException("Parity basin wrote a non-flow cell"));
+        }
+        writes.push_back(Write{point, flow.liquid, flow.level, flow.pressure});
+        target = flow;
+        return {};
+    }
+
+    std::expected<void, StarException> liquid_interaction(Vec2I const& a, LiquidId aLiquid,
+                                                          Vec2I const& b,
+                                                          LiquidId bLiquid) override {
+        interactions.push_back(Interaction{a, aLiquid, b, bLiquid});
+        return {};
+    }
+
+    std::expected<void, StarException> liquid_collision(Vec2I const& position, LiquidId liquid,
+                                                        Vec2I const& block) override {
+        collisions.push_back(Collision{position, liquid, block});
+        return {};
+    }
+
+    int width;
+    int height;
+    std::vector<CellularLiquidCell<LiquidId>> cells;
+    mutable std::optional<unsigned> readsBeforeFailure;
+    mutable std::size_t reads = 0;
+    std::vector<Write> writes;
+    std::vector<Interaction> interactions;
+    std::vector<Collision> collisions;
+    unsigned invalidWrites = 0;
+};
+
+void expect_liquid_parity(LiquidCellEngine<LiquidId> const& serialEngine,
+                          LiquidCellEngine<LiquidId> const& parallelEngine,
+                          ParityLiquidBasin const& serialBasin,
+                          ParityLiquidBasin const& parallelBasin, LiquidId water,
+                          LiquidId lava) {
+    EXPECT_EQ(serialEngine.active_cells(), parallelEngine.active_cells());
+    EXPECT_EQ(serialEngine.active_cells(water), parallelEngine.active_cells(water));
+    EXPECT_EQ(serialEngine.active_cells(lava), parallelEngine.active_cells(lava));
+    EXPECT_EQ(serialBasin.reads, parallelBasin.reads);
+    EXPECT_EQ(serialBasin.invalidWrites, 0u);
+    EXPECT_EQ(parallelBasin.invalidWrites, 0u);
+    EXPECT_TRUE(serialBasin.writes == parallelBasin.writes);
+    EXPECT_TRUE(serialBasin.interactions == parallelBasin.interactions);
+    EXPECT_TRUE(serialBasin.collisions == parallelBasin.collisions);
+    EXPECT_EQ(serialBasin.cells.size(), parallelBasin.cells.size());
+    for (std::size_t i = 0; i < serialBasin.cells.size() && i < parallelBasin.cells.size(); ++i) {
+        auto const& left = serialBasin.cells[i];
+        auto const& right = parallelBasin.cells[i];
+        auto const leftIndex = left.index();
+        EXPECT_EQ(leftIndex, right.index()) << i;
+        if (leftIndex != right.index())
+            continue;
+        if (std::holds_alternative<CellularLiquidFlowCell<LiquidId>>(left)) {
+            auto const& a = std::get<CellularLiquidFlowCell<LiquidId>>(left);
+            auto const& b = std::get<CellularLiquidFlowCell<LiquidId>>(right);
+            EXPECT_EQ(a.liquid, b.liquid) << i;
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(a.level),
+                      std::bit_cast<std::uint32_t>(b.level)) << i;
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(a.pressure),
+                      std::bit_cast<std::uint32_t>(b.pressure)) << i;
+        } else if (std::holds_alternative<CellularLiquidSourceCell<LiquidId>>(left)) {
+            auto const& a = std::get<CellularLiquidSourceCell<LiquidId>>(left);
+            auto const& b = std::get<CellularLiquidSourceCell<LiquidId>>(right);
+            EXPECT_EQ(a.liquid, b.liquid) << i;
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(a.pressure),
+                      std::bit_cast<std::uint32_t>(b.pressure)) << i;
+        }
+    }
+}
+
+const GameTestRegistration LIQUID_PARALLEL_PARITY(
+    "LiquidEngine", "ParallelPressureBatchesMatchSerial", [](GameTest& fixture) {
+        auto database = fixture.root().content().get<LiquidsDatabase>();
+        ASSERT_TRUE(database) << database.error().what();
+        auto water = (*database)->liquid_id("water");
+        ASSERT_TRUE(water) << water.error().what();
+        auto lava = (*database)->liquid_id("lava");
+        ASSERT_TRUE(lava) << lava.error().what();
+        auto parameters = (*database)->liquid_engine_parameters();
+        parameters.minimumLiquidLevel = 0;
+        constexpr std::uint64_t SEED = 43;
+
+        {
+            SCOPED_TRACE("large basin");
+            constexpr int WIDTH = 64;
+            constexpr int HEIGHT = 24;
+            auto makeBasin = [&] {
+                auto basin = std::make_shared<ParityLiquidBasin>(WIDTH, HEIGHT);
+                for (int y = 0; y < HEIGHT; ++y) {
+                    for (int x = 0; x < WIDTH; ++x) {
+                        auto index = static_cast<std::size_t>(y * WIDTH + x);
+                        if (y == 0) {
+                            if (x == 8)
+                                basin->cells[index] =
+                                    CellularLiquidSourceCell<LiquidId>{*water, 1.0f};
+                            else if (x == WIDTH - 8)
+                                basin->cells[index] =
+                                    CellularLiquidSourceCell<LiquidId>{*lava, 1.0f};
+                            else
+                                basin->cells[index] = CellularLiquidCollisionCell{};
+                            continue;
+                        }
+                        if ((x * 7 + y * 11) % 31 == 0)
+                            continue;
+                        auto liquid = x < WIDTH / 2 ? *water : *lava;
+                        float level =
+                            0.35f + static_cast<float>((x * 13 + y * 7) % 13) * 0.09f;
+                        float pressure =
+                            0.1f + static_cast<float>((x * 5 + y * 3) % 9) * 0.17f;
+                        basin->cells[index] =
+                            CellularLiquidFlowCell<LiquidId>{liquid, level, pressure};
+                    }
+                }
+                return basin;
+            };
+            ExecutionRuntime runtime("liquid parity", 2);
+            SimulationBatches batches(runtime);
+            auto serialBasin = makeBasin();
+            auto parallelBasin = makeBasin();
+            LiquidCellEngine<LiquidId> serialEngine(SEED, parameters, serialBasin);
+            LiquidCellEngine<LiquidId> parallelEngine(SEED, parameters, parallelBasin, batches);
+            serialEngine.set_liquid_tick_delta(*lava, 2);
+            parallelEngine.set_liquid_tick_delta(*lava, 2);
+            auto region = RectI(0, 1, WIDTH, HEIGHT);
+            for (unsigned tick = 0; tick < 8; ++tick) {
+                SCOPED_TRACE(tick);
+                serialEngine.visit_region(region);
+                parallelEngine.visit_region(region);
+                auto serialUpdated = serialEngine.update();
+                ASSERT_TRUE(serialUpdated) << serialUpdated.error().what();
+                auto parallelUpdated = parallelEngine.update();
+                ASSERT_TRUE(parallelUpdated) << parallelUpdated.error().what();
+                EXPECT_GT(serialEngine.active_cells(), 512u);
+                expect_liquid_parity(serialEngine, parallelEngine, *serialBasin,
+                                     *parallelBasin, *water, *lava);
+            }
+        }
+
+        {
+            SCOPED_TRACE("lazy read failure");
+            constexpr int WIDTH = 300;
+            constexpr int HEIGHT = 2;
+            ExecutionRuntime runtime("liquid failure parity", 2);
+            SimulationBatches batches(runtime);
+            auto makeBasin = [&] {
+                auto basin = std::make_shared<ParityLiquidBasin>(WIDTH, HEIGHT);
+                for (int x = 0; x < WIDTH; ++x) {
+                    basin->cells[static_cast<std::size_t>(x)] =
+                        CellularLiquidFlowCell<LiquidId>{*water, 1.0f, 0.5f};
+                    basin->cells[static_cast<std::size_t>(WIDTH + x)] =
+                        CellularLiquidCollisionCell{};
+                }
+                return basin;
+            };
+            auto serialBasin = makeBasin();
+            auto parallelBasin = makeBasin();
+            LiquidCellEngine<LiquidId> serialEngine(SEED, parameters, serialBasin);
+            LiquidCellEngine<LiquidId> parallelEngine(SEED, parameters, parallelBasin, batches);
+            auto region = RectI(0, 0, WIDTH, 1);
+            serialEngine.visit_region(region);
+            parallelEngine.visit_region(region);
+            ASSERT_TRUE(serialEngine.update());
+            ASSERT_TRUE(parallelEngine.update());
+            ASSERT_EQ(serialEngine.active_cells(), static_cast<std::size_t>(WIDTH));
+            ASSERT_EQ(parallelEngine.active_cells(), static_cast<std::size_t>(WIDTH));
+            for (int x = 0; x < WIDTH; ++x) {
+                serialBasin->cells[static_cast<std::size_t>(WIDTH + x)] =
+                    CellularLiquidFlowCell<LiquidId>{*water, 0.75f, 2.0f};
+                parallelBasin->cells[static_cast<std::size_t>(WIDTH + x)] =
+                    CellularLiquidFlowCell<LiquidId>{*water, 0.75f, 2.0f};
+            }
+            constexpr unsigned APPLIED_BEFORE_FAILURE = 271;
+            serialBasin->readsBeforeFailure =
+                static_cast<unsigned>(WIDTH) + APPLIED_BEFORE_FAILURE;
+            parallelBasin->readsBeforeFailure =
+                static_cast<unsigned>(WIDTH) + APPLIED_BEFORE_FAILURE;
+            auto serialFailed = serialEngine.update();
+            ASSERT_FALSE(serialFailed);
+            auto parallelFailed = parallelEngine.update();
+            ASSERT_FALSE(parallelFailed);
+            EXPECT_EQ(serialFailed.error().what(), parallelFailed.error().what());
+            expect_liquid_parity(serialEngine, parallelEngine, *serialBasin, *parallelBasin,
+                                 *water, *lava);
+            // Only working cells have changed. No flows publish until finish_physics_.
+            EXPECT_TRUE(serialBasin->writes.empty());
+            EXPECT_TRUE(parallelBasin->writes.empty());
+            EXPECT_EQ(serialBasin->readsBeforeFailure, std::nullopt);
+            EXPECT_EQ(parallelBasin->readsBeforeFailure, std::nullopt);
+            for (unsigned tick = 0; tick < 3; ++tick) {
+                SCOPED_TRACE(tick);
+                serialEngine.visit_region(region);
+                parallelEngine.visit_region(region);
+                auto serialRecovered = serialEngine.update();
+                ASSERT_TRUE(serialRecovered) << serialRecovered.error().what();
+                auto parallelRecovered = parallelEngine.update();
+                ASSERT_TRUE(parallelRecovered) << parallelRecovered.error().what();
+                EXPECT_GT(serialEngine.active_cells(), 256u);
+                expect_liquid_parity(serialEngine, parallelEngine, *serialBasin,
+                                     *parallelBasin, *water, *lava);
+            }
+        }
     });
 }  // namespace

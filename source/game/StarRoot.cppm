@@ -13,6 +13,7 @@ import star.persistence_runtime;
 import star.root_base;
 import star.engine_kernel;
 import star.execution;
+import star.simulation_batches;
 import star.resource_loader;
 import star.resource_budget;
 import star.task;
@@ -204,6 +205,10 @@ public:
         return songbookSynchronization_;
     }
     [[nodiscard]] std::expected<std::reference_wrapper<WorkerPool>, StarException> workers();
+    [[nodiscard]] SimulationBatches simulation_batches() const& {
+        return SimulationBatches(kernel_.execution());
+    }
+    SimulationBatches simulation_batches() const&& = delete;
     [[nodiscard]] std::expected<bool, StarException> humanoid_head_rotation_enabled();
 private:
     friend class ContentRuntime;

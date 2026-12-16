@@ -157,7 +157,8 @@ std::expected<void, StarException> WorldClient::initialize_(ContentSnapshot cons
     collisionGenerator_.init(
         [&self = *this](int x, int y) -> std::expected<CollisionKind, StarException> {
             return self.effective_collision_({x, y}, self.worldState_.tiles->tile({x, y}));
-        });
+        },
+        this->root().simulation_batches());
 
     if (auto configured = presentation_.configure_effects(root(), **assets, clientConfig_);
         !configured)
@@ -232,7 +233,8 @@ std::expected<void, StarException> WorldClient::initialize_(ClientSubWorldId sub
     collisionGenerator_.init(
         [&self = *this](int x, int y) -> std::expected<CollisionKind, StarException> {
             return self.effective_collision_({x, y}, self.worldState_.tiles->tile({x, y}));
-        });
+        },
+        this->root().simulation_batches());
 
     auto batchDuration = clientConfig_.get_float("damageNotificationBatchDuration");
     if (!batchDuration)

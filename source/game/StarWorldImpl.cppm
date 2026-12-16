@@ -216,7 +216,7 @@ requires std::invocable<KindFor&, Vec2I const&, typename Tiles::Tile const&> &&
 // The result borrows either the catalog or the caller's combined storage.
 [[nodiscard]]
 inline std::expected<std::reference_wrapper<TileDamageParameters const>, StarException>
-tile_damage_parameters(MaterialDatabase const& materials, WorldTile const& tile, TileLayer layer,
+tile_damage_parameters(MaterialDatabase const& materials, MaterialId target, ModId mod,
                        TileDamageType damageType, std::optional<TileDamageParameters>& combined);
 template <typename Tiles>
 concept damage_tile_source =
@@ -523,10 +523,8 @@ colliding_tiles_along_line(WorldGeometry const& geometry, Tiles const& tiles, Ve
 }
 
 inline std::expected<std::reference_wrapper<TileDamageParameters const>, StarException>
-tile_damage_parameters(MaterialDatabase const& materials, WorldTile const& tile, TileLayer layer,
+tile_damage_parameters(MaterialDatabase const& materials, MaterialId target, ModId mod,
                        TileDamageType damageType, std::optional<TileDamageParameters>& combined) {
-    auto target = tile.material(layer);
-    auto mod = tile.mod(layer);
     if (!is_real_mod(mod) || tile_damage_is_penetrating(damageType))
         return materials.material_damage_parameters(target);
     auto breaksWithTile = materials.mod_breaks_with_tile(mod);
@@ -556,8 +554,9 @@ damage_would_destroy(ContentSnapshot const& content, TileSectorArray& tileSector
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         std::optional<TileDamageParameters> combined;
-        auto damageParameters =
-            tile_damage_parameters(**materials, tile->get(), layer, tileDamage.type, combined);
+        auto damageParameters = tile_damage_parameters(**materials, tile->get().material(layer),
+                                                       tile->get().mod(layer), tileDamage.type,
+                                                       combined);
         if (!damageParameters)
             return std::unexpected(std::move(damageParameters.error()));
         auto const& damage = layer == TileLayer::Foreground ? tile->get().foregroundDamage

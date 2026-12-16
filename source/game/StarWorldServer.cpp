@@ -103,6 +103,7 @@ import star.world_server;
 import star.world_services;
 import star.world_simulation;
 import star.simulation_graph;
+import star.simulation_batches;
 import star.world_storage;
 import star.world_structure;
 import star.world_template;
@@ -2070,8 +2071,8 @@ WorldServer::replace_tile_(ContentSnapshot const& content, Vec2I pos,
     }
 
     std::optional<TileDamageParameters> combined;
-    auto parameters =
-        world_impl::tile_damage_parameters(**materials, target, layer, tileDamage.type, combined);
+    auto parameters = world_impl::tile_damage_parameters(**materials, target.material(layer),
+                                                        oldMod, tileDamage.type, combined);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     auto& status =
@@ -2287,14 +2288,13 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                 if (!materials)
                     return std::unexpected(std::move(materials.error()));
                 std::optional<TileDamageParameters> combined;
-                auto damageParameters =
-                    world_impl::tile_damage_parameters(**materials, tile->get(), layer,
-                                                       tileDamage.type, combined);
+                auto const material = tile->get().material(layer);
+                auto damageParameters = world_impl::tile_damage_parameters(
+                    **materials, material, tile->get().mod(layer), tileDamage.type, combined);
                 if (!damageParameters)
                     return std::unexpected(std::move(damageParameters.error()));
 
                 bool const foreground = layer == TileLayer::Foreground;
-                auto const material = tile->get().material(layer);
                 if (is_real_material(material) &&
                     (foreground ? !tile->get().rootSource || damagedEntities.empty()
                                 : layer == TileLayer::Background)) {
@@ -2836,7 +2836,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     collisionGenerator_.init(
         [&world = *this](int x, int y) -> std::expected<CollisionKind, StarException> {
             return world.worldState_.tiles->tile({x, y}).get_collision();
-        });
+        },
+        root.simulation_batches());
 
     auto settings = serverConfig_.query("interpolationSettings.normal");
     if (!settings)
@@ -2857,7 +2858,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     liquidEngine_ =
         std::make_shared<LiquidCellEngine<LiquidId>>(liquidSeed,
                                                      physicsLiquids_->liquid_engine_parameters(),
-                                                     std::move(*liquidWorld));
+                                                     std::move(*liquidWorld),
+                                                     root.simulation_batches());
     set_liquid_rates_();
 
     auto fallingWorld = FallingBlocksWorld::create(*this);
@@ -3685,15 +3687,15 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
     if (!materials)
         return std::unexpected(std::move(materials.error()));
 
-    auto recoverDamage = [&materials,
-                          dt](WorldTile const& tile, TileLayer layer,
-                              TileDamageStatus& damage) -> std::expected<void, StarException> {
-        if (!is_real_material(tile.material(layer))) {
+    auto recoverDamage = [&catalog = **materials, dt](MaterialId material, ModId mod,
+                                                      TileDamageStatus& damage)
+        -> std::expected<void, StarException> {
+        if (!is_real_material(material)) {
             damage.reset();
             return {};
         }
         std::optional<TileDamageParameters> combined;
-        auto parameters = world_impl::tile_damage_parameters(**materials, tile, layer,
+        auto parameters = world_impl::tile_damage_parameters(catalog, material, mod,
                                                              damage.damage_type(), combined);
         if (!parameters)
             return std::unexpected(std::move(parameters.error()));
@@ -3701,7 +3703,60 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
         return {};
     };
 
-    for (auto pos : damagedBlocks_.values()) {
+    // Each wrapped position occurs once. Destruction can run scripts, change other
+    // tiles and spawn drops, so it is a barrier, never part of a recovery batch.
+    auto positions = damagedBlocks_.values();
+    auto batches = root().simulation_batches();
+    constexpr std::size_t GRAIN = 128;
+    struct Repair {
+        MaterialId material;
+        ModId mod;
+        std::expected<TileDamageStatus, StarException> status;
+    };
+    std::vector<Repair> repairs;
+    std::size_t cursor = 0;
+    std::size_t nextBatch = 0;
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+        if (i == nextBatch && batches.parallel(positions.size() - i, GRAIN)) {
+            cursor = 0;
+            repairs.clear();
+            for (; nextBatch < positions.size(); ++nextBatch) {
+                auto loaded = worldState_.tiles->modify_tile(positions[nextBatch]);
+                if (!loaded)
+                    continue;
+                auto const& source = loaded->get();
+                if (source.foregroundDamage.dead() || source.backgroundDamage.dead()) {
+                    ++nextBatch;  // Both layers of this tile must use live state.
+                    break;
+                }
+                if (repairs.empty())
+                    repairs.reserve(std::min<std::size_t>(positions.size() - i, 1024));
+                if (source.foregroundDamage.damaged())
+                    repairs.push_back({source.foreground, source.foregroundMod,
+                                       source.foregroundDamage});
+                if (source.backgroundDamage.damaged())
+                    repairs.push_back({source.background, source.backgroundMod,
+                                       source.backgroundDamage});
+            }
+            auto compute = [&](std::size_t begin, std::size_t end, std::size_t)
+                -> std::expected<void, StarException> {
+                for (auto j = begin; j < end; ++j) {
+                    auto& repair = repairs[j];
+                    auto result = recoverDamage(repair.material, repair.mod, *repair.status);
+                    if (!result) {
+                        // Commit the valid prefix, including a successful foreground
+                        // when only the background failed, in the owner loop below.
+                        repair.status = std::unexpected(std::move(result.error()));
+                        break;
+                    }
+                }
+                return {};
+            };
+            if (auto computed = batches.run(repairs.size(), GRAIN, compute); !computed)
+                return computed;
+        }
+
+        auto pos = positions[i];
         auto tile = worldState_.tiles->modify_tile(pos);
         if (!tile) {
             damagedBlocks_.remove(pos);
@@ -3726,9 +3781,16 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
                         return std::unexpected(std::move(added.error()));
                 }
             } else if (damage.damaged()) {
-                auto recovered = recoverDamage(tile->get(), layer, damage);
-                if (!recovered)
-                    return std::unexpected(std::move(recovered.error()));
+                if (cursor < repairs.size()) {
+                    auto& status = repairs[cursor++].status;
+                    if (!status)
+                        return std::unexpected(std::move(status.error()));
+                    damage = *status;
+                } else if (auto result = recoverDamage(tile->get().material(layer),
+                                                       tile->get().mod(layer), damage);
+                           !result) {
+                    return result;
+                }
                 replication_.queue_tile_damage(*worldState_.tiles, pos, layer);
             }
         }

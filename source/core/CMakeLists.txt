@@ -47,6 +47,7 @@ target_sources (star_modules PUBLIC FILE_SET CXX_MODULES
           StarUuid.cppm StarHostAddress.cppm StarSocket.cppm StarTcp.cppm
           StarWorkerPool.cppm StarOptionParser.cppm StarNumericOption.cppm StarShellParser.cppm
           StarExecution.cppm StarTask.cppm StarOwnerScheduler.cppm StarEngineKernel.cppm
+          StarSimulationBatches.cppm
           StarJsonPath.cppm
           StarJsonParser.cppm StarJsonBuilder.cppm StarFormattedJson.cppm
           StarRpcPromise.cppm StarJsonRpc.cppm

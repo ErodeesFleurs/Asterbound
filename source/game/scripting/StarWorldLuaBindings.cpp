@@ -63,6 +63,8 @@ import star.btree_database;
 
 import star.utility_lua_bindings;
 import star.lua_root;
+import star.root;
+import star.simulation_batches;
 
 import star.lua_actor_movement_component;
 import star.item;
@@ -582,6 +584,14 @@ auto const ENTITY_BOUND_MODE_NAMES =
 template <typename EntityT>
 using Selector = std::function<std::expected<bool, StarException>(std::shared_ptr<EntityT> const&)>;
 
+constexpr std::size_t ENTITY_QUERY_BATCH_GRAIN = 32;
+
+struct EntityQueryGeometrySnapshot {
+    Vec2F position;
+    RectF bounds;
+    bool matched = false;
+};
+
 template <typename EntityT>
 [[nodiscard]] std::expected<LuaTable, StarException>
 entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
@@ -687,8 +697,9 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
     auto order = std::move(*orderResult);
 
     auto geometry = world.geometry();
+    auto batches = world.root().simulation_batches();
 
-    auto innerSelector =
+    auto ownerAccepts =
         [&](std::shared_ptr<EntityT> const& entity) -> std::expected<bool, StarException> {
         if (selector) {
             auto selectedResult = selector(entity);
@@ -718,80 +729,77 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 return false;
         }
 
-        if (globalQuery)
-            return true;
+        return true;
+    };
 
-        auto position = entity->position();
+    auto snapshotGeometry = [&](EntityT const& entity) -> EntityQueryGeometrySnapshot {
+        auto position = entity.position();
+        RectF bounds = RectF::null();
         if (boundMode == EntityBoundMode::MetaBoundBox) {
             // If using MetaBoundBox, the regular line / box query methods already
             // enforce collision with MetaBoundBox
             if (radiusQuery)
-                return geometry.rect_intersects_circle(entity->meta_bound_box().translated(
-                                                           position),
-                                                       radiusQuery->first, radiusQuery->second);
+                bounds = entity.meta_bound_box().translated(position);
         } else if (boundMode == EntityBoundMode::CollisionArea) {
             // Collision area queries either query based on the collision area if
             // that's given, or as a fallback the regular bound box.
-            auto collisionArea = entity->collision_area();
-            if (collisionArea.is_null())
-                collisionArea = entity->meta_bound_box();
-            collisionArea.translate(position);
+            bounds = entity.collision_area();
+            if (bounds.is_null())
+                bounds = entity.meta_bound_box();
+            bounds.translate(position);
+        }
+        return {position, bounds};
+    };
 
-            if (lineQuery)
-                return geometry.line_intersects_rect(*lineQuery, collisionArea);
-            if (polyQuery)
-                return geometry.poly_intersects_poly(*polyQuery, PolyF(collisionArea));
-            if (rectQuery)
-                return geometry.rect_intersects_rect(*rectQuery, collisionArea);
+    auto geometryMatches = [&](EntityQueryGeometrySnapshot const& snapshot)
+        -> std::expected<bool, StarException> {
+        if (boundMode == EntityBoundMode::MetaBoundBox) {
             if (radiusQuery)
-                return geometry.rect_intersects_circle(collisionArea, radiusQuery->first,
+                return geometry.rect_intersects_circle(snapshot.bounds, radiusQuery->first,
+                                                       radiusQuery->second);
+        } else if (boundMode == EntityBoundMode::CollisionArea) {
+            if (lineQuery)
+                return geometry.line_intersects_rect(*lineQuery, snapshot.bounds);
+            if (polyQuery)
+                return geometry.poly_intersects_poly(*polyQuery, PolyF(snapshot.bounds));
+            if (rectQuery)
+                return geometry.rect_intersects_rect(*rectQuery, snapshot.bounds);
+            if (radiusQuery)
+                return geometry.rect_intersects_circle(snapshot.bounds, radiusQuery->first,
                                                        radiusQuery->second);
         } else if (boundMode == EntityBoundMode::Position) {
             if (lineQuery)
-                return geometry.line_intersects_rect(*lineQuery, RectF(position, position));
+                return geometry.line_intersects_rect(*lineQuery,
+                                                     RectF(snapshot.position, snapshot.position));
             if (polyQuery)
-                return geometry.poly_contains(*polyQuery, position);
+                return geometry.poly_contains(*polyQuery, snapshot.position);
             if (rectQuery)
-                return geometry.rect_contains(*rectQuery, position);
+                return geometry.rect_contains(*rectQuery, snapshot.position);
             if (radiusQuery)
-                return geometry.diff(radiusQuery->first, position).magnitude() <=
+                return geometry.diff(radiusQuery->first, snapshot.position).magnitude() <=
                        radiusQuery->second;
         }
 
         return true;
     };
 
+    auto innerSelector =
+        [&](std::shared_ptr<EntityT> const& entity) -> std::expected<bool, StarException> {
+        auto ownerResult = ownerAccepts(entity);
+        if (!ownerResult)
+            return std::unexpected(std::move(ownerResult.error()));
+        if (!*ownerResult)
+            return false;
+        if (globalQuery)
+            return true;
+        return geometryMatches(snapshotGeometry(*entity));
+    };
+
     List<std::shared_ptr<EntityT>> entities;
 
-    if (lineQuery) {
-        auto queriedResult =
-            world.line_query<EntityT>(lineQuery->min(), lineQuery->max(), innerSelector);
-        if (!queriedResult)
-            return std::unexpected(std::move(queriedResult.error()));
-        auto queried = std::move(*queriedResult);
-        entities = std::move(queried);
-    } else if (polyQuery) {
-        auto queriedResult = world.query<EntityT>(polyQuery->bounding_box(), innerSelector);
-        if (!queriedResult)
-            return std::unexpected(std::move(queriedResult.error()));
-        auto queried = std::move(*queriedResult);
-        entities = std::move(queried);
-    } else if (rectQuery) {
-        auto queriedResult = world.query<EntityT>(*rectQuery, innerSelector);
-        if (!queriedResult)
-            return std::unexpected(std::move(queriedResult.error()));
-        auto queried = std::move(*queriedResult);
-        entities = std::move(queried);
-    } else if (radiusQuery) {
-        RectF region(radiusQuery->first - Vec2F::filled(radiusQuery->second),
-                     radiusQuery->first + Vec2F::filled(radiusQuery->second));
-        auto queriedResult = world.query<EntityT>(region, innerSelector);
-        if (!queriedResult)
-            return std::unexpected(std::move(queriedResult.error()));
-        auto queried = std::move(*queriedResult);
-        entities = std::move(queried);
-    } else {
-        // global query
+    if (globalQuery) {
+        // Global queries have no geometric stage, so keep the native traversal
+        // callback on the owner to preserve its error context and callback order.
         auto queried = world.for_all_entities(
             [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
                 if (auto ofType = as<EntityT>(entity)) {
@@ -806,6 +814,71 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
             });
         if (!queried)
             return std::unexpected(std::move(queried.error()));
+    } else {
+        // A selector can remove future candidates or fail mid-traversal. Only
+        // defer pure geometry; keep type and ID checks inside the broad phase.
+        bool const defer = !selector && !callScript &&
+                           (boundMode != EntityBoundMode::MetaBoundBox || radiusQuery);
+        auto filter = [&](std::shared_ptr<EntityT> const& entity) {
+            return defer ? ownerAccepts(entity) : innerSelector(entity);
+        };
+        auto query = [&] {
+            if (lineQuery)
+                return world.line_query<EntityT>(lineQuery->min(), lineQuery->max(), filter);
+            if (polyQuery)
+                return world.query<EntityT>(polyQuery->bounding_box(), filter);
+            if (rectQuery)
+                return world.query<EntityT>(*rectQuery, filter);
+            auto extent = Vec2F::filled(radiusQuery->second);
+            return world.query<EntityT>(RectF(radiusQuery->first - extent,
+                                              radiusQuery->first + extent), filter);
+        };
+        auto queried = query();
+        if (!queried)
+            return std::unexpected(std::move(queried.error()));
+        entities = std::move(*queried);
+        if (defer) {
+            auto kept = entities.begin();
+            auto keep = [&](auto current) {
+                if (kept != current)
+                    *kept = std::move(*current);
+                ++kept;
+            };
+            if (batches.parallel(entities.size(), ENTITY_QUERY_BATCH_GRAIN)) {
+                List<EntityQueryGeometrySnapshot> snapshots;
+                snapshots.reserve(entities.size());
+                for (auto const& entity : entities)
+                    snapshots.push_back(snapshotGeometry(*entity));
+                auto compute = [&](std::size_t first, std::size_t last, std::size_t)
+                    -> std::expected<void, StarException> {
+                    for (auto i = first; i < last; ++i) {
+                        auto match = geometryMatches(snapshots[i]);
+                        if (!match)
+                            return std::unexpected(std::move(match.error()));
+                        snapshots[i].matched = *match;
+                    }
+                    return {};
+                };
+                if (auto result = batches.run(snapshots.size(), ENTITY_QUERY_BATCH_GRAIN, compute);
+                    !result)
+                    return std::unexpected(std::move(result.error()));
+                auto current = entities.begin();
+                for (auto const& snapshot : snapshots) {
+                    if (snapshot.matched)
+                        keep(current);
+                    ++current;
+                }
+            } else {
+                for (auto it = entities.begin(); it != entities.end(); ++it) {
+                    auto match = geometryMatches(snapshotGeometry(**it));
+                    if (!match)
+                        return std::unexpected(std::move(match.error()));
+                    if (*match)
+                        keep(it);
+                }
+            }
+            entities.erase(kept, entities.end());
+        }
     }
 
     if (order) {
@@ -819,10 +892,35 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 nearestPosition = rectQuery->center();
             else if (radiusQuery)
                 nearestPosition = radiusQuery->first;
-            sort_by_key(entities, [&world,
-                                   nearestPosition](std::shared_ptr<EntityT> const& entity) {
-                return world.geometry().diff(entity->position(), nearestPosition).magnitude();
-            });
+            auto const orderGeometry = world.geometry();
+            if (!globalQuery && batches.parallel(entities.size(), ENTITY_QUERY_BATCH_GRAIN)) {
+                struct DistanceKey {
+                    Vec2F position;
+                    float distance;
+                };
+                List<DistanceKey> keys;
+                keys.reserve(entities.size());
+                for (auto const& entity : entities)
+                    keys.push_back({entity->position(), 0.f});
+                auto compute = [&](std::size_t first, std::size_t last, std::size_t)
+                    -> std::expected<void, StarException> {
+                    for (auto i = first; i < last; ++i)
+                        keys[i].distance =
+                            orderGeometry.diff(keys[i].position, nearestPosition).magnitude();
+                    return {};
+                };
+                if (auto result = batches.run(keys.size(), ENTITY_QUERY_BATCH_GRAIN, compute);
+                    !result)
+                    return std::unexpected(std::move(result.error()));
+                // The existing key sort reads once in input order and determines tie order.
+                sort_by_key(entities, [&, index = std::size_t{0}](auto const&) mutable {
+                    return keys[index++].distance;
+                });
+            } else {
+                sort_by_key(entities, [&](auto const& entity) {
+                    return orderGeometry.diff(entity->position(), nearestPosition).magnitude();
+                });
+            }
         } else if (*order == "random") {
             world.services().random.shuffle(entities);
         } else {

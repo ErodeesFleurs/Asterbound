@@ -186,6 +186,15 @@ struct WorldServerTestAccess {
     using Timing = WorldServer::UpdateTiming;
     using Limit = WorldServer::ProcessingLimit;
 
+    static List<Vec2I> damage_order(WorldServer const& world) {
+        return world.damagedBlocks_.values();
+    }
+
+    static std::expected<void, StarException> recover_blocks(WorldServer& world, float dt) {
+        auto binding = world.root().content().pin();
+        return world.update_damaged_blocks_(binding.snapshot(), dt);
+    }
+
     static std::expected<void, StarException>
     snapshot_region(WorldServer& world, std::initializer_list<ConnectionId> observers,
                     Vec2F position) {
@@ -1682,6 +1691,55 @@ const GameTestRegistration ROOTED_TILE_DAMAGE_BATCH(
         EXPECT_EQ((*supportTile)->get().foreground, *dirt);
         EXPECT_TRUE((*supportTile)->get().foregroundDamage.healthy());
         EXPECT_EQ(world.entity_ids().size(), 3u);  // Plant and two native PlantDrops.
+    });
+
+const GameTestRegistration BATCHED_TILE_DAMAGE_RECOVERY(
+    "WorldServerTileDamage", "LargeRecoveryCommitsOnlyThePrefixBeforeABadBackground",
+    [](GameTest& fixture) {
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1024, 1024}, {18, 18})));
+        auto materials = fixture.root().content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        auto parameters = (*materials)->material_damage_parameters(*dirt);
+        ASSERT_TRUE(parameters);
+        auto const& rules = parameters->get();
+        auto const dt = 0.05f / rules.recovery_fraction(1.f);
+        auto const hit = blockish_hit(rules, 0.5f);
+        List<Vec2I> positions;
+        for (int x = 1024; x < 1042; ++x) {
+            for (int y = 1024; y < 1042; ++y) {
+                positions.emplace_back(x, y);
+                auto tile = world.modify_server_tile({x, y});
+                ASSERT_TRUE(tile && *tile);
+                (*tile)->get().foreground = (*tile)->get().background = *dirt;
+            }
+        }
+        for (auto layer : {TileLayer::Foreground, TileLayer::Background})
+            ASSERT_EQ(world.damage_tiles(positions, layer, {}, hit), TileDamageResult::Normal);
+        auto order = WorldServerTestAccess::damage_order(world);
+        ASSERT_EQ(order.size(), positions.size());
+        MaterialId missing = 0;
+        while (is_real_material(missing) && (*materials)->is_valid_material_id(missing))
+            ++missing;
+        ASSERT_TRUE(is_real_material(missing));
+        auto split = order.size() / 2;
+        auto invalid = world.modify_server_tile(order[split]);
+        ASSERT_TRUE(invalid && *invalid);
+        (*invalid)->get().background = missing;
+        ASSERT_FALSE(WorldServerTestAccess::recover_blocks(world, dt));
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            auto const& tile = world.get_server_tile(order[i]).value().get();
+            EXPECT_FLOAT_EQ(tile.foregroundDamage.damage_percentage(), i <= split ? 0.45f : 0.5f);
+            EXPECT_FLOAT_EQ(tile.backgroundDamage.damage_percentage(), i < split ? 0.45f : 0.5f);
+        }
+        (*invalid)->get().background = *dirt;
+        ASSERT_TRUE(WorldServerTestAccess::recover_blocks(world, dt * 12));
+        EXPECT_TRUE(WorldServerTestAccess::damage_order(world).empty());
     });
 
 const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(

@@ -1,5 +1,6 @@
 import std;
 import star.execution;
+import star.simulation_batches;
 import star.format;
 import star.string;
 import star.unique_function;
@@ -12,6 +13,63 @@ using namespace Star;
 namespace {
 ExecutionResult succeed(std::stop_token) {
     return ExecutionStatus::Succeeded;
+}
+
+TEST(SimulationBatches, CoversUnevenRangesAndRunsNestedWorkOnSingleWorker) {
+    ExecutionRuntime runtime("simulation", 1);
+    SimulationBatches batches(runtime);
+    auto const owner = std::this_thread::get_id();
+    std::array<unsigned, 37> values{};
+    std::array<std::thread::id, 3> threads{};
+    auto result = batches.run(values.size(), 10, [&](auto first, auto last, auto slot) {
+        threads[slot] = std::this_thread::get_id();
+        return batches.run(last - first, 3, [&](auto from, auto to, auto)
+                              -> std::expected<void, StarException> {
+            for (auto i = from; i < to; ++i)
+                values[first + i] += slot + 1;
+            return {};
+        });
+    });
+    ASSERT_TRUE(result) << result.error().what();
+    EXPECT_EQ(threads[0], owner);
+    EXPECT_NE(threads[1], owner);
+    EXPECT_EQ(threads[1], threads[2]);
+    for (unsigned i = 0; i < values.size(); ++i)
+        EXPECT_EQ(values[i], i < 13 ? 1u : i < 25 ? 2u : 3u);
+}
+
+TEST(SimulationBatches, DrainsBorrowedWorkAndReturnsFirstLogicalFailure) {
+    ExecutionRuntime runtime("ordered", 2);
+    SimulationBatches batches(runtime);
+    std::binary_semaphore later{0};
+    std::array<bool, 4> finished{};
+    auto result = batches.run(40, 10, [&](auto, auto, auto slot)
+                                  -> std::expected<void, StarException> {
+        if (slot == 1 && !later.try_acquire_for(std::chrono::seconds(5)))
+            return std::unexpected(StarException("worker did not run concurrently"));
+        finished[slot] = true;
+        if (slot == 2) {
+            later.release();
+            return std::unexpected(StarException("second"));
+        }
+        if (slot == 1)
+            return std::unexpected(StarException("first"));
+        return {};
+    });
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().what(), StarException("first").what());
+    EXPECT_TRUE(std::ranges::all_of(finished, std::identity{}));
+    ASSERT_TRUE(runtime.finish());
+    unsigned calls = 0;
+    auto increment = [&](auto, auto, auto) -> std::expected<void, StarException> {
+        ++calls;
+        return {};
+    };
+    EXPECT_FALSE(batches.run(40, 10, increment));
+    EXPECT_TRUE(batches.run(0, 10, increment));
+    EXPECT_EQ(calls, 0u);
+    EXPECT_TRUE(batches.run(19, 10, increment));
+    EXPECT_EQ(calls, 1u);
 }
 
 TEST(ExecutionScope, JoinsDescendantsAndKeepsSubmissionOrderOnFailure) {

@@ -4,6 +4,7 @@ import star.list;
 import star.format;
 import star.collision_block;
 import star.multi_array;
+import star.simulation_batches;
 
 import std;
 
@@ -30,20 +31,25 @@ public:
     using CollisionKindAccessor =
         std::function<std::expected<CollisionKind, StarException>(int, int)>;
 
-    void init(CollisionKindAccessor accessor);
+    // Geometry generation reads only the immutable gathered collision buffer;
+    // the accessor itself always runs on the calling owner thread.
+    void init(CollisionKindAccessor accessor, SimulationBatches batches = {});
 
     // Get collision geometry for the given block region.
     [[nodiscard]] std::expected<List<CollisionBlock>, StarException>
     get_blocks(RectI const& region) const;
 private:
-    void append_platforms_(List<CollisionBlock>& output, RectI const& region) const;
-    void append_marching_squares_(List<CollisionBlock>& output, RectI const& region) const;
+    void append_platforms_(List<CollisionBlock>& output, RectI const& region,
+                           std::size_t first, std::size_t last) const;
+    void append_marching_squares_(List<CollisionBlock>& output, RectI const& region,
+                                  std::size_t first, std::size_t last) const;
 
     [[nodiscard]] std::expected<void, StarException>
     populate_collision_buffer_(RectI const& region) const;
     CollisionKind collision_kind_(int x, int y) const;
 
     CollisionKindAccessor accessor_;
+    SimulationBatches batches_;
 
     mutable Vec2I bufferCorner_;
     mutable MultiArray<CollisionKind, 2> collisionBuffer_;

@@ -21,11 +21,13 @@ import star.lua_components;
 import star.lua_converters;
 import star.lua_game_converters;
 import star.lua_root;
+import star.list;
 import star.map;
 import star.message_types;
 import star.net_compatibility;
 import star.net_packets;
 import star.root;
+import star.rect;
 import star.rpc_promise;
 import star.stagehand;
 import star.stagehand_database;
@@ -34,6 +36,7 @@ import star.universe_client;
 import star.vector;
 import star.warping;
 import star.world_client;
+import star.world_geometry;
 import star.world_server;
 
 using namespace Star;
@@ -551,6 +554,162 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
   )LUA");
         if (checked(result, "run queries from the real Lua world context"))
             GameTest::check(*result == true, "the query receipt completed");
+    });
+
+const GameTestRegistration WORLD_QUERY_PARALLEL_GEOMETRY(
+    "StagehandLua", "WorldEntityQueriesParallelizeWithValueSnapshots", [](GameTest& test) {
+        auto world = make_server(test.root());
+        if (!checked(world, "create the parallel query world"))
+            return;
+        auto close =
+            make_scope_exit([&] { checked((*world)->close(), "close the parallel query world"); });
+
+        constexpr std::size_t COLUMNS = 16;
+        constexpr std::size_t ROWS = 16;
+        constexpr std::size_t TARGET_COUNT = COLUMNS * ROWS;
+        constexpr std::array<std::size_t, 4> SCRIPTED_PROBES{0, 37, 128, 255};
+        std::vector<std::shared_ptr<Stagehand>> targets;
+        targets.reserve(TARGET_COUNT);
+        auto removeTargets = make_scope_exit([&] {
+            for (auto const& target : targets) {
+                if (!target->in_world())
+                    continue;
+                auto id = target->entity_id();
+                if ((*world)->entity(id))
+                    checked((*world)->remove_entity(id, false),
+                            "remove the parallel query target");
+            }
+        });
+        for (std::size_t i = 0; i < TARGET_COUNT; ++i) {
+            Vec2F position(10.0f + 6.0f * static_cast<float>(i % COLUMNS),
+                           20.0f + 6.0f * static_cast<float>(i / COLUMNS));
+            auto target = Stagehand::create(
+                test.root(),
+                JsonObject{{"type", "ParallelQueryTarget"},
+                           {"position", JsonArray{static_cast<double>(position[0]),
+                                                  static_cast<double>(position[1])}},
+                           {"scripts", JsonArray{}}});
+            if (!checked(target, "create a parallel query target") ||
+                !checked((*world)->add_entity(*target), "add the parallel query target"))
+                return;
+            targets.push_back(std::move(*target));
+        }
+        for (auto index : SCRIPTED_PROBES) {
+            if (!checked(targets[index]->eval_script(R"LUA(
+                  function parallelProbe()
+                    local trace = world.getProperty("parallelTrace", "")
+                    world.setProperty("parallelTrace", trace .. stagehand.id() .. ";")
+                    return "matched"
+                  end
+                )LUA"),
+                         "install a parallel query probe"))
+                return;
+        }
+
+        auto geometry = (*world)->geometry();
+        Vec2F const center(55.0f, 65.0f);
+        auto circleCandidates = (*world)->query<Stagehand>(RectF(20.0f, 30.0f, 90.0f, 100.0f));
+        if (!checked(circleCandidates, "query reference collision-area candidates"))
+            return;
+        List<EntityId> expectedCircle;
+        for (auto const& entity : *circleCandidates) {
+            auto area = entity->collision_area();
+            if (area.is_null())
+                area = entity->meta_bound_box();
+            area.translate(entity->position());
+            auto matches = geometry.rect_intersects_circle(area, center, 35.0f);
+            if (!checked(matches, "compute a reference collision-area circle match"))
+                return;
+            if (*matches)
+                expectedCircle.push_back(entity->entity_id());
+        }
+
+        auto candidates = (*world)->query<Stagehand>(RectF(0.0f, 10.0f, 110.0f, 120.0f));
+        if (!checked(candidates, "query reference broad-phase candidates"))
+            return;
+        List<std::shared_ptr<Stagehand>> nearestEntities;
+        for (auto const& entity : *candidates) {
+            if (geometry.diff(center, entity->position()).magnitude() <= 55.0f)
+                nearestEntities.push_back(entity);
+        }
+        sort_by_key(nearestEntities,
+                    [&geometry, center](std::shared_ptr<Stagehand> const& entity) -> float {
+                        return geometry.diff(entity->position(), center).magnitude();
+                    });
+        List<EntityId> expectedNearest;
+        for (auto const& entity : nearestEntities)
+            expectedNearest.push_back(entity->entity_id());
+
+        std::array<EntityId, SCRIPTED_PROBES.size()> probeIds{};
+        for (std::size_t i = 0; i < SCRIPTED_PROBES.size(); ++i)
+            probeIds[i] = targets[SCRIPTED_PROBES[i]]->entity_id();
+        auto isProbe = [&](EntityId id) {
+            return std::ranges::find(probeIds, id) != probeIds.end();
+        };
+        String expectedTrace;
+        List<std::shared_ptr<Stagehand>> probeEntities;
+        for (auto const& entity : *candidates) {
+            auto id = entity->entity_id();
+            if (!isProbe(id))
+                continue;
+            expectedTrace += std::to_string(id);
+            expectedTrace += ";";
+            if (geometry.diff(center, entity->position()).magnitude() <= 55.0f)
+                probeEntities.push_back(entity);
+        }
+        sort_by_key(probeEntities,
+                    [&geometry, center](std::shared_ptr<Stagehand> const& entity) -> float {
+                        return geometry.diff(entity->position(), center).magnitude();
+                    });
+        List<EntityId> expectedCallbacks;
+        for (auto const& entity : probeEntities)
+            expectedCallbacks.push_back(entity->entity_id());
+
+        LuaStoredEntityScript caller(test.root());
+        auto cleanup =
+            make_scope_exit([&] { checked(caller.uninit(), "retire the parallel query caller"); });
+        if (!checked(caller.init(**world), "attach the parallel query caller"))
+            return;
+        auto result = caller.eval<Json>(R"LUA(
+            local types = {"stagehand"}
+            local circle = world.entityQuery({55, 65}, 35,
+              {includedTypes = types, boundMode = "CollisionArea"})
+            local nearest = world.entityQuery({55, 65}, 55,
+              {includedTypes = types, boundMode = "Position", order = "nearest"})
+            world.setProperty("parallelTrace", "")
+            local callbacks = world.entityQuery({55, 65}, 55,
+              {includedTypes = types, boundMode = "Position", order = "nearest",
+               callScript = "parallelProbe", callScriptArgs = {},
+               callScriptResult = "matched"})
+            return table.concat(circle, ",") .. "|" .. table.concat(nearest, ",") .. "|" ..
+                   table.concat(callbacks, ",") .. "|" ..
+                   world.getProperty("parallelTrace", "")
+          )LUA");
+        if (!checked(result, "run the parallel-sized entity queries") ||
+            !GameTest::check(result->has_value(), "the parallel query returns a Lua receipt"))
+            return;
+
+        auto joinIds = [](auto const& ids) {
+            String joined;
+            bool first = true;
+            for (auto id : ids) {
+                if (!first)
+                    joined += ",";
+                first = false;
+                joined += std::to_string(id);
+            }
+            return joined;
+        };
+        String expected;
+        expected += joinIds(expectedCircle);
+        expected += "|";
+        expected += joinIds(expectedNearest);
+        expected += "|";
+        expected += joinIds(expectedCallbacks);
+        expected += "|";
+        expected += expectedTrace;
+        GameTest::check(**result == Json(expected),
+                        "parallel geometry, nearest ties and owner script callbacks match serial");
     });
 
 const GameTestRegistration WORLD_CALLBACK_PERMISSIONS(

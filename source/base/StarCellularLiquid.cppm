@@ -12,6 +12,7 @@ import star.random;
 import star.block_allocator;
 import star.vector;
 import star.algorithm;
+import star.simulation_batches;
 namespace Star {
 
 struct CellularLiquidCollisionCell {};
@@ -87,6 +88,9 @@ class LiquidCellEngine {
 public:
     LiquidCellEngine(std::uint64_t randomSeed, LiquidCellEngineParameters parameters,
                      std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld);
+    LiquidCellEngine(std::uint64_t randomSeed, LiquidCellEngineParameters parameters,
+                     std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld,
+                     SimulationBatches batches);
 
     // Replace the rules between steps, retaining the simulation clock, random
     // stream and active queues. Removed liquid IDs revert to the default rate.
@@ -164,9 +168,18 @@ private:
         return visit(leftFirst ? Adjacency::Right : Adjacency::Left);
     }
 
-    [[nodiscard]] std::expected<void, StarException> apply_pressure_();
+    enum class PressurePhase { Apply, Limit };
+    struct PressureSample {
+        std::size_t index;
+        float pressure;
+        float level;
+        float head;
+        bool open;
+    };
+    std::vector<PressureSample> pressureSamples_;
+    template <PressurePhase phase>
+    [[nodiscard]] std::expected<void, StarException> pressure_phase_();
     [[nodiscard]] std::expected<void, StarException> spread_pressure_();
-    [[nodiscard]] std::expected<void, StarException> limit_pressure_();
     [[nodiscard]] std::expected<void, StarException> pressure_move_();
     [[nodiscard]] std::expected<void, StarException> spread_overfill_();
     [[nodiscard]] std::expected<void, StarException> level_move_();
@@ -186,9 +199,12 @@ private:
     void transfer_level_(float amount, WorkingCellState& source, WorkingCellState& dest);
     void set_level_(float level, WorkingCellState& cell);
 
+    static constexpr std::size_t PARALLEL_GRAIN = 128;
+
     RandomSource random_;
     LiquidCellEngineParameters engineParameters_;
     std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld_;
+    SimulationBatches batches_;
 
     ActiveQueues activeCells_;
     StableHashMap<LiquidId, unsigned, ValueHash<LiquidId>, std::equal_to<LiquidId>,
@@ -241,9 +257,16 @@ template <liquid_id_type LiquidId>
 LiquidCellEngine<LiquidId>::LiquidCellEngine(
     std::uint64_t randomSeed, LiquidCellEngineParameters parameters,
     std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld)
+    : LiquidCellEngine(randomSeed, parameters, std::move(cellWorld), SimulationBatches{}) {}
+
+template <liquid_id_type LiquidId>
+LiquidCellEngine<LiquidId>::LiquidCellEngine(
+    std::uint64_t randomSeed, LiquidCellEngineParameters parameters,
+    std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld, SimulationBatches batches)
     : random_(randomSeed),
       engineParameters_(parameters),
-      cellWorld_(std::move(cellWorld)) {}
+      cellWorld_(std::move(cellWorld)),
+      batches_(batches) {}
 
 template <liquid_id_type LiquidId>
 unsigned LiquidCellEngine<LiquidId>::liquid_tick_delta(LiquidId const& liquid) const {
@@ -286,11 +309,11 @@ template <liquid_id_type LiquidId>
 [[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::update() {
     if (auto result = setup_(); !result)
         return result;
-    if (auto result = apply_pressure_(); !result)
+    if (auto result = pressure_phase_<PressurePhase::Apply>(); !result)
         return result;
     if (auto result = spread_pressure_(); !result)
         return result;
-    if (auto result = limit_pressure_(); !result)
+    if (auto result = pressure_phase_<PressurePhase::Limit>(); !result)
         return result;
     if (auto result = pressure_move_(); !result)
         return result;
@@ -412,22 +435,73 @@ template <liquid_id_type LiquidId>
 }
 
 template <liquid_id_type LiquidId>
-[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::apply_pressure_() {
-    for (auto const& selfCellRef : currentActiveCells_) {
-        auto& selfCell = selfCellRef.get();
-        if (!selfCell.liquid || selfCell.sourceCell)
-            continue;
+template <typename LiquidCellEngine<LiquidId>::PressurePhase phase>
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::pressure_phase_() {
+    constexpr bool APPLY = phase == PressurePhase::Apply;
+    auto compute = [](PressureSample& sample) {
+        float const level = std::min(sample.level, 1.0f);
+        if constexpr (APPLY)
+            sample.pressure = std::max(sample.pressure, sample.head + level);
+        else
+            sample.pressure = sample.open ? level : std::max(sample.pressure, level);
+    };
 
-        auto found = adjacent_cell_(selfCell, Adjacency::Top);
-        if (!found)
-            return std::unexpected(std::move(found.error()));
-        auto topCell = *found;
-        if (topCell && selfCell.liquid == topCell->get().liquid)
-            set_pressure_(std::max(selfCell.pressure,
-                                   topCell->get().pressure + std::min(topCell->get().level, 1.0f)),
-                          selfCell);
+    auto& samples = pressureSamples_;
+    samples.clear();
+    auto const count = currentActiveCells_.size();
+    bool const parallel = batches_.parallel(count, PARALLEL_GRAIN);
+    if (parallel)
+        samples.reserve(count);
+    auto flush = [&]() -> std::expected<void, StarException> {
+        auto result = batches_.run(samples.size(), PARALLEL_GRAIN,
+                                   [&](std::size_t first, std::size_t last, std::size_t)
+                                       -> std::expected<void, StarException> {
+                                       for (auto i = first; i < last; ++i)
+                                           compute(samples[i]);
+                                       return {};
+                                   });
+        if (!result)
+            return result;
+        for (auto const& sample : samples)
+            set_pressure_(sample.pressure, currentActiveCells_[sample.index].get());
+        samples.clear();
+        return {};
+    };
+
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& cell = currentActiveCells_[i].get();
+        if (APPLY && (!cell.liquid || cell.sourceCell))
+            continue;
+        auto top = adjacent_cell_(cell, Adjacency::Top);
+        if (!top) {
+            if (auto prefix = flush(); !prefix)
+                return prefix;
+            return std::unexpected(std::move(top.error()));
+        }
+        PressureSample sample{i, cell.pressure, cell.level, 0.f, false};
+        if constexpr (APPLY) {
+            if (!*top || cell.liquid != (*top)->get().liquid)
+                continue;
+            auto const& above = (*top)->get();
+            // Active cells are sorted bottom-up. A custom vertical wrap can
+            // point back into the prefix, whose pressure must be visible first.
+            if (above.position[1] <= cell.position[1] && !samples.empty()) {
+                if (auto prefix = flush(); !prefix)
+                    return prefix;
+            }
+            sample.level = above.level;
+            sample.head = above.pressure;
+        } else {
+            sample.open = *top && !(*top)->get().liquid;
+        }
+        if (parallel) {
+            samples.push_back(sample);
+        } else {
+            compute(sample);
+            set_pressure_(sample.pressure, cell);
+        }
     }
-    return {};
+    return flush();
 }
 
 template <liquid_id_type LiquidId>
@@ -459,26 +533,6 @@ template <liquid_id_type LiquidId>
         auto top = spreadPressure(Adjacency::Top, -1.0f);
         if (!top)
             return std::unexpected(std::move(top.error()));
-    }
-    return {};
-}
-
-template <liquid_id_type LiquidId>
-[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::limit_pressure_() {
-    for (auto const& selfCellRef : currentActiveCells_) {
-        auto& selfCell = selfCellRef.get();
-        float level = std::min(selfCell.level, 1.0f);
-        auto found = adjacent_cell_(selfCell, Adjacency::Top);
-        if (!found)
-            return std::unexpected(std::move(found.error()));
-        auto topCell = *found;
-
-        // Force the pressure to the cell level if there is empty space above,
-        // otherwise simply make sure the pressure is at least the level
-        if (topCell && !topCell->get().liquid)
-            set_pressure_(level, selfCell);
-        else
-            set_pressure_(std::max(selfCell.pressure, level), selfCell);
     }
     return {};
 }
