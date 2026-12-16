@@ -173,6 +173,9 @@ public:
     remove_client(ConnectionId clientId);
 
     List<ConnectionId> client_ids() const;
+    [[nodiscard]] std::uint64_t membership_revision() const {
+        return replication_.membershipRevision;
+    }
     bool has_client(ConnectionId clientId) const;
     RectF client_window(ConnectionId clientId) const;
     List<RectF> client_windows() const;
@@ -613,6 +616,7 @@ private:
         };
 
         OrderedHashMap<ConnectionId, std::shared_ptr<ClientInfo>> clients;
+        std::uint64_t membershipRevision = 0;
         GameTimer entityUpdateTimer;
         HashMap<Uuid, PendingEntityReply> replies;
         EntityMessagePromiseQueue<std::pair<ConnectionId, Uuid>> promises;

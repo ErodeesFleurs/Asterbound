@@ -468,6 +468,7 @@ std::expected<void, StarException> ClientApplication::shutdown() {
         mainMixer_->set_universe_client({});
         mainMixer_->set_world_painter(std::nullopt);
     }
+    frames_.reset();
     worldPainter_.reset();
     voice_.reset();
     input_.reset();
@@ -1098,6 +1099,7 @@ std::expected<void, StarException> ClientApplication::render() {
             auto renderEpoch = presentation.epoch();
             if (presentedWorld_.lock() != worldClient || presentedPlayer_.lock() != player_ ||
                 presentedPlayerEpoch_ != playerEpoch || presentedRenderEpoch_ != renderEpoch) {
+                frames_.reset();
                 worldClient->reset_presentation();
                 camera.reset_presentation();
                 presentedWorld_ = worldClient;
@@ -1123,8 +1125,17 @@ std::expected<void, StarException> ClientApplication::render() {
                 worldEmissionRequested_ = worldEmission;
             }
             auto clientStart = totalStart;
-            auto rendered = worldClient->render(renderData_, TilePainter::BORDER_TILE_SIZE,
-                                                worldPainter_->tile_drawer(), presentation);
+            auto rendered = frames_.publish(worldClient->snapshot(), [&](WorldRenderData& data)
+                                                -> std::expected<void, StarException> {
+                if (auto result = worldClient->render(data, TilePainter::BORDER_TILE_SIZE,
+                                                      worldPainter_->tile_drawer(), presentation);
+                    !result)
+                    return result;
+                auto light = worldClient->wait_for_lighting(std::ref(data));
+                if (!light)
+                    return std::unexpected(std::move(light.error()));
+                return {};
+            });
             if (!rendered)
                 return std::unexpected(std::move(rendered.error()));
             root_->log_map()
@@ -1138,10 +1149,7 @@ std::expected<void, StarException> ClientApplication::render() {
 
             auto paintStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
-            auto painted =
-                worldPainter_->render(renderData_, [&]() -> std::expected<bool, StarException> {
-                    return worldClient->wait_for_lighting(std::ref(renderData_));
-                });
+            auto painted = worldPainter_->render((*rendered)->data(), {});
             if (!painted)
                 return std::unexpected(std::move(painted.error()));
             root_->log_map()

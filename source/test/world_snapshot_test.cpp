@@ -2028,11 +2028,22 @@ const GameTestRegistration WORLD_WORKER_QUEUE(
                                                NetCompatibilityRules{});
             ASSERT_EQ(added, true);
         }
-        EXPECT_TRUE((*worker)->errored_clients().empty());
-        // An error in a world update detaches the client from the underlying
-        // world before the universe has removed its worker registration.
-        ASSERT_TRUE((*world)->remove_client(SECOND));
-        EXPECT_EQ((*worker)->errored_clients(), List<ConnectionId>{SECOND});
+        auto before = (*worker)->snapshot();
+        EXPECT_TRUE(before.roster->detached.empty());
+        // Reconcile an admission change even if its enclosing action fails.
+        auto failed = (*worker)->execute_action([](WorldServerThread&, WorldServer& server)
+                                                    -> std::expected<void, StarException> {
+            auto removed = server.remove_client(SECOND);
+            if (!removed)
+                return std::unexpected(std::move(removed.error()));
+            return std::unexpected(StarException("failure after detach"));
+        });
+        EXPECT_FALSE(failed);
+        auto after = (*worker)->snapshot();
+        EXPECT_GT(after.publication, before.publication);
+        EXPECT_EQ(after.world, before.world);
+        EXPECT_EQ(after.roster->detached, List<ConnectionId>{SECOND});
+        EXPECT_TRUE(before.roster->detached.empty());
 
         auto property = [](int value) {
             return std::make_shared<UpdateWorldPropertiesPacket>(JsonObject{{"queueOrder", value}});
@@ -2052,7 +2063,7 @@ const GameTestRegistration WORLD_WORKER_QUEUE(
         }
         EXPECT_EQ(changes, (List<Json>{1, 2}));
         ASSERT_TRUE((*worker)->remove_client(SECOND));
-        EXPECT_TRUE((*worker)->errored_clients().empty());
+        EXPECT_TRUE((*worker)->snapshot().roster->detached.empty());
     });
 
 const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE_CHUNKS(
@@ -2096,7 +2107,7 @@ const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE
 
         // UniverseServer still needs this list to migrate players after joining.
         ASSERT_TRUE(thread.has_client(MIN_CLIENT_CONNECTION_ID));
-        EXPECT_EQ(thread.clients().size(), 1u);
+        EXPECT_EQ(thread.snapshot().roster->registered.size(), 1u);
         EXPECT_FALSE(thread.server_error_occurred());
         auto descriptor = ItemDescriptor::create("money", 7, Json());
         ASSERT_TRUE(descriptor) << descriptor.error().what();
@@ -2128,7 +2139,7 @@ const GameTestRegistration STOPPED_WORLD_RETAINS_CLIENTS_AND_EXPORTS_RECOVERABLE
         EXPECT_TRUE(delivered->contains(finalItem));
         ASSERT_FALSE(delivered->empty());
         EXPECT_EQ(delivered->back()->type(), PacketType::WorldStop);
-        EXPECT_TRUE(thread.no_clients());
+        EXPECT_TRUE(thread.snapshot().roster->registered.empty());
         ASSERT_TRUE(thread.close());
         ASSERT_TRUE(thread.close());
         EXPECT_FALSE(thread.server_error_occurred());

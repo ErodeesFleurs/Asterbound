@@ -837,6 +837,9 @@ const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
         ASSERT_TRUE(worker.start());
 
         ASSERT_TRUE(probe->entered.try_acquire_for(5s));
+        auto initial = worker.snapshot();
+        EXPECT_EQ(initial.roster->registered.size(), 2u);
+        EXPECT_EQ(initial.roster->subWorlds.value(B), B_WORLD);
         worker.push_incoming_packet(A, ping(12));               // A's batch has already been taken.
         worker.push_incoming_packets(B, {ping(21), ping(22)});  // B's has not.
         probe->resume.release();
@@ -880,6 +883,9 @@ const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
             secondPublished = publishedTick.try_acquire_for(5s);
         }
         ASSERT_TRUE(secondPublished);
+        auto detached = worker.snapshot();
+        EXPECT_EQ(detached.roster->detached, List<ConnectionId>{B});
+        EXPECT_TRUE(initial.roster->detached.empty());
         ASSERT_EQ(errors.size(), 1);
         EXPECT_NE(std::string_view(errors.GetTestPartResult(0).message())
                       .find("packet queue probe failed"),
@@ -905,7 +911,7 @@ const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
         resumeTick.release();
         ASSERT_TRUE(worker.stop());
         EXPECT_FALSE(worker.server_error_occurred());
-        EXPECT_EQ(worker.errored_clients(), (List<ConnectionId>{B}));
+        EXPECT_EQ(worker.snapshot().roster, detached.roster);
 
         auto finalB = worker.remove_client(B);
         ASSERT_TRUE(finalB) << finalB.error().what();
@@ -921,6 +927,8 @@ const GameTestRegistration WORKER_PACKET_QUEUE_ORDER(
         EXPECT_TRUE(as<WorldStopPacket>(finalGroup->packets.back()));
         EXPECT_TRUE(worker.pull_outgoing_packets(B).empty());
         EXPECT_FALSE(worker.has_client(B));
+        EXPECT_TRUE(worker.snapshot().roster->detached.empty());
+        EXPECT_EQ(detached.roster->detached, List<ConnectionId>{B});
 
         worker.push_incoming_packets(A, {ping(13), ping(14)});
         auto finalA = worker.remove_client(A);

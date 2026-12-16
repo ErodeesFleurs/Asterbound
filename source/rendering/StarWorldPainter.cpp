@@ -245,7 +245,7 @@ struct WorldPainter::LightingPass {
 };
 
 std::expected<void, StarException>
-WorldPainter::render(WorldRenderData& renderData,
+WorldPainter::render(WorldRenderData const& renderData,
                      std::function<std::expected<bool, StarException>()> lightWaiter) {
     auto binding = root_.content().pin();
     camera_.set_screen_size(renderer_->screen_size());

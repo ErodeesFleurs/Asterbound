@@ -1776,10 +1776,8 @@ std::expected<void, StarException> UniverseServer::kick_errored_players_() {
         if (!world)
             return std::unexpected(std::move(world.error()));
         if (*world) {
-            locker.unlock();
-            auto clients = (*world)->errored_clients();
-            lock_with_diagnostics(locker);
-            for (auto clientId : clients)
+            auto view = (*world)->snapshot();
+            for (auto clientId : view.roster->detached)
                 pendingDisconnections_[clientId] = "Incoming client packet has caused exception";
         }
     }
@@ -2378,14 +2376,14 @@ std::expected<void, StarException> UniverseServer::fly_ships_(ContentSnapshot co
                 clientShip->execute_action([&](WorldServerThread&, WorldServer& worldServer) {
                     return worldServer.start_flying_sky(interstellar, startInWarp, settings);
                 });
-            auto clients = clientShip->clients();
+            auto ship = clientShip->snapshot();
             lock_with_diagnostics(locker);
             if (!action)
                 return std::unexpected(std::move(action.error()));
 
             clientContext->set_ship_coordinate(CelestialCoordinate(system));
             clientContext->set_orbit_warp_action({});
-            for (auto clientId : clients) {
+            for (auto clientId : ship.roster->registered) {
                 if (auto clientContext = clients_.value(clientId))
                     clientContext->set_orbit_warp_action({});
             }
@@ -2480,12 +2478,12 @@ std::expected<void, StarException> UniverseServer::arrive_ships_() {
                         ->execute_action([&](WorldServerThread&, WorldServer& worldServer) {
                             return worldServer.stop_flying_sky_at(*skyParameters);
                         });
-                auto clients = (*clientShip)->clients();
+                auto ship = (*clientShip)->snapshot();
                 lock_with_diagnostics(locker);
                 if (!action)
                     return std::unexpected(std::move(action.error()));
 
-                for (auto shipClientId : clients) {
+                for (auto shipClientId : ship.roster->registered) {
                     if (auto clientContext = clients_.value(shipClientId))
                         clientContext->set_orbit_warp_action(
                             clientSystem->client_warp_action(clientId));
@@ -2809,7 +2807,8 @@ std::expected<void, StarException> UniverseServer::shutdown_inactive_worlds_() {
                         !logged)
                         return std::unexpected(std::move(logged.error()));
                 }
-            } else if (world->no_clients() && world->should_expire()) {
+            } else if (auto view = world->snapshot();
+                       view.roster->registered.empty() && view.shouldExpire) {
                 lock_with_diagnostics(locker);
                 clientsLocker.lock();
                 bool anyPendingWarps = false;
@@ -2858,20 +2857,21 @@ std::expected<void, StarException> UniverseServer::shutdown_inactive_worlds_() {
                     return std::unexpected(std::move(died.error()));
             }
             if (world->is_joined()) {
-                auto kickClients = world->clients();
+                auto view = world->snapshot();
+                auto const& kickClients = view.roster->registered;
                 if (!kickClients.empty()) {
                     auto name = Star::print_world_id(worldId);
                     if (!name)
                         return std::unexpected(std::move(name.error()));
                     if (auto logged = root_.logger().info("UniverseServer: World {} shutdown, "
                                                           "kicking/removing {} players/subworlds",
-                                                          *name, world->clients().size());
+                                                          *name, kickClients.size());
                         !logged)
                         return std::unexpected(std::move(logged.error()));
-                    for (auto clientId : world->clients()) {
+                    for (auto clientId : kickClients) {
                         if (clientId >= MIN_CLIENT_SUB_WORLD_CONNECTION_ID) {
                             // subworlds are immediately removed
-                            auto swid = world->client_sub_world(clientId);
+                            auto swid = view.roster->subWorlds.value(clientId);
                             auto cid = sub_world_to_main_connection_id(clientId);
                             auto packets = world->remove_client(clientId);
                             if (!packets) {
@@ -2968,7 +2968,7 @@ std::expected<void, StarException> UniverseServer::shutdown_inactive_worlds_() {
     // recreated while clients still reference its stopped predecessor.
     for (std::size_t i = 0; i < retiringWorlds_.size();) {
         auto world = retiringWorlds_[i];
-        if (world->no_clients()) {
+        if (world->snapshot().roster->registered.empty()) {
             locker.unlock();
             auto closed = world->close();
             lock_with_diagnostics(locker);
@@ -3795,7 +3795,8 @@ UniverseServer::add_celestial_requests_(ContentSnapshot const& content, Connecti
 }
 
 std::expected<void, StarException> UniverseServer::world_updated_(WorldServerThread& server) {
-    for (auto clientId : server.clients()) {
+    auto view = server.snapshot();
+    for (auto clientId : view.roster->registered) {
         auto packets = server.pull_outgoing_packets(clientId);
         auto target = clientId >= MIN_CLIENT_SUB_WORLD_CONNECTION_ID
                           ? sub_world_to_main_connection_id(clientId)

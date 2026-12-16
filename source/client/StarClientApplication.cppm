@@ -202,7 +202,7 @@ private:
     // Valid if main app state > Title
     std::shared_ptr<Player> player_;
     std::shared_ptr<WorldPainter> worldPainter_;
-    WorldRenderData renderData_;
+    WorldFrames frames_;
     std::unique_ptr<MainInterface> mainInterface_;
 
     StringMap<PostProcessGroup> postProcessGroups_;

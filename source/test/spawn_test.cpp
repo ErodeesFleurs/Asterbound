@@ -82,6 +82,51 @@ import star.game_test;
 
 using namespace Star;
 
+TEST(EntityFrameLayers, PublicationRetainsReadersAndCarriesOnlyValidLighting) {
+    WorldFrames frames;
+    WorldSnapshot world{};
+    auto publish = [&](unsigned step, bool fresh, bool fail = false) {
+        world.currentStep = step;
+        return frames.publish(world, [&](WorldRenderData& data) -> std::expected<void, StarException> {
+            data.prepare_frame();
+            data.entityDrawables.resize(1);
+            data.entityDrawables.front().highlightEffect.level = float(step);
+            data.tileMinPosition = Vec2I(step, 0);
+            if (fresh) {
+                data.lightMap = Lightmap(1, 1);
+                if (auto set = data.lightMap.set(0, 0, float(step)); !set)
+                    return set;
+                data.lightMapRevision = LightmapRevision{1, step};
+                data.lightMinPosition = data.tileMinPosition;
+            }
+            if (fail)
+                return std::unexpected(StarException("discard partial frame"));
+            return {};
+        });
+    };
+    auto first = publish(1, true);
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(publish(2, true));
+    ASSERT_TRUE(publish(3, true));
+    ASSERT_FALSE(publish(4, true, true));
+    auto retained = frames.snapshot();
+    ASSERT_TRUE(retained);
+    EXPECT_EQ(retained->world.currentStep, 3u);
+    ASSERT_TRUE(publish(5, false));
+    auto latest = frames.snapshot();
+    EXPECT_EQ(latest->publication, 4u);
+    EXPECT_EQ(latest->data().lightMinPosition, Vec2I(3, 0));
+    EXPECT_EQ(latest->data().lightMap.get(0, 0), Vec3F::filled(3));
+    EXPECT_EQ((*first)->data().entityDrawables.front().highlightEffect.level, 1.f);
+    EXPECT_EQ((*first)->data().tileMinPosition, Vec2I(1, 0));
+    EXPECT_EQ((*first)->data().lightMap.get(0, 0), Vec3F::filled(1));
+    frames.reset();
+    EXPECT_FALSE(frames.snapshot());
+    ASSERT_TRUE(publish(6, false));
+    EXPECT_FALSE(frames.snapshot()->data().lightMapRevision);
+    EXPECT_EQ(retained->data().lightMap.get(0, 0), Vec3F::filled(3));
+}
+
 TEST(EntityFrameLayers, StableAndChurningKeysReuseStorageAndKeepEntityOrder) {
     WorldRenderData frame;
     frame.entityDrawables.resize(2);

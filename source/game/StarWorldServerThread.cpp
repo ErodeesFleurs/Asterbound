@@ -1,4 +1,6 @@
 import std;
+import star.algorithm;
+import star.simulation_boundary;
 import star.assets;
 import star.bi_map;
 import star.byte_array;
@@ -53,10 +55,11 @@ WorldServerThread::WorldServerThread(std::shared_ptr<WorldServer> server, WorldI
       actor_(std::move(server)),
       worldId_(std::move(worldId)),
       worldName_(std::move(worldName)),
-      errorOccurred_(false),
-      shouldExpire_(true) {
+      errorOccurred_(false) {
     auto turn = actor_.enter();
     turn.world().set_world_id(worldName_);
+    published_.world = turn.world().snapshot();
+    publish_(turn.world(), true, {});
 }
 
 WorldServerThread::~WorldServerThread() {
@@ -149,8 +152,41 @@ bool WorldServerThread::server_error_occurred() {
     return errorOccurred_;
 }
 
-bool WorldServerThread::should_expire() {
-    return shouldExpire_;
+WorldServerThread::Snapshot WorldServerThread::snapshot() const {
+    std::lock_guard lock(snapshotMutex_);
+    return published_;
+}
+
+void WorldServerThread::publish_(WorldServer const& world, bool registrationChanged,
+                                 std::optional<bool> tickExpiry) {
+    std::shared_ptr<Roster> roster;
+    if (registrationChanged || membershipRevision_ != world.membership_revision()) {
+        roster = std::make_shared<Roster>();
+        roster->registered = clients_.values();
+        for (auto id : roster->registered) {
+            if (!world.has_client(id))
+                roster->detached.push_back(id);
+            if (id >= MIN_CLIENT_SUB_WORLD_CONNECTION_ID)
+                roster->subWorlds[id] = world.client_sub_world(id);
+        }
+        membershipRevision_ = world.membership_revision();
+    }
+    if (!roster && !tickExpiry)
+        return;
+
+    // A failed turn can commit a disconnect, but never advances the published clock.
+    auto state = tickExpiry ? world.snapshot() : WorldSnapshot{};
+    std::shared_ptr<Roster const> retired;
+    {
+        std::lock_guard lock(snapshotMutex_);
+        if (roster)
+            retired = std::exchange(published_.roster, std::move(roster));
+        if (tickExpiry) {
+            published_.world = state;
+            published_.shouldExpire = *tickExpiry;
+        }
+        ++published_.publication;
+    }
 }
 
 std::expected<bool, StarException>
@@ -174,13 +210,14 @@ std::expected<bool, StarException> WorldServerThread::add_client(ConnectionId cl
     auto added =
         turn.world().add_client(clientId, spawnTarget, isLocal, isAdmin, netRules, subWorldId);
     if (!added) {
+        publish_(turn.world(), false, {});
         auto logged = record_error_(added.error());
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         return std::unexpected(std::move(added.error()));
     }
-    if (*added)
-        clients_.add(clientId);
+    bool const changed = *added && clients_.add(clientId);
+    publish_(turn.world(), changed, {});
     return *added;
 }
 
@@ -211,6 +248,7 @@ WorldServerThread::remove_client(ConnectionId clientId) {
     lock_with_diagnostics(queueLocker);
     auto incomingPackets = take_packet_batch(incomingPacketQueue_, clientId);
     std::optional<StarException> error;
+    bool registered = clients_.contains(clientId);
     auto hasClient = turn.world().has_client(clientId);
     if (hasClient) {
         clients_.add(clientId);
@@ -244,6 +282,7 @@ WorldServerThread::remove_client(ConnectionId clientId) {
         clients_.remove(clientId);
         removingClients_.remove(clientId);
     }
+    publish_(turn.world(), registered != clients_.contains(clientId), {});
     incomingPacketQueue_.remove(clientId);
     if (error) {
         outgoingPacketQueue_[clientId] = std::move(outgoingPackets);
@@ -253,34 +292,9 @@ WorldServerThread::remove_client(ConnectionId clientId) {
     return outgoingPackets;
 }
 
-List<ConnectionId> WorldServerThread::clients() const {
-    auto turn = actor_.enter();
-    return clients_.values();
-}
-
 bool WorldServerThread::has_client(ConnectionId clientId) const {
     auto turn = actor_.enter();
     return clients_.contains(clientId);
-}
-
-bool WorldServerThread::no_clients() const {
-    auto turn = actor_.enter();
-    return clients_.empty();
-}
-
-ClientSubWorldId WorldServerThread::client_sub_world(ConnectionId clientId) const {
-    auto turn = actor_.enter();
-    return turn.world().client_sub_world(clientId);
-}
-
-List<ConnectionId> WorldServerThread::errored_clients() const {
-    auto turn = actor_.enter();
-    List<ConnectionId> missing;
-    for (auto id : clients_) {
-        if (!turn.world().has_client(id))
-            missing.push_back(id);
-    }
-    return missing;
 }
 
 void WorldServerThread::push_incoming_packet(ConnectionId clientId,
@@ -332,7 +346,9 @@ std::expected<void, StarException> WorldServerThread::execute_action(WorldServer
     if (!action)
         return std::unexpected(StarException("Cannot execute an empty server world action"));
     auto binding = actor_.services().content.pin();
-    return action(*this, turn.world());
+    auto result = action(*this, turn.world());
+    publish_(turn.world(), false, {});
+    return result;
 }
 
 void WorldServerThread::set_update_action(WorldServerAction updateAction) {
@@ -494,6 +510,8 @@ std::expected<void, StarException> WorldServerThread::run_loop_() {
 
 std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelity fidelity) {
     auto turn = actor_.enter();
+    // A packet failure can detach a session even when the tick itself fails.
+    auto reconcile = make_scope_exit([&] { publish_(turn.world(), false, {}); });
     auto unerroredClientIds = turn.world().client_ids();
     auto kept = unerroredClientIds.begin();
     for (auto current = unerroredClientIds.begin(); current != unerroredClientIds.end();
@@ -554,7 +572,7 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
         lock_with_diagnostics(queueLocker);
         append_packet_batch(outgoingPacketQueue_[clientId], std::move(*outgoingPackets));
     }
-    shouldExpire_ = turn.world().should_expire();
+    publish_(turn.world(), false, turn.world().should_expire());
     if (updateAction_)
         return updateAction_(*this, turn.world());
     return {};

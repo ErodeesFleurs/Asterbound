@@ -162,13 +162,13 @@ public:
     // One render only: count the effects needing a new map before the first upload.
     // The view borrows either the pristine base or this painter's scratch storage.
     struct LightmapUploads {
-        WorldRenderData& renderData;
+        WorldRenderData const& renderData;
         std::uint64_t liquidRevision;
         unsigned count = 0;
         std::optional<ImageView> composed{};
     };
     [[nodiscard]] std::expected<LightmapUploads, StarException>
-    prepare_lighting(WorldRenderData& renderData, bool enabled);
+    prepare_lighting(WorldRenderData const& renderData, bool enabled);
     [[nodiscard]] std::expected<void, StarException> upload_lighting(LightmapUploads& uploads);
 
     // Retain CPU semantic maps for the padded visible region. Materials only
@@ -324,10 +324,6 @@ private:
 
     Resources resources_{};
     bool framePrepared_ = false;
-    struct LightEdit {
-        std::size_t channel;
-        Vec3F original;
-    };
     struct LightTint {
         std::size_t channel;
         float level;
@@ -336,7 +332,6 @@ private:
     };
     std::vector<LightTint> lightTints_;
     std::uint64_t lightTintRevision_ = 0;
-    List<LightEdit> lightEdits_;
     Lightmap composedLight_;
 
     std::shared_ptr<Renderer> renderer_;

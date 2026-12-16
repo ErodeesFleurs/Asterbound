@@ -19,6 +19,7 @@ import star.warping;
 import star.thread;
 import star.rpc_promise;
 import star.owner_scheduler;
+import star.simulation_boundary;
 import star.simulation_runtime;
 import star.world_actor;
 
@@ -58,7 +59,19 @@ public:
 
     // A world failure has been logged and stopped the server thread.
     bool server_error_occurred();
-    bool should_expire();
+    // Registration survives a packet failure until the final batch is drained.
+    struct Roster {
+        List<ConnectionId> registered;
+        List<ConnectionId> detached;
+        Map<ConnectionId, ClientSubWorldId> subWorlds;
+    };
+    struct Snapshot {
+        WorldSnapshot world{};
+        std::shared_ptr<Roster const> roster;
+        bool shouldExpire = true;
+        std::uint64_t publication = 0;
+    };
+    [[nodiscard]] Snapshot snapshot() const;
 
     [[nodiscard]]
     std::expected<bool, StarException> spawn_target_valid(SpawnTarget const& spawnTarget);
@@ -73,16 +86,7 @@ public:
     std::expected<List<std::shared_ptr<Packet>>, StarException>
     remove_client(ConnectionId clientId);
 
-    List<ConnectionId> clients() const;
     bool has_client(ConnectionId clientId) const;
-    bool no_clients() const;
-    ClientSubWorldId client_sub_world(ConnectionId clientId) const;
-
-    // Clients that have caused an error with incoming packets are removed from
-    // the world and no further packets are handled from them.  They are still
-    // added to this WorldServerThread, and must be removed and the final
-    // outgoing packets should be sent to them.
-    List<ConnectionId> errored_clients() const;
 
     void push_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet);
     void push_incoming_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> packets);
@@ -129,6 +133,12 @@ private:
     [[nodiscard]]
     std::expected<void, StarException> sync_();
 
+    void publish_(WorldServer const& world, bool registrationChanged,
+                  std::optional<bool> tickExpiry);
+
+    mutable std::mutex snapshotMutex_;
+    Snapshot published_;
+    std::uint64_t membershipRevision_ = 0;
     HashSet<ConnectionId> clients_;
     // A failed removal may be retried, but its incoming packets must not run again.
     HashSet<ConnectionId> removingClients_;
@@ -143,7 +153,6 @@ private:
     Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
 
     mutable std::atomic<bool> errorOccurred_;
-    mutable std::atomic<bool> shouldExpire_;
 };
 
 }  // namespace Star

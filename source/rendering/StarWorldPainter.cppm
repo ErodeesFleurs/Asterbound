@@ -105,7 +105,7 @@ public:
 
     void update(float dt);
     [[nodiscard]] std::expected<void, StarException>
-    render(WorldRenderData& renderData,
+    render(WorldRenderData const& renderData,
            std::function<std::expected<bool, StarException>()> lightWaiter);
 private:
     [[nodiscard]] std::expected<void, StarException>

@@ -221,6 +221,7 @@ WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
     // Keep ownership across callbacks so a replacement can never share this identity.
     if (auto published = clients.add(clientId, clientInfo); !published)
         return std::unexpected(std::move(published.error()));
+    ++membershipRevision;
 
     for (auto const& [name, script] : world.scripts_.contexts) {
         auto invoked = recover_lua_script_error(script->invoke("addClient", clientId, isLocal));
@@ -231,6 +232,7 @@ WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
             if (current != clients.end() && current->second == clientInfo) {
                 clientInfo->detached = true;
                 clients.erase(current);
+                ++membershipRevision;
             }
             return std::unexpected(std::move(invoked.error()));
         }
@@ -272,6 +274,7 @@ WorldServer::WorldReplication::disconnect(ConnectionId clientId, ClientInfo& inf
     auto subWorldId = info.subWorldId;
     info.detached = true;
     clients.remove(clientId);
+    ++membershipRevision;
     promises.discard_if([clientId](auto const& key) { return key.first == clientId; });
 
     packets.push_back(std::make_shared<WorldStopPacket>("Removed"));

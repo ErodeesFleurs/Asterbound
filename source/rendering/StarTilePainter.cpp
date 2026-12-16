@@ -365,7 +365,7 @@ parse_surface_liquid_optics(Json const& config) {
 }
 
 std::expected<TilePainter::LightmapUploads, StarException>
-TilePainter::prepare_lighting(WorldRenderData& renderData, bool enabled) {
+TilePainter::prepare_lighting(WorldRenderData const& renderData, bool enabled) {
     if (!enabled)
         return LightmapUploads{renderData, lightTintRevision_};
     if (auto ready = refresh_unprepared_(); !ready)
@@ -414,24 +414,16 @@ std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads&
     auto const& origin = renderData.lightMinPosition;
     auto const size = renderData.lightMap.size();
     auto pixels = renderData.lightMap.span();
-    auto restore = make_scope_exit([&] {
-        // Several previews, and then liquid tint, can edit the same texel.
-        for (auto const& edit : lightEdits_ | std::views::reverse)
-            std::ranges::copy(edit.original, pixels.subspan(edit.channel, 3).begin());
-        lightEdits_.clear();
-    });
     auto edit = [&](std::size_t channel, Vec3F const& original, Vec3F const& value) {
         if (value == original)
             return;
-        if (!share) {
-            lightEdits_.push_back({channel, original});
-        } else if (!copied) {
-            // Only an actual change needs an owned image for the remaining effects.
+        if (!copied) {
+            // A reader may retain the base throughout the upload, even for one effect.
             composedLight_ = renderData.lightMap;
             pixels = composedLight_.span();
             copied = true;
         }
-        std::ranges::copy(value, pixels.subspan(channel, 3).begin());
+        std::ranges::copy(value, composedLight_.span().subspan(channel, 3).begin());
     };
     auto channelAt = [&](Vec2I const& index) {
         return (std::size_t(index.y()) * size.x() + index.x()) * 3;
@@ -461,7 +453,6 @@ std::expected<void, StarException> TilePainter::upload_lighting(LightmapUploads&
              value.piecewise_multiply(Vec3F::filled(1.f - darkness) +
                                       liquid->get().bottomLightMix * darkness));
     }
-    // Both backends consume the view before returning. Never retain an in-place edit.
     ImageView const image = copied ? composedLight_ : renderData.lightMap;
     auto uploaded = renderer_->set_effect_texture("lightMap", image);
     if (uploaded && share)

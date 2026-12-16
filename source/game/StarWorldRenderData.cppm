@@ -51,6 +51,8 @@ import star.particle;
 import star.weather_types;
 import star.damage_types;
 import star.world_geometry;
+import star.format;
+import star.simulation_boundary;
 import star.status_types;
 import star.damage;
 import star.light_source;
@@ -279,6 +281,88 @@ inline void WorldRenderData::prepare_frame() {
     parallaxLayers.prepare_frame();
 }
 
+// One presentation owner, any number of readers. Only the last reader can
+// return a buffer; a late reader never stalls the producer or pins the owner.
+class WorldFrames {
+    struct Recycle {
+        std::mutex mutex;
+        std::unique_ptr<WorldRenderData> spare;
+    };
+public:
+    class Frame {
+        friend class WorldFrames;
+    public:
+        WorldSnapshot world;
+        std::uint64_t publication = 0;
+        WorldRenderData const& data() const& { return *data_; }
+
+        ~Frame() {
+            if (recycle_) {
+                std::lock_guard lock(recycle_->mutex);
+                if (!recycle_->spare)
+                    recycle_->spare = std::move(data_);
+            }
+        }
+    private:
+        std::shared_ptr<Recycle> recycle_;
+        std::unique_ptr<WorldRenderData> data_;
+    };
+
+    using Snapshot = std::shared_ptr<Frame const>;
+
+    [[nodiscard]] Snapshot snapshot() const {
+        std::lock_guard lock(mutex_);
+        return current_;
+    }
+
+    template <typename Produce>
+    [[nodiscard]] std::expected<Snapshot, StarException> publish(WorldSnapshot world,
+                                                                Produce&& produce) {
+        auto next = std::make_shared<Frame>();
+        {
+            std::lock_guard lock(recycle_->mutex);
+            next->data_ = std::move(recycle_->spare);
+        }
+        if (!next->data_)
+            next->data_ = std::make_unique<WorldRenderData>();
+        auto& data = *next->data_;
+        // The writer alone changes current_. Seed generation validation with the
+        // last displayed revision, not the older one in this recycled buffer.
+        auto resident = data.lightMapRevision;
+        auto previous = current_ ? current_->data().lightMapRevision : std::nullopt;
+        data.lightMapRevision = previous;
+        if (auto result = produce(data); !result)
+            return std::unexpected(std::move(result.error()));
+        if (previous && data.lightMapRevision == previous && resident != previous) {
+            data.lightMap = current_->data().lightMap;
+            data.lightMinPosition = current_->data().lightMinPosition;
+        }
+
+        next->world = world;
+        next->publication = ++publication_;
+        next->recycle_ = recycle_;
+        Snapshot retired;
+        {
+            std::lock_guard lock(mutex_);
+            retired = std::exchange(current_, next);
+        }
+        return next;
+    }
+
+    void reset() {
+        Snapshot retired;
+        {
+            std::lock_guard lock(mutex_);
+            retired = std::move(current_);
+        }
+    }
+private:
+    std::shared_ptr<Recycle> recycle_ = std::make_shared<Recycle>();
+    mutable std::mutex mutex_;
+    Snapshot current_;
+    std::uint64_t publication_ = 0;
+};
+
 }  // namespace Star
 
 export module star.world_render_data;
@@ -294,4 +378,5 @@ using ::Star::LightmapPreview;
 using ::Star::LightmapRevision;
 using ::Star::SurfaceLightEmitter;
 using ::Star::WorldRenderData;
+using ::Star::WorldFrames;
 }  // namespace Star
