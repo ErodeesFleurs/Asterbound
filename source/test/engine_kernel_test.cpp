@@ -1,26 +1,40 @@
 import std;
 import star.engine_kernel;
+import star.execution;
+import star.format;
 import star.logging;
-import star.worker_pool;
+import star.string;
 
-#include <gtest/gtest.h>
+#include "gtest/gtest.h"
 
-namespace Star {
+using namespace Star;
 
-TEST(EngineKernel, OwnsWorkerLifecycleBoundaryWithoutOwningServices) {
+TEST(EngineKernel, NestedSchedulingAndShutdownReentry) {
     Logger logger;
-    WorkerPool workers("EngineKernelTest");
-    EngineKernel kernel(logger, workers);
-
-    EXPECT_FALSE(kernel.workers_started());
-    ASSERT_TRUE(kernel.start_workers(1));
-    EXPECT_TRUE(kernel.workers_started());
-    EXPECT_EQ(&kernel.logger(), &logger);
-    EXPECT_EQ(&kernel.workers(), &workers);
-
-    ASSERT_TRUE(kernel.finish_workers());
-    EXPECT_FALSE(kernel.workers_started());
-    ASSERT_TRUE(kernel.finish_workers());
+    ExecutionRuntime runtime("kernel", 1);
+    EngineKernel kernel(logger, runtime);
+    auto scheduler = kernel.execution().scheduler();
+    ASSERT_TRUE(scheduler);
+    ExecutionScope scope(*scheduler);
+    std::latch queued(1);
+    int value = 0;
+    scope.submit([&](std::stop_token) {
+        EXPECT_FALSE(kernel.execution().finish());
+        EXPECT_FALSE(scope.join());
+        auto nested = kernel.execution().scheduler();
+        EXPECT_TRUE(nested && nested->is_current());
+        scope.submit([&](std::stop_token) {
+            value = 42;
+            return ExecutionStatus::Succeeded;
+        });
+        queued.count_down();
+        return ExecutionStatus::Succeeded;
+    });
+    queued.wait();
+    ASSERT_TRUE(scope.join());
+    EXPECT_EQ(value, 42);
+    EXPECT_EQ(scope.stats().succeeded, 2u);
+    ASSERT_TRUE(runtime.finish());
+    EXPECT_FALSE(kernel.execution().scheduler());
+    EXPECT_TRUE(runtime.finish());
 }
-
-}  // namespace Star

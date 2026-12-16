@@ -127,6 +127,7 @@ private:
 };
 
 class WorkerPool {
+    friend class WorkerScheduler;
 public:
     // A queue-only pool can execute accepted jobs synchronously in finish().
     WorkerPool(String name);

@@ -23,6 +23,7 @@ import star.assets;
 import star.asset_graph;
 import star.root_base;
 import star.engine_kernel;
+import star.execution;
 import star.configuration;
 import star.random;
 import star.game_types;
@@ -354,7 +355,7 @@ private:
     // Engaged before initialization starts any dependent work.
     std::optional<curve25519::KeySet> identity_;
     SongbookSynchronization songbookSynchronization_;
-    WorkerPool workers_;
+    ExecutionRuntime execution_;
     EngineKernel kernel_;
 
     Settings settings_;

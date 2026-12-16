@@ -80,6 +80,7 @@ import star.collision_block;
 import star.assets;
 import star.asset_graph;
 import star.engine_kernel;
+import star.execution;
 import star.root_base;
 import star.root;
 import star.configuration;
@@ -176,8 +177,8 @@ constexpr unsigned ROOT_LOAD_THREADS = 4;
 
 Root::Root(Settings settings)
     : random_(0),
-      workers_("Root CPU"),
-      kernel_(logger_, workers_),
+      execution_("Root CPU"),
+      kernel_(logger_, execution_),
       settings_(std::move(settings)) {}
 
 std::expected<std::unique_ptr<Root>, StarException> Root::create(Settings settings) {
@@ -300,7 +301,7 @@ Root::~Root() {
             EmergencyLog::error("Root: Maintenance failed during shutdown: {}",
                                 Star::output_exception(finished.error(), true));
     }
-    if (auto finished = kernel_.finish_workers(); !finished)
+    if (auto finished = execution_.finish(); !finished)
         EmergencyLog::error("Root: Worker shutdown failed: {}",
                             Star::output_exception(finished.error(), true));
 
@@ -376,75 +377,69 @@ std::expected<void, StarException> Root::load_mods(StringList directories, bool 
 
 std::expected<void, StarException> Root::fully_load() {
     auto const startedAt = std::chrono::steady_clock::now();
-    WorkerPool workerPool("Root::fully_load");
-    auto started = workerPool.start(ROOT_LOAD_THREADS);
-    if (!started)
-        return std::unexpected(std::move(started.error()));
-
-    auto add = [this, &workerPool]<root_resource_type T>(
+    // Keep resource loading independent of the shared CPU domain: callers
+    // may already be executing on it.
+    ExecutionRuntime loading("Root::fully_load", ROOT_LOAD_THREADS);
+    auto scheduler = loading.scheduler();
+    if (!scheduler)
+        return std::unexpected(std::move(scheduler.error()));
+    ExecutionScope loaders(*scheduler);
+    auto add = [this, &loaders]<root_resource_type T>(
                    std::expected<std::shared_ptr<T>, StarException> (Root::*method)()) {
-        return workerPool.add_work([this, method]() -> std::expected<void, StarException> {
+        loaders.submit([this, method](std::stop_token) -> ExecutionResult {
             auto loaded = (this->*method)();
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
-            return {};
+            return ExecutionStatus::Succeeded;
         });
     };
-    auto loaders = std::array{
-        add(&Root::assets),
-        add(&Root::configuration),
-        add(&Root::codex_database),
-        add(&Root::behavior_database),
-        add(&Root::tech_database),
-        add(&Root::ai_database),
-        add(&Root::quest_template_database),
-        add(&Root::emote_processor),
-        add(&Root::terrain_database),
-        add(&Root::particle_database),
-        add(&Root::versioning_database),
-        add(&Root::function_database),
-        add(&Root::image_metadata_database),
-        add(&Root::tenant_database),
-        add(&Root::name_generator),
-        add(&Root::dance_database),
-        add(&Root::spawn_type_database),
-        add(&Root::radio_message_database),
-        add(&Root::collection_database),
-        add(&Root::statistics_database),
-        add(&Root::species_database),
-        add(&Root::projectile_database),
-        add(&Root::stagehand_database),
-        add(&Root::damage_database),
-        add(&Root::effect_source_database),
-        add(&Root::status_effect_database),
-        add(&Root::treasure_database),
-        add(&Root::material_database),
-        add(&Root::object_database),
-        add(&Root::npc_database),
-        add(&Root::plant_database),
-        add(&Root::item_database),
-        add(&Root::monster_database),
-        add(&Root::vehicle_database),
-        add(&Root::player_factory),
-        add(&Root::entity_factory),
-        add(&Root::biome_database),
-        add(&Root::liquids_database),
-        add(&Root::dungeon_definitions),
-        add(&Root::tileset_database),
-    };
+    add(&Root::assets);
+    add(&Root::configuration);
+    add(&Root::codex_database);
+    add(&Root::behavior_database);
+    add(&Root::tech_database);
+    add(&Root::ai_database);
+    add(&Root::quest_template_database);
+    add(&Root::emote_processor);
+    add(&Root::terrain_database);
+    add(&Root::particle_database);
+    add(&Root::versioning_database);
+    add(&Root::function_database);
+    add(&Root::image_metadata_database);
+    add(&Root::tenant_database);
+    add(&Root::name_generator);
+    add(&Root::dance_database);
+    add(&Root::spawn_type_database);
+    add(&Root::radio_message_database);
+    add(&Root::collection_database);
+    add(&Root::statistics_database);
+    add(&Root::species_database);
+    add(&Root::projectile_database);
+    add(&Root::stagehand_database);
+    add(&Root::damage_database);
+    add(&Root::effect_source_database);
+    add(&Root::status_effect_database);
+    add(&Root::treasure_database);
+    add(&Root::material_database);
+    add(&Root::object_database);
+    add(&Root::npc_database);
+    add(&Root::plant_database);
+    add(&Root::item_database);
+    add(&Root::monster_database);
+    add(&Root::vehicle_database);
+    add(&Root::player_factory);
+    add(&Root::entity_factory);
+    add(&Root::biome_database);
+    add(&Root::liquids_database);
+    add(&Root::dungeon_definitions);
+    add(&Root::tileset_database);
 
-    std::optional<StarException> failure;
-    for (auto const& loader : loaders) {
-        auto finished = loader.finish();
-        if (!finished && !failure)
-            failure.emplace(std::move(finished.error()));
-    }
-    // Every accepted job borrows this Root. Drain the entire pool even on failure.
-    auto finished = workerPool.finish();
-    if (!finished && !failure)
-        failure.emplace(std::move(finished.error()));
-    if (failure)
-        return std::unexpected(std::move(*failure));
+    auto loaded = loaders.join();
+    auto finished = loading.finish();
+    if (!loaded)
+        return loaded;
+    if (!finished)
+        return finished;
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt);
     auto logged = logger_.info("Root: Loaded everything in {} seconds", elapsed.count());
     if (!logged)
@@ -939,10 +934,7 @@ std::expected<void, StarException> Root::write_config_() {
 }
 
 std::expected<std::reference_wrapper<WorkerPool>, StarException> Root::workers() {
-    auto started = kernel_.start_workers(std::max(1u, std::thread::hardware_concurrency()));
-    if (!started)
-        return std::unexpected(std::move(started.error()));
-    return std::ref(kernel_.workers());
+    return execution_.workers();
 }
 
 std::expected<bool, StarException> Root::humanoid_head_rotation_enabled() {

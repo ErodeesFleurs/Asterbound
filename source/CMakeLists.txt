@@ -57,8 +57,12 @@ configure_file("${PROJECT_SOURCE_DIR}/../cmake/AsterboundVersion.h.in"
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/../cmake")
 
-# Every platform uses xclang's C++23 frontend and bundled libc++.
-set(CMAKE_CXX_STANDARD 23)
+option(STAR_EXPERIMENTAL_CXX26 "Build the engine and its std module in experimental C++26 mode" OFF)
+if(STAR_EXPERIMENTAL_CXX26)
+  set(CMAKE_CXX_STANDARD 26)
+else()
+  set(CMAKE_CXX_STANDARD 23)
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 include(CheckCXXSourceCompiles)
@@ -441,12 +445,12 @@ endif()
 set(BUILD_SHARED_LIBS false)
 
 # First set output dir for the generic no-config case (e.g. macos / linux)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/../dist)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_SOURCE_DIR}/../dist" CACHE PATH "Runtime output for this build tree")
 
 # Second, set output dir for multi-config builds (e.g. msvc)
 foreach(OUTPUTCONFIG ${CMAKE_CONFIGURATION_TYPES})
   string(TOUPPER ${OUTPUTCONFIG} OUTPUTCONFIG)
-  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${OUTPUTCONFIG} ${PROJECT_SOURCE_DIR}/../dist)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${OUTPUTCONFIG} "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 endforeach(OUTPUTCONFIG CMAKE_CONFIGURATION_TYPES)
 
 configure_file("${PROJECT_SOURCE_DIR}/../doc/OPENSOURCE.md"
