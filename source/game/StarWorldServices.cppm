@@ -2,6 +2,7 @@ module;
 namespace Star {
 class ContentRuntime;
 class GameTiming;
+class ExecutionRuntime;
 class Logger;
 class LogMap;
 class RandomService;
@@ -19,6 +20,7 @@ struct WorldServices {
     LogMap& logMap;
     SpatialLogger& spatialLogger;
     GameTiming& timing;
+    ExecutionRuntime& execution;
 };
 }  // namespace Star
 

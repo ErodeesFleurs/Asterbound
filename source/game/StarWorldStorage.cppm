@@ -74,6 +74,9 @@ import star.biome_placement;
 import star.lua_root;
 import star.versioning_database;
 
+import star.execution;
+import star.task;
+
 import star.byte_array;
 namespace Star {
 class Logger;
@@ -170,6 +173,7 @@ struct WorldGeneratorFacade {
 class WorldStorage {
     WorldServices services_;
     struct SectorResources;
+    struct PrefetchState;
 public:
     using Sector = ServerTileSectorArray::Sector;
     using TileArray = ServerTileSectorArray::Array;
@@ -262,7 +266,8 @@ public:
     // sort by distance to the nearest position before spending any of the budget.
     [[nodiscard]] std::expected<void, StarException> generate_queue(
         std::optional<std::size_t> sectorGenerationLevelLimit,
-        std::function<GenerationPriorityPositions()> const& collectPriorityPositions = {});
+        std::function<GenerationPriorityPositions()> const& collectPriorityPositions = {},
+        std::function<GenerationPriorityPositions()> const& collectPredictions = {});
     // Ticks down the TTL on sectors and generation queue entries, stores old
     // sectors, expires old generation queue entries, and unloads any zombie
     // entities.
@@ -326,6 +331,16 @@ private:
         float timeToLive;
     };
 
+    // Identifies a prefetch request across cancellation and reload generations.
+    struct SectorHandle {
+        Sector sector{};
+        std::uint64_t generation = 0;
+
+        bool operator==(SectorHandle const& other) const {
+            return generation == other.generation && sector == other.sector;
+        }
+    };
+
     struct GenerationQueueEntry {
         float timeToLive;
         float sortKey = 0.0f;  // Recomputed in place before each sort.
@@ -346,11 +361,11 @@ private:
 
     [[nodiscard]] static std::expected<ByteArray, StarException>
     tile_sector_key_(Sector const& sector);
-    [[nodiscard]] std::expected<TileSectorStore, StarException>
+    [[nodiscard]] static std::expected<TileSectorStore, StarException>
     read_tile_sector_(SectorResources& resources, ByteArray const& data);
     [[nodiscard]] std::expected<void, StarException>
     store_tile_sector_(Sector const& sector, SectorGenerationLevel generationLevel,
-                       TileArray const& tiles);
+                       std::unique_ptr<TileArray> tiles);
 
     [[nodiscard]] static std::expected<ByteArray, StarException>
     unique_index_key_(String const& uniqueId);
@@ -395,6 +410,16 @@ private:
     load_sector_to_level_(SectorResources& resources, Sector const& sector,
                           SectorLoadLevel targetLoadLevel);
 
+    // Queue an asynchronous tile-sector pre-read, coalescing existing work.
+    [[nodiscard]] std::expected<void, StarException> prefetch_sector_(Sector sector);
+    // Invalidate any pending or completed prefetch for this sector.
+    void cancel_prefetch_(Sector sector);
+    // Stop all prefetch work and wait for every tracked task to retire.
+    [[nodiscard]] std::expected<void, StarException> drain_prefetches_();
+    // Wait for and consume a prefetched tile sector matching the content publication.
+    [[nodiscard]] std::optional<TileSectorStore>
+    take_prefetched_tile_sector_(Sector sector, std::uint64_t publication);
+
     // Store and unload the given sector to the given level, given the state of
     // the surrounding sectors.  If force is true, will always unload to the
     // given level.
@@ -406,6 +431,12 @@ private:
     [[nodiscard]] std::expected<void, StarException> sync_sector_(SectorResources& resources,
                                                                   Sector const& sector);
     [[nodiscard]] std::expected<void, StarException> sync_sectors_();
+    // Wait for background tile serialization and apply queued tile writes in
+    // submission order. A failure discards the batch without inserting it.
+    [[nodiscard]] std::expected<void, StarException> flush_pending_saves_();
+    // Cancel background tile serialization and drop queued writes without
+    // touching the database. Used by destruction and failed storage teardown.
+    void discard_pending_saves_();
 
     // Returns the sectors within world_sector_size of the given sector.  This is
     // *not exactly the same* as the surrounding 9 sectors in a square pattern,
@@ -440,9 +471,19 @@ private:
 
     bool floatingDungeonWorld_;
 
+    struct PendingTileSave {
+        Sector sector;
+        ByteArray key;
+        TaskFuture<ByteArray> encoded;
+    };
+
+    std::optional<ExecutionScope> saveScope_;
+    std::deque<PendingTileSave> pendingTileSaves_;
+
     StableHashMap<Sector, SectorMetadata> sectorMetadata_;
     OrderedHashMap<Sector, GenerationQueueEntry> generationQueue_;
     BTreeDatabase db_;
+    std::unique_ptr<PrefetchState> prefetch_;
 };
 
 }  // namespace Star

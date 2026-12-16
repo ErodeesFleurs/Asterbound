@@ -43,6 +43,7 @@ public:
     [[nodiscard]] std::expected<IslandColumn, StarException> generate_column(int x) const;
 
     mutable HashLruCache<int, IslandColumn> columnCache;
+    mutable std::mutex columnCacheMutex;
 
     PerlinF islandHeight;
     PerlinF islandDepth;
@@ -128,12 +129,26 @@ std::expected<IslandColumn, StarException> IslandSurfaceSelector::generate_colum
 }
 
 std::expected<float, StarException> IslandSurfaceSelector::get(int x, int y) const {
-    auto col =
-        columnCache.get(x, [this](int x) { return IslandSurfaceSelector::generate_column(x); });
-    if (!col)
-        return std::unexpected(std::move(col.error()));
-    return (col->get().topLevel - col->get().bottomLevel) / 2 -
-           std::abs((col->get().topLevel + col->get().bottomLevel) / 2 - y);
+    auto height = [y](IslandColumn const& column) {
+        return (column.topLevel - column.bottomLevel) / 2 -
+               std::abs((column.topLevel + column.bottomLevel) / 2 - y);
+    };
+    {
+        std::lock_guard lock(columnCacheMutex);
+        if (auto cached = columnCache.find_ref(x))
+            return height(cached->get());
+    }
+
+    auto column = generate_column(x);
+    if (!column)
+        return std::unexpected(std::move(column.error()));
+    auto value = height(*column);
+    {
+        // Columns are pure for an immutable selector; cache the copy after computing.
+        std::lock_guard lock(columnCacheMutex);
+        (void)columnCache.get(x, [&column](int) { return *column; });
+    }
+    return value;
 }
 
 }  // namespace Star

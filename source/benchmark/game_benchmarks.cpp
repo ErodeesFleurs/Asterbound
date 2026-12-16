@@ -26,6 +26,7 @@ import star.behavior_state;
 import star.assets;
 import star.asset_path;
 import star.file;
+import star.io_device;
 import star.format;
 import star.json;
 import star.ai_types;
@@ -56,6 +57,7 @@ import star.collision_block;
 import star.game_types;
 import star.material_database;
 import star.material_types;
+import star.liquid_types;
 import star.platformer_astar;
 import star.platformer_astar_types;
 import star.rect;
@@ -73,6 +75,14 @@ import star.player_factory;
 import star.player_lua_bindings;
 
 using namespace Star;
+
+namespace Star {
+struct WorldServerTestAccess {
+    static WorldStorage& world_storage(WorldServer& world) {
+        return *world.persistence_.storage;
+    }
+};
+}  // namespace Star
 
 void register_player_storage_benchmarks(Star::Root& root, bool& failed);
 
@@ -366,6 +376,419 @@ void benchmark_platformer(benchmark::State& state, BenchmarkSession& session, bo
 }
 
 }  // namespace platformer_benchmarks
+
+namespace world_storage_benchmarks {
+
+constexpr Vec2U WORLD_SIZE{2048, 2048};
+constexpr std::uint64_t FIXTURE_SEED = 0x574f524c4453544fULL;
+
+std::expected<std::shared_ptr<WorldServer>, StarException>
+create_world(Root& root, std::unique_ptr<IODevice> storage) {
+    auto worldTemplate = WorldTemplate::create(root, WORLD_SIZE);
+    if (!worldTemplate)
+        return std::unexpected(std::move(worldTemplate.error()));
+    auto stored = (*worldTemplate)->store();
+    if (!stored)
+        return std::unexpected(std::move(stored.error()));
+    auto seeded = stored->set("seed", Json(FIXTURE_SEED));
+    if (!seeded)
+        return std::unexpected(std::move(seeded.error()));
+    auto deterministic = WorldTemplate::create(root, *seeded);
+    if (!deterministic)
+        return std::unexpected(std::move(deterministic.error()));
+    auto world = WorldServer::create(root, *deterministic, std::move(storage));
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    (*world)->set_spawning_enabled(false);
+    (*world)->set_tile_protection_enabled(false);
+    return std::move(*world);
+}
+
+Vec2I sector_center(WorldStorage::Sector const& sector) {
+    return Vec2I(static_cast<int>(sector[0] * WORLD_SECTOR_SIZE + WORLD_SECTOR_SIZE / 2),
+                 static_cast<int>(sector[1] * WORLD_SECTOR_SIZE + WORLD_SECTOR_SIZE / 2));
+}
+
+std::optional<WorldStorage::Sector>
+far_fresh_sector(WorldStorage& storage, List<WorldStorage::Sector> const& occupied,
+                 std::optional<WorldStorage::Sector> avoid = std::nullopt) {
+    auto tiles = storage.tile_array();
+    if (!tiles)
+        return std::nullopt;
+    auto size = tiles->size();
+    auto columns = (size[0] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
+    auto rows = (size[1] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
+    auto horizontal_distance = [columns](WorldStorage::Sector const& left,
+                                         WorldStorage::Sector const& right) {
+        auto lx = static_cast<std::uint64_t>(left[0]);
+        auto rx = static_cast<std::uint64_t>(right[0]);
+        auto dx = lx > rx ? lx - rx : rx - lx;
+        return static_cast<unsigned>(
+            std::min<std::uint64_t>(dx, static_cast<std::uint64_t>(columns) - dx));
+    };
+    auto distance_squared = [&](WorldStorage::Sector const& left,
+                                WorldStorage::Sector const& right) {
+        auto dx = horizontal_distance(left, right);
+        auto ly = static_cast<std::uint64_t>(left[1]);
+        auto ry = static_cast<std::uint64_t>(right[1]);
+        auto dy = ly > ry ? ly - ry : ry - ly;
+        return dx * dx + static_cast<unsigned>(dy * dy);
+    };
+    std::optional<WorldStorage::Sector> best;
+    unsigned bestDistance = 0;
+    for (unsigned y = 0; y < rows; ++y) {
+        for (unsigned x = 0; x < columns; ++x) {
+            WorldStorage::Sector sector{x, y};
+            if (std::ranges::find(occupied, sector) != occupied.end())
+                continue;
+            unsigned nearest = std::numeric_limits<unsigned>::max();
+            for (auto const& other : occupied)
+                nearest = std::min(nearest, distance_squared(sector, other));
+            if (avoid)
+                nearest = std::min(nearest, distance_squared(sector, *avoid));
+            if (!best || nearest > bestDistance) {
+                best = sector;
+                bestDistance = nearest;
+            }
+        }
+    }
+    return best;
+}
+
+std::expected<std::uint64_t, StarException>
+sector_digest(WorldStorage const& storage, WorldStorage::Sector sector) {
+    auto tiles = storage.tile_array();
+    if (!tiles)
+        return std::unexpected(StarException("World storage benchmark has no tile array"));
+    auto array = tiles->sector_array(sector);
+    if (!array)
+        return std::unexpected(StarException("World storage benchmark sector is not loaded"));
+    auto const& block = array->get();
+    std::uint64_t hash = 14695981039346656037ULL;
+    auto mix = [&](std::uint64_t value) {
+        for (unsigned shift = 0; shift != 64; shift += 8) {
+            hash ^= (value >> shift) & 0xffu;
+            hash *= 1099511628211ULL;
+        }
+    };
+    for (unsigned y = 0; y != WORLD_SECTOR_SIZE; ++y) {
+        for (unsigned x = 0; x != WORLD_SECTOR_SIZE; ++x) {
+            auto const& tile = block(x, y);
+            mix(tile.foreground);
+            mix(tile.background);
+            mix(tile.foregroundHueShift);
+            mix(tile.backgroundHueShift);
+            mix(tile.foregroundMod);
+            mix(tile.backgroundMod);
+            mix(tile.foregroundModHueShift);
+            mix(tile.backgroundModHueShift);
+            mix(tile.foregroundColorVariant);
+            mix(tile.backgroundColorVariant);
+            mix(static_cast<std::uint64_t>(tile.dungeonId));
+            mix(static_cast<std::uint64_t>(tile.blockBiomeIndex));
+            mix(static_cast<std::uint64_t>(tile.environmentBiomeIndex));
+            mix(tile.biomeTransition ? 1u : 0u);
+            mix(static_cast<std::uint64_t>(std::to_underlying(tile.collision)));
+            mix(tile.liquid.liquid);
+            mix(std::bit_cast<std::uint32_t>(tile.liquid.level));
+            mix(tile.liquid.source ? 1u : 0u);
+            mix(tile.rootSource ? 1u : 0u);
+            if (tile.rootSource) {
+                mix(static_cast<std::uint64_t>((*tile.rootSource)[0]));
+                mix(static_cast<std::uint64_t>((*tile.rootSource)[1]));
+            }
+        }
+    }
+    return hash;
+}
+
+void benchmark_generate_sector(benchmark::State& state, BenchmarkSession& session) {
+    state.SetLabel("real WorldStorage activate_sector; fresh deterministic WorldServer per "
+                   "iteration; world setup and close untimed");
+    state.counters["sector_tiles"] = WORLD_SECTOR_SIZE * WORLD_SECTOR_SIZE;
+    std::optional<std::uint64_t> expected;
+    std::string error;
+    for (auto _ : state) {
+        (void)_;
+        state.PauseTiming();
+        auto file = File::ephemeral_file(session.root.random());
+        if (!file) {
+            error = file.error().what();
+            state.ResumeTiming();
+            break;
+        }
+        auto world = create_world(session.root, std::move(*file));
+        if (!world) {
+            error = world.error().what();
+            state.ResumeTiming();
+            break;
+        }
+        auto& storage = WorldServerTestAccess::world_storage(**world);
+        auto target = far_fresh_sector(storage, storage.tile_array()->loaded_sectors());
+        if (!target) {
+            error = "No ungenerated sector available in deterministic benchmark world";
+            state.ResumeTiming();
+            (void)(*world)->close();
+            break;
+        }
+        state.ResumeTiming();
+        auto activated = storage.activate_sector(*target);
+        benchmark::DoNotOptimize(activated.has_value());
+        state.PauseTiming();
+        if (!activated) {
+            error = activated.error().what();
+        } else if (!storage.sector_active(*target)) {
+            error = "Generated benchmark sector is not active";
+        } else if (auto level = storage.sector_generation_level(*target);
+                   !level || *level != SectorGenerationLevel::Complete) {
+            error = "Generated benchmark sector did not reach Complete";
+        } else if (auto digest = sector_digest(storage, *target); !digest) {
+            error = digest.error().what();
+        } else if (!expected) {
+            expected = *digest;
+        } else if (*expected != *digest) {
+            error = "Sequential deterministic sector generation digest changed";
+        }
+        if (auto closed = (*world)->close(); !closed && error.empty())
+            error = closed.error().what();
+        state.ResumeTiming();
+        if (!error.empty())
+            break;
+    }
+    if (!error.empty()) {
+        session.fail(state, error);
+        return;
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+void benchmark_load_saved_sector(benchmark::State& state, BenchmarkSession& session) {
+    state.SetLabel("real saved WorldServer reopened per iteration; WorldStorage load_sector timed; "
+                   "world open/close and validation untimed");
+    state.counters["sector_tiles"] = WORLD_SECTOR_SIZE * WORLD_SECTOR_SIZE;
+    auto directory = File::temporary_directory(session.root.random());
+    if (!directory) {
+        session.fail(state, directory.error());
+        return;
+    }
+    auto cleanup = make_scope_exit([&] {
+        if (auto removed = File::remove_all(*directory); !removed)
+            session.fail(state, removed.error());
+    });
+    auto path = File::relative_to(*directory, "world");
+    auto file = File::create_new_read_write(path);
+    if (!file) {
+        session.fail(state, file.error());
+        return;
+    }
+    auto worldResult = create_world(session.root, std::move(*file));
+    if (!worldResult) {
+        session.fail(state, worldResult.error());
+        return;
+    }
+    auto prepared = std::move(*worldResult);
+    auto preparedClose = make_scope_exit([&] {
+        if (prepared)
+            (void)prepared->close();
+    });
+    auto& storage = WorldServerTestAccess::world_storage(*prepared);
+    auto target = far_fresh_sector(storage, storage.tile_array()->loaded_sectors());
+    if (!target) {
+        session.fail(state, "No fresh sector available for saved load benchmark");
+        return;
+    }
+    auto activated = storage.activate_sector(*target);
+    if (!activated) {
+        session.fail(state, activated.error());
+        return;
+    }
+    auto expected = sector_digest(storage, *target);
+    if (!expected) {
+        session.fail(state, expected.error());
+        return;
+    }
+    if (auto closed = prepared->close(); !closed) {
+        session.fail(state, closed.error());
+        return;
+    }
+    prepared.reset();
+
+    std::string error;
+    for (auto _ : state) {
+        (void)_;
+        state.PauseTiming();
+        auto device = File::open(path, IOMode::ReadWrite);
+        if (!device) {
+            error = device.error().what();
+            state.ResumeTiming();
+            break;
+        }
+        auto opened = WorldServer::create(session.root, std::move(*device));
+        if (!opened) {
+            error = opened.error().what();
+            state.ResumeTiming();
+            break;
+        }
+        auto current = *opened;
+        auto& currentStorage = WorldServerTestAccess::world_storage(*current);
+        state.ResumeTiming();
+        auto loaded = currentStorage.load_sector(*target);
+        benchmark::DoNotOptimize(loaded.has_value());
+        state.PauseTiming();
+        if (!loaded) {
+            error = loaded.error().what();
+        } else if (!currentStorage.tile_array()->is_sector_loaded(*target)) {
+            error = "Loaded benchmark sector has no resident tile array";
+        } else if (currentStorage.sector_load_level(*target) != SectorLoadLevel::Loaded) {
+            error = "Loaded benchmark sector did not reach Loaded level";
+        } else if (!currentStorage.sector_active(*target)) {
+            error = "Loaded benchmark sector is not active";
+        } else if (auto digest = sector_digest(currentStorage, *target); !digest) {
+            error = digest.error().what();
+        } else if (*digest != *expected) {
+            error = "Reopened benchmark sector tiles differ from saved generation";
+        }
+        if (auto closed = current->close(); !closed && error.empty())
+            error = closed.error().what();
+        state.ResumeTiming();
+        if (!error.empty())
+            break;
+    }
+    if (!error.empty()) {
+        session.fail(state, error);
+        return;
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+void benchmark_save_changed_sector(benchmark::State& state, BenchmarkSession& session) {
+    state.SetLabel("real WorldServer sync() with metadata and loaded sector commit; tile edit and "
+                   "reopen validation untimed");
+    state.counters["sector_tiles"] = WORLD_SECTOR_SIZE * WORLD_SECTOR_SIZE;
+    auto directory = File::temporary_directory(session.root.random());
+    if (!directory) {
+        session.fail(state, directory.error());
+        return;
+    }
+    auto cleanup = make_scope_exit([&] {
+        if (auto removed = File::remove_all(*directory); !removed)
+            session.fail(state, removed.error());
+    });
+    auto path = File::relative_to(*directory, "world");
+    auto file = File::create_new_read_write(path);
+    if (!file) {
+        session.fail(state, file.error());
+        return;
+    }
+    auto worldResult = create_world(session.root, std::move(*file));
+    if (!worldResult) {
+        session.fail(state, worldResult.error());
+        return;
+    }
+    auto world = std::move(*worldResult);
+    auto worldClose = make_scope_exit([&] {
+        if (world)
+            (void)world->close();
+    });
+    auto& storage = WorldServerTestAccess::world_storage(*world);
+    auto target = far_fresh_sector(storage, storage.tile_array()->loaded_sectors());
+    if (!target) {
+        session.fail(state, "No fresh sector available for save benchmark");
+        return;
+    }
+    if (auto activated = storage.activate_sector(*target); !activated) {
+        session.fail(state, activated.error());
+        return;
+    }
+    if (auto unloaded = storage.unload_all(true); !unloaded) {
+        session.fail(state, unloaded.error());
+        return;
+    }
+    if (auto loaded = storage.load_sector(*target); !loaded) {
+        session.fail(state, loaded.error());
+        return;
+    }
+    auto probe = sector_center(*target);
+    auto initial = world->modify_server_tile(probe, false);
+    if (!initial) {
+        session.fail(state, initial.error());
+        return;
+    }
+    if (!*initial) {
+        session.fail(state, "Save benchmark probe tile is not loaded");
+        return;
+    }
+    (*initial)->get().foregroundHueShift = 0;
+    if (auto synced = world->sync(); !synced) {
+        session.fail(state, synced.error());
+        return;
+    }
+
+    std::string error;
+    bool toggle = false;
+    unsigned expectedHue = 0;
+    for (auto _ : state) {
+        state.PauseTiming();
+        auto edited = world->modify_server_tile(probe, false);
+        if (!edited) {
+            error = edited.error().what();
+            state.ResumeTiming();
+            break;
+        }
+        if (!*edited) {
+            error = "Save benchmark probe tile became unloaded";
+            state.ResumeTiming();
+            break;
+        }
+        toggle = !toggle;
+        expectedHue = toggle ? 1u : 0u;
+        (*edited)->get().foregroundHueShift = static_cast<MaterialHue>(expectedHue);
+        state.ResumeTiming();
+        auto synced = world->sync();
+        benchmark::DoNotOptimize(synced.has_value());
+        if (!synced) {
+            error = synced.error().what();
+            break;
+        }
+    }
+
+    state.PauseTiming();
+    if (error.empty()) {
+        if (auto closed = world->close(); !closed) {
+            error = closed.error().what();
+        } else {
+            world.reset();
+            if (auto device = File::open(path, IOMode::ReadWrite); !device) {
+                error = device.error().what();
+            } else {
+                auto reopened = WorldServer::create(session.root, std::move(*device));
+                if (!reopened) {
+                    error = reopened.error().what();
+                } else {
+                    auto current = *reopened;
+                    auto reopenedClose = make_scope_exit([&] { (void)current->close(); });
+                    auto& restored = WorldServerTestAccess::world_storage(*current);
+                    if (auto unloaded = restored.unload_all(true); !unloaded) {
+                        error = unloaded.error().what();
+                    } else if (auto loaded = restored.load_sector(*target); !loaded) {
+                        error = loaded.error().what();
+                    } else if (restored.tile_array()->tile(probe).foregroundHueShift !=
+                               static_cast<MaterialHue>(expectedHue)) {
+                        error = "Saved benchmark tile hue did not persist through sync and reopen";
+                    }
+                }
+            }
+        }
+    }
+    state.ResumeTiming();
+    if (!error.empty()) {
+        session.fail(state, error);
+        return;
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+}  // namespace world_storage_benchmarks
 
 std::expected<void, StarException> require_private_storage(String const& storage) {
     // A benchmark bootconfig must point at private storage, never a save tree.
@@ -1790,6 +2213,30 @@ int main(int argc, char** argv) {
                                      platformer_benchmarks::benchmark_platformer(state, session,
                                                                                  true, 32, 4);
                                  })
+        ->MinTime(0.1)
+        ->UseRealTime()
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark(
+        "Game/WorldStorage/GenerateSector",
+        [&](benchmark::State& state) {
+            world_storage_benchmarks::benchmark_generate_sector(state, session);
+        })
+        ->MinTime(0.1)
+        ->UseRealTime()
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark(
+        "Game/WorldStorage/LoadSavedSector",
+        [&](benchmark::State& state) {
+            world_storage_benchmarks::benchmark_load_saved_sector(state, session);
+        })
+        ->MinTime(0.1)
+        ->UseRealTime()
+        ->Unit(benchmark::kMicrosecond);
+    benchmark::RegisterBenchmark(
+        "Game/WorldStorage/SaveChangedSector",
+        [&](benchmark::State& state) {
+            world_storage_benchmarks::benchmark_save_changed_sector(state, session);
+        })
         ->MinTime(0.1)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);

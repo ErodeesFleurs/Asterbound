@@ -414,6 +414,7 @@ private:
     List<CustomTerrainRegion> customTerrainRegions_;
 
     mutable HashLruCache<Vector<std::uint32_t, 2>, BlockInfo> blockCache_;
+    mutable std::mutex blockCacheMutex_;
 };
 
 }  // namespace Star

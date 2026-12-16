@@ -39,6 +39,8 @@ import star.strong_typedef;
 import star.rpc_promise;
 import star.set;
 import star.worker_pool;
+import star.execution;
+import star.simulation_batches;
 
 import std;
 import star.byte_array;
@@ -1738,6 +1740,148 @@ const GameTestRegistration BLOCK_SELECTOR_BRANCHES(
             ASSERT_FALSE(info);
             EXPECT_TRUE(info.error().is<OutOfRangeException>());
         }
+    });
+
+const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
+    "WorldTemplate", "ParallelCachedSamplingMatchesSerial", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        Vec2U const size{64, 40};
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        Biome biome;
+        biome.mainBlock = *dirt;
+        auto biomeJson = biome.to_json();
+        ASSERT_TRUE(biomeJson) << biomeJson.error().what();
+
+        auto perlin = [](String const& function) {
+            return JsonObject{{"type", function},
+                              {"octaves", 1},
+                              {"frequency", 0.125f},
+                              {"amplitude", 12.0f},
+                              {"bias", 0.0f},
+                              {"alpha", 2.0f},
+                              {"beta", 2.0f}};
+        };
+        auto parameters = [&]() {
+            return JsonObject{{"worldWidth", size[0]},
+                              {"baseHeight", 20},
+                              {"seed", 42},
+                              {"commonality", 1.0f}};
+        };
+        auto selector = [&](String type, JsonObject config) {
+            return JsonObject{{"type", std::move(type)},
+                              {"config", std::move(config)},
+                              {"parameters", parameters()}};
+        };
+        JsonArray selectors;
+        selectors.push_back(selector(
+            "cache", JsonObject{{"lruCacheSize", 4},
+                                {"source", JsonObject{{"type", "constant"},
+                                                      {"value", 1.0f}}}}));
+        selectors.push_back(selector(
+            "islandSurface", JsonObject{{"islandElevation", 24.0f},
+                                        {"islandTaperPoint", 0.2f},
+                                        {"islandHeight", perlin("perlin")},
+                                        {"islandDepth", perlin("billow")},
+                                        {"islandDecision", perlin("ridgedMulti")}}));
+        selectors.push_back(selector(
+            "karstcave", JsonObject{{"sectorSize", 8},
+                                    {"layerResolution", 1},
+                                    {"layerDensity", 1.0f},
+                                    {"bufferHeight", 1},
+                                    {"caveTaperPoint", 1.0f},
+                                    {"layerPerlinsCacheSize", 2},
+                                    {"sectorCacheSize", 2},
+                                    {"caveDecision", perlin("perlin")},
+                                    {"layerHeightVariation", perlin("billow")},
+                                    {"caveHeightVariation", perlin("perlin")},
+                                    {"caveFloorVariation", perlin("ridgedMulti")}}));
+        selectors.push_back(selector(
+            "wormcave", JsonObject{{"sectorSize", 8},
+                                    {"lruCacheSize", 2},
+                                    {"numberOfWormsPerSectorRange", JsonArray{0.25f, 0.5f}},
+                                    {"wormSizeRange", JsonArray{0.5f, 1.0f}},
+                                    {"wormLengthRange", JsonArray{1.0f, 2.0f}},
+                                    {"wormTaperDistance", 0.5f},
+                                    {"wormAngleRange", JsonArray{0.0f, 6.2831853f}},
+                                    {"wormTurnChance", 0.1f},
+                                    {"wormTurnRate", 0.2f},
+                                    {"wormSpeed", 1.0f},
+                                    {"sectorRadius", 0}}));
+
+        JsonArray layers;
+        for (int band = 0; band < 4; ++band) {
+            WorldRegion region;
+            region.regionLiquids = {};
+            region.terrainSelectorIndex = static_cast<TerrainSelectorIndex>(band + 1);
+            region.blockBiomeIndex = 1;
+            region.environmentBiomeIndex = 1;
+            layers.push_back(JsonObject{{"yStart", band * 10},
+                                        {"boundaries", JsonArray{}},
+                                        {"cells", JsonArray{region.to_json()}}});
+        }
+        auto layoutStore = weighting_layout_store(size, 1.0f, std::move(layers),
+                                                  JsonArray{*biomeJson}, std::move(selectors));
+
+        auto makeTemplate = [&]() -> std::expected<std::shared_ptr<WorldTemplate>, StarException> {
+            auto layout = WorldLayout::create(root, layoutStore);
+            if (!layout)
+                return std::unexpected(std::move(layout.error()));
+            auto world = WorldTemplate::create(root, size);
+            if (!world)
+                return std::unexpected(std::move(world.error()));
+            (*world)->set_world_layout(std::move(*layout));
+            return *world;
+        };
+
+        auto serialTemplate = makeTemplate();
+        ASSERT_TRUE(serialTemplate) << serialTemplate.error().what();
+        List<WorldTemplate::BlockInfo> serial;
+        serial.reserve(static_cast<std::size_t>(size[0]) * size[1]);
+        for (int x = 0; x < static_cast<int>(size[0]); ++x) {
+            for (int y = 0; y < static_cast<int>(size[1]); ++y) {
+                auto info = (*serialTemplate)->block_info(x, y);
+                ASSERT_TRUE(info) << x << "," << y << ": " << info.error().what();
+                serial.push_back(*info);
+            }
+        }
+
+        auto parallelTemplate = makeTemplate();
+        ASSERT_TRUE(parallelTemplate) << parallelTemplate.error().what();
+        std::size_t const count = static_cast<std::size_t>(size[0]) * size[1];
+        constexpr std::size_t GRAIN = 128;
+        auto const slots = SimulationBatches::partition_count(count, GRAIN);
+        std::array<List<WorldTemplate::BlockInfo>, SimulationBatches::MAX_PARTITIONS> parallel;
+        ExecutionRuntime runtime("terrain cache sampling", 4);
+        SimulationBatches batches(runtime);
+        auto ran = batches.run(
+            count, GRAIN,
+            [&](std::size_t first, std::size_t last,
+                std::size_t slot) -> std::expected<void, StarException> {
+                auto& output = parallel[slot];
+                output.reserve(last - first);
+                for (std::size_t index = first; index < last; ++index) {
+                    int x = static_cast<int>(index / size[1]);
+                    int y = static_cast<int>(index % size[1]);
+                    auto info = (*parallelTemplate)->block_info(x, y);
+                    if (!info)
+                        return std::unexpected(std::move(info.error()));
+                    output.push_back(*info);
+                }
+                return {};
+            });
+        ASSERT_TRUE(ran) << ran.error().what();
+        std::size_t offset = 0;
+        for (std::size_t slot = 0; slot < slots; ++slot) {
+            for (auto const& value : parallel[slot]) {
+                ASSERT_LT(offset, serial.size());
+                EXPECT_EQ(value.to_json(), serial[offset].to_json()) << "sample " << offset;
+                ++offset;
+            }
+        }
+        EXPECT_EQ(offset, serial.size());
     });
 
 const GameTestRegistration COMPACT_CANDIDATES_RETAIN_NAMES(

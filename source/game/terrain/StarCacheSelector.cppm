@@ -31,6 +31,7 @@ public:
 
     std::shared_ptr<TerrainSelector const> source;
     mutable HashLruCache<Vec2I, float> cache;
+    mutable std::mutex cacheMutex;
 };
 
 }  // namespace Star
@@ -67,11 +68,22 @@ CacheSelector::create(Json const& config, TerrainSelectorParameters const& param
 }
 
 std::expected<float, StarException> CacheSelector::get(int x, int y) const {
-    auto value =
-        cache.get(Vec2I(x, y), [this](Vec2I const& key) { return source->get(key[0], key[1]); });
+    Vec2I key(x, y);
+    {
+        std::lock_guard lock(cacheMutex);
+        if (auto cached = cache.find_ref(key))
+            return cached->get();
+    }
+
+    auto value = source->get(x, y);
     if (!value)
         return std::unexpected(std::move(value.error()));
-    return value->get();
+    {
+        // The source value is pure; publish it after computing without holding lock.
+        std::lock_guard lock(cacheMutex);
+        (void)cache.get(key, [&value](Vec2I const&) { return *value; });
+    }
+    return *value;
 }
 
 }  // namespace Star

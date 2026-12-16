@@ -2596,6 +2596,399 @@ const GameTestRegistration SECTOR_UNIQUE_INDEX(
         }
     });
 
+struct LifecycleSectorPlacement {
+    Vec2I position;
+    Vec2I marked;
+};
+
+std::optional<WorldStorage::Sector>
+lifecycle_far_fresh_sector(WorldStorage& storage,
+                           List<WorldStorage::Sector> const& occupied,
+                           std::optional<WorldStorage::Sector> avoid = std::nullopt) {
+    auto tiles = storage.tile_array();
+    if (!tiles)
+        return std::nullopt;
+    auto size = tiles->size();
+    auto columns = (size[0] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
+    auto rows = (size[1] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
+    auto horizontal_distance = [columns](WorldStorage::Sector const& left,
+                                         WorldStorage::Sector const& right) {
+        auto lx = static_cast<std::uint64_t>(left[0]);
+        auto rx = static_cast<std::uint64_t>(right[0]);
+        auto dx = lx > rx ? lx - rx : rx - lx;
+        return static_cast<unsigned>(
+            std::min<std::uint64_t>(dx, static_cast<std::uint64_t>(columns) - dx));
+    };
+    auto distance_squared = [&](WorldStorage::Sector const& left,
+                                WorldStorage::Sector const& right) {
+        auto dx = horizontal_distance(left, right);
+        auto ly = static_cast<std::uint64_t>(left[1]);
+        auto ry = static_cast<std::uint64_t>(right[1]);
+        auto dy = ly > ry ? ly - ry : ry - ly;
+        return dx * dx + static_cast<unsigned>(dy * dy);
+    };
+    std::optional<WorldStorage::Sector> best;
+    unsigned bestDistance = 0;
+    for (unsigned y = 0; y < rows; ++y) {
+        for (unsigned x = 0; x < columns; ++x) {
+            WorldStorage::Sector sector{x, y};
+            if (std::ranges::find(occupied, sector) != occupied.end())
+                continue;
+            unsigned nearest = std::numeric_limits<unsigned>::max();
+            for (auto const& other : occupied)
+                nearest = std::min(nearest, distance_squared(sector, other));
+            if (avoid)
+                nearest = std::min(nearest, distance_squared(sector, *avoid));
+            if (!best || nearest > bestDistance) {
+                best = sector;
+                bestDistance = nearest;
+            }
+        }
+    }
+    return best;
+}
+
+Vec2I lifecycle_sector_probe(WorldStorage::Sector const& sector) {
+    return Vec2I(static_cast<int>(sector[0] * WORLD_SECTOR_SIZE + WORLD_SECTOR_SIZE / 2),
+                 static_cast<int>(sector[1] * WORLD_SECTOR_SIZE + WORLD_SECTOR_SIZE / 2));
+}
+
+std::expected<unsigned, StarException> lifecycle_generation_sum(WorldStorage& storage) {
+    unsigned sum = 0;
+    for (auto sector : storage.tile_array()->loaded_sectors()) {
+        auto level = storage.sector_generation_level(sector);
+        if (!level)
+            return std::unexpected(
+                StarException("Loaded lifecycle sector is missing its generation level"));
+        sum += static_cast<unsigned>(*level);
+    }
+    return sum;
+}
+
+std::expected<LifecycleSectorPlacement, StarException>
+populate_lifecycle_sector(Root& root, WorldServer& world, WorldStorage& storage,
+                          WorldStorage::Sector sector, String const& uniqueId, MaterialId dirt,
+                          MaterialId stone) {
+    if (auto loaded = storage.load_sector(sector); !loaded)
+        return std::unexpected(std::move(loaded.error()));
+    auto region = storage.tile_array()->sector_region(sector);
+    Vec2I const position(region.x_min() + 12, region.y_min() + 12);
+    auto modify = [&](Vec2I pos, auto&& edit) -> std::expected<void, StarException> {
+        auto tile = world.modify_server_tile(pos, false);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!*tile)
+            return std::unexpected(StarException("Lifecycle patch tile is not loaded"));
+        edit((*tile)->get());
+        return {};
+    };
+    for (int y = -1; y <= 3; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            auto changed = modify(position + Vec2I{x, y}, [&](ServerTile& tile) {
+                tile.foreground = y < 0 ? stone : EMPTY_MATERIAL_ID;
+                tile.background = stone;
+                tile.foregroundMod = NO_MOD_ID;
+                tile.backgroundMod = NO_MOD_ID;
+                tile.foregroundHueShift = 0;
+                tile.backgroundHueShift = 0;
+                tile.foregroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+                tile.backgroundColorVariant = DEFAULT_MATERIAL_COLOR_VARIANT;
+                tile.dungeonId = NO_DUNGEON_ID;
+                tile.rootSource.reset();
+                tile.liquid = LiquidStore{};
+                tile.update_collision(y < 0 ? CollisionKind::Block : CollisionKind::None);
+                tile.update_object_collision(CollisionKind::None);
+            });
+            if (!changed)
+                return std::unexpected(std::move(changed.error()));
+        }
+    }
+    Vec2I const marked = position + Vec2I{2, 1};
+    auto markedChange = modify(marked, [&](ServerTile& tile) {
+        tile.foreground = dirt;
+        tile.background = stone;
+        tile.foregroundHueShift = 37;
+        tile.backgroundHueShift = 29;
+        tile.foregroundColorVariant = 2;
+        tile.backgroundColorVariant = 3;
+        tile.dungeonId = 77;
+        tile.blockBiomeIndex = 1;
+        tile.environmentBiomeIndex = 2;
+        tile.biomeTransition = true;
+        tile.update_collision(CollisionKind::Block);
+    });
+    if (!markedChange)
+        return std::unexpected(std::move(markedChange.error()));
+    auto objects = root.content().get<ObjectDatabase>();
+    if (!objects)
+        return std::unexpected(std::move(objects.error()));
+    auto chair = (*objects)->create_for_placement(
+        world, "woodenchair", position, Direction::Left,
+        JsonObject{{"keepAlive", false}, {"scripts", JsonArray{}}});
+    if (!chair)
+        return std::unexpected(std::move(chair.error()));
+    if (!*chair)
+        return std::unexpected(StarException("Lifecycle chair placement was rejected"));
+    (*chair)->set_unique_id(uniqueId);
+    if (auto added = world.add_entity(*chair); !added)
+        return std::unexpected(std::move(added.error()));
+    return LifecycleSectorPlacement{position, marked};
+}
+
+std::expected<void, StarException>
+verify_lifecycle_sector(WorldStorage& storage, LifecycleSectorPlacement const& placement,
+                        String const& uniqueId, MaterialId dirt, MaterialId stone) {
+    auto tiles = storage.tile_array();
+    if (!tiles)
+        return std::unexpected(StarException("Lifecycle storage has no tile array"));
+    auto const& marked = tiles->tile(placement.marked);
+    if (marked.foreground != dirt || marked.background != stone ||
+        marked.foregroundHueShift != 37 || marked.backgroundHueShift != 29 ||
+        marked.foregroundColorVariant != 2 || marked.backgroundColorVariant != 3 ||
+        marked.dungeonId != 77 || marked.blockBiomeIndex != 1 ||
+        marked.environmentBiomeIndex != 2 || !marked.biomeTransition ||
+        marked.get_collision() != CollisionKind::Block)
+        return std::unexpected(StarException("Lifecycle sector tile state was not preserved"));
+    auto const& floor = tiles->tile(placement.position + Vec2I{0, -1});
+    if (floor.foreground != stone || floor.background != stone ||
+        floor.get_collision() != CollisionKind::Block)
+        return std::unexpected(StarException("Lifecycle sector floor state was not preserved"));
+    auto entityId = storage.entity_map()->unique_entity_id(uniqueId);
+    if (entityId == NULL_ENTITY_ID)
+        return std::unexpected(StarException("Lifecycle persistent entity is missing"));
+    auto entity = storage.entity_map()->entity(entityId);
+    if (!entity)
+        return std::unexpected(StarException("Lifecycle persistent entity handle is empty"));
+    if (entity->position() != Vec2F(placement.position))
+        return std::unexpected(StarException("Lifecycle persistent entity moved"));
+    auto id = entity->unique_id();
+    if (!id || *id != uniqueId)
+        return std::unexpected(StarException("Lifecycle persistent entity identity changed"));
+    return {};
+}
+
+const GameTestRegistration STORAGE_QUEUE_LIFECYCLE(
+    "WorldStorageLifecycle", "RepeatedQueueCoalescesAndGeneratesRealSector",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto world = *created;
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        auto& storage = WorldServerTestAccess::world_storage(*world);
+        auto occupied = storage.tile_array()->loaded_sectors();
+        ASSERT_TRUE(storage.unload_all(true)) << "unload startup sectors";
+        auto target = lifecycle_far_fresh_sector(storage, occupied);
+        auto other = lifecycle_far_fresh_sector(storage, occupied, target);
+        ASSERT_TRUE(target) << "No fresh target sector for queue lifecycle";
+        ASSERT_TRUE(other) << "No second fresh sector for queue lifecycle";
+        EXPECT_FALSE(*target == *other);
+
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto config = (*assets)->json("/worldstorage.config");
+        ASSERT_TRUE(config) << config.error().what();
+        auto queueLifetime = config->get_float("generationQueueTimeToLive");
+        ASSERT_TRUE(queueLifetime) << queueLifetime.error().what();
+
+        // Re-signalling a queued sector must coalesce without adding a fresh
+        // queue entry or renewing the original queue expiry.
+        auto otherProbe = lifecycle_sector_probe(*other);
+        ASSERT_TRUE(storage.queue_sector_activation(*other));
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            auto signaled = world->signal_region(RectI::with_size(otherProbe, {1, 1}));
+            ASSERT_TRUE(signaled) << signaled.error().what();
+            EXPECT_FALSE(*signaled);
+        }
+        ASSERT_TRUE(storage.tick(*queueLifetime * 0.5f)) << "tick queued sector";
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            auto signaled = world->signal_region(RectI::with_size(otherProbe, {1, 1}));
+            ASSERT_TRUE(signaled) << signaled.error().what();
+            EXPECT_FALSE(*signaled);
+            ASSERT_TRUE(storage.queue_sector_activation(*other));
+        }
+        ASSERT_TRUE(storage.tick(*queueLifetime * 0.75f)) << "tick past queue expiry";
+        ASSERT_TRUE(storage.generate_queue(std::nullopt));
+        EXPECT_FALSE(storage.sector_generation_level(*other));
+        EXPECT_FALSE(storage.sector_active(*other));
+        ASSERT_TRUE(storage.queue_sector_activation(*other));
+        ASSERT_TRUE(storage.generate_queue(std::nullopt));
+        ASSERT_TRUE(storage.sector_active(*other));
+        auto otherLevel = storage.sector_generation_level(*other);
+        ASSERT_TRUE(otherLevel);
+        EXPECT_EQ(*otherLevel, SectorGenerationLevel::Complete);
+
+        // A repeated queue for a fresh target must spend exactly one generation
+        // level when the queue budget is one, then finish once after re-queuing.
+        ASSERT_TRUE(storage.queue_sector_activation(*target));
+        for (int repeat = 0; repeat < 3; ++repeat)
+            ASSERT_TRUE(storage.queue_sector_activation(*target));
+        auto targetProbe = lifecycle_sector_probe(*target);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            auto signaled = world->signal_region(RectI::with_size(targetProbe, {1, 1}));
+            ASSERT_TRUE(signaled) << signaled.error().what();
+            EXPECT_FALSE(*signaled);
+        }
+        auto before = lifecycle_generation_sum(storage);
+        ASSERT_TRUE(before) << before.error().what();
+        ASSERT_TRUE(storage.generate_queue(1));
+        auto after = lifecycle_generation_sum(storage);
+        ASSERT_TRUE(after) << after.error().what();
+        EXPECT_EQ(*after, *before + 1u);
+        ASSERT_TRUE(storage.queue_sector_activation(*target));
+        ASSERT_TRUE(storage.generate_queue(std::nullopt));
+        auto targetLevel = storage.sector_generation_level(*target);
+        ASSERT_TRUE(targetLevel);
+        EXPECT_EQ(*targetLevel, SectorGenerationLevel::Complete);
+        EXPECT_TRUE(storage.sector_active(*target));
+
+        // Once active, repeated signals stay active and do not add queued work.
+        auto const& targetTile = storage.tile_array()->tile(targetProbe);
+        auto originalForeground = targetTile.foreground;
+        auto originalBackground = targetTile.background;
+        auto originalDungeon = targetTile.dungeonId;
+        auto activeLevels = lifecycle_generation_sum(storage);
+        ASSERT_TRUE(activeLevels) << activeLevels.error().what();
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            auto signaled = world->signal_region(RectI::with_size(targetProbe, {1, 1}));
+            ASSERT_TRUE(signaled) << signaled.error().what();
+            EXPECT_TRUE(*signaled);
+            ASSERT_TRUE(storage.queue_sector_activation(*target));
+        }
+        ASSERT_TRUE(storage.generate_queue(std::nullopt));
+        auto activeLevelsAgain = lifecycle_generation_sum(storage);
+        ASSERT_TRUE(activeLevelsAgain) << activeLevelsAgain.error().what();
+        EXPECT_EQ(*activeLevelsAgain, *activeLevels);
+        auto const& targetTileAgain = storage.tile_array()->tile(targetProbe);
+        EXPECT_EQ(targetTileAgain.foreground, originalForeground);
+        EXPECT_EQ(targetTileAgain.background, originalBackground);
+        EXPECT_EQ(targetTileAgain.dungeonId, originalDungeon);
+
+        // Demand both saved sectors through the prefetch path. Restoring a
+        // complete sector must not consume the single generation credit.
+        ASSERT_TRUE(storage.unload_all(true));
+        ASSERT_TRUE(storage.queue_sector_activation(*target));
+        ASSERT_TRUE(storage.queue_sector_activation(*other));
+        ASSERT_TRUE(storage.generate_queue(1));
+        ASSERT_TRUE(storage.sector_active(*target));
+        ASSERT_TRUE(storage.sector_active(*other));
+        auto const& restored = storage.tile_array()->tile(targetProbe);
+        EXPECT_EQ(restored.foreground, originalForeground);
+        EXPECT_EQ(restored.background, originalBackground);
+        EXPECT_EQ(restored.dungeonId, originalDungeon);
+    });
+
+const GameTestRegistration STORAGE_UNLOAD_RELOAD_LIFECYCLE(
+    "WorldStorageLifecycle", "UnloadReloadCyclesPreserveTilesAndPersistentEntity",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        ASSERT_TRUE(stone) << stone.error().what();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto world = *created;
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        auto& storage = WorldServerTestAccess::world_storage(*world);
+        auto occupied = storage.tile_array()->loaded_sectors();
+        ASSERT_TRUE(storage.unload_all(true));
+        EXPECT_EQ(storage.entity_map()->size(), 0u);
+        auto sector = lifecycle_far_fresh_sector(storage, occupied);
+        ASSERT_TRUE(sector) << "No fresh sector for unload/reload lifecycle";
+        String const uniqueId{"world-storage-lifecycle-entity"};
+        auto placement =
+            populate_lifecycle_sector(root, *world, storage, *sector, uniqueId, *dirt, *stone);
+        ASSERT_TRUE(placement) << placement.error().what();
+        ASSERT_TRUE(verify_lifecycle_sector(storage, *placement, uniqueId, *dirt, *stone))
+            << "Initial lifecycle sector state was not established";
+        ASSERT_EQ(storage.entity_map()->size(), 1u);
+
+        for (unsigned cycle = 0; cycle < 3; ++cycle) {
+            SCOPED_TRACE(cycle);
+            ASSERT_TRUE(storage.unload_all(true));
+            EXPECT_FALSE(storage.tile_array()->is_sector_loaded(*sector));
+            EXPECT_EQ(storage.sector_load_level(*sector), SectorLoadLevel::None);
+            EXPECT_EQ(storage.entity_map()->size(), 0u);
+            auto indexed = storage.find_unique_entity(uniqueId);
+            ASSERT_TRUE(indexed) << indexed.error().what();
+            ASSERT_TRUE(*indexed);
+            EXPECT_EQ(**indexed, Vec2F(placement->position));
+            ASSERT_TRUE(storage.load_sector(*sector));
+            EXPECT_TRUE(storage.tile_array()->is_sector_loaded(*sector));
+            EXPECT_EQ(storage.sector_load_level(*sector), SectorLoadLevel::Loaded);
+            EXPECT_EQ(storage.entity_map()->size(), 1u);
+            auto verified = verify_lifecycle_sector(storage, *placement, uniqueId, *dirt, *stone);
+            ASSERT_TRUE(verified) << verified.error().what();
+        }
+    });
+
+const GameTestRegistration STORAGE_SAVE_REOPEN_LIFECYCLE(
+    "WorldStorageLifecycle", "SyncCloseAndReopenRestoreTilesAndPersistentEntity",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        ASSERT_TRUE(stone) << stone.error().what();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto path = File::relative_to(*directory, "world");
+        auto file = File::create_new_read_write(path);
+        ASSERT_TRUE(file) << file.error().what();
+        Vec2U const size{2048, 2048};
+        auto created = WorldServer::create(root, size, std::move(*file));
+        ASSERT_TRUE(created) << created.error().what();
+        auto world = *created;
+        auto closeWorld = make_scope_exit([&] {
+            if (world)
+                EXPECT_TRUE(world->close());
+        });
+        auto& storage = WorldServerTestAccess::world_storage(*world);
+        auto occupied = storage.tile_array()->loaded_sectors();
+        ASSERT_TRUE(storage.unload_all(true));
+        EXPECT_EQ(storage.entity_map()->size(), 0u);
+        auto sector = lifecycle_far_fresh_sector(storage, occupied);
+        ASSERT_TRUE(sector) << "No fresh sector for save/reopen lifecycle";
+        String const uniqueId{"world-storage-save-reopen-entity"};
+        auto placement =
+            populate_lifecycle_sector(root, *world, storage, *sector, uniqueId, *dirt, *stone);
+        ASSERT_TRUE(placement) << placement.error().what();
+        ASSERT_TRUE(verify_lifecycle_sector(storage, *placement, uniqueId, *dirt, *stone))
+            << "Initial saved sector state was not established";
+        ASSERT_TRUE(world->sync()) << "sync world before reopen";
+
+        ASSERT_TRUE(storage.tile_array()->is_sector_loaded(*sector));
+        ASSERT_TRUE(verify_lifecycle_sector(storage, *placement, uniqueId, *dirt, *stone))
+            << "sync changed loaded lifecycle sector state";
+        ASSERT_TRUE(world->close()) << "close world before reopen";
+        world.reset();
+
+        auto reopenedFile = File::open(path, IOMode::ReadWrite);
+        ASSERT_TRUE(reopenedFile) << reopenedFile.error().what();
+        auto reopened = WorldServer::create(root, std::move(*reopenedFile));
+        ASSERT_TRUE(reopened) << reopened.error().what();
+        world = std::move(*reopened);
+        auto& restored = WorldServerTestAccess::world_storage(*world);
+        EXPECT_TRUE(restored.tile_array()->size() == size);
+        ASSERT_TRUE(restored.unload_all(true));
+        EXPECT_EQ(restored.entity_map()->size(), 0u);
+        auto indexed = restored.find_unique_entity(uniqueId);
+        ASSERT_TRUE(indexed) << indexed.error().what();
+        ASSERT_TRUE(*indexed);
+        EXPECT_EQ(**indexed, Vec2F(placement->position));
+        ASSERT_TRUE(restored.load_sector(*sector));
+        EXPECT_EQ(restored.sector_load_level(*sector), SectorLoadLevel::Loaded);
+        EXPECT_EQ(restored.entity_map()->size(), 1u);
+        auto verified = verify_lifecycle_sector(restored, *placement, uniqueId, *dirt, *stone);
+        ASSERT_TRUE(verified) << verified.error().what();
+    });
+
 const GameTestRegistration ENVIRONMENT_EDIT(
     "WorldLayout", "EnvironmentEditInvalidatesWarmBlocksAndRejectsNullBiome",
     [](GameTest& fixture) {
@@ -2707,6 +3100,112 @@ const GameTestRegistration FINALIZE_BIOME_LAYERS(
             EXPECT_EQ(tile.foregroundModHueShift, 37);
             EXPECT_EQ(tile.collision, CollisionKind::Platform);
         }
+    });
+
+const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
+    "WorldGeneration", "ParallelBaseTilesFailureKeepsTilesAndRetrySucceeds",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt) << dirt.error().what();
+        Biome biome;
+        biome.mainBlock = *dirt;
+        auto biomeJson = biome.to_json();
+        ASSERT_TRUE(biomeJson) << biomeJson.error().what();
+
+        auto parameters = [] {
+            return JsonObject{{"worldWidth", 128},
+                              {"baseHeight", 64},
+                              {"seed", 42},
+                              {"commonality", 1.0f}};
+        };
+        auto selector = [&](String type, JsonObject config) {
+            return JsonObject{{"type", std::move(type)},
+                              {"config", std::move(config)},
+                              {"parameters", parameters()}};
+        };
+        JsonArray selectors;
+        selectors.push_back(selector("constant", JsonObject{{"value", 1.0f}}));
+        selectors.push_back(selector(
+            "perlin", JsonObject{{"function", "uninitialized"},
+                                 {"octaves", 1},
+                                 {"freq", 1},
+                                 {"amp", 1}}));
+
+        auto region = [](TerrainSelectorIndex index) {
+            WorldRegion value;
+            value.regionLiquids = {};
+            value.terrainSelectorIndex = index;
+            value.blockBiomeIndex = 1;
+            value.environmentBiomeIndex = 1;
+            return value.to_json();
+        };
+        auto layoutStore = [&](bool failing) {
+            JsonArray boundaries;
+            JsonArray cells;
+            if (failing) {
+                boundaries.push_back(60);
+                cells = JsonArray{region(1), region(2)};
+            } else {
+                cells.push_back(region(1));
+            }
+            return JsonObject{
+                {"worldSize", JsonArray{128, 128}},
+                {"biomes", JsonArray{*biomeJson}},
+                {"terrainSelectors", selectors},
+                {"layers", JsonArray{JsonObject{{"yStart", 0},
+                                               {"boundaries", std::move(boundaries)},
+                                               {"cells", std::move(cells)}}}},
+                {"regionBlending", 1},
+                {"playerStartSearchRegions", JsonArray{}}};
+        };
+
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file) << file.error().what();
+        auto world = WorldServer::create(root, Vec2U{128, 128}, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto& storage = WorldServerTestAccess::world_storage(**world);
+        WorldGenerator generator(**world);
+        WorldStorage::Sector const sector{1, 1};
+        ASSERT_TRUE(storage.load_sector(sector));
+        auto tileArray = storage.tile_array();
+        Vec2I const probe{40, 40};
+        auto& tile = tileArray->modify_tile(probe)->get();
+        tile.blockBiomeIndex = 250;
+        tile.environmentBiomeIndex = 250;
+        tile.biomeTransition = true;
+        tile.foreground = *dirt;
+        tile.background = *dirt;
+
+        auto failingLayout = WorldLayout::create(root, layoutStore(true));
+        ASSERT_TRUE(failingLayout) << failingLayout.error().what();
+        (*world)->world_template()->set_world_layout(std::move(*failingLayout));
+        auto failed =
+            generator.generate_sector_level(storage, sector, SectorGenerationLevel::BaseTiles);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<PerlinException>());
+        auto const& unchanged = tileArray->tile(probe);
+        EXPECT_EQ(unchanged.blockBiomeIndex, 250);
+        EXPECT_EQ(unchanged.environmentBiomeIndex, 250);
+        EXPECT_TRUE(unchanged.biomeTransition);
+        EXPECT_EQ(unchanged.foreground, *dirt);
+        EXPECT_EQ(unchanged.background, *dirt);
+
+        auto validLayout = WorldLayout::create(root, layoutStore(false));
+        ASSERT_TRUE(validLayout) << validLayout.error().what();
+        (*world)->world_template()->set_world_layout(std::move(*validLayout));
+        auto prepared =
+            generator.generate_sector_level(storage, sector, SectorGenerationLevel::BaseTiles);
+        ASSERT_TRUE(prepared) << prepared.error().what();
+        EXPECT_EQ(tileArray->tile(probe).blockBiomeIndex, 1);
+        auto finalized =
+            generator.generate_sector_level(storage, sector, SectorGenerationLevel::Finalize);
+        ASSERT_TRUE(finalized) << finalized.error().what();
+        EXPECT_EQ(tileArray->tile(probe).foreground, *dirt);
+        EXPECT_EQ(tileArray->tile(probe).background, *dirt);
     });
 
 class MicroDungeonFlushObserver : public LogSink {

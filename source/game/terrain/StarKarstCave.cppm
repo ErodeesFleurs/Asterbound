@@ -53,7 +53,7 @@ private:
         [[nodiscard]] static std::expected<Sector, StarException>
         create(KarstCaveSelector const& parent, Vec2I sector);
 
-        float get(int x, int y);
+        float get(int x, int y) const;
 
         bool inside(int x, int y);
         void set(int x, int y, float value);
@@ -65,7 +65,7 @@ private:
         float maxValue = 0;
     };
 
-    [[nodiscard]] std::expected<std::reference_wrapper<LayerPerlins const>, StarException>
+    [[nodiscard]] std::expected<std::shared_ptr<LayerPerlins const>, StarException>
     layer_perlins_(int y) const;
 
     int sectorSize_;
@@ -82,8 +82,10 @@ private:
     int worldWidth_;
     std::uint64_t seed_;
 
-    mutable HashLruCache<int, LayerPerlins> layerCache_;
+    mutable HashLruCache<int, std::shared_ptr<LayerPerlins const>> layerCache_;
+    mutable std::mutex layerCacheMutex_;
     mutable HashLruCache<Vec2I, Sector> sectorCache_;
+    mutable std::mutex sectorCacheMutex_;
 };
 
 }  // namespace Star
@@ -161,11 +163,22 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
 
 std::expected<float, StarException> KarstCaveSelector::get(int x, int y) const {
     Vec2I key = Vec2I(x - positive_mod(x, sectorSize_), y - positive_mod(y, sectorSize_));
-    auto sector =
-        sectorCache_.get(key, [this](Vec2I const& key) { return Sector::create(*this, key); });
+    {
+        std::lock_guard lock(sectorCacheMutex_);
+        if (auto cached = sectorCache_.find_ref(key))
+            return cached->get().get(x, y);
+    }
+
+    auto sector = Sector::create(*this, key);
     if (!sector)
         return std::unexpected(std::move(sector.error()));
-    return sector->get().get(x, y);
+    auto value = sector->get(x, y);
+    {
+        // Generated sectors are pure for an immutable selector; publish after computing.
+        std::lock_guard lock(sectorCacheMutex_);
+        (void)sectorCache_.get(key, [&sector](Vec2I const&) { return std::move(*sector); });
+    }
+    return value;
 }
 
 std::expected<KarstCaveSelector::Sector, StarException>
@@ -181,7 +194,7 @@ KarstCaveSelector::Sector::create(KarstCaveSelector const& parent, Vec2I sector)
             auto perlins = parent.layer_perlins_(y);
             if (!perlins)
                 return std::unexpected(std::move(perlins.error()));
-            LayerPerlins const& layer = perlins->get();
+            LayerPerlins const& layer = **perlins;
 
             // carve out cave layer
             for (int x = sector[0]; x < sector[0] + parent.sectorSize_; x++) {
@@ -230,7 +243,7 @@ KarstCaveSelector::Sector::create(KarstCaveSelector const& parent, Vec2I sector)
     return result;
 }
 
-float KarstCaveSelector::Sector::get(int x, int y) {
+float KarstCaveSelector::Sector::get(int x, int y) const {
     auto val = values[(x - sector[0]) + parent.get().sectorSize_ * (y - sector[1])];
     if (val > 0)
         return val;
@@ -252,25 +265,32 @@ void KarstCaveSelector::Sector::set(int x, int y, float value) {
     values[(x - sector[0]) + parent.get().sectorSize_ * (y - sector[1])] = value;
 }
 
-std::expected<std::reference_wrapper<KarstCaveSelector::LayerPerlins const>, StarException>
+std::expected<std::shared_ptr<KarstCaveSelector::LayerPerlins const>, StarException>
 KarstCaveSelector::layer_perlins_(int y) const {
-    auto result = layerCache_.get(y, [this](int layer) {
-        return LayerPerlins{.caveDecision =
-                                PerlinF(caveDecisionParameters_,
-                                        static_random_u64(layer, seed_, "CaveDecision")),
-                            .layerHeight =
-                                PerlinF(layerHeightParameters_,
-                                        static_random_u64(layer, seed_, "LayerHeightVariation")),
-                            .caveHeight =
-                                PerlinF(caveHeightParameters_,
-                                        static_random_u64(layer, seed_, "CaveHeightVariation")),
-                            .caveFloor =
-                                PerlinF(caveFloorParameters_,
-                                        static_random_u64(layer, seed_, "CaveFloorVariation"))};
-    });
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    return std::cref(result->get());
+    {
+        std::lock_guard lock(layerCacheMutex_);
+        if (auto cached = layerCache_.find_ref(y))
+            return cached->get();
+    }
+
+    auto layer = std::make_shared<LayerPerlins>();
+    layer->caveDecision = PerlinF(caveDecisionParameters_,
+                                  static_random_u64(y, seed_, "CaveDecision"));
+    layer->layerHeight = PerlinF(layerHeightParameters_,
+                                 static_random_u64(y, seed_, "LayerHeightVariation"));
+    layer->caveHeight =
+        PerlinF(caveHeightParameters_, static_random_u64(y, seed_, "CaveHeightVariation"));
+    layer->caveFloor =
+        PerlinF(caveFloorParameters_, static_random_u64(y, seed_, "CaveFloorVariation"));
+    std::shared_ptr<LayerPerlins const> shared = std::move(layer);
+    {
+        // Layer noise recipes are pure for an immutable selector; publish after computing.
+        std::lock_guard lock(layerCacheMutex_);
+        auto cached = layerCache_.get(y, [&shared](int const&) { return shared; });
+        if (!cached)
+            return std::unexpected(std::move(cached.error()));
+        return cached->get();
+    }
 }
 
 }  // namespace Star

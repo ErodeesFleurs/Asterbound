@@ -10,5 +10,6 @@ WorldServices::WorldServices(Root& root)
       logger(root.logger()),
       logMap(root.log_map()),
       spatialLogger(root.spatial_logger()),
-      timing(root.timing()) {}
+      timing(root.timing()),
+      execution(root.execution_) {}
 }  // namespace Star

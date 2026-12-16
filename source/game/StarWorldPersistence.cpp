@@ -286,14 +286,20 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
     auto limit = world.processing_limit_(ProcessingLimit::StorageGenerate);
     if (!limit)
         return std::unexpected(std::move(limit.error()));
-    return storage->generate_queue(*limit, [&world] {
+    WorldStorage::GenerationPriorityPositions predictions;
+    return storage->generate_queue(*limit, [&] {
         WorldStorage::GenerationPriorityPositions positions;
         for (auto const& [id, client] : world.replication_.clients) {
-            if (auto player = world.get<Player>(client->clientState->player_id()))
-                positions.push_back(player->position());
+            if (auto player = world.get<Player>(client->clientState->player_id())) {
+                auto position = player->position();
+                positions.push_back(position);
+                auto velocity = player->velocity();
+                if (velocity != Vec2F{})
+                    predictions.push_back(position + velocity * 0.5f);
+            }
         }
         return positions;
-    });
+    }, [&] { return std::move(predictions); });
 }
 
 }  // namespace Star

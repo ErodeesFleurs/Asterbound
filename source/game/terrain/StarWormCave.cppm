@@ -23,7 +23,7 @@ public:
     [[nodiscard]] static std::expected<WormCaveSector, StarException>
     create(int sectorSize, Vec2I sector, Json const& config, std::size_t seed, float commonality);
 
-    float get(int x, int y);
+    float get(int x, int y) const;
 private:
     WormCaveSector(int sectorSize, Vec2I sector)
         : sectorSize_(sectorSize),
@@ -59,6 +59,7 @@ public:
 private:
     int sectorSize_;
     mutable HashLruCache<Vec2I, WormCaveSector> cache_;
+    mutable std::mutex cacheMutex_;
 };
 
 }  // namespace Star
@@ -244,7 +245,7 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
     return result;
 }
 
-float WormCaveSector::get(int x, int y) {
+float WormCaveSector::get(int x, int y) const {
     auto val = values_[(x - sector_[0]) + sectorSize_ * (y - sector_[1])];
     if (val > 0)
         return val;
@@ -282,13 +283,23 @@ WormCaveSelector::create(Json const& config, TerrainSelectorParameters const& pa
 
 std::expected<float, StarException> WormCaveSelector::get(int x, int y) const {
     Vec2I sector = Vec2I(x - positive_mod(x, sectorSize_), y - positive_mod(y, sectorSize_));
-    auto cached = cache_.get(sector, [this](Vec2I const& sector) {
-        return WormCaveSector::create(sectorSize_, sector, config, parameters.seed,
-                                      parameters.commonality);
-    });
-    if (!cached)
-        return std::unexpected(std::move(cached.error()));
-    return cached->get().get(x, y);
+    {
+        std::lock_guard lock(cacheMutex_);
+        if (auto cached = cache_.find_ref(sector))
+            return cached->get().get(x, y);
+    }
+
+    auto computed = WormCaveSector::create(sectorSize_, sector, config, parameters.seed,
+                                           parameters.commonality);
+    if (!computed)
+        return std::unexpected(std::move(computed.error()));
+    auto value = computed->get(x, y);
+    {
+        // Generated sectors are pure for an immutable selector; publish after computing.
+        std::lock_guard lock(cacheMutex_);
+        (void)cache_.get(sector, [&computed](Vec2I const&) { return std::move(*computed); });
+    }
+    return value;
 }
 
 }  // namespace Star

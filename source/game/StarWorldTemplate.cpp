@@ -317,6 +317,7 @@ WorldTemplate::set_world_parameters(std::shared_ptr<VisitableWorldParameters con
 
 void WorldTemplate::set_world_layout(std::shared_ptr<WorldLayout> newLayout) {
     layout_ = std::exchange(newLayout, {});
+    std::lock_guard lock(blockCacheMutex_);
     blockCache_.clear();
 }
 
@@ -402,11 +403,13 @@ WorldTemplate::find_sensible_player_start() const {
 
 void WorldTemplate::add_custom_terrain_region(PolyF poly) {
     append_custom_terrain_region_(std::move(poly), true);
+    std::lock_guard lock(blockCacheMutex_);
     blockCache_.clear();
 }
 
 void WorldTemplate::add_custom_space_region(PolyF poly) {
     append_custom_terrain_region_(std::move(poly), false);
+    std::lock_guard lock(blockCacheMutex_);
     blockCache_.clear();
 }
 
@@ -418,6 +421,7 @@ void WorldTemplate::append_custom_terrain_region_(PolyF&& poly, bool solid) {
 
 void WorldTemplate::clear_custom_terrains() {
     customTerrainRegions_.clear();
+    std::lock_guard lock(blockCacheMutex_);
     blockCache_.clear();
 }
 
@@ -472,6 +476,7 @@ std::expected<void, StarException> WorldTemplate::add_biome_region(Vec2I const& 
                                                subBlockSelector, width);
         if (!added)
             return std::unexpected(std::move(added.error()));
+        std::lock_guard lock(blockCacheMutex_);
         blockCache_.clear();
         return {};
     }
@@ -486,6 +491,7 @@ std::expected<void, StarException> WorldTemplate::expand_biome_region(Vec2I cons
         auto expanded = layout_->expand_biome_region(position, newWidth);
         if (!expanded)
             return std::unexpected(std::move(expanded.error()));
+        std::lock_guard lock(blockCacheMutex_);
         blockCache_.clear();
         return {};
     }
@@ -499,6 +505,7 @@ WorldTemplate::set_layer_environment_biome(Vec2I const& position) {
     auto changed = layout_->set_layer_environment_biome(position);
     if (!changed)
         return std::unexpected(std::move(changed.error()));
+    std::lock_guard lock(blockCacheMutex_);
     blockCache_.clear();
     return {};
 }
@@ -1116,7 +1123,10 @@ std::expected<void, StarException> WorldTemplate::initialize_() {
     auto cacheSize = templateConfig_.get_int("blockCacheSize");
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
-    blockCache_.set_capacity(*cacheSize);
+    {
+        std::lock_guard lock(blockCacheMutex_);
+        blockCache_.set_capacity(*cacheSize);
+    }
     biomeTransitionThreshold_ = templateConfig_.get_float("biomeTransitionThreshold", 0);
     surfaceCaveAttenuationDist_ = templateConfig_.get_float("surfaceCaveAttenuationDist", 0);
     surfaceCaveAttenuationFactor_ = templateConfig_.get_float("surfaceCaveAttenuationFactor", 1);
@@ -1295,15 +1305,27 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
 
 std::expected<WorldTemplate::BlockInfo, StarException>
 WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
-    if (!layout_)
+    auto layout = layout_;
+    if (!layout)
         return BlockInfo{};
 
-    auto cached = blockCache_.get(Vector<std::uint32_t, 2>(x, y), [this, x, y](auto const&) {
-        return sample_block_info_(*layout_, x, y);
-    });
-    if (!cached)
-        return std::unexpected(std::move(cached.error()));
-    return cached->get();
+    auto key = Vector<std::uint32_t, 2>(x, y);
+    {
+        std::lock_guard lock(blockCacheMutex_);
+        if (auto cached = blockCache_.find_ref(key))
+            return cached->get();
+    }
+
+    auto computed = sample_block_info_(*layout, x, y);
+    if (!computed)
+        return std::unexpected(std::move(computed.error()));
+    {
+        // Values are pure for an immutable template; publish this sample after
+        // releasing compute so parallel readers do not hold the cache lock.
+        std::lock_guard lock(blockCacheMutex_);
+        (void)blockCache_.get(key, [&computed](auto const&) { return *computed; });
+    }
+    return computed;
 }
 
 std::expected<WorldTemplate::BlockInfo, StarException>

@@ -213,6 +213,7 @@ public:
 private:
     friend class ContentRuntime;
     friend class ContentTransaction;
+    friend struct WorldServices;
     explicit Root(Settings settings);
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<void, StarException>

@@ -78,6 +78,8 @@ import star.plant_database;
 import star.biome_placement;
 import star.lua_root;
 import star.world_storage;
+import star.execution;
+import star.task;
 import star.asset_source;
 import star.assets;
 
@@ -96,6 +98,34 @@ import star.entity_map;
 import star.byte_array;
 import star.algorithm;
 namespace Star {
+struct WorldStorage::PrefetchState {
+    // Only the owner changes the slots. Cancelled jobs retain their reservation
+    // until completion; rapidly changing player windows cannot grow the queue.
+    struct Request {
+        SectorHandle handle;
+        std::uint64_t publication;
+        std::stop_source stop;
+        std::optional<TileSectorStore> tiles;
+        std::optional<TaskFuture<void>> completion;
+    };
+    static constexpr std::size_t MAX_BYTES = 8 * 1024 * 1024;
+    static constexpr std::size_t SLOT_BYTES = MAX_BYTES / 8;
+    static_assert(sizeof(TileArray) < SLOT_BYTES);
+    std::array<std::shared_ptr<Request>, 8> slots;
+    std::uint64_t nextGeneration = 1;
+    std::optional<ExecutionScope> scope;
+    bool closed = false;
+
+    // Speculative failures never invalidate a world. Demand reads retry through
+    // the normal error path, in generation order, on the owner thread.
+    static Task<void> receive(Task<std::optional<TileSectorStore>> work,
+                              std::shared_ptr<Request> request, SectorHandle handle) {
+        auto result = co_await std::move(work);
+        if (result && request->handle == handle && !request->stop.stop_requested())
+            request->tiles = std::move(*result);
+        co_return TaskResult<void>{};
+    }
+};
 
 WorldChunks WorldStorage::get_world_chunks_update(WorldChunks const& oldChunks,
                                                   WorldChunks const& newChunks) {
@@ -303,13 +333,24 @@ WorldStorage::create(WorldServices const& services, WorldChunks const& chunks,
     return result;
 }
 
-WorldStorage::~WorldStorage() = default;
+WorldStorage::~WorldStorage() {
+    (void)drain_prefetches_();
+    (void)discard_pending_saves_();
+}
 
 std::expected<void, StarException> WorldStorage::close() {
+    if (auto drained = drain_prefetches_(); !drained)
+        return std::unexpected(std::move(drained.error()));
     if (db_.is_open()) {
+        if (auto flushed = flush_pending_saves_(); !flushed)
+            return std::unexpected(invalidate_(std::move(flushed.error()),
+                                              "WorldStorage flush failed before close"));
         auto unloaded = unload_all(true);
         if (!unloaded)
             return std::unexpected(std::move(unloaded.error()));
+        if (auto flushed = flush_pending_saves_(); !flushed)
+            return std::unexpected(invalidate_(std::move(flushed.error()),
+                                              "WorldStorage flush failed after unload"));
         return db_.close(true);
     }
     return {};
@@ -408,6 +449,101 @@ struct WorldStorage::SectorResources {
         return {};
     }
 };
+
+std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector) {
+    auto& state = *prefetch_;
+    if (state.closed)
+        return {};
+    auto slot = state.slots.end();
+    for (auto it = state.slots.begin(); it != state.slots.end(); ++it) {
+        auto& request = *it;
+        if (request && request->stop.stop_requested() && request->completion->done())
+            request.reset();
+        if (!request)
+            slot = it;
+        else if (request->handle.sector == sector)
+            return {};
+    }
+    if (slot == state.slots.end())
+        return {};
+    if (auto flushed = flush_pending_saves_(); !flushed)
+        return flushed;
+    if (!state.scope) {
+        auto scheduler = services_.execution.scheduler(ExecutionDomain::Io);
+        if (!scheduler || scheduler->is_current())
+            return {};
+        state.scope.emplace(*scheduler);
+    }
+    auto key = tile_sector_key_(sector);
+    if (!key)
+        return std::unexpected(std::move(key.error()));
+    auto snapshot = services_.content.capture();
+    auto request = std::make_shared<PrefetchState::Request>();
+    request->handle = {sector, state.nextGeneration++};
+    request->publication = snapshot.publication();
+    // BTreeDatabase::find holds the database shared lock. The scope must
+    // retire its database borrowers before close, rollback or destruction.
+    auto work = schedule<std::optional<TileSectorStore>>(
+        *state.scope, [this, key = std::move(*key), snapshot = std::move(snapshot),
+                       token = request->stop.get_token()](std::stop_token stop)
+                          -> TaskResult<std::optional<TileSectorStore>> {
+            if (stop.stop_requested() || token.stop_requested())
+                return std::nullopt;
+            auto found = db_.find(key);
+            if (!found || !*found || token.stop_requested() ||
+                (**found).size() > PrefetchState::SLOT_BYTES - sizeof(TileArray))
+                return std::nullopt;
+            auto binding = snapshot.bind();
+            SectorResources resources{binding.snapshot()};
+            auto decoded = read_tile_sector_(resources, **found);
+            if (!decoded)
+                return std::nullopt;
+            return std::move(*decoded);
+        });
+    request->completion.emplace(PrefetchState::receive(std::move(work), request, request->handle));
+    *slot = std::move(request);
+    return {};
+}
+
+void WorldStorage::cancel_prefetch_(Sector sector) {
+    for (auto& request : prefetch_->slots) {
+        if (request && request->handle.sector == sector) {
+            request->stop.request_stop();
+            if (request->completion->done())
+                request.reset();
+            return;
+        }
+    }
+}
+
+std::expected<void, StarException> WorldStorage::drain_prefetches_() {
+    auto& state = *prefetch_;
+    state.closed = true;
+    if (!state.scope)
+        return {};
+    state.scope->request_stop();
+    auto joined = state.scope->join();
+    state.scope.reset();
+    state.slots = {};
+    return joined;
+}
+
+std::optional<WorldStorage::TileSectorStore>
+WorldStorage::take_prefetched_tile_sector_(Sector sector, std::uint64_t publication) {
+    for (auto& slot : prefetch_->slots) {
+        if (!slot || slot->handle.sector != sector)
+            continue;
+        if (slot->publication != publication || slot->stop.stop_requested()) {
+            cancel_prefetch_(sector);
+            return {};
+        }
+        auto request = std::exchange(slot, {});
+        if (!request->completion->get())
+            return {};
+        return std::move(request->tiles);
+    }
+    return {};
+}
 
 std::expected<void, StarException> WorldStorage::load_sector(Sector sector) {
     auto binding = services_.content.pin();
@@ -566,7 +702,8 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
 
 std::expected<void, StarException> WorldStorage::generate_queue(
     std::optional<std::size_t> sectorGenerationLevelLimit,
-    std::function<GenerationPriorityPositions()> const& collectPriorityPositions) {
+    std::function<GenerationPriorityPositions()> const& collectPriorityPositions,
+    std::function<GenerationPriorityPositions()> const& collectPredictions) {
     auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
@@ -586,6 +723,39 @@ std::expected<void, StarException> WorldStorage::generate_queue(
             }
         }
 
+        // Pre-read only requested sectors. Predictions can change IO priority,
+        // never generation order, TTL, or the number of levels committed.
+        if (!generationQueue_.empty() && sectorGenerationLevelLimit.value_or(npos) != 0) {
+            auto predictions = generationQueue_.size() > 1 && collectPredictions
+                                   ? collectPredictions() : GenerationPriorityPositions{};
+            WorldGeometry geometry(tileArray_->size());
+            std::optional<Sector> ahead;
+            float best = std::numeric_limits<float>::max();
+            std::size_t rank = 0;
+            for (auto const& [sector, entry] : generationQueue_) {
+                if (sector_load_level(sector) != SectorLoadLevel::None)
+                    continue;
+                if (rank++ < 3) {
+                    if (auto read = prefetch_sector_(sector); !read)
+                        return read;
+                    continue;
+                }
+                if (predictions.empty())
+                    break;
+                auto center = RectF(tileArray_->sector_region(sector)).center();
+                for (auto const& prediction : predictions) {
+                    auto distance = vmag(geometry.diff(center, prediction));
+                    if (distance < best) {
+                        best = distance;
+                        ahead = sector;
+                    }
+                }
+            }
+            if (ahead)
+                if (auto read = prefetch_sector_(*ahead); !read)
+                    return read;
+        }
+
         while (!generationQueue_.empty()) {
             if (sectorGenerationLevelLimit && *sectorGenerationLevelLimit == 0)
                 break;
@@ -593,18 +763,17 @@ std::expected<void, StarException> WorldStorage::generate_queue(
             auto first = generationQueue_.first_key();
             if (!first)
                 return std::unexpected(std::move(first.error()));
+            // Generation callbacks can reorder the queue.
+            auto sector = first->get();
             auto autopResult1 =
-                generate_sector_to_level_(resources, first->get(), SectorGenerationLevel::Complete,
+                generate_sector_to_level_(resources, sector, SectorGenerationLevel::Complete,
                                           sectorGenerationLevelLimit.value_or(npos));
             if (!autopResult1)
                 return std::unexpected(std::move(autopResult1.error()));
             auto p = std::move((*autopResult1));
 
-            if (p.first) {
-                auto removed = generationQueue_.erase_front();
-                if (!removed)
-                    return std::unexpected(std::move(removed.error()));
-            }
+            if (p.first)
+                generationQueue_.remove(sector);
             if (sectorGenerationLevelLimit)
                 *sectorGenerationLevelLimit -= p.second;
         }
@@ -623,9 +792,12 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         // Tick down generation queue entries, and erase any that are expired.
-        Star::erase_if(generationQueue_, [dt](auto& p) {
+        Star::erase_if(generationQueue_, [this, dt](auto& p) {
             p.second.timeToLive -= dt;
-            return p.second.timeToLive <= 0.0f;
+            if (p.second.timeToLive > 0.0f)
+                return false;
+            cancel_prefetch_(p.first);
+            return true;
         });
 
         // Unloads and entity callbacks may change later sectors. Keep this tick's
@@ -828,12 +1000,49 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
 std::expected<void, StarException> WorldStorage::sync_sectors_() {
     auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
+    if (auto flushed = flush_pending_saves_(); !flushed)
+        return std::unexpected(std::move(flushed.error()));
     for (auto const& [sector, metadata] : sectorMetadata_) {
         auto synced = sync_sector_(resources, sector);
-        if (!synced)
+        if (!synced) {
+            pendingTileSaves_.clear();
             return std::unexpected(std::move(synced.error()));
+        }
+    }
+    return flush_pending_saves_();
+}
+
+std::expected<void, StarException> WorldStorage::flush_pending_saves_() {
+    // FIFO is the version order. A later snapshot of the same sector can
+    // only replace an earlier one, never the reverse. Keep writes uncommitted
+    // until every encoder, entity store and index update has succeeded.
+    while (!pendingTileSaves_.empty()) {
+        auto& pending = pendingTileSaves_.front();
+        auto encoded = pending.encoded.get();
+        if (!encoded)
+            return std::unexpected(std::move(encoded.error()).with_context(
+                Star::format("Failed to save tile sector {}", pending.sector)));
+        // Tile edits may bypass explicit dirty tracking. Compare exact wire
+        // bytes, not a hash or a subset of the mutable tile fields.
+        auto previous = db_.find(pending.key);
+        if (!previous)
+            return std::unexpected(std::move(previous.error()));
+        if (!*previous || **previous != encoded->get()) {
+            if (auto inserted = db_.insert(pending.key, encoded->get()); !inserted)
+                return std::unexpected(std::move(inserted.error()));
+        }
+        pendingTileSaves_.pop_front();
     }
     return {};
+}
+
+void WorldStorage::discard_pending_saves_() {
+    pendingTileSaves_.clear();
+    if (saveScope_) {
+        saveScope_->request_stop();
+        (void)saveScope_->join();
+        saveScope_.reset();
+    }
 }
 
 std::expected<void, StarException> WorldStorage::sync() {
@@ -1107,31 +1316,51 @@ WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& dat
 
 std::expected<void, StarException>
 WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel generationLevel,
-                                 TileArray const& tiles) {
+                                 std::unique_ptr<TileArray> tiles) {
+    if (!tiles)
+        return std::unexpected(
+            StarException(WorldStorageException("Cannot store an unloaded tile sector")));
     auto key = tile_sector_key_(sector);
     if (!key)
         return std::unexpected(std::move(key.error()));
 
-    DataStreamBuffer ds;
-    auto levelWritten = ds.vuwrite(generationLevel);
-    if (!levelWritten)
-        return std::unexpected(std::move(levelWritten.error()));
-    auto versionWritten = ds.vuwrite(ServerTile::CURRENT_SERIALIZATION_VERSION);
-    if (!versionWritten)
-        return std::unexpected(std::move(versionWritten.error()));
-    for (std::size_t y = 0; y < WORLD_SECTOR_SIZE; ++y) {
-        for (std::size_t x = 0; x < WORLD_SECTOR_SIZE; ++x) {
-            auto written = tiles(x, y).write(ds);
-            if (!written)
-                return std::unexpected(std::move(written.error()));
-        }
+    // Bound retained snapshots while still letting the executor compress a
+    // group of sectors in parallel.
+    constexpr std::size_t MAX_PENDING_TILE_SAVES = 8;
+    if (pendingTileSaves_.size() >= MAX_PENDING_TILE_SAVES) {
+        if (auto flushed = flush_pending_saves_(); !flushed)
+            return std::unexpected(std::move(flushed.error()));
     }
-    auto compressed = compress(ds.take_data());
-    if (!compressed)
-        return std::unexpected(std::move(compressed.error()));
-    auto inserted = db_.insert(*key, *compressed);
-    if (!inserted)
-        return std::unexpected(std::move(inserted.error()));
+
+    auto scheduler = services_.execution.scheduler();
+    if (!scheduler)
+        return std::unexpected(std::move(scheduler.error()));
+    auto encode = [snapshot = std::move(tiles), generationLevel](std::stop_token stop)
+                      -> TaskResult<ByteArray> {
+        DataStreamBuffer ds;
+        if (auto level = ds.vuwrite(generationLevel); !level)
+            return std::unexpected(std::move(level.error()));
+        if (auto version = ds.vuwrite(ServerTile::CURRENT_SERIALIZATION_VERSION); !version)
+            return std::unexpected(std::move(version.error()));
+        for (std::size_t y = 0; y < WORLD_SECTOR_SIZE; ++y) {
+            if (stop.stop_requested())
+                return std::unexpected(TaskStopped{});
+            for (std::size_t x = 0; x < WORLD_SECTOR_SIZE; ++x) {
+                if (auto written = (*snapshot)(x, y).write(ds); !written)
+                    return std::unexpected(std::move(written.error()));
+            }
+        }
+        return compress(ds.take_data());
+    };
+    if (!saveScope_)
+        saveScope_.emplace(*scheduler);
+    // A world borrowed by a CPU job must not block waiting on its own pool.
+    auto task = scheduler->is_current()
+        ? Task<ByteArray>::defer([encode = std::move(encode)](TaskReceiver<ByteArray> done) {
+              (void)done(encode({}));
+          })
+        : schedule<ByteArray>(*saveScope_, std::move(encode));
+    pendingTileSaves_.push_back({sector, std::move(*key), TaskFuture<ByteArray>(std::move(task))});
     return {};
 }
 
@@ -1276,7 +1505,8 @@ std::expected<void, StarException> WorldStorage::open_database_(BTreeDatabase& d
 
 WorldStorage::WorldStorage(WorldServices const& services)
     : services_(services),
-      db_(services.logger) {}
+      db_(services.logger),
+      prefetch_(std::make_unique<PrefetchState>()) {}
 
 std::expected<void, StarException> WorldStorage::initialize_() {
     auto assets = services_.content.get<Assets>();
@@ -1301,6 +1531,8 @@ std::expected<void, StarException> WorldStorage::initialize_() {
 }
 
 StarException WorldStorage::invalidate_(StarException error, std::string context) {
+    (void)drain_prefetches_();
+    discard_pending_saves_();
     auto rollback = db_.rollback();
     if (!rollback) {
         error =
@@ -1330,74 +1562,81 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
     if (!tileArray_->sector_valid(sector))
         return std::pair<bool, std::size_t>{false, 0};
 
-    {
-        auto operationResult1 = load_sector_to_level_(resources, sector, SectorLoadLevel::Loaded);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
-    }
-
-    auto& metadata = sectorMetadata_[sector];
-
-    if (targetGenerationLevel == SectorGenerationLevel::Complete &&
-        metadata.generationLevel == SectorGenerationLevel::Terraform) {
-        {
-            auto operationResult1 = generatorFacade_->terraform_sector(*this, sector);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+    // A dependency always targets the preceding level. Walk this bounded DAG
+    // depth first, retaining the original callback, RNG and budget order. The
+    // resident generation level is the completion record shared by all paths.
+    using Level = SectorGenerationLevel;
+    struct Step {
+        Sector sector;
+        Level target;
+        Level pending = Level::None;
+        List<Sector> dependencies;
+        std::size_t cursor = 0;
+    };
+    std::array<Step, static_cast<unsigned>(Level::Complete)> stack{};
+    stack[0].sector = sector;
+    stack[0].target = targetGenerationLevel;
+    std::size_t depth = 1;
+    std::size_t generated = 0;
+    while (depth) {
+        auto& step = stack[depth - 1];
+        if (step.pending == Level::None) {
+            auto loaded = load_sector_to_level_(resources, step.sector, SectorLoadLevel::Loaded);
+            if (!loaded)
+                return std::unexpected(std::move(loaded.error()));
+            auto level = sectorMetadata_[step.sector].generationLevel;
+            if (step.target == Level::Complete && level == Level::Terraform) {
+                auto done = generatorFacade_->terraform_sector(*this, step.sector);
+                if (!done)
+                    return std::unexpected(std::move(done.error()));
+                sectorMetadata_[step.sector].generationLevel = Level::Complete;
+                auto ttl = randomized_sector_ttl_();
+                if (!ttl)
+                    return std::unexpected(std::move(ttl.error()));
+                sectorMetadata_[step.sector].timeToLive = *ttl;
+                return std::pair{true, generated + 1};
+            }
+            if (level >= step.target) {
+                --depth;
+                continue;
+            }
+            auto ttl = randomized_sector_ttl_();
+            if (!ttl)
+                return std::unexpected(std::move(ttl.error()));
+            sectorMetadata_[step.sector].timeToLive = *ttl;
+            step.pending = static_cast<Level>(std::to_underlying(level) + 1);
         }
-        metadata.generationLevel = SectorGenerationLevel::Complete;
-        auto metadatatimeToLiveResult1 = randomized_sector_ttl_();
-        if (!metadatatimeToLiveResult1)
-            return std::unexpected(std::move(metadatatimeToLiveResult1.error()));
-        metadata.timeToLive = std::move((*metadatatimeToLiveResult1));
-        return std::pair<bool, std::size_t>{true, 1};
-    }
 
-    if (metadata.generationLevel >= targetGenerationLevel)
-        return std::pair<bool, std::size_t>{true, 0};
-    auto metadatatimeToLiveResult1 = randomized_sector_ttl_();
-    if (!metadatatimeToLiveResult1)
-        return std::unexpected(std::move(metadatatimeToLiveResult1.error()));
-    metadata.timeToLive = std::move((*metadatatimeToLiveResult1));
-
-    std::size_t totalGeneratedLevels = 0;
-    for (std::uint8_t i = static_cast<std::uint8_t>(metadata.generationLevel) + 1;
-         i <= static_cast<std::uint8_t>(targetGenerationLevel); ++i) {
-        auto currentGeneration = static_cast<SectorGenerationLevel>(i);
-        auto stepDownGeneration = static_cast<SectorGenerationLevel>(i - 1);
-
-        if (stepDownGeneration != SectorGenerationLevel::None) {
-            auto autoadjacentResult1 = adjacent_sectors_(sector);
-            if (!autoadjacentResult1)
-                return std::unexpected(std::move(autoadjacentResult1.error()));
-            auto adjacent = std::move((*autoadjacentResult1));
-            for (auto adjacentSector : adjacent) {
-                auto autopResult1 =
-                    generate_sector_to_level_(resources, adjacentSector, stepDownGeneration,
-                                              sectorGenerationLevelLimit - totalGeneratedLevels);
-                if (!autopResult1)
-                    return std::unexpected(std::move(autopResult1.error()));
-                auto p = std::move((*autopResult1));
-                totalGeneratedLevels += p.second;
-                if (!p.first || totalGeneratedLevels >= sectorGenerationLevelLimit)
-                    return std::pair<bool, std::size_t>{false, totalGeneratedLevels};
+        if (step.pending != Level::BaseTiles) {
+            if (step.cursor == 0) {
+                auto neighbors = adjacent_sectors_(step.sector);
+                if (!neighbors)
+                    return std::unexpected(std::move(neighbors.error()));
+                step.dependencies = std::move(*neighbors);
+            }
+            if (step.cursor < step.dependencies.size()) {
+                auto& child = stack[depth++];
+                child.sector = step.dependencies[step.cursor++];
+                child.target = static_cast<Level>(std::to_underlying(step.pending) - 1);
+                child.pending = Level::None;
+                child.cursor = 0;
+                continue;
             }
         }
-        {
-            auto operationResult1 =
-                generatorFacade_->generate_sector_level(*this, sector, currentGeneration);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+        auto done = generatorFacade_->generate_sector_level(*this, step.sector, step.pending);
+        if (!done)
+            return std::unexpected(std::move(done.error()));
+        sectorMetadata_[step.sector].generationLevel = step.pending;
+        if (step.pending == step.target)
+            --depth;
+        else {
+            step.pending = static_cast<Level>(std::to_underlying(step.pending) + 1);
+            step.cursor = 0;
         }
-        metadata.generationLevel = currentGeneration;
-
-        ++totalGeneratedLevels;
-        if (totalGeneratedLevels >= sectorGenerationLevelLimit)
-            return std::pair<bool, std::size_t>{metadata.generationLevel == targetGenerationLevel,
-                                                totalGeneratedLevels};
+        if (++generated >= sectorGenerationLevelLimit)
+            break;
     }
-
-    return std::pair<bool, std::size_t>{true, totalGeneratedLevels};
+    return std::pair{depth == 0, generated};
 }
 
 std::expected<void, StarException>
@@ -1405,6 +1644,8 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                                     SectorLoadLevel targetLoadLevel) {
     if (!tileArray_->sector_valid(sector))
         return {};
+    if (auto flushed = flush_pending_saves_(); !flushed)
+        return std::unexpected(std::move(flushed.error()));
     if (auto loaded = resources.load_factory(); !loaded)
         return std::unexpected(std::move(loaded.error()));
     auto& metadata = sectorMetadata_[sector];
@@ -1433,26 +1674,35 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
             }
         }
         if (currentLoad == SectorLoadLevel::Tiles) {
-            auto autofoundResult1 = tile_sector_key_(sector);
-            if (!autofoundResult1)
-                return std::unexpected(std::move(autofoundResult1.error()));
-            auto autofoundResult2 = db_.find((*autofoundResult1));
-            if (!autofoundResult2)
-                return std::unexpected(std::move(autofoundResult2.error()));
-            auto found = std::move((*autofoundResult2));
-            if (found) {
-                auto autosectorStoreResult1 = read_tile_sector_(resources, *found);
-                if (!autosectorStoreResult1)
-                    return std::unexpected(std::move(autosectorStoreResult1.error()));
-                auto sectorStore = std::move((*autosectorStoreResult1));
-                tileArray_->load_sector(sector, std::move(sectorStore.tiles));
+            std::optional<TileSectorStore> prefetched =
+                take_prefetched_tile_sector_(sector, resources.content.publication());
+            if (prefetched) {
+                tileArray_->load_sector(sector, std::move(prefetched->tiles));
                 world_impl::invalidate_collision_cache(*tileArray_,
                                                        tileArray_->sector_region(sector));
-                metadata.generationLevel = sectorStore.generationLevel;
-            } else if (!tileArray_->is_sector_loaded(sector)) {
-                tileArray_->load_default_sector(sector);
-                world_impl::invalidate_collision_cache(*tileArray_,
-                                                       tileArray_->sector_region(sector));
+                metadata.generationLevel = prefetched->generationLevel;
+            } else {
+                auto autofoundResult1 = tile_sector_key_(sector);
+                if (!autofoundResult1)
+                    return std::unexpected(std::move(autofoundResult1.error()));
+                auto autofoundResult2 = db_.find((*autofoundResult1));
+                if (!autofoundResult2)
+                    return std::unexpected(std::move(autofoundResult2.error()));
+                auto found = std::move((*autofoundResult2));
+                if (found) {
+                    auto autosectorStoreResult1 = read_tile_sector_(resources, *found);
+                    if (!autosectorStoreResult1)
+                        return std::unexpected(std::move(autosectorStoreResult1.error()));
+                    auto sectorStore = std::move((*autosectorStoreResult1));
+                    tileArray_->load_sector(sector, std::move(sectorStore.tiles));
+                    world_impl::invalidate_collision_cache(*tileArray_,
+                                                           tileArray_->sector_region(sector));
+                    metadata.generationLevel = sectorStore.generationLevel;
+                } else if (!tileArray_->is_sector_loaded(sector)) {
+                    tileArray_->load_default_sector(sector);
+                    world_impl::invalidate_collision_cache(*tileArray_,
+                                                           tileArray_->sector_region(sector));
+                }
             }
             metadata.loadLevel = currentLoad;
             {
@@ -1552,6 +1802,7 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
 std::expected<bool, StarException>
 WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& sector,
                                       SectorLoadLevel targetLoadLevel, bool force) {
+    cancel_prefetch_(sector);
     if (!tileArray_->sector_valid(sector) || targetLoadLevel == SectorLoadLevel::Loaded)
         return true;
 
@@ -1687,7 +1938,7 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
             world_impl::invalidate_collision_cache(*tileArray_, tileArray_->sector_region(sector));
             if constexpr (Star::DEBUG_ENABLED)
                 Star::star_assert_failed(tiles);
-            auto stored = store_tile_sector_(sector, metadata.generationLevel, *tiles);
+            auto stored = store_tile_sector_(sector, metadata.generationLevel, std::move(tiles));
             if (!stored)
                 return std::unexpected(std::move(stored.error()));
             sectorMetadata_.remove(sector);
@@ -1765,10 +2016,13 @@ std::expected<void, StarException> WorldStorage::sync_sector_(SectorResources& r
     }
 
     if (metadata.loadLevel >= SectorLoadLevel::Tiles) {
-        auto tiles = std::as_const(*tileArray_).sector_array(sector);
+        auto tiles = std::as_const(*tileArray_).copy_sector(sector);
         if constexpr (Star::DEBUG_ENABLED)
             Star::star_assert_failed(tiles);
-        return store_tile_sector_(sector, metadata.generationLevel, tiles->get());
+        if (!tiles)
+            return std::unexpected(StarException(
+                WorldStorageException("Tile sector is marked loaded but missing")));
+        return store_tile_sector_(sector, metadata.generationLevel, std::move(tiles));
     }
     return {};
 }

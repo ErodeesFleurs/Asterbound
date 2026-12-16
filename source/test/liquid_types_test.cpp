@@ -506,7 +506,15 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
             EXPECT_EQ(level(sector), Level::None);
 
         // The zero-budget sort persists even when the next call supplies no positions.
-        ASSERT_TRUE((*storage)->generate_queue(1));
+        // A speculative read across the seam must not consume generation
+        // budget or make the predicted sector resident before its turn.
+        bool predicted = false;
+        ASSERT_TRUE((*storage)->generate_queue(1, {}, [&] {
+            predicted = true;
+            return Positions{{-4.0f, 80.0f}};
+        }));
+        EXPECT_TRUE(predicted);
+        EXPECT_EQ((*storage)->sector_load_level(seam), SectorLoadLevel::None);
         EXPECT_EQ(level(right), Level::BaseTiles);
         for (auto const& sector : {left, far, seam})
             EXPECT_EQ(level(sector), Level::None);
