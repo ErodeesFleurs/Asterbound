@@ -1011,6 +1011,7 @@ public:
                        // their native owners while the worker is paused and Root is still alive.
                        auto nativeReleased =
                            dispatcher_.invoke([&]() -> std::expected<void, StarException> {
+                               dispatcher_.close_schedulers();
                                mainThreadServices_.reset();
                                platformServices_.reset();
                                auto released = renderer_ ? renderer_->release_resources()

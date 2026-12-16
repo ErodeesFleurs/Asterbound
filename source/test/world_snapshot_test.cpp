@@ -122,6 +122,8 @@ import star.spawn_type_database;
 import star.spawner;
 import star.world_server;
 import star.world_server_thread;
+import star.owner_scheduler;
+import star.task;
 import star.projectile;
 import star.projectile_database;
 import star.material_database;
@@ -826,7 +828,24 @@ void check_world_worker_message_lifecycle(Root& root, bool workerFails) {
     ASSERT_TRUE(startAndSubmit(std::move(freshKeeper)));
     ASSERT_TRUE(waitFor([&] { return fresh.finished() == true; }));
     expectError(fresh, "Message not handled by world");
+    auto simulation = thread.simulation_scheduler();
+    ASSERT_TRUE(simulation);
+    auto caller = std::this_thread::get_id();
+    auto resumed = std::make_shared<std::atomic<bool>>(false);
+    simulation->resume().start([caller, resumed, scheduler = *simulation](TaskResult<void> result) {
+        EXPECT_TRUE(result);
+        EXPECT_TRUE(scheduler.is_current());
+        EXPECT_NE(caller, std::this_thread::get_id());
+        resumed->store(true);
+    });
+    ASSERT_TRUE(waitFor([&] { return resumed->load(); }));
     ASSERT_TRUE(thread.close());
+    EXPECT_FALSE(thread.simulation_scheduler());
+    bool stopped = false;
+    simulation->resume().start([&](TaskResult<void> result) {
+        stopped = !result && std::holds_alternative<TaskStopped>(result.error());
+    });
+    EXPECT_TRUE(stopped);
     EXPECT_FALSE(thread.server_error_occurred());
 
     auto [afterClose, afterCloseKeeper] = RpcPromise<Json>::make_pair();

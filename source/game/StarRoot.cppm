@@ -24,6 +24,7 @@ import star.asset_graph;
 import star.root_base;
 import star.engine_kernel;
 import star.execution;
+import star.task;
 import star.configuration;
 import star.random;
 import star.game_types;
@@ -157,6 +158,20 @@ public:
     // the directories and invalidate all catalog slots at the same publication point.
     [[nodiscard]] std::expected<void, StarException> load_mods(StringList directories,
                                                                bool reloadNow = true);
+
+    // Owns the parallel load, not the Root. Retire it before destroying the Root.
+    // Dropping an unfinished load stops pending branches and drains borrowers.
+    class Loading {
+    public:
+        explicit Loading(Root& root);
+        bool done() const;
+        [[nodiscard]] std::expected<void, StarException> finish();
+    private:
+        Task<void> run_(Root& root);
+        ExecutionRuntime runtime_;
+        std::optional<ExecutionScope> scope_;
+        TaskFuture<void> result_;
+    };
 
     // Ensures all Root members are loaded without waiting for them to be auto
     // loaded.

@@ -9,6 +9,7 @@ set (star_core_tests_SOURCES
       core_tests_main.cpp
       engine_kernel_test.cpp
       execution_test.cpp
+      task_test.cpp
 
       a_star_test.cpp
       algorithm_test.cpp

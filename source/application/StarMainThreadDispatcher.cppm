@@ -1,6 +1,8 @@
 module;
 #include <cassert>
 import std;
+import star.format;
+import star.owner_scheduler;
 
 export module star.main_thread_dispatcher;
 
@@ -13,6 +15,18 @@ public:
     MainThreadDispatcher() : mainThread_(std::this_thread::get_id()) {}
     MainThreadDispatcher(MainThreadDispatcher const&) = delete;
     MainThreadDispatcher& operator=(MainThreadDispatcher const&) = delete;
+
+    OwnerScheduler main_scheduler() const {
+        return main_.scheduler();
+    }
+    OwnerScheduler render_scheduler() const {
+        return render_.scheduler();
+    }
+
+    void close_schedulers() {
+        render_.close();
+        main_.close();
+    }
 
     bool is_main_thread() const {
         return std::this_thread::get_id() == mainThread_;
@@ -64,6 +78,9 @@ public:
     // renderer commands, and must not interleave them with an immutable frame.
     void drain() {
         assert(is_main_thread());
+        // Only between frames, before the next synchronous native barrier.
+        if (!main_.drain() || !render_.drain())
+            Star::fatal_error("Invalid native dispatcher drain", false);
         std::unique_lock lock(mutex_);
         while (first_) {
             auto& task = first_->get();
@@ -114,6 +131,8 @@ private:
     std::optional<std::reference_wrapper<Task>> first_;
     std::optional<std::reference_wrapper<Task>> last_;
     std::uint64_t generation_ = 0;
+    OwnerQueue main_{OwnerDomain::Main};
+    OwnerQueue render_{OwnerDomain::Render};
 };
 
 }  // namespace Star

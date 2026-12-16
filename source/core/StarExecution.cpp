@@ -69,18 +69,39 @@ std::expected<std::reference_wrapper<WorkerPool>, StarException> ExecutionRuntim
     return std::ref(pool_);
 }
 
-std::expected<WorkerScheduler, StarException> ExecutionRuntime::scheduler() & {
-    auto pool = workers();
-    if (!pool)
-        return std::unexpected(std::move(pool.error()));
-    return WorkerScheduler(pool->get());
+std::expected<WorkerScheduler, StarException>
+ExecutionRuntime::scheduler(ExecutionDomain domain) & {
+    if (domain == ExecutionDomain::Cpu) {
+        auto pool = workers();
+        if (!pool)
+            return std::unexpected(std::move(pool.error()));
+        return WorkerScheduler(pool->get());
+    }
+
+    std::lock_guard lock(mutex_);
+    if (phase_ == Phase::Draining || phase_ == Phase::Finished)
+        return std::unexpected(WorkerPoolException("Execution runtime is shutting down"));
+    bool const io = domain == ExecutionDomain::Io;
+    auto& pool = io ? io_ : background_;
+    if (!pool) {
+        auto created =
+            io ? WorkerPool::create("Blocking IO", 2) : WorkerPool::create("Background", 1);
+        if (!created)
+            return std::unexpected(std::move(created.error()));
+        pool = std::move(*created);
+    }
+    return WorkerScheduler(*pool);
 }
 
 std::expected<void, StarException> ExecutionRuntime::finish() {
-    if (pool_.is_worker_thread() || StopContext::contains(WorkerScheduler(pool_)))
-        return std::unexpected(WorkerPoolException("Cannot drain from an execution callback"));
     {
         std::lock_guard lock(mutex_);
+        auto inCallback = [](WorkerPool& pool) {
+            return pool.is_worker_thread() || StopContext::contains(WorkerScheduler(pool));
+        };
+        if (inCallback(pool_) || (io_ && inCallback(*io_)) ||
+            (background_ && inCallback(*background_)))
+            return std::unexpected(WorkerPoolException("Cannot drain from an execution callback"));
         if (phase_ == Phase::Draining)
             return std::unexpected(WorkerPoolException("Execution runtime already draining"));
         if (phase_ == Phase::Finished)
@@ -90,6 +111,12 @@ std::expected<void, StarException> ExecutionRuntime::finish() {
     // finish can invoke arbitrary work on this thread and join workers that
     // themselves try to acquire a scheduler. Do not hold the runtime lock.
     auto result = pool_.finish();
+    for (auto& optionalPool : {std::ref(io_), std::ref(background_)}) {
+        if (auto& pool = optionalPool.get()) {
+            if (auto finished = pool->finish(); !finished && result)
+                result = std::unexpected(std::move(finished.error()));
+        }
+    }
     std::lock_guard lock(mutex_);
     phase_ = Phase::Finished;
     return result;
@@ -190,15 +217,25 @@ ExecutionScope::~ExecutionScope() {
     (void)join();
 }
 
+std::stop_token ExecutionScope::stop_token() const noexcept {
+    return state_->stop.get_token();
+}
+
 std::uint64_t ExecutionScope::submit(ExecutionWork work, ExecutionReceiver receiver) const {
-    auto const id = state_->admit();
+    return submit_(state_, std::move(work), std::move(receiver));
+}
+
+std::uint64_t ExecutionScope::submit_(std::shared_ptr<State> state, ExecutionWork work,
+                                      ExecutionReceiver receiver) {
+    auto const id = state ? state->admit() : 0;
     if (!id) {
         if (receiver)
             (void)receiver({0, std::this_thread::get_id(), {}, {}}, ExecutionStatus::Stopped);
         return 0;
     }
-    state_->scheduler.enqueue_(
-        [state = state_, id, submitted = Clock::now(), work = std::move(work),
+    auto scheduler = state->scheduler;
+    scheduler.enqueue_(
+        [state = std::move(state), id, submitted = Clock::now(), work = std::move(work),
          receiver = std::move(receiver)](std::optional<StarException> rejected) mutable {
             auto const started = Clock::now();
             ExecutionResult result = ExecutionStatus::Stopped;

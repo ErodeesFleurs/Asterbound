@@ -89,6 +89,8 @@ import star.nameplate_painter;
 import star.poly;
 import star.json_extra;
 import star.main_thread_dispatcher;
+import star.owner_scheduler;
+import star.task;
 import star.fixed_scheduler;
 import star.voice;
 import star.unicode;
@@ -303,6 +305,32 @@ TEST(RenderOutputSettings, ConfigurationChecksBeforeFloatNarrowing) {
     EXPECT_FALSE(parse(0, std::nextafter(500.0, 501.0), 1000));
     EXPECT_FALSE(parse(0, 203, std::nextafter(203.0, 0.0)));
     EXPECT_FALSE(parse(0, 203, std::nextafter(10000.0, 10001.0)));
+}
+
+TEST(MainThreadDispatcher, MainAndRenderResumeOnlyAtNativeBoundary) {
+    MainThreadDispatcher dispatcher;
+    auto owner = std::this_thread::get_id();
+    std::vector<OwnerDomain> order;
+    std::thread producer([&] {
+        for (auto scheduler : {dispatcher.render_scheduler(), dispatcher.main_scheduler()}) {
+            scheduler.resume().start([&, scheduler](TaskResult<void> outcome) {
+                EXPECT_TRUE(outcome);
+                EXPECT_EQ(owner, std::this_thread::get_id());
+                order.push_back(scheduler.domain());
+            });
+        }
+    });
+    producer.join();
+    EXPECT_TRUE(order.empty());
+    dispatcher.drain();
+    EXPECT_EQ(order, (std::vector{OwnerDomain::Main, OwnerDomain::Render}));
+    auto render = dispatcher.render_scheduler();
+    dispatcher.close_schedulers();
+    bool stopped = false;
+    render.resume().start([&](TaskResult<void> result) {
+        stopped = !result && std::holds_alternative<TaskStopped>(result.error());
+    });
+    EXPECT_TRUE(stopped);
 }
 
 TEST(MainThreadDispatcher, ConsumerOwnsExecutionAndMoveOnlyResults) {

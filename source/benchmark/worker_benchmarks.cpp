@@ -4,6 +4,8 @@
 import std;
 import star.benchmark_runner;
 import star.worker_pool;
+import star.execution;
+import star.task;
 import star.string;
 import star.format;
 import star.unique_function;
@@ -481,6 +483,53 @@ void thread_sleep_precise(benchmark::State& state) {
     if (percentile(50) < -duration<double, std::micro>(requested).count() / 2)
         state.SkipWithError("Median sleep did not reach half the requested duration");
 }
+
+// Compare the four-worker startup fan-out with and without typed composition.
+// Keep disk and catalog caches out of the scheduler measurement.
+template <bool compose>
+void startup_batch(benchmark::State& state) {
+    Star::ExecutionRuntime runtime("startup-batch", 4);
+    auto scheduler = runtime.scheduler();
+    if (!scheduler) {
+        state.SkipWithError(scheduler.error().what());
+        return;
+    }
+    std::array<std::uint64_t, 40> outputs;
+    for (auto _ : state) {
+        outputs.fill(0);
+        Star::ExecutionScope scope(*scheduler);
+        std::vector<Star::Task<void>> tasks;
+        if constexpr (compose)
+            tasks.reserve(outputs.size());
+        for (std::size_t i = 0; i < outputs.size(); ++i) {
+            auto work = [&, i](std::stop_token) -> std::expected<void, Star::StarException> {
+                outputs[i] = i + 1;
+                return {};
+            };
+            if constexpr (compose)
+                tasks.emplace_back(Star::schedule<void>(scope, work));
+            else
+                scope.submit([work](std::stop_token stop) -> Star::ExecutionResult {
+                    if (auto result = work(stop); !result)
+                        return std::unexpected(std::move(result.error()));
+                    return Star::ExecutionStatus::Succeeded;
+                });
+        }
+        if constexpr (compose) {
+            Star::TaskFuture batch(Star::when_all(std::move(tasks)));
+            if (!batch.get()) {
+                state.SkipWithError("Startup batch failed");
+                break;
+            }
+        }
+        if (!scope.join() || std::accumulate(outputs.begin(), outputs.end(), 0u) != 820u) {
+            state.SkipWithError("Incomplete startup batch");
+            break;
+        }
+    }
+}
+BENCHMARK_TEMPLATE(startup_batch, false)->UseRealTime()->Unit(benchmark::kMicrosecond);
+BENCHMARK_TEMPLATE(startup_batch, true)->UseRealTime()->Unit(benchmark::kMicrosecond);
 
 BENCHMARK(thread_start_join)->UseRealTime();
 BENCHMARK(thread_query);

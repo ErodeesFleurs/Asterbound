@@ -44,6 +44,9 @@ import star.ordered_set;
 import star.perlin;
 import star.strong_typedef;
 import star.worker_pool;
+import star.execution;
+import star.task;
+import star.engine_kernel;
 
 import star.sector_array_2d;
 import star.image;
@@ -248,8 +251,6 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     } else {
         assetsDigest_ = assets->digest();
     }
-    if (auto result = start_lua_scripts_(); !result)
-        return std::unexpected(std::move(result.error()));
     auto clearConfig = configuration->get("clearUniverseFiles");
     if (!clearConfig)
         return std::unexpected(std::move(clearConfig.error()));
@@ -310,15 +311,10 @@ std::expected<void, StarException> UniverseServer::initialize_() {
         return std::unexpected(std::move(workerThreads.error()));
     if (auto result = workerPool_.start(*workerThreads); !result)
         return std::unexpected(std::move(result.error()));
-    auto commands = CommandProcessor::create(root_, *this);
-    if (!commands)
-        return std::unexpected(std::move(commands.error()));
-    commandProcessor_ = std::move(*commands);
-    chatProcessor_.set_command_handler([processor = commandProcessor_](ConnectionId clientId,
-                                                                       String const& command,
-                                                                       String const& arguments) {
-        return processor->user_command(clientId, command, arguments);
-    });
+    auto scheduler = WorkerScheduler::from(workerPool_);
+    if (!scheduler)
+        return std::unexpected(std::move(scheduler.error()));
+    worldLoads_.emplace(*scheduler);
     auto networkThreads = universeConfig->opt_uint("networkWorkerThreads");
     if (!networkThreads)
         return std::unexpected(std::move(networkThreads.error()));
@@ -340,6 +336,20 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     if (!secureWarps)
         return std::unexpected(std::move(secureWarps.error()));
     secureWarps_ = secureWarps->value_or(true);
+
+    // Both Lua init callbacks can start custom worlds immediately. Publish
+    // their execution scope, settings, clock and pause state before either runs.
+    if (auto result = start_lua_scripts_(); !result)
+        return std::unexpected(std::move(result.error()));
+    auto commands = CommandProcessor::create(root_, *this);
+    if (!commands)
+        return std::unexpected(std::move(commands.error()));
+    commandProcessor_ = std::move(*commands);
+    chatProcessor_.set_command_handler([processor = commandProcessor_](ConnectionId clientId,
+                                                                       String const& command,
+                                                                       String const& arguments) {
+        return processor->user_command(clientId, command, arguments);
+    });
     return {};
 }
 
@@ -357,6 +367,9 @@ UniverseServer::~UniverseServer() {
 }
 
 std::expected<void, StarException> UniverseServer::close() {
+    if (workerPool_.is_worker_thread())
+        return std::unexpected(
+            UniverseServerException("Cannot close the universe from its worker"));
     stopSource_.request_stop();
     auto joined = join();
     // A native join failure can leave shutdown running on the worker.
@@ -411,6 +424,8 @@ std::expected<UniverseConnection, StarException> UniverseServer::add_local_clien
 }
 
 std::expected<void, StarException> UniverseServer::stop() {
+    if (workerPool_.is_worker_thread())
+        return std::unexpected(UniverseServerException("Cannot stop the universe from its worker"));
     stopSource_.request_stop();
     auto joined = join();
     if (!joined)
@@ -1195,6 +1210,7 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
 
 bool UniverseServer::shutdown_threads_joined_() const {
     if (!is_joined() || workerPool_.worker_count() != 0 ||
+        (storageWrites_ && storageWrites_->stats().pending) ||
         (tcpServer_ && !tcpServer_->is_closed()) ||
         (connectionServer_ && !connectionServer_->is_closed()))
         return false;
@@ -1277,8 +1293,22 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
     };
     if (initialized_)
         record(root_.logger().info("UniverseServer: Stopping UniverseServer"));
+    if (worldLoads_)
+        worldLoads_->request_stop();
     record(workerPool_.stop());
     bool producersJoined = workerPool_.worker_count() == 0;
+    // Scope failures include loads already retired by polling and previously
+    // reported writes. Each future, not the aggregate, owns its diagnostic.
+    if (producersJoined && worldLoads_)
+        (void)worldLoads_->join();
+    if (storageWrites_) {
+        auto joined = storageWrites_->join();
+        if (!joined && storageWrites_->stats().pending) {
+            record(joined);
+            return std::unexpected(std::move(*error));
+        }
+        record(flush_periodic_storage_());
+    }
     bool tcpJoined = true;
     if (tcpServer_) {
         record(root_.logger().info("UniverseServer: Stopping TCP Server"));
@@ -1317,7 +1347,7 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
         return std::unexpected(std::move(*error));
     }
     if (initialized_) {
-        record(save_settings_());
+        record(settings_snapshot_().and_then(&StorageSnapshot::write));
         record(save_temp_world_index_());
     }
     bool worldsJoined = true;
@@ -1371,8 +1401,8 @@ UniverseServer::WorldServerPromise::WorldServerPromise(Producer producer,
                                                        RpcPromise<Snapshot> response)
     : currentPromise(WaitingForChunks{std::move(response), std::move(producer)}) {}
 
-UniverseServer::WorldServerPromise::WorldServerPromise(Worker promise)
-    : currentPromise(std::move(promise)) {}
+UniverseServer::WorldServerPromise::WorldServerPromise(Load load)
+    : currentPromise(std::in_place_type<Worker>, std::move(load)) {}
 
 bool UniverseServer::WorldServerPromise::done() const {
     // Shutdown only needs to retrieve finished native workers, not RPC replies
@@ -1394,7 +1424,7 @@ std::expected<bool, StarException> UniverseServer::WorldServerPromise::poll() {
     if (!reply)
         return std::unexpected(UniverseServerException(
             Star::format("UniverseServer: World server promise failed! {}", reply.error())));
-    currentPromise = waiting.producer(std::move(*reply));
+    currentPromise.emplace<Worker>(waiting.producer(std::move(*reply)));
     return false;
 }
 
@@ -2998,7 +3028,25 @@ std::expected<void, StarException> UniverseServer::expire_temp_worlds_() {
     return {};
 }
 
+std::expected<void, StarException> UniverseServer::flush_periodic_storage_() {
+    if (!pendingStorage_)
+        return {};
+    auto saved = pendingStorage_->get();
+    pendingStorage_.reset();
+    return saved;
+}
+
 std::expected<void, StarException> UniverseServer::do_triggered_storage_() {
+    // Never queue a second writer. If a deadline passes during a slow write,
+    // the first tick after completion captures the latest state.
+    if (pendingStorage_) {
+        if (!pendingStorage_->done())
+            return {};
+        if (auto saved = flush_periodic_storage_(); !saved) {
+            storageTriggerDeadline_ = {};
+            return saved;
+        }
+    }
     List<std::shared_ptr<ServerClientContext>> clients;
     {
         std::unique_lock mainLock(mainLock_, std::defer_lock);
@@ -3016,10 +3064,25 @@ std::expected<void, StarException> UniverseServer::do_triggered_storage_() {
     }
     if (auto logged = root_.logger().debug("UniverseServer: periodic sync to disk"); !logged)
         return std::unexpected(std::move(logged.error()));
-    if (auto saved = save_settings_(); !saved)
-        return std::unexpected(std::move(saved.error()));
-    if (auto saved = save_temp_world_index_(); !saved)
-        return std::unexpected(std::move(saved.error()));
+    if (!storageWrites_) {
+        auto scheduler = root_.kernel().execution().scheduler(ExecutionDomain::Io);
+        if (!scheduler)
+            return std::unexpected(std::move(scheduler.error()));
+        storageWrites_.emplace(*scheduler);
+    }
+    auto settings = settings_snapshot_();
+    if (!settings)
+        return std::unexpected(std::move(settings.error()));
+    auto index = temp_world_index_snapshot_();
+    if (!index)
+        return std::unexpected(std::move(index.error()));
+    pendingStorage_.emplace(
+        schedule<void>(*storageWrites_, [settings = std::move(*settings),
+                                         index = std::move(*index)](std::stop_token) {
+            if (auto saved = settings.write(); !saved)
+                return saved;
+            return index.write();
+        }));
     for (auto const& client : clients) {
         if (auto saved = sync_connected_client_storage_(client); !saved)
             return std::unexpected(std::move(saved.error()));
@@ -3175,7 +3238,7 @@ UniverseServer::save_client_context_(std::shared_ptr<ServerClientContext> const&
                                                                     client->player_uuid().hex())));
 }
 
-std::expected<void, StarException> UniverseServer::save_settings_() {
+std::expected<UniverseServer::StorageSnapshot, StarException> UniverseServer::settings_snapshot_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
     auto database = root_.versioning_database();
@@ -3188,8 +3251,8 @@ std::expected<void, StarException> UniverseServer::save_settings_() {
     auto versioned = (*database)->make_current_versioned_json("UniverseSettings", *settings);
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    return VersionedJson::write_file(*versioned,
-                                     File::relative_to(storageDirectory_, "universe.dat"));
+    return StorageSnapshot{std::move(*versioned),
+                           File::relative_to(storageDirectory_, "universe.dat")};
 }
 
 std::expected<void, StarException> UniverseServer::load_settings_() {
@@ -3497,6 +3560,11 @@ std::expected<void, StarException> UniverseServer::load_temp_world_index_() {
 }
 
 std::expected<void, StarException> UniverseServer::save_temp_world_index_() {
+    return temp_world_index_snapshot_().and_then(&StorageSnapshot::write);
+}
+
+std::expected<UniverseServer::StorageSnapshot, StarException>
+UniverseServer::temp_world_index_snapshot_() {
     JsonObject index;
     {
         std::lock_guard indexLock(tempWorldIndexMutex_);
@@ -3510,11 +3578,11 @@ std::expected<void, StarException> UniverseServer::save_temp_world_index_() {
     auto database = root_.versioning_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto versioned = (*database)->make_current_versioned_json("TempWorldIndex", index);
+    auto versioned = (*database)->make_current_versioned_json("TempWorldIndex", std::move(index));
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    return VersionedJson::write_file(*versioned,
-                                     File::relative_to(storageDirectory_, "tempworlds.index"));
+    return StorageSnapshot{std::move(*versioned),
+                           File::relative_to(storageDirectory_, "tempworlds.index")};
 }
 
 String UniverseServer::temp_world_file_(InstanceWorldId const& worldId) const {
@@ -5006,6 +5074,11 @@ UniverseServer::create_world_(WorldId const& worldId) {
     auto& promise = entry->get();
     if (!promise)
         return nullptr;
+    if (workerPool_.is_worker_thread() &&
+        std::holds_alternative<WorldServerPromise::Worker>(promise->currentPromise) &&
+        !promise->done())
+        return std::unexpected(
+            UniverseServerException("Cannot wait for another world load from a universe worker"));
     auto result = promise->get();
     if (result)
         return result;
@@ -5093,10 +5166,11 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
     if (!context)
         return std::unexpected(std::move(context.error()));
     auto client = context->get();
-    return WorldServerPromise(workerPool_.add_producer<std::shared_ptr<WorldServerThread>>(
+    return WorldServerPromise(schedule<std::shared_ptr<WorldServerThread>>(
+        *worldLoads_,
         [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
-         &mPause = pause_, id, client = std::move(client)]()
-            -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
+         &mPause = pause_, id, client = std::move(client)](
+            std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
             std::shared_ptr<WorldServer> ship;
             auto chunks = client->ship_chunks();
             if (!chunks.empty()) {
@@ -5235,11 +5309,12 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
 UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
     if (!id)
         return std::nullopt;
-    return WorldServerPromise(workerPool_.add_producer<std::shared_ptr<WorldServerThread>>(
+    return WorldServerPromise(schedule<std::shared_ptr<WorldServerThread>>(
+        *worldLoads_,
         [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
          &mPause = pause_, id, directory = storageDirectory_, database = celestialDatabase_,
-         clock =
-             universeClock_]() -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
+         clock = universeClock_](
+            std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
             std::shared_ptr<WorldServer> world;
             auto path = File::relative_to(directory, Star::format("{}.world", id.filename()));
             auto exists = File::is_regular_file(path);
@@ -5308,15 +5383,10 @@ UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
 
 std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
 UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
-    return WorldServerPromise(workerPool_.add_producer<std::shared_ptr<
-                                  WorldServerThread>>([&universe = *this, &mRoot = root_,
-                                                       &mUniverseSettings = universeSettings_,
-                                                       &mPause = pause_, id,
-                                                       directory = storageDirectory_,
-                                                       clock = universeClock_]()
-                                                          -> std::expected<
-                                                              std::shared_ptr<WorldServerThread>,
-                                                              StarException> {
+    auto load =
+        [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
+         &mPause = pause_, id, directory = storageDirectory_, clock = universeClock_](
+            std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
         auto assets = mRoot.assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
@@ -5580,76 +5650,96 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
             return std::unexpected(std::move(thread.error()));
         (*thread)->set_pause(mPause);
         return universe.start_world_thread_(std::move(*thread), id);
-    }));
+    };
+    return WorldServerPromise(
+        schedule<std::shared_ptr<WorldServerThread>>(*worldLoads_, std::move(load)));
 }
 
 std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
 UniverseServer::custom_world_promise_(CustomWorldId const& id,
                                       std::optional<std::shared_ptr<WorldTemplate>> worldTemplate) {
-    return WorldServerPromise(workerPool_.add_producer<std::shared_ptr<WorldServerThread>>(
-        [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
-         &mPause = pause_, id, worldTemplate, directory = storageDirectory_,
-         clock =
-             universeClock_]() -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
-            auto forward = id.contains("../");
-            if (!forward)
-                return std::unexpected(std::move(forward.error()));
-            bool upward = *forward;
-            if (!upward) {
-                auto backward = id.contains("..\\");
-                if (!backward)
-                    return std::unexpected(std::move(backward.error()));
-                upward = *backward;
-            }
-            if (upward)
-                return std::unexpected(UniverseServerException(
-                    Star::format("UniverseServer: Custom world '{}' contains upwards paths!\n",
-                                 id)));
-            auto path = File::relative_to(directory, Star::format("custom_{}.world", id));
-            auto exists = File::is_regular_file(path);
-            if (!exists)
-                return std::unexpected(std::move(exists.error()));
-            std::shared_ptr<WorldServer> world;
-            if (*exists) {
-                if (auto logged =
-                        mRoot.logger().info("UniverseServer: Loading custom world '{}'", id);
-                    !logged)
-                    return std::unexpected(std::move(logged.error()));
-                auto file = File::open(path, IOMode::ReadWrite);
-                if (!file)
-                    return std::unexpected(std::move(file.error()));
-                auto loaded =
-                    WorldServer::create(mRoot, std::move(*file), std::cref(*mUniverseSettings));
-                if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
-                world = std::move(*loaded);
-            } else if (worldTemplate) {
-                if (auto logged =
-                        mRoot.logger().info("UniverseServer: Creating custom world '{}'", id);
-                    !logged)
-                    return std::unexpected(std::move(logged.error()));
-                auto file = File::open(path, IOMode::ReadWrite | IOMode::Truncate);
-                if (!file)
-                    return std::unexpected(std::move(file.error()));
-                auto created = WorldServer::create(mRoot, *worldTemplate, std::move(*file),
-                                                   std::cref(*mUniverseSettings));
-                if (!created)
-                    return std::unexpected(std::move(created.error()));
-                world = std::move(*created);
-            } else {
-                return std::unexpected(UniverseServerException(
-                    Star::format("UniverseServer: Custom world '{}' does not exist!\n", id)));
-            }
-            world->set_universe_settings(mUniverseSettings);
-            world->set_reference_clock(clock);
-            if (auto lua = world->init_lua(universe); !lua)
-                return std::unexpected(std::move(lua.error()));
-            auto thread = WorldServerThread::create(world, id);
-            if (!thread)
-                return std::unexpected(std::move(thread.error()));
-            (*thread)->set_pause(mPause);
-            return universe.start_world_thread_(std::move(*thread), id);
-        }));
+    return WorldServerPromise(
+        schedule<std::shared_ptr<
+            WorldServerThread>>(*worldLoads_,
+                                [&universe = *this, &mRoot = root_,
+                                 &mUniverseSettings = universeSettings_, &mPause = pause_, id,
+                                 worldTemplate = std::move(worldTemplate),
+                                 directory = storageDirectory_,
+                                 clock = universeClock_](std::stop_token)
+                                    -> std::expected<std::shared_ptr<WorldServerThread>,
+                                                     StarException> {
+                                    auto forward = id.contains("../");
+                                    if (!forward)
+                                        return std::unexpected(std::move(forward.error()));
+                                    bool upward = *forward;
+                                    if (!upward) {
+                                        auto backward = id.contains("..\\");
+                                        if (!backward)
+                                            return std::unexpected(std::move(backward.error()));
+                                        upward = *backward;
+                                    }
+                                    if (upward)
+                                        return std::unexpected(UniverseServerException(
+                                            Star::format("UniverseServer: Custom world '{}' "
+                                                         "contains upwards paths!\n",
+                                                         id)));
+                                    auto path =
+                                        File::relative_to(directory,
+                                                          Star::format("custom_{}.world", id));
+                                    auto exists = File::is_regular_file(path);
+                                    if (!exists)
+                                        return std::unexpected(std::move(exists.error()));
+                                    std::shared_ptr<WorldServer> world;
+                                    if (*exists) {
+                                        if (auto logged =
+                                                mRoot.logger().info("UniverseServer: Loading "
+                                                                    "custom world '{}'",
+                                                                    id);
+                                            !logged)
+                                            return std::unexpected(std::move(logged.error()));
+                                        auto file = File::open(path, IOMode::ReadWrite);
+                                        if (!file)
+                                            return std::unexpected(std::move(file.error()));
+                                        auto loaded =
+                                            WorldServer::create(mRoot, std::move(*file),
+                                                                std::cref(*mUniverseSettings));
+                                        if (!loaded)
+                                            return std::unexpected(std::move(loaded.error()));
+                                        world = std::move(*loaded);
+                                    } else if (worldTemplate) {
+                                        if (auto logged =
+                                                mRoot.logger().info("UniverseServer: Creating "
+                                                                    "custom world '{}'",
+                                                                    id);
+                                            !logged)
+                                            return std::unexpected(std::move(logged.error()));
+                                        auto file =
+                                            File::open(path, IOMode::ReadWrite | IOMode::Truncate);
+                                        if (!file)
+                                            return std::unexpected(std::move(file.error()));
+                                        auto created =
+                                            WorldServer::create(mRoot, *worldTemplate,
+                                                                std::move(*file),
+                                                                std::cref(*mUniverseSettings));
+                                        if (!created)
+                                            return std::unexpected(std::move(created.error()));
+                                        world = std::move(*created);
+                                    } else {
+                                        return std::unexpected(UniverseServerException(
+                                            Star::format("UniverseServer: Custom world '{}' does "
+                                                         "not exist!\n",
+                                                         id)));
+                                    }
+                                    world->set_universe_settings(mUniverseSettings);
+                                    world->set_reference_clock(clock);
+                                    if (auto lua = world->init_lua(universe); !lua)
+                                        return std::unexpected(std::move(lua.error()));
+                                    auto thread = WorldServerThread::create(world, id);
+                                    if (!thread)
+                                        return std::unexpected(std::move(thread.error()));
+                                    (*thread)->set_pause(mPause);
+                                    return universe.start_world_thread_(std::move(*thread), id);
+                                }));
 }
 
 std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
@@ -5679,80 +5769,91 @@ UniverseServer::client_custom_world_promise_(
     }
     auto producer = [&universe = *this, id = id, worldTemplate = std::move(worldTemplate),
                      client](WorldServerPromise::Snapshot snapshot) mutable {
-        return universe.workerPool_.add_producer<std::shared_ptr<WorldServerThread>>(
-            [&universe, &root = universe.root_, &settings = universe.universeSettings_,
-             &pause = universe.pause_, id = std::move(id), worldTemplate = std::move(worldTemplate),
-             client = std::move(client), snapshot = std::move(snapshot)]()
-                -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
-                std::shared_ptr<WorldServer> world;
-                if (!snapshot->empty()) {
-                    if (auto logged =
-                            root.logger()
-                                .info("UniverseServer: Loading client custom world '{}' for '{}'",
-                                      id.name, id.uuid.hex());
-                        !logged)
-                        return std::unexpected(std::move(logged.error()));
-                    auto loaded = WorldServer::create(root, *snapshot, std::cref(*settings));
-                    if (!loaded)
-                        return std::unexpected(std::move(loaded.error()));
-                    world = std::move(*loaded);
-                } else if (worldTemplate) {
-                    if (auto logged =
-                            root.logger()
-                                .info("UniverseServer: Creating client custom world '{}' for '{}'",
-                                      id.name, id.uuid.hex());
-                        !logged)
-                        return std::unexpected(std::move(logged.error()));
-                    auto file = File::ephemeral_file(root.random());
-                    if (!file)
-                        return std::unexpected(std::move(file.error()));
-                    auto created = WorldServer::create(root, *worldTemplate, std::move(*file),
-                                                       std::cref(*settings));
-                    if (!created)
-                        return std::unexpected(std::move(created.error()));
-                    world = std::move(*created);
-                } else {
-                    return std::unexpected(
-                        UniverseServerException(Star::format("UniverseServer: Client custom world "
-                                                             "'{}' for '{}' does not exist!\n",
-                                                             id.name, id.uuid.hex())));
-                }
-                auto clock = std::make_shared<Clock>();
-                auto epoch = world->get_property("customWorld.epoch");
-                if (!epoch)
-                    return std::unexpected(std::move(epoch.error()));
-                if (!epoch->can_convert(Json::Type::Float)) {
-                    if (auto set =
-                            world->set_property("customWorld.epoch", time::time_since_epoch());
-                        !set)
-                        return std::unexpected(std::move(set.error()));
-                } else {
-                    auto time = epoch->to_double();
-                    if (!time)
-                        return std::unexpected(std::move(time.error()));
-                    clock->set_time(time::time_since_epoch() - *time);
-                }
-                world->set_universe_settings(settings);
-                world->set_reference_clock(clock);
-                clock->start();
-                if (auto lua = world->init_lua(universe); !lua)
-                    return std::unexpected(std::move(lua.error()));
-                auto thread = WorldServerThread::create(world, id);
-                if (!thread)
-                    return std::unexpected(std::move(thread.error()));
-                (*thread)->set_pause(pause);
-                auto initial = (*thread)->read_chunks();
-                if (!initial)
-                    return std::unexpected(std::move(initial.error()));
-                auto started = universe.start_world_thread_(std::move(*thread), id);
-                if (!started)
-                    return std::unexpected(std::move(started.error()));
-                if (auto activated =
-                        client->activate_custom_world(id.name, std::move(*initial), snapshot);
-                    !activated)
-                    return std::unexpected(std::move(activated.error()));
-                return started;
-            });
+        return schedule<std::shared_ptr<
+            WorldServerThread>>(*universe.worldLoads_,
+                                [&universe, &root = universe.root_,
+                                 &settings = universe.universeSettings_, &pause = universe.pause_,
+                                 id = std::move(id), worldTemplate = std::move(worldTemplate),
+                                 client = std::move(client),
+                                 snapshot = std::move(snapshot)](std::stop_token)
+                                    -> std::expected<std::shared_ptr<WorldServerThread>,
+                                                     StarException> {
+                                    std::shared_ptr<WorldServer> world;
+                                    if (!snapshot->empty()) {
+                                        if (auto logged =
+                                                root.logger().info("UniverseServer: Loading client "
+                                                                   "custom world '{}' for '{}'",
+                                                                   id.name, id.uuid.hex());
+                                            !logged)
+                                            return std::unexpected(std::move(logged.error()));
+                                        auto loaded = WorldServer::create(root, *snapshot,
+                                                                          std::cref(*settings));
+                                        if (!loaded)
+                                            return std::unexpected(std::move(loaded.error()));
+                                        world = std::move(*loaded);
+                                    } else if (worldTemplate) {
+                                        if (auto logged =
+                                                root.logger()
+                                                    .info("UniverseServer: Creating client custom "
+                                                          "world '{}' for '{}'",
+                                                          id.name, id.uuid.hex());
+                                            !logged)
+                                            return std::unexpected(std::move(logged.error()));
+                                        auto file = File::ephemeral_file(root.random());
+                                        if (!file)
+                                            return std::unexpected(std::move(file.error()));
+                                        auto created = WorldServer::create(root, *worldTemplate,
+                                                                           std::move(*file),
+                                                                           std::cref(*settings));
+                                        if (!created)
+                                            return std::unexpected(std::move(created.error()));
+                                        world = std::move(*created);
+                                    } else {
+                                        return std::unexpected(UniverseServerException(
+                                            Star::format("UniverseServer: Client custom world "
+                                                         "'{}' for '{}' does not exist!\n",
+                                                         id.name, id.uuid.hex())));
+                                    }
+                                    auto clock = std::make_shared<Clock>();
+                                    auto epoch = world->get_property("customWorld.epoch");
+                                    if (!epoch)
+                                        return std::unexpected(std::move(epoch.error()));
+                                    if (!epoch->can_convert(Json::Type::Float)) {
+                                        if (auto set =
+                                                world->set_property("customWorld.epoch",
+                                                                    time::time_since_epoch());
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                    } else {
+                                        auto time = epoch->to_double();
+                                        if (!time)
+                                            return std::unexpected(std::move(time.error()));
+                                        clock->set_time(time::time_since_epoch() - *time);
+                                    }
+                                    world->set_universe_settings(settings);
+                                    world->set_reference_clock(clock);
+                                    clock->start();
+                                    if (auto lua = world->init_lua(universe); !lua)
+                                        return std::unexpected(std::move(lua.error()));
+                                    auto thread = WorldServerThread::create(world, id);
+                                    if (!thread)
+                                        return std::unexpected(std::move(thread.error()));
+                                    (*thread)->set_pause(pause);
+                                    auto initial = (*thread)->read_chunks();
+                                    if (!initial)
+                                        return std::unexpected(std::move(initial.error()));
+                                    auto started =
+                                        universe.start_world_thread_(std::move(*thread), id);
+                                    if (!started)
+                                        return std::unexpected(std::move(started.error()));
+                                    if (auto activated =
+                                            client->activate_custom_world(id.name,
+                                                                          std::move(*initial),
+                                                                          snapshot);
+                                        !activated)
+                                        return std::unexpected(std::move(activated.error()));
+                                    return started;
+                                });
     };
     auto source = client->custom_world_requested(id.name);
     if (!source)
@@ -5847,7 +5948,7 @@ UniverseServer::create_custom_world(CustomWorldId const& customWorld,
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
     if (!worlds_.contains(customWorld)) {
-        auto promise = custom_world_promise_(customWorld, worldTemplate);
+        auto promise = custom_world_promise_(customWorld, std::move(worldTemplate));
         if (!promise)
             return std::unexpected(std::move(promise.error()));
         if (*promise) {

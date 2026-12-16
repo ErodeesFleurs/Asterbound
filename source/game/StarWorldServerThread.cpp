@@ -26,6 +26,7 @@ import star.weighted_pool;
 import star.strong_typedef;
 import star.set;
 import star.worker_pool;
+import star.owner_scheduler;
 
 import std;
 import star.sector_array_2d;
@@ -541,8 +542,17 @@ std::expected<void, StarException> WorldServerThread::fail_messages_(List<Messag
     return {};
 }
 
+std::optional<OwnerScheduler> WorldServerThread::simulation_scheduler() const {
+    std::lock_guard lock(messageMutex_);
+    return simulation_;
+}
+
 std::expected<void, StarException> WorldServerThread::run() {
     auto result = run_loop_(stopSource_.get_token());
+    {
+        std::lock_guard lock(messageMutex_);
+        simulation_.reset();
+    }
     if (auto drained = drain_messages_(MessageState::Stopped); !drained) {
         if (result)
             result = std::move(drained);
@@ -613,7 +623,15 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
     auto fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
     if (!fidelityName)
         return std::unexpected(std::move(fidelityName.error()));
+    OwnerQueue simulation(OwnerDomain::Simulation);
+    {
+        std::lock_guard lock(messageMutex_);
+        simulation_ = simulation.scheduler();
+    }
     while (!stopToken.stop_requested() && !errorOccurred_) {
+        // Pump one batch outside world and message locks at the tick boundary.
+        if (auto drained = simulation.drain(); !drained)
+            return drained;
         if (!lockedFidelity && fidelity != automaticFidelity) {
             fidelity = automaticFidelity;
             fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);

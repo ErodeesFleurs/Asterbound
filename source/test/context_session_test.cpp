@@ -39,9 +39,11 @@ import star.set;
 import star.string;
 import star.system_world;
 import star.system_world_client;
+import star.task;
 import star.team_manager;
 import star.test_universe;
 import star.thread;
+import star.time;
 import star.universe_client;
 import star.universe_connection;
 import star.universe_server;
@@ -64,7 +66,12 @@ struct UniverseServerPersistenceTestAccess {
         std::shared_lock lock(server.clientsLock_);
         return server.clients_.value(id);
     }
-    static auto create_ship(UniverseServer& server, WorldId const& id) {
+    static auto trigger_world(UniverseServer& server, WorldId const& id) {
+        std::lock_guard mainLock(server.mainLock_);
+        std::shared_lock clientsLock(server.clientsLock_);
+        return server.trigger_world_creation_(id);
+    }
+    static auto create_world(UniverseServer& server, WorldId const& id) {
         std::lock_guard mainLock(server.mainLock_);
         std::shared_lock clientsLock(server.clientsLock_);
         return server.create_world_(id);
@@ -79,6 +86,9 @@ struct UniverseServerPersistenceTestAccess {
     }
     static auto periodic(UniverseServer& server) {
         return server.do_triggered_storage_();
+    }
+    static auto pending_save(UniverseServer& server) {
+        return server.pendingStorage_;
     }
     static auto sync_candidate(UniverseServer& server,
                                std::shared_ptr<ServerClientContext> const& candidate) {
@@ -748,6 +758,124 @@ const GameTestRegistration
                         EXPECT_EQ(*restored, *updated);
                     });
 
+const GameTestRegistration
+    STARTUP_WORLD_LOAD("ContextSession", "LuaInitCanPreloadCustomWorld", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(
+            String(R"([{"op":"add","path":"/scriptContexts/preload","value":["/preload.lua"]}])"),
+            File::relative_to(overlay, "universe_server.config.patch")));
+        ASSERT_TRUE(File::write_file(String(R"(function init()
+                universe.createCustomWorldFromConfig("startup", {type = "Asteroids", seed = 42})
+            end)"),
+                                     File::relative_to(overlay, "preload.lua")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseServer::create(**root, (*root)->to_storage_path("universe"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        WorldId const id = CustomWorldId("startup");
+        auto world = Access::create_world(**universe, id);
+        ASSERT_TRUE(world && *world);
+        auto polled = Access::trigger_world(**universe, id);
+        ASSERT_TRUE(polled && *polled);
+        EXPECT_EQ(**polled, *world);
+        auto closed = (*universe)->close();
+        EXPECT_TRUE(closed) << closed.error().what();
+    });
+
+const GameTestRegistration FAILED_WORLD_LOAD(
+    "ContextSession", "RetiredWorldLoadFailureDoesNotFailShutdown", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        // The missing catalog entry intentionally emits a world-creation error.
+        // Use a private Root rather than the suite's error-failing log sink.
+        auto settings = fixture.root_settings();
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile.reset();
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseServer::create(**root, (*root)->to_storage_path("universe"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        WorldId const id = CustomWorldId("absent-world");
+        auto started = Access::trigger_world(server, id);
+        ASSERT_TRUE(started && !*started);
+        auto loaded = Access::create_world(server, id);
+        ASSERT_TRUE(loaded && !*loaded);
+        auto retired = Access::trigger_world(server, id);
+        ASSERT_TRUE(retired && *retired && !**retired);
+        auto closed = server.close();
+        EXPECT_TRUE(closed) << closed.error().what();
+    });
+
+const GameTestRegistration PERIODIC_STORAGE_FAILURE(
+    "ContextSession", "PeriodicIndexFailureSurvivesSuccessfulFinalSave", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(fixture.root(), *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto settings = File::relative_to(*directory, "universe.dat");
+        auto index = File::relative_to(*directory, "tempworlds.index");
+        // The next tick reports a failed batch even before the normal deadline,
+        // and a fresh snapshot may be scheduled on the following tick.
+        ASSERT_TRUE(File::create_directory(settings));
+        ASSERT_TRUE(Access::periodic(server));
+        auto first = Access::pending_save(server);
+        ASSERT_TRUE(first);
+        auto blocked = first->get();
+        ASSERT_FALSE(blocked);
+        ASSERT_TRUE(File::remove_all(settings));
+        auto reported = Access::periodic(server);
+        ASSERT_FALSE(reported);
+        EXPECT_EQ(reported.error().what(), blocked.error().what());
+
+        ASSERT_TRUE(File::create_directory(index));
+        auto clock = server.universe_clock();
+        clock->stop();
+        clock->set_time(10);
+        auto started = Access::periodic(server);
+        ASSERT_TRUE(started) << started.error().what();
+        clock->set_time(20);
+        // Wait without consuming the universe loop's outstanding diagnostic.
+        auto write = Access::pending_save(server);
+        ASSERT_TRUE(write);
+        auto failure = write->get();
+        ASSERT_FALSE(failure);
+        auto periodic = VersionedJson::read_file(settings);
+        ASSERT_TRUE(periodic) << periodic.error().what();
+        EXPECT_EQ(periodic->content.get_double("time"), 10.0);
+
+        ASSERT_TRUE(File::remove_all(index));
+        auto closed = server.close();
+        ASSERT_FALSE(closed);
+        EXPECT_EQ(closed.error().what(), failure.error().what());
+        auto finalSettings = VersionedJson::read_file(settings);
+        ASSERT_TRUE(finalSettings) << finalSettings.error().what();
+        EXPECT_EQ(finalSettings->content.get_double("time"), 20.0);
+        auto finalIndex = VersionedJson::read_file(index);
+        ASSERT_TRUE(finalIndex) << finalIndex.error().what();
+        EXPECT_EQ(finalIndex->content, Json(JsonObject{}));
+    });
+
 const GameTestRegistration STALE_CONTEXT_STORAGE(
     "ContextSession", "SameUuidReplacementFencesOldSavesAndStoppedShip", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
@@ -783,7 +911,7 @@ const GameTestRegistration STALE_CONTEXT_STORAGE(
                            "capture the old administrator session"))
             return;
         WorldId shipId = ClientShipWorldId(uuid);
-        auto oldShip = Access::create_ship(server, shipId);
+        auto oldShip = Access::create_world(server, shipId);
         if (!fixture.check(oldShip && *oldShip, oldShip ? "create the old session's real ship world"
                                                         : oldShip.error().what()) ||
             !fixture.check(!candidate->ship_chunks().empty(),

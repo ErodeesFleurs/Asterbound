@@ -38,6 +38,8 @@ import star.perlin;
 import star.weighted_pool;
 import star.strong_typedef;
 import star.worker_pool;
+import star.execution;
+import star.task;
 
 import star.sector_array_2d;
 import star.color;
@@ -315,9 +317,10 @@ private:
     };
 
     struct WorldServerPromise {
-        using Worker = WorkerPoolPromise<std::shared_ptr<WorldServerThread>>;
+        using Load = Task<std::shared_ptr<WorldServerThread>>;
+        using Worker = TaskFuture<std::shared_ptr<WorldServerThread>>;
         using Snapshot = std::shared_ptr<WorldChunks const>;
-        using Producer = std::function<Worker(Snapshot)>;
+        using Producer = std::function<Load(Snapshot)>;
         struct WaitingForChunks {
             RpcPromise<Snapshot> response;
             Producer producer;
@@ -325,7 +328,7 @@ private:
 
         std::variant<Worker, WaitingForChunks> currentPromise;
         WorldServerPromise(Producer producer, RpcPromise<Snapshot> response);
-        WorldServerPromise(Worker promise);
+        WorldServerPromise(Load load);
 
         bool done() const;
         [[nodiscard]] std::expected<bool, StarException> poll();
@@ -371,7 +374,16 @@ private:
     save_client_context_(std::shared_ptr<ServerClientContext> const& client,
                          ClientStoragePhase phase);
 
-    [[nodiscard]] std::expected<void, StarException> save_settings_();
+    struct StorageSnapshot {
+        VersionedJson data;
+        String path;
+        [[nodiscard]] std::expected<void, StarException> write() const {
+            return VersionedJson::write_file(data, path);
+        }
+    };
+    [[nodiscard]] std::expected<void, StarException> flush_periodic_storage_();
+    [[nodiscard]] std::expected<StorageSnapshot, StarException> settings_snapshot_();
+    [[nodiscard]] std::expected<StorageSnapshot, StarException> temp_world_index_snapshot_();
     [[nodiscard]] std::expected<void, StarException> load_settings_();
 
     [[nodiscard]] std::expected<void, StarException> start_lua_scripts_();
@@ -504,6 +516,11 @@ private:
     mutable std::mutex tempWorldIndexMutex_;
     Map<InstanceWorldId, std::pair<std::int64_t, std::int64_t>> tempWorldIndex_;
     WorkerPool workerPool_;
+    // World construction borrows this server until shutdown drains the pool.
+    std::optional<ExecutionScope> worldLoads_;
+    // Only the universe loop (or shutdown after native join) owns this batch.
+    std::optional<ExecutionScope> storageWrites_;
+    std::optional<TaskFuture<void>> pendingStorage_;
 
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
         storageTriggerDeadline_;

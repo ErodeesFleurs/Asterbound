@@ -1,12 +1,12 @@
 module;
 import std;
 import star.string;
-import star.list;
 import star.map;
 import star.format;
 import star.json;
 import star.byte_array;
 import star.rpc_promise;
+import star.task;
 import star.logging;
 
 namespace Star {
@@ -26,6 +26,11 @@ using JsonRpcHandlers = StringMap<JsonRpcRemoteFunction>;
 class JsonRpcInterface {
 public:
     virtual ~JsonRpcInterface();
+    // Cold: starting owns the arguments and queues the request. A wire failure is
+    // a JsonRpcException; cancellation and endpoint retirement are TaskStopped.
+    [[nodiscard]] virtual Task<Json> invoke_remote_task(String handler, Json arguments,
+                                                        std::stop_token stop) = 0;
+    // The eager promise interface historically maps a wire failure to JSON null.
     [[nodiscard]] virtual std::expected<RpcPromise<Json>, StarException>
     invoke_remote(String const& handler, Json arguments) = 0;
 };
@@ -36,6 +41,10 @@ public:
 class JsonRpc : public JsonRpcInterface {
 public:
     explicit JsonRpc(Logger& logger);
+    // A copy has its own handlers and staged replies, never another endpoint's requests.
+    JsonRpc(JsonRpc const& other);
+    JsonRpc(JsonRpc&&) = default;
+    ~JsonRpc() override;
 
     [[nodiscard]] std::expected<void, StarException> register_handler(String const& handler,
                                                                       JsonRpcRemoteFunction func);
@@ -45,6 +54,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> remove_handler(String const& handler);
     void clear_handlers();
 
+    [[nodiscard]] Task<Json> invoke_remote_task(String handler, Json arguments,
+                                                std::stop_token stop) override;
     [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
     invoke_remote(String const& handler, Json arguments) override;
 
@@ -62,11 +73,8 @@ private:
         std::shared_ptr<JsonRpcRemoteFunction const> target;
     };
 
-    Logger& logger_;
-    StableStringMap<RegisteredHandler> handlers_;
-    Map<std::uint64_t, RpcPromiseKeeper<Json>> pendingResponse_;
-    List<Json> pending_;
-    std::uint64_t requestId_ = 0;
+    struct Transport;
+    std::shared_ptr<Transport> transport_;
 };
 
 }  // namespace Star

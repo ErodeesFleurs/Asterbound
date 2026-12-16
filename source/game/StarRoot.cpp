@@ -81,6 +81,7 @@ import star.assets;
 import star.asset_graph;
 import star.engine_kernel;
 import star.execution;
+import star.task;
 import star.root_base;
 import star.root;
 import star.configuration;
@@ -376,22 +377,48 @@ std::expected<void, StarException> Root::load_mods(StringList directories, bool 
 }
 
 std::expected<void, StarException> Root::fully_load() {
+    return Loading(*this).finish();
+}
+
+Root::Loading::Loading(Root& root)
+    : runtime_("Root::fully_load", ROOT_LOAD_THREADS),
+      result_(run_(root)) {}
+
+bool Root::Loading::done() const {
+    return result_.done();
+}
+
+std::expected<void, StarException> Root::Loading::finish() {
+    // Only the owner joins. The last branch may still be unwinding its receiver.
+    auto result = result_.get();
+    if (scope_) {
+        if (auto joined = scope_->join(); !joined && result)
+            result = std::unexpected(std::move(joined.error()));
+    }
+    if (auto finished = runtime_.finish(); !finished && result)
+        result = std::unexpected(std::move(finished.error()));
+    return result;
+}
+
+Task<void> Root::Loading::run_(Root& root) {
     auto const startedAt = std::chrono::steady_clock::now();
-    // Keep resource loading independent of the shared CPU domain: callers
-    // may already be executing on it.
-    ExecutionRuntime loading("Root::fully_load", ROOT_LOAD_THREADS);
-    auto scheduler = loading.scheduler();
+    // Callers may already be on the shared CPU pool.
+    auto scheduler = runtime_.scheduler();
     if (!scheduler)
-        return std::unexpected(std::move(scheduler.error()));
-    ExecutionScope loaders(*scheduler);
-    auto add = [this, &loaders]<root_resource_type T>(
+        co_return std::unexpected(std::move(scheduler.error()));
+    auto& scope = scope_.emplace(*scheduler);
+    std::vector<Task<void>> loaders;
+    loaders.reserve(40);
+    auto add = [&root, &scope, &loaders]<root_resource_type T>(
                    std::expected<std::shared_ptr<T>, StarException> (Root::*method)()) {
-        loaders.submit([this, method](std::stop_token) -> ExecutionResult {
-            auto loaded = (this->*method)();
-            if (!loaded)
-                return std::unexpected(std::move(loaded.error()));
-            return ExecutionStatus::Succeeded;
-        });
+        loaders.emplace_back(
+            schedule<void>(scope,
+                           [&root, method](std::stop_token) -> std::expected<void, StarException> {
+                               auto loaded = (root.*method)();
+                               if (!loaded)
+                                   return std::unexpected(std::move(loaded.error()));
+                               return {};
+                           }));
     };
     add(&Root::assets);
     add(&Root::configuration);
@@ -434,20 +461,17 @@ std::expected<void, StarException> Root::fully_load() {
     add(&Root::dungeon_definitions);
     add(&Root::tileset_database);
 
-    auto loaded = loaders.join();
-    auto finished = loading.finish();
+    auto loaded = co_await when_all(std::move(loaders));
     if (!loaded)
-        return loaded;
-    if (!finished)
-        return finished;
+        co_return std::unexpected(std::move(loaded.error()));
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt);
-    auto logged = logger_.info("Root: Loaded everything in {} seconds", elapsed.count());
+    auto logged = root.logger_.info("Root: Loaded everything in {} seconds", elapsed.count());
     if (!logged)
-        return std::unexpected(std::move(logged.error()));
+        co_return std::unexpected(std::move(logged.error()));
 
-    if (auto loadedAssets = assets_.snapshot())
+    if (auto loadedAssets = root.assets_.snapshot())
         loadedAssets->clear_cache();
-    return {};
+    co_return TaskResult<void>{};
 }
 
 ListenerSubscription Root::subscribe_reload(std::weak_ptr<Listener> reloadListener) {

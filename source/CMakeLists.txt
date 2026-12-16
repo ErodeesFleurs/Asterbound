@@ -526,6 +526,8 @@ if(BUILD_TESTING)
   add_subdirectory(test)
 endif()
 
+include(StarStdexec)
+
 if(STAR_BUILD_BENCHMARKS)
   add_subdirectory(benchmark)
 endif()

@@ -14,7 +14,6 @@ import star.memory;
 import star.xx_hash;
 import star.json;
 import star.json_extra;
-import star.thread;
 import star.time;
 import star.file;
 import star.string;
@@ -437,7 +436,7 @@ std::expected<void, StarException> ClientApplication::shutdown() {
         }
     };
     if (rootLoader_)
-        remember(rootLoader_.finish());
+        remember(rootLoader_->finish());
     if (httpSession_)
         remember(httpSession_->stop());
     if (player_)
@@ -1623,14 +1622,8 @@ ClientApplication::prepare_state_cinematic_(MainAppState newState) {
         if (auto loaded = cinematicOverlay_->load_optional((*assets)->json(std::string_view(path)));
             !loaded)
             return loaded;
-        if (newState == MainAppState::Splash) {
-            auto loader = Thread::invoke("Async root loader", [root = std::ref(*root_)] {
-                return root.get().fully_load();
-            });
-            if (!loader)
-                return std::unexpected(std::move(loader.error()));
-            rootLoader_ = std::move(*loader);
-        }
+        if (newState == MainAppState::Splash)
+            rootLoader_.emplace(*root_);
     }
     return {};
 }
@@ -1710,7 +1703,8 @@ ClientApplication::install_lua_callbacks_(String const& name,
 std::expected<void, StarException> ClientApplication::prepare_title_services_() {
     auto& app = app_controller();
     if (rootLoader_) {
-        auto loaded = rootLoader_.finish();
+        auto loaded = rootLoader_->finish();
+        rootLoader_.reset();
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
     }
@@ -2318,7 +2312,7 @@ std::expected<void, StarException> ClientApplication::update_mods_warning_(float
 
 std::expected<void, StarException> ClientApplication::update_splash_(float dt) {
     cinematicOverlay_->update(dt);
-    if (!rootLoader_.is_running() &&
+    if ((!rootLoader_ || rootLoader_->done()) &&
         (cinematicOverlay_->completable() || cinematicOverlay_->completed()))
         return change_state_(MainAppState::Title);
     return {};

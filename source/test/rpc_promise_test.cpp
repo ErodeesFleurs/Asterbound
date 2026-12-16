@@ -3,6 +3,8 @@ import star.rpc_promise;
 import star.string;
 import star.json;
 import star.json_rpc;
+import star.task;
+import star.unique_function;
 import star.byte_array;
 import star.data_stream_devices;
 import star.list;
@@ -440,6 +442,165 @@ TEST(RpcPromiseTest, EmptyHandlesReportDomainErrors) {
     auto failed = keeper.fail("error");
     ASSERT_FALSE(failed);
     EXPECT_TRUE(failed.error().is<RpcPromiseException>());
+}
+
+namespace {
+
+std::expected<void, StarException> transfer_rpc(JsonRpc& from, JsonRpc& to) {
+    auto packet = from.send();
+    if (!packet)
+        return std::unexpected(std::move(packet.error()));
+    return to.receive(packet->span());
+}
+
+Task<Json> collect_replies(Task<Json> first, Task<Json> second) {
+    auto left = co_await std::move(first);
+    if (!left)
+        co_return std::move(left);
+    auto right = co_await std::move(second);
+    if (!right)
+        co_return std::move(right);
+    co_return Json(JsonArray{*left, *right});
+}
+
+}  // namespace
+
+TEST(JsonRpcTest, ColdTasksResumeReentrantlyAndDistinguishFailureFromNull) {
+    Logger logger;
+    logger.remove_stdout_sink();
+    std::optional<TaskResult<Json>> replies;
+    int failures = 0;
+    JsonRpc client(logger), server(logger);
+    ASSERT_TRUE(
+        server.register_handler("lookup", [](Json const& args) { return args.get("value"); }));
+    JsonRpcInterface& rpc = client;
+    Json payload = JsonObject{{"members", JsonArray{"Ada", "Lin"}}};
+    auto pair =
+        collect_replies(rpc.invoke_remote_task("lookup", JsonObject{{"value", Json()}}, {}),
+                        rpc.invoke_remote_task("lookup", JsonObject{{"value", payload}}, {}));
+    EXPECT_FALSE(client.has_pending());
+    std::move(pair).start([&](TaskResult<Json> result) { replies.emplace(std::move(result)); });
+    rpc.invoke_remote_task("lookup", JsonObject{}, {}).start([&](TaskResult<Json> result) {
+        ++failures;
+        ASSERT_FALSE(result);
+        ASSERT_TRUE(std::holds_alternative<StarException>(result.error()));
+        EXPECT_TRUE(std::get<StarException>(result.error()).is<JsonRpcException>());
+        // The first reply started the second lookup. Deliver it while still
+        // dispatching this batch, before its remaining legacy response.
+        EXPECT_FALSE(replies);
+        ASSERT_TRUE(client.has_pending());
+        ASSERT_TRUE(transfer_rpc(client, server));
+        ASSERT_TRUE(transfer_rpc(server, client));
+    });
+    auto legacy = rpc.invoke_remote("lookup", JsonObject{});
+    ASSERT_TRUE(legacy);
+    ASSERT_TRUE(transfer_rpc(client, server));
+    EXPECT_FALSE(client.has_pending());
+    EXPECT_FALSE(replies);
+    EXPECT_EQ(failures, 0);
+    ASSERT_TRUE(transfer_rpc(server, client));
+    ASSERT_TRUE(replies && *replies);
+    EXPECT_EQ(**replies, Json(JsonArray{Json(), payload}));
+    EXPECT_EQ(failures, 1);
+    EXPECT_EQ(legacy->result().value_or(std::nullopt), Json());
+}
+
+TEST(JsonRpcTest, StopWithdrawsOnlyUnsentRequestsAndDiscardsLateReplies) {
+    Logger logger;
+    int stopped = 0;
+    int remoteCalls = 0;
+    JsonRpc client(logger), server(logger);
+    ASSERT_TRUE(
+        client.register_handler("local", [](Json const&) -> std::expected<Json, StarException> {
+            return Json("local reply");
+        }));
+    ASSERT_TRUE(
+        server.register_handler("count", [&](Json const&) -> std::expected<Json, StarException> {
+            return Json(++remoteCalls);
+        }));
+    auto onStop = [&](TaskResult<Json> result) {
+        ++stopped;
+        EXPECT_TRUE(!result && std::holds_alternative<TaskStopped>(result.error()));
+    };
+
+    std::stop_source before;
+    auto cold = client.invoke_remote_task("count", {}, before.get_token());
+    before.request_stop();
+    std::move(cold).start(onStop);
+    EXPECT_EQ(stopped, 1);
+    EXPECT_FALSE(client.has_pending());
+
+    std::stop_source queued;
+    client.invoke_remote_task("count", {}, queued.get_token()).start(onStop);
+    auto opposite = server.invoke_remote("local", {});
+    ASSERT_TRUE(opposite);
+    ASSERT_TRUE(transfer_rpc(server, client));
+    queued.request_stop();
+    EXPECT_EQ(stopped, 2);
+    ASSERT_TRUE(transfer_rpc(client, server));
+    EXPECT_EQ(opposite->result().value_or(std::nullopt), Json("local reply"));
+    EXPECT_EQ(remoteCalls, 0);
+
+    std::stop_source sent;
+    client.invoke_remote_task("count", {}, sent.get_token()).start(onStop);
+    ASSERT_TRUE(transfer_rpc(client, server));
+    EXPECT_EQ(remoteCalls, 1);
+    std::thread cancel([&] { sent.request_stop(); });
+    cancel.join();
+    EXPECT_EQ(stopped, 3);
+    ASSERT_TRUE(transfer_rpc(server, client));
+    EXPECT_EQ(stopped, 3);
+}
+
+TEST(JsonRpcTest, EndpointRetirementDuringDispatchStopsOnlyItsOwnRequests) {
+    Logger logger;
+    int successes = 0;
+    int stopped = 0;
+    auto client = std::make_unique<JsonRpc>(logger);
+    JsonRpc server(logger);
+    ASSERT_TRUE(
+        server.register_handler("next",
+                                [n = 0](Json const&) mutable -> std::expected<Json, StarException> {
+                                    return Json(++n);
+                                }));
+    auto onStop = [&](TaskResult<Json> result) {
+        ++stopped;
+        EXPECT_TRUE(!result && std::holds_alternative<TaskStopped>(result.error()));
+    };
+    auto cold = client->invoke_remote_task("next", {}, {});
+    std::stop_source stop;
+    client->invoke_remote_task("next", {}, stop.get_token()).start([&](TaskResult<Json> result) {
+        ++successes;
+        ASSERT_TRUE(result);
+        EXPECT_EQ(*result, Json(1));
+        stop.request_stop();
+        client.reset();
+    });
+    client->invoke_remote_task("next", {}, {}).start(onStop);
+    auto legacy = client->invoke_remote("next", {});
+    ASSERT_TRUE(legacy);
+    JsonRpc copy = *client;
+    EXPECT_FALSE(copy.has_pending());
+    auto independent = copy.invoke_remote("next", {});
+    ASSERT_TRUE(independent);
+    ASSERT_TRUE(transfer_rpc(*client, server));
+    auto reply = server.send();
+    ASSERT_TRUE(reply);
+    ASSERT_TRUE(copy.receive(reply->span()));
+    EXPECT_EQ(successes, 0);
+    EXPECT_EQ(stopped, 0);
+    EXPECT_EQ(independent->finished(), false);
+
+    ASSERT_TRUE(client->receive(reply->span()));
+    EXPECT_FALSE(client);
+    EXPECT_EQ(successes, 1);
+    EXPECT_EQ(stopped, 1);
+    EXPECT_EQ(legacy->cancelled(), true);
+    std::move(cold).start(onStop);
+    EXPECT_EQ(stopped, 2);
+    ASSERT_TRUE(transfer_rpc(copy, server));
+    ASSERT_TRUE(transfer_rpc(server, copy));
+    EXPECT_EQ(independent->result().value_or(std::nullopt), Json(4));
 }
 
 TEST(JsonRpcTest, RemoteFailureStillFulfillsNull) {

@@ -18,6 +18,7 @@ import star.celestial_coordinate;
 import star.warping;
 import star.thread;
 import star.rpc_promise;
+import star.owner_scheduler;
 
 namespace Star {
 
@@ -45,6 +46,8 @@ public:
     ~WorldServerThread() override;
 
     WorldId world_id() const;
+    // Only available for a live tick loop; a restart issues a fresh handle.
+    std::optional<OwnerScheduler> simulation_scheduler() const;
 
     [[nodiscard]]
     std::expected<void, StarException> start();
@@ -153,6 +156,7 @@ private:
 
     mutable std::recursive_mutex messageMutex_;
     MessageState messageState_ = MessageState::Stopped;
+    std::optional<OwnerScheduler> simulation_;
     List<Message> messages_;
 
     std::stop_source stopSource_;

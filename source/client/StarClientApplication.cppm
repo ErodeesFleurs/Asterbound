@@ -3,7 +3,6 @@ import std;
 import star.json;
 import star.string;
 import star.list;
-import star.thread;
 import star.vector;
 import star.byte_array;
 import star.application;
@@ -179,7 +178,7 @@ private:
     void restore_presented_camera_();
 
     std::unique_ptr<Root> root_;
-    ThreadFunction<void> rootLoader_;
+    std::optional<Root::Loading> rootLoader_;
     std::shared_ptr<CallbackListener> reloadListener_;
     ListenerSubscription reloadSubscription_;
 

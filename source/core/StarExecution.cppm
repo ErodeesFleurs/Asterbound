@@ -10,6 +10,8 @@ namespace Star {
 class ExecutionRuntime;
 class ExecutionScope;
 
+enum class ExecutionDomain { Cpu, Io, Background };
+
 // Borrowed CPU execution domain, not a fixed OS thread. A cooperative drain
 // also runs jobs on the finishing thread. Never use this for SDL or GPU work.
 class WorkerScheduler final {
@@ -38,12 +40,16 @@ class ExecutionRuntime final {
 public:
     explicit ExecutionRuntime(String name, unsigned threads = std::thread::hardware_concurrency());
     ~ExecutionRuntime();
-    [[nodiscard]] std::expected<WorkerScheduler, StarException> scheduler() &;
+    [[nodiscard]] std::expected<WorkerScheduler, StarException>
+    scheduler(ExecutionDomain domain = ExecutionDomain::Cpu) &;
     [[nodiscard]] std::expected<std::reference_wrapper<WorkerPool>, StarException> workers() &;
     [[nodiscard]] std::expected<void, StarException> finish();
 private:
     enum class Phase { Cold, Running, Draining, Finished };
     WorkerPool pool_;
+    // Keep blocking IO and low-priority work out of the CPU worker budget.
+    std::unique_ptr<WorkerPool> io_;
+    std::unique_ptr<WorkerPool> background_;
     unsigned const threads_;
     std::mutex mutex_;
     Phase phase_ = Phase::Cold;
@@ -76,13 +82,34 @@ struct ExecutionStats {
 // ancestors. Joining closes admission, waits through receivers and capture
 // destruction, and reports the first error in submission (not completion) order.
 class ExecutionScope final {
+    struct State;
 public:
+    // Cold operations can outlive their owner. Lock admission at start, not
+    // construction; an expired scope delivers stopped without touching its pool.
+    class Submission {
+    public:
+        std::uint64_t submit(ExecutionWork work, ExecutionReceiver receiver = {}) const {
+            return submit_(state_.lock(), std::move(work), std::move(receiver));
+        }
+        bool operator==(Submission const& other) const noexcept {
+            return !state_.owner_before(other.state_) && !other.state_.owner_before(state_);
+        }
+    private:
+        friend class ExecutionScope;
+        explicit Submission(std::shared_ptr<State> const& state) : state_(state) {}
+        std::weak_ptr<State> state_;
+    };
+
     explicit ExecutionScope(WorkerScheduler scheduler);
     ExecutionScope(ExecutionScope const&) = delete;
     ExecutionScope& operator=(ExecutionScope const&) = delete;
     ~ExecutionScope();
 
     [[nodiscard]] ExecutionScope child() const;
+    [[nodiscard]] Submission submission() const noexcept {
+        return Submission(state_);
+    }
+    [[nodiscard]] std::stop_token stop_token() const noexcept;
     // Receivers run inline at completion, including on the submitting thread
     // for rejection (id zero for closed scopes). They must not block on this pool.
     std::uint64_t submit(ExecutionWork work, ExecutionReceiver receiver = {}) const;
@@ -90,7 +117,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> join() const;
     [[nodiscard]] ExecutionStats stats() const;
 private:
-    struct State;
+    static std::uint64_t submit_(std::shared_ptr<State> state, ExecutionWork work,
+                                 ExecutionReceiver receiver);
     explicit ExecutionScope(std::shared_ptr<State> state);
     std::shared_ptr<State> state_;
 };
@@ -100,6 +128,7 @@ private:
 export module star.execution;
 
 export namespace Star {
+using ::Star::ExecutionDomain;
 using ::Star::ExecutionReceiver;
 using ::Star::ExecutionResult;
 using ::Star::ExecutionRuntime;

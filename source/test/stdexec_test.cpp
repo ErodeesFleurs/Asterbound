@@ -1,0 +1,176 @@
+import std;
+import stdexec;
+import star.execution;
+import star.format;
+import star.stdexec;
+import star.string;
+import star.task;
+import star.unique_function;
+
+#include "gtest/gtest.h"
+
+using namespace Star;
+
+namespace {
+struct Observation {
+    unsigned calls = 0;
+    std::optional<int> value;
+    std::optional<StarException> error;
+    bool stopped = false;
+};
+
+struct Receiver {
+    using receiver_concept = stdexec::receiver_tag;
+    Observation& result;
+    stdexec::inplace_stop_token token{};
+
+    auto get_env() const noexcept {
+        return stdexec::prop{stdexec::get_stop_token, token};
+    }
+    void set_value(int value) && noexcept {
+        ++result.calls;
+        result.value = value;
+    }
+    void set_error(StarException error) && noexcept {
+        ++result.calls;
+        result.error.emplace(std::move(error));
+    }
+    void set_stopped() && noexcept {
+        ++result.calls;
+        result.stopped = true;
+    }
+};
+
+Task<std::unique_ptr<int>> worker_value(WorkerScheduler worker) {
+    co_return TaskResult<std::unique_ptr<int>>{
+        std::make_unique<int>(worker.is_current() ? 40 : -1)};
+}
+
+TEST(Stdexec, ScheduleComposesWithColdMoveOnlyCoroutine) {
+    static_assert(stdexec::scheduler<StdexecScheduler>);
+    static_assert(stdexec::receiver<Receiver>);
+    ExecutionRuntime runtime("stdexec", 1);
+    auto worker = runtime.scheduler();
+    ASSERT_TRUE(worker);
+    ExecutionScope scope(*worker);
+    StdexecScheduler scheduler(scope);
+    auto hop = stdexec::schedule(scheduler);
+    static_assert(stdexec::sender_in<decltype(hop)>);
+    EXPECT_EQ(stdexec::get_completion_scheduler<stdexec::set_value_t>(stdexec::get_env(hop)),
+              scheduler);
+    auto sender = std::move(hop) | stdexec::let_value([worker = *worker]() noexcept {
+                      return as_stdexec_sender(worker_value(worker));
+                  }) |
+                  stdexec::then([](std::unique_ptr<int> value) noexcept { return *value + 2; });
+    static_assert(stdexec::sender_to<decltype(sender), Receiver>);
+    Observation result;
+    auto operation = stdexec::connect(std::move(sender), Receiver{result});
+    static_assert(stdexec::operation_state<decltype(operation)>);
+    EXPECT_EQ(scope.stats().pending, 0u);
+    EXPECT_EQ(scope.stats().succeeded, 0u);
+    stdexec::start(operation);
+    ASSERT_TRUE(scope.join());
+    EXPECT_EQ(scope.stats().succeeded, 1u);
+    EXPECT_EQ(result.calls, 1u);
+    EXPECT_EQ(result.value, 42);
+}
+
+TEST(Stdexec, ScopeFailureAndStoppedUseSeparateChannels) {
+    ExecutionRuntime runtime("stdexec", 1);
+    auto worker = runtime.scheduler();
+    ASSERT_TRUE(worker);
+    ExecutionScope scope(*worker);
+    auto failure = as_stdexec_sender(schedule<int>(scope, [](std::stop_token) -> TaskResult<int> {
+        return std::unexpected(StarException("worker failure"));
+    }));
+    auto cancellation =
+        as_stdexec_sender(schedule<int>(scope, [](std::stop_token) -> TaskResult<int> {
+            return std::unexpected(TaskStopped{});
+        }));
+    Observation failed, stopped;
+    auto first = stdexec::connect(std::move(failure), Receiver{failed});
+    auto second = stdexec::connect(std::move(cancellation), Receiver{stopped});
+    stdexec::start(first);
+    stdexec::start(second);
+    auto joined = scope.join();
+    ASSERT_FALSE(joined);
+    EXPECT_EQ(failed.calls, 1u);
+    ASSERT_TRUE(failed.error);
+    EXPECT_EQ(failed.error->what(), StarException("worker failure").what());
+    EXPECT_EQ(joined.error().what(), failed.error->what());
+    EXPECT_EQ(stopped.calls, 1u);
+    EXPECT_TRUE(stopped.stopped);
+    EXPECT_EQ(scope.stats().stopped, 1u);
+}
+
+TEST(Stdexec, ReceiverStopSkipsColdTaskButPreservesCommittedVoidValue) {
+    ExecutionRuntime runtime("stdexec", 1);
+    auto worker = runtime.scheduler();
+    ASSERT_TRUE(worker);
+    ExecutionScope scope(*worker);
+    stdexec::inplace_stop_source early, late;
+    early.request_stop();
+    unsigned invoked = 0;
+    auto make = [&] {
+        auto task = schedule<void>(scope, [&](std::stop_token) -> TaskResult<void> {
+            ++invoked;
+            late.request_stop();
+            return {};
+        });
+        return as_stdexec_sender(std::move(task)) | stdexec::then([]() noexcept { return 17; });
+    };
+    Observation skipped, committed;
+    auto first = stdexec::connect(make(), Receiver{skipped, early.get_token()});
+    auto second = stdexec::connect(make(), Receiver{committed, late.get_token()});
+    stdexec::start(first);
+    stdexec::start(second);
+    ASSERT_TRUE(scope.join());
+    EXPECT_EQ(invoked, 1u);
+    EXPECT_EQ(skipped.calls, 1u);
+    EXPECT_TRUE(skipped.stopped);
+    EXPECT_EQ(committed.calls, 1u);
+    EXPECT_EQ(committed.value, 17);
+}
+
+TEST(Stdexec, QueuedStopIsLocalAndExpiredSchedulerRejectsInline) {
+    ExecutionRuntime runtime("stdexec", 1);
+    auto worker = runtime.scheduler();
+    ASSERT_TRUE(worker);
+    ExecutionScope scope(*worker);
+    auto expired = [&] {
+        auto child = scope.child();
+        return StdexecScheduler(child);
+    }();
+    StdexecScheduler scheduler(scope);
+    EXPECT_NE(expired, scheduler);
+    auto hop = [](StdexecScheduler target) {
+        return stdexec::schedule(target) | stdexec::then([]() noexcept { return 1; });
+    };
+    Observation rejected, cancelled, sibling;
+    auto stale = stdexec::connect(hop(expired), Receiver{rejected});
+    stdexec::start(stale);
+    EXPECT_EQ(rejected.calls, 1u);
+    EXPECT_TRUE(rejected.stopped);
+
+    std::latch busy(1), release(1);
+    scope.submit([&](std::stop_token) {
+        busy.count_down();
+        release.wait();
+        return ExecutionStatus::Succeeded;
+    });
+    busy.wait();
+    stdexec::inplace_stop_source stop;
+    auto queued = stdexec::connect(hop(scheduler), Receiver{cancelled, stop.get_token()});
+    auto other = stdexec::connect(hop(scheduler), Receiver{sibling});
+    stdexec::start(queued);
+    stdexec::start(other);
+    stop.request_stop();
+    release.count_down();
+    ASSERT_TRUE(scope.join());
+    EXPECT_EQ(cancelled.calls, 1u);
+    EXPECT_TRUE(cancelled.stopped);
+    EXPECT_EQ(sibling.calls, 1u);
+    EXPECT_EQ(sibling.value, 1);
+    EXPECT_EQ(scope.stats().stopped, 1u);
+}
+}  // namespace
