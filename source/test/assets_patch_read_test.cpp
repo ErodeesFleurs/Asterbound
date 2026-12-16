@@ -1,5 +1,6 @@
 import std;
 import star.algorithm;
+import star.asset_dependencies;
 import star.assets;
 import star.buffer;
 import star.byte_array;
@@ -8,11 +9,13 @@ import star.file;
 import star.format;
 import star.game_test;
 import star.image;
+import star.io_device;
 import star.json;
 import star.list;
 import star.logging;
 import star.packed_asset_source;
 import star.root;
+import star.set;
 import star.string;
 import star.vector;
 
@@ -130,6 +133,240 @@ write_patch_provider(String const& directory,
     return {};
 }
 }  // namespace
+
+const GameTestRegistration QUEUED_PATCH_READS(
+    "AssetsPatchReadTest", "QueuedSelectorsReplayNestedAndSharedChunkReads", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto base = File::relative_to(*directory, "base");
+        ASSERT_TRUE(write_patch_provider(
+            base,
+            {{"preload.config", "[]"},
+             {"seed.json", "{}"},
+             {"target.json", "{}"},
+             {"shared.lua", R"(
+                       local prefix = assets.bytes("/prefix.txt")
+                       local sources = assets.sourcePaths()
+                       function patch(data, path)
+                         if path == "/target.json" then
+                           assert(not assets.exists("/optional.config"))
+                           assert(#assets.scan("/custom/", ".entry") == 0)
+                           data.value = prefix .. assets.json("/nested.json:key")
+                         end
+                         return data
+                       end
+                   )"},
+             {"prefix.txt", "result:"},
+             {"nested.json", R"({"key":"original"})"},
+             {"nested.json.patch",
+              R"(["/leaf.json:n",{"op":"replace","path":"/key","value":"patched"}])"},
+             {"leaf.json", R"({"n":1})"},
+             {"zz.patchlist",
+              R"([{"paths":["/seed.json","/target.json"],"patches":["/shared.lua",{"inline":true}]}])"},
+             {"fence.json", "{}"},
+             {"fence.json.patch.lua",
+              R"(function patch(data) sb.logInfo("queue drained") return data end)"}}));
+        struct Fence : LogSink {
+            std::binary_semaphore reached{0};
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message == "queue drained")
+                    reached.release();
+                return {};
+            }
+        };
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto fence = std::make_shared<Fence>();
+        logger.add_sink(fence);
+        auto assets = patch_test_assets(fixture, base, logger);
+        ASSERT_TRUE(assets) << assets.error().what();
+        // The chunk first ran for an unrelated asset, outside the caller's scope.
+        ASSERT_TRUE((*assets)->json("/seed.json"));
+        ASSERT_TRUE((*assets)->queue_jsons(StringList{"/target.json:value", "/fence.json"}));
+        ASSERT_TRUE(fence->reached.try_acquire_for(std::chrono::seconds(10)));
+        AssetReads observed;
+        {
+            AssetReadScope scope(observed);
+            auto selected = (*assets)->json("/target.json:value");
+            ASSERT_TRUE(selected) << selected.error().what();
+            EXPECT_EQ(*selected, Json("result:patched"));
+        }
+        std::weak_ptr<Assets> lifetime = *assets;
+        assets->reset();
+        EXPECT_TRUE(lifetime.expired());
+        EXPECT_TRUE(observed.sources);
+        EXPECT_EQ(observed.paths, (StringSet{"/target.json", "/zz.patchlist", "/shared.lua",
+                                             "/prefix.txt", "/optional.config", "/nested.json",
+                                             "/nested.json.patch", "/leaf.json"}));
+        EXPECT_TRUE(observed.matches_scan("/CUSTOM/new.ENTRY"));
+        EXPECT_FALSE(observed.matches_scan("/elsewhere/new.entry"));
+        EXPECT_FALSE(observed.matches_scan("/custom/new.entry.old"));
+    });
+
+const GameTestRegistration FRAME_AND_DIRECTIVE_READS(
+    "AssetsPatchReadTest", "CachedImageReplaysAliasReferenceAndFrameSearch", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, R"(
+            function patch(image) assets.exists("/flip.config") return image end
+        )"));
+        auto mask = File::read_file(File::relative_to(*directory, "target.png"));
+        ASSERT_TRUE(mask);
+        ASSERT_TRUE(File::write_file(*mask, File::relative_to(*directory, "mask.png")));
+        ASSERT_TRUE(
+            File::write_file(String(
+                                 R"({"frameList":{"full":[0,0,2,1]},"aliases":{"alias":"full"}})"),
+                             File::relative_to(*directory, "target.frames")));
+        ASSERT_TRUE(File::write_file(
+            String(R"(function patch(data) assets.exists("/layout.config") return data end)"),
+            File::relative_to(*directory, "target.frames.patch.lua")));
+        Logger logger;
+        auto assets = patch_test_assets(fixture, *directory, logger);
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto path = String("/target.png:alias?blendmult=/mask.png");
+        auto cached = (*assets)->image(path);
+        ASSERT_TRUE(cached) << cached.error().what();
+        auto inherited = (*assets)->image_frames("/child/target.png");
+        ASSERT_TRUE(inherited && *inherited);
+        AssetReads imageReads, frameReads;
+        {
+            AssetReadScope scope(imageReads);
+            auto image = (*assets)->try_image(path);
+            ASSERT_TRUE(image && *image);
+            EXPECT_EQ(*image, *cached);
+            AssetReadScope other(frameReads);
+            auto frames = (*assets)->image_frames("/child/target.png");
+            ASSERT_TRUE(frames && *frames);
+            EXPECT_EQ(*frames, *inherited);
+        }
+        EXPECT_EQ(imageReads.paths,
+                  (StringSet{"/target.png", "/target.png.patch.lua", "/flip.config", "/later.lua",
+                             "/zz-later.patchlist", "/target.frames", "/target.frames.patch.lua",
+                             "/layout.config", "/mask.png", "/mask.frames", "/default.frames"}));
+        EXPECT_EQ(frameReads.paths,
+                  (StringSet{"/child/target.frames", "/child/default.frames", "/target.frames",
+                             "/target.frames.patch.lua", "/layout.config"}));
+    });
+
+const GameTestRegistration FALLBACK_READS(
+    "AssetsPatchReadTest", "CachedPlaceholderRetainsMissingAndReplacementInputs",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, R"(
+            function patch(image) assets.exists("/placeholder.config") return image end
+        )"));
+        Assets::Settings settings{};
+        settings.missingImage = "/target.png";
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto missing = (*assets)->image("/missing.png");
+        ASSERT_TRUE(missing) << missing.error().what();
+        AssetReads reads;
+        {
+            AssetReadScope scope(reads);
+            auto cached = (*assets)->try_image("/missing.png");
+            ASSERT_TRUE(cached && *cached);
+            EXPECT_EQ(*cached, *missing);
+        }
+        EXPECT_EQ(reads.paths, (StringSet{"/missing.png", "/target.png", "/target.png.patch.lua",
+                                          "/placeholder.config", "/zz-later.patchlist",
+                                          "/later.lua", "/target.frames", "/default.frames"}));
+    });
+
+const GameTestRegistration RETRIED_PATCH_READS(
+    "AssetsPatchReadTest", "SupersededDecoderDoesNotLeakReadsIntoRetry", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto base = File::relative_to(*directory, "base");
+        ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
+                                                {"target.json", "{}"},
+                                                {"phase.txt", "retired"},
+                                                {"target.json.patch.lua", R"(
+            local phase = assets.bytes("/phase.txt")
+            assets.exists("/" .. phase)
+            if phase == "retired" then sb.logInfo("decoder paused") end
+            function patch(data)
+              data.phase = phase
+              return data
+            end
+        )"}}));
+        struct Gate : LogSink {
+            std::binary_semaphore entered{0}, resume{0};
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message == "decoder paused") {
+                    entered.release();
+                    if (!resume.try_acquire_for(std::chrono::seconds(10)))
+                        return std::unexpected(StarException("Patch was not resumed"));
+                }
+                return {};
+            }
+        };
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto gate = std::make_shared<Gate>();
+        logger.add_sink(gate);
+        auto assets = patch_test_assets(fixture, base, logger);
+        ASSERT_TRUE(assets) << assets.error().what();
+        AssetReads observed;
+        auto pending = std::async(std::launch::async, [&] {
+            AssetReadScope scope(observed);
+            return (*assets)->json("/target.json");
+        });
+        auto resume = make_scope_exit([&] { gate->resume.release(); });
+        ASSERT_TRUE(gate->entered.try_acquire_for(std::chrono::seconds(10)));
+        ASSERT_TRUE(File::write_file(String("current"), File::relative_to(base, "phase.txt")));
+        (*assets)->hot_reload();
+        gate->resume.release();
+        resume.release();
+        auto result = pending.get();
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_EQ(*result, Json(JsonObject{{"phase", "current"}}));
+        EXPECT_EQ(observed.paths,
+                  (StringSet{"/target.json", "/target.json.patch.lua", "/phase.txt", "/current"}));
+    });
+
+const GameTestRegistration FAILED_PATCH_READS(
+    "AssetsPatchReadTest", "CachedFailureAndEmptyScansKeepTheirOwnInputs", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto base = File::relative_to(*directory, "base");
+        ASSERT_TRUE(write_patch_provider(base, {{"preload.config", "[]"},
+                                                {"target.json", "{}"},
+                                                {"target.json.patch.lua", R"(
+            function patch(data)
+              assets.byExtension("Missing")
+              assets.scan("/sub/", ".test.json")
+              assets.json("/absent.json")
+            end
+        )"}}));
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto assets = patch_test_assets(fixture, base, logger);
+        ASSERT_TRUE(assets) << assets.error().what();
+        ASSERT_FALSE((*assets)->json("/target.json"));
+        AssetReads reads;
+        {
+            AssetReadScope scope(reads);
+            EXPECT_FALSE((*assets)->json("/target.json:optional"));
+            EXPECT_FALSE((*assets)->open_file("/missing.file"));
+        }
+        EXPECT_EQ(reads.paths, (StringSet{"/target.json", "/target.json.patch.lua", "/absent.json",
+                                          "/missing.file"}));
+        EXPECT_TRUE(reads.matches_scan("/new.MISSING"));
+        EXPECT_TRUE(reads.matches_scan("/SUB/row.Test.JSON"));
+        EXPECT_FALSE(reads.matches_scan("/sub/row.json"));
+        EXPECT_FALSE(reads.matches_scan("/other/row.test.json"));
+        EXPECT_FALSE(reads.sources);
+    });
 
 const GameTestRegistration SHARED_FRAME_FILES(
     "AssetsTest", "UnpatchedFrameFilesShareAndParseErrorsRemainRetryable", [](GameTest& fixture) {

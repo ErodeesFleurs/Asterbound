@@ -90,6 +90,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.rebuilder;
 
 import star.monster_database;
@@ -449,6 +450,7 @@ MonsterDatabase::monster_variant(String const& typeName, std::uint64_t seed,
         monsterCache_.get(std::make_tuple(typeName, seed, uniqueParameters),
                           [self = std::cref(*this)](
                               std::tuple<String, std::uint64_t, Json> const& key) {
+                              auto reads = self.get().root_.content().observe(self.get());
                               return self.get().produce_monster_(std::get<0>(key), std::get<1>(key),
                                                                  std::get<2>(key));
                           });

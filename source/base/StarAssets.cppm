@@ -21,6 +21,7 @@ import star.directives;
 import star.asset_path;
 import star.ref_ptr;
 
+import star.asset_dependencies;
 import star.asset_source;
 import star.font;
 
@@ -140,6 +141,7 @@ public:
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> time{};
         bool needsPostProcessing = false;
         bool forcePersist = false;
+        AssetReadScope::Snapshot reads;
         // Recomputed under the cache mutex for each reference-image budget pass.
         bool extendedTtl = false;
     };
@@ -355,6 +357,7 @@ public:
     // Run a cleanup pass and remove any assets past their time to live.
     void cleanup();
 private:
+    friend struct AssetChanges;
     friend struct AssetWorkerBenchmarkAccess;
     friend struct AssetWorkerTestAccess;
 
@@ -377,6 +380,10 @@ private:
 
     [[nodiscard]] static std::expected<FramesSpecification, StarException>
     parse_frames_specification_(Json const& frameConfig, String path);
+    [[nodiscard]] std::expected<std::reference_wrapper<CaseInsensitiveStringSet const>,
+                                StarException>
+    scan_extension_(String const& prefix, String const& extension) const;
+    void record_patch_lists_(CaseInsensitiveStringView const& key) const;
 
     static String const& queue_path_(String const& path) {
         return path;
@@ -424,6 +431,11 @@ private:
     struct FrameFile {
         String path;  // Empty only for a completed catalog miss, never for an I/O or parse error.
         bool shareable = false;
+        std::size_t probes = 0;
+    };
+    struct FrameEntry {
+        std::shared_ptr<FramesSpecification const> spec;
+        AssetReadScope::Snapshot reads;
     };
     [[nodiscard]] std::expected<FrameFile, StarException>
     find_frame_file_(String const& image) const;
@@ -474,7 +486,10 @@ private:
     // A successful null result means loading is blocked by another busy asset.
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
     load_asset_(AssetId const& id) const;
-    void publish_asset_failure_(AssetId const& id, StarException const& error) const;
+    [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
+    load_dependency_(AssetId const& id) const;
+    void publish_asset_failure_(AssetId const& id, StarException const& error,
+                                AssetReadScope::Snapshot reads) const;
     [[nodiscard]] std::uint64_t current_load_epoch_() const;
 
     [[nodiscard]] std::expected<std::shared_ptr<AssetData>, StarException>
@@ -511,11 +526,15 @@ private:
 
     mutable std::condition_variable assetsDone_;
     mutable HashMap<AssetId, std::shared_ptr<AssetData>, AssetIdHash> assetsCache_;
-    mutable HashMap<AssetId, StarException, AssetIdHash> assetErrors_;
+    struct AssetFailure {
+        StarException error;
+        AssetReadScope::Snapshot reads;
+    };
+    mutable HashMap<AssetId, AssetFailure, AssetIdHash> assetErrors_;
 
     mutable StringMap<FrameFile> frameFilesByImage_;
-    mutable StringMap<std::shared_ptr<FramesSpecification const>> framesByFile_;
-    mutable StringMap<std::shared_ptr<FramesSpecification const>> patchedFramesByImage_;
+    mutable StringMap<FrameEntry> framesByFile_;
+    mutable StringMap<FrameEntry> patchedFramesByImage_;
 
     // Lua
     struct PatchContextKey {
@@ -542,8 +561,11 @@ private:
                         String const& patchPath) const;
 
     RefPtr<LuaEngine> luaEngine_;
-    mutable HashMap<PatchContextKey, std::shared_ptr<LuaContext>, PatchContextKeyHash>
-        patchContexts_;
+    struct PatchContext {
+        std::shared_ptr<LuaContext> context;
+        AssetReadScope::Snapshot chunkReads;
+    };
+    mutable HashMap<PatchContextKey, PatchContext, PatchContextKeyHash> patchContexts_;
     mutable std::recursive_mutex luaMutex_;
 
     // Paths of all used asset sources, in load order.
@@ -556,6 +578,8 @@ private:
 
     // Maps the source asset name to the source containing it
     CaseInsensitiveStringMap<AssetFileDescriptor> files_;
+    // A patchlist may refer to a separate file rather than an inline selector.
+    CaseInsensitiveStringMap<StringList> patchLists_;
     // Maps an extension to the files with that extension
     CaseInsensitiveStringMap<CaseInsensitiveStringSet> filesByExtension_;
 

@@ -25,6 +25,7 @@ import star.content_runtime;
 import star.root_base;
 import star.engine_kernel;
 import star.execution;
+import star.resource_loader;
 import star.task;
 import star.configuration;
 import star.random;
@@ -139,6 +140,9 @@ public:
 
     // Clears existing Root members, allowing them to be loaded fresh from disk.
     [[nodiscard]] std::expected<void, StarException> reload();
+    // Supply every edited virtual path. Discovery also detects additions, removals,
+    // provider overrides and patch order changes without a path hint.
+    [[nodiscard]] std::expected<void, StarException> reload_changed(StringList const& paths);
 
     // Stage mod directories for the next asset build. With reload enabled, replace
     // the directories and invalidate all catalog slots at the same publication point.
@@ -151,10 +155,17 @@ public:
     public:
         explicit Loading(Root& root);
         bool done() const;
+        void request_stop() const;
+        // Published by done(), including on cancellation or failure.
+        std::optional<std::reference_wrapper<ResourceLoadReport const>> report() const&;
+        void report() const&& = delete;
         [[nodiscard]] std::expected<void, StarException> finish();
     private:
         Task<void> run_(Root& root);
         ExecutionRuntime runtime_;
+        ResourceLoadReport report_;
+        // On early destruction the scope stops and drains its borrowers before
+        // the report and the dedicated worker domain are released.
         std::optional<ExecutionScope> scope_;
         TaskFuture<void> result_;
     };
@@ -406,4 +417,7 @@ using ::Star::ContentRuntime;
 using ::Star::AssetGeneration;
 using ::Star::ResourceSnapshot;
 using ::Star::ResourceHandle;
+using ::Star::ResourceLoadReport;
+using ::Star::ResourceLoadRecord;
+using ::Star::ResourceLoadStatus;
 }  // namespace Star

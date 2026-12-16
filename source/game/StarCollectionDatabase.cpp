@@ -12,6 +12,7 @@ import star.list;
 import star.map;
 import star.monster_database;
 import star.root;
+import star.content_runtime;
 import star.string;
 
 namespace Star {
@@ -155,6 +156,9 @@ CollectionDatabase::resolve_(Collection const& collection, LazyEntries const& en
         if (slot.published)
             return *slot.published;
     }
+    auto reads = root_.content().observe(*this);
+    if (catalog && collection.type == CollectionType::Item)
+        reads.depends_on<ItemDatabase>();
     auto value = collection.type == CollectionType::Item ? parse_item_(id, slot.config, catalog)
                                                          : parse_monster_(id, slot.config);
     if (!value) {

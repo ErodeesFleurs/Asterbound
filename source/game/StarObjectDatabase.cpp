@@ -80,6 +80,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.container_entity;
 import star.item_recipe;
 import star.container_object;
@@ -890,6 +891,7 @@ ObjectDatabase::get_config(String const& objectName) const {
         // Serialize only producers for this name. Asset and Root dependencies can
         // block, and are not entered while holding the cache mutex.
         lock.unlock();
+        auto reads = root_.content().observe(*this);
         auto parsed = read_config_(path->get());
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));

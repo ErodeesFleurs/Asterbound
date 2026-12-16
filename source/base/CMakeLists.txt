@@ -2,6 +2,8 @@
 add_library (star_base_modules STATIC)
 target_sources (star_base_modules PUBLIC FILE_SET CXX_MODULES FILES
     StarAssets.cppm
+    StarAssetDependencies.cppm
+    StarAssetChanges.cppm
     StarCellularLiquid.cppm
     StarAssetGraph.cppm
     scripting/StarImageLuaBindings.cppm

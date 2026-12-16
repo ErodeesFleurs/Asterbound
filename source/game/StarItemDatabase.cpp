@@ -51,6 +51,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.damage_types;
 import star.world_geometry;
 import star.status_types;
@@ -446,6 +447,7 @@ ItemDatabase::item_shared(ItemDescriptor descriptor, std::optional<float> level,
     if (*cached)
         return (*cached)->get();
     locker.unlock();
+    auto reads = root_.content().observe(*this);
     auto created = try_create_item_(std::get<0>(entry), level, seed);
     if (!created)
         return std::unexpected(std::move(created.error()));

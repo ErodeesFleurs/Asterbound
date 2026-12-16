@@ -2,6 +2,8 @@ module;
 import std;
 import star.assets;
 import star.asset_graph;
+import star.asset_dependencies;
+import star.resource_graph;
 import star.format;
 import star.string;
 import star.logging;
@@ -121,6 +123,41 @@ public:
         return read_(std::type_identity<T>{});
     }
     [[nodiscard]] std::expected<AssetGraph, StarException> asset_graph();
+    [[nodiscard]] std::expected<void, StarException> load(ResourceKey key);
+
+    // A lazy cache producer can run long after its catalog factory. Register
+    // only misses, and never let a retired producer update a replacement.
+    class Observation final {
+    public:
+        Observation(Observation const&) = delete;
+        Observation& operator=(Observation const&) = delete;
+        ~Observation();
+        template <typename T>
+        void depends_on() noexcept {
+            dependencies_ |= resource_bit(RESOURCE_KEY<T>);
+        }
+    private:
+        friend class ContentRuntime;
+        Observation(ContentRuntime& runtime, ResourceKey key,
+                    std::function<bool(std::shared_ptr<void const> const&)> const& matches);
+        bool building_ = true;
+        Observation(ContentRuntime& runtime, ResourceKey key);
+        ContentRuntime& runtime_;
+        ResourceKey key_;
+        std::uint64_t serial_ = 0;
+        AssetReads reads_;
+        AssetReadScope scope_{reads_};
+        ResourceMask dependencies_ = 0;
+        std::optional<std::reference_wrapper<Observation>> previous_;
+        static thread_local std::optional<std::reference_wrapper<Observation>> current_;
+    };
+
+    template <typename T>
+    [[nodiscard]] Observation observe(T const& owner) {
+        return Observation(*this, RESOURCE_KEY<T>, [&owner](auto const& published) {
+            return published.get() == std::addressof(owner);
+        });
+    }
 
     template <typename... T>
     [[nodiscard]] std::expected<ResourceSnapshot<T...>, StarException> snapshot() {
@@ -161,6 +198,12 @@ private:
     explicit ContentRuntime(Root& root);
     [[nodiscard]] std::expected<void, StarException>
     replace_(std::optional<StringList> directories);
+    [[nodiscard]] std::expected<void, StarException> reload_changed_(StringList const& paths);
+    [[nodiscard]] std::expected<std::shared_ptr<Assets>, StarException>
+    discover_(StringList const& mods, bool allowRemote);
+    [[nodiscard]] std::expected<bool, StarException> allow_remote_();
+    [[nodiscard]] std::expected<void, StarException> enter_(ResourceKey key);
+    void publish_(Observation& build, std::shared_ptr<void const> const& owner);
     void stage_(StringList directories);
     void cleanup_();
     void clear_asset_cache_();
@@ -169,6 +212,10 @@ private:
     struct ResourceSlot {
         std::mutex mutex;
         std::shared_ptr<T> value;
+        // Requests already queued behind a failed producer share its error.
+        // A request starting after the failure can retry without a reload.
+        std::atomic<std::uint64_t> failures{0};
+        std::optional<StarException> lastFailure;
         std::shared_ptr<T> snapshot() {
             std::lock_guard lock(mutex);
             return value;
@@ -176,17 +223,27 @@ private:
         // Requires mutex. A failed build or diagnostic never poisons a slot.
         template <typename Factory>
         [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-        load_locked(Logger& logger, std::string_view name, Factory&& factory) {
+        load_locked(Logger& logger, std::uint64_t ticket, Factory&& factory) {
             if (!value) {
+                if (lastFailure && failures.load(std::memory_order_relaxed) != ticket)
+                    return std::unexpected(*lastFailure);
+                auto fail =
+                    [&](StarException error) -> std::expected<std::shared_ptr<T>, StarException> {
+                    lastFailure = std::move(error);
+                    failures.fetch_add(1, std::memory_order_release);
+                    return std::unexpected(*lastFailure);
+                };
+                constexpr auto name = RESOURCE_DESCRIPTORS[resource_index(RESOURCE_KEY<T>)].name;
                 auto const startedAt = std::chrono::steady_clock::now();
                 auto loaded = std::forward<Factory>(factory)();
                 if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
+                    return fail(std::move(loaded.error()));
                 auto elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt);
                 auto logged = logger.info("Root: Loaded {} in {} seconds", name, elapsed.count());
                 if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                    return fail(std::move(logged.error()));
+                lastFailure.reset();
                 value = std::move(*loaded);
             }
             return value;
@@ -195,14 +252,24 @@ private:
 
     template <typename T, typename Factory>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    load_resource_(ResourceSlot<T>& slot, std::string_view name, Factory&& factory) {
+    load_resource_(ResourceSlot<T>& slot, Factory&& factory) {
+        constexpr auto key = RESOURCE_KEY<T>;
+        if (auto entered = enter_(key); !entered)
+            return std::unexpected(std::move(entered.error()));
+        auto ticket = slot.failures.load(std::memory_order_acquire);
         std::lock_guard lock(slot.mutex);
-        return slot.load_locked(logger_, name, std::forward<Factory>(factory));
+        if (slot.value)
+            return slot.value;
+        Observation build(*this, key);
+        auto loaded = slot.load_locked(logger_, ticket, std::forward<Factory>(factory));
+        if (loaded)
+            publish_(build, *loaded);
+        return loaded;
     }
     template <typename T>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    load_resource_(ResourceSlot<T>& slot, std::string_view name) {
-        return load_resource_(slot, name, [this] { return T::create(root_); });
+    load_resource_(ResourceSlot<T>& slot) {
+        return load_resource_(slot, [this] { return T::create(root_); });
     }
     std::expected<std::shared_ptr<Assets const>, StarException> read_(std::type_identity<Assets>);
     std::expected<std::shared_ptr<EntityFactory const>, StarException>
@@ -285,6 +352,7 @@ private:
     Root& root_;
     Logger& logger_;
     std::atomic<std::uint64_t> publication_{0};
+    std::mutex replacementMutex_;
     // Both staging and cold discovery are serialized by assets_.mutex.
     StringList modDirectories_;
     ResourceSlot<Assets> assets_;

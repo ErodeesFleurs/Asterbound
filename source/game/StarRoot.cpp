@@ -6,6 +6,7 @@ import star.assets;
 import star.asset_graph;
 import star.engine_kernel;
 import star.execution;
+import star.resource_loader;
 import star.task;
 import star.worker_pool;
 import star.thread;
@@ -174,6 +175,13 @@ std::expected<void, StarException> Root::reload() {
     return reload_resources_({});
 }
 
+std::expected<void, StarException> Root::reload_changed(StringList const& paths) {
+    auto replaced = content_.reload_changed_(paths);
+    if (!replaced)
+        return replaced;
+    return reloadListeners_.trigger();
+}
+
 std::expected<void, StarException> Root::reload_resources_(std::optional<StringList> directories) {
     logger_.reset_exception_repeats();
     auto logged = logger_.info("Root: Reloading from disk");
@@ -204,8 +212,27 @@ bool Root::Loading::done() const {
     return result_.done();
 }
 
+void Root::Loading::request_stop() const {
+    if (scope_)
+        scope_->request_stop();
+}
+
+std::optional<std::reference_wrapper<ResourceLoadReport const>> Root::Loading::report() const& {
+    if (!done())
+        return {};
+    return std::cref(report_);
+}
+
 std::expected<void, StarException> Root::Loading::finish() {
-    // Only the owner joins. The last branch may still be unwinding its receiver.
+    if (!done()) {
+        auto scheduler = runtime_.scheduler();
+        if (!scheduler)
+            return std::unexpected(std::move(scheduler.error()));
+        if (scheduler->is_current())
+            return std::unexpected(StarException("Cannot wait for a load from its own worker"));
+    }
+    // Joining closes admission. Wait for the entire graph, then drain the
+    // last receiver and its captures before releasing the worker domain.
     auto result = result_.get();
     if (scope_) {
         if (auto joined = scope_->join(); !joined && result)
@@ -223,61 +250,7 @@ Task<void> Root::Loading::run_(Root& root) {
     if (!scheduler)
         co_return std::unexpected(std::move(scheduler.error()));
     auto& scope = scope_.emplace(*scheduler);
-    std::vector<Task<void>> loaders;
-    loaders.reserve(40);
-    auto add = [&root, &scope, &loaders]<typename T>(
-                   std::expected<std::shared_ptr<T>, StarException> (Root::*method)()) {
-        loaders.emplace_back(
-            schedule<void>(scope,
-                           [&root, method](std::stop_token) -> std::expected<void, StarException> {
-                               auto loaded = (root.*method)();
-                               if (!loaded)
-                                   return std::unexpected(std::move(loaded.error()));
-                               return {};
-                           }));
-    };
-    add(&Root::assets);
-    add(&Root::configuration);
-    add(&Root::codex_database);
-    add(&Root::behavior_database);
-    add(&Root::tech_database);
-    add(&Root::ai_database);
-    add(&Root::quest_template_database);
-    add(&Root::emote_processor);
-    add(&Root::terrain_database);
-    add(&Root::particle_database);
-    add(&Root::versioning_database);
-    add(&Root::function_database);
-    add(&Root::image_metadata_database);
-    add(&Root::tenant_database);
-    add(&Root::name_generator);
-    add(&Root::dance_database);
-    add(&Root::spawn_type_database);
-    add(&Root::radio_message_database);
-    add(&Root::collection_database);
-    add(&Root::statistics_database);
-    add(&Root::species_database);
-    add(&Root::projectile_database);
-    add(&Root::stagehand_database);
-    add(&Root::damage_database);
-    add(&Root::effect_source_database);
-    add(&Root::status_effect_database);
-    add(&Root::treasure_database);
-    add(&Root::material_database);
-    add(&Root::object_database);
-    add(&Root::npc_database);
-    add(&Root::plant_database);
-    add(&Root::item_database);
-    add(&Root::monster_database);
-    add(&Root::vehicle_database);
-    add(&Root::player_factory);
-    add(&Root::entity_factory);
-    add(&Root::biome_database);
-    add(&Root::liquids_database);
-    add(&Root::dungeon_definitions);
-    add(&Root::tileset_database);
-
-    auto loaded = co_await when_all(std::move(loaders));
+    auto loaded = co_await load_resources(scope, root.content(), report_);
     if (!loaded)
         co_return std::unexpected(std::move(loaded.error()));
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt);
@@ -381,9 +354,10 @@ Root::mod_storage_id(Assets const& assets, String const& sourcePath) & {
 }
 
 std::expected<std::shared_ptr<Configuration>, StarException> Root::configuration() {
+    auto ticket = configuration_.failures.load(std::memory_order_acquire);
     std::lock_guard lock(configuration_.mutex);
     return configuration_
-        .load_locked(logger_, "Configuration",
+        .load_locked(logger_, ticket,
                      [this]() -> std::expected<std::shared_ptr<Configuration>, StarException> {
                          Json currentConfig = settings_.defaultConfiguration;
                          if (runtimeConfigFile_) {

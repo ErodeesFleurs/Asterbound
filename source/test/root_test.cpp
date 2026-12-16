@@ -24,6 +24,8 @@ import star.root_base;
 import star.configuration;
 import star.root;
 import star.content_runtime;
+import star.resource_graph;
+import star.liquids_database;
 import star.asset_graph;
 import star.algorithm;
 import star.input;
@@ -1028,6 +1030,193 @@ const GameTestRegistration CONTENT_PUBLICATION(
             ASSERT_TRUE(view) << view.error().what();
             check(*view);
         }
+    });
+
+const GameTestRegistration
+    CONTENT_GRAPH("ContentRuntime", "CycleExcludesBlockedConsumersAndInvalidKeysAreRejected",
+                  [](GameTest& fixture) {
+                      using K = ResourceKey;
+                      auto graph = RESOURCE_DESCRIPTORS;
+                      graph[resource_index(K::ParticleDatabase)].dependencies |=
+                          resource_bit(K::MaterialDatabase);
+                      auto cycle = plan_resources(graph);
+                      EXPECT_FALSE(cycle.valid);
+                      EXPECT_EQ(cycle.cycle, resource_bit(K::ParticleDatabase) |
+                                                 resource_bit(K::MaterialDatabase));
+                      graph = RESOURCE_DESCRIPTORS;
+                      graph[resource_index(K::Assets)].dependencies |= resource_bit(K::Count);
+                      EXPECT_FALSE(plan_resources(graph).valid);
+                      EXPECT_FALSE(fixture.root().content().load(K::Count));
+                  });
+
+const GameTestRegistration CONTENT_PATCH_DELTA(
+    "ContentRuntime", "SelectiveReloadTracksWarmPatchesScansMissesAndOverrides",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "first");
+        ASSERT_TRUE(settings);
+        auto source = File::relative_to(*directory, "assets");
+        auto overlay = File::relative_to(*directory, "overlay");
+        ASSERT_TRUE(File::create_directory(overlay));
+        settings->assetDirectories.clear();
+        settings->assetSources = {source, overlay};
+        auto write = [&](String const& path, String const& data) {
+            return File::write_file(data, File::relative_to(source, path));
+        };
+        ASSERT_TRUE(write("preload.config", "[]"));
+        ASSERT_TRUE(write("suffix.json", R"({"label":"A"})"));
+        auto patch = File::relative_to(overlay, "root-isolation.tech.patch.lua");
+        ASSERT_TRUE(File::write_file(String(R"(
+            function patch(data)
+                local label = assets.json("/suffix.json").label
+                if assets.exists("/special.flag") then label = label .. "!" end
+                data.description = data.description .. label .. #assets.scan("/levels/", ".entry")
+                return data
+            end
+        )"),
+                                     patch));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto cached = (*assets)->json("/root-isolation.tech:description");
+        ASSERT_TRUE(cached) << cached.error().what();
+        EXPECT_EQ(*cached, Json("firstA0"));
+        auto capture = [&] { return root.content().snapshot<TechDatabase, DanceDatabase>(); };
+        auto check = [](auto const& snapshot, String const& text) {
+            auto entry = snapshot.template get<TechDatabase>().get().require_tech("root-isolation");
+            ASSERT_TRUE(entry) << entry.error().what();
+            EXPECT_EQ(*entry->get().description, text);
+        };
+        auto before = capture();
+        ASSERT_TRUE(before) << before.error().what();
+        auto dance = before->get<DanceDatabase>().owner();
+        auto tech = before->get<TechDatabase>().owner();
+        ASSERT_TRUE(write("outside.entry", "{}"));
+        ASSERT_TRUE(root.reload_changed({}));
+        EXPECT_EQ(root.tech_database(), tech);
+        ASSERT_TRUE(write("suffix.json", R"({"label":"B"})"));
+        ASSERT_TRUE(root.reload_changed({"/SUFFIX.json:label"}));
+        auto updated = capture();
+        ASSERT_TRUE(updated) << updated.error().what();
+        check(*updated, "firstB0");
+        check(*before, "firstA0");
+        EXPECT_NE(updated->get<TechDatabase>().owner(), tech);
+        EXPECT_NE(updated->graph().owner(), before->graph().owner());
+        ASSERT_TRUE(write("special.flag", "1"));
+        ASSERT_TRUE(root.reload_changed({}));
+        auto flagged = capture();
+        ASSERT_TRUE(flagged);
+        check(*flagged, "firstB!0");
+        ASSERT_TRUE(File::create_directory(File::relative_to(source, "levels")));
+        ASSERT_TRUE(write("levels/one.entry", "{}"));
+        ASSERT_TRUE(root.reload_changed({}));
+        auto added = capture();
+        ASSERT_TRUE(added);
+        check(*added, "firstB!1");
+        auto overridePath = File::relative_to(overlay, "suffix.json");
+        ASSERT_TRUE(File::write_file(String(R"({"label":"C"})"), overridePath));
+        ASSERT_TRUE(root.reload_changed({}));
+        auto overridden = capture();
+        ASSERT_TRUE(overridden);
+        check(*overridden, "firstC!1");
+        ASSERT_TRUE(File::remove(overridePath));
+        ASSERT_TRUE(File::remove(File::relative_to(source, "levels/one.entry")));
+        ASSERT_TRUE(root.reload_changed({}));
+        auto removed = capture();
+        ASSERT_TRUE(removed);
+        check(*removed, "firstB!0");
+        ASSERT_TRUE(
+            File::write_file(String("function patch(data) data.description='new' return data end"),
+                             patch));
+        ASSERT_TRUE(root.reload_changed({"/root-isolation.tech.patch.lua"}));
+        auto amended = capture();
+        ASSERT_TRUE(amended);
+        check(*amended, "new");
+        // A replacement must remove obsolete reverse edges, not only append new reads.
+        ASSERT_TRUE(write("suffix.json", R"({"label":"D"})"));
+        ASSERT_TRUE(root.reload_changed({"/suffix.json"}));
+        EXPECT_EQ(root.tech_database(), amended->get<TechDatabase>().owner());
+        ASSERT_TRUE(File::remove(patch));
+        ASSERT_TRUE(root.reload_changed({}));
+        auto plain = capture();
+        ASSERT_TRUE(plain);
+        check(*plain, "first");
+        EXPECT_EQ(root.dance_database(), dance);
+        auto publication = root.assets_generation();
+        EXPECT_FALSE(root.reload_changed({"not-a-virtual-path"}));
+        EXPECT_EQ(root.assets_generation(), publication);
+        EXPECT_EQ(root.tech_database(), plain->get<TechDatabase>().owner());
+        ASSERT_TRUE(root.reload());
+        auto replaced = root.dance_database();
+        ASSERT_TRUE(replaced);
+        EXPECT_NE(*replaced, dance);
+    });
+
+const GameTestRegistration CONTENT_MATERIAL_DELTA(
+    "ContentRuntime", "MaterialEditsPropagateToLiquidsWithoutRetiringOtherCatalogs",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "unchanged");
+        ASSERT_TRUE(settings);
+        auto source = File::relative_to(*directory, "assets");
+        settings->assetDirectories.clear();
+        settings->assetSources = {source};
+        auto write = [&](String const& path, String const& data) {
+            return File::write_file(data, File::relative_to(source, path));
+        };
+        ASSERT_TRUE(File::create_directory(File::relative_to(source, "tiles")));
+        ASSERT_TRUE(write("preload.config", "[]"));
+        ASSERT_TRUE(write("metamaterials.config", "[]"));
+        ASSERT_TRUE(write("client.config", R"({"defaultFootstepSound":"/fixture.ogg"})"));
+        ASSERT_TRUE(
+            write("tiles/defaultDamage.config", R"({"damageFactors":{},"damageRecovery":0})"));
+        ASSERT_TRUE(write("fixture.material",
+                          R"({"materialId":1,"materialName":"before","category":"fixture"})"));
+        ASSERT_TRUE(write("liquids.config", R"({"backgroundDrain":12,"liquidEngineParameters":{
+            "lateralMoveFactor":1,"spreadOverfillUpFactor":2,"spreadOverfillLateralFactor":3,
+            "spreadOverfillDownFactor":4,"pressureEqualizeFactor":5,"pressureMoveFactor":6,
+            "maximumPressureLevelImbalance":7,"minimumLivenPressureChange":8,
+            "minimumLivenLevelChange":9,"minimumLiquidLevel":10,"interactTransformationLevel":11}})"));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        auto capture = [&] {
+            return root.content().snapshot<LiquidsDatabase, MaterialDatabase, TechDatabase>();
+        };
+        auto before = capture();
+        ASSERT_TRUE(before) << before.error().what();
+        auto config = root.configuration();
+        ASSERT_TRUE(config);
+        ASSERT_TRUE(write("fixture.material",
+                          R"({"materialId":1,"materialName":"after","category":"fixture"})"));
+        ASSERT_TRUE(root.reload_changed({"/fixture.material"}));
+        std::barrier start(3);
+        auto read = [&] {
+            start.arrive_and_wait();
+            return capture();
+        };
+        auto a = std::async(std::launch::async, read);
+        auto b = std::async(std::launch::async, read);
+        auto after = read();
+        ASSERT_TRUE(after) << after.error().what();
+        for (auto& reader : {std::ref(a), std::ref(b)}) {
+            auto view = reader.get().get();
+            ASSERT_TRUE(view);
+            EXPECT_EQ(view->get<LiquidsDatabase>().owner(), after->get<LiquidsDatabase>().owner());
+            EXPECT_EQ(view->get<MaterialDatabase>().owner(),
+                      after->get<MaterialDatabase>().owner());
+        }
+        EXPECT_TRUE(before->get<MaterialDatabase>().get().is_material_name("before"));
+        EXPECT_TRUE(after->get<MaterialDatabase>().get().is_material_name("after"));
+        EXPECT_NE(before->get<LiquidsDatabase>().owner(), after->get<LiquidsDatabase>().owner());
+        EXPECT_EQ(before->get<TechDatabase>().owner(), after->get<TechDatabase>().owner());
+        EXPECT_EQ(root.configuration(), *config);
     });
 
 const GameTestRegistration CONTENT_LAZY_RETRY(

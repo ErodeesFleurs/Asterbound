@@ -30,6 +30,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.item_descriptor;
 import star.world_geometry;
 import star.dungeon_generator;
@@ -67,7 +68,8 @@ present_property(Properties const& properties, String const& name) {
 // Share only immutable definitions without per-tile data or construction side effects.
 template <typename Base, typename Definition, auto... args>
 static std::shared_ptr<Base const> const& shared_definition() {
-    static std::shared_ptr<Base const> const definition = std::make_shared<Definition const>(args...);
+    static std::shared_ptr<Base const> const definition =
+        std::make_shared<Definition const>(args...);
     return definition;
 }
 
@@ -415,25 +417,24 @@ std::expected<void, StarException> Tile::init_(Root& root, TileLayer layer, bool
     if (!computed.empty())
         properties = properties.inherit(Json(std::move(computed)));
     PropertyReader brushReader(brushes, properties);
-    if (!(
-            brushReader.read<bool>("clear", get_clear_brush) &&
-            brushReader.read("material", std::bind_front(get_layer_brush, layer)) &&
-            brushReader.read("front", std::bind_front(get_layer_brush, TileLayer::Foreground)) &&
-            brushReader.read("back", std::bind_front(get_layer_brush, TileLayer::Background)) &&
-            brushReader.read("playerstart", get_shared_definition<Brush, PlayerStartBrush>) &&
-            brushReader.read("object", get_object_brush) &&
-            brushReader.read("vehicle", get_vehicle_brush) &&
-            brushReader.read("wire", get_wire_brush) &&
-            brushReader.read("npc", std::bind_front(get_npc_brush, std::ref(root))) &&
-            brushReader.read("monster", std::bind_front(get_monster_brush, std::ref(root))) &&
-            brushReader.read("stagehand", get_stagehand_brush) &&
-            brushReader.read("dungeonid", get_dungeon_id_brush) &&
-            brushReader.read("biomeitems", get_shared_definition<Brush, BiomeItemsBrush>) &&
-            brushReader.read("biometree", get_shared_definition<Brush, BiomeTreeBrush>) &&
-            brushReader.read("item", get_item_brush) &&
-            brushReader.read("surface", std::bind_front(get_surface_brush, layer)) &&
-            brushReader.read("liquid", get_liquid_brush) &&
-            brushReader.read<bool>("invalid", get_invalid_brush)))
+    if (!(brushReader.read<bool>("clear", get_clear_brush) &&
+          brushReader.read("material", std::bind_front(get_layer_brush, layer)) &&
+          brushReader.read("front", std::bind_front(get_layer_brush, TileLayer::Foreground)) &&
+          brushReader.read("back", std::bind_front(get_layer_brush, TileLayer::Background)) &&
+          brushReader.read("playerstart", get_shared_definition<Brush, PlayerStartBrush>) &&
+          brushReader.read("object", get_object_brush) &&
+          brushReader.read("vehicle", get_vehicle_brush) &&
+          brushReader.read("wire", get_wire_brush) &&
+          brushReader.read("npc", std::bind_front(get_npc_brush, std::ref(root))) &&
+          brushReader.read("monster", std::bind_front(get_monster_brush, std::ref(root))) &&
+          brushReader.read("stagehand", get_stagehand_brush) &&
+          brushReader.read("dungeonid", get_dungeon_id_brush) &&
+          brushReader.read("biomeitems", get_shared_definition<Brush, BiomeItemsBrush>) &&
+          brushReader.read("biometree", get_shared_definition<Brush, BiomeTreeBrush>) &&
+          brushReader.read("item", get_item_brush) &&
+          brushReader.read("surface", std::bind_front(get_surface_brush, layer)) &&
+          brushReader.read("liquid", get_liquid_brush) &&
+          brushReader.read<bool>("invalid", get_invalid_brush)))
         return brushReader.failure();
 
     PropertyReader ruleReader(rules, properties);
@@ -569,6 +570,7 @@ TilesetDatabase::get(String const& path) const {
 }
 std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
 TilesetDatabase::read_tileset_(String const& path) const {
+    auto reads = root_.content().observe(*this);
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));

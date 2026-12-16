@@ -29,6 +29,7 @@ import star.casting;
 import star.lua_root;
 import star.asset_source;
 import star.assets;
+import star.asset_dependencies;
 import star.root_base;
 import star.configuration;
 import star.root;
@@ -340,8 +341,10 @@ LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_
         std::lock_guard locker(mutex_);
         if (revision_ != revision)
             return std::unexpected(stale());
-        if (auto cached = scripts_.find_ref(path))
+        if (auto cached = scripts_.find_ref(path)) {
+            AssetReadScope::record(path);
             return cached->get();
+        }
     }
     auto assets = root_.assets();
     if (!assets)

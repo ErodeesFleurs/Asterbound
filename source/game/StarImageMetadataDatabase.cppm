@@ -1,6 +1,7 @@
 module;
 import std;
 import star.asset_path;
+import star.asset_dependencies;
 import star.format;
 import star.image;
 import star.list;
@@ -37,8 +38,19 @@ private:
     [[nodiscard]] std::expected<std::shared_ptr<Assets const>, StarException>
     cache_assets_(std::unique_lock<std::mutex>& lock) const;
 
+    template <typename T>
+    struct Cached {
+        using Value = T;
+        T value;
+        AssetReadScope::Snapshot dependencies;
+        T const& read() const& {
+            AssetReadScope::replay(dependencies);
+            return value;
+        }
+    };
+
     template <typename Cache, typename Scan>
-    [[nodiscard]] std::expected<typename Cache::mapped_type, StarException>
+    [[nodiscard]] std::expected<typename Cache::mapped_type::Value, StarException>
     cached_geometry_(Cache& cache, typename Cache::key_type const& key, Scan scan) const;
 
     using SpacesEntry = std::tuple<AssetPath, Vec2F, float, bool>;
@@ -47,9 +59,9 @@ private:
     mutable std::mutex mutex_;
     mutable std::weak_ptr<Assets const> assets_;
     mutable Revision cachedRevision_{};
-    mutable HashTtlCache<AssetPath, ImageLayout> sizeCache_;
-    mutable HashTtlCache<SpacesEntry, List<Vec2I>> spacesCache_;
-    mutable HashTtlCache<AssetPath, RectU> regionCache_;
+    mutable HashTtlCache<AssetPath, Cached<ImageLayout>> sizeCache_;
+    mutable HashTtlCache<SpacesEntry, Cached<List<Vec2I>>> spacesCache_;
+    mutable HashTtlCache<AssetPath, Cached<RectU>> regionCache_;
 };
 
 }  // namespace Star

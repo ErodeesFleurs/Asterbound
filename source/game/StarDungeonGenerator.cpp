@@ -26,6 +26,7 @@ import star.world_geometry;
 import star.dungeon_generator;
 import star.assets;
 import star.root;
+import star.content_runtime;
 import star.liquids_database;
 import star.dungeon_image_part;
 import star.dungeon_tmx_part;
@@ -1801,6 +1802,7 @@ DungeonDefinitions::get_metadata(String const& name) const {
 
 std::expected<std::shared_ptr<DungeonDefinition>, StarException>
 DungeonDefinitions::read_definition_(String const& path) const {
+    auto reads = root().content().observe(*this);
     auto load = [&]() -> std::expected<std::shared_ptr<DungeonDefinition>, StarException> {
         auto assets = this->root().assets();
         if (!assets)

@@ -31,6 +31,7 @@ import std;
 
 import star.asset_source;
 import star.assets;
+import star.asset_dependencies;
 import star.root_base;
 import star.configuration;
 import star.root;
@@ -91,8 +92,19 @@ std::expected<Vec2U, StarException> ImageMetadataDatabase::image_size(AssetPath 
     return layout->first;
 }
 
+namespace {
+// A layout or geometry hit must replay frame, patch and reference reads even
+// when the decoded image that produced it has already expired.
+auto capture_inputs(AssetPath const& path, auto&& load) {
+    AssetReads reads;
+    AssetReadScope scope(reads, path.basePath.utf8());
+    return std::pair{load(), scope.finish()};
+}
+}  // namespace
+
 auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path) const
     -> std::expected<ImageLayout, StarException> {
+    AssetReadScope::record(path.basePath);
     std::unique_lock locker(mutex_);
     for (;;) {
         auto assets = cache_assets_(locker);
@@ -102,16 +114,19 @@ auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path) const
         if (!cached)
             return std::unexpected(std::move(cached.error()));
         if (*cached)
-            return (*cached)->get();
+            return (*cached)->get().read();
         auto revision = cachedRevision_;
         locker.unlock();
-        auto size = calculate_image_size_(**assets, path);
+        auto [size, inputs] =
+            capture_inputs(path, [&] { return calculate_image_size_(**assets, path); });
         locker.lock();
         if (revision != revision_(**assets))
             continue;
+        AssetReadScope::replay(inputs);
         if (!size)
             return std::unexpected(std::move(size.error()));
-        auto stored = sizeCache_.insert_or_assign(path, *size);
+        auto stored =
+            sizeCache_.insert_or_assign(path, Cached<ImageLayout>{*size, std::move(inputs)});
         if (!stored)
             return std::unexpected(std::move(stored.error()));
         return *size;
@@ -277,10 +292,11 @@ ImageMetadataDatabase::non_empty_region(AssetPath const& path) const {
 
 template <typename Cache, typename Scan>
 auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_type const& key,
-                                              Scan scan) const
-    -> std::expected<typename Cache::mapped_type, StarException> {
+                                             Scan scan) const
+    -> std::expected<typename Cache::mapped_type::Value, StarException> {
     using Key = typename Cache::key_type;
     auto const& path = geometry_path(key);
+    AssetReadScope::record(path.basePath);
 
     std::unique_lock lock(mutex_);
     for (;;) {
@@ -291,7 +307,7 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
         if (!cached)
             return std::unexpected(std::move(cached.error()));
         if (*cached)
-            return (*cached)->get();
+            return (*cached)->get().read();
 
         auto revision = cachedRevision_;
         lock.unlock();
@@ -312,32 +328,37 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
                 auto value = (*alias)->get();
                 if (auto stored = cache.insert_or_assign(key, value); !stored)
                     return std::unexpected(std::move(stored.error()));
-                return value;
+                return value.read();
             }
             lock.unlock();
         }
 
-        auto image = (*assets)->image(filtered ? geometry_path(*filtered) : path);
-        if (filtered && (!image || !byte_image(**image))) {
-            // Preserve the original directives and diagnostics outside the byte-format fast path.
-            filtered.reset();
-            image = (*assets)->image(path);
-        }
+        auto [image, inputs] = capture_inputs(path, [&] {
+            auto loaded = (*assets)->image(filtered ? geometry_path(*filtered) : path);
+            if (filtered && (!loaded || !byte_image(**loaded))) {
+                // Preserve the original directives and diagnostics outside the byte-format fast path.
+                filtered.reset();
+                return (*assets)->image(path);
+            }
+            return loaded;
+        });
         bool cacheable = image && byte_image(**image);
         auto value = std::move(image).and_then([&](auto const& pixels) { return scan(*pixels); });
         lock.lock();
         // Both errors and successes may have come from a retired image.
         if (revision != revision_(**assets))
             continue;
+        AssetReadScope::replay(inputs);
         if (!value || !cacheable)
             return value;
-        if (auto stored = cache.insert_or_assign(key, *value); !stored)
+        typename Cache::mapped_type entry{std::move(*value), std::move(inputs)};
+        if (auto stored = cache.insert_or_assign(key, entry); !stored)
             return std::unexpected(std::move(stored.error()));
         if (filtered) {
-            if (auto alias = cache.insert_or_assign(*filtered, *value); !alias)
+            if (auto alias = cache.insert_or_assign(*filtered, entry); !alias)
                 return std::unexpected(std::move(alias.error()));
         }
-        return value;
+        return std::move(entry.value);
     }
 }
 
