@@ -127,9 +127,21 @@ std::expected<void, StarException> Root::initialize_() {
                                        return std::unexpected(std::move(written.error()));
                                }
 
-                               maintenanceStopCondition_.wait_for(locker,
-                                                                  std::chrono::milliseconds(
-                                                                      ROOT_MAINTENANCE_SLEEP));
+                               auto const deadline =
+                                   std::chrono::steady_clock::now() +
+                                   std::chrono::milliseconds(ROOT_MAINTENANCE_SLEEP);
+                               do {
+                                   auto wakeup =
+                                       settings_.assetsSettings.autoReload
+                                           ? std::min(deadline, std::chrono::steady_clock::now() +
+                                                                    std::chrono::milliseconds(100))
+                                           : deadline;
+                                   maintenanceStopCondition_.wait_until(locker, wakeup);
+                                   if (stopToken.stop_requested())
+                                       break;
+                                   if (settings_.assetsSettings.autoReload)
+                                       content_.poll_changes_();
+                               } while (std::chrono::steady_clock::now() < deadline);
                            }
                            return {};
                        });

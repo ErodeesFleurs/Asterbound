@@ -5,6 +5,10 @@ import star.assets;
 import star.asset_graph;
 import star.asset_changes;
 import star.asset_dependencies;
+import star.asset_source;
+import star.resource_budget;
+import star.directory_watch;
+import star.file;
 import star.resource_graph;
 import star.resource_loader;
 import star.execution;
@@ -62,11 +66,134 @@ import star.plant_database;
 
 namespace Star {
 
+namespace {
+
+// The journal is shared only by successive generations of the same source set.
+// Sampling is not consumption: a rejected transaction must not lose edits, and
+// events observed during validation must survive publication.
+class SourceJournal {
+public:
+    explicit SourceJournal(StringList roots) : roots_(std::move(roots)) {
+        arm_();
+    }
+
+    bool watching() const {
+        std::lock_guard lock(mutex_);
+        return watch_ != nullptr;
+    }
+
+    bool poll() {
+        std::lock_guard lock(mutex_);
+        collect_();
+        if (!notify_ || Clock::now() < quietUntil_)
+            return false;
+        notify_ = false;
+        return true;
+    }
+
+    std::optional<StringList> sample(std::uint64_t& ticket, bool incremental) {
+        std::lock_guard lock(mutex_);
+        collect_();
+        ticket = revision_;
+        notify_ = false;
+        if (!incremental || !watch_ || rescan_ || files_.empty())
+            return {};
+        StringList paths;
+        paths.reserve(files_.size());
+        for (auto const& file : files_)
+            paths.push_back(file);
+        return paths;
+    }
+
+    void detach() {
+        std::lock_guard lock(mutex_);
+        watch_.reset();
+        missing_.clear();
+        files_.clear();
+        notify_ = false;
+    }
+
+    void acknowledge(std::uint64_t ticket) {
+        std::lock_guard lock(mutex_);
+        if (ticket != revision_)
+            return;
+        files_.clear();
+        rescan_ = false;
+        notify_ = false;
+    }
+private:
+    using Clock = std::chrono::steady_clock;
+
+    void arm_() {
+        watch_.reset();
+        missing_.clear();
+        StringList paths;
+        for (auto const& root : roots_) {
+            auto path = absolute_asset_path(root);
+            if (!path)
+                return;
+            auto exists = File::exists(*path);
+            if (!exists)
+                return;
+            if (*exists)
+                paths.push_back(std::move(*path));
+            else
+                missing_.push_back(std::move(*path));
+        }
+        if (!paths.empty()) {
+            auto created = DirectoryWatch::create(paths);
+            if (created)
+                watch_ = std::move(*created);
+        }
+    }
+
+    void collect_() {
+        bool reset = std::ranges::any_of(missing_, [](String const& path) {
+            return File::exists(path).value_or(false);
+        });
+        if (!reset && watch_) {
+            auto edits = watch_->collect();
+            reset = !edits || edits->rescan;
+            if (!reset) {
+                if (edits->files.empty())
+                    return;
+                for (auto& file : edits->files)
+                    files_.emplace(std::move(file).utf8());
+                reset = files_.size() > 8192;
+            }
+        } else if (!reset) {
+            return;
+        }
+        if (reset) {
+            // Rearm before rediscovery so writes racing a full scan aren't lost.
+            files_.clear();
+            rescan_ = true;
+            arm_();
+        }
+        ++revision_;
+        notify_ = true;
+        quietUntil_ = Clock::now() + std::chrono::milliseconds(100);
+    }
+
+    StringList roots_;
+    StringList missing_;
+    std::unique_ptr<DirectoryWatch> watch_;
+    std::unordered_set<std::string> files_;
+    mutable std::mutex mutex_;
+    std::uint64_t revision_ = 0;
+    Clock::time_point quietUntil_;
+    bool rescan_ = false;
+    bool notify_ = false;
+};
+
+}  // namespace
+
 struct ContentRuntime::Catalogs {
     using Storage = decltype(RESOURCE_REGISTRY)::Storage<ResourceSlot>;
     Storage slots;
     ResourceSlot<Configuration> config;
     ResourceSlot<Assets> assets;
+    std::shared_ptr<SourceJournal> journal;
     StringList directories;
     std::unordered_map<std::string, String> provisionalIds;
     ResourceMask loaded = 0;
@@ -106,7 +233,7 @@ struct ContentRuntime::Catalogs {
             consumers[std::countr_zero(dependencies)] |= bit;
     }
 
-    ResourceMask affected(AssetChanges const& changes) const {
+    ResourceMask affected(AssetChanges const& changes, ReloadAnalysis& analysis) const {
         ResourceMask changed = 0;
         for (auto const& key : changes.paths)
             if (auto entry = readers.find(key); entry != readers.end())
@@ -123,12 +250,14 @@ struct ContentRuntime::Catalogs {
                 }))
                 changed |= resource_bit(key);
         }
-        return affected_resources(changed, consumers);
+        analysis.direct = changed;
+        analysis.affected = affected_resources(changed, consumers);
+        return analysis.affected;
     }
 
     // Caches populated by lazy Root callbacks, Lua state, and stored provider
     // references cannot be shared between generations. Plain value catalogs can.
-    ResourceMask inherit(Catalogs const& previous, AssetChanges const& changes) {
+    ResourceMask inherit(Catalogs const& previous, ResourceMask affected) {
         using K = ResourceKey;
         constexpr auto LOCAL =
             resource_bit(K::ObjectDatabase) | resource_bit(K::ItemDatabase) |
@@ -139,8 +268,7 @@ struct ContentRuntime::Catalogs {
             resource_bit(K::CollectionDatabase) | resource_bit(K::TenantDatabase) |
             resource_bit(K::StatisticsDatabase) | resource_bit(K::BehaviorDatabase) |
             resource_bit(K::BiomeDatabase);
-        auto reused = previous.loaded &
-                      ~(previous.affected(changes) | affected_resources(LOCAL, previous.consumers));
+        auto reused = previous.loaded & ~(affected | affected_resources(LOCAL, previous.consumers));
         if (!reused)
             return 0;
         auto copy = [&]<typename T>(ResourceSlot<T>& slot) {
@@ -362,6 +490,44 @@ struct ContentRuntime::ReloadQueue {
     ContentRuntime& content;
     ExecutionRuntime workers{"Content validation", 4};
     std::optional<ExecutionScope> dispatch;
+    std::optional<ExecutionScope> retirements;
+    struct Resident {
+        std::uint64_t publication;
+        std::weak_ptr<Assets const> assets;
+    };
+    std::vector<Resident> live;
+    // A graph, standalone Assets owner or snapshot can release the last lease.
+    // Keep DB/Lua teardown in catalog order; only move the self-contained asset
+    // store (including its worker joins) off the releasing thread.
+    struct Lease {
+        std::weak_ptr<ReloadQueue> queue;
+        std::shared_ptr<Assets> assets;
+        ~Lease() {
+            if (auto owner = queue.lock())
+                owner->retire(std::move(assets));
+        }
+    };
+
+    void retire(std::shared_ptr<Assets> assets) {
+        std::unique_lock lock(mutex);
+        if (closing)
+            return;
+        if (!retirements) {
+            auto scheduler = workers.scheduler(ExecutionDomain::Io);
+            if (!scheduler)
+                return;
+            retirements.emplace(*scheduler);
+        }
+        // Do not turn a reload storm into an unbounded queue of frozen stores.
+        if (retirements->stats().pending >= 2)
+            return;
+        auto target = retirements->submission();
+        lock.unlock();
+        target.submit([assets = std::move(assets)](std::stop_token) mutable -> ExecutionResult {
+            assets.reset();
+            return ExecutionStatus::Succeeded;
+        });
+    }
     std::recursive_mutex builder;
     StringList staged;
     std::uint64_t nextId = 0;
@@ -426,6 +592,7 @@ public:
             finish_();
             queue_.progress.elapsed = Clock::now() - queue_.started;
             queue_.progress.report = report_;
+            queue_.progress.analysis = analysis_;
             if (stop_.stop_requested() || std::holds_alternative<TaskStopped>(result.error())) {
                 queue_.progress.phase = ReloadPhase::Cancelled;
                 return std::unexpected(TaskStopped{});
@@ -434,6 +601,8 @@ public:
             queue_.progress.failure = std::get<StarException>(result.error());
             return result;
         }
+        if (obsoleteJournal_)
+            obsoleteJournal_->detach();
         auto committed = candidate_.bind();
         if (auto notified = root_.reloadListeners_.trigger(); !notified)
             result->notificationError = std::move(notified.error());
@@ -471,20 +640,52 @@ private:
         if (previousAssets || paths || directories || !config ||
             !root_.settings_.assetSources.empty() || !root_.settings_.assetDirectories.empty() ||
             !next.directories.empty()) {
-            auto assets = root_.assets();
+            auto allowed = content_.allow_remote_();
+            if (!allowed)
+                return std::unexpected(std::move(allowed.error()));
+            auto started = Clock::now();
+            std::optional<StringList> dirty;
+            if (previousAssets && previous.directories != next.directories)
+                obsoleteJournal_ = previous.journal;
+            if (previousAssets && previous.directories == next.directories) {
+                next.journal = previous.journal;
+                if (next.journal)
+                    dirty = next.journal->sample(ticket_, paths && paths->empty() &&
+                                                              root_.settings_.assetsSettings
+                                                                  .incrementalDiscovery);
+            }
+            analysis_->incremental = dirty.has_value();
+            // Candidate is still private: no graph workers or validators yet.
+            auto assets = next.assets.load_locked(content_.logger_, 0, [&] {
+                return content_.discover_(next, *allowed, previousAssets, std::move(dirty));
+            });
+            analysis_->discovery = Clock::now() - started;
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
+            analysis_->index = (*assets)->index_stats();
             if (stop_.stop_requested())
                 return std::unexpected(TaskStopped{});
-            if (paths) {
+            if (previousAssets || paths) {
+                started = Clock::now();
+                StringList const noEdits;
                 auto changes = AssetChanges::between(previousAssets ? *previousAssets : **assets,
-                                                     **assets, *paths);
+                                                     **assets, paths ? *paths : noEdits);
                 if (!changes)
                     return std::unexpected(std::move(changes.error()));
-                if (previousAssets && !changes->permissions) {
+                analysis_->changedPaths = changes->paths.size();
+                analysis_->permissions = changes->permissions;
+                analysis_->sources = changes->sources;
+                for (auto const& path : changes->paths | std::views::take(16))
+                    analysis_->examples.push_back(path.string());
+                if (previousAssets) {
+                    if (!changes->permissions)
+                        analysis_->inherited = (*assets)->inherit_cache(*previousAssets, *changes);
                     std::lock_guard index(previous.indexMutex);
-                    reused_ = next.inherit(previous, *changes);
+                    auto affected = previous.affected(*changes, *analysis_);
+                    if (paths && !changes->permissions)
+                        reused_ = next.inherit(previous, affected);
                 }
+                analysis_->comparison = Clock::now() - started;
             }
         }
 
@@ -539,6 +740,10 @@ private:
                 root_.savedConfigRevision_.reset();
             if (directories)
                 queue_.staged = std::move(*directories);
+            if (next.journal)
+                next.journal->acknowledge(ticket_);
+            analysis_->rebuilt = next.loaded & ~reused_;
+            analysis_->reused = reused_;
             next_->validating.store(false, std::memory_order_release);
             {
                 std::lock_guard publication(content_.publicationMutex_);
@@ -548,11 +753,13 @@ private:
             queue_.progress.phase = ReloadPhase::Published;
             queue_.progress.elapsed = Clock::now() - queue_.started;
             queue_.progress.report = report_;
+            queue_.progress.analysis = analysis_;
             return ReloadResult{.publication = next_->publication,
                                 .rebuilt = next.loaded & ~reused_,
                                 .reused = reused_,
                                 .elapsed = queue_.progress.elapsed,
                                 .report = report_,
+                                .analysis = analysis_,
                                 .notificationError = {}};
         }
     }
@@ -616,6 +823,9 @@ private:
     ContentSnapshot candidate_;
     std::stop_token stop_;
     ResourceMask reused_ = 0;
+    std::uint64_t ticket_ = 0;
+    std::shared_ptr<SourceJournal> obsoleteJournal_;
+    std::shared_ptr<ReloadAnalysis> analysis_ = std::make_shared<ReloadAnalysis>();
     std::shared_ptr<ResourceLoadReport> report_;
 };
 
@@ -719,6 +929,8 @@ void ContentRuntime::shutdown_() {
     reloads_->stop(true);
     if (reloads_->dispatch)
         (void)reloads_->dispatch->join();
+    if (reloads_->retirements)
+        (void)reloads_->retirements->join();
     (void)reloads_->workers.finish();
 }
 
@@ -743,6 +955,67 @@ ReloadProgress ContentRuntime::reload_progress() const {
     if (reloads_->active)
         progress.elapsed = ReloadQueue::Clock::now() - reloads_->started;
     return progress;
+}
+
+void ContentRuntime::poll_changes_() {
+    auto current = current_();
+    auto& catalogs = current->catalogs;
+    std::unique_lock lock(catalogs.assets.mutex, std::try_to_lock);
+    if (!lock || !catalogs.assets.value || !catalogs.journal)
+        return;
+    auto journal = catalogs.journal;
+    lock.unlock();
+    if (journal->poll()) {
+        // The generation may have changed during collection. Keep edits that
+        // raced publication on the same journal, not those from a removed mod.
+        auto latest = current_();
+        if (latest != current) {
+            std::lock_guard guard(latest->catalogs.assets.mutex);
+            if (latest->catalogs.journal != journal)
+                return;
+        }
+        reload_async_(StringList{}).start([this](TaskResult<ReloadResult> result) {
+            if (!result) {
+                if (auto error = std::get_if<StarException>(&result.error()))
+                    (void)logger_.warn("Automatic content reload rejected: {}", error->what());
+            } else if (result->notificationError) {
+                (void)logger_.warn("Content reload listener failed: {}",
+                                   result->notificationError->what());
+            }
+        });
+    }
+}
+
+ContentDiagnostics ContentRuntime::diagnostics() const {
+    auto current = current_();
+    auto& catalogs = current->catalogs;
+    ContentDiagnostics result;
+    result.budget = root_.resource_budget();
+    result.gpu = root_.resource_ledger()->usage();
+    auto assets = catalogs.assets.snapshot();
+    if (assets) {
+        result.current.emplace(current->publication, assets->index_stats(), assets->cache_usage());
+        result.watching = catalogs.journal && catalogs.journal->watching();
+    }
+    std::vector<ReloadQueue::Resident> live;
+    {
+        std::lock_guard lock(reloads_->mutex);
+        live = reloads_->live;
+        if (reloads_->retirements) {
+            auto stats = reloads_->retirements->stats();
+            result.pendingRetirements = stats.pending;
+            result.retired = stats.succeeded;
+        }
+    }
+    for (auto const& entry : live) {
+        if (entry.publication >= current->publication)
+            continue;
+        if (auto previous = entry.assets.lock())
+            result.retained.emplace_back(entry.publication, previous->index_stats(),
+                                         previous->cache_usage(),
+                                         assets ? assets->shared_raw_bytes(*previous) : 0);
+    }
+    return result;
 }
 
 void ContentRuntime::stage_(StringList directories) {
@@ -800,7 +1073,8 @@ std::expected<bool, StarException> ContentRuntime::allow_remote_() {
 }
 
 std::expected<std::shared_ptr<Assets>, StarException>
-ContentRuntime::discover_(StringList const& mods, bool allowRemote) {
+ContentRuntime::discover_(Catalogs& catalogs, bool allowRemote,
+                          std::shared_ptr<Assets const> previous, std::optional<StringList> dirty) {
     // A cold lazy catalog may be the first caller of assets(). Discovery's
     // own preloads and load scripts are not reads of that catalog.
     AssetReads discovery;
@@ -808,18 +1082,54 @@ ContentRuntime::discover_(StringList const& mods, bool allowRemote) {
     if (AssetReadScope::active())
         isolated.emplace(discovery);
     auto directories = root_.settings_.assetDirectories;
-    directories.append_range(mods);
+    directories.append_range(catalogs.directories);
     auto settings = root_.settings_.assetsSettings;
+    if (!catalogs.journal && (settings.autoReload || (settings.incrementalDiscovery &&
+                                                      DirectoryWatch::native_notifications()))) {
+        auto roots = directories;
+        roots.append_range(root_.settings_.assetSources);
+        if (!roots.empty()) {
+            catalogs.journal = std::make_shared<SourceJournal>(std::move(roots));
+            if (settings.autoReload && !catalogs.journal->watching())
+                (void)logger_.warn("Asset watching unavailable; manual reload uses full discovery");
+        }
+    }
+    // A cold start may reuse ordering only. Never write a cache inside an
+    // asset tree: those writes would themselves be observable as mod edits.
+    if (!previous) {
+        auto storage = absolute_asset_path(root_.settings_.storageDirectory);
+        auto overlaps = [&](String const& path) {
+            auto parent = absolute_asset_path(path);
+            return !parent || *parent == *storage ||
+                   storage->utf8().starts_with(parent->utf8() + "/");
+        };
+        if (storage && !std::ranges::any_of(directories, overlaps) &&
+            !std::ranges::any_of(root_.settings_.assetSources, overlaps)) {
+            auto location = File::relative_to(*storage, ".asset-index-v1");
+            if (!File::is_symlink(location).value_or(true))
+                settings.directoryIndex = std::move(location);
+        }
+    }
     settings.allowRemoteAssets = settings.allowRemoteAssets && allowRemote;
     auto loaded =
         Assets::create_discovered(logger_, root_.random(), root_.log_map(), std::move(settings),
-                                  directories, root_.settings_.assetSources, true);
+                                  directories, root_.settings_.assetSources, true,
+                                  std::move(previous), std::move(dirty));
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     auto logged = logger_.info("Assets digest is {}", hex_encode((*loaded)->digest()));
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    return loaded;
+    auto lease = std::make_shared<ReloadQueue::Lease>();
+    lease->queue = reloads_;
+    lease->assets = std::move(*loaded);
+    auto assets = std::shared_ptr<Assets>(lease, lease->assets.get());
+    {
+        std::lock_guard lock(reloads_->mutex);
+        std::erase_if(reloads_->live, [](auto const& entry) { return entry.assets.expired(); });
+        reloads_->live.push_back({publication(), assets});
+    }
+    return assets;
 }
 
 std::expected<std::shared_ptr<Assets const>, StarException>
@@ -836,7 +1146,7 @@ ContentRuntime::read_(std::type_identity<Assets>) {
         return std::unexpected(std::move(allowed.error()));
     lock.lock();
     return slot.load_locked(logger_, ticket, [this, &catalogs, allowRemote = *allowed] {
-        return discover_(catalogs.directories, allowRemote);
+        return discover_(catalogs, allowRemote, {}, {});
     });
 }
 

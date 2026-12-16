@@ -34,7 +34,8 @@ public:
     build(DirectoryAssetSource const& directorySource, String const& target,
           StringList const& extensionSorting = {}, BuildProgressCallback const& progress = {});
     [[nodiscard]] static std::expected<std::shared_ptr<PackedAssetSource>, StarException>
-    create(String const& filename, bool freeze = false);
+    create(String const& filename, bool freeze = false,
+           std::shared_ptr<PackedAssetSource> const& previous = {});
     [[nodiscard]] std::expected<void, StarException> validate_snapshot() const;
 
     JsonObject const& metadata() const& override {
@@ -200,17 +201,24 @@ PackedAssetSource::build(DirectoryAssetSource const& directorySource, String con
 }
 
 std::expected<std::shared_ptr<PackedAssetSource>, StarException>
-PackedAssetSource::create(String const& filename, bool freeze) {
+PackedAssetSource::create(String const& filename, bool freeze,
+                          std::shared_ptr<PackedAssetSource> const& previous) {
     auto file = std::make_shared<File>(filename);
     if (auto opened = file->open(IOMode::Read); !opened)
         return std::unexpected(std::move(opened.error()));
-    auto source = std::make_shared<PackedAssetSource>(ConstructionKey{}, std::move(file));
+    std::optional<File::Revision> revision;
     if (freeze) {
-        auto revision = source->packedFile_->revision();
-        if (!revision)
-            return std::unexpected(std::move(revision.error()));
-        source->revision_ = *revision;
+        auto identity = file->revision();
+        if (!identity)
+            return std::unexpected(std::move(identity.error()));
+        // Even when there was no event, the old handle may now refer to a
+        // replaced file. Only the newly opened pathname can approve reuse.
+        if (previous && previous->revision_ == *identity)
+            return previous;
+        revision = *identity;
     }
+    auto source = std::make_shared<PackedAssetSource>(ConstructionKey{}, std::move(file));
+    source->revision_ = revision;
     DataStreamIODevice stream(*source->packedFile_);
     std::array<char, PACKED_MAGIC.size()> magic;
     if (auto result = stream.read_data(magic); !result)

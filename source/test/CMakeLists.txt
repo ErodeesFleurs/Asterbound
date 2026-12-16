@@ -26,6 +26,7 @@ set (star_core_tests_SOURCES
       color_test.cpp
       container_test.cpp
       curve25519_test.cpp
+      directory_watch_test.cpp
       dynamic_lib_test.cpp
       encode_test.cpp
       exception_test.cpp
@@ -349,6 +350,7 @@ set (star_game_tests_SOURCES
       quest_descriptor_test.cpp
       quest_manager_test.cpp
       resource_loader_test.cpp
+      content_residency_test.cpp
       root_loader_test.cpp
       root_test.cpp
       server_test.cpp

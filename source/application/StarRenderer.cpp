@@ -8,11 +8,66 @@ import star.image;
 import star.bi_map;
 import star.ref_ptr;
 import star.renderer;
+import star.resource_budget;
 import star.math_common;
 
 import star.vector;
 import star.rect;
 namespace Star {
+
+TextureCacheUsage::TextureCacheUsage(std::shared_ptr<ResourceLedger> ledger, Kind kind)
+    : ledger_(std::move(ledger)),
+      kind_(kind) {}
+
+TextureCacheUsage::~TextureCacheUsage() {
+    clear();
+}
+
+ResourceUsage TextureCacheUsage::charge_(std::uint64_t bytes) const {
+    return kind_ == Kind::Glyph ? ResourceUsage{.glyphBytes = bytes}
+                                : ResourceUsage{.textureBytes = bytes};
+}
+
+std::uint64_t TextureCacheUsage::allowance(ResourceBudget const& budget) const {
+    auto limit = kind_ == Kind::Glyph ? budget.glyphBytes : budget.textureBytes;
+    if (!limit)
+        return 0;
+    auto total = ledger_->usage();
+    auto others = (kind_ == Kind::Glyph ? total.glyphBytes : total.textureBytes) - published_;
+    return limit > others ? limit - others : 0;
+}
+
+void TextureCacheUsage::retain(std::uint64_t bytes) {
+    bytes_ += bytes;
+    published_ += bytes;
+    if (bytes)
+        ledger_->add(charge_(bytes));
+}
+
+void TextureCacheUsage::evict(std::uint64_t bytes) {
+    bytes_ -= bytes;
+    ++events_.evictions;
+}
+
+void TextureCacheUsage::publish() {
+    if (published_ != bytes_) {
+        ledger_->remove(charge_(published_ - bytes_));
+        published_ = bytes_;
+    }
+    if (events_.hits || events_.misses || events_.evictions)
+        ledger_->add(std::exchange(events_, {}));
+}
+
+void TextureCacheUsage::clear() {
+    bytes_ = 0;
+    publish();
+}
+
+std::uint64_t texture_payload_bytes(Image const& image) noexcept {
+    auto format = image.pixel_format();
+    auto stride = format == PixelFormat::RGB_F || format == PixelFormat::RGBA_F ? 16u : 4u;
+    return std::uint64_t(image.size()[0]) * image.size()[1] * stride;
+}
 
 std::uint64_t legacy_shader_source_fingerprint(std::string_view source) noexcept {
     std::uint64_t fingerprint = 14695981039346656037ull;
@@ -242,8 +297,8 @@ RenderQuad::RenderQuad(RectF const& rect, Vec4B color, float param1)
       c{rect.max(), {}, color, param1},
       d{{rect.x_min(), rect.y_max()}, {}, color, param1} {}
 
-void RenderQuad::set_textured_rectangle_(Vec2F screenA, Vec2F screenC, Vec2F textureSize, Vec4B color,
-                                         float param1) {
+void RenderQuad::set_textured_rectangle_(Vec2F screenA, Vec2F screenC, Vec2F textureSize,
+                                         Vec4B color, float param1) {
     a = {screenA, {}, color, param1};
     b = {{screenC.x(), screenA.y()}, {textureSize.x(), 0}, color, param1};
     c = {screenC, textureSize, color, param1};

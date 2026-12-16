@@ -79,10 +79,21 @@ public:
     // bleeding. Fixed allocations never move and do not retain relocation pixels.
     [[nodiscard]] std::expected<TextureHandle, StarException>
     add_texture(Image const& image, bool borderPixels = true,
-                Placement placementPolicy = Placement::Movable);
+                Placement placementPolicy = Placement::Movable) {
+        return place_texture_(image, borderPixels, placementPolicy, true);
+    }
 
     // Removes the given texture from the TextureAtlasSet and expires its handle.
     [[nodiscard]] std::expected<void, StarException> free_texture(TextureHandle const& texture);
+
+    // Unlike compression, this can release the final page. Occupied cells
+    // never move, including those still pinned by retained geometry.
+    void release_empty_atlases() {
+        while (!atlases_.empty() && !atlases_.back()->usedCellCount) {
+            destroy_atlas_texture(atlases_.back()->atlasTexture);
+            atlases_.pop_back();
+        }
+    }
 
     unsigned total_atlases() const;
     unsigned total_textures() const;
@@ -103,6 +114,10 @@ public:
     unsigned texture_fit_tries() const;
     void set_texture_fit_tries(unsigned textureFitTries);
 protected:
+    // With growth disabled a successful empty handle means no free placement.
+    [[nodiscard]] std::expected<TextureHandle, StarException>
+    place_texture_(Image const& image, bool borderPixels, Placement placementPolicy, bool grow);
+
     [[nodiscard]] virtual std::expected<AtlasTextureHandle, StarException>
     create_atlas_texture(Vec2U const& size, PixelFormat pixelFormat) = 0;
     virtual void destroy_atlas_texture(AtlasTextureHandle const& atlasTexture) = 0;
@@ -184,15 +199,18 @@ void TextureAtlasSet<AtlasTextureHandle>::reset() {
 }
 
 template <typename AtlasTextureHandle>
-[[nodiscard]] auto TextureAtlasSet<AtlasTextureHandle>::add_texture(Image const& image,
-                                                                    bool borderPixels,
-                                                                    Placement placementPolicy)
+[[nodiscard]] auto
+TextureAtlasSet<AtlasTextureHandle>::place_texture_(Image const& image, bool borderPixels,
+                                                    Placement placementPolicy, bool grow)
     -> std::expected<TextureHandle, StarException> {
     if (image.empty())
         return std::unexpected(
             TextureAtlasException("Empty image given in TextureAtlasSet::addTexture"));
     if (!fits_texture(image.size(), borderPixels))
         return std::unexpected(TextureAtlasException("Texture exceeds atlas dimensions"));
+    if (!grow &&
+        (atlases_.empty() || atlases_.back()->usedCellCount == atlasNumCells_ * atlasNumCells_))
+        return TextureHandle{};
 
     Image finalImage;
     if (borderPixels) {
@@ -266,6 +284,9 @@ template <typename AtlasTextureHandle>
         if (*texture)
             return std::move(*texture);
     }
+
+    if (!grow)
+        return TextureHandle{};
 
     // If we have not found an existing atlas to put the texture, need to create
     // a new atlas

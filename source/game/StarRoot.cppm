@@ -26,6 +26,7 @@ import star.root_base;
 import star.engine_kernel;
 import star.execution;
 import star.resource_loader;
+import star.resource_budget;
 import star.task;
 import star.configuration;
 import star.random;
@@ -183,6 +184,12 @@ public:
     [[nodiscard]] ListenerSubscription subscribe_validation(std::weak_ptr<Listener> validator);
 
     [[nodiscard]] std::expected<void, StarException> hot_reload();
+    ResourceBudget const& resource_budget() const noexcept {
+        return settings_.assetsSettings.budget;
+    }
+    std::shared_ptr<ResourceLedger> resource_ledger() const {
+        return resourceLedger_;
+    }
 
     // Translates the given path to be relative to the configured storage
     // location.
@@ -347,6 +354,7 @@ private:
     EngineKernel kernel_;
 
     Settings settings_;
+    std::shared_ptr<ResourceLedger> resourceLedger_ = std::make_shared<ResourceLedger>();
 
     std::mutex modStorageMutex_;
     std::unique_ptr<ModStorage> modStorage_;

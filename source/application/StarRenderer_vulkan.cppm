@@ -4,6 +4,7 @@ struct ImDrawData;
 import std;
 import star.format;
 import star.renderer;
+import star.resource_budget;
 import star.logging;
 import star.json;
 import star.string;
@@ -31,6 +32,8 @@ public:
     void shutdown_gui();
 
     Vec2U screen_size() const override;
+    std::expected<void, StarException>
+    set_resource_budget(ResourceBudget const&, std::shared_ptr<ResourceLedger>) override;
     std::expected<void, StarException> load_config(Json const&) override;
     std::expected<void, StarException> load_effect_config(String const&, Json const&,
                                                           StringMap<String> const&) override;

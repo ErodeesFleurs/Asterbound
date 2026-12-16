@@ -44,6 +44,7 @@ import star.directives;
 import star.text;
 import star.asset_path;
 import star.content_runtime;
+import star.resource_budget;
 import star.set;
 import star.audio;
 import star.map;
@@ -652,6 +653,10 @@ std::expected<void, StarException> ClientApplication::application_init_() {
 std::expected<void, StarException> ClientApplication::render_init_() {
     auto binding = root_->content().pin();
     auto const& renderer = this->renderer();
+    if (auto budget =
+            renderer->set_resource_budget(root_->resource_budget(), root_->resource_ledger());
+        !budget)
+        return budget;
     auto reloaded = render_reload_();
     if (!reloaded)
         return std::unexpected(std::move(reloaded.error()));

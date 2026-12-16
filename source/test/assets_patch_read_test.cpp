@@ -15,6 +15,7 @@ import star.json;
 import star.list;
 import star.logging;
 import star.packed_asset_source;
+import star.resource_budget;
 import star.root;
 import star.set;
 import star.string;
@@ -134,6 +135,109 @@ write_patch_provider(String const& directory,
     return {};
 }
 }  // namespace
+
+const GameTestRegistration INHERITED_PATCH_READS(
+    "AssetsPatchReadTest", "InheritedSelectorsReplayNestedReadsAndRejectStatefulResults",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto base = File::relative_to(*directory, "base");
+        ASSERT_TRUE(write_patch_provider(
+            base,
+            {{"preload.config", "[]"},
+             {"target.json", R"({"state":{"key":"original"}})"},
+             {"target.json.patch",
+              R"(["/source.json:chosen",{"op":"replace","path":"/state/key","value":"patched"}])"},
+             {"source.json", "{}"},
+             {"source.json.patch",
+              R"(["/leaf.json:value",{"op":"add","path":"/chosen","value":true}])"},
+             {"leaf.json", R"({"value":true})"},
+             {"seed.json", "{}"},
+             {"dynamic.json", "{}"},
+             {"derived.json", "{}"},
+             {"derived.json.patch",
+              R"(["/dynamic.json:ordinal",{"op":"add","path":"/ok","value":true}])"},
+             {"shared.lua", R"(
+                 local ordinal = 0
+                 function patch(data)
+                   ordinal = ordinal + 1
+                   data.ordinal = ordinal
+                   return data
+                 end
+             )"},
+             {"zz.patchlist",
+              R"([{"paths":["/seed.json","/dynamic.json"],"patches":["/shared.lua"]}])"}}));
+        auto& host = fixture.root();
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto discover = [&] {
+            return Assets::create_discovered(logger, host.random(), host.log_map(), {}, {}, {base},
+                                             true);
+        };
+        auto first = discover();
+        ASSERT_TRUE(first) << first.error().what();
+        auto original = (*first)->json("/target.json:state");
+        ASSERT_TRUE(original) << original.error().what();
+        EXPECT_EQ(original->get_string("key"), "patched");
+        ASSERT_TRUE((*first)->json("/seed.json"));
+        auto derived = (*first)->json("/derived.json");
+        ASSERT_TRUE(derived);
+        EXPECT_EQ((*first)->json("/dynamic.json:ordinal"), Json(2));
+
+        auto second = discover();
+        ASSERT_TRUE(second) << second.error().what();
+        auto unchanged = AssetChanges::between(**first, **second, {});
+        ASSERT_TRUE(unchanged);
+        auto reused = (*second)->inherit_cache(**first, *unchanged);
+        EXPECT_GT(reused.reusedJson, 0u);
+        AssetReads inputs;
+        {
+            AssetReadScope capture(inputs);
+            auto inherited = (*second)->json("/target.json:state");
+            ASSERT_TRUE(inherited);
+            auto before = original->object_ptr();
+            auto after = inherited->object_ptr();
+            ASSERT_TRUE(before && after);
+            EXPECT_EQ(*after, *before);
+        }
+        EXPECT_EQ(inputs.paths, (StringSet{"/target.json", "/target.json.patch", "/source.json",
+                                           "/source.json.patch", "/leaf.json"}));
+        EXPECT_FALSE(inputs.generationLocal);
+        // The chunk must start from scratch, even through a declarative patch.
+        AssetReads dynamic;
+        {
+            AssetReadScope capture(dynamic);
+            auto rebuilt = (*second)->json("/derived.json");
+            ASSERT_TRUE(rebuilt);
+            auto before = derived->object_ptr();
+            auto after = rebuilt->object_ptr();
+            ASSERT_TRUE(before && after);
+            EXPECT_NE(*after, *before);
+            EXPECT_EQ(rebuilt->get_bool("ok"), true);
+        }
+        EXPECT_TRUE(dynamic.generationLocal);
+        EXPECT_EQ((*second)->json("/dynamic.json:ordinal"), Json(1));
+
+        // The previously inherited selector must still depend on the leaf.
+        auto leaf = File::relative_to(base, "leaf.json");
+        ASSERT_TRUE(File::write_file(String("invalid"), leaf));
+        auto third = discover();
+        ASSERT_TRUE(third);
+        auto broken = AssetChanges::between(**second, **third, {});
+        ASSERT_TRUE(broken);
+        (*third)->inherit_cache(**second, *broken);
+        EXPECT_EQ((*third)->json("/target.json:state.key"), Json("original"));
+        EXPECT_FALSE((*third)->json("/leaf.json"));
+        EXPECT_EQ((*second)->json("/target.json:state.key"), Json("patched"));
+        ASSERT_TRUE(File::write_file(String(R"({"value":true})"), leaf));
+        auto fourth = discover();
+        ASSERT_TRUE(fourth);
+        auto repaired = AssetChanges::between(**third, **fourth, {});
+        ASSERT_TRUE(repaired);
+        (*fourth)->inherit_cache(**third, *repaired);
+        EXPECT_EQ((*fourth)->json("/target.json:state.key"), Json("patched"));
+    });
 
 const GameTestRegistration QUEUED_PATCH_READS(
     "AssetsPatchReadTest", "QueuedSelectorsReplayNestedAndSharedChunkReads", [](GameTest& fixture) {

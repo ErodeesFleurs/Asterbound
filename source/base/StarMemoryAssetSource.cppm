@@ -114,9 +114,10 @@ auto MemoryAssetSource::checked_view_(String const& path) const
     if (!entry)
         return std::unexpected(std::move(entry.error()));
     auto const& owner = entry->get();
-    auto bytes = std::holds_alternative<std::shared_ptr<ByteArray const>>(owner)
-                     ? std::as_bytes(std::get<std::shared_ptr<ByteArray const>>(owner)->span())
-                     : std::as_bytes(std::get<std::shared_ptr<Image const>>(owner)->span());
+    auto bytes =
+        std::holds_alternative<std::shared_ptr<AssetBlob const>>(owner)
+            ? std::as_bytes(std::get<std::shared_ptr<AssetBlob const>>(owner)->bytes.span())
+            : std::as_bytes(std::get<std::shared_ptr<Image const>>(owner)->span());
     if (!std::in_range<StreamOffset>(bytes.size()))
         return std::unexpected(
             AssetSourceException::format("Requested file '{}' is too large to open", path));
@@ -200,7 +201,8 @@ bool MemoryAssetSource::erase(String const& path) {
 }
 
 void MemoryAssetSource::set(String const& path, ByteArray data) {
-    files_[path] = std::make_shared<ByteArray const>(std::move(data));
+    auto hash = ContentHash::of(data.span());
+    files_[path] = std::make_shared<AssetBlob const>(std::move(data), hash);
 }
 
 void MemoryAssetSource::set(String const& path, Image const& image) {

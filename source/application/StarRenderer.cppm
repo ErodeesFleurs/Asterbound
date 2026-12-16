@@ -6,6 +6,7 @@ import star.string;
 import star.list;
 
 import star.image;
+import star.resource_budget;
 import star.bi_map;
 import star.ref_ptr;
 import star.type_identity;
@@ -152,6 +153,45 @@ public:
     [[nodiscard]] virtual std::expected<TexturePtr, StarException> create(Image const& texture) = 0;
 };
 
+// Logical pixel payloads are charged once per cached texture, independently
+// of the atlas pages that back them. Only the cache owner updates this object.
+class TextureCacheUsage {
+public:
+    enum class Kind { Texture, Glyph };
+
+    TextureCacheUsage(std::shared_ptr<ResourceLedger> ledger, Kind kind);
+    TextureCacheUsage(TextureCacheUsage const&) = delete;
+    TextureCacheUsage& operator=(TextureCacheUsage const&) = delete;
+    ~TextureCacheUsage();
+
+    void hit() noexcept {
+        ++events_.hits;
+    }
+    void miss() noexcept {
+        ++events_.misses;
+    }
+    std::uint64_t bytes() const noexcept {
+        return bytes_;
+    }
+    // Other caches sharing the same ledger consume the same allowance.
+    std::uint64_t allowance(ResourceBudget const& budget) const;
+    void retain(std::uint64_t bytes);
+    void evict(std::uint64_t bytes);
+    // Publish hit counters and removals in bulk at the cleanup boundary.
+    void publish();
+    void clear();
+private:
+    ResourceUsage charge_(std::uint64_t bytes) const;
+
+    std::shared_ptr<ResourceLedger> ledger_;
+    Kind kind_;
+    std::uint64_t bytes_ = 0;
+    std::uint64_t published_ = 0;
+    ResourceUsage events_;
+};
+
+std::uint64_t texture_payload_bytes(Image const& image) noexcept;
+
 class RenderBuffer {
 public:
     virtual ~RenderBuffer() = default;
@@ -233,15 +273,18 @@ public:
     virtual Vec2U screen_size() const = 0;
 
     [[nodiscard]] std::uint64_t surface_effect_revision() const {
-        return surfaceCulling_.revision;
+        return surfaceCulling.revision;
     }
 
     // Skipping captures is safe only if all their consumers opt into the same
     // visibility, reflection and direct-light rules.
     [[nodiscard]] bool can_cull_surface_passes(bool water) const {
-        return surfaceCulling_.world &&
-               (!water || (surfaceCulling_.reflection && surfaceCulling_.water));
+        return surfaceCulling.world &&
+               (!water || (surfaceCulling.reflection && surfaceCulling.water));
     }
+
+    [[nodiscard]] virtual std::expected<void, StarException>
+    set_resource_budget(ResourceBudget const& budget, std::shared_ptr<ResourceLedger> ledger) = 0;
 
     [[nodiscard]] virtual std::expected<void, StarException> load_config(Json const& config) = 0;
 
@@ -304,10 +347,10 @@ protected:
         bool reflection = false;
         bool water = false;
     };
-    SurfaceCulling surfaceCulling_;
+    SurfaceCulling surfaceCulling;
 
-    void inherit_surface_culling_(Renderer const& backend) {
-        surfaceCulling_ = backend.surfaceCulling_;
+    void inherit_surface_culling(Renderer const& backend) {
+        surfaceCulling = backend.surfaceCulling;
     }
 };
 
@@ -337,6 +380,8 @@ using ::Star::legacy_shader_source_fingerprint;
 using ::Star::Texture;
 using ::Star::TexturePtr;
 using ::Star::TextureGroup;
+using ::Star::TextureCacheUsage;
+using ::Star::texture_payload_bytes;
 using ::Star::RenderBuffer;
 using ::Star::Renderer;
 using ::Star::NativeRenderer;

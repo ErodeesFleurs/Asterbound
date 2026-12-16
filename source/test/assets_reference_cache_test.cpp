@@ -1,5 +1,8 @@
 import std;
 import star.algorithm;
+import star.asset_changes;
+import star.asset_dependencies;
+import star.audio;
 import star.assets;
 import star.asset_path;
 import star.buffer;
@@ -14,13 +17,16 @@ import star.font;
 import star.image;
 import star.image_metadata_database;
 import star.io_device;
+import star.json;
 import star.line;
 import star.list;
 import star.logging;
 import star.matrix3;
 import star.poly;
 import star.rect;
+import star.resource_budget;
 import star.root;
+import star.set;
 import star.string;
 import star.vector;
 
@@ -240,6 +246,239 @@ const GameTestRegistration
         auto poly = Drawable::make_poly(PolyF(RectF(-1, 2, 6, 7)), sprite.color, {2, 3});
         EXPECT_EQ(poly.local_bound_box(metadata, false), RectF(-1, 2, 6, 7));
         EXPECT_EQ(poly.bound_box(metadata, false), RectF(1, 5, 8, 10));
+    });
+
+const GameTestRegistration ASSETS_INHERIT_FRAME_INPUTS(
+    "AssetsTest", "InheritedImagesTrackFrameProbesReferencesAndFallbacks", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
+        ASSERT_TRUE(
+            File::write_file(String(R"({"frameList":{"all":[0,0,2,2]},"aliases":{"part":"all"}})"),
+                             File::relative_to(*directory, "default.frames")));
+        auto& host = fixture.root();
+        auto settings = reference_cache_settings();
+        settings.missingImage = "/ordinary.png";
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto discover = [&] {
+            return Assets::create_discovered(logger, host.random(), host.log_map(), settings, {},
+                                             {*directory}, true);
+        };
+        auto first = discover();
+        ASSERT_TRUE(first) << first.error().what();
+        AssetPath const path("/base.png:part?blendmult=/red.png");
+        auto red = (*first)->image(path);
+        ASSERT_TRUE(red);
+        EXPECT_EQ((*red)->get32(0, 0), Vec4B(255, 0, 0, 255));
+        auto missing = (*first)->image("/missing.png");
+        ASSERT_TRUE(missing);
+        EXPECT_EQ((*missing)->size(), Vec2U(1, 1));
+        auto second = discover();
+        ASSERT_TRUE(second);
+        auto unchanged = AssetChanges::between(**first, **second, {});
+        ASSERT_TRUE(unchanged);
+        auto reused = (*second)->inherit_cache(**first, *unchanged);
+        EXPECT_GT(reused.reusedImages, 0u);
+        AssetReads inputs;
+        {
+            AssetReadScope capture(inputs);
+            EXPECT_EQ((*second)->try_image(path), *red);
+        }
+        EXPECT_TRUE(inputs.paths.contains("/default.frames"));
+        EXPECT_TRUE(inputs.paths.contains("/base.frames"));
+        EXPECT_TRUE(inputs.paths.contains("/red.frames"));
+        EXPECT_TRUE(inputs.paths.contains("/red.png"));
+        auto fallback = (*second)->try_image("/missing.png");
+        ASSERT_TRUE(fallback);
+        EXPECT_FALSE(*fallback);
+        ASSERT_TRUE((*second)->image("/missing.png"));
+
+        auto green = File::read_file(File::relative_to(*directory, "green.png"));
+        ASSERT_TRUE(green);
+        for (auto const& name : {String("red.png"), String("missing.png")})
+            ASSERT_TRUE(File::write_file(*green, File::relative_to(*directory, name)));
+        auto third = discover();
+        ASSERT_TRUE(third);
+        auto changed = AssetChanges::between(**second, **third, {});
+        ASSERT_TRUE(changed);
+        (*third)->inherit_cache(**second, *changed);
+        auto result = (*third)->image(path);
+        ASSERT_TRUE(result);
+        EXPECT_EQ((*result)->get32(1, 1), Vec4B(0, 255, 0, 255));
+        auto repaired = (*third)->image("/missing.png");
+        ASSERT_TRUE(repaired);
+        EXPECT_EQ((*repaired)->size(), Vec2U(2, 2));
+        EXPECT_EQ((*red)->get32(1, 1), Vec4B(255, 0, 0, 255));
+
+        ASSERT_TRUE(File::write_file(String(R"({"frameList":{"part":[0,0,1,2]}})"),
+                                     File::relative_to(*directory, "base.frames")));
+        auto fourth = discover();
+        ASSERT_TRUE(fourth);
+        auto addedFrame = AssetChanges::between(**third, **fourth, {});
+        ASSERT_TRUE(addedFrame);
+        (*fourth)->inherit_cache(**third, *addedFrame);
+        auto narrower = (*fourth)->image(path);
+        ASSERT_TRUE(narrower);
+        EXPECT_EQ((*narrower)->size(), Vec2U(1, 2));
+        EXPECT_EQ((*result)->size(), Vec2U(2, 2));
+    });
+
+const GameTestRegistration ASSETS_INHERIT_PRELOAD_POLICY(
+    "AssetsTest", "InheritedCacheKeepsDestinationPreloadsAndPendingRequests",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
+        auto& host = fixture.root();
+        auto settings = reference_cache_settings();
+        settings.assetTimeToLive = 3600;
+        settings.budget.imageBytes = 0;
+        auto discover = [&] {
+            return Assets::create_discovered(host.logger(), host.random(), host.log_map(), settings,
+                                             {}, {*directory}, true);
+        };
+        auto preload = File::relative_to(*directory, "preload.config");
+        ASSERT_TRUE(
+            File::write_file(String(R"([{"type":"image","path":"/ordinary.png"}])"), preload));
+        auto previous = discover();
+        ASSERT_TRUE(previous);
+        ASSERT_TRUE((*previous)->image("/base.png"));
+        ASSERT_TRUE((*previous)->image("/red.png"));
+        ASSERT_TRUE(File::write_file(String(R"([{"type":"image","path":"/base.png"}])"), preload));
+        auto current = discover();
+        ASSERT_TRUE(current);
+        auto base = (*current)->try_image("/base.png");
+        ASSERT_TRUE(base && *base);
+        ASSERT_TRUE((*current)->queue_images(StringList{"/red.png"}));
+        auto changes = AssetChanges::between(**previous, **current, {});
+        ASSERT_TRUE(changes);
+        (*current)->inherit_cache(**previous, *changes);
+        EXPECT_EQ((*current)->try_image("/base.png"), *base);
+        auto pending = (*current)->try_image("/red.png");
+        ASSERT_TRUE(pending);
+        EXPECT_FALSE(*pending);
+        auto inherited = (*current)->try_image("/ordinary.png");
+        ASSERT_TRUE(inherited && *inherited);
+        EXPECT_EQ((*previous)->try_image("/ordinary.png"), *inherited);
+        std::weak_ptr<Image const> oldPin = *inherited;
+        std::weak_ptr<Image const> newPin = *base;
+        inherited->reset();
+        base->reset();
+        previous->reset();
+        (*current)->cleanup();
+        EXPECT_TRUE(oldPin.expired());
+        EXPECT_FALSE(newPin.expired());
+        EXPECT_EQ((*current)->cache_usage().imageBytes, 16u);
+    });
+
+const GameTestRegistration ASSETS_CACHE_PRESSURE(
+    "AssetsTest", "CachePressureTrimsLeastRecentAndRespectsPreloads", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
+        auto preload = File::relative_to(*directory, "preload.config");
+        ASSERT_TRUE(
+            File::write_file(String(R"([{"type":"image","path":"/ordinary.png"}])"), preload));
+        auto settings = reference_cache_settings();
+        settings.assetTimeToLive = 3600;
+        settings.budget.imageBytes = 20;
+        auto assets = reference_cache_assets(fixture, *directory, settings);
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto& cache = **assets;
+        auto before = cache.cache_usage();
+        EXPECT_EQ(before.imageBytes, 4u);
+        std::weak_ptr<Image const> first, second;
+        observe_image(cache, "/red.png", {2, 2}, {255, 0, 0, 255}, first);
+        observe_image(cache, "/green.png", {2, 2}, {0, 255, 0, 255}, second);
+        EXPECT_EQ(cache.image("/red.png"), first.lock());
+        auto loaded = cache.cache_usage();
+        EXPECT_EQ(loaded.hits, before.hits + 1);
+        EXPECT_EQ(loaded.misses, before.misses + 2);
+        EXPECT_EQ(loaded.imageBytes, 36u);
+        cache.cleanup();
+        EXPECT_TRUE(second.expired());
+        EXPECT_FALSE(first.expired());
+        EXPECT_EQ(cache.cache_usage().imageBytes, 20u);
+        EXPECT_EQ(cache.cache_usage().evictions, loaded.evictions + 1);
+        auto held = cache.image("/large.png");
+        ASSERT_TRUE(held);
+        cache.cleanup();
+        EXPECT_TRUE(first.expired());
+        EXPECT_EQ(cache.cache_usage().imageBytes, 28u);
+        EXPECT_EQ(cache.try_image("/large.png"), *held);
+        held->reset();
+        cache.cleanup();
+        EXPECT_EQ(cache.cache_usage().imageBytes, 4u);
+        auto ordinary = cache.try_image("/ordinary.png");
+        ASSERT_TRUE(ordinary && *ordinary);
+    });
+
+const GameTestRegistration ASSETS_ZERO_BUDGET_PINS(
+    "AssetsTest", "ZeroBudgetsReleaseRawJsonAudioAndFontAfterLastPin", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto& host = fixture.root();
+        auto source = host.assets();
+        ASSERT_TRUE(source);
+        auto fontBytes = (*source)->bytes("/font/unifont.woff2");
+        ASSERT_TRUE(fontBytes);
+        ASSERT_TRUE(File::write_file(**fontBytes, File::relative_to(*directory, "sample.woff2")));
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(File::write_file(String(R"({"value":{"n":123}})"),
+                                     File::relative_to(*directory, "data.json")));
+        constexpr std::array<unsigned char, 48> WAV{'R',  'I',  'F', 'F', 40,   0,    0,    0,
+                                                    'W',  'A',  'V', 'E', 'f',  'm',  't',  ' ',
+                                                    16,   0,    0,   0,   1,    0,    1,    0,
+                                                    0x40, 0x1f, 0,   0,   0x80, 0x3e, 0,    0,
+                                                    2,    0,    16,  0,   'd',  'a',  't',  'a',
+                                                    4,    0,    0,   0,   0x34, 0x12, 0xfe, 0xff};
+        auto wave = std::bit_cast<std::array<char, WAV.size()>>(WAV);
+        ASSERT_TRUE(File::write_file(std::span<char const>(wave),
+                                     File::relative_to(*directory, "sample.wav")));
+        Assets::Settings settings{};
+        settings.assetTimeToLive = 3600;
+        settings.budget.rawBytes = settings.budget.jsonBytes = settings.budget.audioBytes =
+            settings.budget.fontBytes = 0;
+        auto assets = Assets::create_discovered(host.logger(), host.random(), host.log_map(),
+                                                settings, {}, {*directory}, true);
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto& cache = **assets;
+        cache.cleanup();
+        {
+            auto raw = cache.bytes("/data.json");
+            auto json = cache.json("/data.json");
+            auto audio = cache.audio("/sample.wav");
+            auto font = cache.font("/sample.woff2");
+            ASSERT_TRUE(raw);
+            ASSERT_TRUE(json);
+            ASSERT_TRUE(audio);
+            ASSERT_TRUE(font);
+            auto clone = (*font)->clone();
+            ASSERT_TRUE(clone);
+            font->reset();
+            cache.cleanup();
+            auto held = cache.cache_usage();
+            EXPECT_EQ(held.rawBytes, (*raw)->capacity());
+            EXPECT_GT(held.jsonBytes, (*raw)->size());
+            EXPECT_GE(held.audioBytes, 4u);
+            EXPECT_GE(held.fontBytes, (*fontBytes)->size());
+            EXPECT_EQ(cache.bytes("/data.json"), *raw);
+            EXPECT_EQ(cache.audio("/sample.wav"), *audio);
+            EXPECT_EQ(cache.json("/data.json:value.n"), Json(123));
+            EXPECT_TRUE((*clone)->exists('A'));
+        }
+        cache.cleanup();
+        auto released = cache.cache_usage();
+        EXPECT_EQ(released.rawBytes, 0u);
+        EXPECT_EQ(released.jsonBytes, 0u);
+        EXPECT_EQ(released.audioBytes, 0u);
+        EXPECT_EQ(released.fontBytes, 0u);
     });
 
 const GameTestRegistration ASSETS_REFERENCE_CACHE_RETAINS_BLEND_AND_MASK(

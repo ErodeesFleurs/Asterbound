@@ -12,6 +12,7 @@ import std;
 import star.renderer_vulkan;
 import star.vulkan_output_shader;
 import star.renderer;
+import star.resource_budget;
 import star.logging;
 import star.format;
 import star.string;
@@ -67,6 +68,33 @@ std::unexpected<StarException> vkError(std::string_view operation, VkResult resu
             return std::unexpected(std::move(operationResult.error()));                            \
     } while (false)
 
+// Only native handles cross this boundary, never an owner of Device. A final
+// release can enqueue them only after all retained geometry and frame pins
+// have gone away. Frame::reset drops those pins after waiting for its fence.
+struct ImageStorage {
+    VkImage handle = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageView sampledView = VK_NULL_HANDLE;
+    VkImageView srgbView = VK_NULL_HANDLE;
+    std::uint64_t textureBytes = 0;
+    std::uint64_t atlasBytes = 0;
+};
+struct BufferStorage {
+    VkBuffer handle;
+    VmaAllocation allocation;
+    bool mapped;
+};
+struct PipelineStorage {
+    VkPipeline pipeline;
+};
+struct EffectStorage {
+    VkPipelineLayout layout;
+    VkDescriptorSetLayout descriptors;
+    std::array<VkShaderModule, 4> shaders;
+};
+using RetiredStorage = std::variant<ImageStorage, BufferStorage, PipelineStorage, EffectStorage>;
+
 struct Device {
     VkInstance instance = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
@@ -81,6 +109,81 @@ struct Device {
     bool swapchainColorspace = false;
     bool hdrMetadata = false;
     std::array<VkSampler, 4> samplers{};
+    ResourceBudget budget;
+    std::shared_ptr<ResourceLedger> ledger;
+    std::uint64_t textureBytes = 0;
+    std::uint64_t atlasBytes = 0;
+    std::deque<RetiredStorage> pending;
+    bool shuttingDown = false;
+
+    ResourceUsage residency() const {
+        return {.textureBytes = textureBytes,
+                .atlasBytes = atlasBytes,
+                .pendingRetirements = pending.size()};
+    }
+
+    void charge(ImageStorage& image, std::uint64_t textures, std::uint64_t atlases) {
+        image.textureBytes = textures;
+        image.atlasBytes = atlases;
+        textureBytes += textures;
+        atlasBytes += atlases;
+        if (ledger)
+            ledger->add({.textureBytes = textures, .atlasBytes = atlases});
+    }
+
+    void destroy(ImageStorage const& image) {
+        for (auto view : {image.sampledView, image.srgbView, image.view})
+            if (view)
+                vkDestroyImageView(logical, view, nullptr);
+        vmaDestroyImage(allocator, image.handle, image.allocation);
+        textureBytes -= image.textureBytes;
+        atlasBytes -= image.atlasBytes;
+        if (ledger && (image.textureBytes || image.atlasBytes))
+            ledger->remove({.textureBytes = image.textureBytes, .atlasBytes = image.atlasBytes});
+    }
+    void destroy(BufferStorage const& buffer) {
+        if (buffer.mapped)
+            vmaUnmapMemory(allocator, buffer.allocation);
+        vmaDestroyBuffer(allocator, buffer.handle, buffer.allocation);
+    }
+    void destroy(PipelineStorage const& pipeline) {
+        vkDestroyPipeline(logical, pipeline.pipeline, nullptr);
+    }
+    void destroy(EffectStorage const& effect) {
+        if (effect.layout)
+            vkDestroyPipelineLayout(logical, effect.layout, nullptr);
+        if (effect.descriptors)
+            vkDestroyDescriptorSetLayout(logical, effect.descriptors, nullptr);
+        for (auto shader : effect.shaders)
+            if (shader)
+                vkDestroyShaderModule(logical, shader, nullptr);
+    }
+
+    void defer(RetiredStorage storage) {
+        // After the renderer drains, externally held textures can still own
+        // this device. There will be no more frames to service their queue.
+        if (shuttingDown) {
+            std::visit([&](auto const& item) { destroy(item); }, storage);
+            if (ledger)
+                ledger->add({.retired = 1});
+            return;
+        }
+        pending.push_back(std::move(storage));
+        if (ledger)
+            ledger->add({.pendingRetirements = 1});
+    }
+
+    void collect(std::size_t limit) {
+        auto count = std::min(limit, pending.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            std::visit([&](auto const& item) { destroy(item); }, pending.front());
+            pending.pop_front();
+        }
+        if (ledger && count) {
+            ledger->remove({.pendingRetirements = count});
+            ledger->add({.retired = count});
+        }
+    }
 
     Result<VkSampler> sampler_for(TextureAddressing addressing, TextureFiltering filtering) {
         // Image creation, including atlas allocation, runs on the native renderer thread.
@@ -125,10 +228,8 @@ struct Buffer {
     // Mapped memory is an unavoidable Vulkan C ABI boundary, never a borrowed API.
     void* mapped = nullptr;
     ~Buffer() {
-        if (mapped)
-            vmaUnmapMemory(device->allocator, allocation);
         if (allocation)
-            vmaDestroyBuffer(device->allocator, handle, allocation);
+            device->defer(BufferStorage{handle, allocation, mapped != nullptr});
     }
 };
 Result<std::shared_ptr<Buffer>> make_buffer(std::shared_ptr<Device> const& device,
@@ -159,13 +260,8 @@ struct Upload {
     Vec2U size;
     std::vector<std::uint8_t> bytes;
 };
-struct GpuImage {
+struct GpuImage : ImageStorage {
     std::shared_ptr<Device> device;
-    VkImage handle = VK_NULL_HANDLE;
-    VmaAllocation allocation = VK_NULL_HANDLE;
-    VkImageView view = VK_NULL_HANDLE;
-    VkImageView sampledView = VK_NULL_HANDLE;
-    VkImageView srgbView = VK_NULL_HANDLE;
     bool opaque = false;
     VkSampler sampler = VK_NULL_HANDLE;
     Vec2U size;
@@ -175,15 +271,13 @@ struct GpuImage {
     TextureFiltering filtering = TextureFiltering::Nearest;
     TextureAddressing addressing = TextureAddressing::Clamp;
     std::vector<Upload> pending;
+    std::uint64_t payload_bytes() const {
+        return std::uint64_t(size[0]) * size[1] *
+               (format == VK_FORMAT_R32G32B32A32_SFLOAT ? 16 : 4);
+    }
     ~GpuImage() {
-        if (sampledView)
-            vkDestroyImageView(device->logical, sampledView, nullptr);
-        if (srgbView)
-            vkDestroyImageView(device->logical, srgbView, nullptr);
-        if (view)
-            vkDestroyImageView(device->logical, view, nullptr);
         if (allocation)
-            vmaDestroyImage(device->allocator, handle, allocation);
+            device->defer(static_cast<ImageStorage const&>(*this));
     }
 };
 Result<std::shared_ptr<GpuImage>> make_image(std::shared_ptr<Device> const& device, Vec2U size,
@@ -358,13 +452,28 @@ struct Atlas final : TextureAtlasSet<std::shared_ptr<GpuImage>> {
     }
     std::shared_ptr<Device> device;
     TextureFiltering filter;
+    Result<TextureHandle> allocate(Image const& image) {
+        if (!fits_texture(image.size()))
+            return TextureHandle{};
+        auto side = atlas_texture_size()[0];
+        auto bytes = std::uint64_t(side) * side * 4;
+        auto limit = device->budget.atlasBytes;
+        auto used = device->ledger ? device->ledger->usage().atlasBytes : device->atlasBytes;
+        if (used > limit)
+            return TextureHandle{};
+        bool grow = bytes <= limit - used;
+        return place_texture_(image, true, Placement::Fixed, grow);
+    }
     Result<std::shared_ptr<GpuImage>> create_atlas_texture(Vec2U const& size,
                                                            PixelFormat format) override {
         auto gpuFormat = format == PixelFormat::RGB_F || format == PixelFormat::RGBA_F
                              ? VK_FORMAT_R32G32B32A32_SFLOAT
                              : VK_FORMAT_R8G8B8A8_UNORM;
-        return make_image(device, size, gpuFormat, VK_SAMPLE_COUNT_1_BIT, TextureAddressing::Clamp,
-                          filter);
+        auto image = make_image(device, size, gpuFormat, VK_SAMPLE_COUNT_1_BIT,
+                                TextureAddressing::Clamp, filter);
+        if (image)
+            device->charge(**image, 0, (*image)->payload_bytes());
+        return image;
     }
     // The atlas container erases its owning handle after this callback. The
     // image's destructor releases Vulkan storage once GPU frame pins retire.
@@ -390,6 +499,7 @@ VkTexture::~VkTexture() {
         auto freed = atlas->free_texture(allocation);
         if (!freed)
             EmergencyLog::error("Vulkan atlas release: {}", freed.error().what());
+        atlas->release_empty_atlases();
     }
 }
 struct VkTextureGroup final : TextureGroup {
@@ -400,16 +510,18 @@ struct VkTextureGroup final : TextureGroup {
     Result<TexturePtr> create(Image const& pixels) override {
         auto texture = make_ref<VkTexture>();
         texture->dimensions = pixels.size();
-        if (!atlas->fits_texture(pixels.size())) {
+        auto allocation = atlas->allocate(pixels);
+        if (!allocation)
+            return std::unexpected(std::move(allocation.error()));
+        // A full page budget must not drop the draw or displace a pinned cell.
+        // The logical payload is already charged by the owning texture cache.
+        if (!*allocation) {
             auto image = image_from_pixels(atlas->device, ImageView(pixels),
                                            TextureAddressing::Clamp, filtering());
             if (!image)
                 return std::unexpected(std::move(image.error()));
             texture->image = std::move(*image);
         } else {
-            auto allocation = atlas->add_texture(pixels, true, Atlas::Placement::Fixed);
-            if (!allocation)
-                return std::unexpected(std::move(allocation.error()));
             texture->image = (*allocation)->atlas_texture();
             texture->offset = (*allocation)->atlas_texture_coordinates().min();
             texture->atlas = atlas;
@@ -651,19 +763,14 @@ struct Effect {
     bool emissionReader = false;
     ~Effect() {
         for (auto const& [key, pipeline] : pipelines)
-            vkDestroyPipeline(device->logical, pipeline, nullptr);
-        if (layout)
-            vkDestroyPipelineLayout(device->logical, layout, nullptr);
-        if (descriptors)
-            vkDestroyDescriptorSetLayout(device->logical, descriptors, nullptr);
-        if (vertex)
-            vkDestroyShaderModule(device->logical, vertex, nullptr);
-        if (fragment)
-            vkDestroyShaderModule(device->logical, fragment, nullptr);
-        if (emissionWriter && emissionWriter->vertex)
-            vkDestroyShaderModule(device->logical, emissionWriter->vertex, nullptr);
-        if (emissionWriter && emissionWriter->fragment)
-            vkDestroyShaderModule(device->logical, emissionWriter->fragment, nullptr);
+            device->defer(PipelineStorage{pipeline});
+        EffectStorage storage{layout, descriptors, {vertex, fragment}};
+        if (emissionWriter) {
+            storage.shaders[2] = emissionWriter->vertex;
+            storage.shaders[3] = emissionWriter->fragment;
+        }
+        if (layout || descriptors || vertex || fragment || emissionWriter)
+            device->defer(storage);
     }
 };
 struct Target {
@@ -931,6 +1038,8 @@ struct VulkanRenderer::FrameCapture {
 VulkanRenderer::State::~State() {
     if (device->logical)
         vkDeviceWaitIdle(device->logical);
+    device->shuttingDown = true;
+    device->collect(device->pending.size());
     if (gui)
         ImGui_ImplVulkan_Shutdown();
     active.reset();
@@ -2578,6 +2687,21 @@ Result<void> VulkanRenderer::set_v_sync_enabled(bool enabled) {
     state_->dirtySwapchain = true;
     return {};
 }
+Result<void> VulkanRenderer::set_resource_budget(ResourceBudget const& budget,
+                                                 std::shared_ptr<ResourceLedger> ledger) {
+    if (!ledger || !budget.retirePerFrame)
+        return std::unexpected(RendererException("Invalid Vulkan resource budget or ledger"));
+    auto& device = *state_->device;
+    if (device.ledger != ledger) {
+        auto residency = device.residency();
+        if (device.ledger)
+            device.ledger->remove(residency);
+        device.ledger = std::move(ledger);
+        device.ledger->add(residency);
+    }
+    device.budget = budget;
+    return {};
+}
 Result<void> VulkanRenderer::load_config(Json const& config) {
     RENDER_REQUIRE(state_->flush());
     return state_->rebuild_targets(config);
@@ -2727,10 +2851,11 @@ Result<void> VulkanRenderer::set_effect_texture(String const& name, ImageView co
                                 texture.addressing, texture.filtering);
         if (!image)
             return std::unexpected(std::move(image.error()));
+        state_->device->charge(**image, (*image)->payload_bytes(), 0);
         selected = std::move(*image);
     }
     RENDER_REQUIRE(state_->replace_pixels(selected, pixels));
-    if (texture.image != selected && matches(texture.image))
+    if (state_->device->budget.textureBytes && texture.image != selected && matches(texture.image))
         texture.reusable.push_back(std::move(texture.image));
     texture.image = std::move(selected);
     return {};
@@ -2759,6 +2884,7 @@ Result<TexturePtr> VulkanRenderer::create_texture(Image const& pixels, TextureAd
     auto image = image_from_pixels(state_->device, ImageView(pixels), addressing, filtering);
     if (!image)
         return std::unexpected(std::move(image.error()));
+    state_->device->charge(**image, (*image)->payload_bytes(), 0);
     auto texture = make_ref<VkTexture>();
     texture->dimensions = pixels.size();
     texture->image = std::move(*image);
@@ -2854,6 +2980,11 @@ VulkanRenderer::create_texture_group(TextureGroupSize size, TextureFiltering fil
                  : size == TextureGroupSize::Medium ? 128u
                                                     : 64u;
     cells = std::min(cells, maximum / 16);
+    // Smaller budgets can still pack small sprites. Below one cell, allocate
+    // standalone images instead of rounding the page up past the budget.
+    while (cells > 1 &&
+           std::uint64_t(cells) * cells * 16 * 16 * 4 > state_->device->budget.atlasBytes)
+        cells /= 2;
     if (!cells)
         return std::unexpected(
             RendererException("Vulkan device cannot allocate texture atlas cells"));
@@ -2917,6 +3048,21 @@ Result<void> VulkanRenderer::start_frame() {
     state.currentEffect = "internal";
     state.output.reset();
     state.worldEmissionReady = false;
+    auto& frame = *state.frames[state.frameIndex];
+    RENDER_REQUIRE(frame.reset());
+    auto& device = *state.device;
+    auto bytes = device.ledger ? device.ledger->usage().textureBytes : device.textureBytes;
+    if (bytes > device.budget.textureBytes) {
+        for (auto& [name, effect] : state.effects)
+            for (auto& [slot, texture] : effect->textures)
+                std::erase_if(texture.reusable, [&](auto const& image) {
+                    if (bytes <= device.budget.textureBytes || image.use_count() != 1)
+                        return false;
+                    bytes -= image->textureBytes;
+                    return true;
+                });
+    }
+    device.collect(device.budget.retirePerFrame);
     if (!state.size[0] || !state.size[1] ||
         (SDL_GetWindowFlags(&state.window) & SDL_WINDOW_MINIMIZED))
         return {};
@@ -2924,8 +3070,6 @@ Result<void> VulkanRenderer::start_frame() {
         RENDER_REQUIRE(state.recreate_swapchain());
     if (!state.swapchain || !state.extent.width || !state.extent.height)
         return {};
-    auto& frame = *state.frames[state.frameIndex];
-    RENDER_REQUIRE(frame.reset());
     auto acquired = vkAcquireNextImageKHR(state.device->logical, state.swapchain, UINT64_MAX,
                                           frame.acquired, VK_NULL_HANDLE, &state.imageIndex);
     if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {

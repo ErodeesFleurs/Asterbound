@@ -37,6 +37,8 @@ import star.path_embed;
 import star.buffer;
 
 import star.asset_dependencies;
+import star.asset_changes;
+import star.resource_budget;
 import star.assets;
 import star.asset_source;
 import star.directory_asset_source;
@@ -356,9 +358,85 @@ std::expected<Json, StarException> FramesSpecification::to_json() const {
 
 Assets::Assets(Logger& logger) : logger_(logger) {}
 
+std::shared_ptr<AssetSource> Assets::physical_source_(String const& path, bool directory) const {
+    auto source = assetSourcePaths_.find_right_ref(path);
+    // The same map includes generated memory sources; never cast one of
+    // those to a directory merely because it also has a byte snapshot.
+    if (!source || !assetSources_.contains(path))
+        return {};
+    auto snapshot = source->get()->snapshot_();
+    using Directory = std::reference_wrapper<AssetSource::Entries const>;
+    using Packed = std::reference_wrapper<File::Revision const>;
+    if (directory ? std::holds_alternative<Directory>(snapshot)
+                  : std::holds_alternative<Packed>(snapshot))
+        return source->get();
+    return {};
+}
+
+namespace {
+// The dirty list contains native names, not virtual paths. A provider or
+// ancestor event, metadata change or ambiguous spelling requires rediscovery
+// before duplicate names, dependencies and priorities are resolved.
+std::optional<StringList> provider_changes(String const& root, StringList const& dirty) {
+    auto childOf = [](std::string_view file, std::string_view parent) {
+        return file.size() > parent.size() && file.starts_with(parent) &&
+               file[parent.size()] == '/';
+    };
+    StringList result;
+    for (auto const& file : dirty) {
+        if (file == root || childOf(root.utf8(), file.utf8()))
+            return {};
+        if (!childOf(file.utf8(), root.utf8()))
+            continue;
+        auto name = std::string_view(file.utf8()).substr(root.utf8_size());
+        if (name.find_first_of("\\:") != name.npos)
+            return {};
+        String path(name);
+        auto metadata = path.equals("/_metadata", String::CaseInsensitive);
+        auto dotMetadata = path.equals("/.metadata", String::CaseInsensitive);
+        if (!metadata || !dotMetadata || *metadata || *dotMetadata)
+            return {};
+        result.push_back(std::move(path));
+    }
+    return result;
+}
+
+std::expected<ContentHash, StarException> metadata_hash(AssetSource const& source) {
+    // Binary JSON retains numeric types that compare equal or print alike.
+    auto data = DataStreamBuffer::serialize(source.metadata());
+    if (!data)
+        return std::unexpected(std::move(data.error()));
+    return ContentHash::of(data->span());
+}
+}  // namespace
+
 std::expected<Assets::SourceSelection, StarException>
 Assets::discover_sources_(Logger& logger, StringList const& directories, StringList const& manual,
-                          bool freeze) {
+                          bool freeze, Settings const& settings,
+                          std::shared_ptr<Assets const> const& previous,
+                          std::optional<StringList> dirtyFiles) {
+    SourceSelection sources;
+    sources.freeze = freeze;
+    if (freeze && previous && previous->blobs_)
+        sources.previous = std::cref(*previous);
+    else
+        dirtyFiles.reset();
+    if (dirtyFiles) {
+        for (auto& file : *dirtyFiles) {
+            auto native = File::filesystem_path(file);
+            auto normalized = absolute_asset_path(file);
+            if (!native || !native->is_absolute() || !normalized) {
+                dirtyFiles.reset();
+                break;
+            }
+            file = std::move(*normalized);
+        }
+    }
+    if (dirtyFiles) {
+        dirtyFiles->sort();
+        dirtyFiles->erase(std::unique(dirtyFiles->begin(), dirtyFiles->end()), dirtyFiles->end());
+    }
+
     enum class VisitState { Unseen, Visiting, Done };
     struct Candidate {
         String path;
@@ -389,13 +467,36 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
 
         Candidate candidate;
         candidate.path = std::move(sourcePath);
+        std::shared_ptr<AssetSource> prior;
+        if (dirtyFiles) {
+            auto path = File::convert_dir_separators(candidate.path);
+            prior = previous->physical_source_(path, isDirectory);
+            if (prior) {
+                auto root = absolute_asset_path(candidate.path);
+                auto changes = root ? provider_changes(*root, *dirtyFiles) : std::nullopt;
+                if (!changes || prior->metadata().contains("scripts")) {
+                    prior.reset();
+                } else if (isDirectory) {
+                    auto const& directory = static_cast<DirectoryAssetSource const&>(*prior);
+                    if (directory.watchRoot_ == *root &&
+                        settings.pathIgnore == previous->settings_.pathIgnore)
+                        candidate.prepared = {prior, true, std::move(changes)};
+                } else if (!changes->empty()) {
+                    prior.reset();
+                }
+            }
+        }
         if (isDirectory) {
-            // Walk discarded directories too, but apply pathIgnore only when a
-            // selected source is installed, as in direct loading.
-            auto scanned = DirectoryAssetSource::scan_source_(logger, candidate.path, {});
-            if (!scanned)
-                return std::unexpected(std::move(scanned.error()));
-            candidate.prepared = {std::move(*scanned), true};
+            if (!candidate.prepared.provider) {
+                // Walk discarded directories too, but apply pathIgnore only
+                // when a selected source is installed, as in direct loading.
+                auto scanned =
+                    DirectoryAssetSource::scan_source_(logger, candidate.path, {}, freeze);
+                if (!scanned)
+                    return std::unexpected(std::move(scanned.error()));
+                sources.stats.scannedDirectories += (*scanned)->scannedDirectories_;
+                candidate.prepared = {std::move(*scanned), true};
+            }
         } else {
             auto packed = candidate.path.ends_with(".pak");
             if (!packed)
@@ -403,8 +504,11 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
             if (!*packed)
                 return logger.warn("Root: Unrecognized file in asset directory '{}', skipping",
                                    name);
-            // Decode the complete index even if metadata will later disqualify it.
-            auto opened = PackedAssetSource::create(candidate.path, freeze);
+            // Validate even discarded packages. An unchanged open-file
+            // identity can reuse the complete index, never just its metadata.
+            auto opened =
+                PackedAssetSource::create(candidate.path, freeze,
+                                          std::static_pointer_cast<PackedAssetSource>(prior));
             if (!opened)
                 return std::unexpected(std::move(opened.error()));
             candidate.prepared.provider = std::move(*opened);
@@ -569,8 +673,6 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
             return std::unexpected(std::move(visited.error()));
     }
 
-    SourceSelection sources;
-    sources.freeze = freeze;
     sources.paths.reserve(candidates.size());
     sources.providers.reserve(candidates.size());
     for (auto index : dependencyOrder) {
@@ -598,8 +700,11 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
 
 std::expected<std::shared_ptr<Assets>, StarException>
 Assets::create_discovered(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
-                          StringList const& directories, StringList const& manual, bool freeze) {
-    auto sources = discover_sources_(logger, directories, manual, freeze);
+                          StringList const& directories, StringList const& manual, bool freeze,
+                          std::shared_ptr<Assets const> previous,
+                          std::optional<StringList> dirtyFiles) {
+    auto sources = discover_sources_(logger, directories, manual, freeze, settings, previous,
+                                     std::move(dirtyFiles));
     if (!sources)
         return std::unexpected(std::move(sources.error()));
     return create_with_sources_(logger, random, logMap, std::move(settings), std::move(*sources));
@@ -634,6 +739,15 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
     fontLibrary_.emplace(std::move(*fontLibrary));
     settings_ = std::move(settings);
     assetSources_ = std::move(sources.paths);
+    indexStats_ = sources.stats;
+    if (sources.freeze) {
+        if (sources.previous) {
+            blobs_ = sources.previous->get().blobs_;
+            blobs_->collect();
+        } else {
+            blobs_ = std::make_shared<asset_source_detail::BlobStore>();
+        }
+    }
 
     auto createdLuaEngine = LuaEngine::create();
     if (!createdLuaEngine)
@@ -924,10 +1038,16 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                 if (changed)
                     clear_asset_data_cache_();
             }
-            if constexpr (std::same_as<T, std::shared_ptr<Image const>>)
+            if constexpr (std::same_as<T, std::shared_ptr<Image const>>) {
                 newFiles->set_(path, std::move(contents));
-            else
+            } else if constexpr (std::same_as<std::remove_cvref_t<T>, ByteArray>) {
+                if (blobs_)
+                    newFiles->files_[path] = blobs_->intern(std::forward<T>(contents));
+                else
+                    newFiles->set(path, std::forward<T>(contents));
+            } else {
                 newFiles->set(path, std::forward<T>(contents));
+            }
             return {};
         };
         auto registered =
@@ -982,7 +1102,8 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                         if (auto stored = setStagedFile(path, std::move(*patched)); !stored)
                             return std::unexpected(std::move(stored.error()));
                     } else {
-                        auto const& bytes = *std::get<std::shared_ptr<ByteArray const>>(*target);
+                        auto const& bytes =
+                            std::get<std::shared_ptr<AssetBlob const>>(*target)->bytes;
                         auto json = input_utf8_json(bytes.begin(), bytes.end(), JsonParseType::Top);
                         if (!json)
                             return std::unexpected(std::move(json.error()));
@@ -1216,6 +1337,23 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         auto added = assetSourcePaths_.add(sourcePath, source);
         if (!added)
             return std::unexpected(std::move(added.error()));
+        if (sources.freeze) {
+            std::optional<ContentHash> reused;
+            if (sources.previous) {
+                auto const& hashes = sources.previous->get().metadataHashes_;
+                if (auto previous = hashes.find(source); previous != hashes.end())
+                    reused = previous->second;
+            }
+            if (reused) {
+                metadataHashes_.emplace(source, *reused);
+                ++indexStats_.reusedProviders;
+            } else {
+                auto hash = metadata_hash(*source);
+                if (!hash)
+                    return std::unexpected(std::move(hash.error()));
+                metadataHashes_.emplace(source, *hash);
+            }
+        }
 
         return source->for_each_path([&](String const& filename)
                                          -> std::expected<void, StarException> {
@@ -1482,16 +1620,37 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
             return std::unexpected(std::move(logged.error()));
         auto& prepared = providers[i];
         auto& source = prepared.provider;
+        if (prepared.changes) {
+            if (!prepared.changes->empty()) {
+                auto refreshed =
+                    DirectoryAssetSource::refresh_(std::static_pointer_cast<DirectoryAssetSource>(
+                                                       source),
+                                                   *prepared.changes, settings_.pathIgnore, *blobs_,
+                                                   indexStats_);
+                if (!refreshed)
+                    return std::unexpected(std::move(refreshed.error()));
+                source = std::move(*refreshed);
+            }
+        } else if (source && prepared.directory) {
+            auto finished =
+                static_cast<DirectoryAssetSource&>(*source).finish_paths_(settings_.pathIgnore,
+                                                                          settings_.directoryIndex,
+                                                                          indexStats_);
+            if (!finished)
+                return std::unexpected(std::move(finished.error()));
+        }
         if (!source) {
             auto isDirectory = File::is_directory(sourcePath);
             if (!isDirectory)
                 return std::unexpected(std::move(isDirectory.error()));
             prepared.directory = *isDirectory;
             if (*isDirectory) {
-                auto created =
-                    DirectoryAssetSource::create(logger_, sourcePath, settings_.pathIgnore);
+                auto created = DirectoryAssetSource::scan_source_(logger_, sourcePath,
+                                                                  std::cref(settings_.pathIgnore),
+                                                                  sources.freeze);
                 if (!created)
                     return std::unexpected(std::move(created.error()));
+                indexStats_.scannedDirectories += (*created)->scannedDirectories_;
                 source = std::move(*created);
             } else {
                 auto created = PackedAssetSource::create(sourcePath, sources.freeze);
@@ -1499,16 +1658,22 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                     return std::unexpected(std::move(created.error()));
                 source = std::move(*created);
             }
-        } else if (prepared.directory) {
-            auto finished =
-                static_cast<DirectoryAssetSource&>(*source).finish_paths_(settings_.pathIgnore);
-            if (!finished)
-                return std::unexpected(std::move(finished.error()));
         }
         if (sources.freeze && prepared.directory) {
-            auto frozen = static_cast<DirectoryAssetSource&>(*source).freeze_();
-            if (!frozen)
-                return std::unexpected(std::move(frozen.error()));
+            auto& directory = static_cast<DirectoryAssetSource&>(*source);
+            if (!directory.frozen_) {
+                auto frozen = directory.freeze_(*blobs_, indexStats_);
+                if (!frozen)
+                    return std::unexpected(std::move(frozen.error()));
+                // Missing event coverage forces a real walk and capture.
+                // Reuse the index only after exact member/byte comparison.
+                if (sources.previous) {
+                    auto prior = sources.previous->get().physical_source_(sourcePath, true);
+                    if (prior &&
+                        directory.same_snapshot_(static_cast<DirectoryAssetSource const&>(*prior)))
+                        source = std::move(prior);
+                }
+            }
         }
         auto added = addSource(sourcePath, source);
         if (!added)
@@ -1532,6 +1697,35 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
     }
 
     loadScriptState->active = false;
+
+    if (sources.freeze) {
+        // Include overridden and erased paths: sourceBytes can still read
+        // those snapshots. Count each allocation only once across providers.
+        for (auto const& [path, source] : assetSourcePaths_) {
+            auto snapshot = source->snapshot_();
+            using Files = std::reference_wrapper<AssetSource::Entries const>;
+            if (auto entries = std::get_if<Files>(&snapshot)) {
+                for (auto const& [name, entry] : entries->get()) {
+                    auto account = [&](auto const& owner, std::uint64_t size) {
+                        auto [it, inserted] = rawBlobs_.try_emplace(owner, size);
+                        if (inserted)
+                            indexStats_.rawBytes += size;
+                        if (!inserted || (sources.previous &&
+                                          sources.previous->get().rawBlobs_.contains(it->first))) {
+                            ++indexStats_.reusedBlobs;
+                            indexStats_.reusedBytes += size;
+                        }
+                    };
+                    if (auto bytes = std::get_if<std::shared_ptr<AssetBlob const>>(&entry))
+                        account(*bytes, (*bytes)->bytes.size());
+                    else {
+                        auto const& image = std::get<std::shared_ptr<Image const>>(entry);
+                        account(image, image->span().size());
+                    }
+                }
+            }
+        }
+    }
 
     Sha256Hasher digest;
     StringList digestPaths;
@@ -1696,6 +1890,97 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         }
     }
     return {};
+}
+
+std::uint64_t Assets::shared_raw_bytes(Assets const& previous) const {
+    if (this == std::addressof(previous))
+        return indexStats_.rawBytes;
+    if (rawBlobs_.size() > previous.rawBlobs_.size())
+        return previous.shared_raw_bytes(*this);
+    std::uint64_t shared = 0;
+    for (auto const& [blob, size] : rawBlobs_)
+        if (previous.rawBlobs_.contains(blob))
+            shared += size;
+    return shared;
+}
+
+std::expected<std::optional<AssetFingerprint>, StarException>
+Assets::fingerprint(String const& path) const {
+    auto descriptor = asset_descriptor(path);
+    if (!descriptor)
+        return std::unexpected(std::move(descriptor.error()));
+    if (!*descriptor)
+        return std::nullopt;
+    AssetReadScope::record_sources();
+    auto input = [&](std::shared_ptr<AssetSource> const& source, String const& name,
+                     bool patch) -> std::expected<AssetFingerprint::Input, StarException> {
+        AssetFingerprint::Input result;
+        auto provider = assetSourcePaths_.get_left(source);
+        if (!provider)
+            return std::unexpected(std::move(provider.error()));
+        result.provider = provider->get();
+        result.path = name;
+        if (auto found = metadataHashes_.find(source); found != metadataHashes_.end()) {
+            result.metadata = found->second;
+        } else {
+            auto hash = metadata_hash(*source);
+            if (!hash)
+                return std::unexpected(std::move(hash.error()));
+            result.metadata = *hash;
+        }
+        std::optional<String> stripped;
+        if (patch && name.utf8().find_first_of(":?") != std::string::npos)
+            stripped = AssetPath::remove_sub_path(name);
+        auto const& base = stripped ? *stripped : name;
+        if (auto blob = source->blob(base)) {
+            result.payload = blob->hash;
+            result.size = blob->bytes.size();
+            return result;
+        }
+
+        // A diagnostic request may hash an individual packed member. Neither
+        // discovery nor delta comparison reads a whole package for a hash.
+        Sha256Hasher payload;
+        auto image = source->image(base);
+        if (!image)
+            return std::unexpected(std::move(image.error()));
+        if (*image) {
+            result.image = true;
+            auto header = Star::format("{}:{}:{}:", (*image)->width(), (*image)->height(),
+                                       std::to_underlying((*image)->pixel_format()));
+            payload.push(std::span<char const>(header));
+        }
+        auto reader = source->open(base);
+        if (!reader)
+            return std::unexpected(std::move(reader.error()));
+        auto size = (*reader)->size();
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        result.size = *size;
+        std::array<char, 16384> buffer;
+        for (auto remaining = result.size; remaining > 0;) {
+            auto chunk = std::span(buffer).first(std::min<std::uint64_t>(remaining, buffer.size()));
+            if (auto read = (*reader)->read_full(chunk); !read)
+                return std::unexpected(std::move(read.error()));
+            payload.push(chunk);
+            remaining -= chunk.size();
+        }
+        payload.compute(result.payload.bytes);
+        return result;
+    };
+    auto const& file = **descriptor;
+    auto primary = input(file.source, file.sourceName, false);
+    if (!primary)
+        return std::unexpected(std::move(primary.error()));
+    AssetFingerprint result{std::move(*primary), {}};
+    result.patches.reserve(file.patchSources.size());
+    for (auto const& [name, source] : file.patchSources) {
+        auto patch = input(source, name, true);
+        if (!patch)
+            return std::unexpected(std::move(patch.error()));
+        result.patches.push_back(std::move(*patch));
+    }
+    return result;
 }
 
 Assets::~Assets() {
@@ -2020,6 +2305,120 @@ Assets::open_file(String const& path) const {
     return open_(path);
 }
 
+namespace {
+auto& cache_bytes(auto& counters, Assets::AssetType type) {
+    switch (type) {
+        case Assets::AssetType::Json:
+            return counters.jsonBytes;
+        case Assets::AssetType::Image:
+            return counters.imageBytes;
+        case Assets::AssetType::Audio:
+            return counters.audioBytes;
+        case Assets::AssetType::Font:
+            return counters.fontBytes;
+        case Assets::AssetType::Bytes:
+            return counters.rawBytes;
+    }
+    std::unreachable();
+}
+
+// Estimate resident DOM storage, not the length of the serialized document.
+// Count nested values in their container and non-inline UTF-8 allocations only.
+std::uint64_t json_storage_bytes(Json const& value) {
+    auto textStorage = [](String const& text) -> std::size_t {
+        auto capacity = text.utf8().capacity();
+        return capacity > std::string{}.capacity() ? capacity + 1 : 0;
+    };
+    std::uint64_t bytes = sizeof(Json);
+    switch (value.type()) {
+        case Json::Type::String:
+            return bytes + sizeof(String) + textStorage(value.string_ref()->get());
+        case Json::Type::Array:
+            {
+                auto const& array = value.array_ref()->get();
+                bytes += sizeof(JsonArray) + (array.capacity() - array.size()) * sizeof(Json);
+                for (auto const& child : array)
+                    bytes += json_storage_bytes(child);
+                break;
+            }
+        case Json::Type::Object:
+            {
+                auto const& object = value.object_ref()->get();
+                bytes += sizeof(JsonObject);
+                for (auto const& [key, child] : object)
+                    bytes += sizeof(String) + textStorage(key) + json_storage_bytes(child);
+                break;
+            }
+        default:
+            break;
+    }
+    return bytes;
+}
+}  // namespace
+
+ResourceUsage Assets::cache_usage() const {
+    std::lock_guard lock(assetsMutex_);
+    return cacheUsage_;
+}
+
+ResourceUsage Assets::inherit_cache(Assets const& previous, AssetChanges const& changes) const {
+    if (this == std::addressof(previous) || changes.permissions)
+        return {};
+
+    HashSet<CaseInsensitiveStringView, CaseInsensitiveStringHash, CaseInsensitiveStringCompare>
+        changed;
+    changed.reserve(changes.paths.size());
+    bool framesChanged = false;
+    for (auto const& path : changes.paths) {
+        changed.insert(path.view());
+        if (!framesChanged)
+            framesChanged =
+                path.string().ends_with(".frames", String::CaseInsensitive).value_or(true);
+    }
+    auto modified = [&](std::string_view path) {
+        if (changed.empty())
+            return false;
+        auto key = CaseInsensitiveStringView::create(path);
+        return !key || changed.contains(*key);
+    };
+    auto invalidated = [&](AssetReads const& reads) {
+        return reads.generationLocal || (changes.sources && reads.sources) ||
+               std::ranges::any_of(reads.paths,
+                                   [&](String const& path) { return modified(path.utf8()); }) ||
+               (framesChanged && reads.matches_frames(modified)) ||
+               std::ranges::any_of(changes.membership,
+                                   [&](String const& path) { return reads.matches_scan(path); });
+    };
+
+    ResourceUsage inherited;
+    // Discovery and preloading have already run. Don't overtake either
+    // generation's workers, replace new preloads/failures, or copy old pins.
+    std::scoped_lock lock(assetsMutex_, previous.assetsMutex_);
+    if (loadEpoch_ != 0 || previous.loadEpoch_ != 0)
+        return {};
+    for (auto const& [id, old] : previous.assetsCache_) {
+        if (!old || (id.type != AssetType::Json && id.type != AssetType::Image) ||
+            (old->reads && invalidated(*old->reads)) || modified(id.path.basePath.utf8()) ||
+            previous.queue_.contains(id) || queue_.contains(id) || assetsCache_.contains(id))
+            continue;
+        std::shared_ptr<AssetData> copy;
+        if (id.type == AssetType::Json) {
+            copy = std::make_shared<JsonData>(cached_data_ref<JsonData>(*old)->get());
+            ++inherited.reusedJson;
+        } else {
+            copy = std::make_shared<ImageData>(cached_data_ref<ImageData>(*old)->get());
+            ++inherited.reusedImages;
+        }
+        copy->forcePersist = false;
+        copy->extendedTtl = false;
+        accessOrder_ = std::max(accessOrder_, copy->accessOrder);
+        cache_bytes(inherited, id.type) += copy->storageBytes;
+        assetsCache_.try_emplace(id, std::move(copy));
+    }
+    cacheUsage_ += inherited;
+    return inherited;
+}
+
 void Assets::clear_cache() const {
     std::lock_guard assetsLocker(assetsMutex_);
 
@@ -2027,9 +2426,12 @@ void Assets::clear_cache() const {
     for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
         auto const& pair = *it;
         // Don't clean up queued, persistent, or broken assets.
-        if (pair.second && !pair.second->should_persist() && !queue_.contains(pair.first))
+        if (pair.second && pair.second.use_count() == 1 && !pair.second->should_persist() &&
+            !queue_.contains(pair.first)) {
+            cache_bytes(cacheUsage_, pair.first.type) -= pair.second->storageBytes;
+            ++cacheUsage_.evictions;
             it = assetsCache_.erase(it);
-        else
+        } else
             ++it;
     }
 }
@@ -2051,7 +2453,10 @@ void Assets::cleanup() {
             }
         }
         std::sort(references.begin(), references.end(),
-                  [](ImageData const& lhs, ImageData const& rhs) { return lhs.time > rhs.time; });
+                  [](ImageData const& lhs, ImageData const& rhs) {
+                      return std::tie(lhs.time, lhs.accessOrder) >
+                             std::tie(rhs.time, rhs.accessOrder);
+                  });
         std::uint64_t pixels = 0;
         for (ImageData& image : references) {
             auto size = std::uint64_t(image.image->width()) * image.image->height();
@@ -2068,17 +2473,72 @@ void Assets::cleanup() {
             auto timeToLive =
                 std::chrono::duration<float>(asset->extendedTtl ? settings_.referenceImageTimeToLive
                                                                 : settings_.assetTimeToLive);
-            if (time - asset->time > timeToLive && !queue_.contains(id)) {
-                // If the asset should persist, just refresh the access time.
-                if (asset->should_persist())
+            auto& used = cache_bytes(cacheUsage_, id.type);
+            auto limit = cache_bytes(settings_.budget, id.type);
+            // Drop uncharged aliases under pressure before checking whether
+            // their targets still have outside owners.
+            bool aliasPressure = !asset->storageBytes && (!limit || used > limit);
+            if ((time - asset->time > timeToLive || aliasPressure) && !queue_.contains(id)) {
+                if (asset.use_count() != 1 || asset->should_persist()) {
                     asset->time = time;
-                else {
+                    asset->accessOrder = ++accessOrder_;
+                } else {
+                    used -= asset->storageBytes;
+                    ++cacheUsage_.evictions;
                     it = assetsCache_.erase(it);
                     continue;
                 }
             }
         }
         ++it;
+    }
+
+    auto over = [&](AssetType type) {
+        return cache_bytes(cacheUsage_, type) > cache_bytes(settings_.budget, type);
+    };
+    if (!over(AssetType::Json) && !over(AssetType::Image) && !over(AssetType::Audio) &&
+        !over(AssetType::Font) && !over(AssetType::Bytes))
+        return;
+
+    // The flat map can move other entries on erase. Release the selected
+    // owners in LRU order, then compact once no borrowed slots remain.
+    using Slot = std::shared_ptr<AssetData>;
+    std::vector<std::reference_wrapper<Slot>> candidates;
+    for (auto&& [id, asset] : assetsCache_) {
+        if (asset && over(id.type) && asset.use_count() == 1 && !asset->forcePersist &&
+            !queue_.contains(id) && (id.type == AssetType::Json || !asset->should_persist()))
+            candidates.emplace_back(asset);
+    }
+    std::ranges::sort(candidates, {},
+                      [](Slot const& asset) { return std::tie(asset->time, asset->accessOrder); });
+    bool removed = false;
+    bool retry;
+    do {
+        retry = false;
+        bool releasedJson = false;
+        for (Slot& asset : candidates) {
+            if (!asset || !over(asset->type))
+                continue;
+            if (asset->should_persist()) {
+                retry |= asset->type == AssetType::Json;
+                continue;
+            }
+            cache_bytes(cacheUsage_, asset->type) -= asset->storageBytes;
+            ++cacheUsage_.evictions;
+            releasedJson |= asset->type == AssetType::Json;
+            asset.reset();
+            removed = true;
+        }
+        // A selector can cease to be shared once its parent DOM is gone.
+        retry &= releasedJson && over(AssetType::Json);
+    } while (retry);
+    if (removed) {
+        for (auto it = assetsCache_.begin(); it != assetsCache_.end();) {
+            if (!it->second && !assetErrors_.contains(it->first))
+                it = assetsCache_.erase(it);
+            else
+                ++it;
+        }
     }
 }
 
@@ -2271,9 +2731,12 @@ std::expected<void, StarException> Assets::publish_queued_assets_(std::span<Asse
             return superseded_load();
         for (auto& id : ids) {
             if (auto cached = assetsCache_.find_ref(id)) {
-                if (cached->get())
+                if (cached->get()) {
+                    ++cacheUsage_.hits;
                     freshen_(cached->get());
+                }
             } else if (!assetErrors_.contains(id)) {
+                ++cacheUsage_.misses;
                 queued += queue_.try_emplace(std::move(id), QueuePriority::Load).second;
             }
         }
@@ -2301,11 +2764,13 @@ Assets::try_asset_(AssetId const& id) const {
     }
     if (auto cached = assetsCache_.find_ref(id)) {
         if (cached->get()) {
+            ++cacheUsage_.hits;
             freshen_(cached->get());
             AssetReadScope::replay(cached->get()->reads);
         }
         return cached->get();
     }
+    ++cacheUsage_.misses;
     if (!queue_.contains(id)) {
         queue_[id] = QueuePriority::Load;
         assetsQueued_.notify_one();
@@ -2317,6 +2782,7 @@ std::expected<std::shared_ptr<Assets::AssetData>, StarException>
 Assets::get_asset_(AssetId const& id, bool persist) const {
     AssetReadScope::record(id.path.basePath);
     std::unique_lock assetsLocker(assetsMutex_);
+    bool firstProbe = true;
     while (true) {
         if (current_load_epoch_() != loadEpoch_)
             return superseded_load();
@@ -2330,6 +2796,8 @@ Assets::get_asset_(AssetId const& id, bool persist) const {
         }
         if (auto cached = assetsCache_.find_ref(id)) {
             if (cached->get()) {
+                if (firstProbe)
+                    ++cacheUsage_.hits;
                 AssetReadScope::replay(cached->get()->reads);
                 if (persist)
                     cached->get()->forcePersist = true;
@@ -2338,6 +2806,8 @@ Assets::get_asset_(AssetId const& id, bool persist) const {
             }
             return std::unexpected(AssetException::format("Error loading asset {}", id.path));
         }
+        if (std::exchange(firstProbe, false))
+            ++cacheUsage_.misses;
         auto worked = do_load_(id);
         if (!worked)
             return std::unexpected(std::move(worked.error()));
@@ -2475,6 +2945,8 @@ std::expected<void, StarException> Assets::invalidate_frame_file_(String const& 
 void Assets::clear_asset_data_cache_() const {
     assetsCache_.clear();
     assetErrors_.clear();
+    cacheUsage_.rawBytes = cacheUsage_.jsonBytes = cacheUsage_.imageBytes = 0;
+    cacheUsage_.audioBytes = cacheUsage_.fontBytes = 0;
 }
 
 void Assets::clear_frame_catalog_cache_() const {
@@ -2583,19 +3055,35 @@ std::expected<std::unique_ptr<IODevice>, StarException> Assets::open_(String con
     return std::unexpected(AssetException(Star::format("No such asset '{}'", path)));
 }
 
-std::expected<ByteArray, StarException> Assets::read_(String const& path) const {
+std::shared_ptr<ByteArray const> Assets::ReadBytes::share() && {
+    if (!blob)
+        return std::make_shared<ByteArray>(std::move(owned));
+    // Share the payload, not the provider's pin count. Font clones and bytes
+    // clients keep this handle alive independently of the frozen index.
+    auto owner = std::make_shared<std::shared_ptr<AssetBlob const>>(std::move(blob));
+    return std::shared_ptr<ByteArray const>(owner, std::addressof((*owner)->bytes));
+}
+
+std::expected<Assets::ReadBytes, StarException> Assets::read_(String const& path) const {
     if (AssetPath::is_embedded(path)) {
         auto data = read_embedded(path, settings_.allowRemoteAssets, DecodeMode::RawBytes);
         if (!data)
             return std::unexpected(std::move(data.error()));
-        return std::move(data->bytes);
+        return ReadBytes{{}, std::move(data->bytes)};
     }
     auto key = CaseInsensitiveStringView::create(path);
     if (!key)
         return std::unexpected(std::move(key.error()));
-    if (auto p = files_.find_ref(*key))
-        return p->get().source->read(p->get().sourceName);
-    return std::unexpected(AssetException(Star::format("No such asset '{}'", path)));
+    auto file = files_.find_ref(*key);
+    if (!file)
+        return std::unexpected(AssetException(Star::format("No such asset '{}'", path)));
+    auto const& descriptor = file->get();
+    if (auto blob = descriptor.source->blob(descriptor.sourceName))
+        return ReadBytes{std::move(blob), {}};
+    auto bytes = descriptor.source->read(descriptor.sourceName);
+    if (!bytes)
+        return std::unexpected(std::move(bytes.error()));
+    return ReadBytes{{}, std::move(*bytes)};
 }
 
 std::expected<std::optional<std::pair<Vec2U, PixelFormat>>, StarException>
@@ -2652,6 +3140,12 @@ Assets::read_image_(String const& path) const {
         record_patch_lists_(*key);
         return apply_image_patches_(std::move(image), path, file->get().patchSources);
     }
+    if (image.use_count() != 1) {
+        // A generated image is permanently owned by its source. As for
+        // frozen bytes, count only decoder clients as cache pins.
+        auto owner = std::make_shared<std::shared_ptr<Image const>>(std::move(image));
+        return std::shared_ptr<Image const>(owner, owner->get());
+    }
     return image;
 }
 
@@ -2659,6 +3153,7 @@ std::expected<std::shared_ptr<LuaContext>, StarException>
 Assets::load_patch_context_(std::span<char const> contents, String const& scriptPath,
                             std::shared_ptr<AssetSource> const& source, String const& targetPath,
                             String const& patchPath) const {
+    AssetReadScope::record_generation_local();
     PatchContextKey key{.source = std::ref(*source), .path = scriptPath};
     if (auto cached = patchContexts_.find_ref(key)) {
         AssetReadScope::replay(cached->get().chunkReads);
@@ -2711,8 +3206,10 @@ Assets::apply_image_patches_(std::shared_ptr<Image const> image, String const& p
         auto patchStream = read_patch(*patchSource, patchPath, logger_);
         if (!patchStream)
             return std::unexpected(std::move(patchStream.error()));
-        if (!*patchStream)
+        if (!*patchStream) {
+            AssetReadScope::record_generation_local();
             continue;
+        }
         auto isLua = patchPath.ends_with(".lua");
         if (!isLua)
             return std::unexpected(std::move(isLua.error()));
@@ -2847,7 +3344,8 @@ std::expected<Json, StarException> Assets::read_json_(String const& path) const 
     auto streamData = read_(path);
     if (!streamData)
         return std::unexpected(std::move(streamData.error()));
-    auto parsed = input_utf8_json(streamData->begin(), streamData->end(), JsonParseType::Top);
+    auto const& contents = streamData->data();
+    auto parsed = input_utf8_json(contents.begin(), contents.end(), JsonParseType::Top);
     if (!parsed)
         return std::unexpected(
             JsonParsingException(Star::format("Cannot parse json file: {}", path), parsed.error()));
@@ -2880,8 +3378,10 @@ Assets::apply_json_patches_(Json const& input, String const& path,
         auto patchStream = read_patch(*patchSource, patchBasePath, logger_);
         if (!patchStream)
             return std::unexpected(std::move(patchStream.error()));
-        if (!*patchStream)
+        if (!*patchStream) {
+            AssetReadScope::record_generation_local();
             continue;
+        }
         auto isLua = patchBasePath.ends_with(".lua");
         if (!isLua)
             return std::unexpected(std::move(isLua.error()));
@@ -2975,6 +3475,8 @@ Assets::publish_post_(AssetId const& id, PostTask task,
         logged = logger_.error_exception(Star::format("Error post-processing asset: {}", id.path),
                                          ExceptionDiagnostic(error));
     } else {
+        cacheUsage_.audioBytes -= task.original->storageBytes;
+        cacheUsage_.audioBytes += (*processed)->storageBytes;
         (*processed)->forcePersist = task.original->forcePersist;
         (*processed)->reads = task.original->reads;
         task.original = std::move(*processed);
@@ -3022,8 +3524,10 @@ Assets::load_asset_(AssetId const& id) const {
         return superseded_load();
     if (auto error = assetErrors_.find_ref(id))
         return std::unexpected(error->get().error);
-    if (auto asset = assetsCache_.value(id))
+    if (auto asset = assetsCache_.value(id)) {
+        freshen_(asset);
         return asset;
+    }
     if (queue_.value(id, QueuePriority::None) == QueuePriority::Working)
         return std::shared_ptr<AssetData>{};
     LoadEpochScope task(*this, loadEpoch_);
@@ -3049,6 +3553,7 @@ Assets::load_asset_(AssetId const& id) const {
     if (task.epoch != loadEpoch_)
         return superseded_load();
     if (!loaded) {
+        AssetReadScope::record_generation_local();
         loaded.error() = resource_failure(std::move(loaded.error()), id.path.basePath);
         if (id.type == AssetType::Image && settings_.missingImage) {
             auto logged = logger_.error_exception(Star::format("Could not load image asset '{}', "
@@ -3094,6 +3599,12 @@ Assets::load_asset_(AssetId const& id) const {
             assetsQueued_.notify_one();
         } else
             queue_.remove(id);
+        if (id.type == AssetType::Image) {
+            auto const& image = cached_data_ref<ImageData>(*asset)->get();
+            if (!image.alias)
+                asset->storageBytes = image.image->span().size_bytes();
+        }
+        cache_bytes(cacheUsage_, id.type) += asset->storageBytes;
         assetsCache_[id] = asset;
         assetsDone_.notify_all();
         freshen_(asset);
@@ -3124,6 +3635,7 @@ Assets::load_json_(AssetPath const& path) const {
                 AssetException(Star::format("Could not read JSON value {}", path), value.error()));
         auto data = std::make_shared<JsonData>();
         data->json = std::move(*value);
+        data->storageBytes = json_storage_bytes(data->json);
         return data;
     }
     return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
@@ -3133,6 +3645,7 @@ Assets::load_json_(AssetPath const& path) const {
                 AssetException(Star::format("Could not read JSON asset {}", path), value.error()));
         auto data = std::make_shared<JsonData>();
         data->json = std::move(*value);
+        data->storageBytes = json_storage_bytes(data->json);
         return data;
     });
 }
@@ -3167,7 +3680,6 @@ Assets::load_image_(AssetPath const& path) const {
                 return std::shared_ptr<AssetData>{};
             auto& image = cached_data_ref<ImageData>(**reference)->get();
             image.isReference = true;
-            freshen_(*reference);
             references[ref] = image.image;
         }
         return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
@@ -3317,6 +3829,7 @@ Assets::load_audio_(AssetPath const& path) const {
             return std::unexpected(std::move(audio.error()));
         auto data = std::make_shared<AudioData>();
         data->audio = std::make_shared<Audio>(std::move(*audio));
+        data->storageBytes = data->audio->storage_bytes();
         data->needsPostProcessing = data->audio->compressed();
         return data;
     });
@@ -3325,7 +3838,7 @@ Assets::load_audio_(AssetPath const& path) const {
 std::expected<std::shared_ptr<Assets::AssetData>, StarException>
 Assets::load_font_(AssetPath const& path) const {
     return unlock_during_([&]() -> std::expected<std::shared_ptr<AssetData>, StarException> {
-        auto bytes = [&]() -> std::expected<ByteArray, StarException> {
+        auto bytes = [&]() -> std::expected<ReadBytes, StarException> {
             if (!AssetPath::is_embedded(path.basePath))
                 return read_(path.basePath);
             auto embedded = read_embedded(path.basePath, settings_.allowRemoteAssets);
@@ -3333,14 +3846,16 @@ Assets::load_font_(AssetPath const& path) const {
                 return std::unexpected(std::move(embedded.error()));
             if (embedded->type != EmbeddedAssetType::Binary)
                 return std::unexpected(AssetException("Embedded font requires binary data"));
-            return std::move(embedded->bytes);
+            return ReadBytes{{}, std::move(embedded->bytes)};
         }();
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
-        auto font = Font::load(*fontLibrary_, std::make_shared<ByteArray>(std::move(*bytes)));
+        auto size = bytes->data().capacity();
+        auto font = Font::load(*fontLibrary_, std::move(*bytes).share());
         if (!font)
             return std::unexpected(std::move(font.error()));
         auto data = std::make_shared<FontData>();
+        data->storageBytes = size;
         data->font = std::move(*font);
         return data;
     });
@@ -3353,7 +3868,8 @@ Assets::load_bytes_(AssetPath const& path) const {
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
         auto data = std::make_shared<BytesData>();
-        data->bytes = std::make_shared<ByteArray>(std::move(*bytes));
+        data->bytes = std::move(*bytes).share();
+        data->storageBytes = data->bytes->capacity();
         return data;
     });
 }
@@ -3374,10 +3890,12 @@ Assets::post_process_audio_(PostTask const& task) const {
         return std::unexpected(std::move(audio.error()));
     auto data = std::make_shared<AudioData>();
     data->audio = std::make_shared<Audio>(std::move(*audio));
+    data->storageBytes = data->audio->storage_bytes();
     return data;
 }
 
 void Assets::freshen_(std::shared_ptr<AssetData> const& asset) const {
+    asset->accessOrder = ++accessOrder_;
     asset->time = std::chrono::time_point_cast<std::chrono::duration<double>>(
         std::chrono::steady_clock::now());
 }

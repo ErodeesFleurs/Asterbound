@@ -1079,6 +1079,7 @@ need not deliver a NaN to the code under test.
   2048 entries. These workloads measure traversal and indexing, not payload I/O.
   For peak packer memory, run the actual CLI on an input with a large single
   file and compare the resulting archive and extracted bytes as well as RSS.
+- `performance_benchmarks --benchmark_filter='^Assets/Reload/'` uses private loose sources. Cold and warm start both create a new Root, without and with a saved directory index respectively (not a cold OS page cache). Compare `FullScanEdit` and `SingleEdit` on identical writes. `ModSwitch` alternates two 2048-entry sources; `Repeated` does full reloads; `Retained` holds up to four previous snapshots. Times include reading the effective JSON after publication but not fixture writes or process shutdown. Counters describe the final iteration, not peak RSS.
 - Compare `Assets/NarrowPngScan`, `Assets/QueueImageList` and `Assets/QueueImageSet`
   for catalog filtering and batch enqueue costs. `Assets/SharedDefaultFrames`
   reports the number of distinct decoded specifications as well as wall time.

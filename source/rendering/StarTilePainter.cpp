@@ -63,6 +63,7 @@ import star.damage;
 import star.light_source;
 import star.entity;
 import star.renderer;
+import star.resource_budget;
 import star.tile_painter;
 import star.liquid_types;
 import star.tile_damage;
@@ -146,6 +147,7 @@ RenderTileReference snapshot_tile(WorldRenderData const& renderData, Vec2I const
 TilePainter::TilePainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer)
     : TileDrawer(root),
       renderer_(std::move(renderer)),
+      textureUsage_(root.resource_ledger(), TextureCacheUsage::Kind::Texture),
       textureCache_(root.presentation_random()),
       terrainChunkCache_(root.presentation_random()),
       liquidChunkCache_(root.presentation_random()) {
@@ -252,6 +254,7 @@ void TilePainter::reset_caches_() {
     configure(terrainChunkCache_);
     configure(liquidChunkCache_);
     textureCache_.clear();
+    textureUsage_.publish();
     textureCache_.set_time_to_live(resources_.textureTimeout);
 }
 
@@ -912,7 +915,16 @@ void TilePainter::cleanup() {
     framePrepared_ = false;
     discard_pending_chunks_(pendingTerrainChunks_.size());
 
+    auto allowance = textureUsage_.allowance(root_.resource_budget());
+    if (textureUsage_.bytes() > allowance) {
+        // Expire material uploads oldest first. Cached geometry has separate
+        // pins to these same textures; submitted frames retain their own pins.
+        textureCache_.erase_if(
+            [&](auto const&, auto const&) { return textureUsage_.bytes() > allowance; });
+        terrainChunkCache_.clear();
+    }
     textureCache_.cleanup();
+    textureUsage_.publish();
     terrainChunkCache_.cleanup();
     liquidChunkCache_.cleanup();
 }
@@ -1175,16 +1187,21 @@ TilePainter::build_liquid_chunk_(WorldRenderData const& renderData, Vec2I chunkI
     return chunk;
 }
 
-std::expected<TexturePtr, StarException>
+std::expected<std::shared_ptr<TilePainter::TileTexture>, StarException>
 TilePainter::setup_texture_(std::shared_ptr<Image const> const& image) {
     auto cached = setupTextures_.find(image);
-    if (cached != setupTextures_.end())
+    if (cached != setupTextures_.end()) {
+        textureUsage_.hit();
         return cached->second;
+    }
+    textureUsage_.miss();
     auto texture = textureGroup_->create(*image);
     if (!texture)
         return std::unexpected(std::move(texture.error()));
-    setupTextures_.insert(image, *texture);
-    return std::move(*texture);
+    auto entry = std::make_shared<TileTexture>(textureUsage_, std::move(*texture),
+                                               texture_payload_bytes(*image));
+    setupTextures_.insert(image, entry);
+    return entry;
 }
 
 std::expected<bool, StarException>
@@ -1232,20 +1249,21 @@ TilePainter::produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLaye
         for (auto const& [pieceRef, offset] : pieces) {
             auto const& piece = pieceRef.get();
             auto cached =
-                textureCache_.get(MaterialPieceTextureKey(piece.pieceId, id, hue, directiveSlot,
-                                                          isMod),
-                                  [&](auto const&) -> std::expected<TexturePtr, StarException> {
-                                      AssetPath path =
-                                          hue == 0 ? piece.texture
-                                                   : Star::format("{}?hueshift={}", piece.texture,
-                                                                  material_hue_to_degrees(hue));
-                                      if (!profile.colorDirectives.empty())
-                                          path.directives += profile.colorDirectives[directiveSlot];
-                                      auto image = build.assets.image(path);
-                                      if (!image)
-                                          return std::unexpected(std::move(image.error()));
-                                      return setup_texture_(*image);
-                                  });
+                textureCache_
+                    .get(MaterialPieceTextureKey(piece.pieceId, id, hue, directiveSlot, isMod),
+                         [&](auto const&)
+                             -> std::expected<std::shared_ptr<TileTexture>, StarException> {
+                             AssetPath path = hue == 0
+                                                  ? piece.texture
+                                                  : Star::format("{}?hueshift={}", piece.texture,
+                                                                 material_hue_to_degrees(hue));
+                             if (!profile.colorDirectives.empty())
+                                 path.directives += profile.colorDirectives[directiveSlot];
+                             auto image = build.assets.image(path);
+                             if (!image)
+                                 return std::unexpected(std::move(image.error()));
+                             return setup_texture_(*image);
+                         });
             if (!cached)
                 return std::unexpected(std::move(cached.error()));
             // The texture lookup can still fail when a piece has no world rectangle.
@@ -1260,7 +1278,8 @@ TilePainter::produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLaye
                                     : material_z_level_(profile.zLevel, id, hue, selectedColor);
                 quads = std::ref(primitives[zLevel]);
             }
-            append_tile_quad(quads->get(), cached->get(), worldCoords, textureCoords, color);
+            append_tile_quad(quads->get(), cached->get()->texture, worldCoords, textureCoords,
+                             color);
         }
         return {};
     };
@@ -1289,7 +1308,8 @@ TilePainter::produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLaye
 
         auto cached =
             textureCache_.get(AssetTextureKey(crackingImage->get().first),
-                              [&](auto const&) -> std::expected<TexturePtr, StarException> {
+                              [&](auto const&)
+                                  -> std::expected<std::shared_ptr<TileTexture>, StarException> {
                                   auto image = build.assets.image(crackingImage->get().first);
                                   if (!image)
                                       return std::unexpected(std::move(image.error()));
@@ -1297,7 +1317,7 @@ TilePainter::produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLaye
                               });
         if (!cached)
             return std::unexpected(std::move(cached.error()));
-        auto const& texture = cached->get();
+        auto const& texture = cached->get()->texture;
         RectF textureCoords = RectF::with_size(Vec2F(), Vec2F(texture->size()));
         RectF worldCoords = RectF::with_size(crackingImage->get().second / TILE_PIXELS + Vec2F(pos),
                                              textureCoords.size() / TILE_PIXELS);

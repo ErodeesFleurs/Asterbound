@@ -105,6 +105,7 @@ import star.string_view;
 import star.anchor_types;
 import star.text_painter;
 import star.renderer;
+import star.resource_budget;
 
 import star.audio;
 import star.buffer;
@@ -1435,8 +1436,11 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     };
     ASSERT_TRUE(writeIcon({4, 5}));
     ASSERT_TRUE(patchTimeout(R"({"textureTimeout":600000})"));
-    auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
-                                             "gui-reload.config");
+    auto settings = fixture.root_settings();
+    settings.assetsSettings.budget.textureBytes = 4 * 5 * 4;
+    settings.assetsSettings.budget.glyphBytes = 0;
+    auto owned =
+        create_private_overlay_root(std::move(settings), *directory, overlay, "gui-reload.config");
     ASSERT_TRUE(owned) << owned.error().what();
     auto& root = **owned;
     auto configuration = root.configuration();
@@ -1540,6 +1544,28 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
     ASSERT_TRUE(gui.draw_quad(icon, screen));
     EXPECT_NE(std::get<RenderQuad>(draws.back()).texture, retained);
     EXPECT_EQ(retained->size(), Vec2U(7, 3));
+
+    // A larger replacement no longer fits, even with a long timeout and
+    // the first reload notification still pending. The queued quad survives.
+    ASSERT_TRUE(patchTimeout(R"({"textureTimeout":600000})"));
+    ASSERT_TRUE(root.hot_reload());
+    ASSERT_TRUE(gui.draw_quad(icon, screen));
+    auto oversized = std::get<RenderQuad>(draws.back()).texture;
+    EXPECT_EQ(root.resource_ledger()->usage().textureBytes, 7u * 3 * 4);
+    ASSERT_TRUE(gui.cleanup());
+    EXPECT_EQ(root.resource_ledger()->usage().textureBytes, 0u);
+    EXPECT_EQ(std::get<RenderQuad>(draws.back()).texture, oversized);
+    ASSERT_TRUE(gui.draw_quad(icon, screen));
+    EXPECT_NE(std::get<RenderQuad>(draws.back()).texture, oversized);
+    EXPECT_EQ(oversized->size(), Vec2U(7, 3));
+
+    auto text = gui.text_painter();
+    ASSERT_TRUE(text);
+    text->get().set_font_size(20);
+    ASSERT_TRUE(text->get().render_line("A", TextPositioning({8, 8})));
+    EXPECT_GT(root.resource_ledger()->usage().glyphBytes, 0u);
+    ASSERT_TRUE(gui.cleanup());
+    EXPECT_EQ(root.resource_ledger()->usage().glyphBytes, 0u);
 }
 
 const GameTestRegistration GUI_TEXTURE_RELOAD(

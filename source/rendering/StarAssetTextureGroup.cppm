@@ -1,7 +1,7 @@
 module;
 import std;
 import star.format;
-import star.map;
+import star.ordered_map;
 import star.image;
 import star.ref_ptr;
 import star.renderer;
@@ -30,16 +30,22 @@ public:
     [[nodiscard]] std::uint64_t revision();
     [[nodiscard]] std::expected<std::int64_t, StarException> texture_timeout();
 
-    // Frees textures unused for textureTimeout milliseconds (configuration units).
-    // Full scans are spaced by one tenth of that timeout, capped at one second.
-    // A different bound publication invalidates entries regardless of that interval.
+    // Drop expired paths and then least-recently-used paths to meet the shared
+    // cache budget. Asset aliases are charged until the last path expires.
     // Returns true when a reload invalidated the group's texture entries.
     bool cleanup(std::int64_t textureTimeout);
 private:
     using TextureTime =
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>;
-    struct TextureEntry {
+    struct ImageEntry {
         TexturePtr texture;
+        std::uint64_t bytes;
+        std::size_t paths = 0;
+    };
+    // Node references survive rehash. The last path removes its image node.
+    using ImageMap = std::unordered_map<std::shared_ptr<Image const>, ImageEntry>;
+    struct TextureEntry {
+        std::reference_wrapper<ImageMap::value_type> image;
         TextureTime lastUsed;
     };
 
@@ -48,11 +54,11 @@ private:
 
     Root& root_;
     std::shared_ptr<TextureGroup> textureGroup_;
-    HashMap<AssetPath, TextureEntry> textureMap_;
-    HashMap<std::shared_ptr<Image const>, TexturePtr> textureDeduplicationMap_;
+    TextureCacheUsage usage_;
+    ImageMap images_;
+    OrderedHashMap<AssetPath, TextureEntry> textureMap_;
     std::uint64_t publication_;
     std::uint64_t revision_;
-    TextureTime lastCleanup_{};
     std::optional<std::int64_t> textureTimeout_;
     bool reloadPending_ = false;
 };

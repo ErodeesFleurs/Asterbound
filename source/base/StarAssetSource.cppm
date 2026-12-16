@@ -7,6 +7,7 @@ import star.format;
 import star.json;
 import star.io_device;
 import star.file;
+import star.sha256;
 
 namespace Star {
 
@@ -18,8 +19,84 @@ struct AssetSourceExceptionTag {
 using AssetSourceException = StarError<AssetSourceExceptionTag, StarException>;
 
 class Image;
+class Assets;
+
+// Physical watch keys use native path interpretation, not virtual path rules.
+// Do not resolve symlinks: an event may describe a name that no longer exists.
+[[nodiscard]] inline std::expected<String, StarException> absolute_asset_path(String const& path) {
+    auto native = File::filesystem_path(path);
+    if (!native)
+        return std::unexpected(std::move(native.error()));
+    std::error_code error;
+    auto absolute = std::filesystem::absolute(*native, error);
+    if (error)
+        return std::unexpected(
+            IOException::format("Cannot resolve asset path '{}': {}", path, error.message()));
+    absolute = absolute.lexically_normal();
+    auto text = absolute.generic_u8string();
+    if (text.size() > 1 && text.back() == u8'/' && absolute.has_relative_path())
+        text.pop_back();
+    return String(std::string(text.begin(), text.end()));
+}
+
+struct ContentHash {
+    std::array<char, 32> bytes{};
+
+    static ContentHash of(std::span<char const> data) {
+        ContentHash result;
+        sha256(data, result.bytes);
+        return result;
+    }
+    bool operator==(ContentHash const&) const = default;
+};
+
+struct AssetBlob {
+    ByteArray const bytes;
+    ContentHash const hash;
+};
+
+struct AssetIndexStats {
+    // Physical loose payloads only, excluding metadata and packed index I/O.
+    std::uint64_t filesRead = 0;
+    std::uint64_t bytesRead = 0;
+    std::uint64_t reusedBlobs = 0;
+    std::uint64_t reusedBytes = 0;
+    std::uint64_t scannedDirectories = 0;
+    std::uint64_t restoredIndexes = 0;
+    std::uint64_t reusedProviders = 0;
+    std::uint64_t rawBytes = 0;
+};
 
 namespace asset_source_detail {
+
+// Shared by a lineage, including concurrent discovery candidates. Only live
+// snapshots/readers pin payloads: the index has no extra raw cache to budget.
+class BlobStore {
+public:
+    std::shared_ptr<AssetBlob const> intern(ByteArray bytes) {
+        auto hash = ContentHash::of(bytes.span());
+        std::size_t key;
+        std::memcpy(&key, hash.bytes.data(), sizeof(key));
+        std::lock_guard lock(mutex_);
+        auto [first, last] = blobs_.equal_range(key);
+        for (auto it = first; it != last; ++it) {
+            if (auto existing = it->second.lock();
+                existing && existing->hash == hash && existing->bytes == bytes)
+                return existing;
+        }
+        auto blob = std::make_shared<AssetBlob const>(std::move(bytes), hash);
+        blobs_.emplace(key, blob);
+        return blob;
+    }
+
+    void collect() {
+        std::lock_guard lock(mutex_);
+        std::erase_if(blobs_, [](auto const& entry) { return entry.second.expired(); });
+    }
+private:
+    std::mutex mutex_;
+    std::unordered_multimap<std::size_t, std::weak_ptr<AssetBlob const>> blobs_;
+};
 
 // Shared device operations for a bounded slice; the backend owns its bytes.
 class SliceReader : public IODevice {
@@ -116,16 +193,30 @@ public:
 protected:
     // Borrowed for comparisons between completed generations only. Live
     // filesystem providers have no snapshot; large archives use a handle stamp.
-    using FileEntry = std::variant<std::shared_ptr<ByteArray const>, std::shared_ptr<Image const>>;
+    using FileEntry = std::variant<std::shared_ptr<AssetBlob const>, std::shared_ptr<Image const>>;
     using Entries = StringMap<FileEntry>;
     using Snapshot = std::variant<std::monostate, std::reference_wrapper<Entries const>,
                                   std::reference_wrapper<File::Revision const>>;
 private:
     friend struct AssetChanges;
+    friend class Assets;
     virtual Snapshot snapshot_() const& {
         return {};
     }
 public:
+    // Borrow frozen bytes without opening a stream. Live files, packed entries
+    // and generated images use the provider's ordinary read path instead.
+    [[nodiscard]] std::shared_ptr<AssetBlob const> blob(String const& path) const {
+        auto snapshot = snapshot_();
+        if (auto files = std::get_if<std::reference_wrapper<Entries const>>(&snapshot)) {
+            if (auto entry = files->get().find_ref(path)) {
+                if (auto bytes = std::get_if<std::shared_ptr<AssetBlob const>>(&entry->get()))
+                    return *bytes;
+            }
+        }
+        return {};
+    }
+
     // Exact, case-sensitive membership in this source's enumerated asset index.
     // Does not probe the filesystem or copy the asset path collection.
     virtual bool contains(String const& path) const = 0;
@@ -165,9 +256,14 @@ export namespace Star {
 using ::Star::AssetSourceExceptionTag;
 using ::Star::AssetSourceException;
 using ::Star::AssetSource;
+using ::Star::absolute_asset_path;
+using ::Star::ContentHash;
+using ::Star::AssetBlob;
+using ::Star::AssetIndexStats;
 using ::Star::asset_path_visitor;
 }  // namespace Star
 
 export namespace Star::asset_source_detail {
 using ::Star::asset_source_detail::SliceReader;
+using ::Star::asset_source_detail::BlobStore;
 }  // namespace Star::asset_source_detail

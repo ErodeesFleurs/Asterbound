@@ -4,11 +4,13 @@ import star.assets;
 import star.asset_graph;
 import star.asset_dependencies;
 import star.resource_graph;
+import star.resource_budget;
 import star.resource_loader;
 import star.task;
 import star.format;
 import star.string;
 import star.logging;
+import star.list;
 
 namespace Star {
 class Root;
@@ -112,12 +114,54 @@ enum class ReloadPhase {
     Cancelled
 };
 
+// A small, immutable explanation of the transaction, never a lease on its data.
+struct ReloadAnalysis {
+    std::chrono::nanoseconds discovery{};
+    std::chrono::nanoseconds comparison{};
+    AssetIndexStats index{};
+    ResourceUsage inherited{};
+    ResourceMask direct = 0;
+    ResourceMask affected = 0;
+    ResourceMask rebuilt = 0;
+    ResourceMask reused = 0;
+    std::size_t changedPaths = 0;
+    StringList examples;
+    bool sources = false;
+    bool permissions = false;
+    bool incremental = false;
+
+    std::optional<double> catalog_reuse_rate() const noexcept {
+        auto count = std::popcount(rebuilt | reused);
+        if (!count)
+            return {};
+        return static_cast<double>(std::popcount(reused)) / count;
+    }
+};
+
+struct GenerationUsage {
+    std::uint64_t publication;
+    AssetIndexStats index;
+    ResourceUsage cache;
+    std::uint64_t sharedWithCurrent = 0;
+};
+
+struct ContentDiagnostics {
+    ResourceBudget budget;
+    ResourceUsage gpu;
+    std::optional<GenerationUsage> current;
+    std::vector<GenerationUsage> retained;
+    std::uint64_t pendingRetirements = 0;
+    std::uint64_t retired = 0;
+    bool watching = false;
+};
+
 struct ReloadResult {
     std::uint64_t publication = 0;
     ResourceMask rebuilt = 0;
     ResourceMask reused = 0;
     std::chrono::nanoseconds elapsed{};
     std::shared_ptr<ResourceLoadReport const> report;
+    std::shared_ptr<ReloadAnalysis const> analysis;
     // Listener failures are post-commit diagnostics, not a failed transaction.
     std::optional<StarException> notificationError;
 };
@@ -130,6 +174,7 @@ struct ReloadProgress {
     std::chrono::nanoseconds elapsed{};
     std::optional<StarException> failure;
     std::shared_ptr<ResourceLoadReport const> report;
+    std::shared_ptr<ReloadAnalysis const> analysis;
 };
 
 // Captures a particular catalog, not a key which resolves again on dereference.
@@ -204,6 +249,8 @@ public:
     [[nodiscard]] ContentSnapshot capture();
     [[nodiscard]] ContentBinding pin();
     [[nodiscard]] ReloadProgress reload_progress() const;
+    // Samples live generations on demand. Does not trigger a lazy load.
+    [[nodiscard]] ContentDiagnostics diagnostics() const;
     void cancel_reload();
     template <typename T>
     [[nodiscard]] std::expected<std::shared_ptr<T const>, StarException> get() {
@@ -286,7 +333,9 @@ private:
     [[nodiscard]] Task<ReloadResult> reload_async_(std::optional<StringList> paths);
     void shutdown_();
     [[nodiscard]] std::expected<std::shared_ptr<Assets>, StarException>
-    discover_(StringList const& mods, bool allowRemote);
+    discover_(Catalogs& catalogs, bool allowRemote, std::shared_ptr<Assets const> previous = {},
+              std::optional<StringList> dirty = {});
+    void poll_changes_();
     [[nodiscard]] std::expected<bool, StarException> allow_remote_();
     [[nodiscard]] std::expected<void, StarException> enter_(ResourceKey key);
     void publish_(Observation& build, std::shared_ptr<void const> const& owner);
@@ -461,6 +510,9 @@ using ::Star::ContentRuntime;
 using ::Star::ContentBinding;
 using ::Star::ContentBuildContext;
 using ::Star::ContentSnapshot;
+using ::Star::ContentDiagnostics;
+using ::Star::GenerationUsage;
+using ::Star::ReloadAnalysis;
 using ::Star::ReloadPhase;
 using ::Star::ReloadProgress;
 using ::Star::ReloadResult;

@@ -5,6 +5,8 @@ import star.algorithm;
 import star.assets;
 import star.buffer;
 import star.byte_array;
+import star.content_runtime;
+import star.resource_budget;
 import star.file;
 import star.format;
 import star.image;
@@ -289,6 +291,147 @@ void narrow_catalog_scan(benchmark::State& state, PerformanceBenchmarkSession& s
     state.counters["matched"] = static_cast<double>(expectedCount);
 }
 
+enum class ReloadWork { Cold, Warm, FullEdit, SingleEdit, Switch, Repeated, Retained };
+
+void reload_work(benchmark::State& state, PerformanceBenchmarkSession& session, ReloadWork work) {
+    auto directory = File::temporary_directory(session.root.random());
+    if (!directory)
+        return session.fail(state, directory.error());
+    auto cleanup = make_scope_exit([&] {
+        if (auto removed = File::remove_all(*directory); !removed)
+            session.fail(state, removed.error());
+    });
+    auto settings = session.root.settings();
+    settings.storageDirectory = File::relative_to(*directory, "storage");
+    settings.runtimeConfigFile.reset();
+    settings.logFile.reset();
+    settings.logDirectory.reset();
+    settings.assetSources.clear();
+    settings.assetDirectories.clear();
+    settings.includeUGC = false;
+    settings.quiet = true;
+    settings.mixRandomEntropy = false;
+    settings.assetsSettings.autoReload = false;
+    settings.assetsSettings.incrementalDiscovery = work != ReloadWork::FullEdit;
+    auto count = static_cast<unsigned>(state.range(0));
+    StringList mods;
+    StringList sources;
+    for (unsigned i = 0; i != (work == ReloadWork::Switch ? 2u : 1u); ++i) {
+        auto parent = File::relative_to(*directory, Star::format("mods{}", i));
+        auto source = File::relative_to(parent, "example");
+        if (auto created = File::create_directories(source); !created)
+            return session.fail(state, created.error());
+        auto write = [&](String const& name, String const& body) {
+            return File::write_file(body, File::relative_to(source, name));
+        };
+        if (auto result = write("preload.config", "[]"); !result)
+            return session.fail(state, result.error());
+        if (auto result = write("active.json", i ? R"({"id":1})" : R"({"id":0})"); !result)
+            return session.fail(state, result.error());
+        if (auto result = write("large.bin", String(std::string(1 << 20, 'a'))); !result)
+            return session.fail(state, result.error());
+        for (unsigned j = 0; j < count; ++j) {
+            if (auto result =
+                    write(Star::format("entry{}.json", j), Star::format("{{\"entry\":{}}}", j));
+                !result)
+                return session.fail(state, result.error());
+        }
+        mods.push_back(std::move(parent));
+        sources.push_back(std::move(source));
+    }
+
+    auto start = [&]() -> std::expected<std::unique_ptr<Root>, StarException> {
+        auto created = Root::create(settings);
+        if (!created)
+            return std::unexpected(std::move(created.error()));
+        if (auto staged = (*created)->load_mods({mods.front()}, false); !staged)
+            return std::unexpected(std::move(staged.error()));
+        return created;
+    };
+    auto read = [](Root& root, int value) -> std::expected<void, StarException> {
+        auto assets = root.assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        if ((*assets)->json("/active.json:id") != Json(value) ||
+            (*assets)->json("/entry42.json:entry") != Json(42))
+            return std::unexpected(StarException("Wrong published mod or stale JSON"));
+        return {};
+    };
+    std::unique_ptr<Root> root;
+    if (work != ReloadWork::Cold) {
+        auto created = start();
+        if (!created)
+            return session.fail(state, created.error());
+        root = std::move(*created);
+        if (auto result = read(*root, 0); !result)
+            return session.fail(state, result.error());
+    }
+
+    std::deque<ContentSnapshot> retained;
+    int value = 0;
+    using Clock = std::chrono::steady_clock;
+    for (auto _ : state) {
+        if (work == ReloadWork::Cold || work == ReloadWork::Warm) {
+            root.reset();
+            if (work == ReloadWork::Cold) {
+                auto cache = File::relative_to(settings.storageDirectory, ".asset-index-v1");
+                if (File::is_directory(cache).value_or(false)) {
+                    if (auto removed = File::remove_all(cache); !removed)
+                        return session.fail(state, removed.error());
+                }
+            }
+        }
+        if (work == ReloadWork::Retained) {
+            if (retained.size() == 4)
+                retained.pop_front();
+            retained.push_back(root->content().capture());
+        }
+        if (work == ReloadWork::FullEdit || work == ReloadWork::SingleEdit ||
+            work == ReloadWork::Repeated || work == ReloadWork::Retained) {
+            value ^= 1;
+            auto result = File::write_file(String(value ? R"({"id":1})" : R"({"id":0})"),
+                                           File::relative_to(sources.front(), "active.json"));
+            if (!result)
+                return session.fail(state, result.error());
+        }
+        auto begin = Clock::now();
+        if (work == ReloadWork::Cold || work == ReloadWork::Warm) {
+            auto created = start();
+            if (!created)
+                return session.fail(state, created.error());
+            root = std::move(*created);
+        } else {
+            if (work == ReloadWork::Switch)
+                value ^= 1;
+            auto result = work == ReloadWork::Switch     ? root->load_mods({mods[value]})
+                          : work == ReloadWork::Repeated ? root->reload()
+                                                         : root->reload_changed({});
+            if (!result)
+                return session.fail(state, result.error());
+        }
+        if (auto result = read(*root, value); !result)
+            return session.fail(state, result.error());
+        state.SetIterationTime(std::chrono::duration<double>(Clock::now() - begin).count());
+    }
+    if (!root)
+        return;
+    auto usage = root->content().diagnostics();
+    auto const& index = usage.current->index;
+    state.counters["bytes_read"] = static_cast<double>(index.bytesRead);
+    state.counters["bytes_reused"] = static_cast<double>(index.reusedBytes);
+    state.counters["files_read"] = static_cast<double>(index.filesRead);
+    state.counters["restored_indexes"] = static_cast<double>(index.restoredIndexes);
+    state.counters["resident_raw"] = static_cast<double>(index.rawBytes);
+    state.counters["retained"] = static_cast<double>(usage.retained.size());
+    if (!usage.retained.empty())
+        state.counters["shared_oldest"] =
+            static_cast<double>(usage.retained.front().sharedWithCurrent);
+    if (auto report = root->content().reload_progress().analysis) {
+        state.counters["inherited_json"] = static_cast<double>(report->inherited.reusedJson);
+        state.counters["incremental"] = report->incremental;
+    }
+}
+
 enum class CatalogWork { QueueList, QueueSet, SharedFrames, ReferenceCleanup };
 
 void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session, CatalogWork work) {
@@ -398,6 +541,20 @@ void catalog_work(benchmark::State& state, PerformanceBenchmarkSession& session,
 
 std::expected<void, StarException>
 register_assets_performance_benchmarks(PerformanceBenchmarkSession& session) {
+    for (auto [name, work] : {std::pair{"Assets/Reload/ColdStart", ReloadWork::Cold},
+                              {"Assets/Reload/WarmStart", ReloadWork::Warm},
+                              {"Assets/Reload/FullScanEdit", ReloadWork::FullEdit},
+                              {"Assets/Reload/SingleEdit", ReloadWork::SingleEdit},
+                              {"Assets/Reload/ModSwitch", ReloadWork::Switch},
+                              {"Assets/Reload/Repeated", ReloadWork::Repeated},
+                              {"Assets/Reload/Retained", ReloadWork::Retained}}) {
+        benchmark::RegisterBenchmark(name,
+                                     [&, work](benchmark::State& state) {
+                                         reload_work(state, session, work);
+                                     })
+            ->Arg(work == ReloadWork::Switch ? 2048 : 256)
+            ->UseManualTime();
+    }
     benchmark::RegisterBenchmark("Assets/IdleWorkerDispatch",
                                  [&](benchmark::State& state) {
                                      idle_worker_dispatch(state, session);

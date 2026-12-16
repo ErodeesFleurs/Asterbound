@@ -19,6 +19,7 @@ import std;
 
 import star.assets;
 import star.asset_changes;
+import star.resource_budget;
 import star.content_runtime;
 import star.asset_source;
 import star.directory_asset_source;
@@ -536,6 +537,246 @@ const GameTestRegistration DISCOVERY_MIXED_ORDER_AND_DIGEST(
                   (JsonObject{{"name", "Common"}, {"priority", 20}, {"version", "manual"}}));
     });
 
+const GameTestRegistration FROZEN_INCREMENTAL_INDEX(
+    "AssetsTest", "FrozenIncrementalBlobReuseAndOverrides", [](GameTest& fixture) {
+        auto& host = fixture.root();
+        auto temp = File::temporary_directory(host.random());
+        ASSERT_TRUE(temp);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
+        auto root = File::full_path(*temp);
+        ASSERT_TRUE(root);
+        auto base = File::relative_to(*root, "base");
+        auto extra = File::relative_to(*root, "extra");
+        ASSERT_TRUE(File::create_directory(base));
+        ASSERT_TRUE(File::create_directory(extra));
+        auto value = File::relative_to(base, "value.json");
+        auto copy = File::relative_to(base, "copy");
+        auto overlay = File::relative_to(extra, "value.json");
+        auto added = File::relative_to(extra, "added");
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(base, "preload.config")));
+        ASSERT_TRUE(File::write_file(String(R"({"v":1})"), value));
+        ASSERT_TRUE(File::copy(value, copy));
+        ASSERT_TRUE(File::write_file(String("keep"), File::relative_to(extra, "anchor")));
+        Assets::Settings settings{};
+        settings.budget.rawBytes = 0;
+        auto discover = [&](std::shared_ptr<Assets const> previous = {},
+                            std::optional<StringList> dirty = {}) {
+            return Assets::create_discovered(host.logger(), host.random(), host.log_map(), settings,
+                                             {*root}, {}, true, std::move(previous),
+                                             std::move(dirty));
+        };
+        auto before = discover();
+        ASSERT_TRUE(before) << before.error().what();
+        auto source = (*before)->asset_descriptor("/value.json");
+        ASSERT_TRUE(source && *source);
+        auto blob = (**source).source->blob("/value.json");
+        ASSERT_TRUE(blob);
+        EXPECT_EQ(blob, (**source).source->blob("/copy"));
+        EXPECT_EQ((*before)->index_stats().rawBytes, 2u + 7u + 4u);
+        EXPECT_EQ((*before)->index_size(), 4u);
+        auto anchor = (*before)->asset_descriptor("/anchor");
+        ASSERT_TRUE(anchor && *anchor);
+
+        std::error_code ec;
+        auto stamp = std::filesystem::last_write_time(fs_path(value), ec);
+        ASSERT_FALSE(ec) << ec.message();
+        ASSERT_TRUE(File::write_file(String(R"({"v":2})"), value));
+        std::filesystem::last_write_time(fs_path(value), stamp, ec);
+        ASSERT_FALSE(ec) << ec.message();
+        auto changed = discover(*before, StringList{value, value});
+        ASSERT_TRUE(changed) << changed.error().what();
+        auto reused = (*changed)->asset_descriptor("/anchor");
+        ASSERT_TRUE(reused && *reused);
+        EXPECT_EQ((**anchor).source, (**reused).source);
+        auto stats = (*changed)->index_stats();
+        EXPECT_EQ(stats.filesRead, 1u);
+        EXPECT_EQ(stats.bytesRead, 7u);
+        EXPECT_EQ(stats.reusedProviders, 1u);
+        EXPECT_EQ(stats.scannedDirectories, 0u);
+        EXPECT_EQ(stats.reusedBytes, 2u + 7u + 4u);
+        EXPECT_EQ(stats.rawBytes, 2u + 7u + 7u + 4u);
+        EXPECT_EQ((*changed)->shared_raw_bytes(**before), 2u + 7u + 4u);
+        EXPECT_EQ((*changed)->digest(), (*before)->digest());
+        EXPECT_EQ((*changed)->json("/value.json:v"), Json(2));
+        EXPECT_EQ((*before)->json("/value.json:v"), Json(1));
+        auto delta = AssetChanges::between(**before, **changed, {});
+        ASSERT_TRUE(delta);
+        ASSERT_EQ(delta->paths.size(), 1u);
+        EXPECT_EQ(delta->paths.front().string(), "/value.json");
+        EXPECT_TRUE(delta->membership.empty());
+        auto hinted = AssetChanges::between(**before, **changed,
+                                            {"/VALUE.JSON:v", "/value.json", "/other?flipx",
+                                             "/Other:selector"});
+        ASSERT_TRUE(hinted);
+        ASSERT_EQ(hinted->paths.size(), 2u);
+        EXPECT_EQ(hinted->paths.front().string(), "/value.json");
+        EXPECT_TRUE(CaseInsensitiveStringCompare{}(hinted->paths.back(),
+                                                   *CaseInsensitiveString::create("/other")));
+
+        // Identical bytes in an overriding provider change origin, not content.
+        ASSERT_TRUE(File::copy(value, overlay));
+        auto overridden = discover(*changed, StringList{overlay});
+        ASSERT_TRUE(overridden) << overridden.error().what();
+        auto a = (*changed)->fingerprint("/value.json");
+        auto b = (*overridden)->fingerprint("/VALUE.JSON");
+        ASSERT_TRUE(a && *a && b && *b);
+        EXPECT_EQ((**a).primary.provider, base);
+        EXPECT_EQ((**b).primary.provider, extra);
+        EXPECT_EQ((**a).primary.payload, (**b).primary.payload);
+        EXPECT_EQ((**b).primary.size, 7u);
+        EXPECT_EQ((*overridden)->index_stats().rawBytes, stats.rawBytes);
+        auto winners = AssetChanges::between(**changed, **overridden, {});
+        ASSERT_TRUE(winners);
+        ASSERT_EQ(winners->paths.size(), 1u);
+        EXPECT_EQ(winners->paths.front().string(), "/value.json");
+        EXPECT_TRUE(winners->membership.empty());
+        EXPECT_EQ((*overridden)->digest(), (*changed)->digest());
+
+        ASSERT_TRUE(File::remove(overlay));
+        ASSERT_TRUE(File::remove(copy));
+        ASSERT_TRUE(File::write_file(String("new"), added));
+        auto removed = discover(*overridden, StringList{overlay, copy, added});
+        ASSERT_TRUE(removed) << removed.error().what();
+        EXPECT_EQ((*removed)->index_stats().filesRead, 1u);
+        EXPECT_EQ((*removed)->index_stats().scannedDirectories, 0u);
+        EXPECT_EQ((*removed)->asset_source("/value.json"), base);
+        EXPECT_EQ((*removed)->asset_exists("/copy"), false);
+        EXPECT_EQ((*removed)->asset_exists("/added"), true);
+        auto membership = AssetChanges::between(**overridden, **removed, {});
+        ASSERT_TRUE(membership);
+        membership->membership.sort();
+        EXPECT_EQ(membership->membership, (StringList{"/added", "/copy"}));
+        EXPECT_EQ(AssetWorkerTestAccess::reader_digest(**removed), (*removed)->digest());
+
+        // No coverage: reread bytes even at the old length and timestamp.
+        auto old = std::weak_ptr<Assets>(*removed);
+        std::weak_ptr<AssetBlob const> oldValue;
+        {
+            auto descriptor = (*removed)->asset_descriptor("/added");
+            ASSERT_TRUE(descriptor && *descriptor);
+            oldValue = (**descriptor).source->blob("/added");
+            ASSERT_FALSE(oldValue.expired());
+        }
+        ASSERT_TRUE(File::write_file(String(R"({"v":3})"), value));
+        std::filesystem::last_write_time(fs_path(value), stamp, ec);
+        ASSERT_FALSE(ec) << ec.message();
+        ASSERT_TRUE(File::write_file(String("now"), added));
+        auto full = discover(*removed);
+        ASSERT_TRUE(full) << full.error().what();
+        EXPECT_EQ((*full)->json("/value.json:v"), Json(3));
+        EXPECT_EQ((*full)->index_stats().filesRead, 4u);
+        EXPECT_EQ((*full)->digest(), (*removed)->digest());
+        removed->reset();
+        EXPECT_TRUE(old.expired());
+        EXPECT_TRUE(oldValue.expired());
+        auto independent = discover();
+        ASSERT_TRUE(independent);
+        auto equivalent = AssetChanges::between(**full, **independent, {});
+        ASSERT_TRUE(equivalent);
+        EXPECT_TRUE(equivalent->paths.empty());
+        EXPECT_TRUE(equivalent->membership.empty());
+        EXPECT_FALSE(equivalent->sources);
+    });
+
+const GameTestRegistration FROZEN_ORDERED_FINGERPRINT(
+    "AssetsTest", "FrozenFingerprintTracksPatchOrderAndShadowedChanges", [](GameTest& fixture) {
+        auto& host = fixture.root();
+        auto temp = File::temporary_directory(host.random());
+        ASSERT_TRUE(temp);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
+        auto base = File::relative_to(*temp, "base");
+        auto first = File::relative_to(*temp, "first");
+        auto second = File::relative_to(*temp, "second");
+        for (auto const& dir : {base, first, second})
+            ASSERT_TRUE(File::create_directory(dir));
+        auto metadata = File::relative_to(first, "_metadata");
+        auto shadow = File::relative_to(second, "data.json.patch");
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(base, "preload.config")));
+        ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(base, "data.json")));
+        ASSERT_TRUE(File::write_file(String(R"({"priority":1})"), metadata));
+        ASSERT_TRUE(
+            File::write_file(String(R"({"priority":2})"), File::relative_to(second, "_metadata")));
+        ASSERT_TRUE(
+            File::write_file(String(R"({"n":1})"), File::relative_to(first, "data.json.patch")));
+        ASSERT_TRUE(File::write_file(String(R"({"n":2})"), shadow));
+        auto discover = [&](std::shared_ptr<Assets const> previous, StringList dirty) {
+            return Assets::create_discovered(host.logger(), host.random(), host.log_map(), {},
+                                             {*temp}, {}, true, std::move(previous),
+                                             std::move(dirty));
+        };
+        auto initial = discover({}, {});
+        ASSERT_TRUE(initial) << initial.error().what();
+        EXPECT_EQ((*initial)->json("/data.json:n"), Json(2));
+        auto before = (*initial)->fingerprint("/data.json");
+        ASSERT_TRUE(before && *before);
+        ASSERT_EQ((**before).patches.size(), 2u);
+        EXPECT_EQ((**before).patches[0].provider, first);
+        EXPECT_EQ((**before).patches[1].provider, second);
+
+        ASSERT_TRUE(File::write_file(String(R"({"priority":3})"), metadata));
+        auto reordered = discover(*initial, {metadata});
+        ASSERT_TRUE(reordered) << reordered.error().what();
+        auto after = (*reordered)->fingerprint("/data.json");
+        ASSERT_TRUE(after && *after);
+        EXPECT_EQ((**before).primary, (**after).primary);
+        ASSERT_EQ((**after).patches.size(), 2u);
+        EXPECT_EQ((**after).patches[0], (**before).patches[1]);
+        EXPECT_EQ((**after).patches[1].payload, (**before).patches[0].payload);
+        EXPECT_NE((**after).patches[1].metadata, (**before).patches[0].metadata);
+        EXPECT_EQ((*reordered)->json("/data.json:n"), Json(1));
+        EXPECT_EQ((*reordered)->digest(), (*initial)->digest());
+        auto order = AssetChanges::between(**initial, **reordered, {});
+        ASSERT_TRUE(order);
+        EXPECT_TRUE(order->sources);
+        EXPECT_TRUE(std::ranges::any_of(order->paths, [](auto const& path) {
+            return path.string() == "/data.json";
+        }));
+
+        // The winner for the standalone .patch name has not changed, but
+        // the first patch applied to the target still comes from "second".
+        ASSERT_TRUE(File::write_file(String(R"({"n":4})"), shadow));
+        auto edited = discover(*reordered, {shadow});
+        ASSERT_TRUE(edited) << edited.error().what();
+        auto delta = AssetChanges::between(**reordered, **edited, {});
+        ASSERT_TRUE(delta);
+        EXPECT_TRUE(delta->sources);
+        ASSERT_EQ(delta->paths.size(), 1u);
+        EXPECT_EQ(delta->paths.front().string(), "/data.json");
+        auto editedFingerprint = (*edited)->fingerprint("/data.json");
+        ASSERT_TRUE(editedFingerprint && *editedFingerprint);
+        EXPECT_NE(**editedFingerprint, **after);
+        EXPECT_EQ((*edited)->digest(), (*reordered)->digest());
+        EXPECT_EQ(AssetWorkerTestAccess::reader_digest(**edited), (*edited)->digest());
+    });
+
+const GameTestRegistration FROZEN_ALIAS_FALLBACK(
+    "AssetsTest", "FrozenSymlinkDisablesEventOnlyRefresh", [](GameTest& fixture) {
+        auto& host = fixture.root();
+        auto temp = File::temporary_directory(host.random());
+        ASSERT_TRUE(temp);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*temp)); });
+        auto source = File::relative_to(*temp, "assets");
+        ASSERT_TRUE(File::create_directory(source));
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(source, "preload.config")));
+        auto outside = File::relative_to(*temp, "external");
+        ASSERT_TRUE(File::write_file(String(R"({"v":1})"), outside));
+        std::error_code error;
+        std::filesystem::create_symlink(fs_path(outside),
+                                        fs_path(File::relative_to(source, "input.json")), error);
+        if (error)
+            GTEST_SKIP() << "cannot create symlinks here: " << error.message();
+        auto before = Assets::create_discovered(host.logger(), host.random(), host.log_map(), {},
+                                                {}, {source}, true);
+        ASSERT_TRUE(before) << before.error().what();
+        ASSERT_TRUE(File::write_file(String(R"({"v":2})"), outside));
+        auto after = Assets::create_discovered(host.logger(), host.random(), host.log_map(), {}, {},
+                                               {source}, true, *before, StringList{});
+        ASSERT_TRUE(after) << after.error().what();
+        EXPECT_EQ((*before)->json("/input.json:v"), Json(1));
+        EXPECT_EQ((*after)->json("/input.json:v"), Json(2));
+        EXPECT_GT((*after)->index_stats().scannedDirectories, 0u);
+    });
+
 const GameTestRegistration FROZEN_DIRECTORY_GENERATIONS(
     "AssetsTest", "FrozenDirectorySurvivesFailedReloadAndUnreportedEdits", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -620,18 +861,28 @@ const GameTestRegistration FROZEN_PACKED_GENERATIONS(
         ASSERT_TRUE(original);
         // This fixture deliberately triggers a decoder error on the changed archive.
         Logger logger;
-        auto discover = [&] {
+        auto discover = [&](std::shared_ptr<Assets const> previous = {}) {
             return Assets::create_discovered(logger, host.random(), host.log_map(), {}, {},
-                                             {packed}, true);
+                                             {packed}, true, std::move(previous), StringList{});
         };
         auto before = discover();
         ASSERT_TRUE(before) << before.error().what();
+        auto same = discover(*before);
+        ASSERT_TRUE(same) << same.error().what();
+        EXPECT_EQ((*same)->index_stats().reusedProviders, 1u);
+        EXPECT_EQ((*same)->index_stats().rawBytes, 0u);
         auto oldReader = (*before)->open_file("/payload");
         ASSERT_TRUE(oldReader);
         ASSERT_TRUE(File::write_file(String("new"), payload));
         ASSERT_TRUE(PackedAssetSource::build(**loose, packed));
-        auto after = discover();
+        auto after = discover(*same);
         ASSERT_TRUE(after) << after.error().what();
+        auto originalHash = (*before)->fingerprint("/payload");
+        auto replacementHash = (*after)->fingerprint("/payload");
+        ASSERT_TRUE(originalHash && *originalHash && replacementHash && *replacementHash);
+        EXPECT_NE((**originalHash).primary.payload, (**replacementHash).primary.payload);
+        EXPECT_EQ((**originalHash).primary.size, 3u);
+        EXPECT_EQ((*after)->index_stats().reusedProviders, 0u);
         EXPECT_EQ((*oldReader)->read_bytes(3), ByteArray::from_string("old"));
         auto oldBytes = (*before)->bytes("/payload");
         ASSERT_TRUE(oldBytes);

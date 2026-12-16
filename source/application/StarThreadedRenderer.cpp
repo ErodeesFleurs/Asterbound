@@ -5,6 +5,7 @@ import star.string;
 import star.list;
 import star.image;
 import star.renderer;
+import star.resource_budget;
 import star.main_thread_dispatcher;
 import star.threaded_renderer;
 import star.casting;
@@ -721,6 +722,19 @@ std::expected<void, StarException> ThreadedRenderer::set_screen_size(Vec2U size)
     command->get().size = size;
     state_->screen = size;
     return {};
+}
+std::expected<void, StarException>
+ThreadedRenderer::set_resource_budget(ResourceBudget const& budget,
+                                      std::shared_ptr<ResourceLedger> ledger) {
+    if (auto ready = state_->status(); !ready)
+        return ready;
+    if (auto captured = state_->capture_immediate(); !captured)
+        return captured;
+    return state_->dispatcher.invoke([&] {
+        if (auto ordered = state_->synchronize(); !ordered)
+            return ordered;
+        return state_->backend->set_resource_budget(budget, std::move(ledger));
+    });
 }
 std::expected<void, StarException> ThreadedRenderer::load_config(Json const& config) {
     auto command = state_->append(Operation::Config);

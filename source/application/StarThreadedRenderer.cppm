@@ -6,6 +6,7 @@ import star.string;
 import star.list;
 import star.image;
 import star.renderer;
+import star.resource_budget;
 import star.main_thread_dispatcher;
 import star.vector;
 import star.matrix3;
@@ -54,6 +55,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_screen_size(Vec2U size);
 
     Vec2U screen_size() const override;
+    [[nodiscard]] std::expected<void, StarException>
+    set_resource_budget(ResourceBudget const& budget,
+                        std::shared_ptr<ResourceLedger> ledger) override;
     [[nodiscard]] std::expected<void, StarException> load_config(Json const& config) override;
     [[nodiscard]] std::expected<void, StarException>
     load_effect_config(String const& name, Json const& config,

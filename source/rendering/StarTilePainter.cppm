@@ -287,7 +287,25 @@ private:
     [[nodiscard]] std::expected<bool, StarException>
     produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLayer, RenderTile const& tile,
                                 Vec2I const& pos, int wrappedX);
-    [[nodiscard]] std::expected<TexturePtr, StarException>
+    // Multiple material keys can resolve to the same image in a setup. Only
+    // the last cache alias releases the charge, independently of draw pins.
+    struct TileTexture {
+        TileTexture(TextureCacheUsage& usage, TexturePtr texture, std::uint64_t bytes)
+            : usage(usage),
+              texture(std::move(texture)),
+              bytes(bytes) {
+            usage.retain(bytes);
+        }
+        TileTexture(TileTexture const&) = delete;
+        TileTexture& operator=(TileTexture const&) = delete;
+        ~TileTexture() {
+            usage.evict(bytes);
+        }
+        TextureCacheUsage& usage;
+        TexturePtr texture;
+        std::uint64_t bytes;
+    };
+    [[nodiscard]] std::expected<std::shared_ptr<TileTexture>, StarException>
     setup_texture_(std::shared_ptr<Image const> const& image);
 
     float liquid_draw_level_(float liquidLevel) const;
@@ -322,7 +340,8 @@ private:
     std::shared_ptr<Renderer> renderer_;
     std::shared_ptr<TextureGroup> textureGroup_;
 
-    HashTtlCache<TextureKey, TexturePtr, TextureKeyHash> textureCache_;
+    TextureCacheUsage textureUsage_;
+    HashTtlCache<TextureKey, std::shared_ptr<TileTexture>, TextureKeyHash> textureCache_;
     using TerrainChunkKey = std::tuple<Vec2I, ChunkHash, unsigned>;
     HashTtlCache<TerrainChunkKey, std::shared_ptr<TerrainChunk const>> terrainChunkCache_;
     HashTtlCache<std::pair<Vec2I, ChunkHash>, std::shared_ptr<LiquidChunk const>> liquidChunkCache_;
@@ -338,7 +357,7 @@ private:
     std::vector<TerrainSubmission> terrainSubmissions_;
     bool foregroundReady_ = false;
     // Only deduplicates uploads within setup; never retains an extra frame owner.
-    HashMap<std::shared_ptr<Image const>, TexturePtr> setupTextures_;
+    HashMap<std::shared_ptr<Image const>, std::shared_ptr<TileTexture>> setupTextures_;
 
     // Retained CPU surface maps. Sentinels keep a stable 1x1 binding while a
     // feature is disabled without discarding the larger retained storage.

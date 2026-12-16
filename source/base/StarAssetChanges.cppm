@@ -14,8 +14,9 @@ import star.string;
 
 namespace Star {
 
-// File indexes are immutable after discovery. Compare resolved providers, not
-// source addresses (all new), digests (length-based), or directory timestamps.
+// Compare the components of the effective fingerprint in place. A shared
+// frozen index proves equality; across different indexes compare each changed
+// input once, not once per patch target. Never use the length-based wire digest.
 struct AssetChanges {
     std::vector<CaseInsensitiveString> paths;
     StringList membership;
@@ -25,21 +26,38 @@ struct AssetChanges {
     [[nodiscard]] static std::expected<AssetChanges, StarException>
     between(Assets const& before, Assets const& after, StringList const& edited) {
         AssetChanges result;
-        result.paths.reserve(edited.size());
-        for (auto const& path : edited) {
-            if (!std::string_view(path.utf8()).starts_with('/'))
-                return std::unexpected(
-                    AssetException::format("Expected virtual asset path: '{}'", path));
-            auto key = CaseInsensitiveString::create(AssetPath::split(path).basePath);
-            if (!key)
-                return std::unexpected(std::move(key.error()));
-            result.paths.push_back(std::move(*key));
+        using Hints = std::unordered_set<CaseInsensitiveString, CaseInsensitiveStringHash,
+                                         CaseInsensitiveStringCompare>;
+        std::optional<Hints> hints;
+        if (!edited.empty()) {
+            hints.emplace().reserve(edited.size());
+            for (auto const& path : edited) {
+                auto name = std::string_view(path.utf8());
+                if (!name.starts_with('/'))
+                    return std::unexpected(
+                        AssetException::format("Expected virtual asset path: '{}'", path));
+                auto key = CaseInsensitiveString::create(AssetPath::split(path).basePath);
+                if (!key)
+                    return std::unexpected(std::move(key.error()));
+                hints->insert(std::move(*key));
+            }
         }
+        // The two physical walks below already emit each folded key at most
+        // once. Keep its indexed spelling and add only unmatched manual hints.
+        auto appendHints = [&] {
+            if (hints && !hints->empty()) {
+                result.paths.reserve(result.paths.size() + hints->size());
+                while (!hints->empty())
+                    result.paths.push_back(std::move(hints->extract(hints->begin()).value()));
+            }
+        };
 
         result.permissions =
             before.settings_.allowRemoteAssets != after.settings_.allowRemoteAssets;
-        if (std::addressof(before) == std::addressof(after))
+        if (std::addressof(before) == std::addressof(after)) {
+            appendHints();
             return result;
+        }
         result.sources = before.assetSources_ != after.assetSources_ ||
                          before.assetSourcePaths_.size() != after.assetSourcePaths_.size();
 
@@ -53,9 +71,15 @@ struct AssetChanges {
         auto equalEntry = [](AssetSource::FileEntry const& a, AssetSource::FileEntry const& b) {
             if (a.index() != b.index())
                 return false;
-            using Bytes = std::shared_ptr<ByteArray const>;
-            if (std::holds_alternative<Bytes>(a))
-                return *std::get<Bytes>(a) == *std::get<Bytes>(b);
+            if (a == b)
+                return true;
+            using Bytes = std::shared_ptr<AssetBlob const>;
+            if (std::holds_alternative<Bytes>(a)) {
+                auto const& left = *std::get<Bytes>(a);
+                auto const& right = *std::get<Bytes>(b);
+                // Independent lineages need not share the same interner.
+                return left.hash == right.hash && left.bytes == right.bytes;
+            }
             auto const& left = *std::get<std::shared_ptr<Image const>>(a);
             auto const& right = *std::get<std::shared_ptr<Image const>>(b);
             return left.size() == right.size() && left.pixel_format() == right.pixel_format() &&
@@ -63,25 +87,32 @@ struct AssetChanges {
         };
         for (auto const& [path, previous] : before.assetSourcePaths_) {
             auto replacement = after.assetSourcePaths_.find_right_ref(path);
-            if (!replacement || previous->metadata() != replacement->get()->metadata()) {
+            if (!replacement) {
                 result.sources = true;
                 continue;
             }
             auto const& current = replacement->get();
+            if (previous == current) {
+                providers.try_emplace(previous, current);
+                continue;
+            }
             auto a = previous->snapshot_();
             auto b = current->snapshot_();
-            using Stamp = std::reference_wrapper<File::Revision const>;
-            if (a.index() != b.index() || (std::holds_alternative<Stamp>(a) &&
-                                           std::get<Stamp>(a).get() != std::get<Stamp>(b).get())) {
-                // Archive replacement invalidates all its effective entries, not
-                // just those with different extents. Never reread the old pak.
+            using Files = std::reference_wrapper<AssetSource::Entries const>;
+            auto oldMetadata = before.metadataHashes_.find(previous);
+            auto newMetadata = after.metadataHashes_.find(current);
+            if (!std::holds_alternative<Files>(a) || !std::holds_alternative<Files>(b) ||
+                oldMetadata == before.metadataHashes_.end() ||
+                newMetadata == after.metadataHashes_.end() ||
+                oldMetadata->second != newMetadata->second ||
+                previous->metadata() != current->metadata()) {
+                // A new archive handle, even with identical extents, is not
+                // proof of equal payloads. Live providers have no old bytes.
+                // Invalidate their effective inputs without reading whole paks.
                 result.sources = true;
                 continue;
             }
             auto& provider = providers.try_emplace(previous, current).first->second;
-            using Files = std::reference_wrapper<AssetSource::Entries const>;
-            if (!std::holds_alternative<Files>(a))
-                continue;
             auto const& left = std::get<Files>(a).get();
             auto const& right = std::get<Files>(b).get();
             auto changed = [&](String const& name, Assets const& assets, auto const& source) {
@@ -139,14 +170,19 @@ struct AssetChanges {
                 if (equivalent(file, found->second))
                     continue;
             }
+            if (hints)
+                hints->erase(key);
             result.paths.push_back(key);
         }
         for (auto const& [key, file] : after.files_) {
             if (!before.files_.contains(key)) {
+                if (hints)
+                    hints->erase(key);
                 result.paths.push_back(key);
                 result.membership.push_back(key.string());
             }
         }
+        appendHints();
         return result;
     }
 };

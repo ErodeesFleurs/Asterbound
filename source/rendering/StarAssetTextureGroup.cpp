@@ -4,16 +4,14 @@ import star.json;
 import star.string;
 import star.asset_path;
 import star.content_runtime;
-import star.map;
-import star.list;
-import star.hash;
+import star.ordered_map;
+import star.resource_budget;
 import star.ref_ptr;
 import star.image;
 import star.renderer;
 import star.asset_texture_group;
 import star.assets;
 import star.root;
-import star.algorithm;
 
 namespace Star {
 namespace {
@@ -31,6 +29,7 @@ auto texture_time() {
 AssetTextureGroup::AssetTextureGroup(Root& root, std::shared_ptr<TextureGroup> textureGroup)
     : root_(root),
       textureGroup_(std::move(textureGroup)),
+      usage_(root.resource_ledger(), TextureCacheUsage::Kind::Texture),
       publication_(root_.assets_generation()),
       revision_(next_texture_revision()) {}
 
@@ -51,7 +50,8 @@ bool AssetTextureGroup::refresh() {
         return false;
     publication_ = publication;
     textureMap_.clear();
-    textureDeduplicationMap_.clear();
+    images_.clear();
+    usage_.clear();
     textureTimeout_.reset();
     revision_ = next_texture_revision();
     reloadPending_ = true;
@@ -83,51 +83,38 @@ std::expected<std::int64_t, StarException> AssetTextureGroup::texture_timeout() 
 
 bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
     refresh();
-    if (std::exchange(reloadPending_, false))
-        return true;
-
-    using namespace std::chrono;
+    auto reloaded = std::exchange(reloadPending_, false);
+    auto const& budget = root_.resource_budget();
+    auto allowance = usage_.allowance(budget);
     auto now = texture_time();
-    auto timeout = milliseconds(textureTimeout);
-    auto interval = std::clamp(timeout / 10, milliseconds(0), milliseconds(1000));
-    if (now - lastCleanup_ < interval)
-        return false;
-    lastCleanup_ = now;
-
-    auto previousSize = textureMap_.size();
-    Star::erase_if(textureMap_,
-                   [&](auto const& entry) { return now - entry.second.lastUsed >= timeout; });
-    if (textureMap_.size() == previousSize)
-        return false;
-    if (textureMap_.empty()) {
-        textureDeduplicationMap_.clear();
-        return false;
+    auto timeout = std::chrono::milliseconds(textureTimeout);
+    while (!textureMap_.empty()) {
+        auto path = textureMap_.begin();
+        // A reload notification must not age out the new publication's fresh entries.
+        if (budget.textureBytes && usage_.bytes() <= allowance &&
+            (reloaded || now - path->second.lastUsed < timeout))
+            break;
+        auto& image = path->second.image.get();
+        textureMap_.erase(path);
+        if (!--image.second.paths) {
+            usage_.evict(image.second.bytes);
+            images_.erase(image.first);
+        }
     }
-
-    // Only surviving paths count, not references held by submitted draws.
-    List<std::reference_wrapper<Texture const>> liveTextures;
-    liveTextures.reserve(textureMap_.size());
-    for (auto const& [path, entry] : textureMap_)
-        liveTextures.push_back(std::cref(*entry.texture));
-    auto textureLess = [](auto const& lhs, auto const& rhs) {
-        return std::less<Texture const*>{}(std::addressof(lhs.get()), std::addressof(rhs.get()));
-    };
-    std::sort(liveTextures.begin(), liveTextures.end(), textureLess);
-    Star::erase_if(textureDeduplicationMap_, [&](auto const& entry) {
-        return !std::binary_search(liveTextures.begin(), liveTextures.end(),
-                                   std::cref(*entry.second), textureLess);
-    });
-    return false;
+    usage_.publish();
+    return reloaded;
 }
 
 std::expected<TexturePtr, StarException>
 AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
     auto binding = root_.content().pin();
     refresh();
-    if (auto cached = textureMap_.find_ref(imagePath)) {
-        auto& entry = cached->get();
-        entry.lastUsed = texture_time();
-        return entry.texture;
+    auto cached = textureMap_.find(imagePath);
+    if (cached != textureMap_.end()) {
+        usage_.hit();
+        cached->second.lastUsed = texture_time();
+        textureMap_.move_to_back(cached);
+        return cached->second.image.get().second.texture;
     }
 
     auto assetsResult = root_.assets();
@@ -142,25 +129,21 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
         return TexturePtr{};
 
     // Frame aliases share the same Image. Retain it until the last path expires.
-    auto texture = textureDeduplicationMap_.value(image);
-    bool createTexture = !texture;
-    if (createTexture) {
+    auto entry = images_.find(image);
+    if (entry == images_.end()) {
+        usage_.miss();
         auto created = textureGroup_->create(*image);
         if (!created)
             return std::unexpected(std::move(created.error()));
-        texture = std::move(*created);
+        auto bytes = texture_payload_bytes(*image);
+        entry = images_.emplace(std::move(image), ImageEntry{std::move(*created), bytes}).first;
+        usage_.retain(bytes);
+    } else {
+        usage_.hit();
     }
-    auto inserted = textureMap_.add(imagePath, {texture, texture_time()});
-    if (!inserted)
-        return std::unexpected(std::move(inserted.error()));
-    if (createTexture) {
-        auto added = textureDeduplicationMap_.add(std::move(image), texture);
-        if (!added) {
-            textureMap_.remove(imagePath);
-            return std::unexpected(std::move(added.error()));
-        }
-    }
-    return texture;
+    textureMap_.insert(imagePath, {std::ref(*entry), texture_time()});
+    ++entry->second.paths;
+    return entry->second.texture;
 }
 
 }  // namespace Star

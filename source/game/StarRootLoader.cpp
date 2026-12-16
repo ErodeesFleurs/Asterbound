@@ -9,6 +9,7 @@ import star.logging;
 import star.math_common;
 import star.option_parser;
 import star.ordered_set;
+import star.resource_budget;
 import star.root;
 import star.root_loader;
 import star.string;
@@ -148,6 +149,35 @@ std::expected<StringList, StarException> read_string_list(Json const& object, St
     return list;
 }
 
+std::expected<ResourceBudget, StarException> decode_budget(Json const& settings) {
+    auto limits = settings.get("budget", JsonObject{});
+    if (!limits)
+        return std::unexpected(std::move(limits.error()));
+    if (!limits->is_type(Json::Type::Object))
+        return std::unexpected(JsonException("budget must be an object"));
+    ResourceBudget result;
+    for (auto const& [key, field] : {std::pair{String("rawBytes"), std::ref(result.rawBytes)},
+                                     {"jsonBytes", std::ref(result.jsonBytes)},
+                                     {"imageBytes", std::ref(result.imageBytes)},
+                                     {"audioBytes", std::ref(result.audioBytes)},
+                                     {"fontBytes", std::ref(result.fontBytes)},
+                                     {"textureBytes", std::ref(result.textureBytes)},
+                                     {"glyphBytes", std::ref(result.glyphBytes)},
+                                     {"atlasBytes", std::ref(result.atlasBytes)}}) {
+        auto value = read_count<std::uint64_t>(*limits, key, field.get());
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        field.get() = *value;
+    }
+    auto retire = read_count<std::size_t>(*limits, "retirePerFrame", result.retirePerFrame);
+    if (!retire)
+        return std::unexpected(std::move(retire.error()));
+    if (!*retire)
+        return std::unexpected(JsonException("retirePerFrame must be positive"));
+    result.retirePerFrame = *retire;
+    return result;
+}
+
 std::expected<Assets::Settings, StarException> decode_assets_settings(Json const& settings) {
     auto ttl = read_seconds(settings, "assetTimeToLive");
     if (!ttl)
@@ -176,6 +206,15 @@ std::expected<Assets::Settings, StarException> decode_assets_settings(Json const
     auto digests = read_string_list(settings, "digestIgnore", true);
     if (!digests)
         return std::unexpected(std::move(digests.error()));
+    auto limits = decode_budget(settings);
+    if (!limits)
+        return std::unexpected(std::move(limits.error()).with_context("budget"));
+    auto incremental = settings.get_bool("incrementalDiscovery", true);
+    if (!incremental)
+        return std::unexpected(std::move(incremental.error()).with_context("incrementalDiscovery"));
+    auto automatic = settings.get_bool("autoReload", false);
+    if (!automatic)
+        return std::unexpected(std::move(automatic.error()).with_context("autoReload"));
     return Assets::Settings{.assetTimeToLive = *ttl,
                             .audioDecompressLimit = *decompress,
                             .workerPoolSize = *workers,
@@ -184,7 +223,10 @@ std::expected<Assets::Settings, StarException> decode_assets_settings(Json const
                             .pathIgnore = std::move(*paths),
                             .digestIgnore = std::move(*digests),
                             .referenceImageTimeToLive = *referenceTtl,
-                            .referenceImagePixelBudget = *budget};
+                            .referenceImagePixelBudget = *budget,
+                            .budget = *limits,
+                            .incrementalDiscovery = *incremental,
+                            .autoReload = *automatic};
 }
 
 std::expected<Root::Settings, StarException>

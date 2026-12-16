@@ -11,6 +11,9 @@ namespace Star {
 struct AssetReads {
     StringSet paths;
     bool sources = false;
+    // A successful lookup can still depend on mutable patch state or be a
+    // substitute for a failed decode. Neither may satisfy a new generation.
+    bool generationLocal = false;
 
     // Both selection and replay walk the same ordered stem/default candidates.
     // The returned view is valid until the next call.
@@ -48,6 +51,18 @@ struct AssetReads {
         std::string candidate_;
         bool fallback_ = false;
     };
+
+    // Decoder snapshots defer the frame probes that ordinary catalog scopes
+    // materialize into paths. Check them without allocating a set per image.
+    [[nodiscard]] bool matches_frames(auto const& changed) const {
+        for (auto const& frame : frames_) {
+            FrameSearch search(frame.image);
+            for (std::size_t i = 0; i < frame.probes; ++i)
+                if (changed(search.next()))
+                    return true;
+        }
+        return false;
+    }
 
     [[nodiscard]] bool matches_scan(String const& path) const {
         auto equalByte = [](unsigned char a, unsigned char b) {
@@ -110,6 +125,7 @@ private:
         if (this == std::addressof(reads))
             return;
         sources |= reads.sources;
+        generationLocal |= reads.generationLocal;
         for (auto const& path : reads.paths)
             paths.insert(path);
         for (auto const& scan : reads.scans_)
@@ -158,6 +174,10 @@ public:
         else
             scope.out_.paths.insert(String(bytes.substr(0, separator)));
     }
+    static void record_generation_local() noexcept {
+        if (gCurrent)
+            gCurrent->get().out_.generationLocal = true;
+    }
     static void record_sources() noexcept {
         if (gCurrent)
             gCurrent->get().out_.sources = true;
@@ -183,7 +203,8 @@ public:
             scope.out_.merge_(*reads, scope.basePath_.has_value());
     }
     [[nodiscard]] Snapshot finish() {
-        if (!out_.sources && out_.paths.empty() && out_.scans_.empty() && out_.frames_.empty())
+        if (!out_.generationLocal && !out_.sources && out_.paths.empty() && out_.scans_.empty() &&
+            out_.frames_.empty())
             return std::move(inherited_);
         if (inherited_)
             out_.merge_(*inherited_, true);

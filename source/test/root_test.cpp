@@ -1327,6 +1327,10 @@ const GameTestRegistration CONTENT_ASYNC(
         EXPECT_EQ(a->get().publication, b->get().publication);
         EXPECT_GT(a->get().publication, progress.candidate);
         EXPECT_EQ(a->get().rebuilt, resource_bit(ResourceKey::TechDatabase));
+        ASSERT_TRUE(a->get().analysis);
+        EXPECT_EQ(a->get().analysis->direct, resource_bit(ResourceKey::TechDatabase));
+        EXPECT_EQ(a->get().analysis->changedPaths, 2u);
+        EXPECT_EQ(a->get().analysis->affected & a->get().rebuilt, a->get().rebuilt);
         EXPECT_EQ(notifications, 1u);
         block = true;
         TaskFuture cancelled(root.reload_async());

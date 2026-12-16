@@ -338,6 +338,12 @@ The boot setting `logFileSizeLimit` limits each active log to 33554432 bytes (32
 
 `workerPoolSize`, `referenceImagePixelBudget` (both under `assetsSettings`), `logFileBackups` and `logFileSizeLimit` require nonnegative whole numbers that fit their target types. Zero is valid; fractional counts are rejected, not rounded. `assetTimeToLive`, `referenceImageTimeToLive` and `audioDecompressLimit` accept fractional seconds within the finite `float` range. Omitting `assetDirectories` or `assetSources` means an empty list; an explicit `null` is not a list.
 
+**Asset reload and cache budgets** (`assetsSettings` in `sbinit.config`):
+
+- `incrementalDiscovery` defaults to `true`. Linux and Windows can use local filesystem notifications to avoid rereading unaffected loose files. Set it to `false` on unreliable or network filesystems. A full reload always recaptures loose bytes.
+- `autoReload` defaults to `false`. Enable it for mod development to validate and publish batches of edits in the background. Missing watch support requires manual reload. A failed edit leaves the previous content active. Keep logs, storage and build output outside watched directories.
+- `budget` accepts optional whole-byte retention targets: `rawBytes` and `jsonBytes` (128 MiB each), `imageBytes` and `textureBytes` (512 MiB each), `audioBytes` and `atlasBytes` (256 MiB each), `fontBytes` and `glyphBytes` (64 MiB each). Zero asks the cache to discard eligible entries. Frozen sources, active users, retained snapshots and GPU work in flight can exceed these targets. Texture and glyph payloads may occupy atlas pages; do not add their counters to atlas bytes to estimate VRAM. `budget.retirePerFrame` is a positive integer (default 128).
+
 ### Import OpenStarbound data
 
 Stop both games and servers, keep a backup, then copy into an absent or completely empty target:

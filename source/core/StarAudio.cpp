@@ -257,6 +257,11 @@ public:
     std::uint64_t total_samples() const {
         return totalSamples_;
     }
+    std::size_t storage_bytes() const noexcept {
+        if (auto buffered = std::get_if<BufferedInput>(&source_))
+            return buffered->bytes->capacity();
+        return 0;
+    }
 
     [[nodiscard]] std::expected<void, StarException> seek_time(double time) {
         if (!is_finite(time) || time < 0 || time > totalTime_)
@@ -640,6 +645,15 @@ bool Audio::compressed() const {
 
 std::optional<std::size_t> Audio::pcm_storage_bytes() const {
     return uncompressed_ ? uncompressed_->storage_bytes() : std::nullopt;
+}
+
+std::size_t Audio::storage_bytes() const noexcept {
+    auto bytes = sizeof(Audio) + workingCapacity_ * sizeof(std::int16_t);
+    if (compressed_)
+        bytes += sizeof(CompressedAudioImpl) + compressed_->storage_bytes();
+    else if (uncompressed_)
+        bytes += sizeof(UncompressedAudioImpl) + uncompressed_->storage_bytes().value_or(0);
+    return bytes;
 }
 
 std::expected<Audio, StarException> Audio::uncompressed_copy() const {

@@ -103,8 +103,8 @@ private:
                    GlyphDirectivePolicy policy);
     [[nodiscard]] std::expected<std::reference_wrapper<GlyphTexture const>, StarException>
     rasterize_glyph_(GlyphLookup const& lookup);
-    [[nodiscard]] std::expected<void, StarException>
-    apply_glyph_directives_(GlyphKey const& key, RenderedGlyph& glyph);
+    [[nodiscard]] std::expected<void, StarException> apply_glyph_directives_(GlyphKey const& key,
+                                                                             RenderedGlyph& glyph);
 
     void begin_batch_() noexcept {
         batching_ = true;
@@ -123,7 +123,13 @@ private:
     std::shared_ptr<Font> fallbackFont_;
     std::shared_ptr<Font> emojiFont_;
     std::shared_ptr<TextureGroup> textureGroup_;
-    HashMap<GlyphKey, GlyphTexture, GlyphHash, GlyphEqual> glyphs_;
+    struct GlyphEntry : GlyphTexture {
+        std::uint64_t bytes = 0;
+        std::uint64_t access = 0;
+    };
+    TextureCacheUsage usage_;
+    HashMap<GlyphKey, GlyphEntry, GlyphHash, GlyphEqual> glyphs_;
+    std::uint64_t access_ = 0;
     GlyphTime oldest_ = GlyphTime::max();
     std::optional<GlyphTime> batchTime_;
     bool batching_ = false;

@@ -19,6 +19,7 @@ import star.font_texture_group;
 import star.text_painter;
 import star.format;
 import star.renderer;
+import star.resource_budget;
 import star.renderer_vulkan;
 import star.texture_atlas;
 import star.vulkan_output_shader;
@@ -972,9 +973,10 @@ public:
                            File::relative_to(overlay_, "mono.woff2")));
     }
 
-    auto open_root() const {
+    auto open_root(ResourceBudget budget = {}) const {
         Root::Settings settings{};
         settings.assetSources = {overlay_};
+        settings.assetsSettings.budget = budget;
         settings.assetsSettings.assetTimeToLive = 600;
         settings.assetsSettings.allowRemoteAssets = false;
         settings.defaultConfiguration = JsonObject{};
@@ -1038,6 +1040,161 @@ TEST_F(VulkanRendererRegression, AssetTextureAliasesExpireTogetherAndReloadBefor
     assets.write_asset("rendering.config", R"({"textureTimeout":0})");
     checked(root->hot_reload());
     EXPECT_EQ(checked(group.texture_timeout()), 0);
+}
+
+TEST_F(VulkanRendererRegression, TextureBudgetCountsAliasesAndKeepsSubmittedPixels) {
+    TileTestAssets assets;
+    assets.write_png(logger, "sprite.png", Image::filled({4, 4}, {255, 0, 0, 255}));
+    assets.write_asset("sprite.frames", R"({
+        "frameList":{"target":[0,0,4,4]}, "aliases":{"alias":"target"}
+    })");
+    assets.write_png(logger, "other.png", Image::filled({4, 4}, {0, 255, 0, 255}));
+    ResourceBudget budget;
+    budget.textureBytes = 4 * 4 * 4;
+    budget.atlasBytes = 16 * 16 * 4;  // One occupied cell, even for a 4x4 sprite.
+    auto root = assets.open_root(budget);
+    auto ledger = root->resource_ledger();
+    checked(renderer->set_resource_budget(root->resource_budget(), ledger));
+    AssetTextureGroup group(*root, checked(renderer->create_texture_group()));
+    AssetPath target("/sprite.png:target");
+    AssetPath alias("/sprite.png:alias");
+    AssetPath other("/other.png");
+    checked(renderer->start_frame());
+    auto first = checked(group.load_texture(target));
+    EXPECT_EQ(first, checked(group.load_texture(alias)));
+    EXPECT_EQ(ledger->usage().textureBytes, budget.textureBytes);
+    EXPECT_EQ(ledger->usage().atlasBytes, budget.atlasBytes);
+    auto second = checked(group.load_texture(other));
+    EXPECT_EQ(ledger->usage().textureBytes, 2 * budget.textureBytes);
+    EXPECT_EQ(ledger->usage().atlasBytes, budget.atlasBytes);
+    EXPECT_EQ(checked(group.load_texture(alias)), first);
+    renderer->render(RenderQuad(first, RectF(0, 0, 8, 8)));
+    renderer->render(RenderQuad(second, RectF(8, 0, 16, 8)));
+    EXPECT_FALSE(group.cleanup(600000));
+    EXPECT_EQ(ledger->usage().textureBytes, budget.textureBytes);
+    EXPECT_EQ(ledger->usage().evictions, 1u);
+    EXPECT_EQ(checked(group.load_texture(alias)), first);
+    EXPECT_NE(checked(group.load_texture(other)), second);
+    {
+        AssetTextureGroup neighbor(*root, checked(renderer->create_texture_group()));
+        auto independent = checked(neighbor.load_texture(other));
+        EXPECT_NE(independent, second);
+        EXPECT_FALSE(group.cleanup(600000));
+        EXPECT_EQ(ledger->usage().textureBytes, budget.textureBytes);
+        EXPECT_EQ(checked(neighbor.load_texture(other)), independent);
+    }
+    EXPECT_EQ(ledger->usage().textureBytes, 0u);
+    first.reset();
+    second.reset();
+    auto frame = pixels();
+    expect_pixel(frame, WIDTH, 4, 4, {255, 0, 0, 255});
+    expect_pixel(frame, WIDTH, 12, 4, {0, 255, 0, 255});
+    EXPECT_EQ(ledger->usage().atlasBytes, budget.atlasBytes);
+    for (unsigned i = 0; i < 2; ++i) {
+        checked(renderer->start_frame());
+        static_cast<void>(pixels());
+    }
+    // The still-live group needs no idle page after the final frame pin retires.
+    EXPECT_EQ(ledger->usage().atlasBytes, 0u);
+}
+
+TEST_F(VulkanRendererRegression, ThreadedGlyphBudgetEvictsColdGlyphsBeforeCommandConsumption) {
+    TileTestAssets assets;
+    auto library = checked(FontLibrary::create());
+    auto face =
+        checked(Font::load(library, String(STAR_BUNDLED_FONTS "/font/spacemono/spacemono.woff2")));
+    checked(face->set_pixel_size(24));
+    ResourceBudget budget;
+    budget.glyphBytes = texture_payload_bytes(checked(face->render(U'A')).image);
+    budget.atlasBytes = 32 * 32 * 4;
+    auto root = assets.open_root(budget);
+    auto ledger = root->resource_ledger();
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer threaded(renderer, dispatcher);
+    auto configured = std::async(std::launch::async, [&] {
+        return threaded.set_resource_budget(root->resource_budget(), ledger);
+    });
+    while (configured.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+        dispatcher.drain();
+        std::this_thread::yield();
+    }
+    checked(configured.get());
+
+    checked(threaded.start_frame());
+    {
+        FontTextureGroup group(*root, checked(threaded.create_texture_group()));
+        FontTextureGroup::FontSet fonts;
+        checked(fonts.insert_or_assign("mono", face));
+        checked(group.replace_fonts(std::move(fonts), "mono", "", ""));
+        auto glyph = [&](char32_t c) { return checked(group.glyph_texture(c, 24)).get().texture; };
+        auto a = glyph(U'A');
+        auto b = glyph(U'B');
+        EXPECT_GT(ledger->usage().glyphBytes, budget.glyphBytes);
+        EXPECT_EQ(a, glyph(U'A'));
+        group.cleanup(600000);
+        EXPECT_EQ(ledger->usage().glyphBytes, budget.glyphBytes);
+        EXPECT_EQ(a, glyph(U'A'));
+        EXPECT_NE(b, glyph(U'B'));
+        threaded.render(RenderQuad(a, Vec2F(8, 8)));
+        threaded.render(RenderQuad(b, Vec2F(56, 8)));
+    }
+    EXPECT_EQ(ledger->usage().glyphBytes, 0u);
+    checked(threaded.finish_frame());
+    auto ticket = threaded.frame_ticket();
+    checked(threaded.consume_frame(ticket));
+    auto frame = present_pixels();
+    checked(threaded.retire(ticket));
+    EXPECT_EQ(ledger->usage().atlasBytes, budget.atlasBytes);
+    for (auto left : {0u, WIDTH / 2}) {
+        bool visible = false;
+        for (unsigned y = 0; y < HEIGHT; ++y)
+            for (unsigned x = left; x < left + WIDTH / 2; ++x)
+                visible |= frame[y * WIDTH + x][0] != 0;
+        EXPECT_TRUE(visible);
+    }
+    checked(threaded.release_resources());
+}
+
+TEST_F(VulkanRendererRegression, FenceRetirementIsBoundedAndShutdownDrainsBacklog) {
+    auto ledger = std::make_shared<ResourceLedger>();
+    ResourceBudget budget;
+    budget.retirePerFrame = 1;
+    budget.textureBytes = 0;
+    checked(renderer->set_resource_budget(budget, ledger));
+    checked(renderer->start_frame());
+    auto image = Image::filled({2, 2}, {255, 0, 0, 255});
+    for (unsigned i = 0; i != 4; ++i)
+        renderer->render(RenderQuad(checked(renderer->create_texture(image)), Vec2F(4 * i, 0)));
+    auto before = ledger->usage();
+    EXPECT_EQ(before.textureBytes, 4 * image.size_bytes());
+    auto present = [&] {
+        checked(renderer->finish_frame());
+        ImDrawData empty;
+        EXPECT_TRUE(checked(static_cast<VulkanRenderer&>(*renderer).present(empty)));
+    };
+    present();
+    // Submitting and preparing the other slot do not retire the first slot's pins.
+    checked(renderer->start_frame());
+    EXPECT_EQ(ledger->usage().textureBytes, before.textureBytes);
+    EXPECT_EQ(ledger->usage().pendingRetirements, 0u);
+    present();
+    auto baseline = ledger->usage().retired;
+    for (unsigned retired = 1; retired <= 2; ++retired) {
+        checked(renderer->start_frame());
+        auto usage = ledger->usage();
+        EXPECT_EQ(usage.retired, baseline + retired);
+        EXPECT_EQ(usage.pendingRetirements, 4 - retired);
+        EXPECT_EQ(usage.textureBytes, (4 - retired) * image.size_bytes());
+        present();
+    }
+    auto external = checked(renderer->create_texture(image));
+    renderer.reset();
+    EXPECT_EQ(ledger->usage().pendingRetirements, 0u);
+    EXPECT_EQ(ledger->usage().textureBytes, image.size_bytes());
+    EXPECT_NE(vk.device, VK_NULL_HANDLE);
+    external.reset();
+    EXPECT_EQ(ledger->usage().textureBytes, 0u);
+    EXPECT_EQ(vk.device, VK_NULL_HANDLE);
 }
 
 class TileDirectiveRegression : public VulkanRendererRegression {
@@ -1211,6 +1368,27 @@ TEST_F(VulkanRendererRegression, TerrainChunkSeamPreservesTranslucentSubmissionO
     auto panned = draw(*painter, TilePainter::tile_transformation(camera));
     EXPECT_GT(sample(panned, -0.5f)[1], 0);
     EXPECT_EQ(panned, draw(*painter, previous));
+
+    // Both pieces use the same image. A zero retention budget must still
+    // allow the draw and release both the cached upload and its chunk pins.
+    fresh.reset();
+    painter.reset();
+    root.reset();
+    ResourceBudget budget;
+    budget.textureBytes = 0;
+    auto uncachedRoot = assets.open_root(budget);
+    auto uncached = checked(TilePainter::create(*uncachedRoot, renderer));
+    auto ledger = uncachedRoot->resource_ledger();
+    for (unsigned i = 0; i < 2; ++i) {
+        checked(renderer->start_frame());
+        select("internal");
+        checked(uncached->setup(camera, data));
+        EXPECT_EQ(ledger->usage().textureBytes, atlas.size_bytes());
+        checked(uncached->render_foreground(previous));
+        uncached->cleanup();
+        EXPECT_EQ(ledger->usage().textureBytes, 0u);
+        EXPECT_EQ(panned, pixels());
+    }
 }
 
 TEST_F(VulkanRendererRegression, TerrainChunkVariantsFollowWorldWidthAcrossSeam) {
@@ -2103,12 +2281,12 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
     air.foreground = air.background = EMPTY_MATERIAL_ID;
     air.foregroundMod = air.backgroundMod = NO_MOD_ID;
     frame.tiles.fill(air);
-    auto tile_at = [&](Vec2I position) -> RenderTile& {
+    auto tileAt = [&](Vec2I position) -> RenderTile& {
         auto index = position - frame.tileMinPosition;
         return frame.tiles(index.x(), index.y());
     };
-    tile_at(A).liquidId = 1;
-    tile_at(A).liquidLevel = 255;
+    tileAt(A).liquidId = 1;
+    tileAt(A).liquidLevel = 255;
     frame.skyRenderData.dayLevel = frame.skyRenderData.skyAlpha = 1;
     frame.skyRenderData.topRectColor = frame.skyRenderData.bottomRectColor = Color::PALETTE_BLACK;
     frame.skyRenderData.flashColor = Color::PALETTE_CLEAR;
@@ -2123,13 +2301,13 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
         frame.particles.push_back(std::move(marker));
     }
 
-    auto base_color = [](int x, int y) {
+    auto baseColor = [](int x, int y) {
         return Vec3F(0.18f + x * 0.021f, 0.49f - x * 0.013f + y * 0.005f, 0.37f + y * 0.012f);
     };
     frame.lightMap = Lightmap(LIGHT_SIZE.x(), LIGHT_SIZE.y());
     for (unsigned y = 0; y < LIGHT_SIZE.y(); ++y)
         for (unsigned x = 0; x < LIGHT_SIZE.x(); ++x)
-            checked(frame.lightMap.set(x, y, base_color(x, y)));
+            checked(frame.lightMap.set(x, y, baseColor(x, y)));
     frame.lightMinPosition = {-7, 19};
     frame.lightMapRevision = LightmapRevision{1, 1};
     std::vector<float> const pristine(std::from_range, frame.lightMap.span());
@@ -2143,7 +2321,7 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
         return std::pow(std::max(2.0 - d, 0.0), 3.0) / 6.0;
     };
     std::array cool{28.0 / 255, 100.0 / 255, 190.0 / 255};
-    auto expected_pixel = [&](Vec2U pixel, Vec2I origin, std::optional<Vec2I> preview,
+    auto expectedPixel = [&](Vec2U pixel, Vec2I origin, std::optional<Vec2I> preview,
                               bool previewLiquid, bool lit) {
         if (!lit)
             return Pixel{255, 255, 255, 255};
@@ -2153,13 +2331,13 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
         double y = (pixel.y() + 0.5 - HEIGHT / 2.0) / scale + 24 - origin.y() - 0.5;
         std::array<double, 3> rgb{};
         int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
-        constexpr std::array warm{240.0 / 255, 20.0 / 255, 45.0 / 255};
+        constexpr std::array WARM{240.0 / 255, 20.0 / 255, 45.0 / 255};
         for (int j = iy - 1; j <= iy + 2; ++j) {
             for (int i = ix - 1; i <= ix + 2; ++i) {
                 auto index = Vec2I(std::clamp(i, 0, static_cast<int>(LIGHT_SIZE.x()) - 1),
                                    std::clamp(j, 0, static_cast<int>(LIGHT_SIZE.y()) - 1));
                 auto site = origin + index;
-                auto base = base_color(index.x(), index.y());
+                auto base = baseColor(index.x(), index.y());
                 std::array<double, 3> texel{base.x(), base.y(), base.z()};
                 if (preview == site)
                     for (unsigned c = 0; c != rgb.size(); ++c)
@@ -2168,8 +2346,8 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
                 auto weight = basis(x - i) * basis(y - j);
                 for (unsigned c = 0; c != rgb.size(); ++c) {
                     if (site == A || (site == B && previewLiquid)) {
-                        auto const& tile = tile_at(site);
-                        auto const& mix = tile.liquidId == 2 ? warm : cool;
+                        auto const& tile = tileAt(site);
+                        auto const& mix = tile.liquidId == 2 ? WARM : cool;
                         texel[c] *= 1 - (1 - mean) * (1 - mix[c]) * tile.liquidLevel / 255.0;
                     }
                     rgb[c] += texel[c] * weight;
@@ -2192,7 +2370,7 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
             auto pixel =
                 Vec2U(painter->camera().world_to_screen(Vec2F(site) + Vec2F::filled(0.5f)));
             expect_pixel(image, WIDTH, pixel.x(), pixel.y(),
-                         expected_pixel(pixel, frame.lightMinPosition, preview, previewLiquid, lit),
+                         expectedPixel(pixel, frame.lightMinPosition, preview, previewLiquid, lit),
                          2);
             auto value = image[pixel.y() * WIDTH + pixel.x()];
             receipt += std::format("{:02x}{:02x}{:02x} ", value[0], value[1], value[2]);
@@ -2203,26 +2381,26 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
 
     draw("base", true, true);
     draw("same_generation_idle", false, true);
-    tile_at(A).liquidLevel = 64;
+    tileAt(A).liquidLevel = 64;
     draw("snapshot_lowered", false, true);
-    tile_at(A).liquidId = 2;
+    tileAt(A).liquidId = 2;
     draw("snapshot_replaced", false, true);
-    tile_at(A) = air;
+    tileAt(A) = air;
     draw("snapshot_drained", false, true);
-    tile_at(A).liquidId = 1;
-    tile_at(A).liquidLevel = 255;
+    tileAt(A).liquidId = 1;
+    tileAt(A).liquidLevel = 255;
     draw("snapshot_refilled", false, true);
     frame.lightPreviews.push_back({{A.x() + 128, A.y()}, PREVIEW_COLOR, 0});
     draw("preview_a", false, true, A);
     frame.lightPreviews.front() = {B, PREVIEW_COLOR, 1};
-    tile_at(B).liquidId = 1;
-    tile_at(B).liquidLevel = 255;
+    tileAt(B).liquidId = 1;
+    tileAt(B).liquidLevel = 255;
     draw("preview_b", false, true, B, true);
     draw("preview_b_idle", false, true, B, true);
     frame.lightPreviews.front().color.reset();
     draw("liquid_only", false, true, std::nullopt, true);
     frame.lightPreviews.clear();
-    tile_at(B) = air;
+    tileAt(B) = air;
     draw("preview_withdrawn", false, true);
 
     // Same tile, tint key and pristine lightmap. Only the liquid catalog changed.
@@ -2254,12 +2432,12 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
     frame.geometry = WorldGeometry(16, 128);
     frame.tileMinPosition = {-8, 0};
     frame.tiles.fill(air);
-    tile_at(A).liquidId = 1;
-    tile_at(A).liquidLevel = 255;
+    tileAt(A).liquidId = 1;
+    tileAt(A).liquidLevel = 255;
     painter->set_camera_position(frame.geometry, {0, 24});
     frame.lightMapRevision = LightmapRevision{3, 1};
     draw("narrow_previous_publication", true, true);
-    tile_at(A).liquidLevel = 96;
+    tileAt(A).liquidLevel = 96;
     draw("narrow_snapshot_lowered", false, true);
 }
 
@@ -3095,7 +3273,7 @@ TEST_F(VulkanRendererRegression, ThreadedEffectTextureSnapshotsSlotLayoutChanges
         ivec2 point = ivec2(textureSize(sampleMap, 0).x - 1, 0);
         outColor = texelFetch(sampleMap, point, 0);
     )");
-    auto verify_upload = [&](Image source, Pixel expected) {
+    auto verifyUpload = [&](Image source, Pixel expected) {
         checked(threaded.start_frame());
         ASSERT_TRUE(checked(threaded.switch_effect_config("upload")));
         checked(threaded.set_effect_texture("map", source));
@@ -3112,12 +3290,12 @@ TEST_F(VulkanRendererRegression, ThreadedEffectTextureSnapshotsSlotLayoutChanges
     };
     auto wide = Image::filled({2, 1}, {255, 0, 0, 255});
     wide.set32(1, 0, {0, 255, 0, 255});
-    verify_upload(Image::filled({1, 1}, {255, 0, 0, 255}), {255, 0, 0, 255});
-    verify_upload(std::move(wide), {0, 255, 0, 255});
-    verify_upload(Image::filled({1, 1}, {0, 0, 255, 255}), {0, 0, 255, 255});
-    verify_upload(Image::filled({1, 1}, {255, 255, 0, 255}), {255, 255, 0, 255});
-    verify_upload(float_image({1, 1}, std::array<RgbF, 1>{RgbF{0, 1, 1}}), {0, 255, 255, 255});
-    verify_upload(Image::filled({1, 1}, {255, 0, 0, 255}, PixelFormat::BGRA32), {0, 0, 255, 255});
+    verifyUpload(Image::filled({1, 1}, {255, 0, 0, 255}), {255, 0, 0, 255});
+    verifyUpload(std::move(wide), {0, 255, 0, 255});
+    verifyUpload(Image::filled({1, 1}, {0, 0, 255, 255}), {0, 0, 255, 255});
+    verifyUpload(Image::filled({1, 1}, {255, 255, 0, 255}), {255, 255, 0, 255});
+    verifyUpload(float_image({1, 1}, std::array<RgbF, 1>{RgbF{0, 1, 1}}), {0, 255, 255, 255});
+    verifyUpload(Image::filled({1, 1}, {255, 0, 0, 255}, PixelFormat::BGRA32), {0, 0, 255, 255});
 }
 
 TEST_F(VulkanRendererRegression, EffectTextureReplacementPreservesTheEarlierBatch) {
@@ -3286,7 +3464,7 @@ TEST_F(VulkanRendererRegression, EmbeddedPqMatchesBt2020AndSt2084Reference) {
     constexpr unsigned SAMPLE_COUNT = OUTPUT_SAMPLES.size() + 2 * BOUNDARIES.size() + 4;
     static_assert(WIDTH % SAMPLE_COUNT == 0);
     constexpr unsigned STEP = WIDTH / SAMPLE_COUNT;
-    auto scene_level = [](double code, double paperWhite) {
+    auto sceneLevel = [](double code, double paperWhite) {
         double p = std::pow(code / 1023.0, 32.0 / 2523.0);
         double normalized =
             std::pow((p - 3424.0 / 4096.0) / (2413.0 / 128.0 - (2392.0 / 128.0) * p),
@@ -3301,7 +3479,7 @@ TEST_F(VulkanRendererRegression, EmbeddedPqMatchesBt2020AndSt2084Reference) {
         // Invert ST 2084 for neutral inputs on each side of each rounding boundary.
         for (int boundary : BOUNDARIES) {
             for (double offset : {-0.125, 0.125}) {
-                float level = scene_level(boundary + 0.5 + offset, paperWhite);
+                float level = sceneLevel(boundary + 0.5 + offset, paperWhite);
                 *extra++ = {level, level, level};
             }
         }
@@ -3732,9 +3910,9 @@ TEST_F(VulkanRendererRegression, WaterShaderGatesMapsOpticsReflectionRefractionA
         auto occlusionImage = float_image(mapSize, std::span<RgbaF const>(occlusion));
         select("water");
         if (emitters > 0) {
-            constexpr std::array<RgbaF, 3> lamp{RgbaF{8.5f, 5.5f, 8.0f, 0.25f},
+            constexpr std::array<RgbaF, 3> LAMP{RgbaF{8.5f, 5.5f, 8.0f, 0.25f},
                                                 RgbaF{1.0f, 0.15f, 0.0f, 0.0f}, RgbaF{}};
-            auto image = float_image({3, 1}, lamp);
+            auto image = float_image({3, 1}, LAMP);
             checked(renderer->set_effect_texture("waterEmitters", ImageView(image)));
         }
         checked(renderer->set_effect_parameter("waterEmitterCount", emitters));
@@ -4200,19 +4378,19 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     air.foreground = air.background = EMPTY_MATERIAL_ID;
     air.foregroundMod = air.backgroundMod = NO_MOD_ID;
     frame.tiles.fill(air);
-    auto tile_at = [&](Vec2I position) -> RenderTile& {
+    auto tileAt = [&](Vec2I position) -> RenderTile& {
         return frame.tiles(position.x(), position.y());
     };
     for (int x = 6; x < 10; ++x)
         for (int y = 8; y < 11; ++y) {
-            auto& tile = tile_at({x, y});
+            auto& tile = tileAt({x, y});
             tile = air;
             tile.liquidId = 1;
             tile.liquidLevel = 255;
         }
     for (int x = 11; x < 14; ++x)
         for (int y = 8; y < 11; ++y) {
-            auto& tile = tile_at({x, y});
+            auto& tile = tileAt({x, y});
             tile = air;
             tile.liquidId = 2;
             tile.liquidLevel = 255;
@@ -4221,19 +4399,19 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     // centered-square shape; the same tile over a full non-opted tile is
     // bottom-anchored. Shape is explicit per tile, so neither depends on the
     // lower liquid's opt-in state.
-    tile_at({11, 9}).liquidLevel = 128;
+    tileAt({11, 9}).liquidLevel = 128;
     for (auto position : {Vec2I{11, 10}, Vec2I{12, 10}}) {
-        auto& tile = tile_at(position);
+        auto& tile = tileAt(position);
         tile = air;
         tile.liquidId = 1;
         tile.liquidLevel = 128;
     }
     // A non-empty, non-blocking foreground below still selects the bottom
     // anchored shape even though its liquid is partial and non-opted.
-    tile_at({13, 9}).foreground = 3;
-    tile_at({13, 9}).liquidLevel = 128;
+    tileAt({13, 9}).foreground = 3;
+    tileAt({13, 9}).liquidLevel = 128;
     {
-        auto& tile = tile_at({13, 10});
+        auto& tile = tileAt({13, 10});
         tile = air;
         tile.liquidId = 1;
         tile.liquidLevel = 128;
@@ -4272,12 +4450,12 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     constexpr Vec2F BOTTOM_INSIDE{12.1f, 10.1f};
     constexpr Vec2F PLATFORM_INSIDE{13.1f, 10.1f};
 
-    auto overlay_pixel = painter->camera().world_to_screen(OVERLAY_POSITION);
+    auto overlayPixel = painter->camera().world_to_screen(OVERLAY_POSITION);
     auto enabled = paint();
-    expect_pixel(enabled, WIDTH, overlay_pixel.x(), overlay_pixel.y(), {255, 0, 255, 255}, 0);
+    expect_pixel(enabled, WIDTH, overlayPixel.x(), overlayPixel.y(), {255, 0, 255, 255}, 0);
     checked(configuration->set("waterEffects", false));
     auto disabled = paint();
-    expect_pixel(disabled, WIDTH, overlay_pixel.x(), overlay_pixel.y(), {255, 0, 255, 255}, 0);
+    expect_pixel(disabled, WIDTH, overlayPixel.x(), overlayPixel.y(), {255, 0, 255, 255}, 0);
     EXPECT_NE(sample(enabled, WATER_SAMPLE), sample(disabled, WATER_SAMPLE));
     EXPECT_EQ(sample(enabled, LEGACY_SAMPLE), sample(disabled, LEGACY_SAMPLE));
     EXPECT_EQ(sample(enabled, DRY_SAMPLE), sample(disabled, DRY_SAMPLE));
@@ -4302,7 +4480,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     frame.lightMinPosition = {0, 0};
     frame.lightMapRevision = LightmapRevision{1, 1};
     auto litEnabled = paint();
-    expect_pixel(litEnabled, WIDTH, overlay_pixel.x(), overlay_pixel.y(), {255, 0, 255, 255}, 2);
+    expect_pixel(litEnabled, WIDTH, overlayPixel.x(), overlayPixel.y(), {255, 0, 255, 255}, 2);
     checked(configuration->set("waterEffects", false));
     auto litDisabled = paint();
     EXPECT_NE(sample(litEnabled, WATER_SAMPLE), sample(litDisabled, WATER_SAMPLE));
@@ -4320,8 +4498,8 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     painter->camera().set_screen_size(SMALLER);
     painter->set_camera_position(frame.geometry, CENTER);
     auto resizedEnabled = paint();
-    overlay_pixel = painter->camera().world_to_screen(OVERLAY_POSITION);
-    expect_pixel(resizedEnabled, SMALLER[0], overlay_pixel.x(), overlay_pixel.y(),
+    overlayPixel = painter->camera().world_to_screen(OVERLAY_POSITION);
+    expect_pixel(resizedEnabled, SMALLER[0], overlayPixel.x(), overlayPixel.y(),
                  {255, 0, 255, 255}, 0);
     checked(configuration->set("waterEffects", false));
     auto resizedDisabled = paint();
@@ -4374,7 +4552,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     caster.layers.append(RENDER_LAYER_PLAYER, sprite(CASTER_POSITION));
     caster.layers.append(RENDER_LAYER_OVERLAY, sprite(OVERLAY_SPRITE_POSITION));
     frame.entityDrawables[1].layers.append(RENDER_LAYER_PLAYER, sprite(NON_CASTER_POSITION));
-    auto paint_mask = [&] {
+    auto paintMask = [&] {
         checked(renderer->start_frame());
         select("world");
         checked(painter->render(frame, {}));
@@ -4382,23 +4560,23 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         quad(SMALLER[0], SMALLER[1]);
         return pixels(SMALLER[0], SMALLER[1]);
     };
-    auto expect_mask = [&](std::vector<Pixel> const& image, Vec2F origin, Vec2F offset,
+    auto expectMask = [&](std::vector<Pixel> const& image, Vec2F origin, Vec2F offset,
                            Pixel value) {
         auto pixel = painter->camera().world_to_screen(origin) + offset;
         expect_pixel(image, SMALLER[0], pixel.x(), pixel.y(), value, 0);
     };
     constexpr Pixel BLOCKED{255, 0, 0, 255};
     constexpr Pixel OPEN{0, 0, 0, 255};
-    auto covered = paint_mask();
-    expect_mask(covered, CASTER_POSITION, {1, 1}, BLOCKED);
-    expect_mask(covered, CASTER_POSITION, {4, 4}, OPEN);
-    expect_mask(covered, OVERLAY_SPRITE_POSITION, {1, 1}, OPEN);
-    expect_mask(covered, NON_CASTER_POSITION, {1, 1}, OPEN);
+    auto covered = paintMask();
+    expectMask(covered, CASTER_POSITION, {1, 1}, BLOCKED);
+    expectMask(covered, CASTER_POSITION, {4, 4}, OPEN);
+    expectMask(covered, OVERLAY_SPRITE_POSITION, {1, 1}, OPEN);
+    expectMask(covered, NON_CASTER_POSITION, {1, 1}, OPEN);
     auto shadowOn = paint();
     bundled_effect("water", bundled_effect_config("water"));
     EXPECT_EQ(paint(), shadowOn);
     caster.castsWaterSpriteShadow = false;
-    expect_mask(paint_mask(), CASTER_POSITION, {1, 1}, OPEN);
+    expectMask(paintMask(), CASTER_POSITION, {1, 1}, OPEN);
     auto shadowOff = paint();
     // The exact same sprites were painted into both world captures; only
     // participation in the occlusion pass changed.
@@ -4433,7 +4611,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     placeActor(8.5f);
     for (int x = 0; x < 24; ++x)
         for (int y = 0; y < 16; ++y) {
-            auto& t = tile_at({x, y});
+            auto& t = tileAt({x, y});
             t.background = 4;
             if (x < 9 && y <= 9)
                 t.foreground = 4;

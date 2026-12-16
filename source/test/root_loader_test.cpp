@@ -11,6 +11,7 @@ import star.lua;
 import star.option_parser;
 import star.root;
 import star.root_loader;
+import star.resource_budget;
 import star.root_lua_bindings;
 import star.string;
 
@@ -49,7 +50,9 @@ const GameTestRegistration
       "assetTimeToLive": 0.25,
       "referenceImageTimeToLive": 12.75,
       "workerPoolSize": 3.0,
-      "referenceImagePixelBudget": 123.0
+      "referenceImagePixelBudget": 123.0,
+      "autoReload": true, "incrementalDiscovery": false,
+      "budget": {"jsonBytes": 0, "imageBytes": 1234.0, "retirePerFrame": 7}
     },
     "logFileBackups": 4.0,
     "logFileSizeLimit": 9223372036854775808.0
@@ -68,6 +71,11 @@ const GameTestRegistration
         fixture.check(settings.assetsSettings.workerPoolSize == 3 &&
                           settings.assetsSettings.referenceImagePixelBudget == 123,
                       "accept integral floating-point asset counts without changing their values");
+        auto const& assets = settings.assetsSettings;
+        fixture.check(assets.autoReload && !assets.incrementalDiscovery &&
+                          assets.budget.jsonBytes == 0 && assets.budget.imageBytes == 1234 &&
+                          assets.budget.retirePerFrame == 7,
+                      "read separate watch, byte retention and GPU retirement settings");
         fixture.check(settings.logFileBackups == 4 &&
                           settings.logFileSizeLimit == (std::uint64_t{1} << 63),
                       "accept integral floating-point log counts without changing their values");
@@ -130,6 +138,11 @@ const GameTestRegistration BOOT_INVALID_VALUES(
             bool assetSetting;
         };
         Case const cases[] = {
+            {"budget", R"({"imageBytes":1.5})", true},
+            {"budget", R"({"retirePerFrame":0})", true},
+            {"budget", R"({"textureBytes":-1})", true},
+            {"budget", "[]", true},
+            {"autoReload", "1", true},
             {"workerPoolSize", "-1", true},
             {"workerPoolSize", aboveUnsigned, true},
             {"workerPoolSize", "1.5", true},

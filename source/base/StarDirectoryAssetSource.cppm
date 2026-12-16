@@ -52,19 +52,32 @@ private:
     Snapshot snapshot_() const& override {
         return frozen_ ? frozen_->snapshot_() : Snapshot{};
     }
-    [[nodiscard]] std::expected<void, StarException> freeze_();
+    [[nodiscard]] std::expected<void, StarException> freeze_(asset_source_detail::BlobStore& store,
+                                                             AssetIndexStats& stats);
+    [[nodiscard]] std::expected<std::shared_ptr<AssetBlob const>, StarException>
+    capture_(String const& path, asset_source_detail::BlobStore& store,
+             AssetIndexStats& stats) const;
+    [[nodiscard]] static std::expected<std::shared_ptr<DirectoryAssetSource>, StarException>
+    refresh_(std::shared_ptr<DirectoryAssetSource> const& previous, StringList const& changes,
+             StringList const& ignorePatterns, asset_source_detail::BlobStore& store,
+             AssetIndexStats& stats);
+    bool same_snapshot_(DirectoryAssetSource const& other) const;
     [[nodiscard]] std::expected<ByteArray, StarException> read_disk_(String const& path) const;
     [[nodiscard]] static std::expected<std::shared_ptr<DirectoryAssetSource>, StarException>
     scan_source_(Logger& logger, String baseDirectory,
-                 std::optional<std::reference_wrapper<StringList const>> ignorePatterns);
+                 std::optional<std::reference_wrapper<StringList const>> ignorePatterns,
+                 bool watchable = false);
     [[nodiscard]] std::expected<void, StarException>
-    finish_paths_(StringList const& ignorePatterns);
+    finish_paths_(StringList const& ignorePatterns, String const& cache, AssetIndexStats& stats);
     [[nodiscard]] std::expected<void, StarException>
     visit_paths_(PathVisitor const& visit) const override;
     [[nodiscard]] std::expected<void, StarException>
     scan_(Logger& logger, std::optional<std::reference_wrapper<StringList const>> ignorePatterns);
 
     String baseDirectory_;
+    String watchRoot_;
+    std::uint64_t scannedDirectories_ = 0;
+    ContentHash metadataHash_;
     bool usesDotMetadata_ = false;
     JsonObject metadata_;
     StringList assetPaths_;

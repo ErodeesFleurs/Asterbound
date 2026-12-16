@@ -37,6 +37,7 @@ target_sources (star_modules PUBLIC FILE_SET CXX_MODULES
           StarString.cppm StarStringView.cppm StarThread.cppm StarBiMap.cppm
           StarUniqueFunction.cppm
           StarIODevice.cppm StarFile.cppm StarDataStream.cppm StarXXHash.cppm
+          StarDirectoryWatch.cppm StarResourceBudget.cppm
           StarJson.cppm StarLogging.cppm StarLua.cppm
           StarSha256.cppm StarImageScaling.cppm StarSecureRandom.cppm
           StarSignalHandler.cppm StarDynamicLib.cppm StarHttpClient.cppm StarUdp.cppm
@@ -134,12 +135,12 @@ target_sources (star_modules PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}/StarVersion.cpp)
 if (STAR_SYSTEM_FAMILY_UNIX)
   target_sources (star_modules PRIVATE StarLockFile_unix.cpp StarTime_unix.cpp
-      StarException_unix.cpp StarFile_unix.cpp StarThread_unix.cpp)
+      StarException_unix.cpp StarFile_unix.cpp StarThread_unix.cpp StarDirectoryWatch_unix.cpp)
 elseif (STAR_SYSTEM_FAMILY_WINDOWS)
   target_sources (star_modules PUBLIC FILE_SET CXX_MODULES FILES StarWindowsDump.cppm)
   target_sources (star_modules PRIVATE FILE_SET windows_crt TYPE CXX_MODULES FILES StarWindowsCrt.cppm)
   target_sources (star_modules PRIVATE StarLockFile_windows.cpp StarTime_windows.cpp
-      StarException_windows.cpp StarFile_windows.cpp StarThread_windows.cpp)
+      StarException_windows.cpp StarFile_windows.cpp StarThread_windows.cpp StarDirectoryWatch_windows.cpp)
 endif ()
 set_target_properties (star_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
 target_include_directories (star_modules PRIVATE ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES})

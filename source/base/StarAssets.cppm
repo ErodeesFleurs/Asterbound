@@ -22,6 +22,7 @@ import star.asset_path;
 import star.ref_ptr;
 
 import star.asset_dependencies;
+import star.resource_budget;
 import star.asset_source;
 import star.font;
 
@@ -33,6 +34,7 @@ class LogMap;
 
 class Audio;
 class Image;
+struct AssetChanges;
 
 class LuaContext;
 class LuaEngine;
@@ -68,6 +70,24 @@ concept asset_path_range =
     (std::same_as<std::remove_cvref_t<std::ranges::range_reference_t<Range const>>, String> ||
      std::same_as<std::remove_cvref_t<std::ranges::range_reference_t<Range const>>,
                   CaseInsensitiveString>);
+
+// Diagnostic identity of one resolved path, independent of the legacy network
+// digest. Keep selector spelling and patch multiplicity/order observable.
+struct AssetFingerprint {
+    struct Input {
+        String provider;
+        String path;
+        ContentHash metadata;
+        ContentHash payload;
+        std::uint64_t size = 0;
+        bool image = false;
+        bool operator==(Input const&) const = default;
+    };
+
+    Input primary;
+    std::vector<Input> patches;
+    bool operator==(AssetFingerprint const&) const = default;
+};
 
 // The assets system can load image, font, json, and data assets from a set of
 // sources.  Each source is either a directory on the filesystem or a single
@@ -108,6 +128,11 @@ public:
 
         // Remote paths contain data, never scripts or implicitly readable bytes.
         bool allowRemoteAssets = true;
+        ResourceBudget budget{};
+        bool incrementalDiscovery = true;
+        bool autoReload = false;
+        // Private derived-data directory supplied by the host, never a mod path.
+        String directoryIndex{};
     };
 
     enum class QueuePriority { None, Working, PostProcess, Load };
@@ -141,6 +166,8 @@ public:
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>> time{};
         bool needsPostProcessing = false;
         bool forcePersist = false;
+        std::uint64_t storageBytes = 0;
+        std::uint64_t accessOrder = 0;  // Disambiguate accesses within one clock tick.
         AssetReadScope::Snapshot reads;
         // Recomputed under the cache mutex for each reference-image budget pass.
         bool extendedTtl = false;
@@ -217,9 +244,22 @@ public:
            StringList assetSources);
     // Discover, validate, and order sources before installing them. Reuse their
     // indexes until a nonempty onLoad group may have changed pending sources.
+    // Only complete physical event coverage authorizes skipping a loose read.
+    // A missing list forces discovery to capture and compare all loose bytes.
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
     create_discovered(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
-                      StringList const& directories, StringList const& manual, bool freeze = false);
+                      StringList const& directories, StringList const& manual, bool freeze = false,
+                      std::shared_ptr<Assets const> previous = {},
+                      std::optional<StringList> dirtyFiles = {});
+    [[nodiscard]] AssetIndexStats index_stats() const noexcept {
+        return indexStats_;
+    }
+    [[nodiscard]] std::size_t index_size() const noexcept {
+        return files_.size();
+    }
+    [[nodiscard]] std::uint64_t shared_raw_bytes(Assets const& previous) const;
+    [[nodiscard]] std::expected<std::optional<AssetFingerprint>, StarException>
+    fingerprint(String const& path) const;
     ~Assets();
 
     // Standalone services can invalidate their decoder cache in place. Root
@@ -356,8 +396,15 @@ public:
     // Clear all cached assets that are not queued, persistent, or broken.
     void clear_cache() const;
 
-    // Run a cleanup pass and remove any assets past their time to live.
+    // Run TTL cleanup, then trim eligible entries by recency within each budget.
     void cleanup();
+
+    // Transfer immutable results only; the destination owns its own cache
+    // policy, decoder state and preloads. Returns the newly inherited counts.
+    ResourceUsage inherit_cache(Assets const& previous, AssetChanges const& changes) const;
+    // Logical resident payloads, with one hit or miss per request (not per
+    // worker retry or recursive decoder probe).
+    [[nodiscard]] ResourceUsage cache_usage() const;
 private:
     friend struct AssetChanges;
     friend struct AssetWorkerBenchmarkAccess;
@@ -367,15 +414,21 @@ private:
     struct PreparedSource {
         std::shared_ptr<AssetSource> provider;
         bool directory = false;
+        std::optional<StringList> changes = {};
     };
     struct SourceSelection {
         StringList paths;
         std::vector<PreparedSource> providers;
         bool freeze = false;
+        std::optional<std::reference_wrapper<Assets const>> previous = {};
+        AssetIndexStats stats{};
     };
     [[nodiscard]] static std::expected<SourceSelection, StarException>
     discover_sources_(Logger& logger, StringList const& directories, StringList const& manual,
-                      bool freeze);
+                      bool freeze, Settings const& settings,
+                      std::shared_ptr<Assets const> const& previous,
+                      std::optional<StringList> dirtyFiles);
+    std::shared_ptr<AssetSource> physical_source_(String const& path, bool directory) const;
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
     create_with_sources_(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
                          SourceSelection sources);
@@ -451,7 +504,16 @@ private:
 
     [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException>
     open_(String const& basePath) const;
-    [[nodiscard]] std::expected<ByteArray, StarException> read_(String const& basePath) const;
+    struct ReadBytes {
+        std::shared_ptr<AssetBlob const> blob;
+        ByteArray owned;
+
+        ByteArray const& data() const& {
+            return blob ? blob->bytes : owned;
+        }
+        std::shared_ptr<ByteArray const> share() &&;
+    };
+    [[nodiscard]] std::expected<ReadBytes, StarException> read_(String const& basePath) const;
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
     read_image_(String const& path) const;
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
@@ -529,6 +591,8 @@ private:
     mutable bool luaGcPending_ = true;
 
     mutable std::condition_variable assetsDone_;
+    mutable ResourceUsage cacheUsage_;
+    mutable std::uint64_t accessOrder_ = 0;
     mutable HashMap<AssetId, std::shared_ptr<AssetData>, AssetIdHash> assetsCache_;
     struct AssetFailure {
         StarException error;
@@ -572,6 +636,11 @@ private:
     mutable HashMap<PatchContextKey, PatchContext, PatchContextKeyHash> patchContexts_;
     mutable std::recursive_mutex luaMutex_;
 
+    AssetIndexStats indexStats_;
+    std::shared_ptr<asset_source_detail::BlobStore> blobs_;
+    std::unordered_map<std::shared_ptr<void const>, std::uint64_t> rawBlobs_;
+    std::unordered_map<std::shared_ptr<AssetSource>, ContentHash> metadataHashes_;
+
     // Paths of all used asset sources, in load order.
     StringList assetSources_;
     // Built during initialization; values borrow paths from assetSources_.
@@ -604,6 +673,9 @@ using ::Star::Font;
 using ::Star::Audio;
 using ::Star::Image;
 using ::Star::FramesSpecification;
+using ::Star::AssetIndexStats;
+using ::Star::AssetFingerprint;
+using ::Star::ContentHash;
 using ::Star::asset_path_range;
 using ::Star::Assets;
 using ::Star::LuaContext;

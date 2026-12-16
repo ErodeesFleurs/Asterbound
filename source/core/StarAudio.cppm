@@ -71,6 +71,9 @@ public:
     // Allocated backing bytes for buffered PCM, including unused capacity.
     // Compressed and streaming sources have no buffered PCM allocation.
     std::optional<std::size_t> pcm_storage_bytes() const;
+    // Resident decoder and buffered audio storage. Streaming input belongs
+    // to the device, not to the decoder's buffered byte allocation.
+    [[nodiscard]] std::size_t storage_bytes() const noexcept;
 
     // If compressed, permanently uncompresses audio for faster reading.
     // Decodes the complete clip while preserving the current frame position.
