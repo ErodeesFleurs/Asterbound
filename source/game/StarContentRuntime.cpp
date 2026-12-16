@@ -154,10 +154,10 @@ struct ContentRuntime::Catalogs {
 
     void retire(ContentRuntime& runtime, ResourceMask mask, Retired& retired) {
         auto detach = [&]<typename T>(ResourceSlot<T>& slot) {
-            constexpr auto key = RESOURCE_KEY<T>;
+            constexpr auto KEY = RESOURCE_KEY<T>;
             slot.lastFailure.reset();
-            if (mask & resource_bit(key))
-                retired[RESOURCE_PLAN.rank[resource_index(key)]] = std::move(slot.value);
+            if (mask & resource_bit(KEY))
+                retired[RESOURCE_PLAN.rank[resource_index(KEY)]] = std::move(slot.value);
         };
         std::apply([&](auto&... slot) { (detach(slot), ...); }, slots);
         detach(runtime.assets_);
@@ -167,12 +167,12 @@ struct ContentRuntime::Catalogs {
 };
 
 thread_local std::optional<std::reference_wrapper<ContentRuntime::Observation>>
-    ContentRuntime::Observation::current_;
+    ContentRuntime::Observation::gCurrent;
 
 ContentRuntime::Observation::Observation(ContentRuntime& runtime, ResourceKey key)
     : runtime_(runtime),
       key_(key),
-      previous_(std::exchange(current_, std::ref(*this))) {}
+      previous_(std::exchange(gCurrent, std::ref(*this))) {}
 
 ContentRuntime::Observation::Observation(
     ContentRuntime& runtime, ResourceKey key,
@@ -189,7 +189,7 @@ ContentRuntime::Observation::Observation(
 }
 
 ContentRuntime::Observation::~Observation() {
-    current_ = previous_;
+    gCurrent = previous_;
     if (!serial_)
         return;
     auto& catalogs = *runtime_.catalogs_;
@@ -210,7 +210,7 @@ void ContentRuntime::publish_(Observation& build, std::shared_ptr<void const> co
 }
 
 std::expected<void, StarException> ContentRuntime::enter_(ResourceKey key) {
-    auto current = Observation::current_;
+    auto current = Observation::gCurrent;
     if (!current)
         return {};
     if (std::addressof(current->get().runtime_) == this)

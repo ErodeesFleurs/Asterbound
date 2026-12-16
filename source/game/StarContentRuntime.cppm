@@ -149,7 +149,7 @@ public:
         AssetReadScope scope_{reads_};
         ResourceMask dependencies_ = 0;
         std::optional<std::reference_wrapper<Observation>> previous_;
-        static thread_local std::optional<std::reference_wrapper<Observation>> current_;
+        static thread_local std::optional<std::reference_wrapper<Observation>> gCurrent;
     };
 
     template <typename T>
@@ -233,14 +233,14 @@ private:
                     failures.fetch_add(1, std::memory_order_release);
                     return std::unexpected(*lastFailure);
                 };
-                constexpr auto name = RESOURCE_DESCRIPTORS[resource_index(RESOURCE_KEY<T>)].name;
+                constexpr auto NAME = RESOURCE_DESCRIPTORS[resource_index(RESOURCE_KEY<T>)].name;
                 auto const startedAt = std::chrono::steady_clock::now();
                 auto loaded = std::forward<Factory>(factory)();
                 if (!loaded)
                     return fail(std::move(loaded.error()));
                 auto elapsed =
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt);
-                auto logged = logger.info("Root: Loaded {} in {} seconds", name, elapsed.count());
+                auto logged = logger.info("Root: Loaded {} in {} seconds", NAME, elapsed.count());
                 if (!logged)
                     return fail(std::move(logged.error()));
                 lastFailure.reset();
@@ -253,14 +253,14 @@ private:
     template <typename T, typename Factory>
     [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
     load_resource_(ResourceSlot<T>& slot, Factory&& factory) {
-        constexpr auto key = RESOURCE_KEY<T>;
-        if (auto entered = enter_(key); !entered)
+        constexpr auto KEY = RESOURCE_KEY<T>;
+        if (auto entered = enter_(KEY); !entered)
             return std::unexpected(std::move(entered.error()));
         auto ticket = slot.failures.load(std::memory_order_acquire);
         std::lock_guard lock(slot.mutex);
         if (slot.value)
             return slot.value;
-        Observation build(*this, key);
+        Observation build(*this, KEY);
         auto loaded = slot.load_locked(logger_, ticket, std::forward<Factory>(factory));
         if (loaded)
             publish_(build, *loaded);
