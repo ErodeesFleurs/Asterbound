@@ -680,7 +680,16 @@ template <liquid_id_type LiquidId>
     // Callbacks may have replaced a cell. Read fresh ids, once per canonical
     // location, without keeping this phase's arena or physical state alive.
     std::pmr::monotonic_buffer_resource storage;
-    std::pmr::unordered_set<Vec2I, ValueHash<Vec2I>> visited(&storage);
+    // Activation probes each grid point and its four neighbors. Keep nearby
+    // rows in nearby buckets instead of scattering each neighbor separately.
+    // Only membership is observed here; preserve the normal bucket growth for
+    // the next physical write pass, whose iteration order IS observable.
+    struct GridHash {
+        std::size_t operator()(Vec2I const& p) const noexcept {
+            return static_cast<std::size_t>(p[0]) * 0x9e3779b1u + static_cast<std::size_t>(p[1]);
+        }
+    };
+    std::pmr::unordered_set<Vec2I, GridHash> visited(&storage);
     auto visit = [&](Vec2I const& p) -> std::expected<void, StarException> {
         auto position = cellWorld_->unique_location(p);
         if (!visited.insert(position).second)

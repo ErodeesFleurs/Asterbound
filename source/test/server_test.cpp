@@ -3497,13 +3497,31 @@ const GameTestRegistration
             EXPECT_EQ((*config)->get("lockProbeCount"), Json(1));
         }
 
-        // Fail after Lua init, while the directory belongs to the partially built server.
+        // Configuration is validated under the lock, before starting any scripts.
         ASSERT_TRUE((*config)->set("clearUniverseFiles", "not a boolean"));
+        auto rejected = UniverseServer::create(**root, universe);
+        ASSERT_FALSE(rejected);
+        EXPECT_TRUE(rejected.error().is<JsonException>());
+        ASSERT_EQ((*config)->get("lockProbeCount"), Json(1));
+        ASSERT_TRUE((*config)->set("clearUniverseFiles", false));
+
+        // CommandProcessor is built after universe init. Failure here must also
+        // release the directory and allow another server to start.
+        auto patch = File::relative_to(overlay, "universe_server.config.patch");
+        auto original = File::read_file(patch);
+        ASSERT_TRUE(original) << original.error().what();
+        ASSERT_TRUE(File::write_file(String(R"([
+    {"op":"add","path":"/scriptContexts/lockProbe","value":["/lock_probe.lua"]},
+    {"op":"replace","path":"/commandProcessorScripts","value":false}
+  ])"),
+                                     patch));
+        ASSERT_TRUE((*root)->hot_reload());
         auto failed = UniverseServer::create(**root, universe);
         ASSERT_FALSE(failed);
         ASSERT_EQ((*config)->get("lockProbeCount"), Json(2));
 
-        ASSERT_TRUE((*config)->set("clearUniverseFiles", false));
+        ASSERT_TRUE(File::write_file(*original, patch));
+        ASSERT_TRUE((*root)->hot_reload());
         auto successor = UniverseServer::create(**root, universe);
         ASSERT_TRUE(successor) << successor.error().what();
         EXPECT_EQ((*config)->get("lockProbeCount"), Json(3));
