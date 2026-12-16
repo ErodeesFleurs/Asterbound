@@ -69,7 +69,8 @@
       "/scripts/asterbound/compat/frackinuniverse.lua",
       "/scripts/asterbound/compat/openui.lua",
       "/scripts/asterbound/compat/cyberpunk_ui.lua",
-      "/scripts/asterbound/compat/collection.lua"
+      "/scripts/asterbound/compat/collection.lua",
+      "/scripts/asterbound/compat/legacy_ui.lua"
     ],
     "postLoad" : [
       "/scripts/asterbound/compat/arcana.lua",
