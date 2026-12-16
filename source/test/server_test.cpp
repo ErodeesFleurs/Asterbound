@@ -428,12 +428,12 @@ const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_FULL(
         ASSERT_TRUE(baseline);
         ASSERT_TRUE((*receiver)->read_delta(*baseline));
 
-        auto set_replacement = [](WorldClientState& state) {
+        auto setReplacement = [](WorldClientState& state) {
             state.set_window(RectI::with_size({17, 19}, {23, 29}));
             state.set_player(43);
             state.set_client_presence_entities({47, 53});
         };
-        set_replacement(**replacement);
+        setReplacement(**replacement);
         auto full = (*replacement)->write_delta();
         ASSERT_TRUE(full && !full->empty());
         // Drop the last byte of the last presence ID, after decoding all scalar fields.
@@ -444,7 +444,7 @@ const GameTestRegistration WORLD_CLIENT_STATE_ATOMIC_FULL(
         EXPECT_EQ(*preserved, *baseline);
 
         ASSERT_TRUE((*receiver)->read_delta(*full));
-        set_replacement(**previous);
+        setReplacement(**previous);
         auto expectedDelta = (*previous)->write_delta();
         auto forwarded = (*receiver)->write_delta();
         ASSERT_TRUE(expectedDelta && !expectedDelta->empty());
@@ -577,7 +577,7 @@ const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
 
         Vec2I const blockPosition{1021, 1022};
         Vec2I const chairPosition{1022, 1023};
-        auto expect_tile = [&]() {
+        auto expectTile = [&]() {
             auto tile = world.get_server_tile(blockPosition);
             ASSERT_TRUE(tile) << tile.error().what();
             EXPECT_EQ(tile->get().foreground, *dirt);
@@ -589,7 +589,7 @@ const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
             EXPECT_EQ(tile->get().backgroundColorVariant, MaterialColorVariant{3});
             EXPECT_EQ(tile->get().backgroundMod, *copper);
         };
-        expect_tile();
+        expectTile();
         auto objects = world.at_tile<Object>(chairPosition);
         ASSERT_TRUE(objects) << objects.error().what();
         ASSERT_EQ(objects->size(), 1u);
@@ -609,7 +609,7 @@ const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
             ASSERT_FALSE(rejected);
             EXPECT_TRUE(rejected.error().is<OutOfRangeException>()) << rejected.error().what();
             EXPECT_EQ(world.central_structure().store(), *expected);
-            expect_tile();
+            expectTile();
             EXPECT_EQ(world.entity(chairId), chair);
             for (auto observer : {FIRST, SECOND}) {
                 auto packets = world.get_outgoing_packets(observer);

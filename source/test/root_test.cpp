@@ -23,6 +23,8 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
+import star.asset_graph;
 import star.algorithm;
 import star.input;
 import star.input_event;
@@ -940,6 +942,130 @@ isolation_settings(Root::Settings const& base, String const& directory, String c
     settings.defaultConfiguration = std::move(*configuration);
     return settings;
 }
+
+const GameTestRegistration CONTENT_PUBLICATION(
+    "ContentRuntime", "SnapshotsPinMatchingProvidersAndReleaseRetiredCatalogs",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        std::array<String, 2> const names{"first", "second"};
+        std::array<String, 2> mods;
+        for (unsigned i = 0; i < mods.size(); ++i) {
+            auto const& name = names[i];
+            mods[i] = File::relative_to(*directory, name);
+            auto source = File::relative_to(mods[i], "source");
+            ASSERT_TRUE(File::create_directory(mods[i]));
+            ASSERT_TRUE(File::create_directory(source));
+            ASSERT_TRUE(
+                File::write_file(String("[]"), File::relative_to(source, "preload.config")));
+            ASSERT_TRUE(write_isolation_assets(source, name));
+            ASSERT_TRUE(File::write_file(
+                String(R"({"name":")") + name +
+                    R"(","states":[],"steps":[],"duration":2,"cycle":1,"cyclic":false})",
+                File::relative_to(source, "pose.dance")));
+        }
+        auto settings = fixture.root_settings();
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.assetDirectories.clear();
+        settings.assetSources.clear();
+        settings.runtimeConfigFile.reset();
+        settings.logFile.reset();
+        settings.logDirectory.reset();
+        settings.includeUGC = false;
+        auto created = Root::create(std::move(settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        ASSERT_TRUE(root.load_mods({mods[0]}, false));
+
+        auto capture = [&] { return root.content().snapshot<TechDatabase, DanceDatabase>(); };
+        auto check = [&](ResourceSnapshot<TechDatabase, DanceDatabase> const& snapshot) {
+            auto const& expected = names[snapshot.generation().publication % names.size()];
+            auto owner = snapshot.assets().json("/root-isolation.config:owner");
+            ASSERT_TRUE(owner) << owner.error().what();
+            EXPECT_EQ(*owner, Json(expected));
+            auto const& tech = snapshot.get<TechDatabase>();
+            EXPECT_EQ(tech.generation(), snapshot.generation());
+            auto entry = tech.get().require_tech("root-isolation");
+            ASSERT_TRUE(entry) << entry.error().what();
+            EXPECT_EQ(*entry->get().description, expected);
+            auto pose = snapshot.get<DanceDatabase>().get().get_dance(expected);
+            EXPECT_TRUE(pose) << pose.error().what();
+        };
+
+        std::weak_ptr<TechDatabase const> retired;
+        std::optional<ResourceHandle<TechDatabase>> retained;
+        {
+            auto first = capture();
+            ASSERT_TRUE(first) << first.error().what();
+            check(*first);
+            retained = first->get<TechDatabase>();
+            retired = retained->owner();
+            EXPECT_EQ(root.tech_database(), retained->owner());
+            ASSERT_TRUE(root.load_mods({mods[1]}));
+            auto second = capture();
+            ASSERT_TRUE(second) << second.error().what();
+            check(*second);
+            check(*first);
+            EXPECT_FALSE(first->graph().same_contents(second->graph()));
+        }
+        auto oldTech = retained->get().require_tech("root-isolation");
+        ASSERT_TRUE(oldTech);
+        EXPECT_EQ(*oldTech->get().description, "first");
+        retained.reset();
+        EXPECT_TRUE(retired.expired());
+
+        for (unsigned i = 0; i != 6; ++i) {
+            std::barrier start(2);
+            auto reader = std::async(std::launch::async, [&] {
+                start.arrive_and_wait();
+                return capture();
+            });
+            start.arrive_and_wait();
+            auto switched = root.load_mods({mods[i % 2]});
+            auto view = reader.get();
+            ASSERT_TRUE(switched) << switched.error().what();
+            ASSERT_TRUE(view) << view.error().what();
+            check(*view);
+        }
+    });
+
+const GameTestRegistration CONTENT_LAZY_RETRY(
+    "ContentRuntime", "LazyFailureRetriesOnSameOwnerAndEpochTracksHotReload",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
+        ASSERT_TRUE(settings);
+        auto source = File::relative_to(*directory, "assets");
+        settings->assetDirectories.clear();
+        settings->assetSources = {source};
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(source, "preload.config")));
+        ASSERT_TRUE(
+            File::write_file(String("{}"), File::relative_to(source, "root-isolation.tech")));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        auto before = root.content().snapshot();
+        ASSERT_TRUE(before) << before.error().what();
+        EXPECT_FALSE(root.content().snapshot<TechDatabase>());
+        ASSERT_TRUE(write_isolation_assets(source, "fixed"));
+        ASSERT_TRUE(root.hot_reload());
+        auto fixed = root.content().snapshot<TechDatabase>();
+        ASSERT_TRUE(fixed) << fixed.error().what();
+        EXPECT_EQ(before->graph().owner(), fixed->graph().owner());
+        EXPECT_EQ(before->generation().publication, fixed->generation().publication);
+        EXPECT_NE(before->generation().reloadEpoch, fixed->generation().reloadEpoch);
+        EXPECT_FALSE(before->graph().same_contents(fixed->graph()));
+        auto tech = fixed->get<TechDatabase>().get().require_tech("root-isolation");
+        ASSERT_TRUE(tech);
+        EXPECT_EQ(*tech->get().description, "fixed");
+        fixed->assets().hot_reload();
+        auto direct = root.asset_graph();
+        ASSERT_TRUE(direct);
+        EXPECT_FALSE(direct->same_contents(fixed->graph()));
+    });
 
 const GameTestRegistration STORED_FUNCTION_DUPLICATE(
     "StoredFunctionCatalog", "DuplicateWinsBeforeDescriptorParsing", [](GameTest& fixture) {

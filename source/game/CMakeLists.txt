@@ -74,6 +74,7 @@ target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
     StarWorldClientThread.cppm
     StarTileSectorArray.cppm
     StarDungeonGenerator.cppm
+    StarContentRuntime.cppm
     StarRoot.cppm
     StarModStorage.cppm
     StarRootLoader.cppm
@@ -334,6 +335,7 @@ add_library (star_game_modules STATIC
     StarStatusController.cpp
     StarStagehand.cpp
     StarRootLoader.cpp
+    StarContentRuntime.cpp
     StarRoot.cpp
     StarModStorage.cpp
     StarProjectile.cpp

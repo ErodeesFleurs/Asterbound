@@ -50,6 +50,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.item_descriptor;
 import star.celestial_coordinate;
 import star.quest_descriptor;
@@ -3298,22 +3299,21 @@ int Humanoid::body_frame_for_(int baseFrame) const {
 
 std::expected<Humanoid::CachedDance, StarException>
 Humanoid::load_dance_(String const& name) const {
-    // Sample the generation first: a concurrent reload must never stamp an old definition as current.
-    auto generation = root_.dance_database_generation();
-    auto database = root_.dance_database();
-    if (!database)
-        return std::unexpected(std::move(database.error()));
-    auto definition = (*database)->get_dance(name);
+    auto resources = root_.content().snapshot<DanceDatabase>();
+    if (!resources)
+        return std::unexpected(std::move(resources.error()));
+    auto const& database = resources->get<DanceDatabase>();
+    auto definition = database.get().get_dance(name);
     if (!definition)
         return std::unexpected(std::move(definition.error()));
-    return CachedDance{std::move(*definition), generation};
+    return CachedDance{std::move(*definition), database.generation().publication};
 }
 
 std::expected<std::optional<std::reference_wrapper<Dance const>>, StarException>
 Humanoid::current_dance_() const {
     if (!dance_)
         return std::nullopt;
-    if (cachedDance_.generation != root_.dance_database_generation()) {
+    if (cachedDance_.generation != root_.content().publication()) {
         auto refreshed = load_dance_(*dance_);
         if (!refreshed)
             return std::unexpected(std::move(refreshed.error()));

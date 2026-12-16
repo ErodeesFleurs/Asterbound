@@ -83,6 +83,7 @@ import star.assets;
 
 import star.configuration;
 import star.root;
+import star.content_runtime;
 
 import star.liquids_database;
 import star.versioning_database;
@@ -992,20 +993,16 @@ std::expected<ByteArray, StarException> WorldStorage::tile_sector_key_(Sector co
 std::expected<WorldStorage::TileSectorStore, StarException>
 WorldStorage::read_tile_sector_(ByteArray const& data) {
     auto& root = this->get_root_();
-    auto materialDatabaseResult = root.material_database();
-    if (!materialDatabaseResult)
-        return std::unexpected(std::move(materialDatabaseResult.error()));
-    auto matDatabase = std::move((*materialDatabaseResult));
-    auto liquidsDatabase = root.liquids_database();
-    if (!liquidsDatabase)
-        return std::unexpected(std::move(liquidsDatabase.error()));
-    auto autostorageConfigResult1 = root.assets();
-    if (!autostorageConfigResult1)
-        return std::unexpected(std::move(autostorageConfigResult1.error()));
-    auto autostorageConfigResult2 = (*autostorageConfigResult1)->json("/worldstorage.config");
-    if (!autostorageConfigResult2)
-        return std::unexpected(std::move(autostorageConfigResult2.error()));
-    auto storageConfig = std::move((*autostorageConfigResult2));
+    // Validate both ID spaces and their replacements against one publication.
+    auto resources = root.content().snapshot<MaterialDatabase, LiquidsDatabase>();
+    if (!resources)
+        return std::unexpected(std::move(resources.error()));
+    auto const& matDatabase = resources->get<MaterialDatabase>().get();
+    auto const& liquidsDatabase = resources->get<LiquidsDatabase>().get();
+    auto config = resources->assets().json("/worldstorage.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto const& storageConfig = *config;
 
     auto autouncompressedResult1 = decompress(data);
     if (!autouncompressedResult1)
@@ -1031,31 +1028,31 @@ WorldStorage::read_tile_sector_(ByteArray const& data) {
             if (auto read = tile.read(ds, store.tileSerializationVersion); !read)
                 return std::unexpected(std::move(read.error()));
 
-            if (!matDatabase->is_valid_material_id(tile.foreground)) {
+            if (!matDatabase.is_valid_material_id(tile.foreground)) {
                 auto tileforegroundResult1 = storageConfig.get_uint("replacementMaterialId");
                 if (!tileforegroundResult1)
                     return std::unexpected(std::move(tileforegroundResult1.error()));
                 tile.foreground = std::move((*tileforegroundResult1));
             }
-            if (!matDatabase->is_valid_material_id(tile.background)) {
+            if (!matDatabase.is_valid_material_id(tile.background)) {
                 auto tilebackgroundResult1 = storageConfig.get_uint("replacementMaterialId");
                 if (!tilebackgroundResult1)
                     return std::unexpected(std::move(tilebackgroundResult1.error()));
                 tile.background = std::move((*tilebackgroundResult1));
             }
-            if (!matDatabase->is_valid_mod_id(tile.foregroundMod)) {
+            if (!matDatabase.is_valid_mod_id(tile.foregroundMod)) {
                 auto tileforegroundModResult1 = storageConfig.get_uint("replacementModId");
                 if (!tileforegroundModResult1)
                     return std::unexpected(std::move(tileforegroundModResult1.error()));
                 tile.foregroundMod = std::move((*tileforegroundModResult1));
             }
-            if (!matDatabase->is_valid_mod_id(tile.backgroundMod)) {
+            if (!matDatabase.is_valid_mod_id(tile.backgroundMod)) {
                 auto tilebackgroundModResult1 = storageConfig.get_uint("replacementModId");
                 if (!tilebackgroundModResult1)
                     return std::unexpected(std::move(tilebackgroundModResult1.error()));
                 tile.backgroundMod = std::move((*tilebackgroundModResult1));
             }
-            if (!(*liquidsDatabase)->is_valid_liquid_id(tile.liquid.liquid)) {
+            if (!liquidsDatabase.is_valid_liquid_id(tile.liquid.liquid)) {
                 auto replacementLiquidId = storageConfig.get_uint("replacementLiquidId");
                 if (!replacementLiquidId)
                     return std::unexpected(std::move(replacementLiquidId.error()));

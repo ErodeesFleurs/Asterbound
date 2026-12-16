@@ -5,9 +5,15 @@ import star.format;
 
 namespace Star {
 
-// A stable identity for the effective asset view consumed by a domain. The
-// Assets owner remains shared during this transition; publicationGeneration
-// identifies Root replacement and reloadEpoch identifies in-place hot reload.
+// Revisions are scoped to one runtime. Replacement changes publication;
+// refreshing the same Assets owner advances only its in-place epoch.
+struct AssetGeneration {
+    std::uint64_t publication;
+    std::uint64_t reloadEpoch;
+
+    bool operator==(AssetGeneration const&) const = default;
+};
+
 class AssetGraph final {
 public:
     using Generation = std::uint64_t;
@@ -16,15 +22,20 @@ public:
     create(Generation publicationGeneration, std::shared_ptr<Assets const> assets) {
         if (!assets)
             return std::unexpected(StarException("AssetGraph requires an Assets owner"));
-        return AssetGraph(publicationGeneration, assets->reload_epoch(), std::move(assets));
+        AssetGeneration generation{publicationGeneration, assets->reload_epoch()};
+        return AssetGraph(generation, std::move(assets));
+    }
+
+    AssetGeneration generation() const noexcept {
+        return generation_;
     }
 
     Generation publication_generation() const noexcept {
-        return publicationGeneration_;
+        return generation_.publication;
     }
 
     Generation reload_epoch() const noexcept {
-        return reloadEpoch_;
+        return generation_.reloadEpoch;
     }
 
     Assets const& assets() const& noexcept {
@@ -36,18 +47,14 @@ public:
     }
 
     bool same_contents(AssetGraph const& other) const noexcept {
-        return publicationGeneration_ == other.publicationGeneration_ &&
-               reloadEpoch_ == other.reloadEpoch_;
+        return assets_ == other.assets_ && generation_ == other.generation_;
     }
 private:
-    AssetGraph(Generation publicationGeneration, Generation reloadEpoch,
-               std::shared_ptr<Assets const> assets)
-        : publicationGeneration_(publicationGeneration),
-          reloadEpoch_(reloadEpoch),
+    AssetGraph(AssetGeneration generation, std::shared_ptr<Assets const> assets)
+        : generation_(generation),
           assets_(std::move(assets)) {}
 
-    Generation publicationGeneration_;
-    Generation reloadEpoch_;
+    AssetGeneration generation_;
     std::shared_ptr<Assets const> assets_;
 };
 
@@ -56,5 +63,6 @@ private:
 export module star.asset_graph;
 
 export namespace Star {
+using ::Star::AssetGeneration;
 using ::Star::AssetGraph;
 }  // namespace Star

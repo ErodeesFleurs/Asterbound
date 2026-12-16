@@ -29,13 +29,13 @@ struct FrameSlot {
     };
     using Block = std::unique_ptr<void, Release>;
     static constexpr std::size_t MAX_BYTES = 1024;
-    static inline thread_local constinit bool retired = false;
+    static inline thread_local constinit bool gRetired = false;
     Block block;
     std::size_t size = 0;
 
     ~FrameSlot() {
         // A later TLS or static destructor may still release a cold task.
-        retired = true;
+        gRetired = true;
     }
 };
 
@@ -43,14 +43,14 @@ inline thread_local FrameSlot gFrameSlot;
 
 struct FrameStorage {
     static FrameSlot::Block::pointer operator new(std::size_t size) {
-        if (size <= FrameSlot::MAX_BYTES && !FrameSlot::retired && gFrameSlot.size == size) {
+        if (size <= FrameSlot::MAX_BYTES && !FrameSlot::gRetired && gFrameSlot.size == size) {
             gFrameSlot.size = 0;
             return gFrameSlot.block.release();
         }
         return ::operator new(size);
     }
     static void operator delete(FrameSlot::Block::pointer address, std::size_t size) noexcept {
-        if (size <= FrameSlot::MAX_BYTES && !FrameSlot::retired) {
+        if (size <= FrameSlot::MAX_BYTES && !FrameSlot::gRetired) {
             gFrameSlot.block.reset(address);
             gFrameSlot.size = size;
         } else {
@@ -127,13 +127,13 @@ class [[nodiscard]] Task {
         }
     };
 public:
-    struct promise_type : task_detail::FrameStorage {
+    struct PromiseType : task_detail::FrameStorage {
         using Receiver = TaskReceiver<T>;
         Receiver receiver;
         std::optional<TaskResult<T>> result;
-        promise_type() noexcept = default;
+        PromiseType() noexcept = default;
         Task get_return_object() noexcept {
-            using Frame = task_detail::ColdFrame<promise_type>;
+            using Frame = task_detail::ColdFrame<PromiseType>;
             return Task::defer(Frame(Frame::Handle::from_promise(*this)));
         }
         std::suspend_always initial_suspend() const noexcept {
@@ -149,6 +149,7 @@ public:
             std::terminate();
         }
     };
+    using promise_type = PromiseType;
 
     static Task defer(Start start) {
         return Task(std::in_place, std::move(start));
