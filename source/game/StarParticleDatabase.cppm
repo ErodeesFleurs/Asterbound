@@ -1,5 +1,6 @@
 module;
 import std;
+import star.resource_graph;
 import star.format;
 import star.string;
 import star.json;
@@ -40,7 +41,7 @@ class ParticleDatabase {
 public:
     ParticleDatabase(ConstructionKey, Root& root) : root_(root) {}
     [[nodiscard]] static std::expected<std::shared_ptr<ParticleDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<ParticleDatabase> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<ParticleConfig>, StarException>
     config(String const& kind) const;

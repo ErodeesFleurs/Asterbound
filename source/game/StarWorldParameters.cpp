@@ -79,8 +79,8 @@ std::expected<LiquidId, StarException> read_liquid_id(Json const& config, String
 }
 
 template <typename Value, typename Converter>
-std::expected<List<Value>, StarException>
-read_required_list(Json const& config, String const& key, Converter const& convert) {
+std::expected<List<Value>, StarException> read_required_list(Json const& config, String const& key,
+                                                             Converter const& convert) {
     auto value = config.find(key);
     if (!value)
         return std::unexpected(std::move(value.error()));
@@ -274,7 +274,8 @@ std::expected<void, StarException> VisitableWorldParameters::read(DataStream& ds
     if (!flags)
         return std::unexpected(std::move(flags.error()));
     if (edgeType > WorldEdgeForceRegionType::TopAndBottom)
-        return std::unexpected(DataStreamException("Invalid worldEdgeForceRegions in world parameters"));
+        return std::unexpected(
+            DataStreamException("Invalid worldEdgeForceRegions in world parameters"));
     worldEdgeForceRegions = edgeType;
     return {};
 }
@@ -392,13 +393,14 @@ TerrestrialWorldParameters::create(Json const& store) {
         if (!primarySubRegionValue2)
             return std::unexpected(std::move(primarySubRegionValue2.error()));
         layer.primarySubRegion = std::move(*primarySubRegionValue2);
-        auto secondaryRegions =
-            read_required_list<TerrestrialRegion>(config, "secondaryRegions", loadTerrestrialRegion);
+        auto secondaryRegions = read_required_list<TerrestrialRegion>(config, "secondaryRegions",
+                                                                      loadTerrestrialRegion);
         if (!secondaryRegions)
             return std::unexpected(std::move(secondaryRegions.error()));
         layer.secondaryRegions = std::move(*secondaryRegions);
-        auto secondarySubRegions = read_required_list<TerrestrialRegion>(
-            config, "secondarySubRegions", loadTerrestrialRegion);
+        auto secondarySubRegions =
+            read_required_list<TerrestrialRegion>(config, "secondarySubRegions",
+                                                  loadTerrestrialRegion);
         if (!secondarySubRegions)
             return std::unexpected(std::move(secondarySubRegions.error()));
         layer.secondarySubRegions = std::move(*secondarySubRegions);
@@ -489,7 +491,8 @@ TerrestrialWorldParameters::create(Json const& store) {
     if (!subsurfaceLayerValue2)
         return std::unexpected(std::move(subsurfaceLayerValue2.error()));
     result->subsurfaceLayer = std::move(*subsurfaceLayerValue2);
-    auto layers = read_required_list<TerrestrialLayer>(store, "undergroundLayers", loadTerrestrialLayer);
+    auto layers =
+        read_required_list<TerrestrialLayer>(store, "undergroundLayers", loadTerrestrialLayer);
     if (!layers)
         return std::unexpected(std::move(layers.error()));
     result->undergroundLayers = std::move(*layers);
@@ -603,8 +606,8 @@ operator<<(DataStream& ds, TerrestrialWorldParameters::TerrestrialRegion const& 
 operator<<(DataStream& ds, TerrestrialWorldParameters::TerrestrialLayer const& layer) {
     return ds << layer.layerMinHeight << layer.layerBaseHeight << layer.dungeons
               << layer.dungeonXVariance << layer.primaryRegion << layer.primarySubRegion
-              << layer.secondaryRegions << layer.secondarySubRegions << layer.secondaryRegionSizeRange
-              << layer.subRegionSizeRange;
+              << layer.secondaryRegions << layer.secondarySubRegions
+              << layer.secondaryRegionSizeRange << layer.subRegionSizeRange;
 }
 
 std::expected<void, StarException> TerrestrialWorldParameters::write(DataStream& ds) const {
@@ -971,7 +974,7 @@ std::expected<int, StarException> generation_height(Json const& config, String c
 }
 
 std::expected<int, StarException> generation_int(std::expected<std::int64_t, StarException> value,
-                                                  std::string_view key) {
+                                                 std::string_view key) {
     if (!value)
         return std::unexpected(std::move(value.error()));
     if (!std::in_range<int>(*value))
@@ -980,8 +983,8 @@ std::expected<int, StarException> generation_int(std::expected<std::int64_t, Sta
 }
 
 template <std::integral Count>
-std::expected<std::array<Count, 2>, StarException>
-generation_count_range(Json const& encoded, std::string_view key) {
+std::expected<std::array<Count, 2>, StarException> generation_count_range(Json const& encoded,
+                                                                          std::string_view key) {
     auto array = encoded.array_ref();
     if (!array || array->get().size() != 2)
         return std::unexpected(JsonException::format("{} must be an array of two counts", key));
@@ -991,8 +994,8 @@ generation_count_range(Json const& encoded, std::string_view key) {
         if (!endpoint)
             return std::unexpected(std::move(endpoint.error()));
         if (!is_finite(*endpoint) || *endpoint < 0 || *endpoint > std::numeric_limits<Count>::max())
-            return std::unexpected(JsonException::format("{} endpoint is outside the count range",
-                                                         key));
+            return std::unexpected(
+                JsonException::format("{} endpoint is outside the count range", key));
         result[i] = static_cast<Count>(*endpoint);
     }
     return result;
@@ -1000,7 +1003,7 @@ generation_count_range(Json const& encoded, std::string_view key) {
 
 template <typename... Seeds>
 std::expected<String, StarException> select_region_name(JsonArray const& candidates,
-                                                         Seeds const&... seeds) {
+                                                        Seeds const&... seeds) {
     return static_random_from(candidates, seeds...).and_then([](auto candidate) {
         return candidate.get().to_string();
     });
@@ -1046,9 +1049,7 @@ select_region_liquid(Json const& config, String const& key, Seeds const&... seed
         return std::unexpected(std::move(choice.error()));
     if (choice->get().is_null())
         return std::nullopt;
-    return choice->get().string_ref().transform([](auto name) {
-        return std::optional{name};
-    });
+    return choice->get().string_ref().transform([](auto name) { return std::optional{name}; });
 }
 
 struct TerrestrialRegionGenerator {
@@ -1072,7 +1073,7 @@ struct TerrestrialRegionGenerator {
             return std::unexpected(std::move(biome.error()));
         region.biome = std::move(*biome);
 
-        static const std::pair<String, String TerrestrialRegion::*> SELECTORS[]{
+        static const std::pair<String, String TerrestrialRegion::*> selectors[]{
             {"blockSelector", &TerrestrialRegion::blockSelector},
             {"fgCaveSelector", &TerrestrialRegion::fgCaveSelector},
             {"bgCaveSelector", &TerrestrialRegion::bgCaveSelector},
@@ -1080,7 +1081,7 @@ struct TerrestrialRegionGenerator {
             {"bgOreSelector", &TerrestrialRegion::bgOreSelector},
             {"subBlockSelector", &TerrestrialRegion::subBlockSelector},
         };
-        for (auto const& [key, field] : SELECTORS) {
+        for (auto const& [key, field] : selectors) {
             auto choices = generation_array(config, key);
             if (!choices)
                 return std::unexpected(std::move(choices.error()));
@@ -1196,8 +1197,8 @@ generate_layer(Json const& config, String const& layerName,
     layer.primaryRegion = std::move(primary->first);
     layer.primarySubRegion = std::move(primary->second);
 
-    auto secondaryRange = json_detail::require_field(config, "secondaryRegionCount").and_then(
-        [](auto value) {
+    auto secondaryRange =
+        json_detail::require_field(config, "secondaryRegionCount").and_then([](auto value) {
             return generation_count_range<std::int32_t>(value.get(), "secondaryRegionCount");
         });
     if (!secondaryRange)
@@ -1214,8 +1215,8 @@ generate_layer(Json const& config, String const& layerName,
         return std::unexpected(StarException("Static shuffle index exceeds int range"));
     if (*count != 0 && !candidates.empty()) {
         auto shuffled = candidates;
-        auto shuffle = static_random_shuffle(shuffled, regions.seed, layerName,
-                                             "SecondaryRegionShuffle");
+        auto shuffle =
+            static_random_shuffle(shuffled, regions.seed, layerName, "SecondaryRegionShuffle");
         if (!shuffle)
             return std::unexpected(std::move(shuffle.error()));
         auto const selected = std::min(std::size_t(*count), shuffled.size());
@@ -1225,7 +1226,8 @@ generate_layer(Json const& config, String const& layerName,
             auto name = shuffled[i].string_ref();
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto pair = regions.read_region_pair(name->get(), layerName, layerNameSeed, *baseHeight);
+            auto pair =
+                regions.read_region_pair(name->get(), layerName, layerNameSeed, *baseHeight);
             if (!pair)
                 return std::unexpected(std::move(pair.error()));
             layer.secondaryRegions.push_back(std::move(pair->first));
@@ -1261,8 +1263,9 @@ generate_layer(Json const& config, String const& layerName,
                                                 layerName, "DungeonCount");
     if (!dungeonCount)
         return std::unexpected(std::move(dungeonCount.error()));
-    layer.dungeons = dungeons->select_unique(
-        *dungeonCount, static_random_hash64(regions.seed, layerName, "DungeonChoice"));
+    layer.dungeons =
+        dungeons->select_unique(*dungeonCount,
+                                static_random_hash64(regions.seed, layerName, "DungeonChoice"));
     auto variance = generation_int(config.get_int("dungeonXVariance", 0), "dungeonXVariance");
     if (!variance)
         return std::unexpected(std::move(variance.error()));
@@ -1278,10 +1281,10 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto liquids = root.liquids_database();
+    auto liquids = root.content().get<LiquidsDatabase>();
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
-    auto biomes = root.biome_database();
+    auto biomes = root.content().get<BiomeDatabase>();
     if (!biomes)
         return std::unexpected(std::move(biomes.error()));
     auto terrestrial = (*assets)->json("/terrestrial_worlds.config");
@@ -1296,14 +1299,16 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
     auto planetDefaults = json_detail::require_field(*terrestrial, "planetDefaults");
     if (!planetDefaults)
         return std::unexpected(std::move(planetDefaults.error()));
-    auto sizeConfig = json_detail::require_field(*terrestrial, "planetSizes").and_then([&](auto sizes) {
-        return json_detail::require_field(sizes.get(), sizeName);
-    });
+    auto sizeConfig =
+        json_detail::require_field(*terrestrial, "planetSizes").and_then([&](auto sizes) {
+            return json_detail::require_field(sizes.get(), sizeName);
+        });
     if (!sizeConfig)
         return std::unexpected(std::move(sizeConfig.error()));
-    auto typeConfig = json_detail::require_field(*terrestrial, "planetTypes").and_then([&](auto types) {
-        return json_detail::require_field(types.get(), typeName);
-    });
+    auto typeConfig =
+        json_detail::require_field(*terrestrial, "planetTypes").and_then([&](auto types) {
+            return json_detail::require_field(types.get(), typeName);
+        });
     if (!typeConfig)
         return std::unexpected(std::move(typeConfig.error()));
     auto config = json_merge(planetDefaults->get(), sizeConfig->get(), typeConfig->get());
@@ -1323,8 +1328,8 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
     auto layers = json_detail::require_field(config, "layers");
     if (!layers)
         return std::unexpected(std::move(layers.error()));
-    auto readLayer = [&](String const& name)
-        -> std::expected<std::optional<TerrestrialLayer>, StarException> {
+    auto readLayer =
+        [&](String const& name) -> std::expected<std::optional<TerrestrialLayer>, StarException> {
         auto entry = layers->get().find(name);
         if (!entry)
             return std::unexpected(std::move(entry.error()));
@@ -1345,13 +1350,15 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
             return std::optional{std::move(layer)};
         });
     };
-    auto readRequiredLayer = [&](String const& name) -> std::expected<TerrestrialLayer, StarException> {
+    auto readRequiredLayer =
+        [&](String const& name) -> std::expected<TerrestrialLayer, StarException> {
         auto layer = readLayer(name);
         if (!layer)
             return std::unexpected(std::move(layer.error()));
         if (!*layer)
             return std::unexpected(
-                StarException::format("Required terrestrial layer {} is missing or disabled", name));
+                StarException::format("Required terrestrial layer {} is missing or disabled",
+                                      name));
         return std::move(**layer);
     };
 
@@ -1367,7 +1374,8 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
     if (!size)
         return std::unexpected(std::move(size.error()));
     parameters->worldSize = *size;
-    auto gravityValue = static_random_float_range((*gravity)[0], (*gravity)[1], seed, "WorldGravity");
+    auto gravityValue =
+        static_random_float_range((*gravity)[0], (*gravity)[1], seed, "WorldGravity");
     if (!gravityValue)
         return std::unexpected(std::move(gravityValue.error()));
     parameters->gravity = *gravityValue;
@@ -1390,17 +1398,20 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
     parameters->weatherPool = std::move(*weather);
     parameters->primaryBiome = primaryBiome;
     parameters->sizeName = sizeName;
-    auto hueShift = (*biomes)->biome_hue_shift(primaryBiome, static_random_u64(seed, "SurfaceBiomeSeed"));
+    auto hueShift =
+        (*biomes)->biome_hue_shift(primaryBiome, static_random_u64(seed, "SurfaceBiomeSeed"));
     if (!hueShift)
         return std::unexpected(std::move(hueShift.error()));
     parameters->hueShift = *hueShift;
     parameters->primarySurfaceLiquid = surface->primaryRegion.oceanLiquid != EMPTY_LIQUID_ID
-        ? surface->primaryRegion.oceanLiquid : surface->primaryRegion.caveLiquid;
+                                           ? surface->primaryRegion.oceanLiquid
+                                           : surface->primaryRegion.caveLiquid;
     auto sky = (*biomes)->biome_sky_coloring(primaryBiome, seed);
     if (!sky)
         return std::unexpected(std::move(sky.error()));
     parameters->skyColoring = std::move(*sky);
-    auto dayLengthValue = static_random_float_range((*dayLength)[0], (*dayLength)[1], seed, "DayLength");
+    auto dayLengthValue =
+        static_random_float_range((*dayLength)[0], (*dayLength)[1], seed, "DayLength");
     if (!dayLengthValue)
         return std::unexpected(std::move(dayLengthValue.error()));
     parameters->dayLength = *dayLengthValue;
@@ -1419,8 +1430,10 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
 
     for (auto const& [name, field] : {
              std::pair{std::string_view("space"), &TerrestrialWorldParameters::spaceLayer},
-             std::pair{std::string_view("atmosphere"), &TerrestrialWorldParameters::atmosphereLayer},
-             std::pair{std::string_view("subsurface"), &TerrestrialWorldParameters::subsurfaceLayer},
+             std::pair{std::string_view("atmosphere"),
+                       &TerrestrialWorldParameters::atmosphereLayer},
+             std::pair{std::string_view("subsurface"),
+                       &TerrestrialWorldParameters::subsurfaceLayer},
          }) {
         auto layer = readRequiredLayer(name);
         if (!layer)
@@ -1473,7 +1486,8 @@ generate_asteroids_world_parameters(Root& root, std::uint64_t seed) {
     if (!worldSize)
         return std::unexpected(std::move(worldSize.error()));
     parameters->worldSize = *worldSize;
-    auto gravityValue = static_random_float_range((*gravity)[0], (*gravity)[1], seed, "WorldGravity");
+    auto gravityValue =
+        static_random_float_range((*gravity)[0], (*gravity)[1], seed, "WorldGravity");
     if (!gravityValue)
         return std::unexpected(std::move(gravityValue.error()));
     parameters->gravity = *gravityValue;
@@ -1498,9 +1512,10 @@ generate_asteroids_world_parameters(Root& root, std::uint64_t seed) {
         return std::unexpected(std::move(blendSize.error()));
     parameters->blendSize = *blendSize;
     parameters->asteroidBiome = std::move(*biome);
-    auto ambient = json_detail::require_field(*config, "ambientLightLevel").and_then([](auto value) {
-        return json_to_color(value.get());
-    });
+    auto ambient =
+        json_detail::require_field(*config, "ambientLightLevel").and_then([](auto value) {
+            return json_to_color(value.get());
+        });
     if (!ambient)
         return std::unexpected(std::move(ambient.error()));
     parameters->ambientLightLevel = *ambient;
@@ -1557,13 +1572,13 @@ generate_floating_dungeon_world_parameters(Root& root, String const& dungeonWorl
     if (!height)
         return std::unexpected(std::move(height.error()));
     parameters->dungeonBaseHeight = *height;
-    auto surface = generation_int(config->get_int("dungeonSurfaceHeight", *height),
-                                  "dungeonSurfaceHeight");
+    auto surface =
+        generation_int(config->get_int("dungeonSurfaceHeight", *height), "dungeonSurfaceHeight");
     if (!surface)
         return std::unexpected(std::move(surface.error()));
     parameters->dungeonSurfaceHeight = *surface;
-    auto underground = generation_int(config->get_int("dungeonUndergroundLevel", 0),
-                                      "dungeonUndergroundLevel");
+    auto underground =
+        generation_int(config->get_int("dungeonUndergroundLevel", 0), "dungeonUndergroundLevel");
     if (!underground)
         return std::unexpected(std::move(underground.error()));
     parameters->dungeonUndergroundLevel = *underground;
@@ -1575,9 +1590,10 @@ generate_floating_dungeon_world_parameters(Root& root, String const& dungeonWorl
     if (!biome)
         return std::unexpected(std::move(biome.error()));
     parameters->biome = std::move(*biome);
-    auto ambient = json_detail::require_field(*config, "ambientLightLevel").and_then([](auto value) {
-        return json_to_color(value.get());
-    });
+    auto ambient =
+        json_detail::require_field(*config, "ambientLightLevel").and_then([](auto value) {
+            return json_to_color(value.get());
+        });
     if (!ambient)
         return std::unexpected(std::move(ambient.error()));
     parameters->ambientLightLevel = *ambient;

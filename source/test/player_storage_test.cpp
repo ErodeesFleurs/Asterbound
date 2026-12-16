@@ -45,7 +45,7 @@ namespace {
 
 std::expected<std::shared_ptr<Player>, StarException> create_player(Root& root,
                                                                     String const& name) {
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto player = (*factory)->create();
@@ -421,7 +421,7 @@ const GameTestRegistration
         auto missingEquipped = empty.erase("equippedTechs").and_then([&](Json const& techs) {
             return PlayerTech::create(**brokenRoot, techs);
         });
-        auto brokenCatalog = (*brokenRoot)->tech_database();
+        auto brokenCatalog = (*brokenRoot)->content().get<TechDatabase>();
         fixture.check(emptyLoad && emptyLoad->equipped_techs().empty() && !missingEquipped &&
                           !brokenCatalog &&
                           std::string_view(missingEquipped.error().what()) ==
@@ -440,7 +440,7 @@ const GameTestRegistration
         auto root = create_player_tech_root(fixture, *directory);
         if (!fixture.check(bool(root), "open player root with a known tech"))
             return;
-        auto factory = (*root)->player_factory();
+        auto factory = (*root)->content().get<PlayerFactory>();
         if (!fixture.check(bool(factory), "load tech fixture player factory"))
             return;
         auto player = (*factory)->create();
@@ -639,7 +639,7 @@ const GameTestRegistration DESCRIPTOR_STACK_ALIASES(
     "PlayerInventory", "DescriptorDebitsCountPhysicalStacksAndProtectEssentialAliases",
     [](GameTest& fixture) {
         auto made = PlayerInventory::create(fixture.root());
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         auto five = ItemDescriptor::create("plantfibre", 5, JsonObject{{"grade", "usable"}});
         auto protectedId =
             ItemDescriptor::create("plantfibre", 3, JsonObject{{"grade", "protected"}});
@@ -706,7 +706,7 @@ const GameTestRegistration RECIPE_STACK_ALIASES(
     "PlayerInventory", "RecipeDebitsCommitCurrencyAndPhysicalStacksTogether",
     [](GameTest& fixture) {
         auto made = PlayerInventory::create(fixture.root());
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         auto first = ItemDescriptor::create("plantfibre", 5, JsonObject{{"grade", "first"}});
         auto second = ItemDescriptor::create("plantfibre", 3, JsonObject{{"grade", "second"}});
         if (!fixture.check(made && database && first && second,
@@ -853,7 +853,7 @@ const GameTestRegistration FACTORY_REPAIR(
         if (!fixture.check(bool(player), "create player to serialize"))
             return;
         auto saved = (*player)->disk_store();
-        auto factory = (*root)->player_factory();
+        auto factory = (*root)->content().get<PlayerFactory>();
         if (!fixture.check(saved && factory, "obtain canonical player save and factory"))
             return;
         auto damaged = saved->erase("description");
@@ -916,7 +916,7 @@ const GameTestRegistration FACTORY_SNAPSHOT(
         auto root = Root::create(std::move(settings));
         if (!fixture.check(bool(root), "open isolated snapshot root"))
             return;
-        auto first = (*root)->player_factory();
+        auto first = (*root)->content().get<PlayerFactory>();
         if (!fixture.check(bool(first), "load original config"))
             return;
         auto player = (*first)->create();
@@ -926,7 +926,7 @@ const GameTestRegistration FACTORY_SNAPSHOT(
         (*player)->set_interact_radius(13.f);
         if (!fixture.check(bool(setRadius(23)) && (*root)->reload(), "publish replacement assets"))
             return;
-        auto second = (*root)->player_factory();
+        auto second = (*root)->content().get<PlayerFactory>();
         if (!fixture.check(bool(second), "load replacement config"))
             return;
         auto fromOld = (*first)->create();

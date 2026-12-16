@@ -38,13 +38,13 @@ import star.system_world;
 namespace Star {
 
 struct Packet;
+class ContentSnapshot;
 
 class SystemWorldServerThread : public Thread {
 public:
     class ClientRegistration {
     public:
         bool operator==(ClientRegistration const&) const = default;
-
     private:
         friend class SystemWorldServerThread;
         explicit ClientRegistration(std::uint64_t generation) : generation_(generation) {}
@@ -90,13 +90,12 @@ public:
         std::function<std::expected<void, StarException>(SystemWorldServerThread&)> updateAction);
     void push_incoming_packet(ConnectionId clientId, std::shared_ptr<Packet> packet);
     List<std::shared_ptr<Packet>> pull_outgoing_packets(ConnectionId clientId);
-
 private:
     using Thread::join;
     [[nodiscard]] std::expected<void, StarException> run() override;
     [[nodiscard]] std::expected<void, StarException> run_();
     [[nodiscard]] std::expected<bool, StarException> update_(bool readStorageTrigger);
-    [[nodiscard]] std::expected<void, StarException> store_();
+    [[nodiscard]] std::expected<void, StarException> store_(ContentSnapshot const& content);
 
     struct ClientOutbox {
         List<std::shared_ptr<Packet>> packets;

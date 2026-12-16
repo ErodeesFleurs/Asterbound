@@ -165,7 +165,7 @@ std::expected<void, StarException> TimedDance::set(Root& root,
                                                    std::optional<String> const& requested) {
     float duration = 0;
     if (requested) {
-        auto database = root.dance_database();
+        auto database = root.content().get<DanceDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto dance = (*database)->get_dance(*requested);

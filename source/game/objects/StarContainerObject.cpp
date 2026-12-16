@@ -221,7 +221,7 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                 if (!items)
                     return std::unexpected(std::move(items.error()));
                 for (auto const& spec : items->get()) {
-                    auto itemDatabaseResult = root().item_database();
+                    auto itemDatabaseResult = root().content().get<ItemDatabase>();
                     if (!itemDatabaseResult)
                         return std::unexpected(std::move(itemDatabaseResult.error()));
                     auto itemDatabase = std::move(*itemDatabaseResult);
@@ -251,7 +251,7 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                 auto pool = poolValue->string_ref();
                 if (!pool)
                     return std::unexpected(std::move(pool.error()));
-                auto treasureResult = root().treasure_database();
+                auto treasureResult = root().content().get<TreasureDatabase>();
                 if (!treasureResult)
                     return std::unexpected(std::move(treasureResult.error()));
                 auto treasure = std::move(*treasureResult);
@@ -331,7 +331,7 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
                 return std::unexpected(std::move(multiplier.error()));
             double elapsed = ageItemsTimer_.elapsed_time() * *multiplier;
             for (auto& item : items_->items()) {
-                auto databaseResult = root().item_database();
+                auto databaseResult = root().content().get<ItemDatabase>();
                 if (!databaseResult)
                     return std::unexpected(std::move(databaseResult.error()));
                 auto database = std::move(*databaseResult);
@@ -493,7 +493,7 @@ ContainerObject::destroy(std::optional<std::reference_wrapper<RenderCallback>> r
 MessageResponseResult ContainerObject::receive_message(ConnectionId sendingConnection,
                                                        String const& message,
                                                        JsonArray const& args) {
-    auto databaseResult = root().item_database();
+    auto databaseResult = root().content().get<ItemDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
     auto database = std::move(*databaseResult);
@@ -828,7 +828,7 @@ ContainerObject::add_items(std::shared_ptr<Item> const& items) {
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().item_database();
+            auto databaseResult = owner.get().content().get<ItemDatabase>();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -861,7 +861,7 @@ ContainerObject::put_items(std::size_t pos, std::shared_ptr<Item> const& items) 
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().item_database();
+            auto databaseResult = owner.get().content().get<ItemDatabase>();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -893,7 +893,7 @@ ContainerObject::take_items(std::size_t slot, std::size_t count) {
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().item_database();
+            auto databaseResult = owner.get().content().get<ItemDatabase>();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -927,7 +927,7 @@ ContainerObject::swap_items(std::size_t slot, std::shared_ptr<Item> const& items
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().item_database();
+            auto databaseResult = owner.get().content().get<ItemDatabase>();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -960,7 +960,7 @@ ContainerObject::apply_augment(std::size_t slot, std::shared_ptr<Item> const& au
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](
                                 Json res) -> std::expected<std::shared_ptr<Item>, StarException> {
-            auto databaseResult = owner.get().item_database();
+            auto databaseResult = owner.get().content().get<ItemDatabase>();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -1034,7 +1034,7 @@ ContainerObject::clear_container() {
         auto promise = std::move(*promiseResult);
         return promise.wrap([owner = std::ref(root())](Json res)
                                 -> std::expected<List<std::shared_ptr<Item>>, StarException> {
-            auto databaseResult = owner.get().item_database();
+            auto databaseResult = owner.get().content().get<ItemDatabase>();
             if (!databaseResult)
                 return std::unexpected(std::move(databaseResult.error()));
             auto database = std::move(*databaseResult);
@@ -1170,7 +1170,8 @@ std::expected<void, StarException> ContainerObject::burn_container_contents() {
     } else {
         stored = static_cast<double>(level);
         if (stored.to_uint() != level)
-            return std::unexpected(JsonException("Cannot store ship fuel without losing precision"));
+            return std::unexpected(
+                JsonException("Cannot store ship fuel without losing precision"));
     }
 
     if (auto stopped = stop_crafting(); !stopped)
@@ -1284,7 +1285,7 @@ std::expected<Json, StarException> ContainerObject::write_stored_data() const {
 }
 
 std::expected<ItemRecipe, StarException> ContainerObject::recipe_for_materials_() {
-    auto database = root().item_database();
+    auto database = root().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto recipeGroup = config_value("recipeGroup");
@@ -1356,7 +1357,7 @@ std::expected<void, StarException> ContainerObject::tick_crafting_(float dt) {
         return {};
     }
 
-    auto database = root().item_database();
+    auto database = root().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto output = (*database)->item(recipe->output);

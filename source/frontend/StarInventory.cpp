@@ -68,6 +68,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -537,28 +538,30 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
             return {};
         });
 
-    invWindowReader.register_callback(
-        "gridModeSelector", [this](Widget& widget) -> std::expected<void, StarException> {
-            if (syncingTabButton_)
-                return {};
-            auto data = widget.data().string_ref();
-            if (!data)
-                return std::unexpected(std::move(data.error()));
-            for (auto const& [name, value] : tabButtonData_) {
-                if (value == data->get())
-                    return apply_tab_(name);
-            }
-            // Modded button data may differ in case; prefer exact names when both exist.
-            for (auto const& [name, value] : tabButtonData_) {
-                auto matches = value.equals_ignore_case(data->get());
-                if (!matches)
-                    return std::unexpected(std::move(matches.error()));
-                if (*matches)
-                    return apply_tab_(name);
-            }
-            return std::unexpected(
-                GuiException::format("Unknown inventory tab data '{}'", data->get()));
-        });
+    invWindowReader
+        .register_callback("gridModeSelector",
+                           [this](Widget& widget) -> std::expected<void, StarException> {
+                               if (syncingTabButton_)
+                                   return {};
+                               auto data = widget.data().string_ref();
+                               if (!data)
+                                   return std::unexpected(std::move(data.error()));
+                               for (auto const& [name, value] : tabButtonData_) {
+                                   if (value == data->get())
+                                       return apply_tab_(name);
+                               }
+                               // Modded button data may differ in case; prefer exact names when both exist.
+                               for (auto const& [name, value] : tabButtonData_) {
+                                   auto matches = value.equals_ignore_case(data->get());
+                                   if (!matches)
+                                       return std::unexpected(std::move(matches.error()));
+                                   if (*matches)
+                                       return apply_tab_(name);
+                               }
+                               return std::unexpected(
+                                   GuiException::format("Unknown inventory tab data '{}'",
+                                                        data->get()));
+                           });
 
     auto registerSlotCallbacks = [&](String name,
                                      InventorySlot slot) -> std::expected<void, StarException> {
@@ -868,7 +871,8 @@ InventoryPane::create_tooltip(Vec2I const& screenPosition) {
         if (!widget || !widget->screen_bound_rect().contains(screenPosition))
             continue;
 
-        auto catalog = context().root().tech_database();
+        auto lease = context().content().pin();
+        auto catalog = lease.snapshot().get<TechDatabase>();
         if (!catalog)
             return std::unexpected(std::move(catalog.error()));
         if (auto tech = equipped_tech_config_(**catalog, TECH_TYPE_NAMES[i].first))
@@ -1014,13 +1018,15 @@ InventoryPane::equipped_tech_config_(TechDatabase const& catalog, TechType type)
 }
 
 std::expected<void, StarException> InventoryPane::update_tech_icons_() {
-    auto catalog = context().root().tech_database();
+    auto lease = context().content().pin();
+    auto const& content = lease.snapshot();
+    auto catalog = content.get<TechDatabase>();
     if (!catalog)
         return std::unexpected(std::move(catalog.error()));
 
-    // A new catalog may refer to new image bytes at exactly the same path.
-    if (techIconCatalog_.owner_before(*catalog) || catalog->owner_before(techIconCatalog_)) {
-        techIconCatalog_ = *catalog;
+    // An image-only publication can reuse the catalog and all its icon paths.
+    if (techIconPublication_ != content.publication()) {
+        techIconPublication_ = content.publication();
         for (auto& binding : techIcons_)
             binding.displayedPath.reset();
     }
@@ -1077,9 +1083,9 @@ String const& InventoryPane::CurrencyText::format(std::uint64_t value) {
 }
 
 std::expected<void, StarException> InventoryPane::update_stats_() {
-    auto updateStat = [&](String const& name, StatText& cache,
-                          std::expected<float, StarException> value)
-        -> std::expected<void, StarException> {
+    auto updateStat =
+        [&](String const& name, StatText& cache,
+            std::expected<float, StarException> value) -> std::expected<void, StarException> {
         if (!value)
             return std::unexpected(std::move(value.error()));
         auto label = require_child<LabelWidget>(name);
@@ -1452,8 +1458,8 @@ std::expected<void, StarException> InventoryPane::select_tab(String const& selec
         return std::unexpected(std::move(tabs.error()));
 
     std::optional<int> caseInsensitiveMatch;
-    auto match = (*tabs)->find_button_id(
-        [&](ButtonWidget& button) -> std::expected<bool, StarException> {
+    auto match =
+        (*tabs)->find_button_id([&](ButtonWidget& button) -> std::expected<bool, StarException> {
             auto data = button.data().string_ref();
             if (!data)
                 return std::unexpected(std::move(data.error()));

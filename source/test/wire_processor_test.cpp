@@ -106,7 +106,7 @@ void exercise_network(GameTest& fixture, bool cycle) {
     ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::High));
     auto background = prepare_background(*world, RectI::with_size(Vec2I(992, 992), Vec2I(128, 64)));
     ASSERT_TRUE(background) << background.error().what();
-    auto database = fixture.root().object_database();
+    auto database = fixture.root().content().get<ObjectDatabase>();
     ASSERT_TRUE(database) << database.error().what();
     auto name = wired_object_name(**database, *world, Vec2I(1000, 1024));
     ASSERT_TRUE(name) << name.error().what();
@@ -188,7 +188,7 @@ const GameTestRegistration WIRE_EDIT_ENTRY_POINTS(
         Vec2I const outputPosition{1000, 1024}, inputPosition{1040, 1024};
         auto background = prepare_background(world, RectI(992, 992, 1120, 1056));
         ASSERT_TRUE(background) << background.error().what();
-        auto database = root.object_database();
+        auto database = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto name = wired_object_name(**database, world, outputPosition);
         ASSERT_TRUE(name) << name.error().what();
@@ -203,9 +203,9 @@ const GameTestRegistration WIRE_EDIT_ENTRY_POINTS(
             end
         )";
         for (auto const& position : {outputPosition, inputPosition}) {
-            auto object = (*database)->create_for_placement(
-                world, *name, position, Direction::Left,
-                JsonObject{{"unbreakable", true}, {"scripts", JsonArray{}}});
+            auto object = (*database)->create_for_placement(world, *name, position, Direction::Left,
+                                                            JsonObject{{"unbreakable", true},
+                                                                       {"scripts", JsonArray{}}});
             ASSERT_TRUE(object) << object.error().what();
             ASSERT_TRUE(*object);
             ASSERT_TRUE(world.add_entity(*object));
@@ -234,14 +234,15 @@ const GameTestRegistration WIRE_EDIT_ENTRY_POINTS(
         auto joined = world.add_client(CLIENT, SpawnTargetPosition(Vec2F(outputPosition)), true);
         ASSERT_TRUE(joined) << joined.error().what();
         ASSERT_TRUE(*joined);
-        ASSERT_TRUE(world.handle_incoming_packets(
-            CLIENT, {std::make_shared<WorldStartAcknowledgePacket>()}));
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
 
         std::string connectedTrace;
         for (auto const& input : *inputs) {
             for (auto const& output : *outputs) {
-                connectedTrace += Star::format("{}i-;{}-o;", input->entity_id(),
-                                               output->entity_id());
+                connectedTrace +=
+                    Star::format("{}i-;{}-o;", input->entity_id(), output->entity_id());
             }
         }
         WireConnection const output{outputPosition, 0}, input{inputPosition, 0};
@@ -265,9 +266,8 @@ const GameTestRegistration WIRE_EDIT_ENTRY_POINTS(
             for (bool duplicate : {false, true}) {
                 SCOPED_TRACE(duplicate ? "duplicate" : "first connection");
                 ASSERT_TRUE(world.set_property("wireEditTrace", ""));
-                auto connected = viaPacket
-                                     ? world.handle_incoming_packets(CLIENT, {packet})
-                                     : world.wire(outputPosition, 0, inputPosition, 0);
+                auto connected = viaPacket ? world.handle_incoming_packets(CLIENT, {packet})
+                                           : world.wire(outputPosition, 0, inputPosition, 0);
                 ASSERT_TRUE(connected) << connected.error().what();
                 EXPECT_EQ(world.get_property("wireEditTrace"), Json(connectedTrace));
                 ASSERT_NO_FATAL_FAILURE(checkLinks(true));
@@ -286,9 +286,12 @@ const GameTestRegistration WIRE_EDIT_ENTRY_POINTS(
                     disconnectedTrace += Star::format("{}--;", peer->entity_id());
             }
             ASSERT_TRUE(world.set_property("wireEditTrace", ""));
-            ASSERT_TRUE(world.handle_incoming_packets(
-                CLIENT, {std::make_shared<DisconnectAllWiresPacket>(position,
-                                                                   WireNode{direction, 0})}));
+            ASSERT_TRUE(
+                world.handle_incoming_packets(CLIENT,
+                                              {std::make_shared<
+                                                  DisconnectAllWiresPacket>(position,
+                                                                            WireNode{direction,
+                                                                                     0})}));
             EXPECT_EQ(world.get_property("wireEditTrace"), Json(disconnectedTrace));
             ASSERT_NO_FATAL_FAILURE(checkLinks(false));
         }
@@ -365,7 +368,7 @@ void with_paged_wires(GameTest& fixture, RectI region, Vec2I placementProbe, Cal
     (*world)->set_spawning_enabled(false);
     auto background = prepare_background(**world, region);
     ASSERT_TRUE(background) << background.error().what();
-    auto database = root.object_database();
+    auto database = root.content().get<ObjectDatabase>();
     ASSERT_TRUE(database) << database.error().what();
     auto name = wired_object_name(**database, **world, placementProbe);
     ASSERT_TRUE(name) << name.error().what();

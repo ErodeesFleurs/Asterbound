@@ -304,9 +304,9 @@ void gather_tile_oracle(CellularLightingCalculator& calculator, ClientTileSector
 }
 
 void check_wide_lighting_snapshot(GameTest& fixture, RectI const& query) {
-    auto materials = fixture.root().material_database();
+    auto materials = fixture.root().content().get<MaterialDatabase>();
     ASSERT_TRUE(materials);
-    auto liquids = fixture.root().liquids_database();
+    auto liquids = fixture.root().content().get<LiquidsDatabase>();
     ASSERT_TRUE(liquids);
     auto assets = fixture.root().assets();
     ASSERT_TRUE(assets);
@@ -650,8 +650,8 @@ TEST(CellularLightingParameters, ExchangedFramesRetainModeLimitAndCellsAfterReje
     auto invalid = dim->set("spreadPasses", -1);
     ASSERT_TRUE(invalid);
     RectI query(2, 3, 3, 4);
-    constexpr int lo = std::numeric_limits<int>::min();
-    RectI outside(lo, 0, lo + 1, 1);
+    constexpr int LO = std::numeric_limits<int>::min();
+    RectI outside(LO, 0, LO + 1, 1);
     CellularLightingCalculator frame, pending;
     Lightmap output;
     for (bool mono : {false, true, true, false, false, true}) {
@@ -970,9 +970,9 @@ const GameTestRegistration CLIENT_LIGHTING_REUSED_OUTPUT(
 
 const GameTestRegistration CLIENT_LIGHTING_GATHER_MATCHES_TILE_SNAPSHOT(
     "ClientLighting", "GatherMatchesTileSnapshot", [](GameTest& fixture) {
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
-        auto liquids = fixture.root().liquids_database();
+        auto liquids = fixture.root().content().get<LiquidsDatabase>();
         ASSERT_TRUE(liquids);
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets);
@@ -1165,8 +1165,8 @@ const GameTestRegistration WORLD_SCALAR_SKY_LIGHT(
         constexpr float INTERIOR_Y = UNDERGROUND + 8.5f;
         auto check = [&](Vec2F position, float expected) {
             SCOPED_TRACE(std::format("x={} y={}", position[0], position[1]));
-            auto actual = world_impl::light_level(root, tiles, entities, geometry, *world, *sky,
-                                                  lighting, position);
+            auto actual = world_impl::light_level(root.content().capture(), tiles, entities,
+                                                  geometry, *world, *sky, lighting, position);
             ASSERT_TRUE(actual) << actual.error().what();
             EXPECT_EQ(*actual, expected);
         };
@@ -1229,16 +1229,17 @@ const GameTestRegistration WORLD_SCALAR_REPEATED_TILES(
             ASSERT_LT(region.x_min(), 0);
             ASSERT_GE(region.x_max(), NARROW_WIDTH);
 
-            auto reference = world_impl::light_level(root, unrolledTiles, unrolledEntities,
-                                                     unrolledGeometry, *unrolled, *sky, lighting,
-                                                     position + Vec2F{UNROLLED_OFFSET, 0});
+            auto reference =
+                world_impl::light_level(root.content().capture(), unrolledTiles, unrolledEntities,
+                                        unrolledGeometry, *unrolled, *sky, lighting,
+                                        position + Vec2F{UNROLLED_OFFSET, 0});
             ASSERT_TRUE(reference) << reference.error().what();
             ASSERT_EQ(*reference, expected);
             for (int wrap : {-1, 0, 1}) {
                 SCOPED_TRACE(std::format("x={} wrap={}", x, wrap));
                 auto actual =
-                    world_impl::light_level(root, narrowTiles, narrowEntities, narrowGeometry,
-                                            *narrow, *sky, lighting,
+                    world_impl::light_level(root.content().capture(), narrowTiles, narrowEntities,
+                                            narrowGeometry, *narrow, *sky, lighting,
                                             position +
                                                 Vec2F{static_cast<float>(wrap * NARROW_WIDTH), 0});
                 ASSERT_TRUE(actual) << actual.error().what();
@@ -1459,7 +1460,7 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         auto callbacks = lua_bindings::make_input_callbacks(**input);
         ASSERT_TRUE(callbacks) << callbacks.error().what();
         ASSERT_TRUE((*universe)->set_lua_callbacks("input", *callbacks));
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
@@ -1507,7 +1508,7 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE(configuration) << configuration.error().what();
         ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
 
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto materialNames = (*materials)->material_names();
         std::ranges::sort(materialNames);
@@ -1574,15 +1575,15 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
 
         auto preview = std::make_shared<PreviewLightingEntity>(root);
         ASSERT_TRUE(world.add_entity(preview));
-        constexpr Vec3B previewColor{69, 142, 203};
+        constexpr Vec3B PREVIEW_COLOR{69, 142, 203};
         for (Vec2I site : {marker->min, Vec2I(2, 6)}) {
-            preview->preview.emplace(site, true, previewColor, true);
+            preview->preview.emplace(site, true, PREVIEW_COLOR, true);
             preview->preview->liqId = 1;
             // The owner builds a new scene but has not exchanged the currently displayed base.
             ASSERT_TRUE(render(seam));
             EXPECT_EQ(display.lightMapRevision, originalRevision);
             ASSERT_EQ(display.lightPreviews.size(), 1u);
-            EXPECT_EQ(display.lightPreviews.front(), (LightmapPreview{site, previewColor, 1}));
+            EXPECT_EQ(display.lightPreviews.front(), (LightmapPreview{site, PREVIEW_COLOR, 1}));
             auto local =
                 Vec2I(world.geometry().pdiff(site.x(), seam.x_min()), site.y() - seam.y_min());
             auto const& tile = display.tiles(local.x(), local.y());

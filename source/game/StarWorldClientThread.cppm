@@ -100,6 +100,7 @@ import star.ambient;
 import star.weather;
 import star.game_timers;
 import star.world_client;
+import star.content_runtime;
 
 namespace Star {
 class Root;
@@ -149,6 +150,7 @@ private:
     std::expected<void, StarException> run_loop_(std::stop_token stopToken);
 
     std::shared_ptr<WorldClient> worldClient_;
+    std::optional<ContentSnapshot> startupContent_;
     ClientSubWorldId subWorldId_;
 
     std::mutex queueMutex_;

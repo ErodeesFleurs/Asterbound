@@ -58,6 +58,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -155,6 +156,7 @@ item_tooltip_builder::build_item_tooltip(GuiContext& context, std::shared_ptr<It
     if (!item) {
         return {};
     } else {
+        auto binding = context.content().pin();
         auto createResult770 = Pane::create(context);
         if (!createResult770)
             return std::unexpected(std::move(createResult770.error()));
@@ -223,12 +225,9 @@ item_tooltip_builder::build_item_description(GuiContext& context,
     return {};
 }
 
-[[nodiscard]] std::expected<String, StarException> category_display_name(GuiContext& context,
+[[nodiscard]] std::expected<String, StarException> category_display_name(Assets const& assets,
                                                                          String const& category) {
-    auto assetsResult777 = context.root().assets();
-    if (!assetsResult777)
-        return std::unexpected(std::move(assetsResult777.error()));
-    auto jsonResult778 = std::move(*assetsResult777)->json("/items/categories.config:labels");
+    auto jsonResult778 = assets.json("/items/categories.config:labels");
     if (!jsonResult778)
         return std::unexpected(std::move(jsonResult778.error()));
     Json categories = std::move(*jsonResult778);
@@ -241,8 +240,8 @@ item_tooltip_builder::build_item_description(GuiContext& context,
 namespace {
 
 [[nodiscard]] std::expected<void, StarException>
-describe_persistent_effects(Root& root, Assets const& assets, ListWidget& statusList,
-                            List<PersistentStatusEffect> const& effects) {
+describe_persistent_effects(ContentSnapshot const& content, Assets const& assets,
+                            ListWidget& statusList, List<PersistentStatusEffect> const& effects) {
     std::shared_ptr<StatusEffectDatabase const> catalog;
     std::optional<Json> statsConfig;
 
@@ -283,7 +282,7 @@ describe_persistent_effects(Root& root, Assets const& assets, ListWidget& status
     for (auto const& effect : effects) {
         if (std::holds_alternative<UniqueStatusEffect>(effect)) {
             if (!catalog) {
-                auto loaded = root.status_effect_database();
+                auto loaded = content.get<StatusEffectDatabase>();
                 if (!loaded)
                     return std::unexpected(std::move(loaded.error()));
                 catalog = std::move(*loaded);
@@ -344,13 +343,14 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
     std::shared_ptr<Item> const& item, String const& tooltipKind, String& title, String& subTitle,
     std::shared_ptr<Player> const& viewer) {
     GuiReader reader(context);
-    auto& root = context.root();
-    auto assetsResult780 = root.assets();
+    auto binding = context.content().pin();
+    auto const& content = binding.snapshot();
+    auto assetsResult780 = content.get<Assets>();
     if (!assetsResult780)
         return std::unexpected(std::move(assetsResult780.error()));
     auto assets = std::move(*assetsResult780);
     title = item->friendly_name();
-    auto categoryDisplayNameResult781 = category_display_name(context, item->category());
+    auto categoryDisplayNameResult781 = category_display_name(*assets, item->category());
     if (!categoryDisplayNameResult781)
         return std::unexpected(std::move(categoryDisplayNameResult781.error()));
     subTitle = std::move(*categoryDisplayNameResult781);
@@ -421,7 +421,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
 
     if (auto objectItem = as<ObjectItem>(item)) {
         auto objectDescription = [&]() -> std::expected<void, StarException> {
-            auto objectDatabaseResult798 = context.root().object_database();
+            auto objectDatabaseResult798 = content.get<ObjectDatabase>();
             if (!objectDatabaseResult798)
                 return std::unexpected(std::move(objectDatabaseResult798.error()));
             auto objectName = objectItem->object_name();
@@ -470,7 +470,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
             if (!shortDescriptionResult807)
                 return std::unexpected(std::move(shortDescriptionResult807.error()));
             title = std::move(*shortDescriptionResult807);
-            auto categoryDisplayNameResult808 = category_display_name(context, object->category());
+            auto categoryDisplayNameResult808 = category_display_name(*assets, object->category());
             if (!categoryDisplayNameResult808)
                 return std::unexpected(std::move(categoryDisplayNameResult808.error()));
             subTitle = std::move(*categoryDisplayNameResult808);
@@ -673,7 +673,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                     if (!statusList)
                         return std::unexpected(std::move(statusList.error()));
                     if (auto described =
-                            describe_persistent_effects(root, *assets, **statusList, *effects);
+                            describe_persistent_effects(content, *assets, **statusList, *effects);
                         !described)
                         return described;
                 }

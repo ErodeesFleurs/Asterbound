@@ -24,7 +24,7 @@ import star.pane;
 import star.player;
 import star.player_companions;
 import star.player_types;
-import star.root;
+import star.content_runtime;
 import star.stack_widget;
 import star.string;
 import star.text;
@@ -38,20 +38,22 @@ import star.widget_parsing;
 namespace Star {
 
 AiInterface::AiInterface(ConstructionKey, GuiContext& guiContext,
-                         std::shared_ptr<UniverseClient> client,
-                         std::shared_ptr<AiDatabase const> database, Animation staticAnimation,
-                         Animation scanlineAnimation, Animation faceAnimation)
+                         std::shared_ptr<UniverseClient> client, AiDatabase const& database,
+                         Animation staticAnimation, Animation scanlineAnimation,
+                         Animation faceAnimation)
     : Pane(guiContext),
       currentPage_(AiPages::StatusPage),
       client_(std::move(client)),
-      aiDatabase_(std::move(database)),
+      publication_(guiContext.content().publication()),
+      charactersPerSecond_(database.characters_per_second()),
       staticAnimation_(std::move(staticAnimation)),
       scanlineAnimation_(std::move(scanlineAnimation)),
       faceAnimation_("", std::move(faceAnimation)) {}
 
 std::expected<std::shared_ptr<AiInterface>, StarException>
 AiInterface::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client) {
-    auto database = guiContext.root().ai_database();
+    auto binding = guiContext.content().pin();
+    auto database = binding.snapshot().get<AiDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto staticAnimation = (*database)->static_animation(client->main_player()->ship_species());
@@ -62,9 +64,9 @@ AiInterface::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clie
         return std::unexpected(std::move(faceAnimation.error()));
     auto scanlineAnimation = (*database)->scanline_animation();
     auto pane =
-        std::make_shared<AiInterface>(ConstructionKey{}, guiContext, std::move(client),
-                                      std::move(*database), std::move(*staticAnimation),
-                                      std::move(scanlineAnimation), std::move(*faceAnimation));
+        std::make_shared<AiInterface>(ConstructionKey{}, guiContext, std::move(client), **database,
+                                      std::move(*staticAnimation), std::move(scanlineAnimation),
+                                      std::move(*faceAnimation));
     auto initialized = pane->initialize_pane();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -75,7 +77,7 @@ AiInterface::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clie
 }
 
 std::expected<void, StarException> AiInterface::initialize_() {
-    auto assetsResult = context().root().assets();
+    auto assetsResult = context().content().get<Assets>();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto const& assets = *assetsResult;
@@ -225,12 +227,38 @@ std::expected<void, StarException> AiInterface::initialize_() {
     return {};
 }
 
+std::expected<void, StarException> AiInterface::refresh_assets_(ContentSnapshot const& content) {
+    if (publication_ == content.publication())
+        return {};
+    auto database = content.get<AiDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto staticAnimation = (*database)->static_animation(species_);
+    if (!staticAnimation)
+        return std::unexpected(std::move(staticAnimation.error()));
+    staticAnimation_ = std::move(*staticAnimation);
+    scanlineAnimation_ = (*database)->scanline_animation();
+    charactersPerSecond_ = (*database)->characters_per_second();
+    faceAnimation_.first.clear();
+    missionRows_.reset();
+    crewRows_.reset();
+    if (chatterSound_) {
+        chatterSound_->stop();
+        chatterSound_.reset();
+    }
+    publication_ = content.publication();
+    return {};
+}
+
 std::expected<void, StarException> AiInterface::update(float dt) {
     if (!client_->player_on_own_ship())
         dismiss();
+    auto binding = context().content().pin();
     auto result = Pane::update(dt);
     if (!result)
         return std::unexpected(std::move(result.error()));
+    if (auto refreshed = refresh_assets_(binding.snapshot()); !refreshed)
+        return refreshed;
     staticAnimation_.update(dt);
     scanlineAnimation_.update(dt);
 
@@ -238,7 +266,7 @@ std::expected<void, StarException> AiInterface::update(float dt) {
     if (speech_) {
         auto& speech = *speech_;
         if (speech.progress < speech.length)
-            speech.progress += speech.speedModifier * aiDatabase_->characters_per_second() * dt;
+            speech.progress += speech.speedModifier * charactersPerSecond_ * dt;
         bool speaking = speech.progress < speech.length;
         unsigned visible =
             speaking ? static_cast<unsigned>(std::max(0.0f, speech.progress)) : speech.length;
@@ -252,7 +280,7 @@ std::expected<void, StarException> AiInterface::update(float dt) {
             return std::unexpected(std::move(result.error()));
         if (speaking) {
             if (!chatterSound_ || chatterSound_->finished()) {
-                auto assets = context().root().assets();
+                auto assets = binding.snapshot().get<Assets>();
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
                 auto soundConfig = (*assets)->json("/interface/ai/ai.config:chatterSound");
@@ -378,9 +406,12 @@ std::expected<void, StarException> AiInterface::update_breadcrumbs_(AiPages page
 std::expected<void, StarException> AiInterface::displayed() {
     if (!client_->player_on_own_ship())
         return {};
+    auto binding = context().content().pin();
     auto result = Pane::displayed();
     if (!result)
         return std::unexpected(std::move(result.error()));
+    if (auto refreshed = refresh_assets_(binding.snapshot()); !refreshed)
+        return refreshed;
     return show_status_();
 }
 
@@ -396,7 +427,10 @@ std::expected<void, StarException> AiInterface::dismissed() {
 }
 
 std::expected<void, StarException> AiInterface::show_status_() {
-    auto speech = aiDatabase_->ship_status(client_->client_context()->ship_level());
+    auto database = context().content().get<AiDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto speech = (*database)->ship_status(client_->client_context()->ship_level());
     if (!speech)
         return std::unexpected(std::move(speech.error()));
     currentPage_ = AiPages::StatusPage;
@@ -410,6 +444,7 @@ std::expected<void, StarException> AiInterface::show_status_() {
 }
 
 std::expected<void, StarException> AiInterface::show_missions_(ListAction action) {
+    auto binding = context().content().pin();
     auto const& state = client_->main_player()->ai_state();
     if (action == ListAction::Refresh && currentPage_ == AiPages::MissionPage && selectedMission_ &&
         (state.availableMissions.contains(*selectedMission_) ||
@@ -440,7 +475,10 @@ std::expected<void, StarException> AiInterface::show_missions_(ListAction action
         result = missionStack_->show_page(0);
         if (!result)
             return std::unexpected(std::move(result.error()));
-        result = set_current_speech_("noMissionsText", aiDatabase_->no_missions_speech());
+        auto database = binding.snapshot().get<AiDatabase>();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        result = set_current_speech_("noMissionsText", (*database)->no_missions_speech());
     } else {
         result = missionStack_->show_page(1);
     }
@@ -460,10 +498,14 @@ std::expected<void, StarException> AiInterface::select_mission_() {
         selectedMission_ = missionRows_->completed[selectedItem - missionRows_->available.size()];
     if (!selectedMission_)
         return {};
-    auto mission = aiDatabase_->mission(*selectedMission_);
+    auto binding = context().content().pin();
+    auto database = binding.snapshot().get<AiDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto mission = (*database)->mission(*selectedMission_);
     if (!mission)
         return std::unexpected(std::move(mission.error()));
-    auto const& missionText = aiDatabase_->mission_text(mission->get(), species_);
+    auto const& missionText = (*database)->mission_text(mission->get(), species_);
     currentPage_ = AiPages::MissionPage;
     auto result = set_current_speech_("missionText", missionText.selectSpeech);
     if (!result)
@@ -491,6 +533,7 @@ bool same_recruit(std::shared_ptr<Companion const> const& left,
 }  // namespace
 
 std::expected<void, StarException> AiInterface::show_crew_(ListAction action) {
+    auto binding = context().content().pin();
     auto crew = client_->main_player()->companions()->category_snapshot("crew");
     if (action == ListAction::Refresh && currentPage_ == AiPages::CrewPage && selectedRecruit_) {
         if (crew == selectedRecruit_->snapshot)
@@ -534,7 +577,10 @@ std::expected<void, StarException> AiInterface::show_crew_(ListAction action) {
         result = crewStack_->show_page(0);
         if (!result)
             return std::unexpected(std::move(result.error()));
-        result = set_current_speech_("noCrewText", aiDatabase_->no_crew_speech());
+        auto database = binding.snapshot().get<AiDatabase>();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        result = set_current_speech_("noCrewText", (*database)->no_crew_speech());
     } else {
         result = crewStack_->show_page(1);
     }
@@ -572,9 +618,12 @@ std::expected<void, StarException> AiInterface::select_recruit_() {
     result = itemBreadcrumbWidget_->set_text(recruitName);
     if (!result)
         return std::unexpected(std::move(result.error()));
+    auto database = context().content().get<AiDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
     result =
         set_current_speech_("recruitText",
-                            {.animation = aiDatabase_->default_animation(),
+                            {.animation = (*database)->default_animation(),
                              .text = std::move(*description).value_or(defaultRecruitDescription_),
                              .speedModifier = 1.0f});
     if (!result)
@@ -597,6 +646,9 @@ std::expected<void, StarException> AiInterface::populate_missions_(AiState const
     std::vector<std::shared_ptr<Widget>> rows;
     rows.reserve(state.availableMissions.size() + state.completedMissions.size());
     ListWidget::RowDefaults rowDefaults;
+    auto database = context().content().get<AiDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
     auto addMission = [&](String const& missionName,
                           bool completed) -> std::expected<void, StarException> {
         auto widget = missionListWidget_->construct_widget(rowDefaults);
@@ -608,13 +660,13 @@ std::expected<void, StarException> AiInterface::populate_missions_(AiState const
         auto icon = (*widget)->fetch_child<ImageWidget>("itemIcon");
         if (!icon)
             return std::unexpected(std::move(icon.error()));
-        auto mission = aiDatabase_->mission(missionName);
+        auto mission = (*database)->mission(missionName);
         if (!mission)
             return std::unexpected(std::move(mission.error()));
         auto image = (*icon)->set_image(mission->get().icon);
         if (!image)
             return std::unexpected(std::move(image.error()));
-        auto const& missionText = aiDatabase_->mission_text(mission->get(), species_);
+        auto const& missionText = (*database)->mission_text(mission->get(), species_);
         rows.push_back(std::move(*widget));
         return (*label)->set_text(completed ? missionText.repeatButtonText
                                             : missionText.buttonText);
@@ -635,7 +687,11 @@ std::expected<void, StarException> AiInterface::populate_missions_(AiState const
 std::expected<void, StarException> AiInterface::start_mission_() {
     if (!selectedMission_)
         return {};
-    auto mission = aiDatabase_->mission(*selectedMission_);
+    auto binding = context().content().pin();
+    auto database = binding.snapshot().get<AiDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto mission = (*database)->mission(*selectedMission_);
     if (!mission)
         return std::unexpected(std::move(mission.error()));
     auto result =
@@ -711,7 +767,10 @@ std::expected<void, StarException> AiInterface::go_back_() {
 
 std::expected<void, StarException> AiInterface::set_face_animation_(String const& name) {
     if (faceAnimation_.first != name) {
-        auto animation = aiDatabase_->animation(species_, name);
+        auto database = context().content().get<AiDatabase>();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        auto animation = (*database)->animation(species_, name);
         if (!animation)
             return std::unexpected(std::move(animation.error()));
         faceAnimation_ = {name, std::move(*animation)};

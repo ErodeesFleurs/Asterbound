@@ -6,7 +6,8 @@ import star.json;
 import star.random;
 
 namespace Star {
-class Root;
+class Assets;
+class ContentRuntime;
 
 struct NameGeneratorExceptionTag {
     static constexpr std::string_view name() {
@@ -20,9 +21,11 @@ class PatternedNameGenerator {
         explicit ConstructionKey() = default;
     };
 public:
-    PatternedNameGenerator(ConstructionKey, Root& root);
+    PatternedNameGenerator(ConstructionKey, ContentRuntime& content, RandomService& random)
+        : content_(content),
+          random_(random) {}
     [[nodiscard]] static std::expected<std::shared_ptr<PatternedNameGenerator>, StarException>
-    create(Root& root);
+    create(Assets const& assets, ContentRuntime& content, RandomService& random);
 
     [[nodiscard]] std::expected<String, StarException>
     generate_name(String const& rulesAsset) const;
@@ -47,7 +50,8 @@ private:
     [[nodiscard]] static std::expected<MarkovSource, StarException>
     make_markov_source_(std::size_t prefixSize, std::size_t endSize, StringList sourceNames);
 
-    Root& root_;
+    ContentRuntime& content_;
+    RandomService& random_;
     StringMap<MarkovSource> markovSources_;
     std::vector<std::string> profanityFilter_;
 };

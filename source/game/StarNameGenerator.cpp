@@ -1,11 +1,11 @@
 import std;
 import star.assets;
+import star.content_runtime;
 import star.format;
 import star.json;
 import star.json_extra;
 import star.name_generator;
 import star.random;
-import star.root;
 import star.string;
 
 namespace Star {
@@ -22,24 +22,20 @@ std::size_t next_utf8_boundary(std::string_view bytes, std::size_t offset) {
 
 }  // namespace
 
-PatternedNameGenerator::PatternedNameGenerator(ConstructionKey, Root& root) : root_(root) {}
-
 std::expected<std::shared_ptr<PatternedNameGenerator>, StarException>
-PatternedNameGenerator::create(Root& root) {
-    auto result = std::make_shared<PatternedNameGenerator>(ConstructionKey{}, root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("namesource");
+PatternedNameGenerator::create(Assets const& assets, ContentRuntime& content,
+                               RandomService& random) {
+    auto result = std::make_shared<PatternedNameGenerator>(ConstructionKey{}, content, random);
+    auto files = assets.scan_extension("namesource");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
         auto loaded = [&]() -> std::expected<void, StarException> {
-            auto config = (*assets)->json(file);
+            auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             auto name = config->get_string("name");
@@ -72,7 +68,7 @@ PatternedNameGenerator::create(Root& root) {
                 NameGeneratorException(Star::format("Error reading name source config {}", file),
                                        loaded.error()));
     }
-    auto profanityConfig = (*assets)->json("/names/profanityfilter.config");
+    auto profanityConfig = assets.json("/names/profanityfilter.config");
     if (!profanityConfig)
         return std::unexpected(std::move(profanityConfig.error()));
     auto profanity = profanityConfig->array_ptr();
@@ -100,7 +96,7 @@ PatternedNameGenerator::create(Root& root) {
 
 std::expected<String, StarException>
 PatternedNameGenerator::generate_name(String const& rulesAsset) const {
-    RandomSource random(root_.random().next_u64());
+    RandomSource random(random_.next_u64());
     return generate_name(rulesAsset, random);
 }
 
@@ -112,7 +108,8 @@ PatternedNameGenerator::generate_name(String const& rulesAsset, std::uint64_t se
 
 std::expected<String, StarException>
 PatternedNameGenerator::generate_name(String const& rulesAsset, RandomSource& random) const {
-    auto assets = root_.assets();
+    // Arbitrary rule files are not part of the trained source index and may reload independently.
+    auto assets = content_.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json(rulesAsset);

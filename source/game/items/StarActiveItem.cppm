@@ -82,7 +82,6 @@ import star.asset_source;
 import star.assets;
 import star.root_base;
 import star.configuration;
-import star.root;
 import star.uuid;
 import star.humanoid;
 import star.lounging_entities;
@@ -107,6 +106,7 @@ import star.net_element_containers;
 import star.net_element_group;
 
 namespace Star {
+class Root;
 
 class ActiveItem : public Item,
                    public DurabilityItem,

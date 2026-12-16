@@ -12,7 +12,7 @@ import star.asset_path;
 import star.interpolation;
 import star.renderer;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.anchor_types;
 import star.text_painter;
 import star.asset_texture_group;
@@ -23,7 +23,7 @@ import star.fuel_widget;
 namespace Star {
 
 std::expected<std::shared_ptr<FuelWidget>, StarException> FuelWidget::create(GuiContext& context) {
-    auto assets = context.root().assets();
+    auto assets = context.content().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config");
@@ -51,7 +51,8 @@ std::expected<std::shared_ptr<FuelWidget>, StarException> FuelWidget::create(Gui
 }
 
 FuelWidget::FuelWidget(ConstructionKey, GuiContext& context, TextStyle&& textStyle)
-    : Widget(context), textStyle_(std::move(textStyle)) {
+    : Widget(context),
+      textStyle_(std::move(textStyle)) {
     textStyle_.color = Color::PALETTE_RED.to_rgba();
     disable_scissoring();
 }
@@ -62,7 +63,8 @@ void FuelWidget::set_fuel(std::uint64_t current, std::uint64_t capacity, std::ui
 
     // A zero-capacity gauge has historically displayed a full bar.
     auto ratio = [capacity](std::uint64_t amount) {
-        return amount >= capacity ? 1.0f : static_cast<float>(static_cast<double>(amount) / capacity);
+        return amount >= capacity ? 1.0f
+                                  : static_cast<float>(static_cast<double>(amount) / capacity);
     };
     if (preview != preview_ || capacity != capacity_) {
         caption_ = Star::format("Fuel {}/{}", preview, capacity);
@@ -102,9 +104,7 @@ std::expected<void, StarException> FuelWidget::render_impl() {
     if (auto drawn = gui.draw_quad(BACKGROUND, uv, screen); !drawn)
         return drawn;
 
-    auto edge = [&](float ratio) {
-        return lerp(ratio, bounds.x_min(), bounds.x_max()) * scale;
-    };
+    auto edge = [&](float ratio) { return lerp(ratio, bounds.x_min(), bounds.x_max()) * scale; };
     auto const x = edge(currentRatio_);
     auto const u = currentRatio_ * size.x();
     if (previewRatio_ > currentRatio_) {
@@ -114,10 +114,13 @@ std::expected<void, StarException> FuelWidget::render_impl() {
             return drawn;
     }
     if (currentRatio_ > 0) {
-        target->get().immediate_primitives().emplace_back(
-            std::in_place_type<RenderQuad>, std::move(*gauge), screen.min(), uv.min(),
-            Vec2F(x, screen.y_min()), Vec2F(u, 0), Vec2F(x, screen.y_max()), Vec2F(u, size.y()),
-            Vec2F(screen.x_min(), screen.y_max()), Vec2F(0, size.y()));
+        target->get().immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
+                                                          std::move(*gauge), screen.min(), uv.min(),
+                                                          Vec2F(x, screen.y_min()), Vec2F(u, 0),
+                                                          Vec2F(x, screen.y_max()),
+                                                          Vec2F(u, size.y()),
+                                                          Vec2F(screen.x_min(), screen.y_max()),
+                                                          Vec2F(0, size.y()));
     }
     if (auto drawn = gui.draw_quad(MARKINGS, uv, screen); !drawn)
         return drawn;

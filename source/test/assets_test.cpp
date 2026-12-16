@@ -1106,7 +1106,7 @@ const GameTestRegistration
 
 const GameTestRegistration ANIMATION_DRAWABLE_TRANSFORM(
     "AssetsTest", "AnimationImageMatchesCenteredDirectiveComposition", [](GameTest& fixture) {
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata) << metadata.error().what();
         AssetPath const image("/humanoid/human/malebody.png?flipx");
         DirectivesGroup const border(String("?border=3;ff0000"));
@@ -1159,7 +1159,7 @@ const GameTestRegistration
         ASSERT_TRUE(pixels) << pixels.error().what();
         ASSERT_EQ((*pixels)->size(), Vec2U(8, 8));
         for (float direction : {-1.f, 1.f}) {
-            ImageMetadataDatabase database(**root);
+            ImageMetadataDatabase database((*root)->content(), (*root)->presentation_random());
             for (float x :
                  {direction * 0.25f, direction * -0.25f, direction * 0.5f, direction * -0.5f}) {
                 Vec2F position(x, -0.5f);
@@ -1251,11 +1251,11 @@ const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
-        auto database = (*root)->image_metadata_database();
+        auto database = (*root)->content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(database);
         auto const& metadata = **database;
         for (bool baseFirst : {false, true}) {
-            ImageMetadataDatabase cold(**root);
+            ImageMetadataDatabase cold((*root)->content(), (*root)->presentation_random());
             for (String const& base : StringList{"/memory.png", "/patched.png"}) {
                 auto image = (*assets)->image(base);
                 ASSERT_TRUE(image) << image.error().what();
@@ -1328,7 +1328,7 @@ const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
 
 const GameTestRegistration
     DRAWABLE_GRADIENT_WIRE("DrawableTest", "GradientJsonAndLegacyWire", [](GameTest& fixture) {
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata);
         auto solid =
             Drawable::make_line({{1, 2}, {-3, 4}}, 2.5f, Color::rgba(87, 220, 255, 204), {8, -9});
@@ -1374,7 +1374,7 @@ const GameTestRegistration PLANT_GENERATION_LEGACY_ORDER(
                 File::write_file(*png, File::relative_to(overlay, String(std::string_view(file)))));
         auto assets = root.assets();
         ASSERT_TRUE(assets) << assets.error().what();
-        auto metadata = root.image_metadata_database();
+        auto metadata = root.content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata) << metadata.error().what();
 
         JsonObject stems, leaves;
@@ -1668,7 +1668,7 @@ const GameTestRegistration OBJECT_CURSOR_PREVIEW_RANDOM_ISOLATION(
         // before seeding, and use a fresh database so the first preview really
         // parses the installed config, including its randomized light flicker.
         for (auto direction : {Direction::Left, Direction::Right}) {
-            auto database = ObjectDatabase::create(root);
+            auto database = root.content().construct<ObjectDatabase>();
             ASSERT_TRUE(database) << database.error().what();
             constexpr std::uint64_t SEED = 0x435552534f525052;
             root.random().seed(SEED);
@@ -1716,7 +1716,7 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
             true);
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
-        auto database = root.object_database();
+        auto database = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto storage = File::ephemeral_file(root.random());
         ASSERT_TRUE(storage);
@@ -1827,7 +1827,7 @@ const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
             if (!fixture.check(bool(root),
                                root ? "open root with the object mod" : root.error().what()))
                 return;
-            auto database = (*root)->object_database();
+            auto database = (*root)->content().get<ObjectDatabase>();
             if (!fixture.check(bool(database),
                                database ? "load object catalog" : database.error().what()))
                 return;
@@ -1855,7 +1855,7 @@ const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
             if (!fixture.check(bool(root),
                                root ? "open root without the object mod" : root.error().what()))
                 return;
-            auto database = (*root)->object_database();
+            auto database = (*root)->content().get<ObjectDatabase>();
             if (!fixture.check(bool(database), database ? "load object catalog without the mod"
                                                         : database.error().what()))
                 return;
@@ -1909,7 +1909,7 @@ const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
         if (!fixture.check(bool(root),
                            root ? "reopen root with the restored mod" : root.error().what()))
             return;
-        auto database = (*root)->object_database();
+        auto database = (*root)->content().get<ObjectDatabase>();
         if (!fixture.check(bool(database), database ? "load object catalog with the restored mod"
                                                     : database.error().what()))
             return;
@@ -1941,7 +1941,7 @@ const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
         auto world = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
         ASSERT_TRUE(world) << world.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto objects = root.object_database();
+        auto objects = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects) << objects.error().what();
 
         for (bool hasPool : {true, false}) {
@@ -2054,7 +2054,7 @@ const GameTestRegistration OBJECT_OPTIONAL_LISTS(
               object("list-null-animation", R"(,"animationScripts":null)")}},
             true);
         ASSERT_TRUE(isolated) << isolated.error().what();
-        auto database = (*isolated)->object_database();
+        auto database = (*isolated)->content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto absent = (*database)->get_config("list-absent");
         ASSERT_TRUE(absent) << absent.error().what();
@@ -2086,7 +2086,7 @@ const GameTestRegistration OBJECT_CATALOG_RETRY(
                                          true);
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
-        auto database = root.object_database();
+        auto database = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto broken = (*database)->get_config("orientation-retry");
         ASSERT_FALSE(broken);
@@ -2098,7 +2098,7 @@ const GameTestRegistration OBJECT_CATALOG_RETRY(
     })"),
                                      path));
         ASSERT_TRUE(root.hot_reload());
-        database = root.object_database();
+        database = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();
 
         using Config = std::expected<std::shared_ptr<ObjectConfig>, StarException>;
@@ -2135,7 +2135,7 @@ const GameTestRegistration OBJECT_SIGNED_EMISSION_COOLDOWN(
                                          true);
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
-        auto objects = root.object_database();
+        auto objects = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects) << objects.error().what();
         auto booster = (*objects)->get_config("boosterflamehuman");
         ASSERT_TRUE(booster) << booster.error().what();
@@ -4033,7 +4033,7 @@ const GameTestRegistration EFFECT_DUPLICATE_KINDS(
             if (!GameTest::check(bool(kind), "read the second asset's exact kind spelling"))
                 return;
 
-            auto database = (*root)->effect_source_database();
+            auto database = (*root)->content().get<EffectSourceDatabase>();
             if (!GameTest::check(!database,
                                  "reject case-insensitive duplicates even without definitions"))
                 return;
@@ -4070,7 +4070,7 @@ const GameTestRegistration EFFECT_DEFINITION_SNAPSHOTS(
         auto& random = (*root)->random();
         constexpr std::uint64_t SEED = 0x535041524bull;
         random.seed(SEED);
-        auto oldDatabase = (*root)->effect_source_database();
+        auto oldDatabase = (*root)->content().get<EffectSourceDatabase>();
         if (!GameTest::check(bool(oldDatabase),
                              "register kinds without validating their definitions"))
             return;
@@ -4099,7 +4099,7 @@ const GameTestRegistration EFFECT_DEFINITION_SNAPSHOTS(
             path);
         if (!GameTest::check(rewritten && (*root)->reload(), "replace the asset and reload Root"))
             return;
-        auto newDatabase = (*root)->effect_source_database();
+        auto newDatabase = (*root)->content().get<EffectSourceDatabase>();
         if (!GameTest::check(newDatabase && *newDatabase != *oldDatabase,
                              "open the replacement catalog"))
             return;
@@ -4140,7 +4140,8 @@ const GameTestRegistration EFFECT_PARTICLE_PAYLOAD(
         if (!GameTest::check(bool(root),
                              root ? "open effect particle fixture" : root.error().what()))
             return;
-        if (!GameTest::check(bool((*root)->particle_database()), "warm the named particle catalog"))
+        if (!GameTest::check(bool((*root)->content().get<ParticleDatabase>()),
+                             "warm the named particle catalog"))
             return;
         Json const named("sPaRk");
         Json const inlineDefinition = JsonObject{{"type", "streak"},
@@ -4320,7 +4321,7 @@ const GameTestRegistration PARTICLE_CATALOG_DUPLICATE_KINDS(
             auto duplicateKind = duplicate->get_string("kind");
             ASSERT_TRUE(duplicateKind) << duplicateKind.error().what();
 
-            auto database = (*root)->particle_database();
+            auto database = (*root)->content().get<ParticleDatabase>();
             ASSERT_FALSE(database);
             auto const& summary = database.error().diagnostic_summary();
             ASSERT_TRUE(summary);
@@ -4351,7 +4352,7 @@ const GameTestRegistration PARTICLE_CATALOG_VARIANTS(
                              {{"spark.particle",
                                String(R"({"kind":"SpArK","definition":)") + definition + "}"}});
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->particle_database();
+        auto database = (*root)->content().get<ParticleDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto mixedConfig = (*database)->config("SpArK");
         ASSERT_TRUE(mixedConfig) << mixedConfig.error().what();
@@ -4508,8 +4509,8 @@ const GameTestRegistration EFFECT_EMISSION_RETRY(
                  {"resource":"/loop.wav","loops":-1,"pitchVariability":0.2}]]}})"}});
         ASSERT_TRUE(root) << root.error().what();
         // Database construction is outside the compared RNG sequences.
-        ASSERT_TRUE((*root)->effect_source_database());
-        ASSERT_TRUE((*root)->particle_database());
+        ASSERT_TRUE((*root)->content().get<EffectSourceDatabase>());
+        ASSERT_TRUE((*root)->content().get<ParticleDatabase>());
         List<Vec2F> baselineParticles;
         std::uint64_t baselineRng = 0;
         for (auto failure : std::array<std::optional<std::size_t>, 4>{std::nullopt, 1u, 3u, 4u}) {
@@ -4628,7 +4629,7 @@ const GameTestRegistration OBJECT_EVENT_RETRY(
         auto assets = game.assets();
         ASSERT_TRUE(assets) << assets.error().what();
         ASSERT_TRUE((*assets)->audio("/loop.wav"));
-        ASSERT_TRUE(game.particle_database());
+        ASSERT_TRUE(game.content().get<ParticleDatabase>());
 
         // Start a real headless client world by pumping its handshake without running a
         // background simulation that could consume the fixture's seeded random stream.
@@ -4655,7 +4656,7 @@ const GameTestRegistration OBJECT_EVENT_RETRY(
                                                                (*client)->get_outgoing_packets());
         ASSERT_TRUE(acknowledged) << acknowledged.error().what();
         ASSERT_EQ((*client)->connection(), MIN_CLIENT_CONNECTION_ID);
-        auto objects = game.object_database();
+        auto objects = game.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects) << objects.error().what();
         auto master = (*objects)->create_object("event-retry-probe");
         ASSERT_TRUE(master) << master.error().what();
@@ -5412,7 +5413,7 @@ const GameTestRegistration METADATA_RELOAD(
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
-        auto database = (*root)->image_metadata_database();
+        auto database = (*root)->content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(database);
         auto const& metadata = **database;
         AssetPath const base("/sprite.png"), tinted("/sprite.png?setcolor=123456");
@@ -5484,7 +5485,7 @@ const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
-        ImageMetadataDatabase metadata(**root);
+        ImageMetadataDatabase metadata((*root)->content(), (*root)->presentation_random());
         auto gate = std::make_shared<PatchGate>();
         // The old patch owns the log dispatch lock until released. No sinks
         // remain during rediscovery, so progress messages need no dispatch.

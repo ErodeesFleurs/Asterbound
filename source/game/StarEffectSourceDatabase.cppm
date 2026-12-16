@@ -1,6 +1,7 @@
 module;
 import star.format;
 import std;
+import star.resource_graph;
 import star.string;
 import star.list;
 import star.json;
@@ -85,7 +86,7 @@ class EffectSourceDatabase {
 public:
     explicit EffectSourceDatabase(ConstructionKey, Root& root) : root_(root) {}
     [[nodiscard]] static std::expected<std::shared_ptr<EffectSourceDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<EffectSourceDatabase> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<std::unique_ptr<EffectSource>, StarException>
     create_source(String const& kind, String const& suggestedSpawnLocation) const;

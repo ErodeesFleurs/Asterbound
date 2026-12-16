@@ -96,9 +96,10 @@ const GameTestRegistration CHUNK_SUB_MIGRATION(
             ASSERT_TRUE(closed) << closed.error().what();
         }
 
-        auto baseVersions = baseRoot.versioning_database();
+        auto baseVersions = baseRoot.content().get<VersioningDatabase>();
         ASSERT_TRUE(baseVersions) << baseVersions.error().what();
-        auto baseChunk = (*baseVersions)->make_current_versioned_json("CelestialChunk", JsonObject{});
+        auto baseChunk =
+            (*baseVersions)->make_current_versioned_json("CelestialChunk", JsonObject{});
         ASSERT_TRUE(baseChunk) << baseChunk.error().what();
         auto overlay = File::relative_to(*directory, "assets");
         auto versioning = File::relative_to(overlay, "versioning");
@@ -106,15 +107,16 @@ const GameTestRegistration CHUNK_SUB_MIGRATION(
         ASSERT_TRUE(File::write_file(
             String(R"([{"op":"add","path":"/CelestialChunk","value":{"chunkrestartproof":1}}])"),
             File::relative_to(versioning, "subVersioning.config.patch")));
-        auto script = String(std::format("CelestialChunk_{}_chunkrestartproof_0_1.lua",
-                                         baseChunk->version));
+        auto script =
+            String(std::format("CelestialChunk_{}_chunkrestartproof_0_1.lua", baseChunk->version));
         // Reapplying this submigration would grow the persisted collection again.
         ASSERT_TRUE(File::write_file(String(R"(
             function update(chunk)
                 table.insert(chunk.constellations, {{{123, 456}, {124, 457}}})
                 return chunk
             end
-        )"), File::relative_to(versioning, script)));
+        )"),
+                                     File::relative_to(versioning, script)));
 
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);

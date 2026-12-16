@@ -77,6 +77,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 
 export module star.thrown_item;
 import star.projectile_database;
@@ -151,7 +152,7 @@ ThrownItem::create(Root& root, Json const& config, String const& directory,
         item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    auto metadata = root.image_metadata_database();
+    auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable = Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image),
@@ -202,7 +203,7 @@ std::expected<void, StarException> ThrownItem::fire_triggered() {
     if (*collision)
         return {};
     if (consume(ammoUsage_)) {
-        auto database = root().projectile_database();
+        auto database = root().content().get<ProjectileDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto projectile = (*database)->create_projectile(projectileType_, projectileConfig_);

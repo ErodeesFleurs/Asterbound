@@ -25,6 +25,7 @@ import star.beam_item;
 import star.assets;
 import star.root_base;
 import star.root;
+import star.image_metadata_database;
 import star.item;
 
 import star.line;
@@ -296,7 +297,7 @@ std::expected<float, StarException> BeamItem::get_angle(float angle) {
 }
 
 std::expected<List<Drawable>, StarException> BeamItem::drawables() const {
-    auto metadata = beam_root().image_metadata_database();
+    auto metadata = beam_root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable = Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true,
@@ -379,7 +380,7 @@ std::expected<List<Drawable>, StarException> BeamItem::beam_drawables() const {
                 ImageOperation op = HueShiftImageOperation::hue_shift_degrees(120);
                 endImage = Star::format("{}?{}", endImage, image_operation_to_string(op));
             }
-            auto metadata = beam_root().image_metadata_database();
+            auto metadata = beam_root().content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto ball = Drawable::make_image(**metadata, endImage, 1.0f / TILE_PIXELS, true,

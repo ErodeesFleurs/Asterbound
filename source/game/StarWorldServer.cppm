@@ -111,6 +111,7 @@ import star.byte_array;
 namespace Star {
 
 class Root;
+class ContentSnapshot;
 
 class Player;
 class Sky;
@@ -595,7 +596,8 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> init_universe_settings_(
         std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource);
-    [[nodiscard]] std::expected<void, StarException> init_(bool firstTime);
+    [[nodiscard]] std::expected<void, StarException> init_(ContentSnapshot const& content,
+                                                           bool firstTime);
 
     // Parse each field on first actual use, retaining the configured interval as
     // the elapsed tick count when this step matches its interval and offset.
@@ -605,10 +607,9 @@ private:
     [[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
     processing_limit_(ProcessingLimit limitConfiguration);
 
-    [[nodiscard]] std::expected<TileModificationList, StarException>
-    do_apply_tile_modifications_(TileModificationList const& modificationList,
-                                 bool allowEntityOverlap, bool ignoreTileProtection = false,
-                                 bool updateNeighbors = true);
+    [[nodiscard]] std::expected<TileModificationList, StarException> do_apply_tile_modifications_(
+        ContentSnapshot const& content, TileModificationList const& modificationList,
+        bool allowEntityOverlap, bool ignoreTileProtection = false, bool updateNeighbors = true);
 
     struct PreparedMaterialInstallation {
         MaterialHue hue{};
@@ -623,8 +624,8 @@ private:
 
     enum class TileSwapResult { Rejected, DamageOnly, Replaced };
     [[nodiscard]] std::expected<TileSwapResult, StarException>
-    replace_tile_(Vec2I pos, PlaceMaterial const& placement, TileDamage const& tileDamage,
-                  bool applyDamage);
+    replace_tile_(ContentSnapshot const& content, Vec2I pos, PlaceMaterial const& placement,
+                  TileDamage const& tileDamage, bool applyDamage);
 
     enum class LiquidModificationResult { Blocked, ProtectedSource, Applied };
     [[nodiscard]] std::expected<LiquidModificationResult, StarException>
@@ -641,13 +642,14 @@ private:
 
     // Queues pending (step based) updates to the given player
     [[nodiscard]] std::expected<void, StarException>
-    queue_update_packets_(ConnectionId clientId, bool sendRemoteUpdates,
-                          List<RectI> const& monitoringRegions,
+    queue_update_packets_(ContentSnapshot const& content, ConnectionId clientId,
+                          bool sendRemoteUpdates, List<RectI> const& monitoringRegions,
                           SectorSnapshotCache& sectorSnapshots, NetStateCache& netStates,
                           std::shared_ptr<EntityFactory const>& entityFactory);
     [[nodiscard]] std::expected<void, StarException> update_damage_(float dt);
 
-    [[nodiscard]] std::expected<void, StarException> update_damaged_blocks_(float dt);
+    [[nodiscard]] std::expected<void, StarException>
+    update_damaged_blocks_(ContentSnapshot const& content, float dt);
 
     // Check for any newly broken entities in this rect
     [[nodiscard]] std::expected<void, StarException> check_entity_breaks_(RectF const& rect);
@@ -659,8 +661,9 @@ private:
     [[nodiscard]] std::expected<Vec2F, StarException>
     find_player_start_(std::optional<Vec2F> firstTry = {});
     [[nodiscard]] std::expected<Vec2F, StarException> find_player_space_start_(float targetX);
-    [[nodiscard]] std::expected<void, StarException> read_metadata_();
-    [[nodiscard]] std::expected<void, StarException> write_metadata_();
+    [[nodiscard]] std::expected<void, StarException> read_metadata_(ContentSnapshot const& content);
+    [[nodiscard]] std::expected<void, StarException>
+    write_metadata_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<float, StarException>
     gravity_from_tile_(ServerTile const& tile) const;
 

@@ -712,7 +712,7 @@ npc_recovery_world(Root& root, std::optional<Json> touchDamage = std::nullopt) {
     auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
     if (!world)
         return std::unexpected(std::move(world.error()));
-    auto database = root.npc_database();
+    auto database = root.content().get<NpcDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto variant = (*database)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject{});
@@ -1058,7 +1058,7 @@ bool expect_forwarded_origin(GameTest& fixture, WorldServer& server, WorldClient
 
 std::optional<EntityId> install_origin_probe(GameTest& fixture, WorldServer& server,
                                              WorldClient& owner, Vec2F const& position) {
-    auto objects = fixture.root().object_database();
+    auto objects = fixture.root().content().get<ObjectDatabase>();
     if (!fixture.check(bool(objects), "load object database"))
         return std::nullopt;
     auto object = (*objects)->create_object("stoneteleporter",
@@ -1460,7 +1460,7 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
             ASSERT_TRUE(updated) << updated.error().what();
         }
 
-        auto vehicles = (*root)->vehicle_database();
+        auto vehicles = (*root)->content().get<VehicleDatabase>();
         ASSERT_TRUE(vehicles) << vehicles.error().what();
         auto vehicle = (*vehicles)->create("vehicle-shutdown-probe", JsonObject{});
         ASSERT_TRUE(vehicle) << vehicle.error().what();
@@ -2171,7 +2171,7 @@ const GameTestRegistration LUA_ENTITY_IDENTIFIERS(
         auto world = WorldServer::create(fixture.root(), Vec2U(2048, 2048), std::move(*storage));
         ASSERT_TRUE(world);
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto database = fixture.root().npc_database();
+        auto database = fixture.root().content().get<NpcDatabase>();
         ASSERT_TRUE(database);
         auto variant =
             (*database)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject());

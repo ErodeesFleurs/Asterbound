@@ -80,7 +80,7 @@ import star.cellular_lighting;
 import star.asset_source;
 import star.assets;
 import star.configuration;
-import star.root;
+import star.content_runtime;
 import star.tile_modification;
 import star.liquids_database;
 import star.material_database;
@@ -228,41 +228,42 @@ concept damage_tile_source =
 template <damage_tile_source TileSectorArray>
 [[nodiscard]]
 std::expected<bool, StarException>
-damage_would_destroy(Root& root, TileSectorArray& tileSectorArray, Vec2I pos, TileLayer layer,
-                     TileDamage const& tileDamage);
+damage_would_destroy(ContentSnapshot const& content, TileSectorArray& tileSectorArray, Vec2I pos,
+                     TileLayer layer, TileDamage const& tileDamage);
 
 enum class TileModificationValidity { Rejected, Deferred, Valid };
 
 template <typename GetTileFunction>
 [[nodiscard]]
 std::expected<bool, StarException>
-can_place_material(Root& root, std::shared_ptr<EntityMap> const& entityMap, Vec2I const& pos,
-                   TileLayer layer, MaterialId material, bool allowEntityOverlap,
+can_place_material(ContentSnapshot const& content, std::shared_ptr<EntityMap> const& entityMap,
+                   Vec2I const& pos, TileLayer layer, MaterialId material, bool allowEntityOverlap,
                    bool allowTileOverlap, GetTileFunction& getTile, bool replacingMaterial = false);
 template <typename GetTileFunction>
 [[nodiscard]]
 std::expected<bool, StarException>
-can_place_material_color_variant(Root& root, Vec2I const& pos, TileLayer layer,
+can_place_material_color_variant(ContentSnapshot const& content, Vec2I const& pos, TileLayer layer,
                                  MaterialColorVariant color, GetTileFunction& getTile);
 template <typename GetTileFunction>
 [[nodiscard]]
-std::expected<bool, StarException> can_place_mod(Root& root, Vec2I const& pos, TileLayer layer,
-                                                 ModId mod, GetTileFunction& getTile);
+std::expected<bool, StarException> can_place_mod(ContentSnapshot const& content, Vec2I const& pos,
+                                                 TileLayer layer, ModId mod,
+                                                 GetTileFunction& getTile);
 template <typename GetTileFunction>
 [[nodiscard]]
-std::expected<TileModificationValidity, StarException>
-validate_tile_modification(Root& root, std::shared_ptr<EntityMap> const& entityMap,
-                           Vec2I const& pos, TileModification const& modification,
-                           bool allowEntityOverlap, GetTileFunction& getTile);
+std::expected<TileModificationValidity, StarException> validate_tile_modification(
+    ContentSnapshot const& content, std::shared_ptr<EntityMap> const& entityMap, Vec2I const& pos,
+    TileModification const& modification, bool allowEntityOverlap, GetTileFunction& getTile);
 [[nodiscard]]
-std::expected<bool, StarException> validate_tile_replacement(Root& root,
+std::expected<bool, StarException> validate_tile_replacement(ContentSnapshot const& content,
                                                              TileModification const& modification);
 template <typename GetTileFunction, typename IsProtected>
 [[nodiscard]]
-std::expected<TileModificationList, StarException> filter_tile_modifications(
-    Root& root, std::shared_ptr<EntityMap> const& entityMap,
-    TileModificationList const& modificationList, bool allowEntityOverlap, GetTileFunction& getTile,
-    IsProtected&& isProtected);
+std::expected<TileModificationList, StarException>
+filter_tile_modifications(ContentSnapshot const& content,
+                          std::shared_ptr<EntityMap> const& entityMap,
+                          TileModificationList const& modificationList, bool allowEntityOverlap,
+                          GetTileFunction& getTile, IsProtected&& isProtected);
 
 template <typename TileSectorArray>
 float wind_level(std::shared_ptr<TileSectorArray> const& tileSectorArray, Vec2F const& position,
@@ -277,10 +278,12 @@ breathable(World const& world, std::shared_ptr<TileSectorArray> const& tileSecto
 
 template <world_tile_array Tiles>
 [[nodiscard]]
-std::expected<float, StarException> light_level(
-    Root& root, std::shared_ptr<Tiles> const& tiles, std::shared_ptr<EntityMap> const& entityMap,
-    WorldGeometry const& worldGeometry, std::shared_ptr<WorldTemplate const> const& worldTemplate,
-    std::shared_ptr<Sky const> const& sky, CellularLightIntensityCalculator& lighting, Vec2F pos);
+std::expected<float, StarException>
+light_level(ContentSnapshot const& content, std::shared_ptr<Tiles> const& tiles,
+            std::shared_ptr<EntityMap> const& entityMap, WorldGeometry const& worldGeometry,
+            std::shared_ptr<WorldTemplate const> const& worldTemplate,
+            std::shared_ptr<Sky const> const& sky, CellularLightIntensityCalculator& lighting,
+            Vec2F pos);
 
 [[nodiscard]]
 std::expected<std::shared_ptr<InteractiveEntity>, StarException>
@@ -346,13 +349,13 @@ std::expected<bool, StarException>
 line_tile_collision_excluding(WorldGeometry const& geometry, Tiles const& tiles, Vec2F const& begin,
                               Vec2F const& end, Vec2I const& excludedPosition,
                               Set<Vec2I> const& excludedSpaces, CollisionSet const& collisionSet) {
-    return for_each_block_along_line(
-               begin, geometry.diff(end, begin),
-               [&](int x, int y) -> std::expected<bool, StarException> {
-                   Vec2I const block(x, y);
-                   return !tiles.tile(block).is_colliding(collisionSet) ||
-                          block == excludedPosition || excludedSpaces.contains(block);
-               })
+    return for_each_block_along_line(begin, geometry.diff(end, begin),
+                                     [&](int x, int y) -> std::expected<bool, StarException> {
+                                         Vec2I const block(x, y);
+                                         return !tiles.tile(block).is_colliding(collisionSet) ||
+                                                block == excludedPosition ||
+                                                excludedSpaces.contains(block);
+                                     })
         .transform(std::logical_not<>{});
 }
 
@@ -546,10 +549,10 @@ tile_damage_parameters(MaterialDatabase const& materials, WorldTile const& tile,
 template <damage_tile_source TileSectorArray>
 [[nodiscard]]
 std::expected<bool, StarException>
-damage_would_destroy(Root& root, TileSectorArray& tileSectorArray, Vec2I pos, TileLayer layer,
-                     TileDamage const& tileDamage) {
+damage_would_destroy(ContentSnapshot const& content, TileSectorArray& tileSectorArray, Vec2I pos,
+                     TileLayer layer, TileDamage const& tileDamage) {
     if (auto tile = tileSectorArray.modify_tile(pos)) {
-        auto materials = root.material_database();
+        auto materials = content.get<MaterialDatabase>();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         std::optional<TileDamageParameters> combined;
@@ -568,13 +571,12 @@ damage_would_destroy(Root& root, TileSectorArray& tileSectorArray, Vec2I pos, Ti
 
 template <typename GetTileFunction>
 [[nodiscard]]
-std::expected<TileModificationValidity, StarException>
-classify_material_placement(Root& root, std::shared_ptr<EntityMap> const& entityMap,
-                            Vec2I const& pos, TileLayer layer, MaterialId material,
-                            bool allowEntityOverlap, bool allowTileOverlap, GetTileFunction& getTile,
-                            bool replacingMaterial) {
+std::expected<TileModificationValidity, StarException> classify_material_placement(
+    ContentSnapshot const& content, std::shared_ptr<EntityMap> const& entityMap, Vec2I const& pos,
+    TileLayer layer, MaterialId material, bool allowEntityOverlap, bool allowTileOverlap,
+    GetTileFunction& getTile, bool replacingMaterial) {
     using enum TileModificationValidity;
-    auto materialDatabase = root.material_database();
+    auto materialDatabase = content.get<MaterialDatabase>();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
     if (!is_real_material(material))
@@ -626,8 +628,8 @@ classify_material_placement(Root& root, std::shared_ptr<EntityMap> const& entity
             auto neighbor = getTile(pos + Vec2I(dx, dy));
             if (!neighbor)
                 return std::unexpected(std::move(neighbor.error()));
-            auto neighborMaterial = foreground ? neighbor->get().foreground
-                                               : neighbor->get().background;
+            auto neighborMaterial =
+                foreground ? neighbor->get().foreground : neighbor->get().background;
             if (is_connectable_material(neighborMaterial))
                 return Valid;
         }
@@ -638,10 +640,10 @@ classify_material_placement(Root& root, std::shared_ptr<EntityMap> const& entity
 template <typename GetTileFunction>
 [[nodiscard]]
 std::expected<bool, StarException>
-can_place_material(Root& root, std::shared_ptr<EntityMap> const& entityMap, Vec2I const& pos,
-                   TileLayer layer, MaterialId material, bool allowEntityOverlap,
+can_place_material(ContentSnapshot const& content, std::shared_ptr<EntityMap> const& entityMap,
+                   Vec2I const& pos, TileLayer layer, MaterialId material, bool allowEntityOverlap,
                    bool allowTileOverlap, GetTileFunction& getTile, bool replacingMaterial) {
-    return classify_material_placement(root, entityMap, pos, layer, material, allowEntityOverlap,
+    return classify_material_placement(content, entityMap, pos, layer, material, allowEntityOverlap,
                                        allowTileOverlap, getTile, replacingMaterial)
         .transform([](auto validity) { return validity == TileModificationValidity::Valid; });
 }
@@ -649,9 +651,9 @@ can_place_material(Root& root, std::shared_ptr<EntityMap> const& entityMap, Vec2
 template <typename GetTileFunction>
 [[nodiscard]]
 std::expected<bool, StarException>
-can_place_material_color_variant(Root& root, Vec2I const& pos, TileLayer layer,
+can_place_material_color_variant(ContentSnapshot const& content, Vec2I const& pos, TileLayer layer,
                                  MaterialColorVariant color, GetTileFunction& getTile) {
-    auto materialDatabase = root.material_database();
+    auto materialDatabase = content.get<MaterialDatabase>();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
     auto tile = getTile(pos);
@@ -669,11 +671,12 @@ can_place_material_color_variant(Root& root, Vec2I const& pos, TileLayer layer,
 
 template <typename GetTileFunction>
 [[nodiscard]]
-std::expected<bool, StarException> can_place_mod(Root& root, Vec2I const& pos, TileLayer layer,
-                                                 ModId mod, GetTileFunction& getTile) {
+std::expected<bool, StarException> can_place_mod(ContentSnapshot const& content, Vec2I const& pos,
+                                                 TileLayer layer, ModId mod,
+                                                 GetTileFunction& getTile) {
     if (!is_real_mod(mod))
         return false;
-    auto materialDatabase = root.material_database();
+    auto materialDatabase = content.get<MaterialDatabase>();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
     auto tile = getTile(pos);
@@ -686,25 +689,25 @@ std::expected<bool, StarException> can_place_mod(Root& root, Vec2I const& pos, T
 
 template <typename GetTileFunction>
 [[nodiscard]]
-std::expected<TileModificationValidity, StarException>
-validate_tile_modification(Root& root, std::shared_ptr<EntityMap> const& entityMap,
-                           Vec2I const& pos, TileModification const& modification,
-                           bool allowEntityOverlap, GetTileFunction& getTile) {
+std::expected<TileModificationValidity, StarException> validate_tile_modification(
+    ContentSnapshot const& content, std::shared_ptr<EntityMap> const& entityMap, Vec2I const& pos,
+    TileModification const& modification, bool allowEntityOverlap, GetTileFunction& getTile) {
     using enum TileModificationValidity;
     if (auto const* placeMaterial = std::get_if<PlaceMaterial>(&modification)) {
         bool allowTileOverlap =
             placeMaterial->collisionOverride != TileCollisionOverride::None &&
             collision_kind_from_override(placeMaterial->collisionOverride) < CollisionKind::Dynamic;
-        return classify_material_placement(root, entityMap, pos, placeMaterial->layer,
+        return classify_material_placement(content, entityMap, pos, placeMaterial->layer,
                                            placeMaterial->material, allowEntityOverlap,
                                            allowTileOverlap, getTile, false);
     }
 
     auto fromBool = [](bool valid) { return valid ? Valid : Rejected; };
     if (auto const* placeMod = std::get_if<PlaceMod>(&modification))
-        return can_place_mod(root, pos, placeMod->layer, placeMod->mod, getTile).transform(fromBool);
+        return can_place_mod(content, pos, placeMod->layer, placeMod->mod, getTile)
+            .transform(fromBool);
     if (auto const* placeColor = std::get_if<PlaceMaterialColor>(&modification))
-        return can_place_material_color_variant(root, pos, placeColor->layer, placeColor->color,
+        return can_place_material_color_variant(content, pos, placeColor->layer, placeColor->color,
                                                 getTile)
             .transform(fromBool);
     if (std::holds_alternative<PlaceLiquid>(modification)) {
@@ -717,12 +720,12 @@ validate_tile_modification(Root& root, std::shared_ptr<EntityMap> const& entityM
 }
 
 inline std::expected<bool, StarException>
-validate_tile_replacement(Root& root, TileModification const& modification) {
+validate_tile_replacement(ContentSnapshot const& content, TileModification const& modification) {
     if (std::holds_alternative<PlaceMaterial>(modification)) {
         auto const& placeMaterial = std::get<PlaceMaterial>(modification);
         if (!is_real_material(placeMaterial.material))
             return false;
-        auto materialDatabase = root.material_database();
+        auto materialDatabase = content.get<MaterialDatabase>();
         if (!materialDatabase)
             return std::unexpected(std::move(materialDatabase.error()));
         return (*materialDatabase)->can_place_in_layer(placeMaterial.material, placeMaterial.layer);
@@ -732,10 +735,11 @@ validate_tile_replacement(Root& root, TileModification const& modification) {
 
 template <typename GetTileFunction, typename IsProtected>
 [[nodiscard]]
-std::expected<TileModificationList, StarException> filter_tile_modifications(
-    Root& root, std::shared_ptr<EntityMap> const& entityMap,
-    TileModificationList const& modificationList, bool allowEntityOverlap, GetTileFunction& getTile,
-    IsProtected&& isProtected) {
+std::expected<TileModificationList, StarException>
+filter_tile_modifications(ContentSnapshot const& content,
+                          std::shared_ptr<EntityMap> const& entityMap,
+                          TileModificationList const& modificationList, bool allowEntityOverlap,
+                          GetTileFunction& getTile, IsProtected&& isProtected) {
     TileModificationList valid;
     List<std::reference_wrapper<TileModificationList::value_type const>> deferred;
     bool allowDeferred = modificationList.size() > 1;
@@ -744,9 +748,8 @@ std::expected<TileModificationList, StarException> filter_tile_modifications(
         auto const& [position, modification] = edit;
         if (isProtected(position))
             continue;
-        auto result =
-            validate_tile_modification(root, entityMap, position, modification, allowEntityOverlap,
-                                       getTile);
+        auto result = validate_tile_modification(content, entityMap, position, modification,
+                                                 allowEntityOverlap, getTile);
         if (!result)
             return std::unexpected(std::move(result.error()));
         if (*result == TileModificationValidity::Valid)
@@ -799,10 +802,12 @@ breathable(World const& world, std::shared_ptr<TileSectorArray> const& tileSecto
 
 template <world_tile_array Tiles>
 [[nodiscard]]
-std::expected<float, StarException> light_level(
-    Root& root, std::shared_ptr<Tiles> const& tiles, std::shared_ptr<EntityMap> const& entityMap,
-    WorldGeometry const& worldGeometry, std::shared_ptr<WorldTemplate const> const& worldTemplate,
-    std::shared_ptr<Sky const> const& sky, CellularLightIntensityCalculator& lighting, Vec2F pos) {
+std::expected<float, StarException>
+light_level(ContentSnapshot const& content, std::shared_ptr<Tiles> const& tiles,
+            std::shared_ptr<EntityMap> const& entityMap, WorldGeometry const& worldGeometry,
+            std::shared_ptr<WorldTemplate const> const& worldTemplate,
+            std::shared_ptr<Sky const> const& sky, CellularLightIntensityCalculator& lighting,
+            Vec2F pos) {
     if (pos[1] < 0 || pos[1] >= worldGeometry.height())
         return 0;
 
@@ -811,10 +816,10 @@ std::expected<float, StarException> light_level(
 
     float const environmentIntensity = sky->environment_light().to_rgb_f().sum() / 3.0f;
     float const undergroundLevel = worldTemplate->underground_level();
-    auto materials = root.material_database();
+    auto materials = content.get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
-    auto liquids = root.liquids_database();
+    auto liquids = content.get<LiquidsDatabase>();
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
 

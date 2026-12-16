@@ -15,6 +15,7 @@ import star.player;
 import star.player_companions;
 import star.player_lua_bindings;
 import star.root;
+import star.image_metadata_database;
 import star.status_controller_lua_bindings;
 import star.string;
 import star.uuid;
@@ -118,7 +119,7 @@ std::expected<std::shared_ptr<Companion const>, StarException> Companion::create
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         if (!(*entries)->empty()) {
-            auto metadata = root.image_metadata_database();
+            auto metadata = root.content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             portrait.reserve((*entries)->size());
@@ -144,7 +145,7 @@ Companion::refresh_portrait_(Root& root) const {
     // This source already decoded successfully. Refresh only the drawables
     // whose centering can change when the image resources are reloaded.
     auto entries = *(*json_.find("portrait"))->get().array_ptr();
-    auto metadata = root.image_metadata_database();
+    auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     List<Drawable> refreshed;

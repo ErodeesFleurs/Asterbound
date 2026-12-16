@@ -59,7 +59,7 @@ const GameTestRegistration STORAGE_ROUND_TRIP(
     "BiomePlacement", "ConfigAndStoragePreserveModesSeedsAndPlacement", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets) << assets.error().what();
-        auto database = fixture.root().object_database();
+        auto database = fixture.root().content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto names = (*database)->all_objects();
         ASSERT_FALSE(names.empty());
@@ -283,10 +283,10 @@ const GameTestRegistration LAYOUT_GEOMETRY(
     [](GameTest& fixture) {
         auto& root = fixture.root();
         auto cell = WorldRegion().to_json();
-        JsonArray legacyLayers{
-            layer_record(0, JsonArray{0, 32, 32, 64}, JsonArray{cell, cell, cell, cell, cell}),
-            layer_record(64, {}, JsonArray{cell}),
-            layer_record(64, {}, JsonArray{cell})};
+        JsonArray legacyLayers{layer_record(0, JsonArray{0, 32, 32, 64},
+                                            JsonArray{cell, cell, cell, cell, cell}),
+                               layer_record(64, {}, JsonArray{cell}),
+                               layer_record(64, {}, JsonArray{cell})};
         auto stored = layout_record(legacyLayers);
         auto legacy = WorldLayout::create(root, stored);
         ASSERT_TRUE(legacy) << legacy.error().what();
@@ -301,19 +301,18 @@ const GameTestRegistration LAYOUT_GEOMETRY(
             ASSERT_TRUE(invalid);
             EXPECT_FALSE(WorldLayout::create(root, *invalid));
         }
-        for (auto const& badLayers : {
-                 JsonArray{layer_record(0, {}, {})},
-                 JsonArray{layer_record(0, JsonArray{12}, JsonArray{cell})},
-                 JsonArray{layer_record(0, {}, JsonArray{cell, cell})},
-                 JsonArray{layer_record(0, JsonArray{-1}, JsonArray{cell, cell})},
-                 JsonArray{layer_record(0, JsonArray{65}, JsonArray{cell, cell})},
-                 JsonArray{layer_record(0, JsonArray{4294967296LL}, JsonArray{cell, cell})},
-                 JsonArray{layer_record(0, JsonArray{12.5}, JsonArray{cell, cell})},
-                 JsonArray{layer_record(0, JsonArray{32, 31}, JsonArray{cell, cell, cell})},
-                 JsonArray{layer_record(1, {}, JsonArray{cell}),
-                           layer_record(0, {}, JsonArray{cell})},
-                 JsonArray{layer_record(-1, {}, JsonArray{cell})},
-                 JsonArray{layer_record(65, {}, JsonArray{cell})}}) {
+        for (auto const& badLayers :
+             {JsonArray{layer_record(0, {}, {})},
+              JsonArray{layer_record(0, JsonArray{12}, JsonArray{cell})},
+              JsonArray{layer_record(0, {}, JsonArray{cell, cell})},
+              JsonArray{layer_record(0, JsonArray{-1}, JsonArray{cell, cell})},
+              JsonArray{layer_record(0, JsonArray{65}, JsonArray{cell, cell})},
+              JsonArray{layer_record(0, JsonArray{4294967296LL}, JsonArray{cell, cell})},
+              JsonArray{layer_record(0, JsonArray{12.5}, JsonArray{cell, cell})},
+              JsonArray{layer_record(0, JsonArray{32, 31}, JsonArray{cell, cell, cell})},
+              JsonArray{layer_record(1, {}, JsonArray{cell}), layer_record(0, {}, JsonArray{cell})},
+              JsonArray{layer_record(-1, {}, JsonArray{cell})},
+              JsonArray{layer_record(65, {}, JsonArray{cell})}}) {
             EXPECT_FALSE(WorldLayout::create(root, layout_record(badLayers)));
         }
 
@@ -340,8 +339,9 @@ const GameTestRegistration LAYOUT_IDS(
         initial.backgroundOreSelectorIndexes.push_back(0);
         auto cell = initial.to_json();
         auto load = [&](Json const& encoded) {
-            return WorldLayout::create(
-                fixture.root(), layout_record(JsonArray{layer_record(0, {}, JsonArray{encoded})}));
+            return WorldLayout::create(fixture.root(),
+                                       layout_record(
+                                           JsonArray{layer_record(0, {}, JsonArray{encoded})}));
         };
         auto zero = load(cell);
         ASSERT_TRUE(zero) << zero.error().what();
@@ -403,9 +403,8 @@ const GameTestRegistration LAYOUT_BIOME_CAPACITY(
         ASSERT_TRUE(File::write_file(
             String(R"({"name":"layout-codec-biome","mainBlock":"dirt","subBlocks":["dirt"]})"),
             File::relative_to(overlay, "layout-codec.biome")));
-        ASSERT_TRUE(File::write_file(
-            String(R"({"name":"layout-codec-flat","type":"flatSurface"})"),
-            File::relative_to(overlay, "layout-codec.terrain")));
+        ASSERT_TRUE(File::write_file(String(R"({"name":"layout-codec-flat","type":"flatSurface"})"),
+                                     File::relative_to(overlay, "layout-codec.terrain")));
 
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
@@ -446,7 +445,7 @@ const GameTestRegistration LAYOUT_BIOME_CAPACITY(
         EXPECT_EQ(lastBiome->get()->baseName, "layout-codec-biome");
 
         EXPECT_FALSE((*layout)->add_biome_region(parameters, 42, {48, 16}, "layout-codec-biome",
-                                                "layout-codec-flat", 7));
+                                                 "layout-codec-flat", 7));
         auto afterFailure = (*layout)->to_json();
         ASSERT_TRUE(afterFailure) << afterFailure.error().what();
         EXPECT_EQ(*afterFailure, *beforeFailure);
@@ -625,7 +624,7 @@ const GameTestRegistration TERRESTRIAL_PARAMETER_GENERATION(
                       static_random_double(SEED, "ThreatLevel") * (8.3f - 1.2f) + 1.2f)));
         EXPECT_EQ(layer.dungeons, (StringList{"one", "two", "one"}));
 
-        auto liquids = (*root)->liquids_database();
+        auto liquids = (*root)->content().get<LiquidsDatabase>();
         ASSERT_TRUE(liquids) << liquids.error().what();
         auto water = (*liquids)->liquid_id("water");
         auto lava = (*liquids)->liquid_id("lava");
@@ -821,21 +820,21 @@ void check_plant_root_adjustment(GameTest& fixture, bool dungeonPlacement) {
     auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
     auto overlay = File::relative_to(*directory, "assets");
     ASSERT_TRUE(File::create_directory(overlay));
-    ASSERT_TRUE(File::write_file(
-        String(R"({"name":"root-adjustment-bush","ephemeral":false,"mods":[""],
+    ASSERT_TRUE(
+        File::write_file(String(R"({"name":"root-adjustment-bush","ephemeral":false,"mods":[""],
                    "shapes":[{"base":"root-adjustment-bush.png"}]})"),
-        File::relative_to(overlay, "root-adjustment-bush.bush")));
-    ASSERT_TRUE(File::write_file(
-        String(R"([{"op":"add","path":"/biomeTransitionThreshold","value":0}])"),
-        File::relative_to(overlay, "world_template.config.patch")));
+                         File::relative_to(overlay, "root-adjustment-bush.bush")));
+    ASSERT_TRUE(
+        File::write_file(String(R"([{"op":"add","path":"/biomeTransitionThreshold","value":0}])"),
+                         File::relative_to(overlay, "world_template.config.patch")));
     Image image(3 * TILE_PIXELS, TILE_PIXELS, PixelFormat::RGBA32);
     for (unsigned y = 0; y < image.height(); ++y)
         for (unsigned x = 0; x < image.width(); ++x)
             ASSERT_TRUE(image.set(x, y, Vec4B{120, 80, 40, 255}));
     Buffer png;
     ASSERT_TRUE(image.write_png(fixture.root().logger(), png));
-    ASSERT_TRUE(File::write_file(png.take_data(),
-                                 File::relative_to(overlay, "root-adjustment-bush.png")));
+    ASSERT_TRUE(
+        File::write_file(png.take_data(), File::relative_to(overlay, "root-adjustment-bush.png")));
 
     auto settings = fixture.root_settings();
     settings.assetSources.push_back(overlay);
@@ -847,21 +846,24 @@ void check_plant_root_adjustment(GameTest& fixture, bool dungeonPlacement) {
     auto rootResult = Root::create(std::move(settings));
     ASSERT_TRUE(rootResult) << rootResult.error().what();
     auto& root = **rootResult;
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     ASSERT_TRUE(materials) << materials.error().what();
     auto dirt = (*materials)->material_id("dirt");
     ASSERT_TRUE(dirt) << dirt.error().what();
     auto assets = root.assets();
     ASSERT_TRUE(assets) << assets.error().what();
 
-    auto bushes = BiomeItemDistribution::create(
-        root,
-        JsonObject{{"type", "bush"},
-                   {"bushes", JsonArray{JsonObject{{"name", "root-adjustment-bush"},
-                                                  {"baseHueShiftMax", 0},
-                                                  {"modHueShiftMax", 0}}}},
-                   {"distribution", JsonObject{{"type", "periodic"}, {"modulus", 32}}}},
-        42);
+    auto bushes =
+        BiomeItemDistribution::create(root,
+                                      JsonObject{{"type", "bush"},
+                                                 {"bushes",
+                                                  JsonArray{
+                                                      JsonObject{{"name", "root-adjustment-bush"},
+                                                                 {"baseHueShiftMax", 0},
+                                                                 {"modHueShiftMax", 0}}}},
+                                                 {"distribution", JsonObject{{"type", "periodic"},
+                                                                             {"modulus", 32}}}},
+                                      42);
     ASSERT_TRUE(bushes) << bushes.error().what();
     auto stored = bushes->to_json();
     ASSERT_TRUE(stored) << stored.error().what();
@@ -889,19 +891,18 @@ void check_plant_root_adjustment(GameTest& fixture, bool dungeonPlacement) {
     // has dirt beneath columns 0 and 2, but a one-tile dip beneath column 1.
     // At the last anchor the dip extends through column 2, outside adjustment.
     JsonObject layer{{"yStart", 0},
-                     {"boundaries", JsonArray{ANCHORS[0], ANCHORS[0] + 2,
-                                              ANCHORS[1], ANCHORS[1] + 2, ANCHORS[2]}},
+                     {"boundaries", JsonArray{ANCHORS[0], ANCHORS[0] + 2, ANCHORS[1],
+                                              ANCHORS[1] + 2, ANCHORS[2]}},
                      {"cells", JsonArray{high, low, high, low, high, low}}};
     auto layout = [&](Biome const& biome) {
         return biome.to_json().and_then([&](Json const& biomeStore) {
-            return WorldLayout::create(root,
-                                       JsonObject{{"worldSize", JsonArray{SIZE[0], SIZE[1]}},
-                                                  {"biomes", JsonArray{biomeStore}},
-                                                  {"terrainSelectors",
-                                                   JsonArray{terrain(Y + 1), terrain(Y - 1)}},
-                                                  {"layers", JsonArray{layer}},
-                                                  {"regionBlending", 1},
-                                                  {"playerStartSearchRegions", JsonArray{}}});
+            return WorldLayout::create(root, JsonObject{{"worldSize", JsonArray{SIZE[0], SIZE[1]}},
+                                                        {"biomes", JsonArray{biomeStore}},
+                                                        {"terrainSelectors",
+                                                         JsonArray{terrain(Y + 1), terrain(Y - 1)}},
+                                                        {"layers", JsonArray{layer}},
+                                                        {"regionBlending", 1},
+                                                        {"playerStartSearchRegions", JsonArray{}}});
         });
     };
     Biome biome;
@@ -963,18 +964,17 @@ void check_plant_root_adjustment(GameTest& fixture, bool dungeonPlacement) {
             auto tile = world.get_server_tile(pos + Vec2I{dx, -1});
             ASSERT_TRUE(tile) << tile.error().what();
             EXPECT_EQ(tile->get().foreground, accepted || dx == 0 ? *dirt : EMPTY_MATERIAL_ID);
-            EXPECT_EQ(tile->get().rootSource,
-                      accepted ? std::optional{pos} : std::nullopt);
+            EXPECT_EQ(tile->get().rootSource, accepted ? std::optional{pos} : std::nullopt);
         }
     }
 }
 
-const GameTestRegistration DUNGEON_PLANT_ROOTS(
-    "BiomePlacement", "DungeonPlantAdjustsLocalRootsOnly",
-    [](GameTest& fixture) { check_plant_root_adjustment(fixture, true); });
+const GameTestRegistration
+    DUNGEON_PLANT_ROOTS("BiomePlacement", "DungeonPlantAdjustsLocalRootsOnly",
+                        [](GameTest& fixture) { check_plant_root_adjustment(fixture, true); });
 
-const GameTestRegistration NATURAL_PLANT_ROOTS(
-    "BiomePlacement", "NaturalPlantAdjustsLocalRootsOnly",
-    [](GameTest& fixture) { check_plant_root_adjustment(fixture, false); });
+const GameTestRegistration
+    NATURAL_PLANT_ROOTS("BiomePlacement", "NaturalPlantAdjustsLocalRootsOnly",
+                        [](GameTest& fixture) { check_plant_root_adjustment(fixture, false); });
 
 }  // namespace

@@ -12,6 +12,7 @@ import star.list;
 import star.player;
 import star.player_codexes;
 import star.root;
+import star.image_metadata_database;
 import star.string;
 import star.swingable_item;
 import star.tool_user_entity;
@@ -52,7 +53,7 @@ CodexItem::create(Root& root, Json const& config, String const& directory, Json 
     });
     if (!iconPath)
         return std::unexpected(std::move(iconPath.error()));
-    auto metadata = root.image_metadata_database();
+    auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto icon = Drawable::make_image(**metadata, *iconPath, 1.0f, true, Vec2F());

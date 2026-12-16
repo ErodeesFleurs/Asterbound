@@ -15,7 +15,8 @@ import star.vector;
 import star.game_types;
 
 namespace Star {
-class Root;
+class Assets;
+class ContentRuntime;
 
 class World;
 class Item;
@@ -31,9 +32,15 @@ struct TreasureExceptionTag {
 using TreasureException = StarError<TreasureExceptionTag, StarException>;
 
 class TreasureDatabase {
+    struct ConstructionKey {
+        explicit ConstructionKey() = default;
+    };
 public:
-    [[nodiscard]]
-    static std::expected<std::shared_ptr<TreasureDatabase>, StarException> create(Root& root);
+    TreasureDatabase(ConstructionKey, ContentRuntime& content, RandomService& random)
+        : content_(content),
+          random_(random) {}
+    [[nodiscard]] static std::expected<std::shared_ptr<TreasureDatabase>, StarException>
+    create(Assets const& assets, ContentRuntime& content, RandomService& random);
 
     StringList treasure_pools() const;
     bool is_treasure_pool(String const& treasurePool) const;
@@ -75,7 +82,6 @@ public:
     create_treasure_chest(World& world, String const& treasureChestSet, Vec2I const& position,
                           Direction direction, std::uint64_t seed) const;
 private:
-    explicit TreasureDatabase(Root& root) : root_(root) {}
     [[nodiscard]]
     std::expected<List<std::shared_ptr<Item>>, StarException>
     create_treasure_(String const& treasurePool, float level, std::uint64_t seed,
@@ -116,7 +122,8 @@ private:
     };
     using TreasureChestSet = List<TreasureChest>;
 
-    Root& root_;
+    ContentRuntime& content_;
+    RandomService& random_;
     StringMap<TreasurePool> treasurePools_;
     StringMap<TreasureChestSet> treasureChestSets_;
 };

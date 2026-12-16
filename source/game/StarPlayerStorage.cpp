@@ -162,7 +162,7 @@ std::expected<void, StarException> PlayerStorage::initialize_(String const& stor
             }
         }
     } else {
-        auto entityFactory = root_.entity_factory();
+        auto entityFactory = root_.content().get<EntityFactory>();
         if (!entityFactory)
             return std::unexpected(std::move(entityFactory.error()));
         constexpr std::string_view EXTENSION = ".player";
@@ -381,7 +381,7 @@ std::expected<Json, StarException> PlayerStorage::save_player(Player& player) {
     if (player.is_temporary())
         return Json();
 
-    auto entityFactory = root_.entity_factory();
+    auto entityFactory = root_.content().get<EntityFactory>();
     if (!entityFactory)
         return std::unexpected(std::move(entityFactory.error()));
     std::unique_lock locker(mutex_, std::defer_lock);
@@ -504,7 +504,7 @@ PlayerStorage::load_player(StoredPlayerSnapshot const& snapshot) {
             return std::shared_ptr<Player>{};
     }
 
-    auto entityFactory = root_.entity_factory();
+    auto entityFactory = root_.content().get<EntityFactory>();
     if (!entityFactory)
         return std::unexpected(std::move(entityFactory.error()));
     auto loaded = load_validated_player(**entityFactory, uuid, entry->data);
@@ -630,7 +630,8 @@ std::expected<void, StarException> copy_player_backup_if_regular(String const& s
 
 }  // namespace
 
-std::expected<bool, StarException> PlayerStorage::delete_player(StoredPlayerSnapshot const& snapshot) {
+std::expected<bool, StarException>
+PlayerStorage::delete_player(StoredPlayerSnapshot const& snapshot) {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     auto current = savedPlayers_.find_ref(snapshot.uuid_);

@@ -11,8 +11,10 @@ import star.lua;
 import star.format;
 import star.version;
 import star.lua_root;
+import star.resource_graph;
 
 namespace Star {
+class Assets;
 class Root;
 class ItemDatabase;
 
@@ -76,7 +78,7 @@ operator<<(DataStream& ds, VersionedJson const& versionedJson);
 class VersioningDatabase {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<VersioningDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<VersioningDatabase> const& inputs, Root& root);
 
     // Converts the given content Json to a VersionedJson by marking it with the
     // given identifier and the current version configured in the versioning
@@ -111,7 +113,7 @@ public:
                         std::optional<std::reference_wrapper<bool>> migrationUsed) const;
 private:
     explicit VersioningDatabase(Root& root) : root_(root) {}
-    [[nodiscard]] std::expected<void, StarException> init_();
+    [[nodiscard]] std::expected<void, StarException> init_(Assets const& assets);
     struct VersionUpdateScript {
         String script;
         VersionNumber fromVersion;

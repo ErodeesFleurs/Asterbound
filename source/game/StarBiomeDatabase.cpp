@@ -5,6 +5,7 @@ import star.material_types;
 import star.list;
 import star.asset_path;
 import std;
+import star.resource_graph;
 import star.string;
 import star.map;
 import star.format;
@@ -82,7 +83,7 @@ std::expected<void, StarException> visit_ores(Root& root, Json const& config, fl
         return std::unexpected(std::move(distribution.error()));
     if (!*distribution || (*distribution)->get().is_null())
         return {};
-    auto functions = root.function_database();
+    auto functions = root.content().get<FunctionDatabase>();
     if (!functions)
         return std::unexpected(std::move(functions.error()));
     auto function = (*functions)->config_function((*distribution)->get());
@@ -160,22 +161,21 @@ read_placeables(Root& root, MaterialDatabase const& materials, Json const& confi
 
 }  // namespace
 
-std::expected<std::shared_ptr<BiomeDatabase>, StarException> BiomeDatabase::create(Root& root) {
+std::expected<std::shared_ptr<BiomeDatabase>, StarException>
+BiomeDatabase::create(ResourceInputs<BiomeDatabase> const& inputs, Root& root) {
     auto result = std::make_shared<BiomeDatabase>(ConstructionKey{}, root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
+    auto const& assets = inputs.get<Assets>();
     auto scanFiles = [&](String const& type, ConfigMap& map) -> std::expected<void, StarException> {
-        auto files = (*assets)->scan_extension(type);
+        auto files = assets.scan_extension(type);
         if (!files)
             return std::unexpected(std::move(files.error()));
-        auto queued = (*assets)->queue_jsons(files->get());
+        auto queued = assets.queue_jsons(files->get());
         if (!queued)
             return std::unexpected(std::move(queued.error()));
         for (auto const& file : files->get()) {
             auto const& path = file.string();
             auto readFile = [&]() -> std::expected<void, StarException> {
-                auto parameters = (*assets)->json(path);
+                auto parameters = assets.json(path);
                 if (!parameters)
                     return std::unexpected(std::move(parameters.error()));
                 if (parameters->is_null())
@@ -192,9 +192,8 @@ std::expected<std::shared_ptr<BiomeDatabase>, StarException> BiomeDatabase::crea
             };
             auto loaded = readFile();
             if (!loaded)
-                return std::unexpected((*assets)->with_asset_context(std::move(loaded.error()),
-                                                                     path,
-                                                                     "Loading biome or weather"));
+                return std::unexpected(assets.with_asset_context(std::move(loaded.error()), path,
+                                                                 "Loading biome or weather"));
         }
         return {};
     };
@@ -342,7 +341,7 @@ BiomeDatabase::create_biome(String const& biomeName, std::uint64_t seed, float v
     auto config = biomes_.find(biomeName);
     if (config == biomes_.end())
         return std::unexpected(BiomeException(Star::format("No such biome '{}'", biomeName)));
-    auto materials = root_.material_database();
+    auto materials = root_.content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     auto parse = [&]() -> std::expected<std::shared_ptr<Biome>, StarException> {

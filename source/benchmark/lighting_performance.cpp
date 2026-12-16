@@ -40,10 +40,10 @@ struct LightingFixture {
 };
 
 std::expected<std::shared_ptr<LightingFixture>, StarException> prepare_lighting(Root& root) {
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
-    auto liquids = root.liquids_database();
+    auto liquids = root.content().get<LiquidsDatabase>();
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
     auto assets = root.assets();

@@ -20,6 +20,7 @@ import star.anchor_types;
 namespace Star {
 
 class Root;
+class ContentRuntime;
 
 // deprecated in favor of explicit shadow color
 enum class FontMode : std::uint8_t { Normal, Shadow };
@@ -161,7 +162,7 @@ private:
 
     void render_primitives_();
 
-    Root& root_;
+    ContentRuntime& content_;
     std::shared_ptr<Renderer> renderer_;
     List<RenderPrimitive> directPrimitives_;
     List<RenderPrimitive> shadowPrimitives_;

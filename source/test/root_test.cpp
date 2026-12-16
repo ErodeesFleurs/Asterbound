@@ -23,6 +23,19 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.ai_database;
+import star.behavior_database;
+import star.damage_database;
+import star.effect_source_database;
+import star.emote_processor;
+import star.entity_factory;
+import star.particle_database;
+import star.projectile_database;
+import star.spawn_type_database;
+import star.stagehand_database;
+import star.tenant_database;
+import star.terrain_database;
+import star.treasure;
 import star.content_runtime;
 import star.task;
 import star.resource_loader;
@@ -763,7 +776,7 @@ TEST(InventorySlotTest, RealLuaSlotConversion) {
 
 const GameTestRegistration DUNGEON_PART_OFFSETS(
     "DungeonPartTest", "OutpostOffsetsMatchOrderedTileEvents", [](GameTest& fixture) {
-        auto definitions = fixture.root().dungeon_definitions();
+        auto definitions = fixture.root().content().get<DungeonDefinitions>();
         ASSERT_TRUE(definitions) << definitions.error().what();
         auto definition = (*definitions)->get("outpost");
         ASSERT_TRUE(definition) << definition.error().what();
@@ -799,43 +812,68 @@ const GameTestRegistration ROOT_ALL("RootTest", "All", [](GameTest& fixture) {
             EXPECT_TRUE(*result);
         };
         ASSERT_NO_FATAL_FAILURE(expectCatalog("assets", root.assets()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("objectDatabase", root.object_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("plant_database", root.plant_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("projectileDatabase", root.projectile_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("monsterDatabase", root.monster_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("npcDatabase", root.npc_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("player_factory", root.player_factory()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("entity_factory", root.entity_factory()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("nameGenerator", root.name_generator()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("itemDatabase", root.item_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("materialDatabase", root.material_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("terrainDatabase", root.terrain_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("biome_database", root.biome_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("liquids_database", root.liquids_database()));
         ASSERT_NO_FATAL_FAILURE(
-            expectCatalog("statusEffectDatabase", root.status_effect_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("damageDatabase", root.damage_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("particle_database", root.particle_database()));
+            expectCatalog("objectDatabase", root.content().get<ObjectDatabase>()));
         ASSERT_NO_FATAL_FAILURE(
-            expectCatalog("effect_source_database", root.effect_source_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("functionDatabase", root.function_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("treasureDatabase", root.treasure_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("dungeonDefinitions", root.dungeon_definitions()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("emote_processor", root.emote_processor()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("species_database", root.species_database()));
+            expectCatalog("plant_database", root.content().get<PlantDatabase>()));
         ASSERT_NO_FATAL_FAILURE(
-            expectCatalog("image_metadata_database", root.image_metadata_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("versioningDatabase", root.versioning_database()));
+            expectCatalog("projectileDatabase", root.content().get<ProjectileDatabase>()));
         ASSERT_NO_FATAL_FAILURE(
-            expectCatalog("questTemplateDatabase", root.quest_template_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("aiDatabase", root.ai_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("techDatabase", root.tech_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("codexDatabase", root.codex_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("stagehand_database", root.stagehand_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("behavior_database", root.behavior_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("tenantDatabase", root.tenant_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("dance_database", root.dance_database()));
-        ASSERT_NO_FATAL_FAILURE(expectCatalog("spawn_type_database", root.spawn_type_database()));
+            expectCatalog("monsterDatabase", root.content().get<MonsterDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("npcDatabase", root.content().get<NpcDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("player_factory", root.content().get<PlayerFactory>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("entity_factory", root.content().get<EntityFactory>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("nameGenerator", root.content().get<PatternedNameGenerator>()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("itemDatabase", root.content().get<ItemDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("materialDatabase", root.content().get<MaterialDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("terrainDatabase", root.content().get<TerrainDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("biome_database", root.content().get<BiomeDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("liquids_database", root.content().get<LiquidsDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("statusEffectDatabase", root.content().get<StatusEffectDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("damageDatabase", root.content().get<DamageDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("particle_database", root.content().get<ParticleDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("effect_source_database", root.content().get<EffectSourceDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("functionDatabase", root.content().get<FunctionDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("treasureDatabase", root.content().get<TreasureDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("dungeonDefinitions", root.content().get<DungeonDefinitions>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("emote_processor", root.content().get<EmoteProcessor>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("species_database", root.content().get<SpeciesDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("image_metadata_database", root.content().get<ImageMetadataDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("versioningDatabase", root.content().get<VersioningDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("questTemplateDatabase", root.content().get<QuestTemplateDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("aiDatabase", root.content().get<AiDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(expectCatalog("techDatabase", root.content().get<TechDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("codexDatabase", root.content().get<CodexDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("stagehand_database", root.content().get<StagehandDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("behavior_database", root.content().get<BehaviorDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("tenantDatabase", root.content().get<TenantDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("dance_database", root.content().get<DanceDatabase>()));
+        ASSERT_NO_FATAL_FAILURE(
+            expectCatalog("spawn_type_database", root.content().get<SpawnTypeDatabase>()));
     };
     ASSERT_NO_FATAL_FAILURE(expectCatalogs("before reload"));
 
@@ -1000,18 +1038,31 @@ const GameTestRegistration CONTENT_PUBLICATION(
         std::weak_ptr<TechDatabase const> retired;
         std::optional<ResourceHandle<TechDatabase>> retained;
         {
+            auto original = root.content().capture();
             auto first = capture();
             ASSERT_TRUE(first) << first.error().what();
             check(*first);
             retained = first->get<TechDatabase>();
             retired = retained->owner();
-            EXPECT_EQ(root.tech_database(), retained->owner());
+            EXPECT_EQ(root.content().get<TechDatabase>(), retained->owner());
             ASSERT_TRUE(root.load_mods({mods[1]}));
             auto second = capture();
             ASSERT_TRUE(second) << second.error().what();
             check(*second);
             check(*first);
             EXPECT_FALSE(first->graph().same_contents(second->graph()));
+            // A transferred view wins over a different ambient generation,
+            // without changing the receiving thread's bindings.
+            auto reader = std::async(std::launch::async, [original, &root] {
+                auto current = root.content().pin();
+                auto previous = original.snapshot<TechDatabase, DanceDatabase>();
+                return std::pair{std::move(previous), root.content().get<TechDatabase>()};
+            });
+            auto [previous, current] = reader.get();
+            ASSERT_TRUE(previous) << previous.error().what();
+            check(*previous);
+            EXPECT_EQ(previous->get<TechDatabase>().owner(), retained->owner());
+            EXPECT_EQ(current, second->get<TechDatabase>().owner());
         }
         auto oldTech = retained->get().require_tech("root-isolation");
         ASSERT_TRUE(oldTech);
@@ -1099,7 +1150,7 @@ const GameTestRegistration CONTENT_PATCH_DELTA(
         auto tech = before->get<TechDatabase>().owner();
         ASSERT_TRUE(write("outside.entry", "{}"));
         ASSERT_TRUE(root.reload_changed({}));
-        EXPECT_EQ(root.tech_database(), tech);
+        EXPECT_EQ(root.content().get<TechDatabase>(), tech);
         ASSERT_TRUE(write("suffix.json", R"({"label":"B"})"));
         ASSERT_TRUE(root.reload_changed({"/SUFFIX.json:label"}));
         auto updated = capture();
@@ -1141,19 +1192,19 @@ const GameTestRegistration CONTENT_PATCH_DELTA(
         // A replacement must remove obsolete reverse edges, not only append new reads.
         ASSERT_TRUE(write("suffix.json", R"({"label":"D"})"));
         ASSERT_TRUE(root.reload_changed({"/suffix.json"}));
-        EXPECT_EQ(root.tech_database(), amended->get<TechDatabase>().owner());
+        EXPECT_EQ(root.content().get<TechDatabase>(), amended->get<TechDatabase>().owner());
         ASSERT_TRUE(File::remove(patch));
         ASSERT_TRUE(root.reload_changed({}));
         auto plain = capture();
         ASSERT_TRUE(plain);
         check(*plain, "first");
-        EXPECT_EQ(root.dance_database(), dance);
+        EXPECT_EQ(root.content().get<DanceDatabase>(), dance);
         auto publication = root.assets_generation();
         EXPECT_FALSE(root.reload_changed({"not-a-virtual-path"}));
         EXPECT_EQ(root.assets_generation(), publication);
-        EXPECT_EQ(root.tech_database(), plain->get<TechDatabase>().owner());
+        EXPECT_EQ(root.content().get<TechDatabase>(), plain->get<TechDatabase>().owner());
         ASSERT_TRUE(root.reload());
-        auto replaced = root.dance_database();
+        auto replaced = root.content().get<DanceDatabase>();
         ASSERT_TRUE(replaced);
         EXPECT_NE(*replaced, dance);
     });
@@ -1253,7 +1304,7 @@ const GameTestRegistration CONTENT_ROLLBACK(
         EXPECT_EQ((*progress.report)[ResourceKey::TechDatabase].status, ResourceLoadStatus::Failed);
         EXPECT_FALSE(listener->consume());
         EXPECT_EQ(root.assets_generation(), before->generation().publication);
-        EXPECT_EQ(root.tech_database(), before->get<TechDatabase>().owner());
+        EXPECT_EQ(root.content().get<TechDatabase>(), before->get<TechDatabase>().owner());
         EXPECT_EQ(before->assets().json("/root-isolation.config:owner"), Json("before"));
         EXPECT_FALSE(root.hot_reload());
         EXPECT_FALSE(root.reload());
@@ -1270,7 +1321,7 @@ const GameTestRegistration CONTENT_ROLLBACK(
         auto old =
             std::async(std::launch::async, [retained] { return retained.get<TechDatabase>(); });
         EXPECT_EQ(old.get(), before->get<TechDatabase>().owner());
-        auto now = root.tech_database();
+        auto now = root.content().get<TechDatabase>();
         ASSERT_TRUE(now);
         auto tech = (*now)->require_tech("root-isolation");
         ASSERT_TRUE(tech);
@@ -1292,7 +1343,7 @@ const GameTestRegistration CONTENT_ASYNC(
         auto created = Root::create(std::move(*settings));
         ASSERT_TRUE(created);
         auto& root = **created;
-        ASSERT_TRUE(root.tech_database());
+        ASSERT_TRUE(root.content().get<TechDatabase>());
         auto cold = root.reload_async();
         std::binary_semaphore entered(0), release(0);
         std::atomic<bool> block = true;
@@ -1378,7 +1429,7 @@ const GameTestRegistration CONTENT_LAZY_RETRY(
         ASSERT_TRUE(tech);
         EXPECT_EQ(*tech->get().description, "fixed");
         auto binding = before->bind();
-        EXPECT_FALSE(root.tech_database());
+        EXPECT_FALSE(root.content().get<TechDatabase>());
         EXPECT_EQ(root.assets_generation(), before->generation().publication);
     });
 
@@ -1528,12 +1579,12 @@ const GameTestRegistration STORED_FUNCTION_GENERATIONS(
         auto root = Root::create(std::move(*settings));
         if (!fixture.check(bool(root), root ? "create isolated root" : root.error().what()))
             return;
-        auto first = (*root)->function_database();
+        auto first = (*root)->content().get<FunctionDatabase>();
         if (!fixture.check(bool(first),
                            first ? "load first function catalog generation" : first.error().what()))
             return;
 
-        auto biomes = (*root)->biome_database();
+        auto biomes = (*root)->content().get<BiomeDatabase>();
         if (!fixture.check(bool(biomes), biomes ? "load the biome catalog" : biomes.error().what()))
             return;
         auto ores = (*biomes)->biome_ores("stored-function-registry-biome", 2.9f);
@@ -1614,7 +1665,7 @@ const GameTestRegistration STORED_FUNCTION_GENERATIONS(
         if (!fixture.check(bool(reloaded),
                            reloaded ? "reload isolated root" : reloaded.error().what()))
             return;
-        auto second = (*root)->function_database();
+        auto second = (*root)->content().get<FunctionDatabase>();
         if (!fixture.check(bool(second), second ? "load second function catalog generation"
                                                 : second.error().what()))
             return;
@@ -1864,7 +1915,7 @@ void run_tech_recovery_test(GameTest& fixture, Body&& body) {
         return;
     auto close = make_scope_exit(
         [&] { fixture.check(bool((*world)->close()), "close tech recovery world"); });
-    auto npcs = (*root)->npc_database();
+    auto npcs = (*root)->content().get<NpcDatabase>();
     if (!fixture.check(bool(npcs), "load tech recovery parent catalog"))
         return;
     auto variant = (*npcs)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject{});
@@ -2178,7 +2229,7 @@ expect_isolation_consumers(Root& root, LuaContext& context, String const& owner,
     if (!config)
         return std::unexpected(std::move(config.error()));
     EXPECT_EQ(config->get_string("owner"), owner);
-    auto database = root.tech_database();
+    auto database = root.content().get<TechDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto tech = (*database)->require_tech("root-isolation");
@@ -2311,11 +2362,11 @@ const GameTestRegistration LUA_NAME_SEED(
         auto created = Root::create(std::move(*settings));
         ASSERT_TRUE(created) << created.error().what();
         auto& root = **created;
-        auto species = root.species_database();
+        auto species = root.content().get<SpeciesDatabase>();
         ASSERT_TRUE(species) << species.error().what();
         auto human = (*species)->species("human");
         ASSERT_TRUE(human) << human.error().what();
-        auto generator = root.name_generator();
+        auto generator = root.content().get<PatternedNameGenerator>();
         ASSERT_TRUE(generator) << generator.error().what();
         auto lua = isolation_lua(root);
         ASSERT_TRUE(lua) << lua.error().what();
@@ -2649,7 +2700,7 @@ const GameTestRegistration MISSING_DEATH_BURST(
         ASSERT_TRUE((*universe)->warp_player(ClientShipWorldId(*uuid)));
         auto world = (*universe)->world_client();
         ASSERT_EQ(world->disable_death_drops(), false);
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto created = (*factory)->create();
         ASSERT_TRUE(created);
@@ -2660,7 +2711,7 @@ const GameTestRegistration MISSING_DEATH_BURST(
         player->set_universe_client(std::ref(*client));
         ASSERT_TRUE(player->finalize_creation());
         ASSERT_TRUE(player->set_mode_type(PlayerMode::Hardcore));
-        auto items = root.item_database();
+        auto items = root.content().get<ItemDatabase>();
         ASSERT_TRUE(items);
         auto descriptor = ItemDescriptor::create("dirtmaterial", 1);
         ASSERT_TRUE(descriptor);
@@ -2812,8 +2863,8 @@ const GameTestRegistration DEATH_DROP_WORLD(
                            "enter the enabled ship world"))
             return;
         auto world = (*universe)->world_client();
-        auto factory = (*root)->player_factory();
-        auto database = (*root)->item_database();
+        auto factory = (*root)->content().get<PlayerFactory>();
+        auto database = (*root)->content().get<ItemDatabase>();
         if (!fixture.check(world->disable_death_drops() == false && factory && database,
                            "load enabled-world player and item catalogs"))
             return;
@@ -2970,7 +3021,7 @@ const GameTestRegistration VANISHED_WARP_TARGET(
         // then removeClient erases it before addClient resolves the unique target.
         String const targetId = "temporary-warp-regression";
         SpawnTarget const target = SpawnTargetUniqueEntity(targetId);
-        auto objects = fixture.root().object_database();
+        auto objects = fixture.root().content().get<ObjectDatabase>();
         ASSERT_TRUE(objects);
         auto object =
             (*objects)->create_object("stoneteleporter",
@@ -3048,7 +3099,7 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         auto inputCallbacks = lua_bindings::make_input_callbacks(**input);
         ASSERT_TRUE(inputCallbacks) << inputCallbacks.error().what();
         ASSERT_TRUE((*universe)->set_lua_callbacks("input", *inputCallbacks));
-        auto players = root.player_factory();
+        auto players = root.content().get<PlayerFactory>();
         ASSERT_TRUE(players) << players.error().what();
         auto player = (*players)->create();
         ASSERT_TRUE(player) << player.error().what();
@@ -3085,7 +3136,7 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         world.set_client_window({60, 60, 70, 70});
         world.set_full_bright(true);
 
-        auto objects = root.object_database();
+        auto objects = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects) << objects.error().what();
         Vec2I const target{66, 64};
         auto tiles = std::make_shared<TileArrayUpdatePacket>();
@@ -3174,7 +3225,7 @@ const GameTestRegistration TILE_ARRAY_PATCH_AND_RESEND(
         auto world = (*universe)->world_client();
         ASSERT_TRUE(world && world->in_world());
 
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -3295,7 +3346,7 @@ const GameTestRegistration PREDICTION_LIQUID_UPDATE(
         ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
         auto world = (*universe)->world_client();
         ASSERT_TRUE(world);
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -3387,7 +3438,7 @@ const GameTestRegistration FAILED_TILE_EDIT_PREDICTION(
         auto world = (*universe)->world_client();
         ASSERT_TRUE(world);
         ASSERT_FALSE(world->is_headless());
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -4561,7 +4612,7 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         auto root = Root::create(std::move(*settings));
         if (!check_dungeon_part_result(fixture, root, "create isolated TMX root"))
             return;
-        auto definitions = (*root)->dungeon_definitions();
+        auto definitions = (*root)->content().get<DungeonDefinitions>();
         if (!check_dungeon_part_result(fixture, definitions, "open dungeon definitions"))
             return;
         auto definition = (*definitions)->get("part-plan");
@@ -5321,7 +5372,7 @@ const GameTestRegistration STATISTICS_ACHIEVEMENT_INDEX(
             return;
         String loser = *winner == "alpha" ? String("beta") : String("alpha");
 
-        auto loaded = (*root)->statistics_database();
+        auto loaded = (*root)->content().get<StatisticsDatabase>();
         if (!check_statistics_result(loaded, "register statistics index"))
             return;
         auto const& database = **loaded;
@@ -5474,7 +5525,7 @@ const GameTestRegistration STATISTICS_CATALOG_SNAPSHOT(
 
         if (!check_statistics_result(writeGeneration(1), "write original statistics generation"))
             return;
-        auto original = (*root)->statistics_database();
+        auto original = (*root)->content().get<StatisticsDatabase>();
         if (!check_statistics_result(original, "register original statistics generation"))
             return;
         expectEntry(**original, "warm", 1);
@@ -5503,7 +5554,7 @@ const GameTestRegistration STATISTICS_CATALOG_SNAPSHOT(
                                      "write replacement statistics generation") ||
             !check_statistics_result((*root)->hot_reload(), "hot reload statistics assets"))
             return;
-        auto hotCatalog = (*root)->statistics_database();
+        auto hotCatalog = (*root)->content().get<StatisticsDatabase>();
         if (!check_statistics_result(hotCatalog, "retrieve catalog after hot reload"))
             return;
         fixture.check(*hotCatalog != *original, "hot reload replaces the active catalog");
@@ -5521,7 +5572,7 @@ const GameTestRegistration STATISTICS_CATALOG_SNAPSHOT(
 
         if (!check_statistics_result((*root)->reload(), "fully reload statistics resources"))
             return;
-        auto replacement = (*root)->statistics_database();
+        auto replacement = (*root)->content().get<StatisticsDatabase>();
         if (!check_statistics_result(replacement, "register replacement statistics generation"))
             return;
         fixture.check(*replacement != *original, "full reload publishes a different catalog");
@@ -5577,7 +5628,7 @@ const GameTestRegistration STATISTICS_CATALOG_LAZY_ERRORS(
 
         if (!check_statistics_result((*root)->load_mods({oldMods}), "load original provider"))
             return;
-        auto original = (*root)->statistics_database();
+        auto original = (*root)->content().get<StatisticsDatabase>();
         if (!check_statistics_result(original, "register catalog lazily despite invalid scripts"))
             return;
         fixture.check((*original)->achievement_count() == 1u,
@@ -5609,7 +5660,7 @@ const GameTestRegistration STATISTICS_CATALOG_LAZY_ERRORS(
         if (!check_statistics_result((*root)->load_mods({newMods}),
                                      "replace the asset provider through full reload"))
             return;
-        auto replacement = (*root)->statistics_database();
+        auto replacement = (*root)->content().get<StatisticsDatabase>();
         if (!check_statistics_result(replacement, "register replacement provider catalog"))
             return;
         fixture.check(*original != *replacement, "provider reload publishes a different catalog");
@@ -6151,7 +6202,7 @@ const GameTestRegistration STATUS_CATALOG_INVALID(
                     !check_status_catalog_result(root.reload(),
                                                  "reload isolated status effect assets"))
                     return;
-                auto catalog = root.status_effect_database();
+                auto catalog = root.content().get<StatusEffectDatabase>();
                 if (fixture.check(!catalog,
                                   Star::format("Reject malformed status effect: {}", content)))
                     check_status_catalog_error(fixture, catalog.error(), overlay,
@@ -6170,7 +6221,7 @@ const GameTestRegistration STATUS_CATALOG_DUPLICATE(
                                       R"({"name":"duplicate-catalog-probe"})"},
                                  },
                                  [&](Root& root, String const& overlay) {
-                                     auto catalog = root.status_effect_database();
+                                     auto catalog = root.content().get<StatusEffectDatabase>();
                                      if (!fixture.check(!catalog, "duplicate status effects fail "
                                                                   "the entire catalog"))
                                          return;
@@ -6200,7 +6251,7 @@ const GameTestRegistration STATUS_CATALOG_DELTA(
                  String(Star::format(R"({{"name":"max","scriptDelta":{}}})", MAXIMUM))},
             },
             [&](Root& root, String const& overlay) {
-                auto catalog = root.status_effect_database();
+                auto catalog = root.content().get<StatusEffectDatabase>();
                 if (!check_status_catalog_result(catalog, "load valid script deltas"))
                     return;
                 for (auto const& [name, expectedDelta] :
@@ -6247,7 +6298,7 @@ const GameTestRegistration STATUS_CATALOG_EXPORT(
       })"},
             },
             [&](Root& root, String const&) {
-                auto catalog = root.status_effect_database();
+                auto catalog = root.content().get<StatusEffectDatabase>();
                 if (!check_status_catalog_result(catalog, "load effect definitions"))
                     return;
                 auto defaults = (*catalog)->unique_effect_config("defaults");
@@ -6348,7 +6399,7 @@ const GameTestRegistration STATUS_CATALOG_MISSING(
             auto sink = std::make_shared<MissingEffectLogSink>();
             sink->set_level(LogLevel::Debug);
             root.logger().add_sink(sink);
-            auto catalog = root.status_effect_database();
+            auto catalog = root.content().get<StatusEffectDatabase>();
             if (!check_status_catalog_result(catalog, "load empty status effect catalog"))
                 return;
             UniqueStatusEffect const missing = "missing-catalog-probe";
@@ -6415,8 +6466,8 @@ const GameTestRegistration STATUS_LUA_CODEC(
         auto root = Root::create(std::move(*settings));
         if (!check_status_catalog_result(root, "create isolated status Lua Root"))
             return;
-        auto players = (*root)->player_factory();
-        auto objects = (*root)->object_database();
+        auto players = (*root)->content().get<PlayerFactory>();
+        auto objects = (*root)->content().get<ObjectDatabase>();
         if (!check_status_catalog_result(players, "load player factory") ||
             !check_status_catalog_result(objects, "load object database"))
             return;
@@ -6604,7 +6655,7 @@ const GameTestRegistration STATUS_LIFECYCLE(
         auto world = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*storage));
         ASSERT_TRUE(world) << world.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto npcs = (*root)->npc_database();
+        auto npcs = (*root)->content().get<NpcDatabase>();
         ASSERT_TRUE(npcs) << npcs.error().what();
         auto variant = (*npcs)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject{});
         ASSERT_TRUE(variant) << variant.error().what();
@@ -7162,7 +7213,7 @@ const GameTestRegistration VERSIONING_VERSION_BOUNDS(
                                         "function update(s) return s .. 'sub' end"}});
         ASSERT_TRUE(root) << root.error().what();
         {
-            auto database = (*root)->versioning_database();
+            auto database = (*root)->content().get<VersioningDatabase>();
             ASSERT_TRUE(database) << database.error().what();
             auto zero = (*database)->make_current_versioned_json("Zero", Json(""));
             ASSERT_TRUE(zero) << zero.error().what();
@@ -7185,7 +7236,7 @@ const GameTestRegistration VERSIONING_VERSION_BOUNDS(
             ASSERT_TRUE(File::write_file(source, path));
             auto rejected = (*root)->reload();
             ASSERT_FALSE(rejected);
-            ASSERT_TRUE((*root)->versioning_database());
+            ASSERT_TRUE((*root)->content().get<VersioningDatabase>());
             auto message = std::string_view(rejected.error().what());
             EXPECT_TRUE(message.contains(relativePath.utf8())) << message;
             EXPECT_TRUE(message.contains("4294967296")) << message;
@@ -7239,7 +7290,7 @@ const GameTestRegistration VERSIONING_MIGRATIONS(
       end
     )"}});
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->versioning_database();
+        auto database = (*root)->content().get<VersioningDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto const& versions = **database;
         VersionedJson old{"Chain", 0, "", {{"removed-mod", 17}}};
@@ -7349,7 +7400,7 @@ const GameTestRegistration VERSIONING_MIGRATION_SCOPE(
       end
     )LUA"}});
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->versioning_database();
+        auto database = (*root)->content().get<VersioningDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto const& versions = **database;
         auto nested = VersionedJson::write_file({"Nested", 0, "nested", {}},
@@ -7526,7 +7577,7 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
         auto root = Root::create(std::move(*settings));
         if (!fixture.check(root.has_value(), "create isolated Root"))
             return;
-        auto catalog = (*root)->quest_template_database();
+        auto catalog = (*root)->content().get<QuestTemplateDatabase>();
         if (!fixture.check(catalog.has_value(), "load first template catalog"))
             return;
 
@@ -7576,7 +7627,7 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
                                bool((*root)->reload()),
                            "publish second generation"))
             return;
-        auto reloaded = (*root)->quest_template_database();
+        auto reloaded = (*root)->content().get<QuestTemplateDatabase>();
         if (!fixture.check(reloaded.has_value(), "load second template catalog"))
             return;
         auto current = (*reloaded)->find_quest_template("catalog-probe");
@@ -7598,7 +7649,7 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
                            "write malformed catalog generation"))
             return;
         auto invalid = (*root)->reload();
-        EXPECT_EQ((*root)->quest_template_database(), *reloaded);
+        EXPECT_EQ((*root)->content().get<QuestTemplateDatabase>(), *reloaded);
         if (!fixture.check(!invalid, "reject catalog with unrepresentable update interval"))
             return;
         auto const& summary = invalid.error().diagnostic_summary();
@@ -7634,7 +7685,7 @@ const GameTestRegistration
               R"JSON({"name":"borrowed-null-shape","shapes":[null]})JSON"}}));
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->plant_database();
+        auto database = (*root)->content().get<PlantDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         for (auto const& name : {"borrowed-no-mods", "borrowed-null-mods"}) {
             auto variant =
@@ -7732,7 +7783,7 @@ const GameTestRegistration PLANT_CATALOG_VARIANTS(
         auto firstObject = firstSettings->object_ptr();
         ASSERT_TRUE(firstObject) << firstObject.error().what();
 
-        auto database = (*root)->plant_database();
+        auto database = (*root)->content().get<PlantDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto const& catalog = **database;
         auto winningDirectory = AssetPath::directory(first->string());
@@ -7831,9 +7882,9 @@ const GameTestRegistration GENDER_NAME_RULES(
         ASSERT_TRUE(written) << written.error().what();
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto species = (*root)->species_database();
+        auto species = (*root)->content().get<SpeciesDatabase>();
         ASSERT_TRUE(species) << species.error().what();
-        auto npcs = (*root)->npc_database();
+        auto npcs = (*root)->content().get<NpcDatabase>();
         ASSERT_TRUE(npcs) << npcs.error().what();
 
         auto generateNpc = [&](std::uint64_t seed, JsonObject overrides) {
@@ -7888,7 +7939,7 @@ const GameTestRegistration GENDER_NAME_RULES(
 
 const GameTestRegistration
     NPC_EQUIPMENT_BOUNDARIES("RootTest", "NpcEquipmentBoundaries", [](GameTest& fixture) {
-        auto database = fixture.root().npc_database();
+        auto database = fixture.root().content().get<NpcDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto overrides = Json::parse_json(R"JSON({
     "levelVariance":[0,0], "npcname":"Borrowed", "matchColorIndices":true,
@@ -7985,7 +8036,7 @@ const GameTestRegistration NPC_INHERITANCE_AND_LEGACY_VARIANT(
         ASSERT_TRUE(written) << written.error().what();
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->npc_database();
+        auto database = (*root)->content().get<NpcDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto const& catalog = **database;
         for (String const& name : StringList{"npc-cycle-a", "npc-cycle-tail", "npc-self-cycle"}) {
@@ -8051,7 +8102,7 @@ const GameTestRegistration NPC_INHERITANCE_AND_LEGACY_VARIANT(
 
 const GameTestRegistration
     MONSTER_NUMERIC_FIELDS("RootTest", "MonsterNumericFieldBounds", [](GameTest& fixture) {
-        auto database = fixture.root().monster_database();
+        auto database = fixture.root().content().get<MonsterDatabase>();
         if (!fixture.check(bool(database), "load monster catalog"))
             return;
         auto variant = [&](String const& field, Json value) {
@@ -8071,7 +8122,7 @@ const GameTestRegistration
 
 const GameTestRegistration
     MONSTER_DROP_POOL_BOUNDARIES("RootTest", "MonsterDropPoolBoundaries", [](GameTest& fixture) {
-        auto database = fixture.root().monster_database();
+        auto database = fixture.root().content().get<MonsterDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto pool = Json(JsonObject{{"default", "borrowed-pool"}, {"fire", "borrowed-fire-pool"}});
         for (auto const& config :
@@ -8152,7 +8203,7 @@ const GameTestRegistration
     })JSON"}}));
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->monster_database();
+        auto database = (*root)->content().get<MonsterDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto selectedBody = [](String const& name) {
             return JsonObject{{"selectedParts", JsonObject{{"body", name}}}};
@@ -8248,7 +8299,7 @@ const GameTestRegistration
     })JSON"}}));
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->monster_database();
+        auto database = (*root)->content().get<MonsterDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto& monsters = **database;
         constexpr std::uint64_t SEED = 0x8123456789abcdef;
@@ -8373,7 +8424,7 @@ const GameTestRegistration
                 duplicateFile = file.string();
         }
         ASSERT_FALSE(duplicateFile.empty());
-        auto database = (*root)->monster_database();
+        auto database = (*root)->content().get<MonsterDatabase>();
         ASSERT_FALSE(database);
         auto message = std::string_view(database.error().what());
         EXPECT_NE(message.find(Star::format("Error loading monster part '{}'", duplicateFile)),
@@ -8857,9 +8908,9 @@ const GameTestRegistration
                 ASSERT_TRUE(assetsA) << assetsA.error().what();
                 auto assetsB = rootB->assets();
                 ASSERT_TRUE(assetsB) << assetsB.error().what();
-                auto databaseA = rootA->tech_database();
+                auto databaseA = rootA->content().get<TechDatabase>();
                 ASSERT_TRUE(databaseA) << databaseA.error().what();
-                auto databaseB = rootB->tech_database();
+                auto databaseB = rootB->content().get<TechDatabase>();
                 ASSERT_TRUE(databaseB) << databaseB.error().what();
                 ASSERT_TRUE(write_isolation_assets(overlayA, "A-reloaded"));
                 ASSERT_TRUE(write_isolation_assets(overlayB, "B-reloaded"));
@@ -8871,11 +8922,11 @@ const GameTestRegistration
                 EXPECT_TRUE(luaB->script_loaded("/root-isolation.lua"));
                 auto reloadedAssetsA = rootA->assets();
                 ASSERT_TRUE(reloadedAssetsA) << reloadedAssetsA.error().what();
-                auto reloadedDatabaseA = rootA->tech_database();
+                auto reloadedDatabaseA = rootA->content().get<TechDatabase>();
                 ASSERT_TRUE(reloadedDatabaseA) << reloadedDatabaseA.error().what();
                 auto retainedAssetsB = rootB->assets();
                 ASSERT_TRUE(retainedAssetsB) << retainedAssetsB.error().what();
-                auto retainedDatabaseB = rootB->tech_database();
+                auto retainedDatabaseB = rootB->content().get<TechDatabase>();
                 ASSERT_TRUE(retainedDatabaseB) << retainedDatabaseB.error().what();
                 EXPECT_NE(reloadedAssetsA->get(), assetsA->get());
                 EXPECT_NE(*reloadedDatabaseA, *databaseA);
@@ -8993,7 +9044,7 @@ const GameTestRegistration
         ASSERT_TRUE(
             (*world)->generate_region(RectI::with_size(origin - Vec2I(24, 5), Vec2I(48, 10))));
 
-        auto database = root.monster_database();
+        auto database = root.content().get<MonsterDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto variant =
             (*database)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
@@ -9037,7 +9088,7 @@ const GameTestRegistration
         variant->damageTeamType = TeamType::Enemy;
         variant->damageTeam = 4;
 
-        auto functions = root.function_database();
+        auto functions = root.content().get<FunctionDatabase>();
         ASSERT_TRUE(functions) << functions.error().what();
         auto power = (*functions)->function(variant->powerLevelFunction);
         ASSERT_TRUE(power) << power.error().what();
@@ -9170,7 +9221,7 @@ const GameTestRegistration
         std::array clearSegments{Segment{Line2F({0, 0}, {18, 0}), {2, 1}}};
         ASSERT_NO_FATAL_FAILURE(checkSources(*sources, clearSegments, STATUS_POWER, false));
 
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -9296,11 +9347,11 @@ const GameTestRegistration
 
         auto root = Root::create(std::move(*settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->monster_database();
+        auto database = (*root)->content().get<MonsterDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
-        auto metadata = (*root)->image_metadata_database();
+        auto metadata = (*root)->content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata) << metadata.error().what();
 
         auto checkPortrait = [&](std::expected<List<Drawable>, StarException> const& portrait,
@@ -9406,7 +9457,7 @@ const GameTestRegistration
         ASSERT_TRUE(
             File::write_file(String(R"JSON({"name":"default","swaps":[]})JSON"), *defaultPath));
         ASSERT_TRUE((*root)->reload());
-        auto reloaded = (*root)->monster_database();
+        auto reloaded = (*root)->content().get<MonsterDatabase>();
         ASSERT_TRUE(reloaded) << reloaded.error().what();
         for (auto const& swaps : {JsonObject{{"ff0000", "ff00ff"}}, JsonObject{}}) {
             auto missing = (*reloaded)->monster_variant("appearance-probe", 53,
@@ -9442,7 +9493,7 @@ const GameTestRegistration
     SIMULTANEOUS_WORLD_MATERIALS("RootTest", "SimultaneousWorldMaterials", [](GameTest& fixture) {
         // Select a genuinely unused real ID, rather than assuming a mod collection
         // leaves a hard-coded material slot free.
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         MaterialId material = 0;
         while (material < FIRST_META_MATERIAL_ID && (*materials)->is_valid_material_id(material))
@@ -9488,9 +9539,9 @@ const GameTestRegistration
         auto worldB = std::move(*createdWorldB);
         auto closeWorldB = make_scope_exit([&] { EXPECT_TRUE(worldB->close()); });
         {
-            auto materialsA = rootA->material_database();
+            auto materialsA = rootA->content().get<MaterialDatabase>();
             ASSERT_TRUE(materialsA) << materialsA.error().what();
-            auto materialsB = rootB->material_database();
+            auto materialsB = rootB->content().get<MaterialDatabase>();
             ASSERT_TRUE(materialsB) << materialsB.error().what();
             EXPECT_EQ((*materialsA)->material_id("root-isolation"), material);
             EXPECT_EQ((*materialsB)->material_id("root-isolation"), material);
@@ -9554,7 +9605,7 @@ const GameTestRegistration ITEM_SHARED_BUILDER_SEEDS(
         if (!GameTest::check(configuration && (*configuration)->set("itemSeedProbeBuilds", 0),
                              "initializing the Lua build counter"))
             return;
-        auto database = (*root)->item_database();
+        auto database = (*root)->content().get<ItemDatabase>();
         if (!GameTest::check(database.has_value(), "loading the builder fixture item database"))
             return;
         auto validItem = [](std::expected<std::shared_ptr<Item>, StarException> const& result) {
@@ -9763,7 +9814,7 @@ hud_item_bag_slot(Root& root, PlayerInventory const& inventory, std::shared_ptr<
 const GameTestRegistration HUD_INVENTORY_LINKS(
     "HudDomainTest", "InventoryLinksPreserveCursorOwnership", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto created = PlayerInventory::create(root);
         ASSERT_TRUE(created) << created.error().what();
@@ -9878,7 +9929,7 @@ const GameTestRegistration INVENTORY_DISK_RETRY(
     "PlayerInventoryTest", "LateDiskFailureKeepsLiveBagsAndOverflow", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = inventory_transaction_probe(root);
-        auto versioning = root.versioning_database();
+        auto versioning = root.content().get<VersioningDatabase>();
         auto item = ItemDescriptor::create("perfectlygenericitem", 1);
         if (!GameTest::check(inventory && versioning && item,
                              "create a live inventory and versioned item descriptor"))
@@ -10013,7 +10064,7 @@ const GameTestRegistration INVENTORY_NETWORK_RETRY(
         if (!GameTest::check(root.has_value(), "create the isolated root"))
             return;
         auto config = (*root)->configuration();
-        auto database = (*root)->item_database();
+        auto database = (*root)->content().get<ItemDatabase>();
         auto sender = inventory_transaction_probe(**root);
         auto receiver = inventory_transaction_probe(**root);
         if (!GameTest::check(config && database && sender && receiver &&
@@ -10114,7 +10165,7 @@ const GameTestRegistration INVENTORY_NETWORK_RETRY(
 
 const GameTestRegistration PENDING_INTERACTION_COMPLETION(
     "InteractionQueueTest", "PendingAtObservationDeliversOnNextPoll", [](GameTest& fixture) {
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto created = (*factory)->create();
         ASSERT_TRUE(created) << created.error().what();
@@ -10156,7 +10207,7 @@ const GameTestRegistration PENDING_INTERACTION_COMPLETION(
 
 const GameTestRegistration RETRY_INTERACTION_BATCH(
     "InteractionQueueTest", "DiagnosticPreservesSiblingsAndStableOrder", [](GameTest& fixture) {
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto created = (*factory)->create();
         ASSERT_TRUE(created) << created.error().what();
@@ -10217,7 +10268,7 @@ const GameTestRegistration RETRY_INTERACTION_BATCH(
 
 const GameTestRegistration HUD_RADIO_DEQUEUE(
     "HudDomainTest", "RadioUniqueAccountingOccursAtDequeue", [](GameTest& fixture) {
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto created = (*factory)->create();
         ASSERT_TRUE(created) << created.error().what();
@@ -10351,7 +10402,7 @@ const GameTestRegistration HUD_RADIO_DELAYED(
 
 const GameTestRegistration HUD_RADIO_SPECIES(
     "HudDomainTest", "RadioSpeciesOverrideUsesShipThenPlayer", [](GameTest& fixture) {
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto created = (*factory)->create();
         ASSERT_TRUE(created) << created.error().what();
@@ -10432,7 +10483,7 @@ const GameTestRegistration HUD_RADIO_DEFAULT_VARIANTS(
         auto root = make_radio_test_root(fixture, *directory);
         if (!fixture.check(bool(root), root ? "" : root.error().what()))
             return;
-        auto catalog = (*root)->radio_message_database();
+        auto catalog = (*root)->content().get<RadioMessageDatabase>();
         if (!fixture.check(bool(catalog), catalog ? "" : catalog.error().what()))
             return;
 
@@ -10486,7 +10537,7 @@ const GameTestRegistration HUD_RADIO_VALIDATION(
         auto root = make_radio_test_root(fixture, *directory);
         if (!fixture.check(bool(root), root ? "" : root.error().what()))
             return;
-        auto catalog = (*root)->radio_message_database();
+        auto catalog = (*root)->content().get<RadioMessageDatabase>();
         if (!fixture.check(bool(catalog), catalog ? "" : catalog.error().what()))
             return;
 
@@ -10531,7 +10582,7 @@ const GameTestRegistration
         auto root = make_radio_test_root(fixture, *directory);
         if (!fixture.check(bool(root), root ? "" : root.error().what()))
             return;
-        auto catalog = (*root)->radio_message_database();
+        auto catalog = (*root)->content().get<RadioMessageDatabase>();
         if (!fixture.check(bool(catalog), catalog ? "" : catalog.error().what()))
             return;
 
@@ -10614,7 +10665,7 @@ const GameTestRegistration HUD_WORLD_VIEWS(
         auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
         ASSERT_TRUE(world) << world.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto database = root.npc_database();
+        auto database = root.content().get<NpcDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto variant =
             (*database)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject());

@@ -142,7 +142,7 @@ EntitySplashConfig::generate_particles(Vec2F position, Vec2F velocity, World& wo
     if (liquid == EMPTY_LIQUID_ID)
         return particles;
     auto& root = world.root();
-    auto database = root.liquids_database();
+    auto database = root.content().get<LiquidsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto settings = (*database)->liquid_settings(liquid);

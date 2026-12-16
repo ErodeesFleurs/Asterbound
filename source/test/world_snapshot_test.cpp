@@ -268,7 +268,7 @@ const GameTestRegistration PLANT_GEOMETRY(
         auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
         Vec2I const position(1024, 1024);
         ASSERT_TRUE(world->generate_region(RectI::with_size(position - Vec2I(4, 4), Vec2I(9, 9))));
-        auto materials = (*root)->material_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -935,7 +935,7 @@ const GameTestRegistration TERRAIN_NAMED_SELECTOR(
 const GameTestRegistration TERRAIN_CACHE_SELECTOR(
     "TerrainDatabaseTest", "CachePreservesBiasedPerlinAcrossHitsEvictionAndRestore",
     [](GameTest& fixture) {
-        auto database = fixture.root().terrain_database();
+        auto database = fixture.root().content().get<TerrainDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         TerrainSelectorParameters parameters(fixture.root().random());
         parameters.seed = 0x123456789abcdef0ull;
@@ -983,7 +983,7 @@ const GameTestRegistration TERRAIN_CACHE_SELECTOR(
 const GameTestRegistration TERRAIN_CACHE_VALIDATION_ORDER(
     "TerrainDatabaseTest", "CacheValidatesTypeAndBiasBeforeChildAndCapacity",
     [](GameTest& fixture) {
-        auto database = fixture.root().terrain_database();
+        auto database = fixture.root().content().get<TerrainDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         TerrainSelectorParameters const parameters(fixture.root().random());
         auto expectError = [&](Json child, std::string_view reason) {
@@ -1005,7 +1005,7 @@ const GameTestRegistration TERRAIN_CACHE_VALIDATION_ORDER(
 
 const GameTestRegistration TERRAIN_COMPOSITION_EXTREMA(
     "TerrainDatabaseTest", "ExtremaPreserveEmptyAndBiasedNegativeSources", [](GameTest& fixture) {
-        auto database = fixture.root().terrain_database();
+        auto database = fixture.root().content().get<TerrainDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         TerrainSelectorParameters parameters(fixture.root().random());
         parameters.seed = 0x123456789abcdef0ull;
@@ -1163,7 +1163,7 @@ const GameTestRegistration CELESTIAL_CHUNK_RESPONSE(
         auto stored = seed.to_json();
         ASSERT_TRUE(stored) << stored.error().what();
         {
-            auto versions = root.versioning_database();
+            auto versions = root.content().get<VersioningDatabase>();
             ASSERT_TRUE(versions) << versions.error().what();
             auto versioned = (*versions)->make_current_versioned_json("CelestialChunk", *stored);
             ASSERT_TRUE(versioned) << versioned.error().what();
@@ -1333,7 +1333,7 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
     "WorldTemplate", "SharedWeightingSamplesPreserveNoiseAndBiomes", [](GameTest& fixture) {
         auto& root = fixture.root();
         Vec2U const size(32, 16);
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
@@ -1579,7 +1579,7 @@ const GameTestRegistration BLOCK_SELECTOR_BRANCHES(
     "WorldTemplate", "SelectorsStopAtFirstPositiveAndRespectCaves", [](GameTest& fixture) {
         auto& root = fixture.root();
         Vec2U const size{20, 16};
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         auto sand = (*materials)->material_id("sand");
@@ -2164,7 +2164,7 @@ const GameTestRegistration DELAYED_EXPLOSION_OUTLIVES_PROJECTILE(
         ASSERT_TRUE(
             world->generate_region(RectI::with_size(tilePosition - Vec2I(4, 4), Vec2I(9, 9))));
         world->set_tile_protection_enabled(false);
-        auto materialDatabase = root.material_database();
+        auto materialDatabase = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materialDatabase) << materialDatabase.error().what();
         auto dirt = (*materialDatabase)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -2174,7 +2174,7 @@ const GameTestRegistration DELAYED_EXPLOSION_OUTLIVES_PROJECTILE(
         auto& tile = (*modified)->get();
         tile.foreground = *dirt;
 
-        auto projectileDatabase = root.projectile_database();
+        auto projectileDatabase = root.content().get<ProjectileDatabase>();
         ASSERT_TRUE(projectileDatabase) << projectileDatabase.error().what();
         auto config = Json::parse(R"({
     "actionOnReap": [{"action":"explosion","delaySteps":6,"foregroundRadius":2,
@@ -2222,7 +2222,7 @@ const GameTestRegistration FIRST_CONTACT_TRIGGERS_COLLISION_ACTION_ONCE(
         world->set_tile_protection_enabled(false);
         Vec2I ground(1024, 1024);
         ASSERT_TRUE(world->generate_region(RectI::with_size(ground - Vec2I(4, 4), Vec2I(9, 9))));
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -2245,7 +2245,7 @@ const GameTestRegistration FIRST_CONTACT_TRIGGERS_COLLISION_ACTION_ONCE(
         ASSERT_TRUE(solid) << solid.error().what();
         ASSERT_TRUE(*solid);
 
-        auto database = root.projectile_database();
+        auto database = root.content().get<ProjectileDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto config = Json::parse(R"({
     "timeToLive":10, "bounces":-1, "power":0, "onlyHitTerrain":true,
@@ -2427,7 +2427,7 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
                                .has_value(),
                            "generate collision fixture"))
             return;
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         auto tile = world.modify_server_tile(ground, true);
         if (!fixture.check(materials && tile && *tile, "load collision material and tile"))
             return;
@@ -2442,7 +2442,7 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
         if (!fixture.check(placed && *placed, "place solid contact tile"))
             return;
 
-        auto database = root.projectile_database();
+        auto database = root.content().get<ProjectileDatabase>();
         if (!fixture.check(database.has_value(), "load projectile catalog"))
             return;
         auto motion = Json::parse(R"({
@@ -2615,7 +2615,7 @@ const GameTestRegistration PROJECTILE_SPAWN_AUDIO(
         ASSERT_TRUE((*universe)->warp_player(InstanceWorldId("outpost")));
         ASSERT_TRUE((*universe)->wait_for_world_ready());
         auto world = (*universe)->world_client();
-        auto catalog = (*root)->projectile_database();
+        auto catalog = (*root)->content().get<ProjectileDatabase>();
         ASSERT_TRUE(world && catalog);
         constexpr float DT = 1.0f / 32;
         ASSERT_TRUE(world->handle_incoming_packets({std::make_shared<StepUpdatePacket>(0.0)}));
@@ -2694,7 +2694,7 @@ const GameTestRegistration PROJECTILE_RENDER_COMMIT(
                            "wait for client world"))
             return;
         auto world = (*universe)->world_client();
-        auto catalog = root.projectile_database();
+        auto catalog = root.content().get<ProjectileDatabase>();
         if (!fixture.check(world && catalog, "load active client and projectile catalog"))
             return;
         world->set_async_lighting(false);
@@ -2840,7 +2840,7 @@ const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSI
         world->set_spawning_enabled(false);
         ASSERT_TRUE(world->set_fidelity(WorldServerFidelity::High));
         ASSERT_TRUE(world->generate_region(RectI(896, 896, 1728, 1152)));
-        auto database = root.projectile_database();
+        auto database = root.content().get<ProjectileDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto parameters = Json::parse(R"({
     "timeToLive":3600,"power":0,"onlyHitTerrain":true,
@@ -2859,7 +2859,7 @@ const GameTestRegistration CLIENT_SNAPSHOTS_RETAIN_PRESENCE_ACROSS_CAMERA_TRANSI
         (*target)->set_initial_position(Vec2F(1100, 1000));
         (*target)->set_initial_velocity(Vec2F());
         ASSERT_TRUE(world->add_entity(*target));
-        auto factory = root.entity_factory();
+        auto factory = root.content().get<EntityFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         std::array<std::shared_ptr<WorldClientState>, 2> states;
         for (unsigned i = 0; i < states.size(); ++i) {
@@ -3106,7 +3106,7 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
                                                    std::move(*delta))}));
         }
 
-        auto projectiles = root.projectile_database();
+        auto projectiles = root.content().get<ProjectileDatabase>();
         ASSERT_TRUE(projectiles) << projectiles.error().what();
         auto projectile =
             (*projectiles)
@@ -3122,7 +3122,7 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
         ASSERT_TRUE(world.add_entity(*projectile));
         EntityId const projectileId = (*projectile)->entity_id();
 
-        auto factory = root.entity_factory();
+        auto factory = root.content().get<EntityFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         constexpr float DT = 1.0f / 60.0f;
         ASSERT_TRUE(world.update(DT));
@@ -3177,7 +3177,7 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
         auto settled = (*projectile)->snapshot_net_state();
         ASSERT_TRUE(settled) << settled.error().what();
 
-        auto players = root.player_factory();
+        auto players = root.content().get<PlayerFactory>();
         ASSERT_TRUE(players) << players.error().what();
         auto donor = (*players)->create();
         ASSERT_TRUE(donor) << donor.error().what();
@@ -3249,7 +3249,7 @@ const GameTestRegistration EMPTY_DELTA_REFRESHES_MOVING_PRESENCE_SECTORS(
         ASSERT_TRUE(
             world->set_dungeon_id(RectI::with_size(marker, Vec2I(1, 1)), MARKER_DUNGEON_ID));
 
-        auto database = root.projectile_database();
+        auto database = root.content().get<ProjectileDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto parameters = Json::parse(R"({
     "timeToLive":3600,"power":0,"onlyHitTerrain":true,
@@ -3402,7 +3402,7 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
                 return;
         }
 
-        auto database = root.projectile_database();
+        auto database = root.content().get<ProjectileDatabase>();
         if (!fixture.check(database.has_value(), "load projectile database"))
             return;
         auto donor =

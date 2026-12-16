@@ -10,7 +10,7 @@ import star.rect;
 import star.bi_map;
 import star.string;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.key_bindings;
 import star.gui_context;
 import star.widget;
@@ -43,7 +43,7 @@ PaneManager::create(GuiContext& context) {
 }
 
 std::expected<void, StarException> PaneManager::initialize_pane_manager() {
-    auto assets = context_.root().assets();
+    auto assets = context_.content().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/panes.config");
@@ -54,8 +54,9 @@ std::expected<void, StarException> PaneManager::initialize_pane_manager() {
     auto radius = field("tooltipMouseoverRadius").and_then(number);
     if (!radius)
         return std::unexpected(std::move(radius.error()));
-    auto offset = field("tooltipMouseoverOffset").and_then(
-        [](auto value) { return json_to_vec2i(value.get()); });
+    auto offset = field("tooltipMouseoverOffset").and_then([](auto value) {
+        return json_to_vec2i(value.get());
+    });
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     auto time = field("tooltipMouseoverTime").and_then(number);
@@ -64,8 +65,8 @@ std::expected<void, StarException> PaneManager::initialize_pane_manager() {
 
     // Keep distances whose float sqrt rounds down to the radius (e.g. sqrt(2)).
     // Negative radii historically force refresh even for a stationary pointer.
-    auto const cutoff = std::midpoint<double>(
-        *radius, std::nextafter(*radius, std::numeric_limits<float>::max()));
+    auto const cutoff =
+        std::midpoint<double>(*radius, std::nextafter(*radius, std::numeric_limits<float>::max()));
     tooltipRadiusSquared_ = *radius < 0 ? -1.0 : cutoff * cutoff;
     tooltipMouseOffset_ = *offset;
     tooltipShowTimer_ = GameTimer(*time);
@@ -84,9 +85,9 @@ std::expected<void, StarException> PaneManager::display_pane(PaneLayer paneLayer
     return display_(paneLayer, pane, std::move(onDismiss), {});
 }
 
-std::expected<void, StarException>
-PaneManager::display_known_absent(PaneLayer layer, std::shared_ptr<Pane> pane,
-                                  DismissCallback onDismiss) {
+std::expected<void, StarException> PaneManager::display_known_absent(PaneLayer layer,
+                                                                     std::shared_ptr<Pane> pane,
+                                                                     DismissCallback onDismiss) {
     return display_(layer, std::move(pane), std::move(onDismiss), {}, true);
 }
 
@@ -109,7 +110,8 @@ PaneManager::display_(PaneLayer layer, std::shared_ptr<Pane> pane, DismissCallba
         for (std::size_t axis = 0; axis < 2; ++axis) {
             auto const center = (std::int64_t{(*size)[axis]} - extent[axis]) / 2 + offset[axis];
             if (!std::in_range<int>(center) || !std::in_range<int>(center + extent[axis]))
-                return std::unexpected(GuiException("Centered pane bounds exceed interface coordinates"));
+                return std::unexpected(
+                    GuiException("Centered pane bounds exceed interface coordinates"));
             position[axis] = static_cast<int>(center);
         }
         pane->set_position(position);
@@ -139,8 +141,9 @@ PaneManager::display_(PaneLayer layer, std::shared_ptr<Pane> pane, DismissCallba
         display->onDismiss = {};
         display->pane->hasDisplayed = !firstDisplay;
         if (auto removed = dismiss_(display); !removed)
-            return std::unexpected(shown.error().with_related(
-                removed.error(), "Rolling back the failed pane display also failed"));
+            return std::unexpected(
+                shown.error().with_related(removed.error(),
+                                           "Rolling back the failed pane display also failed"));
     }
     return shown;
 }
@@ -213,7 +216,8 @@ std::expected<void, StarException> PaneManager::dismiss_layers_(auto matches) {
 
 std::expected<void, StarException>
 PaneManager::dismiss_all_panes(std::initializer_list<PaneLayer> paneLayers) {
-    return dismiss_layers_([&](PaneLayer layer) { return std::ranges::contains(paneLayers, layer); });
+    return dismiss_layers_(
+        [&](PaneLayer layer) { return std::ranges::contains(paneLayers, layer); });
 }
 
 std::expected<void, StarException> PaneManager::dismiss_all_panes() {
@@ -318,8 +322,8 @@ PaneManager::bring_pane_adjacent(std::shared_ptr<Pane> const& anchor,
     for (std::size_t axis = 0; axis < 2; ++axis) {
         auto const start = std::int64_t{origin[axis]} + (*anchorOffset)[axis];
         auto const limit = (*bounds)[axis] - size[axis];
-        auto screen = std::clamp<std::int64_t>(start + anchorSize[axis] / 2 - size[axis] / 2,
-                                               0, std::max(limit, 0));
+        auto screen = std::clamp<std::int64_t>(start + anchorSize[axis] / 2 - size[axis] / 2, 0,
+                                               std::max(limit, 0));
         if (!placed) {
             auto const after = start + anchorSize[axis] + static_cast<int>(gap);
             auto const before = start - static_cast<int>(gap) - size[axis];
@@ -525,7 +529,8 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
         if (context_.has_action(event, InterfaceAction::GuiClose)) {
             for (auto const& display : input) {
                 if ((display->layer != PaneLayer::ModalWindow &&
-                     display->layer != PaneLayer::Window) || !display->accepts_input())
+                     display->layer != PaneLayer::Window) ||
+                    !display->accepts_input())
                     continue;
                 auto capturer = display->pane->keyboard_capturer();
                 if (!capturer)
@@ -624,18 +629,20 @@ std::expected<void, StarException> PaneManager::render_layers(PaneLayer front, P
     return render_layers_(front, back, false);
 }
 
-std::expected<void, StarException>
-PaneManager::render_layers_(PaneLayer front, PaneLayer back, bool withBackground) {
+std::expected<void, StarException> PaneManager::render_layers_(PaneLayer front, PaneLayer back,
+                                                               bool withBackground) {
     auto rendered = render_contents_(front, back, withBackground);
     auto restored = context_.reset_interface_scissor_rect();
     if (!rendered && !restored)
-        return std::unexpected(std::move(rendered.error()).with_related(
-            restored.error(), "Resetting the interface scissor rectangle also failed"));
+        return std::unexpected(
+            std::move(rendered.error())
+                .with_related(restored.error(),
+                              "Resetting the interface scissor rectangle also failed"));
     return rendered ? std::move(restored) : std::move(rendered);
 }
 
-std::expected<void, StarException>
-PaneManager::render_contents_(PaneLayer front, PaneLayer back, bool withBackground) {
+std::expected<void, StarException> PaneManager::render_contents_(PaneLayer front, PaneLayer back,
+                                                                 bool withBackground) {
     auto bounds = window_size_();
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));

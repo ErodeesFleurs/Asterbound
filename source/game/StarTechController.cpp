@@ -199,7 +199,7 @@ std::expected<void, StarException> TechController::disk_load(Json const& store) 
             return std::unexpected(std::move(data.error()));
         moduleInits.push_back(std::make_tuple(std::move(*name), std::move(*data)));
     }
-    auto database = root_.tech_database();
+    auto database = root_.content().get<TechDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     PreparedTechModules prepared;
@@ -269,7 +269,7 @@ std::expected<void, StarException> TechController::load_tech_names_(Names&& name
     switchingTech_ = true;
     auto finish = make_scope_exit([this] { switchingTech_ = false; });
 
-    auto database = root_.tech_database();
+    auto database = root_.content().get<TechDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     PreparedTechModules prepared;
@@ -396,9 +396,9 @@ std::expected<void, StarException> TechController::tick_master(float dt) {
     } else {
         auto const horizontal = transientMoves_ & (MOVE_LEFT | MOVE_RIGHT);
         if (horizontal == MOVE_LEFT || horizontal == MOVE_RIGHT)
-            movementController_->get().control_move(
-                horizontal == MOVE_LEFT ? Direction::Left : Direction::Right,
-                (transientMoves_ & MOVE_RUN) != 0);
+            movementController_->get().control_move(horizontal == MOVE_LEFT ? Direction::Left
+                                                                            : Direction::Right,
+                                                    (transientMoves_ & MOVE_RUN) != 0);
 
         if ((transientMoves_ & (MOVE_JUMP | MOVE_DOWN)) == MOVE_JUMP)
             movementController_->get().control_jump();
@@ -420,22 +420,22 @@ std::expected<void, StarException> TechController::tick_master(float dt) {
         // Capture this module's arguments before dispatch, not in the deferred builder.
         auto const moveFlags = transientMoves_ | heldFire_;
         auto const updateDt = module.scriptComponent.update_dt(dt);
-        auto updated = recover_lua_script_error(module.scriptComponent.update_with_deferred_arg(
-            [&cachedMoves, moveFlags, updateDt] {
+        auto updated = recover_lua_script_error(
+            module.scriptComponent.update_with_deferred_arg([&cachedMoves, moveFlags, updateDt] {
                 if (!cachedMoves || cachedMoves->flags != moveFlags) {
-                    cachedMoves.emplace(
-                        moveFlags,
-                        JsonObject{{"run", (moveFlags & MOVE_RUN) != 0},
-                                   {"up", (moveFlags & MOVE_UP) != 0},
-                                   {"down", (moveFlags & MOVE_DOWN) != 0},
-                                   {"left", (moveFlags & MOVE_LEFT) != 0},
-                                   {"right", (moveFlags & MOVE_RIGHT) != 0},
-                                   {"jump", (moveFlags & MOVE_JUMP) != 0},
-                                   {"primaryFire", (moveFlags & MOVE_PRIMARY_FIRE) != 0},
-                                   {"altFire", (moveFlags & MOVE_ALT_FIRE) != 0},
-                                   {"special1", (moveFlags & MOVE_SPECIAL_1) != 0},
-                                   {"special2", (moveFlags & MOVE_SPECIAL_2) != 0},
-                                   {"special3", (moveFlags & MOVE_SPECIAL_3) != 0}});
+                    cachedMoves
+                        .emplace(moveFlags,
+                                 JsonObject{{"run", (moveFlags & MOVE_RUN) != 0},
+                                            {"up", (moveFlags & MOVE_UP) != 0},
+                                            {"down", (moveFlags & MOVE_DOWN) != 0},
+                                            {"left", (moveFlags & MOVE_LEFT) != 0},
+                                            {"right", (moveFlags & MOVE_RIGHT) != 0},
+                                            {"jump", (moveFlags & MOVE_JUMP) != 0},
+                                            {"primaryFire", (moveFlags & MOVE_PRIMARY_FIRE) != 0},
+                                            {"altFire", (moveFlags & MOVE_ALT_FIRE) != 0},
+                                            {"special1", (moveFlags & MOVE_SPECIAL_1) != 0},
+                                            {"special2", (moveFlags & MOVE_SPECIAL_2) != 0},
+                                            {"special3", (moveFlags & MOVE_SPECIAL_3) != 0}});
                 }
                 return JsonObject{{"moves", cachedMoves->json}, {"dt", updateDt}};
             }));

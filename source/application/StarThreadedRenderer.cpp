@@ -764,7 +764,7 @@ ThreadedRenderer::load_effect_config(String const& name, Json const& config,
             return ordered;
         auto loaded = state_->backend->load_effect_config(name, config, shaders);
         if (loaded)
-            inherit_surface_culling_(*state_->backend);
+            inherit_surface_culling(*state_->backend);
         return loaded;
     });
     if (result)

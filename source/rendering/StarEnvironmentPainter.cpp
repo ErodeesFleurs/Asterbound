@@ -36,7 +36,8 @@ namespace Star {
 
 EnvironmentPainter::EnvironmentPainter(ConstructionKey, Root& root,
                                        std::shared_ptr<Renderer> renderer, PerlinF&& rayPerlin)
-    : root_(root),
+    : content_(root.content()),
+      random_(root.presentation_random()),
       renderer_(std::move(renderer)),
       timer_(0),
       rayPerlin_(std::move(rayPerlin)) {}
@@ -64,7 +65,7 @@ void EnvironmentPainter::update(float dt) {
 }
 
 std::expected<std::int64_t, StarException> EnvironmentPainter::begin_frame() {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     auto timeout = textureGroup_->texture_timeout();
     if (!timeout)
         return std::unexpected(std::move(timeout.error()));
@@ -86,7 +87,7 @@ void EnvironmentPainter::refresh_fields_() {
 std::expected<void, StarException>
 EnvironmentPainter::render_environment(Vec2F screenSize, float fieldRatio, float orbiterRatio,
                                        SkyRenderData const& sky, BackOrbiters order) {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     if (auto result = render_stars(fieldRatio, screenSize, sky); !result)
         return result;
     if (auto result = render_debris_fields(fieldRatio, screenSize, sky); !result)
@@ -124,7 +125,7 @@ void prepare_field_area(Polygon<T>& area, Rect<T> const& bounds, Vector<T, 2> co
 std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelRatio,
                                                                     Vec2F const& screenSize,
                                                                     SkyRenderData const& sky) {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     refresh_fields_();
     bool hyper = sky.type == SkyType::Warp;
     if (starField_ && (starField_->definition != sky.definition || starField_->hyper != hyper))
@@ -227,7 +228,7 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
 std::expected<void, StarException>
 EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSize,
                                          SkyRenderData const& sky) {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     refresh_fields_();
     // Debris is independent of the star pass, which may skip setup at full daylight.
     if (debrisCache_ && debrisCache_->definition != sky.definition)
@@ -321,7 +322,7 @@ EnvironmentPainter::render_planet_horizon(float pixelRatio, Vec2F const& screenS
         return {};
 
     // Queue both halves of every layer before deciding whether the whole horizon is ready.
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     auto layers = planetHorizon.layers();
     SmallList<std::pair<TexturePtr, TexturePtr>, 4> textures;
     textures.reserve(layers.size());
@@ -581,7 +582,7 @@ EnvironmentPainter::render_parallax_layers(Vec2F worldPosition, WorldCamera cons
                                            std::span<ParallaxLayerSample const> layers,
                                            SkyRenderData const& sky) {
     auto& primitives = renderer_->immediate_primitives();
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     SmallList<TexturePtr, 4> textures;
     parallaxPaths_.resize(layers.size());
     for (std::size_t i = 0; i < layers.size(); ++i) {
@@ -740,7 +741,7 @@ std::expected<void, StarException> EnvironmentPainter::draw_rays_(float pixelRat
 std::expected<void, StarException>
 EnvironmentPainter::draw_orbiters_(float pixelRatio, Vec2F const& screenSize,
                                    SkyRenderData const& sky, SkyRenderData::OrbiterLayer layer) {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     auto result = sky.visit_orbiters(layer, screenSize / pixelRatio, [&](auto const& orbiter) {
         return draw_orbiter_(pixelRatio, screenSize, sky, orbiter);
     });
@@ -843,8 +844,7 @@ EnvironmentPainter::prepare_star_field_(SkyRenderData const& sky) {
                                  *screenBuffer,
                                  float(*twinkleMin),
                                  float(*twinkleMax),
-                                 {root_.presentation_random(), definition.parameters.seed,
-                                  float(*cellSize), *count},
+                                 {random_, definition.parameters.seed, float(*cellSize), *count},
                                  std::move(textures)});
     return {};
 }
@@ -930,12 +930,11 @@ std::expected<void, StarException> EnvironmentPainter::prepare_debris_fields_(De
             options.emplace_back(DebrisOption{AssetPath(*path), {}});
         }
         auto fieldSeed = static_random_u64(seed, i, "DebrisFieldSeed");
-        fields.emplace_back(
-            DebrisField{{root_.presentation_random(), fieldSeed, float(*cellSize), *count},
-                        Vec2D(-*velocityX, -*velocityY),
-                        *angularRange,
-                        std::move(options),
-                        std::nullopt});
+        fields.emplace_back(DebrisField{{random_, fieldSeed, float(*cellSize), *count},
+                                        Vec2D(-*velocityX, -*velocityY),
+                                        *angularRange,
+                                        std::move(options),
+                                        std::nullopt});
     }
     cache.fields = std::move(fields);
     cache.unparsedFields = JsonArray{};

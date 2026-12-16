@@ -696,7 +696,7 @@ const GameTestRegistration STAGEHAND_STORES(
                                        {"scriptStorage", JsonObject{{"counter", 3}}},
                                        {"futureProperty", unknown}};
         auto master = Stagehand::create(root, config);
-        auto factory = root.entity_factory();
+        auto factory = root.content().get<EntityFactory>();
         constexpr EntityId ID = 16319;
         if (!checked(factory, "load the entity factory") ||
             !checked(master, "create Stagehand from construction config") ||
@@ -895,7 +895,7 @@ const GameTestRegistration STAGEHAND_CATALOG(
         auto root = Root::create(std::move(settings));
         if (!checked(root, "open the isolated catalog root"))
             return;
-        auto catalog = (*root)->stagehand_database();
+        auto catalog = (*root)->content().get<StagehandDatabase>();
         if (!checked(catalog, "load case-distinct Stagehand types"))
             return;
         auto upper = (*catalog)->create_stagehand("CaseProbe", Json());
@@ -975,7 +975,7 @@ const GameTestRegistration STAGEHAND_CATALOG(
                      "replace the repair definition"))
             return;
         auto duplicate = (*root)->reload();
-        GameTest::check((*root)->stagehand_database() == *catalog,
+        GameTest::check((*root)->content().get<StagehandDatabase>() == *catalog,
                         "a duplicate cannot displace the live stagehand catalog");
         GameTest::
             check(!duplicate && duplicate.error().is<StagehandDatabaseException>() &&

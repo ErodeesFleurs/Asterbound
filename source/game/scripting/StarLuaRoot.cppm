@@ -40,6 +40,8 @@ private:
 
 [[nodiscard]] std::expected<std::reference_wrapper<Root>, StarException>
 lua_execution_root(LuaEngine& engine);
+[[nodiscard]] std::expected<std::reference_wrapper<ContentRuntime>, StarException>
+lua_execution_content(LuaEngine& engine);
 
 // Loads and caches Lua scripts for the publication bound to the current call.
 // The internal engine and all contexts require single-threaded access.
@@ -90,8 +92,8 @@ private:
     explicit LuaRoot(Root& root);
     class ScriptCache {
     public:
-        ScriptCache(Root& root, std::uint64_t publication)
-            : root_(root),
+        ScriptCache(ContentRuntime& content, std::uint64_t publication)
+            : content_(content),
               publication_(publication) {}
         [[nodiscard]] std::expected<std::shared_ptr<ByteArray const>, StarException>
         script(LuaEngine& engine, String const& path, std::uint64_t publication);
@@ -103,7 +105,7 @@ private:
         void retire();
         std::size_t memory_usage();
     private:
-        Root& root_;
+        ContentRuntime& content_;
         std::uint64_t publication_;
         bool retired_ = false;
         StringMap<std::shared_ptr<ByteArray const>> scripts_;
@@ -127,4 +129,5 @@ export namespace Star {
 using ::Star::LuaRoot;
 using ::Star::LuaExecutionScope;
 using ::Star::lua_execution_root;
+using ::Star::lua_execution_content;
 }  // namespace Star

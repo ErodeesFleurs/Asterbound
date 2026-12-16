@@ -11,7 +11,6 @@ import star.json;
 import star.list;
 import star.map;
 import star.monster_database;
-import star.root;
 import star.content_runtime;
 import star.string;
 
@@ -21,21 +20,18 @@ std::expected<Collectable, StarException> parse_generic(String const& name, Json
 }
 
 std::expected<std::shared_ptr<CollectionDatabase>, StarException>
-CollectionDatabase::create(Root& root) {
-    auto result = std::make_shared<CollectionDatabase>(ConstructionKey{}, root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("collection");
+CollectionDatabase::create(Assets const& assets, ContentRuntime& content) {
+    auto result = std::make_shared<CollectionDatabase>(ConstructionKey{}, content);
+    auto files = assets.scan_extension("collection");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
         auto readFile = [&]() -> std::expected<void, StarException> {
-            auto config = (*assets)->json(file);
+            auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             auto name = config->get_string("name");
@@ -79,8 +75,8 @@ CollectionDatabase::create(Root& root) {
         };
         auto loaded = readFile();
         if (!loaded)
-            return std::unexpected((*assets)->with_asset_context(std::move(loaded.error()), file,
-                                                                 "Loading collection"));
+            return std::unexpected(
+                assets.with_asset_context(std::move(loaded.error()), file, "Loading collection"));
     }
     return result;
 }
@@ -117,15 +113,17 @@ CollectionDatabase::collectables(String const& name, ItemCatalog catalog) const 
     // Published slots never change. Once complete the whole group can be copied without the lock.
     List<Collectable> result;
     result.reserve(entries.slots.size());
+    if (complete) {
+        for (auto const& entry : entries.slots)
+            result.push_back(*entry.second.published);
+        return result;
+    }
+    auto binding = content_.pin();
     for (auto const& [id, slot] : entries.slots) {
-        if (complete) {
-            result.push_back(*slot.published);
-        } else {
-            auto value = resolve_(group.collection, entries, id, slot, catalog);
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            result.push_back(std::move(*value));
-        }
+        auto value = resolve_(group.collection, entries, id, slot, catalog);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        result.push_back(std::move(*value));
     }
     return result;
 }
@@ -156,7 +154,7 @@ CollectionDatabase::resolve_(Collection const& collection, LazyEntries const& en
         if (slot.published)
             return *slot.published;
     }
-    auto reads = root_.content().observe(*this);
+    auto reads = content_.observe(*this);
     if (catalog && collection.type == CollectionType::Item)
         reads.depends_on<ItemDatabase>();
     auto value = collection.type == CollectionType::Item ? parse_item_(id, slot.config, catalog)
@@ -218,7 +216,7 @@ CollectionDatabase::parse_monster_(String const& name, Json const& config) const
     auto monsterType = config.get_string("monsterType");
     if (!monsterType)
         return std::unexpected(std::move(monsterType.error()));
-    auto database = root_.monster_database();
+    auto database = content_.get<MonsterDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto variant = (*database)->monster_variant(*monsterType, 0);
@@ -236,7 +234,7 @@ CollectionDatabase::parse_item_(String const& name, Json const& config, ItemCata
         return std::unexpected(std::move(collectable.error()));
     std::shared_ptr<ItemDatabase const> catalogOwner;
     if (!catalog) {
-        auto loaded = root_.item_database();
+        auto loaded = content_.get<ItemDatabase>();
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         catalogOwner = std::move(*loaded);

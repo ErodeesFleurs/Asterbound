@@ -8,6 +8,7 @@ import star.output_proxy;
 
 import star.assets;
 import star.root;
+import star.item_database;
 import star.lua_root;
 import star.utility_lua_bindings;
 
@@ -20,17 +21,14 @@ Rebuilder::Rebuilder(ConstructionKey) {}
 Rebuilder::~Rebuilder() = default;
 
 std::expected<std::shared_ptr<Rebuilder>, StarException>
-Rebuilder::create(Root& root, String const& id,
+Rebuilder::create(Assets const& assets, Root& root, String const& id,
                   std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) {
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
     auto rebuilder = std::make_shared<Rebuilder>(ConstructionKey{});
     std::optional<LuaCallbacks> rootCallbacks;
     std::optional<LuaCallbacks> utilityCallbacks;
 
-    for (auto const& path : (*assets)->asset_sources()) {
-        auto metadata = (*assets)->asset_source_metadata(path);
+    for (auto const& path : assets.asset_sources()) {
+        auto metadata = assets.asset_source_metadata(path);
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
         auto scripts = metadata->find_ref("errorHandlers");

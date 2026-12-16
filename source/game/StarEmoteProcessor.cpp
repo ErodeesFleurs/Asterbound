@@ -55,7 +55,7 @@ EmoteProcessor::create(Assets const& assets) {
 
 std::expected<HumanoidEmote, StarException>
 EmoteProcessor::detect_chat_emote(Root& root, String const& chatter) {
-    auto processor = root.emote_processor();
+    auto processor = root.content().get<EmoteProcessor>();
     if (!processor)
         return std::unexpected(std::move(processor.error()));
     return (*processor)->detect_emotes(chatter);

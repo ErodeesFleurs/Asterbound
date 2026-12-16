@@ -79,6 +79,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.item_descriptor;
 import star.item_database;
 import star.item_recipe;
@@ -876,7 +877,8 @@ ClientCommandProcessor::give_essential_item_(String const& argumentsString) {
         return "You must be an admin to use this command.";
     if (arguments->size() < 2)
         return "Not enough arguments to /giveessentialitem";
-    auto database = context_.root().item_database();
+    auto binding = context_.content().pin();
+    auto database = binding.snapshot().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto descriptor = ItemDescriptor::create((*arguments)[0]);

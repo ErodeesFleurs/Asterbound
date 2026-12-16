@@ -30,9 +30,8 @@ import star.map;
 
 import star.asset_source;
 import star.assets;
-import star.root_base;
+import star.content_runtime;
 import star.configuration;
-import star.root;
 import star.application;
 import star.statistics_service;
 import star.p2p_networking_service;
@@ -67,13 +66,14 @@ namespace Star {
 
 std::expected<std::shared_ptr<Pane>, StarException>
 simple_tooltip_builder::build_tooltip(GuiContext& context, String const& text) {
+    auto binding = context.content().pin();
     auto createResult895 = Pane::create(context);
     if (!createResult895)
         return std::unexpected(std::move(createResult895.error()));
     std::shared_ptr<Pane> tooltip = std::move(*createResult895);
     tooltip->remove_all_children();
     GuiReader reader(context);
-    auto assetsResult896 = context.root().assets();
+    auto assetsResult896 = binding.snapshot().get<Assets>();
     if (!assetsResult896)
         return std::unexpected(std::move(assetsResult896.error()));
     auto jsonResult897 =

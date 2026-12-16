@@ -5,7 +5,8 @@ import star.format;
 import star.json;
 import star.json_extra;
 import star.logging;
-import star.root;
+import star.random;
+import star.resource_graph;
 import star.string;
 import star.tenant_database;
 
@@ -47,39 +48,36 @@ std::expected<void, StarException> validate_spawn(Json const& json) {
 
 }  // namespace
 
-TenantDatabase::TenantDatabase(ConstructionKey, Root& root)
-    : root_(root), tenantCache_(root.random()) {}
-
-std::expected<std::shared_ptr<TenantDatabase>, StarException> TenantDatabase::create(Root& root) {
-    auto result = std::make_shared<TenantDatabase>(ConstructionKey{}, root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("tenant");
+std::expected<std::shared_ptr<TenantDatabase>, StarException>
+TenantDatabase::create(ResourceInputs<TenantDatabase> const& inputs, Logger& logger,
+                       RandomService& random) {
+    auto result =
+        std::make_shared<TenantDatabase>(ConstructionKey{}, inputs.owner<Assets>(), random);
+    auto const& assets = *result->assets_;
+    auto files = assets.scan_extension("tenant");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
-        auto name = (*assets)->json(file).and_then(
+        auto name = assets.json(file).and_then(
             [](Json const& config) { return config.get_string("name"); });
         if (!name) {
             auto logged =
-                root.logger()
-                    .error_exception(Star::format("Error loading tenant file {}", file),
-                                     ExceptionDiagnostic(
-                                         (*assets)->with_asset_context(std::move(name.error()),
-                                                                       file, "Loading tenant")));
+                logger.error_exception(Star::format("Error loading tenant file {}", file),
+                                       ExceptionDiagnostic(
+                                           assets.with_asset_context(std::move(name.error()), file,
+                                                                     "Loading tenant")));
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
         auto [entry, inserted] = result->paths_.try_emplace(std::move(*name), file);
         if (!inserted) {
-            auto logged = root.logger().error("Tenant {} defined twice, second time from {}",
-                                              entry->first, file);
+            auto logged =
+                logger.error("Tenant {} defined twice, second time from {}", entry->first, file);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
@@ -98,15 +96,13 @@ TenantDatabase::cached_tenant_locked_(String const& name) const {
         auto path = paths_.find_ref(key);
         if (!path)
             return std::unexpected(TenantException::format("No such tenant named '{}'", key));
-        auto assets = root_.assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
         auto const& file = path->get();
-        auto parsed = (*assets)->json(file).and_then(parse_tenant_);
+        auto parsed = assets_->json(file).and_then(parse_tenant_);
         if (!parsed)
-            return std::unexpected(TenantException(
-                Star::format("Error loading tenant '{}'", file),
-                (*assets)->with_asset_context(std::move(parsed.error()), file, "Loading tenant")));
+            return std::unexpected(
+                TenantException(Star::format("Error loading tenant '{}'", file),
+                                assets_->with_asset_context(std::move(parsed.error()), file,
+                                                            "Loading tenant")));
         return parsed;
     };
     return tenantCache_.get(name, load);
@@ -143,8 +139,10 @@ TenantDatabase::parse_tenant_(Json config) {
         return std::unexpected(std::move(name.error()));
     if (auto priority = config.get_float("priority"); !priority)
         return std::unexpected(std::move(priority.error()));
-    auto criteriaConfig = json_detail::require_field(config, "colonyTagCriteria").and_then(
-        [](auto field) { return field.get().object_ref(); });
+    auto criteriaConfig =
+        json_detail::require_field(config, "colonyTagCriteria").and_then([](auto field) {
+            return field.get().object_ref();
+        });
     if (!criteriaConfig)
         return std::unexpected(std::move(criteriaConfig.error()));
     StringMap<unsigned> criteria;
@@ -155,8 +153,9 @@ TenantDatabase::parse_tenant_(Json config) {
             return std::unexpected(std::move(count.error()));
         criteria.try_emplace(tag, static_cast<unsigned>(*count));
     }
-    auto tenants = json_detail::require_field(config, "tenants").and_then(
-        [](auto field) { return field.get().array_ref(); });
+    auto tenants = json_detail::require_field(config, "tenants").and_then([](auto field) {
+        return field.get().array_ref();
+    });
     if (!tenants)
         return std::unexpected(std::move(tenants.error()));
     for (auto const& spawn : tenants->get()) {
@@ -168,8 +167,10 @@ TenantDatabase::parse_tenant_(Json config) {
         return std::unexpected(std::move(rent.error()));
     if (*rent && !(*rent)->get().is_null()) {
         auto const& rentConfig = (*rent)->get();
-        auto period = json_detail::require_field(rentConfig, "periodRange").and_then(
-            [](auto field) { return json_to_vec2f(field.get()); });
+        auto period =
+            json_detail::require_field(rentConfig, "periodRange").and_then([](auto field) {
+                return json_to_vec2f(field.get());
+            });
         if (!period)
             return std::unexpected(std::move(period.error()));
         if (auto pool = json_detail::string_field(rentConfig, "pool"); !pool)

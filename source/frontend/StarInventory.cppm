@@ -172,7 +172,7 @@ private:
 
     List<std::shared_ptr<ImageWidget>> disabledTechOverlays_;
     std::array<TechIconBinding, TECH_TYPE_NAMES.size()> techIcons_;
-    std::weak_ptr<TechDatabase const> techIconCatalog_;
+    std::uint64_t techIconPublication_ = 0;
 
     StatText healthText_;
     StatText energyText_;

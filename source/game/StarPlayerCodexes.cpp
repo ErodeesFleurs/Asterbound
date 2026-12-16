@@ -31,7 +31,7 @@ PlayerCodexes::create(Root& root, Json const& json) {
         return std::unexpected(std::move(entries.error()));
     if ((*entries)->empty())
         return domain;
-    auto database = root.codex_database();
+    auto database = root.content().get<CodexDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     for (auto const& [id, state] : **entries) {
@@ -114,7 +114,7 @@ CodexLearnResult PlayerCodexes::insert_(String const& id, std::shared_ptr<Codex 
 std::expected<CodexLearnResult, StarException> PlayerCodexes::learn(String const& id, bool read) {
     if (contains(id))
         return CodexLearnResult::AlreadyKnown;
-    auto database = root_.codex_database();
+    auto database = root_.content().get<CodexDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto codex = (*database)->find(id);
@@ -162,7 +162,7 @@ std::expected<void, StarException> PlayerCodexes::learn_initial(String const& sp
         if (contains(**id))
             continue;
         if (!database) {
-            auto loaded = root_.codex_database();
+            auto loaded = root_.content().get<CodexDatabase>();
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
             database = std::move(*loaded);

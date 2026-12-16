@@ -7,11 +7,13 @@ import star.format;
 import star.asset_path;
 import star.tile_damage;
 import star.assets;
-import star.root;
+import star.resource_graph;
 import star.plant;
 import star.plant_database;
 
 namespace Star {
+class Root;
+
 namespace {
 
 template <typename Variant>
@@ -64,18 +66,15 @@ resolve_descriptions(Json const& settings, String const& name,
     return Json(std::move(descriptions));
 }
 
-std::expected<TileDamageParameters, StarException> resolve_damage(Root& root, Json const& settings,
-                                                                  Json const& defaultTable) {
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
+std::expected<TileDamageParameters, StarException>
+resolve_damage(Assets const& assets, Json const& settings, Json const& defaultTable) {
     auto table = settings.find("damageTable");
     if (!table)
         return std::unexpected(std::move(table.error()));
     auto health = settings.get_float("health", 1.0f);
     if (!health)
         return std::unexpected(std::move(health.error()));
-    return TileDamageParameters::create(**assets, *table ? (*table)->get() : defaultTable, *health);
+    return TileDamageParameters::create(assets, *table ? (*table)->get() : defaultTable, *health);
 }
 
 Json const& empty_plant_config() {
@@ -278,36 +277,36 @@ std::expected<Json, StarException> BushVariant::to_json() const {
                       {"tileDamageParameters", std::move(*damage)}};
 }
 
-std::expected<std::shared_ptr<PlantDatabase>, StarException> PlantDatabase::create(Root& root) {
+std::expected<std::shared_ptr<PlantDatabase>, StarException>
+PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
     struct MakeShared final : PlantDatabase {
-        explicit MakeShared(Root& root) : PlantDatabase(root) {}
+        MakeShared(ResourceInputs<PlantDatabase> const& inputs, Root& root)
+            : PlantDatabase(inputs, root) {}
     };
-    auto database = std::make_shared<MakeShared>(root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
+    auto database = std::make_shared<MakeShared>(inputs, root);
+    auto const& assets = inputs.get<Assets>();
     auto load = [&]() -> std::expected<void, StarException> {
-        auto stems = (*assets)->scan_extension("modularstem");
+        auto stems = assets.scan_extension("modularstem");
         if (!stems)
             return std::unexpected(std::move(stems.error()));
-        auto foliages = (*assets)->scan_extension("modularfoliage");
+        auto foliages = assets.scan_extension("modularfoliage");
         if (!foliages)
             return std::unexpected(std::move(foliages.error()));
-        auto grasses = (*assets)->scan_extension("grass");
+        auto grasses = assets.scan_extension("grass");
         if (!grasses)
             return std::unexpected(std::move(grasses.error()));
-        auto bushes = (*assets)->scan_extension("bush");
+        auto bushes = assets.scan_extension("bush");
         if (!bushes)
             return std::unexpected(std::move(bushes.error()));
         for (auto const& files : {*stems, *foliages, *grasses, *bushes})
-            if (auto queued = (*assets)->queue_jsons(files.get()); !queued)
+            if (auto queued = assets.queue_jsons(files.get()); !queued)
                 return std::unexpected(std::move(queued.error()));
         auto read = [&](CaseInsensitiveStringSet const& files,
                         ConfigMap& configs) -> std::expected<void, StarException> {
             for (auto const& scannedFile : files) {
                 String const& file = scannedFile.string();
                 auto loaded = [&]() -> std::expected<void, StarException> {
-                    auto config = (*assets)->json(file);
+                    auto config = assets.json(file);
                     if (!config)
                         return std::unexpected(std::move(config.error()));
                     auto name = config->get_string("name");
@@ -321,8 +320,8 @@ std::expected<std::shared_ptr<PlantDatabase>, StarException> PlantDatabase::crea
                 }();
                 if (!loaded)
                     return std::unexpected(
-                        (*assets)->with_asset_context(std::move(loaded.error()), file,
-                                                      "Loading plant configuration"));
+                        assets.with_asset_context(std::move(loaded.error()), file,
+                                                  "Loading plant configuration"));
             }
             return {};
         };
@@ -448,7 +447,7 @@ PlantDatabase::resolve_tree_variant_(String const& stemName, Config const& stemC
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     static Json const defaultDamageTable("/plants/treeDamage.config");
-    auto damage = resolve_damage(root_, stemConfig.settings, defaultDamageTable);
+    auto damage = resolve_damage(*assets_, stemConfig.settings, defaultDamageTable);
     if (!damage)
         return std::unexpected(std::move(damage.error()));
 
@@ -496,7 +495,7 @@ PlantDatabase::build_grass_variant(String const& name, float hueShift) const {
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     static Json const defaultDamageTable("/plants/grassDamage.config");
-    auto damage = resolve_damage(root_, config.settings, defaultDamageTable);
+    auto damage = resolve_damage(*assets_, config.settings, defaultDamageTable);
     if (!damage)
         return std::unexpected(std::move(damage.error()));
     return GrassVariant{
@@ -585,7 +584,7 @@ PlantDatabase::build_bush_variant(String const& bushName, float baseHueShift, St
     if (!ephemeral)
         return std::unexpected(std::move(ephemeral.error()));
     static Json const defaultDamageTable("/plants/bushDamage.config");
-    auto damage = resolve_damage(root_, config.settings, defaultDamageTable);
+    auto damage = resolve_damage(*assets_, config.settings, defaultDamageTable);
     if (!damage)
         return std::unexpected(std::move(damage.error()));
     return BushVariant{

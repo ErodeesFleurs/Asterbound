@@ -137,6 +137,7 @@ import star.asset_source;
 import star.assets;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.stagehand;
 import star.projectile;
 import star.tile_sector_array;
@@ -903,8 +904,8 @@ entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F co
     return callbacks;
 }
 
-[[nodiscard]] std::expected<LuaCallbacks, StarException> make_world_callbacks(
-    World& world, LuaCallbacks callbacks) {
+[[nodiscard]] std::expected<LuaCallbacks, StarException>
+make_world_callbacks(World& world, LuaCallbacks callbacks) {
 
     if (auto result = add_world_environment_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
@@ -2000,7 +2001,8 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                        auto& cache = *portraitCache;
                                        if (cache.entity.lock() != entity ||
                                            cache.mode != modeName || cache.drawables != *portrait) {
-                                           auto metadata = world.root().image_metadata_database();
+                                           auto metadata =
+                                               world.root().content().get<ImageMetadataDatabase>();
                                            if (!metadata)
                                                return std::unexpected(std::move(metadata.error()));
                                            auto bounds =
@@ -3537,32 +3539,34 @@ world_collision_callbacks::resolve_poly_collision(
 std::expected<List<std::pair<Vec2I, LiquidLevel>>, StarException>
 world_environment_callbacks::liquid_along_line(World& world, Vec2F const& start, Vec2F const& end) {
     List<std::pair<Vec2I, LiquidLevel>> levels;
-    auto traversed = for_each_block_along_line(
-        start, world.geometry().diff(end, start),
-        [&world, &levels](int x, int y) -> std::expected<bool, StarException> {
-            Vec2I const cell{x, y};
-            // Both borders must be exact in binary32. Larger coordinates can
-            // round the old float rectangle to zero width or span extra cells.
-            constexpr int EXACT_INTEGER_LIMIT { 1 << 24 };
-            if (x > -EXACT_INTEGER_LIMIT && x < EXACT_INTEGER_LIMIT &&
-                y > -EXACT_INTEGER_LIMIT && y < EXACT_INTEGER_LIMIT) {
-                auto liquid = world.liquid_level(cell);
-                if (liquid.liquid != EMPTY_LIQUID_ID) {
-                    // The region sampler caps per-tile volume and only reports positive levels.
-                    liquid.level = std::min(1.0f, liquid.level);
-                    if (liquid.level > 0.0f)
-                        levels.emplace_back(cell, liquid);
-                }
-                return true;
-            }
+    auto traversed =
+        for_each_block_along_line(start, world.geometry().diff(end, start),
+                                  [&world, &levels](int x,
+                                                    int y) -> std::expected<bool, StarException> {
+                                      Vec2I const cell{x, y};
+                                      // Both borders must be exact in binary32. Larger coordinates can
+                                      // round the old float rectangle to zero width or span extra cells.
+                                      constexpr int EXACT_INTEGER_LIMIT{1 << 24};
+                                      if (x > -EXACT_INTEGER_LIMIT && x < EXACT_INTEGER_LIMIT &&
+                                          y > -EXACT_INTEGER_LIMIT && y < EXACT_INTEGER_LIMIT) {
+                                          auto liquid = world.liquid_level(cell);
+                                          if (liquid.liquid != EMPTY_LIQUID_ID) {
+                                              // The region sampler caps per-tile volume and only reports positive levels.
+                                              liquid.level = std::min(1.0f, liquid.level);
+                                              if (liquid.level > 0.0f)
+                                                  levels.emplace_back(cell, liquid);
+                                          }
+                                          return true;
+                                      }
 
-            auto level = world.liquid_level(RectF::with_size(Vec2F(cell), Vec2F(1, 1)));
-            if (!level)
-                return std::unexpected(std::move(level.error()));
-            if (level->liquid != EMPTY_LIQUID_ID)
-                levels.emplace_back(cell, std::move(*level));
-            return true;
-        });
+                                      auto level = world.liquid_level(
+                                          RectF::with_size(Vec2F(cell), Vec2F(1, 1)));
+                                      if (!level)
+                                          return std::unexpected(std::move(level.error()));
+                                      if (level->liquid != EMPTY_LIQUID_ID)
+                                          levels.emplace_back(cell, std::move(*level));
+                                      return true;
+                                  });
     if (!traversed)
         return std::unexpected(std::move(traversed.error()));
     return levels;
@@ -3585,7 +3589,8 @@ std::expected<bool, StarException>
 world_callbacks::place_object(World& world, String const& objectType, Vec2I const& worldPosition,
                               std::optional<int> const& objectDirection,
                               Json const& objectParameters) {
-    auto objectDatabaseResult = world.root().object_database();
+    auto binding = world.root().content().pin();
+    auto objectDatabaseResult = binding.snapshot().get<ObjectDatabase>();
     if (!objectDatabaseResult)
         return std::unexpected(std::move(objectDatabaseResult.error()));
     auto objectDatabase = std::move(*objectDatabaseResult);
@@ -3679,7 +3684,8 @@ std::expected<List<EntityId>, StarException>
 world_callbacks::spawn_treasure(World& world, Vec2F const& position, String const& pool,
                                 float level, std::optional<std::uint64_t> seed) {
     List<EntityId> entities;
-    auto treasureDatabaseResult = world.root().treasure_database();
+    auto binding = world.root().content().pin();
+    auto treasureDatabaseResult = binding.snapshot().get<TreasureDatabase>();
     if (!treasureDatabaseResult)
         return std::unexpected(std::move(treasureDatabaseResult.error()));
     auto treasureDatabase = std::move(*treasureDatabaseResult);
@@ -3717,7 +3723,8 @@ world_callbacks::spawn_treasure(World& world, Vec2F const& position, String cons
 std::expected<std::optional<EntityId>, StarException>
 world_callbacks::spawn_monster(World& world, String const& typeName, Vec2F const& position,
                                std::optional<JsonObject> const& overrides) {
-    auto database = world.root().monster_database();
+    auto binding = world.root().content().pin();
+    auto database = binding.snapshot().get<MonsterDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
@@ -3765,7 +3772,8 @@ std::expected<std::optional<EntityId>, StarException>
 world_callbacks::spawn_npc(World& world, Vec2F const& arg1, String const& arg2, String const& arg3,
                            float arg4, std::optional<std::uint64_t> arg5, Json const& arg6) {
     auto seed = arg5 ? *arg5 : world.root().random().next_u64();
-    auto npcDatabaseResult = world.root().npc_database();
+    auto binding = world.root().content().pin();
+    auto npcDatabaseResult = binding.snapshot().get<NpcDatabase>();
     if (!npcDatabaseResult)
         return std::unexpected(std::move(npcDatabaseResult.error()));
     auto npcDatabase = std::move(*npcDatabaseResult);
@@ -3802,7 +3810,8 @@ world_callbacks::spawn_npc(World& world, Vec2F const& arg1, String const& arg2, 
 std::expected<std::optional<EntityId>, StarException>
 world_callbacks::spawn_stagehand(World& world, Vec2F const& position, String const& type,
                                  Json const& overrides) {
-    auto database = world.root().stagehand_database();
+    auto binding = world.root().content().pin();
+    auto database = binding.snapshot().get<StagehandDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
@@ -3834,7 +3843,8 @@ std::expected<std::optional<EntityId>, StarException> world_callbacks::spawn_pro
     std::optional<EntityId> const& sourceEntityId, std::optional<Vec2F> const& projectileDirection,
     bool trackSourceEntity, Json const& projectileParameters) {
     auto spawn = [&]() -> std::expected<std::optional<EntityId>, StarException> {
-        auto projectileDatabaseResult = world.root().projectile_database();
+        auto binding = world.root().content().pin();
+        auto projectileDatabaseResult = binding.snapshot().get<ProjectileDatabase>();
         if (!projectileDatabaseResult)
             return std::unexpected(std::move(projectileDatabaseResult.error()));
         auto projectileDatabase = std::move(*projectileDatabaseResult);
@@ -3871,7 +3881,8 @@ std::expected<std::optional<EntityId>, StarException> world_callbacks::spawn_pro
 std::expected<std::optional<EntityId>, StarException>
 world_callbacks::spawn_vehicle(World& world, String const& vehicleName, Vec2F const& pos,
                                Json const& extraConfig) {
-    auto vehicleDatabaseResult = world.root().vehicle_database();
+    auto binding = world.root().content().pin();
+    auto vehicleDatabaseResult = binding.snapshot().get<VehicleDatabase>();
     if (!vehicleDatabaseResult)
         return std::unexpected(std::move(vehicleDatabaseResult.error()));
     auto vehicleDatabase = std::move(*vehicleDatabaseResult);
@@ -4324,7 +4335,8 @@ world_entity_callbacks::entity_snapshot(World& world, EntityId entityId) {
     auto type = ENTITY_TYPE_NAMES->get_right(entity->entity_type());
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto factory = world.root().entity_factory();
+    auto binding = world.root().content().pin();
+    auto factory = binding.snapshot().get<EntityFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
 
@@ -4745,7 +4757,7 @@ std::expected<Json, StarException> world_entity_callbacks::container_items(World
                                                                            EntityId entityId) {
     if (auto container = world.get<ContainerObject>(entityId)) {
         JsonArray res;
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4760,7 +4772,7 @@ std::expected<Json, StarException> world_entity_callbacks::container_items(World
 std::expected<Json, StarException>
 world_entity_callbacks::container_item_at(World& world, EntityId entityId, std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4822,7 +4834,7 @@ world_entity_callbacks::container_available(World& world, EntityId entityId, Jso
 
 std::expected<Json, StarException> world_entity_callbacks::container_take_all(World& world,
                                                                               EntityId entityId) {
-    auto itemDbResult = world.root().item_database();
+    auto itemDbResult = world.root().content().get<ItemDatabase>();
     if (!itemDbResult)
         return std::unexpected(std::move(itemDbResult.error()));
     auto itemDb = std::move(*itemDbResult);
@@ -4848,7 +4860,7 @@ std::expected<Json, StarException> world_entity_callbacks::container_take_all(Wo
 std::expected<Json, StarException>
 world_entity_callbacks::container_take_at(World& world, EntityId entityId, std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4872,7 +4884,7 @@ std::expected<Json, StarException>
 world_entity_callbacks::container_take_num_items_at(World& world, EntityId entityId,
                                                     std::size_t offset, int const& count) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4896,7 +4908,7 @@ std::expected<std::optional<std::size_t>, StarException>
 world_entity_callbacks::container_items_can_fit(World& world, EntityId entityId,
                                                 Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4915,7 +4927,7 @@ std::expected<Json, StarException>
 world_entity_callbacks::container_items_fit_where(World& world, EntityId entityId,
                                                   Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4938,7 +4950,7 @@ world_entity_callbacks::container_items_fit_where(World& world, EntityId entityI
 std::expected<Json, StarException>
 world_entity_callbacks::container_add_items(World& world, EntityId entityId, Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4963,7 +4975,7 @@ world_entity_callbacks::container_add_items(World& world, EntityId entityId, Jso
 std::expected<Json, StarException>
 world_entity_callbacks::container_stack_items(World& world, EntityId entityId, Json const& items) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -4989,7 +5001,7 @@ std::expected<Json, StarException>
 world_entity_callbacks::container_put_items_at(World& world, EntityId entityId, Json const& items,
                                                std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -5017,7 +5029,7 @@ std::expected<Json, StarException>
 world_entity_callbacks::container_swap_items(World& world, EntityId entityId, Json const& items,
                                              std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -5045,7 +5057,7 @@ std::expected<Json, StarException>
 world_entity_callbacks::container_swap_items_no_combine(World& world, EntityId entityId,
                                                         Json const& items, std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -5073,7 +5085,7 @@ std::expected<Json, StarException>
 world_entity_callbacks::container_item_apply(World& world, EntityId entityId, Json const& items,
                                              std::size_t offset) {
     if (auto container = world.get<ContainerObject>(entityId)) {
-        auto itemDbResult = world.root().item_database();
+        auto itemDbResult = world.root().content().get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
@@ -5248,7 +5260,7 @@ world_environment_callbacks::material(World& world, LuaEngine& engine, Vec2F con
     } else if (materialId == EMPTY_MATERIAL_ID) {
         return false;
     } else {
-        auto materials = world.root().material_database();
+        auto materials = world.root().content().get<MaterialDatabase>();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         auto name = (*materials)->material_name(materialId);
@@ -5273,7 +5285,7 @@ std::expected<LuaValue, StarException> world_environment_callbacks::mod(World& w
 
     auto modId = world.mod(Vec2I::floor(position), layer);
     if (is_real_mod(modId)) {
-        auto materials = world.root().material_database();
+        auto materials = world.root().content().get<MaterialDatabase>();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         auto name = (*materials)->mod_name(modId);
@@ -5430,7 +5442,7 @@ world_environment_callbacks::place_material(World& world, Vec2I const& arg1, Str
         return std::unexpected(StarException(Star::format("Unsupported tile layer {}", layerName)));
 
     auto const& materialName = arg3;
-    auto materials = world.root().material_database();
+    auto materials = world.root().content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     if (!(*materials)->is_material_name(materialName))
@@ -5477,7 +5489,7 @@ std::expected<bool, StarException> world_environment_callbacks::replace_material
     else
         return std::unexpected(StarException(Star::format("Unsupported tile layer {}", layerName)));
 
-    auto materials = world.root().material_database();
+    auto materials = world.root().content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     if (!(*materials)->is_material_name(materialName))
@@ -5545,7 +5557,7 @@ world_environment_callbacks::place_mod(World& world, Vec2I const& arg1, String c
     }
 
     auto const& modName = arg3;
-    auto materials = world.root().material_database();
+    auto materials = world.root().content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     if (!(*materials)->is_mod_name(modName))

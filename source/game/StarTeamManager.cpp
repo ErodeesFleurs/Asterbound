@@ -36,6 +36,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 
 import star.team_manager;
 
@@ -51,7 +52,8 @@ template <typename Allows, typename Warn>
 std::expected<bool, StarException>
 authorize_team_caller(Json const& arguments, std::optional<Uuid> const& trustedCaller,
                       bool secureTeams, Allows&& allows, Warn&& warn) {
-    auto authorize = [&](Uuid const& caller, auto const& hex) -> std::expected<bool, StarException> {
+    auto authorize = [&](Uuid const& caller,
+                         auto const& hex) -> std::expected<bool, StarException> {
         if (!secureTeams || allows(caller))
             return true;
         auto logged = warn(caller, hex);
@@ -282,8 +284,8 @@ bool TeamManager::remove_from_team_(Uuid const& playerUuid, Uuid const& teamUuid
 }
 
 JsonRpcHandlers TeamManager::rpc_handlers_(std::optional<Uuid> const& trustedCaller) {
-    using Handler = std::expected<Json, StarException> (TeamManager::*)(
-        Json const&, std::optional<Uuid> const&);
+    using Handler = std::expected<Json, StarException> (TeamManager::*)(Json const&,
+                                                                        std::optional<Uuid> const&);
     auto bind = [this, &trustedCaller]<Handler method>() -> JsonRpcRemoteFunction {
         if (!trustedCaller)
             return [this](Json const& request) { return (this->*method)(request, std::nullopt); };
@@ -349,7 +351,7 @@ TeamManager::fetch_team_status_(Json const& arguments, std::optional<Uuid> const
             member["x"] = mem.position[0];
             member["y"] = mem.position[1];
             if (!supportsCustomWorlds && (std::holds_alternative<CustomWorldId>(mem.world) ||
-                                         std::holds_alternative<ClientCustomWorldId>(mem.world))) {
+                                          std::holds_alternative<ClientCustomWorldId>(mem.world))) {
                 // Older clients cannot parse custom world IDs.
                 static Json const legacyCustomWorld{"InstanceWorld:testarena"};
                 member["world"] = legacyCustomWorld;
@@ -461,7 +463,7 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
         if (!portraitJson)
             return std::unexpected(std::move(portraitJson.error()));
         if (*portraitJson) {
-            auto metadata = root_.image_metadata_database();
+            auto metadata = root_.content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto drawables = (*portraitJson)->get().array_ref();
@@ -516,8 +518,8 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
     }
 }
 
-std::expected<Json, StarException>
-TeamManager::invite_(Json const& arguments, std::optional<Uuid> const& trustedCaller) {
+std::expected<Json, StarException> TeamManager::invite_(Json const& arguments,
+                                                        std::optional<Uuid> const& trustedCaller) {
     std::unique_lock lock(mutex_, std::defer_lock);
     lock_with_diagnostics(lock);
     auto inviteeText = arguments.get_string("inviteeName");
@@ -598,8 +600,8 @@ TeamManager::poll_invitation_(Json const& arguments, std::optional<Uuid> const& 
         arguments, trustedCaller, secureTeams_,
         [&](Uuid const& caller) { return caller == playerUuid; },
         [&](Uuid const&, auto const& hex) {
-            return root_.logger().warn("TeamManager: Rejected pollInvitation from {} for {}",
-                                       hex(), playerUuid.hex());
+            return root_.logger().warn("TeamManager: Rejected pollInvitation from {} for {}", hex(),
+                                       playerUuid.hex());
         });
     if (!authorized)
         return std::unexpected(std::move(authorized.error()));
@@ -643,9 +645,9 @@ TeamManager::accept_invitation_(Json const& arguments, std::optional<Uuid> const
         arguments, trustedCaller, secureTeams_,
         [&](Uuid const& caller) { return caller == inviteeUuid; },
         [&](Uuid const&, auto const& hex) {
-            return root_.logger().warn(
-                "TeamManager: Rejected acceptInvitation from {} spoofing invitee {}",
-                hex(), inviteeUuid.hex());
+            return root_.logger()
+                .warn("TeamManager: Rejected acceptInvitation from {} spoofing invitee {}", hex(),
+                      inviteeUuid.hex());
         });
     if (!authorized)
         return std::unexpected(std::move(authorized.error()));
@@ -706,9 +708,9 @@ TeamManager::remove_from_team_(Json const& arguments, std::optional<Uuid> const&
             return team != teams_.end() && caller == team->second.leaderUuid;
         },
         [&](Uuid const& caller, auto const&) {
-            return root_.logger().warn(
-                "TeamManager: Rejected removeFromTeam by non-leader {} targeting {}",
-                caller.hex(), playerUuid.hex());
+            return root_.logger()
+                .warn("TeamManager: Rejected removeFromTeam by non-leader {} targeting {}",
+                      caller.hex(), playerUuid.hex());
         });
     if (!authorized)
         return std::unexpected(std::move(authorized.error()));
@@ -747,8 +749,9 @@ TeamManager::make_leader_(Json const& arguments, std::optional<Uuid> const& trus
         arguments, trustedCaller, secureTeams_,
         [&](Uuid const& caller) { return caller == team.leaderUuid; },
         [&](Uuid const&, auto const& hex) {
-            return root_.logger().warn("TeamManager: Rejected makeLeader by non-leader {} in team {}",
-                                       hex(), teamUuid.hex());
+            return root_.logger()
+                .warn("TeamManager: Rejected makeLeader by non-leader {} in team {}", hex(),
+                      teamUuid.hex());
         });
     if (!authorized)
         return std::unexpected(std::move(authorized.error()));

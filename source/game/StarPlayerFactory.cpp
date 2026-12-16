@@ -16,10 +16,12 @@ import star.item_descriptor;
 import star.player;
 import star.player_factory;
 import star.rebuilder;
-import star.root;
+import star.resource_graph;
 import star.status_types;
 
 namespace Star {
+class Root;
+
 namespace {
 
 std::expected<void, StarException> read_default_descriptors(Json const& json, String const& key,
@@ -244,20 +246,19 @@ PlayerFactory::PlayerFactory(ConstructionKey, Root& root,
       config_(std::move(config)),
       rebuilder_(std::move(rebuilder)) {}
 
-std::expected<std::shared_ptr<PlayerFactory>, StarException> PlayerFactory::create(Root& root) {
-    auto rebuilder = Rebuilder::create(root, "player");
+std::expected<std::shared_ptr<PlayerFactory>, StarException>
+PlayerFactory::create(ResourceInputs<PlayerFactory> const& inputs, Root& root) {
+    auto const& assets = inputs.get<Assets>();
+    auto rebuilder = Rebuilder::create(assets, root, "player");
     if (!rebuilder)
         return std::unexpected(std::move(rebuilder.error()));
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
     String const configPath = "/player.config";
-    auto config = (*assets)->json(configPath).and_then([&](Json const& json) {
+    auto config = assets.json(configPath).and_then([&](Json const& json) {
         return PlayerConfig::create(root, json);
     });
     if (!config)
-        return std::unexpected((*assets)->with_asset_context(std::move(config.error()), configPath,
-                                                             "Loading player configuration"));
+        return std::unexpected(assets.with_asset_context(std::move(config.error()), configPath,
+                                                         "Loading player configuration"));
     return std::make_shared<PlayerFactory>(ConstructionKey{}, root, std::move(*config),
                                            std::move(*rebuilder));
 }

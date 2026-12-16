@@ -116,6 +116,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.non_rotated_drawables_item;
 import star.tool_user_item;
 import star.beam_item;
@@ -247,7 +248,7 @@ apply_lounge_cosmetic_overrides(Root& root, JsonObject const& overrides, ArmorWe
         if (entry == overrides.end())
             return {};
         if (!itemDatabase) {
-            auto acquired = root.item_database();
+            auto acquired = root.content().get<ItemDatabase>();
             if (!acquired)
                 return std::unexpected(std::move(acquired.error()));
             itemDatabase = std::move(*acquired);
@@ -779,7 +780,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
         return std::unexpected(std::move(loadedLog.error()));
     log_ = std::move(*loadedLog);
     inspectionDelivery_.clear();
-    auto speciesDatabaseResult = root().species_database();
+    auto speciesDatabaseResult = root().content().get<SpeciesDatabase>();
     if (!speciesDatabaseResult)
         return std::unexpected(std::move(speciesDatabaseResult.error()));
     auto speciesDatabase = std::move(*speciesDatabaseResult);
@@ -934,7 +935,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entityId,
     if (auto result = techController_->init(*this, *movementController_, *statusController_);
         !result)
         return std::unexpected(std::move(result.error()));
-    auto speciesDatabaseResult = root().species_database();
+    auto speciesDatabaseResult = root().content().get<SpeciesDatabase>();
     if (!speciesDatabaseResult)
         return std::unexpected(std::move(speciesDatabaseResult.error()));
     auto speciesDatabase = std::move(*speciesDatabaseResult);
@@ -1161,7 +1162,7 @@ std::expected<List<Drawable>, StarException> Player::drawables_(float interpolat
             for (auto& drawable : rendered) {
                 drawable.translate(position() + techController_->parent_offset());
                 if (drawable.is_image()) {
-                    auto metadataResult = root().image_metadata_database();
+                    auto metadataResult = root().content().get<ImageMetadataDatabase>();
                     if (!metadataResult)
                         return std::unexpected(std::move(metadataResult.error()));
                     auto metadata = std::move(*metadataResult);
@@ -1423,7 +1424,7 @@ Player::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                 if (!types)
                     return std::unexpected(std::move(types.error()));
                 if (*types) {
-                    auto database = root().item_database();
+                    auto database = root().content().get<ItemDatabase>();
                     if (!database)
                         return std::unexpected(std::move(database.error()));
                     auto& itemDatabase = **database;
@@ -1888,7 +1889,7 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
         if (!collectableResult)
             return std::unexpected(std::move(collectableResult.error()));
         auto collectable = std::move(*collectableResult);
-        auto databaseResult = root().collection_database();
+        auto databaseResult = root().content().get<CollectionDatabase>();
         if (!databaseResult)
             return std::unexpected(std::move(databaseResult.error()));
         auto database = std::move(*databaseResult);
@@ -2202,7 +2203,7 @@ std::expected<void, StarException> Player::update(float dt, std::uint64_t) {
         log_.add_play_time(root().timing().time_step());
 
         if (ageItemsTimer_.wrap_tick(dt)) {
-            auto itemDatabaseResult = root().item_database();
+            auto itemDatabaseResult = root().content().get<ItemDatabase>();
             if (!itemDatabaseResult)
                 return std::unexpected(std::move(itemDatabaseResult.error()));
             auto itemDatabase = std::move(*itemDatabaseResult);
@@ -2769,7 +2770,7 @@ Player::pickup_items_impl_(std::shared_ptr<Item> const& items, bool silent,
             if (auto result = effectsAnimator_->play_sound("pickup"); !result)
                 return std::unexpected(std::move(result.error()));
         }
-        auto databaseResult = root().item_database();
+        auto databaseResult = root().content().get<ItemDatabase>();
         if (!databaseResult)
             return std::unexpected(std::move(databaseResult.error()));
         auto database = std::move(*databaseResult);
@@ -2908,7 +2909,7 @@ Player::take_item(ItemDescriptor const& descriptor, bool consumePartial, bool ex
 }
 
 std::expected<void, StarException> Player::give_item(ItemDescriptor const& descriptor) {
-    auto databaseResult = root().item_database();
+    auto databaseResult = root().content().get<ItemDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
     auto database = std::move(*databaseResult);
@@ -3015,7 +3016,7 @@ std::expected<bool, StarException> Player::add_blueprint(ItemDescriptor const& d
     bool const known = blueprints_->is_known(descriptor);
     if (known && !showFailure)
         return false;
-    auto database = root().item_database();
+    auto database = root().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(descriptor);
@@ -3052,7 +3053,7 @@ std::expected<bool, StarException> Player::add_collectable(String const& collect
                                                            String const& collectableName) {
     if (log_.has_collectable(collectionName, collectableName))
         return false;
-    auto database = root().collection_database();
+    auto database = root().content().get<CollectionDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto collection = (*database)->collection(collectionName);
@@ -3986,7 +3987,7 @@ std::expected<void, StarException> Player::process_state_changes_(float dt) {
 }
 
 std::expected<String, StarException> Player::get_footstep_sound_(Vec2I const& sensor) const {
-    auto databaseResult = root().material_database();
+    auto databaseResult = root().content().get<MaterialDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
     auto const& database = **databaseResult;
@@ -4152,7 +4153,7 @@ Player::set_net_armor_secret_(EquipmentSlot slot, std::shared_ptr<ArmorItem> con
         return std::unexpected(std::move(slotNameResult.error()));
     auto const& slotName = *slotNameResult;
     ItemDescriptor descriptor = visible ? item_safe_descriptor(armor) : ItemDescriptor();
-    auto versioningResult = root().versioning_database();
+    auto versioningResult = root().content().get<VersioningDatabase>();
     if (!versioningResult)
         return std::unexpected(std::move(versioningResult.error()));
     auto versioning = std::move(*versioningResult);
@@ -4193,7 +4194,7 @@ std::expected<void, StarException> Player::set_net_armor_secrets_(bool includeEm
 std::expected<void, StarException> Player::apply_net_armor_secrets_() {
     if (!is_slave() || !get_secret_property_ref("armorWearer.replicating"))
         return {};
-    auto database = root().item_database();
+    auto database = root().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     for (std::uint8_t i = 0; i != 12; ++i) {
@@ -4590,7 +4591,7 @@ std::expected<void, StarException> Player::set_facial_mask(String const& group, 
 }
 
 std::expected<void, StarException> Player::set_species(String const& species) {
-    auto databaseResult = root().species_database();
+    auto databaseResult = root().content().get<SpeciesDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
     auto database = std::move(*databaseResult);
@@ -4905,7 +4906,7 @@ std::expected<ByteArray, StarException> Player::net_store(NetCompatibilityRules 
 std::expected<void, StarException> Player::finalize_creation() {
     blueprints_ = std::make_shared<PlayerBlueprints>();
     techs_ = {};
-    auto databaseResult = root().item_database();
+    auto databaseResult = root().content().get<ItemDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
     auto database = std::move(*databaseResult);
@@ -4917,7 +4918,7 @@ std::expected<void, StarException> Player::finalize_creation() {
         if (auto result = inventory_->add_items(item); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto speciesDatabaseResult = root().species_database();
+    auto speciesDatabaseResult = root().content().get<SpeciesDatabase>();
     if (!speciesDatabaseResult)
         return std::unexpected(std::move(speciesDatabaseResult.error()));
     auto speciesDatabase = std::move(*speciesDatabaseResult);
@@ -5058,7 +5059,7 @@ std::expected<void, StarException> Player::queue_radio_message(Json const& messa
 
 std::expected<std::optional<String>, StarException>
 Player::process_radio_message_(Json const& config, float delay) {
-    auto database = root().radio_message_database();
+    auto database = root().content().get<RadioMessageDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto resolved = (*database)->resolve_radio_message(config, shipSpecies_, identity_.species);
@@ -5082,7 +5083,7 @@ Player::process_radio_message_(Json const& config, float delay) {
         if (!first)
             return std::unexpected(std::move(first.error()));
         if (*first != '/') {
-            auto ai = root().ai_database();
+            auto ai = root().content().get<AiDatabase>();
             if (!ai)
                 return std::unexpected(std::move(ai.error()));
             auto portrait = (*ai)->portrait_image(shipSpecies_, message.portraitImage);
@@ -5319,7 +5320,7 @@ std::expected<void, StarException> Player::set_secret_property(String const& nam
 }
 
 std::expected<void, StarException> Player::refresh_humanoid_parameters() {
-    auto databaseResult = root().species_database();
+    auto databaseResult = root().content().get<SpeciesDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
     auto database = std::move(*databaseResult);

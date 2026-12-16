@@ -897,7 +897,7 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
     bool statusImmune = stat_positive("statusImmunity");
     if (!statusImmune &&
         movementController_->get().liquid_percentage() > minimumLiquidStatusEffectPercentage_) {
-        auto database = root_.liquids_database();
+        auto database = root_.content().get<LiquidsDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         if (auto settings = (*database)->liquid_settings(movementController_->get().liquid_id())) {
@@ -1356,7 +1356,7 @@ std::expected<bool, StarException>
 StatusController::add_unique_effect_(UniqueStatusEffect const& effect, bool ephemeral,
                                      std::optional<float> duration,
                                      std::optional<EntityId> sourceId) {
-    auto database = root_.status_effect_database();
+    auto database = root_.content().get<StatusEffectDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     std::optional<std::reference_wrapper<UniqueStatusEffectConfig const>> config;

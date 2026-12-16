@@ -8,9 +8,8 @@ import star.color;
 import star.list;
 import star.string;
 import star.string_view;
-import star.root_base;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.humanoid;
 import star.portrait_entity;
 import star.player_types;
@@ -50,7 +49,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     auto base = widget->initialize();
     if (!base)
         return std::unexpected(std::move(base.error()));
-    auto assets = context.root().assets();
+    auto assets = context.content().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config:largeCharPlate");
@@ -244,7 +243,7 @@ std::expected<void, StarException> LargeCharPlateWidget::refresh_mode_(unsigned 
         return std::unexpected(GuiException("Invalid character mode"));
     auto& mode = modes_[index];
     if (!mode) {
-        auto assets = context().root().assets();
+        auto assets = context().content().get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto table = (*assets)->json("/interface.config:modeTypeTextAndColor");

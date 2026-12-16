@@ -50,6 +50,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.item_database;
 import star.content_runtime;
 import star.item_descriptor;
 import star.celestial_coordinate;
@@ -814,7 +815,7 @@ Humanoid::create(Root& root, HumanoidIdentity const& identity, JsonObject parame
     auto humanoid = create(root);
     if (!humanoid)
         return std::unexpected(std::move(humanoid.error()));
-    auto database = root.species_database();
+    auto database = root.content().get<SpeciesDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto base = (*database)->humanoid_config(identity, std::move(parameters), std::move(config),
@@ -2282,7 +2283,7 @@ struct HumanoidImageLayers {
          std::initializer_list<std::reference_wrapper<Directives const>> directives = {},
          std::optional<std::reference_wrapper<DirectivesGroup const>> mask = {}) {
         if (!metadata) {
-            auto acquired = root.image_metadata_database();
+            auto acquired = root.content().get<ImageMetadataDatabase>();
             if (!acquired)
                 return std::unexpected(std::move(acquired.error()));
             metadata = std::move(*acquired);
@@ -2709,7 +2710,7 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
     std::shared_ptr<SpeciesDefinition const> species;
     std::reference_wrapper<Personality const> selected = std::cref(identity_.personality);
     if (neutral) {
-        auto database = root_.species_database();
+        auto database = root_.content().get<SpeciesDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto found = (*database)->species(identity_.species);
@@ -2746,7 +2747,8 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
                 return std::unexpected(std::move(set.error()));
             if (auto states = portraitAnimationStates_.find_ref(mode)) {
                 for (auto const& [name, args] : states->get()) {
-                    auto set = animator.set_local_state(name, args.state, args.startNew, args.reverse);
+                    auto set =
+                        animator.set_local_state(name, args.state, args.startNew, args.reverse);
                     if (!set)
                         return std::unexpected(std::move(set.error()));
                 }
@@ -2758,9 +2760,11 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
                                        Vec2F const& offset) -> std::expected<void, StarException> {
                     if (auto reset = animator.reset_local_transformation_group(group); !reset)
                         return reset;
-                    return animator.translate_local_transformation_group(group, offset / TILE_PIXELS);
+                    return animator.translate_local_transformation_group(group,
+                                                                         offset / TILE_PIXELS);
                 };
-                if (auto reset = resetOffset("personalityHeadOffset", personality.headOffset); !reset)
+                if (auto reset = resetOffset("personalityHeadOffset", personality.headOffset);
+                    !reset)
                     return reset;
                 if (auto reset = resetOffset("personalityArmOffset", personality.armOffset); !reset)
                     return reset;
@@ -2922,10 +2926,10 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
 }
 
 std::expected<List<Drawable>, StarException> Humanoid::render_skull() const {
-    auto checked541 = root_.image_metadata_database();
+    auto checked541 = root_.content().get<ImageMetadataDatabase>();
     if (!checked541)
         return std::unexpected(std::move(checked541.error()));
-    auto checked542 = root_.species_database();
+    auto checked542 = root_.content().get<SpeciesDatabase>();
     if (!checked542)
         return std::unexpected(std::move(checked542.error()));
     auto checked543 = std::move(*checked542)->species(identity_.species);
@@ -3498,7 +3502,7 @@ String Humanoid::default_death_particles() const {
 }
 
 std::expected<List<Particle>, StarException> Humanoid::particles(String const& name) const {
-    auto checked650 = root_.particle_database();
+    auto checked650 = root_.content().get<ParticleDatabase>();
     if (!checked650)
         return std::unexpected(std::move(checked650.error()));
     auto particleDatabase = std::move(*checked650);

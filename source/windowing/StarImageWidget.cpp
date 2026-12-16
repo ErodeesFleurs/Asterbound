@@ -11,7 +11,7 @@ import star.asset_path;
 import star.drawable;
 import star.image_metadata_database;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.gui_context;
 import star.widget;
 import star.image_widget;
@@ -37,9 +37,8 @@ bool matches_image(AssetPath const& source, String const& image) {
 }
 
 bool valid_layout(ImageWidget::Layout const& layout) {
-    return is_finite(layout.scale) && is_finite(layout.rotation) &&
-           layout.minSize[0] >= 0 && layout.minSize[1] >= 0 &&
-           layout.maxSize[0] >= 0 && layout.maxSize[1] >= 0;
+    return is_finite(layout.scale) && is_finite(layout.rotation) && layout.minSize[0] >= 0 &&
+           layout.minSize[1] >= 0 && layout.maxSize[0] >= 0 && layout.maxSize[1] >= 0;
 }
 
 // Preserve the requested scale across content changes. If the aspect ratio makes
@@ -68,15 +67,15 @@ ImageWidget::create(GuiContext& context, String const& image) {
     return widget;
 }
 
-std::expected<List<Drawable>, StarException>
-ImageWidget::parse_drawables(GuiContext& context, Json const& config) {
+std::expected<List<Drawable>, StarException> ImageWidget::parse_drawables(GuiContext& context,
+                                                                          Json const& config) {
     auto entries = config.array_ref();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     List<Drawable> result;
     if (entries->get().empty())
         return result;
-    auto metadata = context.root().image_metadata_database();
+    auto metadata = context.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     result.reserve(entries->get().size());
@@ -114,10 +113,11 @@ std::expected<void, StarException> ImageWidget::set_image(String const& image) {
     return set_image(image, layout_);
 }
 
-std::expected<void, StarException> ImageWidget::set_image(String const& image, Layout const& layout) {
+std::expected<void, StarException> ImageWidget::set_image(String const& image,
+                                                          Layout const& layout) {
     if (image.empty())
         return set_drawables({}, layout);
-    auto metadata = context().root().image_metadata_database();
+    auto metadata = context().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable = Drawable::make_image(**metadata, image, 1.0f, false, {});
@@ -149,7 +149,7 @@ std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> dra
 }
 
 std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> drawables,
-                                                               Layout const& layout) {
+                                                              Layout const& layout) {
     if (drawables.empty()) {
         if (!valid_layout(layout))
             return std::unexpected(GuiException("Invalid image layout"));
@@ -157,7 +157,7 @@ std::expected<void, StarException> ImageWidget::set_drawables(List<Drawable> dra
         transformed_.clear();
         set_size({});
     } else {
-        auto metadata = context().root().image_metadata_database();
+        auto metadata = context().content().get<ImageMetadataDatabase>();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
         if (auto result = transform_(**metadata, drawables, layout); !result)
@@ -217,9 +217,9 @@ std::expected<void, StarException> ImageWidget::apply_layout_(Layout const& layo
     if (baseDrawables_.empty())
         return set_drawables({}, layout);
     // Even an unchanged setter restores the measured size after widget.setSize.
-    auto& root = context().root();
-    auto generation = root.assets_generation();
-    auto assets = root.assets();
+    auto content = context().content().capture();
+    auto generation = content.publication();
+    auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto epoch = (*assets)->reload_epoch();
@@ -229,7 +229,7 @@ std::expected<void, StarException> ImageWidget::apply_layout_(Layout const& layo
             set_size(lastUpdate_->size);
         return {};
     }
-    auto metadata = root.image_metadata_database();
+    auto metadata = content.get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     if (auto result = transform_(**metadata, baseDrawables_, layout); !result)
@@ -239,8 +239,8 @@ std::expected<void, StarException> ImageWidget::apply_layout_(Layout const& layo
 }
 
 std::expected<void, StarException> ImageWidget::transform_(ImageMetadataDatabase const& metadata,
-                                                          List<Drawable> const& source,
-                                                          Layout const& layout) {
+                                                           List<Drawable> const& source,
+                                                           Layout const& layout) {
     if (!valid_layout(layout))
         return std::unexpected(GuiException("Invalid image layout"));
     List<Drawable> rotated;
@@ -248,7 +248,8 @@ std::expected<void, StarException> ImageWidget::transform_(ImageMetadataDatabase
         rotated = source;
         Drawable::rotate_all(rotated, layout.rotation);
     }
-    auto bounds = Drawable::bound_box_all(metadata, rotated.empty() ? source : rotated, layout.trim);
+    auto bounds =
+        Drawable::bound_box_all(metadata, rotated.empty() ? source : rotated, layout.trim);
     if (!bounds)
         return std::unexpected(std::move(bounds.error()));
     auto const extent = bounds->is_null() ? Vec2F{} : bounds->size();

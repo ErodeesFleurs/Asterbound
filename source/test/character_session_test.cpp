@@ -124,7 +124,7 @@ std::expected<Uuid, StarException> save_character(UniverseClient& client, String
         [&](Json const& data) { return data.set("uuid", uuid.hex()); });
     if (!disk)
         return std::unexpected(std::move(disk.error()));
-    auto factory = client.root().player_factory();
+    auto factory = client.root().content().get<PlayerFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto player = (*factory)->disk_load_player(*disk);
@@ -607,7 +607,8 @@ const GameTestRegistration REPLACE_SAVE_FAILURE(
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(
-            String(R"([{"op":"add","path":"/genericScriptContexts/teardownProbe","value":"/teardownProbe.lua"}])"),
+            String(
+                R"([{"op":"add","path":"/genericScriptContexts/teardownProbe","value":"/teardownProbe.lua"}])"),
             File::relative_to(overlay, "player.config.patch")));
         ASSERT_TRUE(File::write_file(String(R"LUA(
 function uninit()
@@ -638,9 +639,9 @@ end
         auto originalEntity = original->entity_id();
         auto candidate = save_character(*client, "Character session retry candidate");
         ASSERT_TRUE(candidate) << candidate.error().what();
-        auto const stage = File::relative_to(
-            File::relative_to(universe.storage_directory(), "player"),
-            originalUuid.hex() + ".player.new");
+        auto const stage =
+            File::relative_to(File::relative_to(universe.storage_directory(), "player"),
+                              originalUuid.hex() + ".player.new");
 
         {
             auto const originalEpoch = original->presentation_epoch();
@@ -680,11 +681,11 @@ end
             // after the post-UI save. Reject the final write, not the earlier preflight.
             class TeardownCollision final : public LogSink {
             public:
-                explicit TeardownCollision(String path)
-                    : path_(std::move(path)) {
+                explicit TeardownCollision(String path) : path_(std::move(path)) {
                     set_level(LogLevel::Info);
                 }
-                std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                std::expected<void, StarException> log(std::string_view message,
+                                                       LogLevel) override {
                     if (std::this_thread::get_id() != clientThread_ || created ||
                         !message.contains("character session teardown save probe"))
                         return {};
@@ -693,7 +694,6 @@ end
                     return written;
                 }
                 bool created = false;
-
             private:
                 String path_;
                 std::thread::id clientThread_ = std::this_thread::get_id();
@@ -912,9 +912,9 @@ const GameTestRegistration OWNED_REFUNDS(
         auto alternate = secondary(*client, *alternateId);
         ASSERT_TRUE(alternate);
 
-        auto materials = fixture.root().material_database();
-        auto liquids = fixture.root().liquids_database();
-        auto items = fixture.root().item_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
+        auto liquids = fixture.root().content().get<LiquidsDatabase>();
+        auto items = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         ASSERT_TRUE(liquids) << liquids.error().what();
         ASSERT_TRUE(items) << items.error().what();
@@ -996,9 +996,12 @@ const GameTestRegistration OWNED_REFUNDS(
                                                  server.set_tile_protection(PROTECTED_AREA, true);
                                              !enabled)
                                              return enabled;
-                                         if (auto set = server.set_dungeon_id(
-                                                 RectI::with_size(*positions[0], {1, 1}),
-                                                 PROTECTED_AREA); !set)
+                                         if (auto set =
+                                                 server
+                                                     .set_dungeon_id(RectI::with_size(*positions[0],
+                                                                                      {1, 1}),
+                                                                     PROTECTED_AREA);
+                                             !set)
                                              return set;
                                          if (!server.is_tile_protected(*positions[0]))
                                              return std::unexpected(StarException(
@@ -1007,8 +1010,9 @@ const GameTestRegistration OWNED_REFUNDS(
                                          if (!blocked)
                                              return std::unexpected(std::move(blocked.error()));
                                          if (!*blocked || server.is_tile_protected(*positions[1]))
-                                             return std::unexpected(StarException(
-                                                 "Liquid refund fixture needs a loaded, unprotected tile"));
+                                             return std::unexpected(
+                                                 StarException("Liquid refund fixture needs a "
+                                                               "loaded, unprotected tile"));
                                          (*blocked)->get().foreground = *dirt;
                                          (*blocked)->get().update_collision(CollisionKind::Block);
                                          return {};

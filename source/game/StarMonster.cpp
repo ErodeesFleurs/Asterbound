@@ -173,7 +173,7 @@ std::expected<void, StarException> Monster::initialize_(std::optional<float> lev
     if (!emitter)
         return std::unexpected(std::move(emitter.error()));
     effectEmitter_ = std::move(*emitter);
-    auto database = root().monster_database();
+    auto database = root().content().get<MonsterDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     if (auto applied = (*database)->apply_appearance_(variant, *networkedAnimator_); !applied)
@@ -227,7 +227,7 @@ std::expected<void, StarException> Monster::initialize_(std::optional<float> lev
 
 std::expected<std::shared_ptr<Monster>, StarException> Monster::create(Root& rootContext,
                                                                        Json const& diskStore) {
-    auto database = rootContext.monster_database();
+    auto database = rootContext.content().get<MonsterDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto encoded = diskStore.get("monsterVariant");
@@ -333,7 +333,7 @@ std::expected<Json, StarException> Monster::disk_store() const {
     auto effects = effectEmitter_->to_json();
     if (!effects)
         return std::unexpected(std::move(effects.error()));
-    auto monsters = root().monster_database();
+    auto monsters = root().content().get<MonsterDatabase>();
     if (!monsters)
         return std::unexpected(std::move(monsters.error()));
     auto variant = (*monsters)->write_monster_variant_to_json(monsterVariant_);
@@ -362,7 +362,7 @@ std::expected<Json, StarException> Monster::disk_store() const {
 }
 
 std::expected<ByteArray, StarException> Monster::net_store(NetCompatibilityRules rules) {
-    auto result42 = this->root().monster_database();
+    auto result42 = this->root().content().get<MonsterDatabase>();
     if (!result42)
         return std::unexpected(std::move(result42.error()));
     return (*result42)->write_monster_variant(monsterVariant_, rules);
@@ -395,7 +395,7 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
     }
 
     if (is_master()) {
-        auto functions = this->root().function_database();
+        auto functions = this->root().content().get<FunctionDatabase>();
         if (!functions)
             return std::unexpected(std::move(functions.error()));
         auto function = (*functions)->named_function(monsterVariant_.healthLevelFunction);
@@ -701,7 +701,7 @@ std::expected<List<DamageNotification>, StarException> Monster::self_damage_noti
 }
 
 std::expected<float, StarException> Monster::damage_level_power_() const {
-    auto functions = root().function_database();
+    auto functions = root().content().get<FunctionDatabase>();
     if (!functions)
         return std::unexpected(std::move(functions.error()));
 
@@ -975,7 +975,7 @@ Monster::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCal
         return std::unexpected(std::move(result119.error()));
 
     if (is_master() && !dropPool_.is_null()) {
-        auto result120 = this->root().treasure_database();
+        auto result120 = this->root().content().get<TreasureDatabase>();
         if (!result120)
             return std::unexpected(std::move(result120.error()));
         auto treasureDatabase = std::move(*result120);
@@ -1224,7 +1224,7 @@ std::expected<void, StarException> Monster::render(RenderCallback& renderCallbac
         for (auto& drawable : *parts) {
             if (drawable.is_image()) {
                 if (!metadata) {
-                    auto loaded = root().image_metadata_database();
+                    auto loaded = root().content().get<ImageMetadataDatabase>();
                     if (!loaded)
                         return std::unexpected(std::move(loaded.error()));
                     metadata = std::move(*loaded);
@@ -1757,7 +1757,7 @@ std::expected<float, StarException> Monster::monster_level() const {
 std::expected<Monster::SkillInfo, StarException> Monster::active_skill_info() const {
     if (activeSkillName_.empty())
         return SkillInfo{};
-    auto database = root().monster_database();
+    auto database = root().content().get<MonsterDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto skill = (*database)->skill_info(activeSkillName_);
@@ -1768,7 +1768,7 @@ std::expected<Monster::SkillInfo, StarException> Monster::active_skill_info() co
 
 std::expected<List<Drawable>, StarException> Monster::portrait(PortraitMode) const {
     if (monsterVariant_.portraitIcon) {
-        auto result241 = this->root().image_metadata_database();
+        auto result241 = this->root().content().get<ImageMetadataDatabase>();
         if (!result241)
             return std::unexpected(std::move(result241.error()));
         auto result242 = Drawable::make_image(*std::move(*result241), *monsterVariant_.portraitIcon,

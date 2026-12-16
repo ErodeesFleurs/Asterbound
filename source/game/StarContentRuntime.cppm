@@ -14,45 +14,8 @@ import star.list;
 
 namespace Star {
 class Root;
-class ItemDatabase;
-class MaterialDatabase;
-class ObjectDatabase;
-class PlantDatabase;
-class ProjectileDatabase;
-class MonsterDatabase;
-class NpcDatabase;
-class StagehandDatabase;
-class VehicleDatabase;
-class PlayerFactory;
-class EntityFactory;
-class TerrainDatabase;
-class BiomeDatabase;
-class LiquidsDatabase;
-class StatusEffectDatabase;
-class DamageDatabase;
-class ParticleDatabase;
-class EffectSourceDatabase;
-class FunctionDatabase;
-class TreasureDatabase;
-class DungeonDefinitions;
-class TilesetDatabase;
-class StatisticsDatabase;
-class EmoteProcessor;
-class SpeciesDatabase;
-class ImageMetadataDatabase;
-class VersioningDatabase;
-class QuestTemplateDatabase;
-class AiDatabase;
-class TechDatabase;
-class CodexDatabase;
-class BehaviorDatabase;
-class TenantDatabase;
-class PatternedNameGenerator;
-class DanceDatabase;
-class SpawnTypeDatabase;
-class RadioMessageDatabase;
-class CollectionDatabase;
-
+template <typename... T>
+class ResourceSnapshot;
 class ContentRuntime;
 class ContentGeneration;
 class ContentTransaction;
@@ -67,6 +30,8 @@ public:
     std::uint64_t publication() const noexcept;
     template <typename T>
     [[nodiscard]] std::expected<std::shared_ptr<T const>, StarException> get() const;
+    template <resource_catalog... T>
+    [[nodiscard]] std::expected<ResourceSnapshot<T...>, StarException> snapshot() const;
     [[nodiscard]] std::expected<void, StarException> load(ResourceKey key) const;
 private:
     friend class ContentRuntime;
@@ -84,6 +49,10 @@ public:
     ContentBinding(ContentBinding const&) = delete;
     ContentBinding& operator=(ContentBinding const&) = delete;
     ~ContentBinding();
+    ContentSnapshot const& snapshot() const& noexcept {
+        return view_;
+    }
+    ContentSnapshot const& snapshot() const&& = delete;
 private:
     friend class ContentRuntime;
     friend class ContentSnapshot;
@@ -254,8 +223,14 @@ public:
     void cancel_reload();
     template <typename T>
     [[nodiscard]] std::expected<std::shared_ptr<T const>, StarException> get() {
-        auto binding = pin();
-        return read_(std::type_identity<T>{});
+        if (auto binding = ContentBinding::find_(*this))
+            return binding->get().snapshot().get<T>();
+        return ContentSnapshot(*this, current_()).get<T>();
+    }
+    // Build an independent, mutable catalog without replacing its published slot.
+    template <resource_catalog T>
+    [[nodiscard]] std::expected<std::shared_ptr<T>, StarException> construct() {
+        return std::get<Resolver<T>>(resolvers_)(capture(), Construction::Fresh);
     }
     [[nodiscard]] std::expected<AssetGraph, StarException> asset_graph();
     [[nodiscard]] std::expected<void, StarException> load(ResourceKey key);
@@ -295,18 +270,36 @@ public:
         });
     }
 
-    template <typename... T>
+    template <resource_catalog... T>
     [[nodiscard]] std::expected<ResourceSnapshot<T...>, StarException> snapshot() {
-        auto content = capture();
-        auto binding = content.bind();
-        auto graph = asset_graph();
-        if (!graph)
-            return std::unexpected(std::move(graph.error()));
+        return snapshot_<T...>(capture());
+    }
+private:
+    friend class ContentSnapshot;
+    enum class Construction { Cached, Fresh };
+    template <typename T>
+    using Resolver = std::reference_wrapper<
+        std::expected<std::shared_ptr<T>, StarException>(ContentSnapshot const&, Construction)>;
+    // One typed function reference per catalog, shared by every runtime. Database
+    // definitions and all constructor dispatch stay on the implementation side.
+    using Resolvers = decltype(RESOURCE_REGISTRY)::Storage<Resolver>;
+    static Resolvers const resolvers_;
+    template <resource_catalog T>
+    static std::expected<std::shared_ptr<T>, StarException> resolve_(ContentSnapshot const& content,
+                                                                     Construction mode);
+    std::expected<std::shared_ptr<Assets const>, StarException>
+    assets_(ContentSnapshot const& content);
+    std::expected<void, StarException> load_(ContentSnapshot const& content, ResourceKey key);
+
+    // Resolve left to right: a failure must not start later dependencies.
+    template <typename... T, typename Finish>
+    static auto acquire_(ContentSnapshot const& content, Finish&& finish)
+        -> std::invoke_result_t<Finish, std::shared_ptr<T const>...> {
         std::tuple<std::shared_ptr<T const>...> values;
         if constexpr (sizeof...(T) != 0) {
             std::optional<StarException> failure;
-            auto acquire = [&]<typename Database>(std::shared_ptr<Database const>& out) {
-                auto resource = get<Database>();
+            auto acquire = [&]<typename D>(std::shared_ptr<D const>& out) {
+                auto resource = content.get<D>();
                 if (!resource) {
                     failure.emplace(std::move(resource.error()));
                     return false;
@@ -317,10 +310,24 @@ public:
             if (!(acquire(std::get<std::shared_ptr<T const>>(values)) && ...))
                 return std::unexpected(std::move(*failure));
         }
-        return ResourceSnapshot<T...>(std::move(content), std::move(*graph),
-                                      std::move(std::get<std::shared_ptr<T const>>(values))...);
+        return std::apply(std::forward<Finish>(finish), std::move(values));
     }
-private:
+    template <resource_catalog... T>
+    static std::expected<ResourceSnapshot<T...>, StarException> snapshot_(ContentSnapshot content) {
+        auto assets = content.get<Assets>();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto graph = AssetGraph::create(content.publication(), std::move(*assets));
+        if (!graph)
+            return std::unexpected(std::move(graph.error()));
+        return acquire_<T...>(content,
+                              [&](auto... owners)
+                                  -> std::expected<ResourceSnapshot<T...>, StarException> {
+                                  return ResourceSnapshot<T...>(std::move(content),
+                                                                std::move(*graph),
+                                                                std::move(owners)...);
+                              });
+    }
     friend class Root;
     friend class ContentGeneration;
     friend class ContentTransaction;
@@ -337,11 +344,11 @@ private:
               std::optional<StringList> dirty = {});
     void poll_changes_();
     [[nodiscard]] std::expected<bool, StarException> allow_remote_();
-    [[nodiscard]] std::expected<void, StarException> enter_(ResourceKey key);
+    // Protects only the live dependency links between synchronous constructors.
+    std::mutex dependencyMutex_;
     void publish_(Observation& build, std::shared_ptr<void const> const& owner);
     void stage_(StringList directories);
     void cleanup_();
-    void clear_asset_cache_();
 
     template <typename T>
     struct ResourceSlot {
@@ -385,105 +392,6 @@ private:
         }
     };
 
-    template <typename T, typename Factory>
-    [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    load_resource_(ResourceSlot<T>& slot, Factory&& factory) {
-        constexpr auto KEY = RESOURCE_KEY<T>;
-        if (auto entered = enter_(KEY); !entered)
-            return std::unexpected(std::move(entered.error()));
-        auto ticket = slot.failures.load(std::memory_order_acquire);
-        std::lock_guard lock(slot.mutex);
-        if (slot.value)
-            return slot.value;
-        Observation build(*this, KEY);
-        auto loaded = slot.load_locked(logger_, ticket, std::forward<Factory>(factory));
-        if (loaded)
-            publish_(build, *loaded);
-        return loaded;
-    }
-    template <typename T>
-    [[nodiscard]] std::expected<std::shared_ptr<T>, StarException>
-    load_resource_(ResourceSlot<T>& slot) {
-        return load_resource_(slot, [this] { return T::create(root_); });
-    }
-    std::expected<std::shared_ptr<Assets const>, StarException> read_(std::type_identity<Assets>);
-    std::expected<std::shared_ptr<EntityFactory const>, StarException>
-        read_(std::type_identity<EntityFactory>);
-    std::expected<std::shared_ptr<SpeciesDatabase const>, StarException>
-        read_(std::type_identity<SpeciesDatabase>);
-    std::expected<std::shared_ptr<ItemDatabase const>, StarException>
-        read_(std::type_identity<ItemDatabase>);
-    std::expected<std::shared_ptr<ObjectDatabase const>, StarException>
-        read_(std::type_identity<ObjectDatabase>);
-    std::expected<std::shared_ptr<PlayerFactory const>, StarException>
-        read_(std::type_identity<PlayerFactory>);
-    std::expected<std::shared_ptr<NpcDatabase const>, StarException>
-        read_(std::type_identity<NpcDatabase>);
-    std::expected<std::shared_ptr<StagehandDatabase const>, StarException>
-        read_(std::type_identity<StagehandDatabase>);
-    std::expected<std::shared_ptr<VehicleDatabase const>, StarException>
-        read_(std::type_identity<VehicleDatabase>);
-    std::expected<std::shared_ptr<MonsterDatabase const>, StarException>
-        read_(std::type_identity<MonsterDatabase>);
-    std::expected<std::shared_ptr<PlantDatabase const>, StarException>
-        read_(std::type_identity<PlantDatabase>);
-    std::expected<std::shared_ptr<ProjectileDatabase const>, StarException>
-        read_(std::type_identity<ProjectileDatabase>);
-    std::expected<std::shared_ptr<BiomeDatabase const>, StarException>
-        read_(std::type_identity<BiomeDatabase>);
-    std::expected<std::shared_ptr<DungeonDefinitions const>, StarException>
-        read_(std::type_identity<DungeonDefinitions>);
-    std::expected<std::shared_ptr<TilesetDatabase const>, StarException>
-        read_(std::type_identity<TilesetDatabase>);
-    std::expected<std::shared_ptr<StatisticsDatabase const>, StarException>
-        read_(std::type_identity<StatisticsDatabase>);
-    std::expected<std::shared_ptr<LiquidsDatabase const>, StarException>
-        read_(std::type_identity<LiquidsDatabase>);
-    std::expected<std::shared_ptr<MaterialDatabase const>, StarException>
-        read_(std::type_identity<MaterialDatabase>);
-    std::expected<std::shared_ptr<DamageDatabase const>, StarException>
-        read_(std::type_identity<DamageDatabase>);
-    std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException>
-        read_(std::type_identity<EffectSourceDatabase>);
-    std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException>
-        read_(std::type_identity<StatusEffectDatabase>);
-    std::expected<std::shared_ptr<TreasureDatabase const>, StarException>
-        read_(std::type_identity<TreasureDatabase>);
-    std::expected<std::shared_ptr<CodexDatabase const>, StarException>
-        read_(std::type_identity<CodexDatabase>);
-    std::expected<std::shared_ptr<BehaviorDatabase const>, StarException>
-        read_(std::type_identity<BehaviorDatabase>);
-    std::expected<std::shared_ptr<TechDatabase const>, StarException>
-        read_(std::type_identity<TechDatabase>);
-    std::expected<std::shared_ptr<AiDatabase const>, StarException>
-        read_(std::type_identity<AiDatabase>);
-    std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException>
-        read_(std::type_identity<QuestTemplateDatabase>);
-    std::expected<std::shared_ptr<EmoteProcessor const>, StarException>
-        read_(std::type_identity<EmoteProcessor>);
-    std::expected<std::shared_ptr<TerrainDatabase const>, StarException>
-        read_(std::type_identity<TerrainDatabase>);
-    std::expected<std::shared_ptr<ParticleDatabase const>, StarException>
-        read_(std::type_identity<ParticleDatabase>);
-    std::expected<std::shared_ptr<VersioningDatabase const>, StarException>
-        read_(std::type_identity<VersioningDatabase>);
-    std::expected<std::shared_ptr<FunctionDatabase const>, StarException>
-        read_(std::type_identity<FunctionDatabase>);
-    std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException>
-        read_(std::type_identity<ImageMetadataDatabase>);
-    std::expected<std::shared_ptr<TenantDatabase const>, StarException>
-        read_(std::type_identity<TenantDatabase>);
-    std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException>
-        read_(std::type_identity<PatternedNameGenerator>);
-    std::expected<std::shared_ptr<DanceDatabase const>, StarException>
-        read_(std::type_identity<DanceDatabase>);
-    std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException>
-        read_(std::type_identity<SpawnTypeDatabase>);
-    std::expected<std::shared_ptr<RadioMessageDatabase const>, StarException>
-        read_(std::type_identity<RadioMessageDatabase>);
-    std::expected<std::shared_ptr<CollectionDatabase const>, StarException>
-        read_(std::type_identity<CollectionDatabase>);
-
     Root& root_;
     Logger& logger_;
     ResourceSlot<Configuration>& configuration_slot_();
@@ -498,8 +406,18 @@ private:
 
 template <typename T>
 std::expected<std::shared_ptr<T const>, StarException> ContentSnapshot::get() const {
-    auto binding = bind();
-    return runtime_.get().get<T>();
+    if constexpr (std::same_as<T, Assets>)
+        return runtime_.get().assets_(*this);
+    else {
+        static_assert(resource_catalog<T>, "Unregistered content type");
+        return std::get<ContentRuntime::Resolver<T>>(
+            ContentRuntime::resolvers_)(*this, ContentRuntime::Construction::Cached);
+    }
+}
+
+template <resource_catalog... T>
+std::expected<ResourceSnapshot<T...>, StarException> ContentSnapshot::snapshot() const {
+    return ContentRuntime::snapshot_<T...>(*this);
 }
 }  // namespace Star
 

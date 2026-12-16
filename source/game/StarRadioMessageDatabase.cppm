@@ -7,7 +7,7 @@ import star.json;
 
 namespace Star {
 
-class Root;
+class Assets;
 
 struct RadioMessageDatabaseExceptionTag {
     static constexpr std::string_view name() {
@@ -46,7 +46,7 @@ struct RadioMessageDefinition {
 class RadioMessageDatabase {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<RadioMessageDatabase>, StarException>
-    create(Root& root);
+    create(Assets const& assets);
 
     [[nodiscard]] std::expected<RadioMessage, StarException>
     resolve_radio_message(Json const& config, String const& shipSpecies,

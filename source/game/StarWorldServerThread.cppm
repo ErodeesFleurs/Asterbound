@@ -19,6 +19,7 @@ import star.warping;
 import star.thread;
 import star.rpc_promise;
 import star.owner_scheduler;
+import star.content_runtime;
 
 namespace Star {
 
@@ -146,6 +147,7 @@ private:
     HashSet<ConnectionId> removingClients_;
 
     std::shared_ptr<WorldServer> worldServer_;
+    std::optional<ContentSnapshot> startupContent_;
     WorldId worldId_;
     String worldName_;
     WorldServerAction updateAction_;

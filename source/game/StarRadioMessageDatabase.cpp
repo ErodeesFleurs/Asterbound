@@ -5,7 +5,6 @@ import star.format;
 import star.json;
 import star.math_common;
 import star.radio_message_database;
-import star.root;
 import star.string;
 
 namespace Star {
@@ -93,26 +92,23 @@ RadioMessageDatabase::RadioMessageDatabase(Json defaults)
       inheritedDefaults_(without_species_variants(defaults_)) {}
 
 std::expected<std::shared_ptr<RadioMessageDatabase>, StarException>
-RadioMessageDatabase::create(Root& root) {
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
+RadioMessageDatabase::create(Assets const& assets) {
     if (!RADIO_MESSAGE_TYPE_NAMES)
         return std::unexpected(RADIO_MESSAGE_TYPE_NAMES.error());
-    auto defaults = (*assets)->json("/radiomessages.config:messageDefaults");
+    auto defaults = assets.json("/radiomessages.config:messageDefaults");
     if (!defaults)
-        return std::unexpected((*assets)->with_asset_context(std::move(defaults.error()),
-                                                             "/radiomessages.config",
-                                                             "Loading radio message defaults"));
+        return std::unexpected(assets.with_asset_context(std::move(defaults.error()),
+                                                         "/radiomessages.config",
+                                                         "Loading radio message defaults"));
     auto result =
         std::shared_ptr<RadioMessageDatabase>(new RadioMessageDatabase(std::move(*defaults)));
-    auto files = (*assets)->scan_extension("radiomessages");
+    auto files = assets.scan_extension("radiomessages");
     if (!files)
         return std::unexpected(std::move(files.error()));
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
         auto loaded = [&]() -> std::expected<void, StarException> {
-            auto messages = (*assets)->json(file);
+            auto messages = assets.json(file);
             if (!messages)
                 return std::unexpected(std::move(messages.error()));
             auto entries = messages->iterate_object();
@@ -136,10 +132,9 @@ RadioMessageDatabase::create(Root& root) {
             return std::unexpected(
                 RadioMessageDatabaseException(Star::format("Error loading radiomessages file {}",
                                                            file),
-                                              (*assets)
-                                                  ->with_asset_context(std::move(loaded.error()),
-                                                                       file,
-                                                                       "Loading radio messages")));
+                                              assets.with_asset_context(std::move(loaded.error()),
+                                                                        file,
+                                                                        "Loading radio messages")));
     }
     return result;
 }

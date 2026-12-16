@@ -44,6 +44,7 @@ import star.benchmark_runner;
 import star.object_database;
 import star.projectile_database;
 import star.root;
+import star.content_runtime;
 import star.root_loader;
 import star.warping;
 import star.string;
@@ -143,7 +144,7 @@ std::expected<Fixture, StarException> prepare_fixture(Root& root,
     }
     MaterialId floorMaterial = EMPTY_MATERIAL_ID;
     if (!flying) {
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         auto dirt = (*materials)->material_id("dirt");
@@ -387,7 +388,7 @@ struct ObjectFixture {
 };
 
 std::expected<ObjectFixture, StarException> prepare_objects(Root& root) {
-    auto database = ObjectDatabase::create(root);
+    auto database = root.content().construct<ObjectDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto catalogNames = (*database)->all_objects();
@@ -445,7 +446,7 @@ void object_cold_parse(benchmark::State& state, BenchmarkSession& session) {
     for (auto _ : state) {
         (void)_;
         state.PauseTiming();
-        auto database = ObjectDatabase::create(session.root);
+        auto database = session.root.content().construct<ObjectDatabase>();
         if (!database) {
             session.fail(state, database.error());
             break;
@@ -494,7 +495,7 @@ void object_warm_lookup(benchmark::State& state, BenchmarkSession& session) {
 void projectile_cold_catalog_parse(benchmark::State& state, BenchmarkSession& session) {
     // readConfig is private and construction eagerly parses the entire catalog.
     // Measure the honest public factory, not projectileConfig's cached JSON copy.
-    auto reference = ProjectileDatabase::create(session.root);
+    auto reference = session.root.content().construct<ProjectileDatabase>();
     if (!reference) {
         session.fail(state, reference.error());
         return;
@@ -543,7 +544,7 @@ void projectile_cold_catalog_parse(benchmark::State& state, BenchmarkSession& se
     state.SetLabel("entire catalog; warm Assets JSON cache");
     for (auto _ : state) {
         (void)_;
-        auto database = ProjectileDatabase::create(session.root);
+        auto database = session.root.content().construct<ProjectileDatabase>();
         if (!database) {
             session.fail(state, database.error());
             break;
@@ -905,11 +906,11 @@ void benchmark_collection(benchmark::State& state, BenchmarkSession& session,
     auto root = Root::create(std::move(settings));
     if (!root)
         return session.fail(state, root.error());
-    auto db = (*root)->collection_database();
+    auto db = (*root)->content().get<CollectionDatabase>();
     if (!db)
         return session.fail(state, db.error());
     if (probe == CollectionProbe::Duplicate) {
-        auto factory = (*root)->player_factory();
+        auto factory = (*root)->content().get<PlayerFactory>();
         if (!factory)
             return session.fail(state, factory.error());
         auto player = (*factory)->create();
@@ -926,7 +927,7 @@ void benchmark_collection(benchmark::State& state, BenchmarkSession& session,
             benchmark::DoNotOptimize(*duplicate);
         }
     } else if (probe == CollectionProbe::Cold) {
-        auto items = (*root)->item_database();
+        auto items = (*root)->content().get<ItemDatabase>();
         if (!items)
             return session.fail(state, items.error());
         for (auto _ : state) {
@@ -952,14 +953,14 @@ enum class CodexProbe { StablePoll, AllRead, ChangedOrder };
 
 void benchmark_player_codexes(benchmark::State& state, BenchmarkSession& session,
                               CodexProbe probe) {
-    auto catalog = session.root.codex_database();
+    auto catalog = session.root.content().get<CodexDatabase>();
     if (!catalog)
         return session.fail(state, catalog.error());
     auto ids = (*catalog)->entries().keys();
     std::ranges::sort(ids);
     if (ids.empty())
         return session.fail(state, "Empty codex benchmark catalog");
-    auto factory = session.root.player_factory();
+    auto factory = session.root.content().get<PlayerFactory>();
     if (!factory)
         return session.fail(state, factory.error());
     auto player = (*factory)->create();
@@ -1035,22 +1036,22 @@ void benchmark_cold_codex_items(benchmark::State& state, BenchmarkSession& sessi
     auto root = Root::create(session.root.settings());
     if (!root)
         return session.fail(state, root.error());
-    auto objects = (*root)->object_database();
+    auto objects = (*root)->content().get<ObjectDatabase>();
     if (!objects)
         return session.fail(state, objects.error());
     for (auto _ : state) {
-        auto catalog = (*root)->codex_database();
+        auto catalog = (*root)->content().get<CodexDatabase>();
         if (!catalog)
             return session.fail(state, catalog.error());
-        auto items = (*root)->item_database();
+        auto items = (*root)->content().get<ItemDatabase>();
         if (!items)
             return session.fail(state, items.error());
         benchmark::DoNotOptimize(*items);
     }
-    auto catalog = (*root)->codex_database();
+    auto catalog = (*root)->content().get<CodexDatabase>();
     if (!catalog)
         return session.fail(state, catalog.error());
-    auto items = (*root)->item_database();
+    auto items = (*root)->content().get<ItemDatabase>();
     if (!items)
         return session.fail(state, items.error());
     auto const& entries = (*catalog)->entries();
@@ -1428,7 +1429,7 @@ int main(int argc, char** argv) {
     for (std::string_view scenario : {"FirstTree", "Build16", "Sample128", "RandomSample128"}) {
         benchmark::RegisterBenchmark(std::string("Game/Biome/").append(scenario).c_str(),
                                      [&, scenario](benchmark::State& state) {
-                                         auto plants = session.root.plant_database();
+                                         auto plants = session.root.content().get<PlantDatabase>();
                                          if (!plants)
                                              return session.fail(state, plants.error());
                                          auto stems = (*plants)->tree_stem_names();

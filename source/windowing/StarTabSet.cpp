@@ -7,7 +7,7 @@ import star.rect;
 import star.string;
 import star.casting;
 import star.asset_path;
-import star.root;
+import star.content_runtime;
 import star.image_metadata_database;
 import star.asset_texture_group;
 import star.gui_context;
@@ -42,22 +42,23 @@ struct TabSetWidget::TabBar final : FlowLayout {
 };
 
 TabSetWidget::TabSetWidget(ConstructionKey, GuiContext& context, TabSetConfig config)
-    : Widget(context), tabSetConfig_(std::move(config)) {}
+    : Widget(context),
+      tabSetConfig_(std::move(config)) {}
 
 std::expected<std::shared_ptr<TabSetWidget>, StarException>
 TabSetWidget::create(GuiContext& context, TabSetConfig config) {
-    auto metadata = context.root().image_metadata_database();
+    auto metadata = context.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     // Reserve one row before the parser adds any buttons. Several states usually
     // share the same path, including the default pressed and selected states.
-    std::array const images{
-        std::cref(config.normal.base), std::cref(config.normal.hover),
-        std::cref(config.normal.pressed), std::cref(config.selected.base),
-        std::cref(config.selected.hover), std::cref(config.selected.pressed)};
+    std::array const images{std::cref(config.normal.base),    std::cref(config.normal.hover),
+                            std::cref(config.normal.pressed), std::cref(config.selected.base),
+                            std::cref(config.selected.hover), std::cref(config.selected.pressed)};
     int height{};
     for (auto image = images.begin(); image != images.end(); ++image) {
-        if (std::any_of(images.begin(), image, [&](auto path) { return path.get() == image->get(); }))
+        if (std::any_of(images.begin(), image,
+                        [&](auto path) { return path.get() == image->get(); }))
             continue;
         auto size = (*metadata)->image_size(image->get());
         if (!size)
@@ -233,8 +234,8 @@ std::size_t TabSetWidget::tab_count() const {
 
 bool TabSetWidget::paired_(std::size_t page) const {
     if (entries_.size() != tab_count() || entries_.size() != stack_->num_children() ||
-        !tabBar_->parentWidget || &tabBar_->parentWidget->get() != this ||
-        !stack_->parentWidget || &stack_->parentWidget->get() != this)
+        !tabBar_->parentWidget || &tabBar_->parentWidget->get() != this || !stack_->parentWidget ||
+        &stack_->parentWidget->get() != this)
         return false;
     auto matches = [](auto const& expected, auto const& actual) {
         return !expected.owner_before(actual) && !actual.owner_before(expected);

@@ -14,7 +14,7 @@ import star.ref_ptr;
 import star.renderer;
 import star.game_types;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.image_metadata_database;
 import star.drawable;
 import star.entity;
@@ -73,7 +73,7 @@ std::expected<void, StarException> PortraitWidget::render_impl() {
 
         auto const imageScale = interfaceScale * layout_.scale;
         auto drawImage = [&](AssetPath const& image,
-                              bool icon) -> std::expected<void, StarException> {
+                             bool icon) -> std::expected<void, StarException> {
             auto texture = textures->get().load_texture(image);
             if (!texture)
                 return std::unexpected(std::move(texture.error()));
@@ -93,8 +93,9 @@ std::expected<void, StarException> PortraitWidget::render_impl() {
                 shifted[axis] = static_cast<int>(coordinate);
             }
             auto const corner = Vec2F(icon ? position : shifted) * interfaceScale;
-            target->get().immediate_primitives().emplace_back(
-                std::in_place_type<RenderQuad>, std::move(*texture), corner, imageScale);
+            target->get().immediate_primitives().emplace_back(std::in_place_type<RenderQuad>,
+                                                              std::move(*texture), corner,
+                                                              imageScale);
             position = shifted;
             return {};
         };
@@ -139,8 +140,10 @@ std::expected<void, StarException> PortraitWidget::Images::load(Assets const& as
     auto iconImage = config->get_string("portraitIconImage");
     if (!iconImage)
         return std::unexpected(std::move(iconImage.error()));
-    auto offset = json_detail::require_field(*config, "portraitIconOffset")
-                      .and_then([](auto field) { return json_to_vec2i(field.get()); });
+    auto offset =
+        json_detail::require_field(*config, "portraitIconOffset").and_then([](auto field) {
+            return json_to_vec2i(field.get());
+        });
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     full = AssetPath(*fullImage);
@@ -229,7 +232,7 @@ std::expected<bool, StarException> PortraitWidget::send_event(InputEvent const&)
 
 bool PortraitWidget::current_() const {
     auto assets = assets_.lock();
-    return assets && revision_.generation == context().root().assets_generation() &&
+    return assets && revision_.generation == context().content().publication() &&
            revision_.epoch == assets->reload_epoch();
 }
 
@@ -246,13 +249,14 @@ PortraitWidget::apply_layout_(std::shared_ptr<PortraitEntity> const& entity, Lay
         return std::unexpected(GuiException("Invalid portrait scale"));
 
     // A reload can change the configured paths as well as the images behind them.
+    auto binding = context().content().pin();
     std::optional<Images> replacement;
     std::shared_ptr<Assets const> assets;
     Revision revision;
     if (change == Change::Reload || !current_()) {
-        auto& root = context().root();
-        revision.generation = root.assets_generation();
-        auto loaded = root.assets();
+        auto const& content = binding.snapshot();
+        revision.generation = content.publication();
+        auto loaded = content.get<Assets>();
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         assets = std::move(*loaded);
@@ -295,7 +299,7 @@ PortraitWidget::apply_layout_(std::shared_ptr<PortraitEntity> const& entity, Lay
 std::expected<Vec2I, StarException>
 PortraitWidget::measure_(std::shared_ptr<PortraitEntity> const& entity, Layout layout,
                          Images const& images) const {
-    auto metadata = context().root().image_metadata_database();
+    auto metadata = context().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     Vec2F extent;

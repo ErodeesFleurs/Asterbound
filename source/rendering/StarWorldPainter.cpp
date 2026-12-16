@@ -1,4 +1,5 @@
 import std;
+import star.image_metadata_database;
 import star.algorithm;
 import star.format;
 import star.json;
@@ -96,20 +97,20 @@ WorldPainter::WorldPainter(ConstructionKey, Root& root) : root_(root) {
 }
 
 std::expected<std::shared_ptr<WorldPainter>, StarException> WorldPainter::create(Root& root) {
-    auto binding = root.content().pin();
     auto painter = std::make_shared<WorldPainter>(ConstructionKey{}, root);
-    auto initialized = painter->refresh_resources_();
+    auto initialized = painter->refresh_resources_(root.content().capture());
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return painter;
 }
 
-std::expected<void, StarException> WorldPainter::refresh_resources_() {
-    auto const generation = root_.assets_generation();
+std::expected<void, StarException>
+WorldPainter::refresh_resources_(ContentSnapshot const& content) {
+    auto const generation = content.publication();
     if (assets_ && assetsGeneration_ == generation)
         return {};
 
-    auto assets = root_.assets();
+    auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     if (auto initialized = initialize_(**assets); !initialized)
@@ -186,7 +187,7 @@ std::expected<void, StarException> WorldPainter::initialize_(Assets const& asset
 
 std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Renderer> renderer) {
     auto binding = root_.content().pin();
-    if (auto result = refresh_resources_(); !result)
+    if (auto result = refresh_resources_(binding.snapshot()); !result)
         return result;
     auto textureGroup = renderer->create_texture_group(TextureGroupSize::Large);
     if (!textureGroup)
@@ -250,10 +251,10 @@ WorldPainter::render(WorldRenderData& renderData,
     camera_.set_screen_size(renderer_->screen_size());
     viewport_ = RectF::with_size({}, Vec2F(camera_.screen_size()));
     worldScale_ = camera_.pixel_ratio() * TILE_PIXELS;
-    if (auto result = refresh_resources_(); !result)
+    if (auto result = refresh_resources_(binding.snapshot()); !result)
         return result;
     if (!imageMetadata_) {
-        auto imageMetadata = root_.image_metadata_database();
+        auto imageMetadata = binding.snapshot().get<ImageMetadataDatabase>();
         if (!imageMetadata)
             return std::unexpected(std::move(imageMetadata.error()));
         imageMetadata_ = std::move(*imageMetadata);

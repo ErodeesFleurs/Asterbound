@@ -82,6 +82,7 @@ import star.humanoid;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.uuid;
 import star.lounging_entities;
 import star.chat_action;
@@ -313,7 +314,7 @@ std::expected<void, StarException> ArmorItem::refresh_icon_drawables_() {
         return std::unexpected(std::move(drawables.error()));
     for (auto& drawable : *drawables) {
         if (drawable.is_image()) {
-            auto metadata = root().image_metadata_database();
+            auto metadata = root().content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto removed = drawable.image_part().remove_directives(**metadata, true);
@@ -357,7 +358,7 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects_() {
     if (!leveled)
         return std::unexpected(std::move(leveled.error()));
     if (*leveled) {
-        auto database = root().function_database();
+        auto database = root().content().get<FunctionDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto level =

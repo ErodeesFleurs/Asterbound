@@ -131,7 +131,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                                                      {"commonality", *commonality}});
     if (!selectorParameters)
         return std::unexpected(std::move(selectorParameters.error()));
-    auto terrainDatabase = root->terrain_database();
+    auto terrainDatabase = root->content().get<TerrainDatabase>();
     if (!terrainDatabase)
         return std::unexpected(std::move(terrainDatabase.error()));
     auto selectorName = options.first_parameter("selector");

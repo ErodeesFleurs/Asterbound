@@ -87,8 +87,9 @@ constexpr auto MAX_BIOME_INDEX = std::numeric_limits<BiomeIndex>::max();
 constexpr auto MAX_TERRAIN_SELECTOR_INDEX = std::numeric_limits<TerrainSelectorIndex>::max();
 
 auto layout_array(Json const& store, String const& field) {
-    return json_detail::require_field(store, field).and_then(
-        [](auto value) { return value.get().array_ref(); });
+    return json_detail::require_field(store, field).and_then([](auto value) {
+        return value.get().array_ref();
+    });
 }
 
 template <std::integral Integer>
@@ -98,17 +99,18 @@ layout_integer(Json const& value, String const& field,
                Integer maximum = std::numeric_limits<Integer>::max()) {
     auto number = value.exact_int();
     if (!number || std::cmp_less(*number, minimum) || std::cmp_greater(*number, maximum))
-        return std::unexpected(JsonException::format(
-            "WorldLayout {} must be an integer in [{}, {}]", field, +minimum, +maximum));
+        return std::unexpected(
+            JsonException::format("WorldLayout {} must be an integer in [{}, {}]", field, +minimum,
+                                  +maximum));
     return static_cast<Integer>(*number);
 }
 
 std::expected<WorldRegion, StarException> read_world_region(Json const& store, BiomeIndex maxBiome,
-                                                           TerrainSelectorIndex maxSelector) {
+                                                            TerrainSelectorIndex maxSelector) {
     WorldRegion result;
-    auto readInteger = [&]<std::integral Integer>(
-                           String const& name, Integer& field,
-                           Integer maximum = std::numeric_limits<Integer>::max())
+    auto readInteger = [&]<std::integral Integer>(String const& name, Integer& field,
+                                                  Integer maximum =
+                                                      std::numeric_limits<Integer>::max())
         -> std::expected<void, StarException> {
         auto value = json_detail::require_field(store, name).and_then([&](auto encoded) {
             return layout_integer<Integer>(encoded.get(), name, std::numeric_limits<Integer>::min(),
@@ -122,12 +124,12 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
     if (auto read = readInteger("terrainSelectorIndex", result.terrainSelectorIndex, maxSelector);
         !read)
         return std::unexpected(std::move(read.error()));
-    if (auto read = readInteger("foregroundCaveSelectorIndex",
-                                result.foregroundCaveSelectorIndex, maxSelector);
+    if (auto read = readInteger("foregroundCaveSelectorIndex", result.foregroundCaveSelectorIndex,
+                                maxSelector);
         !read)
         return std::unexpected(std::move(read.error()));
-    if (auto read = readInteger("backgroundCaveSelectorIndex",
-                                result.backgroundCaveSelectorIndex, maxSelector);
+    if (auto read = readInteger("backgroundCaveSelectorIndex", result.backgroundCaveSelectorIndex,
+                                maxSelector);
         !read)
         return std::unexpected(std::move(read.error()));
     if (auto read = readInteger("blockBiomeIndex", result.blockBiomeIndex, maxBiome); !read)
@@ -156,8 +158,9 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
         return std::unexpected(std::move(fillMicrodungeons.error()));
     liquids.fillMicrodungeons = *fillMicrodungeons;
 
-    auto readSelectors = [&](String const& field, List<TerrainSelectorIndex>& selectors)
-        -> std::expected<void, StarException> {
+    auto readSelectors =
+        [&](String const& field,
+            List<TerrainSelectorIndex>& selectors) -> std::expected<void, StarException> {
         auto entries = layout_array(store, field);
         if (!entries)
             return std::unexpected(std::move(entries.error()));
@@ -172,12 +175,12 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
     };
     if (auto read = readSelectors("subBlockSelectorIndexes", result.subBlockSelectorIndexes); !read)
         return std::unexpected(std::move(read.error()));
-    if (auto read = readSelectors("foregroundOreSelectorIndexes",
-                                  result.foregroundOreSelectorIndexes);
+    if (auto read =
+            readSelectors("foregroundOreSelectorIndexes", result.foregroundOreSelectorIndexes);
         !read)
         return std::unexpected(std::move(read.error()));
-    if (auto read = readSelectors("backgroundOreSelectorIndexes",
-                                  result.backgroundOreSelectorIndexes);
+    if (auto read =
+            readSelectors("backgroundOreSelectorIndexes", result.backgroundOreSelectorIndexes);
         !read)
         return std::unexpected(std::move(read.error()));
     return result;
@@ -337,11 +340,10 @@ std::expected<WorldLayout, StarException> WorldLayout::build_terrestrial_layout(
         if (auto added = addLayer(layer); !added)
             return std::unexpected(std::move(added.error()));
     }
-    for (auto const& layer :
-         {std::cref(terrestrialParameters.subsurfaceLayer),
-          std::cref(terrestrialParameters.surfaceLayer),
-          std::cref(terrestrialParameters.atmosphereLayer),
-          std::cref(terrestrialParameters.spaceLayer)}) {
+    for (auto const& layer : {std::cref(terrestrialParameters.subsurfaceLayer),
+                              std::cref(terrestrialParameters.surfaceLayer),
+                              std::cref(terrestrialParameters.atmosphereLayer),
+                              std::cref(terrestrialParameters.spaceLayer)}) {
         if (auto added = addLayer(layer.get()); !added)
             return std::unexpected(std::move(added.error()));
     }
@@ -380,8 +382,10 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
     auto asteroidsConfig = (*assets)->json("/asteroids_worlds.config");
     if (!asteroidsConfig)
         return std::unexpected(std::move(asteroidsConfig.error()));
-    auto terrains = json_detail::require_field(*asteroidsConfig, "terrains").and_then(
-        [](auto field) { return field.get().array_ref(); });
+    auto terrains =
+        json_detail::require_field(*asteroidsConfig, "terrains").and_then([](auto field) {
+            return field.get().array_ref();
+        });
     if (!terrains)
         return std::unexpected(std::move(terrains.error()));
     auto selectedTerrain = randSource.sample_ref(terrains->get());
@@ -410,17 +414,16 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
         auto subBlockSelector = terrain.get_string("subBlockSelector");
         if (!subBlockSelector)
             return std::unexpected(std::move(subBlockSelector.error()));
-        return RegionParams{
-            .baseHeight = static_cast<int>(asteroidParameters.worldSize[1]) / 2,
-            .threatLevel = asteroidParameters.threatLevel,
-            .biomeName = asteroidParameters.asteroidBiome,
-            .terrainSelector = std::move(*terrainSelector),
-            .fgCaveSelector = std::move(*fgCaveSelector),
-            .bgCaveSelector = std::move(*bgCaveSelector),
-            .fgOreSelector = *oreSelector,
-            .bgOreSelector = std::move(*oreSelector),
-            .subBlockSelector = std::move(*subBlockSelector),
-            .regionLiquids = {}};
+        return RegionParams{.baseHeight = static_cast<int>(asteroidParameters.worldSize[1]) / 2,
+                            .threatLevel = asteroidParameters.threatLevel,
+                            .biomeName = asteroidParameters.asteroidBiome,
+                            .terrainSelector = std::move(*terrainSelector),
+                            .fgCaveSelector = std::move(*fgCaveSelector),
+                            .bgCaveSelector = std::move(*bgCaveSelector),
+                            .fgOreSelector = *oreSelector,
+                            .bgOreSelector = std::move(*oreSelector),
+                            .subBlockSelector = std::move(*subBlockSelector),
+                            .regionLiquids = {}};
     };
 
     auto asteroidRegion = readRegion(selectedTerrain->get());
@@ -432,7 +435,8 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
 
     if (auto added = layout.add_layer_(seed, 0, *emptyRegion); !added)
         return std::unexpected(std::move(added.error()));
-    if (auto added = layout.add_layer_(seed, asteroidParameters.asteroidBottomLevel, *asteroidRegion);
+    if (auto added =
+            layout.add_layer_(seed, asteroidParameters.asteroidBottomLevel, *asteroidRegion);
         !added)
         return std::unexpected(std::move(added.error()));
     if (auto added = layout.add_layer_(seed, asteroidParameters.asteroidTopLevel, *emptyRegion);
@@ -464,7 +468,7 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
 std::expected<WorldLayout, StarException> WorldLayout::build_floating_dungeon_layout(
     Root& root, FloatingDungeonWorldParameters const& floatingDungeonParameters,
     std::uint64_t seed) {
-    auto biomeDatabase = root.biome_database();
+    auto biomeDatabase = root.content().get<BiomeDatabase>();
     if (!biomeDatabase)
         return std::unexpected(std::move(biomeDatabase.error()));
 
@@ -502,7 +506,7 @@ WorldLayout::WorldLayout(Root& root) : root_(root), regionBlending_(0.0f) {}
 std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(Root& root,
                                                                                Json const& store) {
     auto result = std::make_shared<WorldLayout>(root);
-    auto terrainDatabase = root.terrain_database();
+    auto terrainDatabase = root.content().get<TerrainDatabase>();
     if (!terrainDatabase)
         return std::unexpected(std::move(terrainDatabase.error()));
 
@@ -647,7 +651,7 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
 }
 
 std::expected<Json, StarException> WorldLayout::to_json() const {
-    auto autoterrainDatabaseResult1 = this->get_root_().terrain_database();
+    auto autoterrainDatabaseResult1 = this->get_root_().content().get<TerrainDatabase>();
     if (!autoterrainDatabaseResult1)
         return std::unexpected(std::move(autoterrainDatabaseResult1.error()));
     auto terrainDatabase = std::move((*autoterrainDatabaseResult1));
@@ -802,8 +806,8 @@ WorldLayout::RegionWeightings WorldLayout::get_weighting(int x, int y) const {
         if (!yi->cells.empty()) {
             auto [index, wrappedX] = find_containing_cell_(*yi, x);
             weighting.emplace_back(RegionWeighting{.weight = 1.0f,
-                                                    .xValue = wrappedX,
-                                                    .region = std::cref(*yi->cells[index])});
+                                                   .xValue = wrappedX,
+                                                   .region = std::cref(*yi->cells[index])});
         }
         return weighting;
     }
@@ -902,11 +906,12 @@ WorldLayout::add_biome_region(TerrestrialWorldParameters const& terrestrialParam
     auto oldBiome = get_biome(source.blockBiomeIndex);
     if (!oldBiome)
         return std::unexpected(std::move(oldBiome.error()));
-    auto biomeDatabase = get_root_().biome_database();
+    auto biomeDatabase = get_root_().content().get<BiomeDatabase>();
     if (!biomeDatabase)
         return std::unexpected(std::move(biomeDatabase.error()));
-    auto biome = (*biomeDatabase)->create_biome(biomeName, static_random_u64(seed, "BiomeSeed"),
-                                               baseHeight, terrestrialParameters.threatLevel);
+    auto biome = (*biomeDatabase)
+                     ->create_biome(biomeName, static_random_u64(seed, "BiomeSeed"), baseHeight,
+                                    terrestrialParameters.threatLevel);
     if (!biome)
         return std::unexpected(std::move(biome.error()));
     (*biome)->ores = oldBiome->get()->ores;
@@ -932,7 +937,7 @@ WorldLayout::add_biome_region(TerrestrialWorldParameters const& terrestrialParam
     newRegion.blockBiomeIndex = *biomeIndex;
 
     if (subBlockCount != 0) {
-        auto terrainDatabase = get_root_().terrain_database();
+        auto terrainDatabase = get_root_().content().get<TerrainDatabase>();
         if (!terrainDatabase)
             return std::unexpected(std::move(terrainDatabase.error()));
         TerrainSelectorParameters parameters(get_root_().random());
@@ -940,8 +945,11 @@ WorldLayout::add_biome_region(TerrestrialWorldParameters const& terrestrialParam
         parameters.baseHeight = baseHeight;
         newRegion.subBlockSelectorIndexes.reserve(subBlockCount);
         for (std::size_t i = 0; i < subBlockCount; ++i) {
-            auto selector = (*terrainDatabase)->create_named_selector(
-                subBlockSelector, parameters.with_seed(static_random_u64(seed, i, "subBlocks")));
+            auto selector =
+                (*terrainDatabase)
+                    ->create_named_selector(subBlockSelector,
+                                            parameters.with_seed(
+                                                static_random_u64(seed, i, "subBlocks")));
             if (!selector)
                 return std::unexpected(std::move(selector.error()));
             auto selectorIndex = append_fresh_terrain_selector_(std::move(*selector));
@@ -983,7 +991,7 @@ std::pair<std::size_t, std::size_t> WorldLayout::find_layer_and_cell(int x, int 
 WorldLayout::WorldLayer::WorldLayer() : yStart(0) {}
 
 WorldLayout::RegionEdit WorldLayout::add_region_edit_(std::size_t layerIndex, int x,
-                                                       int width) const {
+                                                      int width) const {
     width = std::min(width, static_cast<int>(worldSize_[0]));
     // A one-column seed ends at the selected X (at 1 instead of 0 on the seam).
     std::int64_t left = std::max(1, x) - 1 - (width - 1) / 2;
@@ -1000,7 +1008,8 @@ WorldLayout::expand_region_edit_(Vec2I const& position, int width) const {
     width = std::min(width, worldWidth);
     auto const& layer = layers_[*layerIndex];
     if (layer.cells.size() == 1) {
-        auto logged = get_root_().logger().info("Cannot expand region as it already fills the layer");
+        auto logged =
+            get_root_().logger().info("Cannot expand region as it already fills the layer");
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         return std::nullopt;
@@ -1017,8 +1026,10 @@ WorldLayout::expand_region_edit_(Vec2I const& position, int width) const {
 
     int previousWidth = right - left;
     if (width <= previousWidth) {
-        auto logged = get_root_().logger().info(
-            "New cell width ({}) must be greater than current cell width {}!", width, previousWidth);
+        auto logged = get_root_()
+                          .logger()
+                          .info("New cell width ({}) must be greater than current cell width {}!",
+                                width, previousWidth);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         return std::nullopt;
@@ -1031,9 +1042,8 @@ WorldLayout::expand_region_edit_(Vec2I const& position, int width) const {
 List<RectI> WorldLayout::region_edit_rects_(RegionEdit const& edit) const {
     int worldWidth = static_cast<int>(worldSize_[0]);
     int bottom = layers_[edit.layerIndex].yStart;
-    int top = edit.layerIndex + 1 < layers_.size()
-                  ? layers_[edit.layerIndex + 1].yStart
-                  : static_cast<int>(worldSize_[1]);
+    int top = edit.layerIndex + 1 < layers_.size() ? layers_[edit.layerIndex + 1].yStart
+                                                   : static_cast<int>(worldSize_[1]);
     auto width = edit.right - edit.left;
     if (width == worldWidth)
         return {RectI{0, bottom, worldWidth, top}};
@@ -1075,7 +1085,7 @@ void WorldLayout::apply_region_edit_(RegionEdit const& edit, std::shared_ptr<Wor
     Deque<std::shared_ptr<WorldRegion>> cells;
     std::size_t source = 0;
     int lastEnd = 0;
-    auto source_end = [&] {
+    auto sourceEnd = [&] {
         return source < layer.boundaries.size() ? layer.boundaries[source] : worldWidth;
     };
     auto append = [&](std::shared_ptr<WorldRegion> const& cell, int end) {
@@ -1085,15 +1095,15 @@ void WorldLayout::apply_region_edit_(RegionEdit const& edit, std::shared_ptr<Wor
         lastEnd = end;
     };
     auto replace = [&](int left, int right) {
-        while (source < layer.cells.size() && source_end() < left) {
-            append(layer.cells[source], source_end());
+        while (source < layer.cells.size() && sourceEnd() < left) {
+            append(layer.cells[source], sourceEnd());
             ++source;
         }
         if (lastEnd < left)
             append(layer.cells[source], left);
         if (left < right)
             append(region, right);
-        while (source < layer.cells.size() && source_end() <= right)
+        while (source < layer.cells.size() && sourceEnd() <= right)
             ++source;
     };
 
@@ -1107,7 +1117,7 @@ void WorldLayout::apply_region_edit_(RegionEdit const& edit, std::shared_ptr<Wor
         replace(static_cast<int>(edit.left), static_cast<int>(edit.right));
     }
     while (source < layer.cells.size()) {
-        append(layer.cells[source], source_end());
+        append(layer.cells[source], sourceEnd());
         ++source;
     }
 
@@ -1137,10 +1147,10 @@ std::expected<TerrainSelectorIndex, StarException> WorldLayout::append_fresh_ter
 
 std::expected<WorldRegion, StarException>
 WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams) {
-    auto terrainDatabase = get_root_().terrain_database();
+    auto terrainDatabase = get_root_().content().get<TerrainDatabase>();
     if (!terrainDatabase)
         return std::unexpected(std::move(terrainDatabase.error()));
-    auto biomeDatabase = get_root_().biome_database();
+    auto biomeDatabase = get_root_().content().get<BiomeDatabase>();
     if (!biomeDatabase)
         return std::unexpected(std::move(biomeDatabase.error()));
 
@@ -1168,25 +1178,26 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
         region.terrainSelectorIndex = *selector;
     }
     if (regionParams.fgCaveSelector) {
-        auto selector = createSelector(
-            *regionParams.fgCaveSelector,
-            baseSelectorParameters.with_seed(static_random_u64(seed, "ForegroundCaveSeed")));
+        auto selector = createSelector(*regionParams.fgCaveSelector,
+                                       baseSelectorParameters.with_seed(
+                                           static_random_u64(seed, "ForegroundCaveSeed")));
         if (!selector)
             return std::unexpected(std::move(selector.error()));
         region.foregroundCaveSelectorIndex = *selector;
     }
     if (regionParams.bgCaveSelector) {
-        auto selector = createSelector(
-            *regionParams.bgCaveSelector,
-            baseSelectorParameters.with_seed(static_random_u64(seed, "BackgroundCave")));
+        auto selector = createSelector(*regionParams.bgCaveSelector,
+                                       baseSelectorParameters.with_seed(
+                                           static_random_u64(seed, "BackgroundCave")));
         if (!selector)
             return std::unexpected(std::move(selector.error()));
         region.backgroundCaveSelectorIndex = *selector;
     }
     if (regionParams.biomeName) {
-        auto biome = (*biomeDatabase)->create_biome(
-            *regionParams.biomeName, static_random_u64(seed, "BiomeSeed"), regionParams.baseHeight,
-            regionParams.threatLevel);
+        auto biome =
+            (*biomeDatabase)
+                ->create_biome(*regionParams.biomeName, static_random_u64(seed, "BiomeSeed"),
+                               regionParams.baseHeight, regionParams.threatLevel);
         if (!biome)
             return std::unexpected(std::move(biome.error()));
 
@@ -1194,9 +1205,9 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
             auto count = (*biome)->subBlocks.size();
             region.subBlockSelectorIndexes.reserve(count);
             for (std::size_t i = 0; i < count; ++i) {
-                auto selector = createSelector(
-                    *regionParams.subBlockSelector,
-                    terrainSelectorParameters.with_seed(static_random_u64(seed, i, "subBlocks")));
+                auto selector = createSelector(*regionParams.subBlockSelector,
+                                               terrainSelectorParameters.with_seed(
+                                                   static_random_u64(seed, i, "subBlocks")));
                 if (!selector)
                     return std::unexpected(std::move(selector.error()));
                 region.subBlockSelectorIndexes.push_back(*selector);
@@ -1207,17 +1218,19 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
             auto parameters = terrainSelectorParameters.with_commonality(ore.second);
             auto oreIndex = static_cast<std::size_t>(index);
             if (regionParams.fgOreSelector) {
-                auto selector = createSelector(
-                    *regionParams.fgOreSelector,
-                    parameters.with_seed(static_random_u64(seed, oreIndex, "FGOreSelector")));
+                auto selector =
+                    createSelector(*regionParams.fgOreSelector,
+                                   parameters.with_seed(
+                                       static_random_u64(seed, oreIndex, "FGOreSelector")));
                 if (!selector)
                     return std::unexpected(std::move(selector.error()));
                 region.foregroundOreSelectorIndexes.push_back(*selector);
             }
             if (regionParams.bgOreSelector) {
-                auto selector = createSelector(
-                    *regionParams.bgOreSelector,
-                    parameters.with_seed(static_random_u64(seed, oreIndex, "BGOreSelector")));
+                auto selector =
+                    createSelector(*regionParams.bgOreSelector,
+                                   parameters.with_seed(
+                                       static_random_u64(seed, oreIndex, "BGOreSelector")));
                 if (!selector)
                     return std::unexpected(std::move(selector.error()));
                 region.backgroundOreSelectorIndexes.push_back(*selector);
@@ -1300,9 +1313,9 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
         if (!builtSubRegion)
             return std::unexpected(std::move(builtSubRegion.error()));
         if (!settings.useSecondaryEnvironmentBiomeIndex) {
-            auto useSecondary = settings.assets
-                                    .json("/terrestrial_worlds.config:useSecondaryEnvironmentBiomeIndex")
-                                    .and_then([](Json const& value) { return value.to_bool(); });
+            auto useSecondary =
+                settings.assets.json("/terrestrial_worlds.config:useSecondaryEnvironmentBiomeIndex")
+                    .and_then([](Json const& value) { return value.to_bool(); });
             if (!useSecondary)
                 return std::unexpected(std::move(useSecondary.error()));
             settings.useSecondaryEnvironmentBiomeIndex = *useSecondary;
@@ -1346,8 +1359,8 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
     };
 
     // construct list of region cells and relative sizes
-    if (auto added = addRegion(primaryRegionParams, makeRegionParams(terrestrialLayer.primarySubRegion),
-                               Vec2F(1, 1));
+    if (auto added = addRegion(primaryRegionParams,
+                               makeRegionParams(terrestrialLayer.primarySubRegion), Vec2F(1, 1));
         !added)
         return std::unexpected(std::move(added.error()));
     for (std::size_t i = 0; i < terrestrialLayer.secondaryRegions.size(); ++i) {

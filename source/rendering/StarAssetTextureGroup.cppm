@@ -5,10 +5,12 @@ import star.ordered_map;
 import star.image;
 import star.ref_ptr;
 import star.renderer;
+import star.resource_budget;
 import star.asset_path;
 
 namespace Star {
 class Root;
+class ContentRuntime;
 
 // Creates a renderer texture group for textures loaded directly from Assets.
 class AssetTextureGroup {
@@ -52,7 +54,8 @@ private:
     [[nodiscard]] std::expected<TexturePtr, StarException> load_texture_(AssetPath const& imagePath,
                                                                          bool tryTexture);
 
-    Root& root_;
+    ContentRuntime& content_;
+    ResourceBudget const& budget_;
     std::shared_ptr<TextureGroup> textureGroup_;
     TextureCacheUsage usage_;
     ImageMap images_;

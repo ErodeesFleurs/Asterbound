@@ -64,7 +64,7 @@ struct WorldServerTestAccess {
                 }
             }
         }
-        auto database = root.liquids_database();
+        auto database = root.content().get<LiquidsDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto liquidWorld = LiquidWorld::create(world);
@@ -240,7 +240,7 @@ std::expected<void, StarException> consume_snapshot(Root& root, SnapshotFixture&
     }
     if (delivered.size() != outgoing->size())
         return std::unexpected(StarException("Snapshot transport changed packet count"));
-    auto factory = root.entity_factory();
+    auto factory = root.content().get<EntityFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     bool updateSetSeen = false;
@@ -353,7 +353,7 @@ std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& roo
     auto generated = fixture.world->generate_region(RectI(896, 896, 1664, 1152));
     if (!generated)
         return std::unexpected(std::move(generated.error()));
-    auto database = root.projectile_database();
+    auto database = root.content().get<ProjectileDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto config = Json::parse(R"({

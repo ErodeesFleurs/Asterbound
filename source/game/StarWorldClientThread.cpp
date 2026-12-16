@@ -178,10 +178,16 @@ WorldClientThread::~WorldClientThread() {
 }
 
 std::expected<void, StarException> WorldClientThread::start() {
+    std::lock_guard lock(messageMutex_);
     if (stopSource_.stop_requested())
         return std::unexpected(StarException("Cannot restart a retired client world"));
-    if (auto started = Thread::start(); !started)
+    if (!is_joined())
+        return {};
+    startupContent_ = worldClient_->root().content().capture();
+    if (auto started = Thread::start(); !started) {
+        startupContent_.reset();
         return std::unexpected(std::move(started.error()));
+    }
     return {};
 }
 
@@ -291,7 +297,10 @@ std::expected<void, StarException> WorldClientThread::run() {
 
 std::expected<void, StarException> WorldClientThread::run_loop_(std::stop_token stopToken) {
     auto& root = worldClient_->root();
-    auto measureConfig = root.assets().and_then([](auto const& assets) {
+    // The first batch contains WorldStart. Use the admitting tick's content
+    // for setup and that batch, then release it before waiting for another tick.
+    auto startup = std::exchange(startupContent_, {});
+    auto measureConfig = startup->get<Assets>().and_then([](auto const& assets) {
         return assets->json("/client.config:subWorldUpdateMeasureWindow");
     });
     if (!measureConfig)
@@ -307,7 +316,11 @@ std::expected<void, StarException> WorldClientThread::run_loop_(std::stop_token 
     auto const rateKey = Star::format("client_{}_update", subWorldId_);
     while (!stopToken.stop_requested()) {
         root.log_map().set_value(rateKey, Star::format("{:4.2f}Hz", tickApproacher.rate()));
-        auto retiring = update_(timing.scaled_time_step(), stopToken);
+        auto retiring = [&] {
+            auto binding = startup ? startup->bind() : root.content().pin();
+            return update_(timing.scaled_time_step(), stopToken);
+        }();
+        startup.reset();
         if (!retiring)
             return std::unexpected(std::move(retiring.error()));
         if (*retiring)
@@ -336,7 +349,6 @@ std::expected<void, StarException> WorldClientThread::run_loop_(std::stop_token 
 
 std::expected<bool, StarException> WorldClientThread::update_(float dt,
                                                               std::stop_token const& stopToken) {
-    auto binding = worldClient_->root().content().pin();
     std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
     auto incomingPackets = std::exchange(incomingPacketQueue_, {});

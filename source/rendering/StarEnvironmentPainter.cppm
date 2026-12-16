@@ -22,6 +22,8 @@ namespace Star {
 
 class WorldCamera;
 class Root;
+class ContentRuntime;
+class RandomService;
 
 class EnvironmentPainter {
     struct ConstructionKey {
@@ -176,7 +178,8 @@ private:
         unsigned frame = 0;
     };
 
-    Root& root_;
+    ContentRuntime& content_;
+    RandomService& random_;
     std::shared_ptr<Renderer> renderer_;
     std::shared_ptr<AssetTextureGroup> textureGroup_;
 

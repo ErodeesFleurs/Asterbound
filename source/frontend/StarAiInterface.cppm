@@ -8,6 +8,7 @@ import star.audio;
 namespace Star {
 class UniverseClient;
 class AiDatabase;
+class ContentSnapshot;
 class LabelWidget;
 class ImageWidget;
 class ImageStretchWidget;
@@ -45,8 +46,8 @@ public:
     }
 
     AiInterface(ConstructionKey, GuiContext& guiContext, std::shared_ptr<UniverseClient> client,
-                std::shared_ptr<AiDatabase const> database, Animation staticAnimation,
-                Animation scanlineAnimation, Animation faceAnimation);
+                AiDatabase const& database, Animation staticAnimation, Animation scanlineAnimation,
+                Animation faceAnimation);
     [[nodiscard]] static std::expected<std::shared_ptr<AiInterface>, StarException>
     create(GuiContext& guiContext, std::shared_ptr<UniverseClient> client);
 
@@ -56,6 +57,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> dismissed() override;
 private:
     [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException>
+    refresh_assets_(ContentSnapshot const& content);
 
     enum class AiPages : std::uint8_t { StatusPage, MissionList, MissionPage, CrewList, CrewPage };
 
@@ -101,7 +104,8 @@ private:
     AiPages currentPage_;
 
     std::shared_ptr<UniverseClient> client_;
-    std::shared_ptr<AiDatabase const> aiDatabase_;
+    std::uint64_t publication_;
+    float charactersPerSecond_;
 
     Animation staticAnimation_;
     Animation scanlineAnimation_;

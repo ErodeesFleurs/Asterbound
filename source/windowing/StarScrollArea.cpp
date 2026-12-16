@@ -9,7 +9,7 @@ import star.bi_map;
 import star.string;
 import star.asset_path;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.asset_texture_group;
 import star.gui_types;
 import star.gui_context;
@@ -26,8 +26,8 @@ constexpr int SCROLL_THUMB_OVERHEAD = 2 * 3;
 constexpr int SCROLL_BAR_TRACK_OVERHEAD = 2 * SCROLL_BUTTON_STACK_SIZE + SCROLL_THUMB_OVERHEAD;
 
 int coordinate(std::int64_t value) {
-    return static_cast<int>(std::clamp<std::int64_t>(
-        value, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    return static_cast<int>(std::clamp<std::int64_t>(value, std::numeric_limits<int>::min(),
+                                                     std::numeric_limits<int>::max()));
 }
 
 int viewport_extent(int extent, bool inset) {
@@ -66,19 +66,19 @@ struct ThumbGeometry {
 
 ThumbGeometry thumb_geometry(ScrollArea const& area, GuiDirection direction, Vec2I const& size) {
     auto const axis = direction_axis(direction);
-    int const inset = direction == GuiDirection::Vertical && area.horizontal_scroll()
-                          ? SCROLL_AREA_BORDER
-                          : 0;
+    int const inset =
+        direction == GuiDirection::Vertical && area.horizontal_scroll() ? SCROLL_AREA_BORDER : 0;
     int const extent = std::max(0, size[axis]);
     int const track = std::max(0, extent - inset - SCROLL_BAR_TRACK_OVERHEAD);
     // Child and arrow callbacks can resize content between the two bars.
     auto const bounds = area.content_bound_rect();
     int const content = coordinate(std::int64_t{bounds.max()[axis]} - bounds.min()[axis]);
-    int const viewport = viewport_extent(extent, axis ? area.horizontal_scroll() : area.vertical_scroll());
+    int const viewport =
+        viewport_extent(extent, axis ? area.horizontal_scroll() : area.vertical_scroll());
     int const inner = content <= viewport ? track : scale_ceil(track, viewport, content);
     int const maximum = std::max(0, content - extent);
-    return {inset + SCROLL_BUTTON_STACK_SIZE, inner + SCROLL_THUMB_OVERHEAD, track - inner,
-            maximum, std::clamp(area.scroll_offset()[axis], 0, maximum)};
+    return {inset + SCROLL_BUTTON_STACK_SIZE, inner + SCROLL_THUMB_OVERHEAD, track - inner, maximum,
+            std::clamp(area.scroll_offset()[axis], 0, maximum)};
 }
 
 std::expected<std::reference_wrapper<Json const>, StarException>
@@ -199,8 +199,8 @@ ScrollBar::ScrollBar(ConstructionKey, GuiContext& context, GuiDirection directio
 }
 
 std::expected<std::shared_ptr<ScrollBar>, StarException>
-ScrollBar::create(GuiContext& context, GuiDirection direction, Json const& buttons, Json const& thumbs,
-                  ButtonWidget::Defaults& defaults, WidgetCallbackFunc forward,
+ScrollBar::create(GuiContext& context, GuiDirection direction, Json const& buttons,
+                  Json const& thumbs, ButtonWidget::Defaults& defaults, WidgetCallbackFunc forward,
                   WidgetCallbackFunc backward) {
     auto bar = std::make_shared<ScrollBar>(ConstructionKey{}, context, direction);
     auto makeArrow = [&](WidgetCallbackFunc callback)
@@ -237,7 +237,7 @@ ScrollBar::create(GuiContext& context, GuiDirection direction, Json const& butto
 }
 
 std::expected<void, StarException> ScrollBar::set_button_images_(Json const& images,
-                                                               ButtonWidget::Defaults& defaults) {
+                                                                 ButtonWidget::Defaults& defaults) {
     auto direction = direction_images(images, direction_);
     if (!direction)
         return std::unexpected(std::move(direction.error()));
@@ -255,8 +255,11 @@ std::expected<void, StarException> ScrollBar::set_button_images_(Json const& ima
         auto pressed = state->get().get_string("pressed");
         if (!pressed)
             return std::unexpected(std::move(pressed.error()));
-        auto configured = entry.second.get().set_images(
-            {std::move(*base), std::move(*hover), std::move(*pressed), {}}, {}, defaults);
+        auto configured = entry.second.get().set_images({std::move(*base),
+                                                         std::move(*hover),
+                                                         std::move(*pressed),
+                                                         {}},
+                                                        {}, defaults);
         if (!configured)
             return std::unexpected(std::move(configured.error()));
     }
@@ -331,7 +334,8 @@ ScrollArea::ScrollArea(ConstructionKey, GuiContext& context) : Widget(context) {
 
 std::expected<std::shared_ptr<ScrollArea>, StarException>
 ScrollArea::create(GuiContext& context, ButtonWidget::Defaults& defaults, Json const& overrides) {
-    auto assets = context.root().assets();
+    auto binding = context.content().pin();
+    auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config:scrollArea");
@@ -369,18 +373,19 @@ ScrollArea::create(GuiContext& context, ButtonWidget::Defaults& defaults, Json c
                 return std::unexpected(
                     GuiException("Scroll area callback target no longer exists"));
             auto const& button = static_cast<ButtonWidget const&>(widget);
-            target->scroll_area_by(target->repeat_.advance(
-                direction, button.press_id(), target->buttonAdvance_, std::chrono::steady_clock::now()));
+            target->scroll_area_by(target->repeat_.advance(direction, button.press_id(),
+                                                           target->buttonAdvance_,
+                                                           std::chrono::steady_clock::now()));
             return {};
         };
     };
-    auto vertical = ScrollBar::create(context, GuiDirection::Vertical, buttons->get(), thumbs->get(),
-                                      defaults, arrow({0, 1}), arrow({0, -1}));
+    auto vertical = ScrollBar::create(context, GuiDirection::Vertical, buttons->get(),
+                                      thumbs->get(), defaults, arrow({0, 1}), arrow({0, -1}));
     if (!vertical)
         return std::unexpected(std::move(vertical.error()));
     area->vBar_ = std::move(*vertical);
-    auto horizontal = ScrollBar::create(context, GuiDirection::Horizontal, buttons->get(), thumbs->get(),
-                                        defaults, arrow({1, 0}), arrow({-1, 0}));
+    auto horizontal = ScrollBar::create(context, GuiDirection::Horizontal, buttons->get(),
+                                        thumbs->get(), defaults, arrow({1, 0}), arrow({-1, 0}));
     if (!horizontal)
         return std::unexpected(std::move(horizontal.error()));
     area->hBar_ = std::move(*horizontal);
@@ -493,15 +498,16 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
         return false;
     if (drag_) {
         auto& bar = *(drag_->direction == GuiDirection::Vertical ? vBar_ : hBar_);
-        bool const released = up && std::get<MouseButtonUpEvent>(event).mouseButton == MouseButton::Left;
+        bool const released =
+            up && std::get<MouseButtonUpEvent>(event).mouseButton == MouseButton::Left;
         if (released || !bar.active() || !bar.thumb().is_pressed()) {
             end_drag_();
             if (released)
                 return true;
         } else if (move) {
             auto const axis = direction_axis(drag_->direction);
-            auto const target = std::int64_t{(*mousePos)[axis]} - bar.screen_position()[axis] -
-                                drag_->offset;
+            auto const target =
+                std::int64_t{(*mousePos)[axis]} - bar.screen_position()[axis] - drag_->offset;
             auto const geometry = thumb_geometry(*this, drag_->direction, size());
             scrollOffset_[axis] = geometry.offset_from_position(target);
             return true;
@@ -522,7 +528,8 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
                 !bar.thumb().in_member(*mousePos))
                 return false;
             auto const axis = direction_axis(direction);
-            drag_ = Drag{direction, std::int64_t{(*mousePos)[axis]} - bar.thumb().screen_position()[axis]};
+            drag_ = Drag{direction,
+                         std::int64_t{(*mousePos)[axis]} - bar.thumb().screen_position()[axis]};
             bar.thumb().set_pressed(true);
             return true;
         }
@@ -537,7 +544,8 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
     if (wheel) {
         if (!vertical_scroll())
             return false;
-        auto const delta = std::int64_t{buttonAdvance_} * (wheel->mouseWheel == MouseWheel::Up ? 3 : -3);
+        auto const delta =
+            std::int64_t{buttonAdvance_} * (wheel->mouseWheel == MouseWheel::Up ? 3 : -3);
         scrollOffset_[1] = coordinate(scrollOffset_[1] + delta);
     }
 
@@ -557,7 +565,8 @@ std::expected<void, StarException> ScrollArea::update(float dt) {
 
     // keep vertical scroll bars same distance from the *top* on resize
     if (vertical_scroll())
-        scrollOffset_[1] = coordinate(std::int64_t{scrollOffset_[1]} + maxScroll[1] - lastMaxScroll_[1]);
+        scrollOffset_[1] =
+            coordinate(std::int64_t{scrollOffset_[1]} + maxScroll[1] - lastMaxScroll_[1]);
 
     scrollOffset_ = scrollOffset_.piecewise_clamp(Vec2I(), maxScroll);
     lastMaxScroll_ = maxScroll;
@@ -603,7 +612,7 @@ std::expected<void, StarException> ScrollArea::draw_children(ChildTraversal& chi
 }
 
 Vec2I ScrollArea::ButtonRepeat::advance(Vec2I direction, std::uint32_t pressId, int step,
-                                       std::chrono::steady_clock::time_point now) {
+                                        std::chrono::steady_clock::time_point now) {
     auto const previous = std::exchange(last_, now);
     // The first callback can be the release itself. A new press ID also covers
     // re-entry after mouse-out or a cancellation delivered directly to the arrow.

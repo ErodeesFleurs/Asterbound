@@ -80,6 +80,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.uuid;
 import star.humanoid;
 import star.lounging_entities;
@@ -1086,7 +1087,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
                 auto image = config.opt_string("image");
                 if (!image)
                     return std::unexpected(std::move(image.error()));
-                auto metadata = root().image_metadata_database();
+                auto metadata = root().content().get<ImageMetadataDatabase>();
                 if (!metadata)
                     return std::unexpected(std::move(metadata.error()));
                 if (*image) {
@@ -1105,7 +1106,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
             auto image = icon.to_string();
             if (!image)
                 return std::unexpected(std::move(image.error()));
-            auto metadata = root().image_metadata_database();
+            auto metadata = root().content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto drawable =

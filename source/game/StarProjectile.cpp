@@ -79,6 +79,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.mixer;
 import star.drawable;
 import star.entity_rendering_types;
@@ -707,7 +708,7 @@ std::expected<void, StarException> Projectile::render(RenderCallback& renderCall
         frame = frame_at_(std::lerp(previousAnimationTime_, animationTime_, alpha),
                           std::lerp(previousTimeToLive_, timeToLive_, alpha));
 
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable =
@@ -875,7 +876,7 @@ std::expected<List<Particle>, StarException> Projectile::spark_block_(Root& root
     if (!result885)
         return std::unexpected(std::move(result885.error()));
     auto assets = std::move(*result885);
-    auto result886 = root.material_database();
+    auto result886 = root.content().get<MaterialDatabase>();
     if (!result886)
         return std::unexpected(std::move(result886.error()));
     auto materialDatabase = std::move(*result886);
@@ -1106,7 +1107,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         if (is_slave())
             return {};
 
-        auto result733 = this->root().material_database();
+        auto result733 = this->root().content().get<MaterialDatabase>();
         if (!result733)
             return std::unexpected(std::move(result733.error()));
         auto materialDatabase = std::move(*result733);
@@ -1211,7 +1212,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         if (is_slave())
             return {};
 
-        auto result753 = this->root().material_database();
+        auto result753 = this->root().content().get<MaterialDatabase>();
         if (!result753)
             return std::unexpected(std::move(result753.error()));
         auto materialDatabase = std::move(*result753);
@@ -1309,7 +1310,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         auto quantity = parameters.get_float("quantity", 1.0f);
         if (!quantity)
             return std::unexpected(std::move(quantity.error()));
-        auto liquidsDatabase = this->root().liquids_database();
+        auto liquidsDatabase = this->root().content().get<LiquidsDatabase>();
         if (!liquidsDatabase)
             return std::unexpected(std::move(liquidsDatabase.error()));
         auto liquidName = parameters.get_string("liquid");
@@ -1429,7 +1430,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         if (parameterUpdates)
             projectileParameters = Json(std::move(*parameterUpdates));
 
-        auto result791 = this->root().projectile_database();
+        auto result791 = this->root().content().get<ProjectileDatabase>();
         if (!result791)
             return std::unexpected(std::move(result791.error()));
         auto result792 =
@@ -1614,7 +1615,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         if (!result825->get().is_client())
             return {};
 
-        auto result826 = this->root().particle_database();
+        auto result826 = this->root().content().get<ParticleDatabase>();
         if (!result826)
             return std::unexpected(std::move(result826.error()));
         auto result827 = parameters.get("specification");
@@ -1714,7 +1715,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
                 });
                 if (!level)
                     return std::unexpected(std::move(level.error()));
-                auto database = root().monster_database();
+                auto database = root().content().get<MonsterDatabase>();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
                 auto variant = (*database)->random_monster(*type, *arguments);

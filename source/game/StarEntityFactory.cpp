@@ -23,13 +23,15 @@ import star.player;
 import star.player_factory;
 import star.projectile;
 import star.projectile_database;
-import star.root;
+import star.resource_graph;
 import star.stagehand;
 import star.vehicle;
 import star.vehicle_database;
 import star.versioning_database;
 
 namespace Star {
+class Root;
+
 namespace {
 template <typename T>
 concept net_storable_entity =
@@ -65,40 +67,23 @@ std::expected<EnumMap<EntityType>, StarException> const EntityFactory::ENTITY_ST
                                  {EntityType::Stagehand, "StagehandEntity"},
                                  {EntityType::Vehicle, "VehicleEntity"}});
 
-std::expected<std::shared_ptr<EntityFactory>, StarException> EntityFactory::create(Root& root) {
+EntityFactory::EntityFactory(ResourceInputs<EntityFactory> const& inputs, Root& root)
+    : root_(root),
+      playerFactory_(inputs.owner<PlayerFactory>()),
+      monsterDatabase_(inputs.owner<MonsterDatabase>()),
+      objectDatabase_(inputs.owner<ObjectDatabase>()),
+      projectileDatabase_(inputs.owner<ProjectileDatabase>()),
+      npcDatabase_(inputs.owner<NpcDatabase>()),
+      vehicleDatabase_(inputs.owner<VehicleDatabase>()),
+      versioningDatabase_(inputs.owner<VersioningDatabase>()) {}
+
+std::expected<std::shared_ptr<EntityFactory>, StarException>
+EntityFactory::create(ResourceInputs<EntityFactory> const& inputs, Root& root) {
     struct MakeShared final : EntityFactory {
-        explicit MakeShared(Root& root) : EntityFactory(root) {}
+        MakeShared(ResourceInputs<EntityFactory> const& inputs, Root& root)
+            : EntityFactory(inputs, root) {}
     };
-    auto factory = std::make_shared<MakeShared>(root);
-    auto player = root.player_factory();
-    if (!player)
-        return std::unexpected(std::move(player.error()));
-    factory->playerFactory_ = std::move(*player);
-    auto monster = root.monster_database();
-    if (!monster)
-        return std::unexpected(std::move(monster.error()));
-    factory->monsterDatabase_ = std::move(*monster);
-    auto object = root.object_database();
-    if (!object)
-        return std::unexpected(std::move(object.error()));
-    factory->objectDatabase_ = std::move(*object);
-    auto projectile = root.projectile_database();
-    if (!projectile)
-        return std::unexpected(std::move(projectile.error()));
-    factory->projectileDatabase_ = std::move(*projectile);
-    auto npc = root.npc_database();
-    if (!npc)
-        return std::unexpected(std::move(npc.error()));
-    factory->npcDatabase_ = std::move(*npc);
-    auto vehicle = root.vehicle_database();
-    if (!vehicle)
-        return std::unexpected(std::move(vehicle.error()));
-    factory->vehicleDatabase_ = std::move(*vehicle);
-    auto versioning = root.versioning_database();
-    if (!versioning)
-        return std::unexpected(std::move(versioning.error()));
-    factory->versioningDatabase_ = std::move(*versioning);
-    return factory;
+    return std::make_shared<MakeShared>(inputs, root);
 }
 
 std::expected<ByteArray, StarException>

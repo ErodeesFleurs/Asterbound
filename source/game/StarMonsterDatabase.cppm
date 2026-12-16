@@ -59,9 +59,11 @@ import star.entity_rendering_types;
 
 import star.net_compatibility;
 import star.byte_array;
+import star.resource_graph;
 namespace Star {
 
 class Root;
+class Assets;
 class LuaRoot;
 class Rebuilder;
 class RandomSource;
@@ -148,10 +150,10 @@ class MonsterDatabase {
         explicit ConstructionKey() = default;
     };
 public:
-    MonsterDatabase(ConstructionKey, Root& root);
+    MonsterDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root);
 
     [[nodiscard]] static std::expected<std::shared_ptr<MonsterDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<MonsterDatabase> const& inputs, Root& root);
 
     void cleanup();
 
@@ -200,7 +202,7 @@ private:
     [[nodiscard]] std::expected<std::reference_wrapper<ColorReplaceMap const>, StarException>
     select_color_swap_(String const& setName, std::uint64_t seed) const;
 
-    [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> initialize_(Assets const& assets);
 
     enum class PartMergeMethod : std::uint8_t { Add, Multiply, Merge, Override, Unrecognized };
 
@@ -271,6 +273,7 @@ private:
     [[nodiscard]] static std::expected<void, StarException>
     read_common_parameters_(MonsterVariant& variant);
 
+    std::shared_ptr<Assets const> assets_;
     Root& root_;
 
     // Each category and part type has a contiguous pool in the original Map<String, ...> key order.

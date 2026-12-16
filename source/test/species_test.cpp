@@ -22,6 +22,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 
 #include "gtest/gtest.h"
 
@@ -50,7 +51,7 @@ const GameTestRegistration SPECIES_GENDER_COVERAGE(
 
         auto config = (*assets)->json(speciesFiles->get().begin()->string());
         ASSERT_TRUE(config);
-        auto valid = SpeciesDefinition::create(fixture.root(), *config);
+        auto valid = SpeciesDefinition::create(fixture.root().content(), **assets, *config);
         ASSERT_TRUE(valid);
 
         // Both lists are indexed by Gender, so a species has to provide an entry for
@@ -60,7 +61,8 @@ const GameTestRegistration SPECIES_GENDER_COVERAGE(
         for (auto key : {String("nameGen"), String("ouchNoises")}) {
             auto emptyConfig = config->set(key, JsonArray());
             ASSERT_TRUE(emptyConfig);
-            auto empty = SpeciesDefinition::create(fixture.root(), *emptyConfig);
+            auto empty =
+                SpeciesDefinition::create(fixture.root().content(), **assets, *emptyConfig);
             ASSERT_FALSE(empty);
             EXPECT_TRUE(empty.error().is<StarException>());
             auto entries = config->get(key);
@@ -69,7 +71,8 @@ const GameTestRegistration SPECIES_GENDER_COVERAGE(
             ASSERT_TRUE(first);
             auto shortConfig = config->set(key, JsonArray{*first});
             ASSERT_TRUE(shortConfig);
-            auto shortened = SpeciesDefinition::create(fixture.root(), *shortConfig);
+            auto shortened =
+                SpeciesDefinition::create(fixture.root().content(), **assets, *shortConfig);
             ASSERT_FALSE(shortened);
             EXPECT_TRUE(shortened.error().is<StarException>());
         }
@@ -148,7 +151,7 @@ const GameTestRegistration SPECIES_CANONICAL_KEYS(
                                              species_config("HuMaN", {})));
             ASSERT_TRUE(write_species_config(File::relative_to(overlay, "b.species"),
                                              species_config("ÉToiLe", {})));
-            auto database = root.species_database();
+            auto database = root.content().get<SpeciesDatabase>();
             ASSERT_TRUE(database) << database.error().what();
             auto human = (*database)->species("hUmAn");
             ASSERT_TRUE(human) << human.error().what();
@@ -189,7 +192,7 @@ const GameTestRegistration SPECIES_CANONICAL_KEYS(
                 ASSERT_TRUE(write_species_config(secondFile, species_config(secondKind, {})));
                 auto duplicate = root.reload();
                 ASSERT_FALSE(duplicate);
-                EXPECT_EQ(root.species_database(), *database);
+                EXPECT_EQ(root.content().get<SpeciesDatabase>(), *database);
                 EXPECT_NE(duplicate.error().what().find("Duplicate species"), std::string::npos);
                 EXPECT_EQ(duplicate.error().diagnostic_summary()->asset, secondPath.utf8());
             }
@@ -200,7 +203,7 @@ const GameTestRegistration SPECIES_CANONICAL_KEYS(
                                          secondFile));
             auto malformedAsset = root.reload();
             ASSERT_FALSE(malformedAsset);
-            EXPECT_EQ(root.species_database(), *database);
+            EXPECT_EQ(root.content().get<SpeciesDatabase>(), *database);
             EXPECT_EQ(malformedAsset.error().diagnostic_summary()->asset, secondPath.utf8());
             EXPECT_NE(malformedAsset.error().what().find("UTF-8"), std::string::npos);
         });
@@ -225,7 +228,7 @@ const GameTestRegistration SPECIES_NATIVE_GENDERS(
             ASSERT_TRUE(write_species_config(File::relative_to(overlay, "unknown.species"),
                                              species_config("UnknownGender",
                                                             {JsonObject{{"name", "custom"}}})));
-            auto database = root.species_database();
+            auto database = root.content().get<SpeciesDatabase>();
             ASSERT_TRUE(database) << database.error().what();
             auto reversed = (*database)->species("reversed");
             ASSERT_TRUE(reversed) << reversed.error().what();
@@ -250,7 +253,7 @@ const GameTestRegistration SPECIES_NATIVE_GENDERS(
             EXPECT_EQ(Json(created->armor).query("chest.parameters.colorIndex"), Json(4));
             EXPECT_EQ(Json(created->armor).query("legs.parameters.colorIndex"), Json(8));
 
-            auto generator = root.name_generator();
+            auto generator = root.content().get<PatternedNameGenerator>();
             ASSERT_TRUE(generator) << generator.error().what();
             constexpr std::int64_t SEED = -139;
             for (auto const& kind : {String("reversed"), String("single")}) {
@@ -300,9 +303,9 @@ const GameTestRegistration SPECIES_LUA_SEED(
             config.set("pants", JsonArray{"nativePants"});
             ASSERT_TRUE(write_species_config(File::relative_to(overlay, "native.species"),
                                              std::move(config)));
-            auto database = root.species_database();
+            auto database = root.content().get<SpeciesDatabase>();
             ASSERT_TRUE(database) << database.error().what();
-            auto generator = root.name_generator();
+            auto generator = root.content().get<PatternedNameGenerator>();
             ASSERT_TRUE(generator) << generator.error().what();
             auto lua = species_lua_root(root);
             ASSERT_TRUE(lua) << lua.error().what();
@@ -372,7 +375,7 @@ function build(identity, parameters, base, config)
 end
 )LUA"),
                                          File::relative_to(overlay, "build.lua")));
-            auto database = root.species_database();
+            auto database = root.content().get<SpeciesDatabase>();
             ASSERT_TRUE(database) << database.error().what();
             auto definition = (*database)->species("scripted");
             ASSERT_TRUE(definition) << definition.error().what();
@@ -412,7 +415,7 @@ return identity.name == "Pilot" and identity.species == "sCrIpTeD" and identity.
                                                   {"token", 17},
                                                   {"prior", 42}}));
             }
-            auto generator = root.name_generator();
+            auto generator = root.content().get<PatternedNameGenerator>();
             ASSERT_TRUE(generator) << generator.error().what();
             for (auto gender : {Gender::Male, Gender::Female}) {
                 RandomSource oracle(42);
@@ -442,7 +445,7 @@ const GameTestRegistration SPECIES_HUMANOID_RELOAD(
             config.set("humanoidOverrides", JsonObject{});
             ASSERT_TRUE(write_species_config(File::relative_to(overlay, "reloadable.species"),
                                              std::move(config)));
-            auto database = root.species_database();
+            auto database = root.content().get<SpeciesDatabase>();
             ASSERT_TRUE(database) << database.error().what();
             auto definition = (*database)->species("reloadable");
             ASSERT_TRUE(definition) << definition.error().what();
@@ -474,7 +477,7 @@ const GameTestRegistration SPECIES_HUMANOID_RELOAD(
             ASSERT_TRUE(expectedPersonalities) << expectedPersonalities.error().what();
             EXPECT_EQ(merged->get("personalities"), *expectedPersonalities);
 
-            auto reloaded = root.species_database();
+            auto reloaded = root.content().get<SpeciesDatabase>();
             ASSERT_TRUE(reloaded) << reloaded.error().what();
             auto newDefinition = (*reloaded)->species("reloadable");
             ASSERT_TRUE(newDefinition) << newDefinition.error().what();
@@ -485,7 +488,7 @@ const GameTestRegistration SPECIES_HUMANOID_RELOAD(
             // Replacing the live species requires a valid personality list.
             ASSERT_TRUE(File::write_file(String("[]"), humanoidFile));
             EXPECT_FALSE(root.reload());
-            EXPECT_EQ(root.species_database(), *reloaded);
+            EXPECT_EQ(root.content().get<SpeciesDatabase>(), *reloaded);
             EXPECT_EQ((*definition)->humanoid_config(), *newBase);
             EXPECT_EQ(personalities[0].idle, "idle.1");
         });
@@ -498,7 +501,7 @@ const GameTestRegistration SPECIES_HUMANOID_RELOAD(
             config.set("humanoidOverrides", JsonObject{});
             ASSERT_TRUE(write_species_config(File::relative_to(overlay, "reloadable.species"),
                                              std::move(config)));
-            auto database = SpeciesDatabase::create(root);
+            auto database = root.content().construct<SpeciesDatabase>();
             ASSERT_TRUE(database);
             auto definition = (*database)->species("reloadable");
             ASSERT_TRUE(definition);
@@ -647,7 +650,7 @@ const GameTestRegistration
         settings.includeUGC = false;
         auto root = Root::create(settings);
         ASSERT_TRUE(root) << root.error().what();
-        auto generator = PatternedNameGenerator::create(**root);
+        auto generator = (*root)->content().construct<PatternedNameGenerator>();
         ASSERT_TRUE(generator) << generator.error().what();
 
         for (std::uint64_t seed = 0; seed < 64; ++seed) {
@@ -740,7 +743,7 @@ const GameTestRegistration
         settings.storageDirectory = File::relative_to(*directory, "empty-word-storage");
         auto emptyWordRoot = Root::create(std::move(settings));
         ASSERT_TRUE(emptyWordRoot) << emptyWordRoot.error().what();
-        auto emptyWordGenerator = PatternedNameGenerator::create(**emptyWordRoot);
+        auto emptyWordGenerator = (*emptyWordRoot)->content().construct<PatternedNameGenerator>();
         ASSERT_TRUE(emptyWordGenerator) << emptyWordGenerator.error().what();
         EXPECT_FALSE((*emptyWordGenerator)->generate_name("/clean.config", 0));
         auto separators = (*emptyWordGenerator)->generate_name("/separators.config", 0);

@@ -5,6 +5,7 @@ import star.animation;
 import star.format;
 import star.json;
 import star.map;
+import star.resource_graph;
 import star.string;
 
 namespace Star {
@@ -18,7 +19,7 @@ class AiDatabase {
 public:
     AiDatabase(ConstructionKey, Animation&& staticAnimation, Animation&& scanlineAnimation);
     [[nodiscard]] static std::expected<std::shared_ptr<AiDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<AiDatabase> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<std::reference_wrapper<AiMission const>, StarException>
     mission(String const& missionName) const;

@@ -81,6 +81,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 
 export module star.inspection_tool;
 import star.liquids_database;
@@ -401,7 +402,7 @@ std::expected<void, StarException> InspectionTool::update(float, FireMode fireMo
 }
 
 std::expected<List<Drawable>, StarException> InspectionTool::drawables() const {
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable =
@@ -585,7 +586,7 @@ InspectionTool::inspect_(Vec2F const& position) {
     MaterialId fgMaterial =
         itemWorld->get().material(Vec2I::floor(position), TileLayer::Foreground);
     MaterialId fgMod = itemWorld->get().mod(Vec2I(position.floor()), TileLayer::Foreground);
-    auto materialDatabase = root().material_database();
+    auto materialDatabase = root().content().get<MaterialDatabase>();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
     if (is_real_material(fgMaterial)) {
@@ -595,7 +596,7 @@ InspectionTool::inspect_(Vec2F const& position) {
         return std::move(description).transform(messageResult);
     }
     auto liquidLevel = itemWorld->get().liquid_level(Vec2I::floor(position));
-    auto liquidsDatabase = root().liquids_database();
+    auto liquidsDatabase = root().content().get<LiquidsDatabase>();
     if (!liquidsDatabase)
         return std::unexpected(std::move(liquidsDatabase.error()));
     if (liquidLevel.liquid != EMPTY_LIQUID_ID)

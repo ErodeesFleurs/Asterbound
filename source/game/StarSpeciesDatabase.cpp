@@ -20,6 +20,8 @@ import star.humanoid;
 import star.status_types;
 import star.lua_root;
 import star.assets;
+import star.content_runtime;
+import star.resource_graph;
 import star.root;
 import star.utility_lua_bindings;
 import star.name_generator;
@@ -30,39 +32,39 @@ import star.item_database;
 
 namespace Star {
 
-std::expected<std::shared_ptr<SpeciesDatabase>, StarException> SpeciesDatabase::create(Root& root) {
+std::expected<std::shared_ptr<SpeciesDatabase>, StarException>
+SpeciesDatabase::create(ResourceInputs<SpeciesDatabase> const& inputs, Root& root) {
     auto luaRoot = LuaRoot::create(root);
     if (!luaRoot)
         return std::unexpected(std::move(luaRoot.error()));
     auto result = std::make_shared<SpeciesDatabase>(ConstructionKey{}, root, std::move(*luaRoot));
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("species");
+    auto const& assets = inputs.get<Assets>();
+    auto files = assets.scan_extension("species");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     result->species_.reserve(files->get().size());
     for (auto const& file : files->get()) {
         auto const& path = file.string();
-        auto definition = (*assets)->json(path).and_then(
-            [&root](Json const& config) { return SpeciesDefinition::create(root, config); });
+        auto definition = assets.json(path).and_then([&](Json const& config) {
+            return SpeciesDefinition::create(root.content(), assets, config);
+        });
         if (!definition)
-            return std::unexpected((*assets)->with_asset_context(std::move(definition.error()),
-                                                                 path, "Loading species"));
+            return std::unexpected(
+                assets.with_asset_context(std::move(definition.error()), path, "Loading species"));
         auto const& spelling = (*definition)->kind();
         auto key = spelling.to_lower();
         if (!key)
             return std::unexpected(
-                (*assets)->with_asset_context(std::move(key.error()), path, "Loading species"));
+                assets.with_asset_context(std::move(key.error()), path, "Loading species"));
         if (!result->species_.try_emplace(std::move(*key), std::move(*definition)).second)
             return std::unexpected(
-                (*assets)->with_asset_context(StarException::
-                                                  format("Duplicate species asset with kind '{}'",
-                                                         spelling),
-                                              path, "Loading species"));
+                assets.with_asset_context(StarException::
+                                              format("Duplicate species asset with kind '{}'",
+                                                     spelling),
+                                          path, "Loading species"));
     }
     return result;
 }
@@ -325,7 +327,7 @@ std::expected<CharacterCreationResult, StarException> SpeciesDatabase::generate_
         chosenGender = option->get().gender.value_or(chosenGender);
     }
 
-    auto generator = root_.name_generator();
+    auto generator = root_.content().get<PatternedNameGenerator>();
     if (!generator)
         return std::unexpected(std::move(generator.error()));
     auto name = (*generator)->generate_name((*definition)->name_gen(chosenGender), randSource);
@@ -369,15 +371,16 @@ std::expected<List<Value>, StarException> read_defaulted_list(Json const& config
 }  // namespace
 
 std::expected<std::shared_ptr<SpeciesDefinition const>, StarException>
-SpeciesDefinition::create(Root& root, Json const& config) {
-    auto result = std::make_shared<SpeciesDefinition>(ConstructionKey{}, root);
-    auto initialized = result->init_(config);
+SpeciesDefinition::create(ContentRuntime& content, Assets const& assets, Json const& config) {
+    auto result = std::make_shared<SpeciesDefinition>(ConstructionKey{}, content);
+    auto initialized = result->init_(assets, config);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return std::shared_ptr<SpeciesDefinition const>(std::move(result));
 }
 
-std::expected<void, StarException> SpeciesDefinition::init_(Json const& config) {
+std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets,
+                                                            Json const& config) {
     config_ = config;
     auto kind = config.get_string("kind");
     if (!kind)
@@ -468,19 +471,15 @@ std::expected<void, StarException> SpeciesDefinition::init_(Json const& config) 
         defaultBlueprints_ = std::move(*tier);
     }
 
-    auto personalities = humanoid_config().and_then([](Json const& humanoid) {
+    auto personalities = read_humanoid_config_(assets).and_then([](Json const& humanoid) {
         return humanoid.get("personalities").and_then([](Json const& entries) {
             return json_to_list<Personality>(entries, parse_personality_array);
         });
     });
-    if (!personalities) {
-        auto assets = root_.assets();
-        if (!assets)
-            return std::unexpected(std::move(personalities.error()));
-        return std::unexpected(
-            (*assets)->with_asset_context(std::move(personalities.error()), humanoidConfig_,
-                                          "Loading species humanoid personalities"));
-    }
+    if (!personalities)
+        return std::unexpected(assets.with_asset_context(std::move(personalities.error()),
+                                                         humanoidConfig_,
+                                                         "Loading species humanoid personalities"));
     personalities_ = std::move(*personalities);
 
     auto effects = read_defaulted_list<PersistentStatusEffect>(config, "statusEffects",
@@ -661,14 +660,19 @@ SpeciesOption const& SpeciesDefinition::options() const {
 }
 
 std::expected<Json, StarException> SpeciesDefinition::humanoid_config() const {
-    auto assets = root_.assets();
+    // Personalities are fixed at construction; the base config follows the caller's generation.
+    auto assets = content_.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json(humanoidConfig_);
+    return read_humanoid_config_(**assets);
+}
+
+std::expected<Json, StarException>
+SpeciesDefinition::read_humanoid_config_(Assets const& assets) const {
+    auto config = assets.json(humanoidConfig_);
     if (!config)
-        return std::unexpected(
-            (*assets)->with_asset_context(std::move(config.error()), humanoidConfig_,
-                                          "Loading species humanoid configuration"));
+        return std::unexpected(assets.with_asset_context(std::move(config.error()), humanoidConfig_,
+                                                         "Loading species humanoid configuration"));
     if (!humanoidOverrides_.is_null())
         return json_merge(*config, humanoidOverrides_);
     if (config->is_type(Json::Type::Object))

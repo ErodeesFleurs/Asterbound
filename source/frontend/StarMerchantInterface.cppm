@@ -48,6 +48,7 @@ namespace Star {
 
 class WorldClient;
 class ItemBag;
+class ItemDatabase;
 class ItemGridWidget;
 class ListWidget;
 class TextBoxWidget;
@@ -89,7 +90,8 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> build_item_list_();
     [[nodiscard]] std::expected<void, StarException>
-    setup_widget_(std::shared_ptr<Widget> const& widget, Json const& itemConfig);
+    setup_widget_(std::shared_ptr<Widget> const& widget, Json const& itemConfig,
+                  ItemDatabase const& database);
     [[nodiscard]] std::expected<void, StarException> update_selection_();
     [[nodiscard]] std::expected<void, StarException> update_buy_total_();
     [[nodiscard]] std::expected<void, StarException> buy_();

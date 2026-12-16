@@ -5,6 +5,7 @@ import star.json;
 import star.bi_map;
 
 import star.entity;
+import star.resource_graph;
 
 import star.net_compatibility;
 import star.byte_array;
@@ -30,7 +31,7 @@ using EntityFactoryException = StarError<EntityFactoryExceptionTag, StarExceptio
 class EntityFactory {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<EntityFactory>, StarException>
-    create(Root& root);
+    create(ResourceInputs<EntityFactory> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<ByteArray, StarException>
     net_store_entity(std::shared_ptr<Entity> const& entity, NetCompatibilityRules rules = {}) const;
@@ -54,7 +55,7 @@ public:
     [[nodiscard]] std::expected<VersionedJson, StarException>
     store_versioned_entity(std::shared_ptr<Entity> const& entity) const;
 private:
-    explicit EntityFactory(Root& root) : root_(root) {}
+    EntityFactory(ResourceInputs<EntityFactory> const& inputs, Root& root);
     std::expected<Json, StarException>
     disk_store_entity_locked_(std::shared_ptr<Entity> const& entity) const;
     std::expected<std::shared_ptr<Entity>, StarException>

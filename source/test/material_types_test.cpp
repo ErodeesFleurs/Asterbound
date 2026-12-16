@@ -101,7 +101,7 @@ const GameTestRegistration MATERIAL_ID_CLASSES(
 const GameTestRegistration MATERIAL_ITEM_WIDTH(
     "MaterialTypesTest", "ItemIdCannotAliasAnotherBlock", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto items = root.item_database();
+        auto items = root.content().get<ItemDatabase>();
         if (!fixture.check(bool(items), "load item definitions"))
             return;
         auto dirt = (*items)->item_config("dirtmaterial", JsonObject{});
@@ -129,7 +129,7 @@ const GameTestRegistration MATERIAL_ITEM_WIDTH(
 const GameTestRegistration MATERIAL_BRUSH_CACHE(
     "MaterialTypesTest", "BrushCacheReusesQuantizedOriginAndTracksRadius", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto items = root.item_database();
+        auto items = root.content().get<ItemDatabase>();
         ASSERT_TRUE(items) << items.error().what();
         auto dirt = (*items)->item_config("dirtmaterial", JsonObject{});
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -157,7 +157,7 @@ const GameTestRegistration MATERIAL_BRUSH_CACHE(
 
 const GameTestRegistration
     MATERIAL_FALLING_BEHAVIOR("MaterialDatabaseTest", "FallingBehavior", [](GameTest& fixture) {
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         for (auto const& [name, expected] :
              {std::pair{String("dirt"), FallingBehavior::Stationary},
@@ -184,7 +184,7 @@ const GameTestRegistration
 
 const GameTestRegistration MATERIAL_RULE_JOIN_NAMES(
     "MaterialRenderProfile", "RuleJoinNamesPreserveDefaultsCaseAndErrors", [](GameTest& fixture) {
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         if (!fixture.check(bool(metadata), "load image metadata for material rules"))
             return;
         auto makeSpec = [](Json rule) -> Json {
@@ -229,7 +229,7 @@ const GameTestRegistration MATERIAL_RULE_JOIN_NAMES(
 
 const GameTestRegistration PROFILE_GEOMETRY(
     "MaterialRenderProfile", "AtlasRowsPreserveExplicitSelectionAndWrap", [](GameTest& fixture) {
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         if (!fixture.check(bool(metadata), "load image metadata"))
             return;
         String const texture = "/asterbound/modicon.png";
@@ -296,7 +296,7 @@ const GameTestRegistration PROFILE_GEOMETRY(
 
 const GameTestRegistration PROFILE_REBINDING(
     "MaterialRenderProfile", "EarlierListsKeepOriginalChildren", [](GameTest& fixture) {
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         if (!fixture.check(bool(metadata), "load image metadata"))
             return;
         JsonObject spec{{"representativePiece", ""},
@@ -328,7 +328,7 @@ const GameTestRegistration PROFILE_REBINDING(
 
 const GameTestRegistration PROFILE_BOUNDS(
     "MaterialRenderProfile", "RejectsWrappedIdsCountsAndNeighborOffsets", [](GameTest& fixture) {
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         if (!fixture.check(bool(metadata), "load image metadata"))
             return;
         auto parse = [&](std::int64_t colors, std::int64_t z, std::int64_t id, std::int64_t x) {
@@ -393,7 +393,7 @@ const GameTestRegistration MATERIAL_PREVIEW(
         ASSERT_TRUE(
             File::write_file(atlas.take_data(), File::relative_to(overlay, "previewatlas.png")));
 
-        auto stockMaterials = fixture.root().material_database();
+        auto stockMaterials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(stockMaterials) << stockMaterials.error().what();
         struct PreviewCase {
             MaterialId id;
@@ -428,9 +428,9 @@ const GameTestRegistration MATERIAL_PREVIEW(
         ASSERT_TRUE(drawer) << drawer.error().what();
         auto missingDrawer = TileDrawer::create(fixture.root());
         ASSERT_TRUE(missingDrawer) << missingDrawer.error().what();
-        auto metadata = (*root)->image_metadata_database();
+        auto metadata = (*root)->content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata) << metadata.error().what();
-        auto items = fixture.root().item_database();
+        auto items = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(items) << items.error().what();
         auto dirt = (*items)->item_config("dirtmaterial", JsonObject{});
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -592,10 +592,10 @@ load_material_fixtures(GameTest& fixture, String const& directory, Logger& logge
     }
 
     auto& root = fixture.root();
-    auto particles = root.particle_database();
+    auto particles = root.content().get<ParticleDatabase>();
     if (!particles)
         return std::unexpected(std::move(particles.error()));
-    auto imageMetadata = root.image_metadata_database();
+    auto imageMetadata = root.content().get<ImageMetadataDatabase>();
     if (!imageMetadata)
         return std::unexpected(std::move(imageMetadata.error()));
     Assets::Settings settings{};

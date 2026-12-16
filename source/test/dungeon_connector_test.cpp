@@ -32,7 +32,7 @@ bool check_result(GameTest& fixture, std::expected<Value, StarException> const& 
 
 const GameTestRegistration CONNECTOR_CANDIDATES(
     "DungeonConnectorTest", "PrisonBucketsMatchOrderedFullScan", [](GameTest& fixture) {
-        auto definitions = fixture.root().dungeon_definitions();
+        auto definitions = fixture.root().content().get<DungeonDefinitions>();
         if (!check_result(fixture, definitions, "load dungeon definitions"))
             return;
         auto definition = (*definitions)->get("humanprison");

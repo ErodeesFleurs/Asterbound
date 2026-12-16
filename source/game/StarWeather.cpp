@@ -201,7 +201,8 @@ std::expected<void, StarException> ServerWeather::update(double dt) {
             nextWeatherChangeTime_ = currentTime_ + *duration;
         }
         currentWeatherIntensity_ =
-            std::min(std::clamp((currentTime_ - lastWeatherChangeTime_) / timing_->warmup, 0.0, 1.0),
+            std::min(std::clamp((currentTime_ - lastWeatherChangeTime_) / timing_->warmup, 0.0,
+                                1.0),
                      std::clamp((nextWeatherChangeTime_ - currentTime_) / timing_->cooldown, 0.0,
                                 1.0));
     } else {
@@ -307,8 +308,9 @@ std::expected<void, StarException> ServerWeather::force_weather(bool force) {
     return {};
 }
 
-std::expected<WeatherType, StarException> ServerWeather::load_weather_type_(std::size_t index) const {
-    auto biomes = root_.get().biome_database();
+std::expected<WeatherType, StarException>
+ServerWeather::load_weather_type_(std::size_t index) const {
+    auto biomes = root_.get().content().get<BiomeDatabase>();
     if (!biomes)
         return std::unexpected(std::move(biomes.error()));
     auto name = weatherPool_.item(index);
@@ -366,9 +368,10 @@ void split_degenerate_spawn_regions(ProjectileSpawnRegions const& baseRegions,
     regions.erase(output, regions.end());
 }
 
-std::expected<void, StarException>
-projectile_spawn_regions(WorldGeometry const& geometry, List<RectI> const& clientRegions, int pad,
-                         ProjectileSpawnRegions& regions) {
+std::expected<void, StarException> projectile_spawn_regions(WorldGeometry const& geometry,
+                                                            List<RectI> const& clientRegions,
+                                                            int pad,
+                                                            ProjectileSpawnRegions& regions) {
     regions.clear();
     ProjectileSpawnRegions baseRegions;
     bool hasDegenerateRegion = false;
@@ -431,7 +434,7 @@ projectile_spawn_regions(WorldGeometry const& geometry, List<RectI> const& clien
 std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(float dt) {
     if (!currentWeatherType_ || clientVisibleRegions_.empty())
         return {};
-    auto projectileDatabase = root_.get().projectile_database();
+    auto projectileDatabase = root_.get().content().get<ProjectileDatabase>();
     if (!projectileDatabase)
         return std::unexpected(std::move(projectileDatabase.error()));
 
@@ -439,9 +442,9 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
     std::optional<int> coveredPad;
     for (auto const& projectileConfig : currentWeatherType_->projectiles) {
         if (coveredPad != projectileConfig.spawnHorizontalPad) {
-            auto gathered = projectile_spawn_regions(worldGeometry_, clientVisibleRegions_,
-                                                     projectileConfig.spawnHorizontalPad,
-                                                     spawnRegions);
+            auto gathered =
+                projectile_spawn_regions(worldGeometry_, clientVisibleRegions_,
+                                         projectileConfig.spawnHorizontalPad, spawnRegions);
             if (!gathered)
                 return std::unexpected(std::move(gathered.error()));
             coveredPad = projectileConfig.spawnHorizontalPad;
@@ -558,7 +561,7 @@ std::expected<void, StarException> ClientWeather::update(double dt) {
     bool const hasVisibleRegion = visibleRegion_ != RectI();
     if (currentWeatherIndex_ != npos &&
         (!hasVisibleRegion || visibleRegion_.y_max() > undergroundLevel_)) {
-        auto biomes = root_.get().biome_database();
+        auto biomes = root_.get().content().get<BiomeDatabase>();
         if (!biomes)
             return std::unexpected(std::move(biomes.error()));
         if (resolvedWeatherBiomes_.owner_before(*biomes) ||
@@ -667,9 +670,8 @@ std::expected<void, StarException> ClientWeather::spawn_weather_particles_(RectF
                                                   lastParticleVisibleRegion_.max()));
     for (auto const& particleConfig : currentWeatherType_->particles) {
         Vec2F targetVelocity = particleConfig.particle.velocity + Vec2F(wind(), 0);
-        float angleChange = particleConfig.autoRotate
-                                ? Vec2F::angle_between_2(Vec2F(0, 1), targetVelocity)
-                                : 0.0f;
+        float angleChange =
+            particleConfig.autoRotate ? Vec2F::angle_between_2(Vec2F(0, 1), targetVelocity) : 0.0f;
         auto sweptRegion = visibleRegion;
         sweptRegion.translate(targetVelocity * dt);
 

@@ -72,6 +72,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 
 export module star.instrument_item;
 
@@ -144,7 +145,7 @@ InstrumentItem::create(Root& root, Json const& config, String const& directory, 
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     item->activeCooldown_ = 0;
-    auto metadata = root.image_metadata_database();
+    auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto image =

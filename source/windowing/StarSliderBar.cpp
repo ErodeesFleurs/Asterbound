@@ -5,7 +5,7 @@ import star.vector;
 import star.input_event;
 import star.string;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.image_metadata_database;
 import star.gui_context;
 import star.widget;
@@ -56,7 +56,10 @@ SliderBarWidget::SliderBarWidget(ConstructionKey, GuiContext& context) : Widget(
 
 std::expected<std::shared_ptr<SliderBarWidget>, StarException>
 SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinner,
-                        ButtonWidget::Defaults& defaults, std::optional<ButtonWidget::Images> images) {
+                        ButtonWidget::Defaults& defaults,
+                        std::optional<ButtonWidget::Images> images) {
+    auto binding = context.content().pin();
+    auto const& content = binding.snapshot();
     auto slider = std::make_shared<SliderBarWidget>(ConstructionKey{}, context);
     auto image = ImageWidget::create(context, grid);
     if (!image)
@@ -64,7 +67,7 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
     slider->grid_ = std::move(*image);
     Json config;
     if (showSpinner || !images) {
-        auto assets = context.root().assets();
+        auto assets = content.get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto settings = (*assets)->json("/interface.config:slider");
@@ -101,7 +104,7 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
         auto padding = config.get_int("defaultPadding");
         if (!padding)
             return std::unexpected(std::move(padding.error()));
-        auto metadata = context.root().image_metadata_database();
+        auto metadata = content.get<ImageMetadataDatabase>();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
         auto size = (*metadata)->image_size(*left);
@@ -111,7 +114,8 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
             return std::unexpected(GuiException("Slider padding out of range"));
         auto const origin = std::int64_t{(*size)[0]} + *padding;
         auto const end = origin + slider->grid_->size()[0];
-        if (!std::in_range<int>(origin) || !std::in_range<int>(end) || !std::in_range<int>(end + *padding))
+        if (!std::in_range<int>(origin) || !std::in_range<int>(end) ||
+            !std::in_range<int>(end + *padding))
             return std::unexpected(GuiException("Slider extent out of range"));
         slider->grid_->set_position({static_cast<int>(origin), 0});
         auto step = [owner = std::weak_ptr(slider)](int direction) {
@@ -120,14 +124,15 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
                 if (!target)
                     return std::unexpected(GuiException("Slider callback target no longer exists"));
                 auto value = std::int64_t{target->sliderValue_} + direction * target->delta_;
-                return target->set_val(static_cast<int>(std::clamp<std::int64_t>(
-                    value, target->low_, target->high_)));
+                return target->set_val(
+                    static_cast<int>(std::clamp<std::int64_t>(value, target->low_, target->high_)));
             };
         };
         auto spinner = std::make_shared<Widget>(context);
         auto arrows = SpinnerButtons::attach(*spinner, defaults, static_cast<int>(end + *padding),
-            {std::move(*left), std::move(*leftHover), {}, {}},
-            {std::move(*right), std::move(*rightHover), {}, {}}, step(-1), step(1));
+                                             {std::move(*left), std::move(*leftHover), {}, {}},
+                                             {std::move(*right), std::move(*rightHover), {}, {}},
+                                             step(-1), step(1));
         if (!arrows)
             return std::unexpected(std::move(arrows.error()));
         slider->arrows_ = std::move(*arrows);
@@ -198,7 +203,9 @@ std::expected<void, StarException> SliderBarWidget::update(float dt) {
             drag_.reset();
         int const width = grid_->size()[0];
         if (width > 0 && target != jog_->relative_position()[0]) {
-            auto const x = std::clamp<std::int64_t>(target + jog_->size()[0] / 2 - grid_->position()[0], 0, width);
+            auto const x =
+                std::clamp<std::int64_t>(target + jog_->size()[0] / 2 - grid_->position()[0], 0,
+                                         width);
             auto const span = std::int64_t{high_} - low_;
             if (auto set = set_val(static_cast<int>(low_ + x * span / width), true); !set)
                 return set;
@@ -256,7 +263,8 @@ std::expected<bool, StarException> SliderBarWidget::send_event(InputEvent const&
     auto up = std::get_if<MouseButtonUpEvent>(&event);
     bool const start = down && down->mouseButton == MouseButton::Left;
     bool const finish = up && up->mouseButton == MouseButton::Left;
-    if (!start && !(drag_ && !drag_->released && (finish || std::holds_alternative<MouseMoveEvent>(event))))
+    if (!start &&
+        !(drag_ && !drag_->released && (finish || std::holds_alternative<MouseMoveEvent>(event))))
         return Widget::send_event(event);
     auto mouse = context().mouse_position(event);
     if (!mouse)
@@ -268,7 +276,8 @@ std::expected<bool, StarException> SliderBarWidget::send_event(InputEvent const&
             return std::unexpected(std::move(result.error()));
         if (!focused || !enabled_ || !visible || !jog_->in_member(*mouse))
             return false;
-        drag_ = Drag{std::int64_t{mouse->x()} - jog_->screen_position().x(), jog_->relative_position()[0]};
+        drag_ = Drag{std::int64_t{mouse->x()} - jog_->screen_position().x(),
+                     jog_->relative_position()[0]};
     } else {
         drag_->target = std::int64_t{mouse->x()} - screen_position().x() - drag_->grab;
         if (finish) {

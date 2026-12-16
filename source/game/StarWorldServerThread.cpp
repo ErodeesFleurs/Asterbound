@@ -212,9 +212,12 @@ std::expected<void, StarException> WorldServerThread::start() {
         return {};
     stopSource_ = std::stop_source();
     errorOccurred_ = false;
+    startupContent_ = worldServer_->root().content().capture();
     auto started = Thread::start();
-    if (!started)
+    if (!started) {
+        startupContent_.reset();
         return std::unexpected(std::move(started.error()));
+    }
     if (*started)
         messageState_ = MessageState::Accepting;
     return {};
@@ -253,6 +256,7 @@ std::expected<void, StarException> WorldServerThread::close() {
 
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
+    auto binding = worldServer_->root().content().pin();
     for (auto clientId : worldServer_->client_ids()) {
         auto removed = remove_client(clientId);
         if (!removed && !error)
@@ -574,8 +578,11 @@ std::expected<void, StarException> WorldServerThread::run() {
 std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token stopToken) {
     auto& root = worldServer_->root();
     auto startup = [&]() -> std::expected<std::pair<Json, Json>, StarException> {
-        auto binding = root.content().pin();
-        auto assets = root.assets();
+        // Inherit the loader's generation only for initialization. Each
+        // simulation tick below acquires its own lease, including after restart.
+        auto content = std::exchange(startupContent_, {});
+        auto binding = content->bind();
+        auto assets = content->get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto config = (*assets)->json("/universe_server.config");

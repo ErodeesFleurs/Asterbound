@@ -68,6 +68,7 @@ import star.entity_rendering;
 import star.asset_source;
 import star.assets;
 import star.root;
+import star.image_metadata_database;
 
 export module star.flashlight;
 
@@ -130,7 +131,7 @@ std::expected<std::shared_ptr<Item>, StarException> Flashlight::clone() const {
 }
 
 std::expected<List<Drawable>, StarException> Flashlight::drawables() const {
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable =

@@ -53,8 +53,10 @@ std::expected<void, StarException> reply_to(JsonRpc& rpc, Json const& request, J
     auto id = request.get("id");
     if (!id)
         return std::unexpected(std::move(id.error()));
-    auto packet = DataStreamBuffer::serialize_container(List<Json>{
-        JsonObject{{"command", "response"}, {"id", std::move(*id)}, {"result", std::move(result)}}});
+    auto packet = DataStreamBuffer::serialize_container(
+        List<Json>{JsonObject{{"command", "response"},
+                              {"id", std::move(*id)},
+                              {"result", std::move(result)}}});
     if (!packet)
         return std::unexpected(std::move(packet.error()));
     return rpc.receive(packet->span());
@@ -96,7 +98,8 @@ server_team_manager(Root& root, double invitationTimeout = 1e12) {
 
 struct TeamRpcPlayer {
     TeamRpcPlayer(TeamManager& manager, Root& root, String name)
-        : uuid(root.random()), name(std::move(name)),
+        : uuid(root.random()),
+          name(std::move(name)),
           handlers(manager.authenticated_rpc_handlers(uuid)) {}
 
     auto call(String const& method, Json const& args) const {
@@ -109,8 +112,8 @@ struct TeamRpcPlayer {
 
     auto invite(TeamRpcPlayer const& invitee) const {
         return call("team.invite", JsonObject{{"inviterUuid", uuid.hex()},
-                                               {"inviterName", name},
-                                               {"inviteeName", invitee.name}});
+                                              {"inviterName", name},
+                                              {"inviteeName", invitee.name}});
     }
 
     auto poll() const {
@@ -127,8 +130,9 @@ struct TeamRpcPlayer {
     JsonRpcHandlers handlers;
 };
 
-void connect_team_players(TeamManager& manager,
-                          std::initializer_list<std::reference_wrapper<TeamRpcPlayer const>> players) {
+void connect_team_players(
+    TeamManager& manager,
+    std::initializer_list<std::reference_wrapper<TeamRpcPlayer const>> players) {
     StringMap<List<Uuid>> connected;
     for (auto const& player : players)
         connected[player.get().name] = {player.get().uuid};
@@ -141,12 +145,13 @@ void expect_team_reply(std::expected<Json, StarException> result, Json const& ex
 }
 
 void send_team_invitation(TeamRpcPlayer const& inviter, TeamRpcPlayer const& invitee) {
-    expect_team_reply(inviter.invite(invitee), JsonArray{JsonArray{invitee.name, invitee.uuid.hex()}});
+    expect_team_reply(inviter.invite(invitee),
+                      JsonArray{JsonArray{invitee.name, invitee.uuid.hex()}});
 }
 
 void receive_team_invitation(TeamRpcPlayer const& invitee, TeamRpcPlayer const& inviter) {
-    expect_team_reply(invitee.poll(),
-                      JsonObject{{"inviterUuid", inviter.uuid.hex()}, {"inviterName", inviter.name}});
+    expect_team_reply(invitee.poll(), JsonObject{{"inviterUuid", inviter.uuid.hex()},
+                                                 {"inviterName", inviter.name}});
 }
 
 void join_team(TeamRpcPlayer const& inviter, TeamRpcPlayer const& invitee) {
@@ -160,8 +165,7 @@ Json line_portrait(double width) {
 }
 
 const GameTestRegistration TEAM_POLL_CADENCE(
-    "TeamClientTest", "SoloRepliesAndDelayedInvitationsRespectPollingGates",
-    [](GameTest& fixture) {
+    "TeamClientTest", "SoloRepliesAndDelayedInvitationsRespectPollingGates", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -171,7 +175,8 @@ const GameTestRegistration TEAM_POLL_CADENCE(
         auto patch = Star::format(R"([
           {{"op":"replace","path":"/invitationPollInterval","value":{0}}},
           {{"op":"replace","path":"/fullUpdateInterval","value":{0}}}
-        ])", interval);
+        ])",
+                                  interval);
         auto root = team_root(fixture, *directory, patch);
         ASSERT_TRUE(root);
         Uuid player((*root)->random());
@@ -249,7 +254,7 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         auto intervalPath = File::relative_to(*directory, "assets/interface.config.patch");
         auto root = team_root(fixture, *directory, intervalPatch);
         ASSERT_TRUE(root);
-        auto factory = (*root)->player_factory();
+        auto factory = (*root)->content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);
@@ -426,7 +431,8 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         entries->back() = JsonObject{};
         ASSERT_TRUE(reply_to(*clientRpc, pending->front(),
                              JsonObject{{"teamUuid", Uuid((*root)->random()).hex()},
-                                        {"leader", peer.hex()}, {"members", std::move(*entries)}}));
+                                        {"leader", peer.hex()},
+                                        {"members", std::move(*entries)}}));
         EXPECT_FALSE(team.update());
         EXPECT_EQ(team.current_team(), priorTeam);
         EXPECT_EQ(team.member_status(), before);
@@ -619,45 +625,54 @@ const GameTestRegistration TEAM_AUTHENTICATED_REPLIES(
 
         auto legacy = (*manager)->rpc_handlers();
         expect_team_reply(invoke_team(legacy, "team.fetchTeamStatus",
-                                     JsonObject{{"playerUuid", leader.uuid.hex()}}),
+                                      JsonObject{{"playerUuid", leader.uuid.hex()}}),
                           *before);
         expect_team_reply(invitee.fetch(), JsonObject{{"version", TEAM_MANAGER_VERSION}});
-        expect_team_reply(invitee.call("team.updateStatus", JsonObject{{"playerUuid", invitee.uuid.hex()}}),
+        expect_team_reply(invitee.call("team.updateStatus",
+                                       JsonObject{{"playerUuid", invitee.uuid.hex()}}),
                           "notAMemberOfTeam");
-        expect_team_reply(member.call("team.fetchTeamStatus", JsonObject{{"playerUuid", leader.uuid.hex()},
-                                                                        {"_callerUuid", leader.uuid.hex()}}),
+        expect_team_reply(member.call("team.fetchTeamStatus",
+                                      JsonObject{{"playerUuid", leader.uuid.hex()},
+                                                 {"_callerUuid", leader.uuid.hex()}}),
                           {});
-        expect_team_reply(member.call("team.updateStatus", JsonObject{{"playerUuid", leader.uuid.hex()},
-                                                                     {"_callerUuid", leader.uuid.hex()},
-                                                                     {"name", "Spoofed"},
-                                                                     {"health", 0.5}, {"energy", 0.5},
-                                                                     {"x", 0.0}, {"y", 0.0},
-                                                                     {"warpMode", "None"}}),
+        expect_team_reply(member.call("team.updateStatus",
+                                      JsonObject{{"playerUuid", leader.uuid.hex()},
+                                                 {"_callerUuid", leader.uuid.hex()},
+                                                 {"name", "Spoofed"},
+                                                 {"health", 0.5},
+                                                 {"energy", 0.5},
+                                                 {"x", 0.0},
+                                                 {"y", 0.0},
+                                                 {"warpMode", "None"}}),
                           "unauthorized");
         expect_team_reply(member.call("team.invite", JsonObject{{"inviterUuid", leader.uuid.hex()},
-                                                               {"_callerUuid", leader.uuid.hex()},
-                                                               {"inviterName", leader.name},
-                                                               {"inviteeName", invitee.name}}),
+                                                                {"_callerUuid", leader.uuid.hex()},
+                                                                {"inviterName", leader.name},
+                                                                {"inviteeName", invitee.name}}),
                           "unauthorized");
         expect_team_reply(invitee.poll(), {});
-        expect_team_reply(member.call("team.makeLeader", JsonObject{{"playerUuid", member.uuid.hex()},
-                                                                   {"_callerUuid", leader.uuid.hex()},
-                                                                   {"teamUuid", teamId->hex()}}),
+        expect_team_reply(member.call("team.makeLeader",
+                                      JsonObject{{"playerUuid", member.uuid.hex()},
+                                                 {"_callerUuid", leader.uuid.hex()},
+                                                 {"teamUuid", teamId->hex()}}),
                           "unauthorized");
-        expect_team_reply(member.call("team.removeFromTeam", JsonObject{{"playerUuid", leader.uuid.hex()},
-                                                                       {"_callerUuid", leader.uuid.hex()},
-                                                                       {"teamUuid", teamId->hex()}}),
+        expect_team_reply(member.call("team.removeFromTeam",
+                                      JsonObject{{"playerUuid", leader.uuid.hex()},
+                                                 {"_callerUuid", leader.uuid.hex()},
+                                                 {"teamUuid", teamId->hex()}}),
                           "unauthorized");
         expect_team_reply(leader.fetch(), *before);
 
         send_team_invitation(leader, invitee);
-        expect_team_reply(member.call("team.pollInvitation", JsonObject{{"playerUuid", invitee.uuid.hex()},
-                                                                       {"_callerUuid", invitee.uuid.hex()}}),
+        expect_team_reply(member.call("team.pollInvitation",
+                                      JsonObject{{"playerUuid", invitee.uuid.hex()},
+                                                 {"_callerUuid", invitee.uuid.hex()}}),
                           {});
         receive_team_invitation(invitee, leader);
-        expect_team_reply(member.call("team.acceptInvitation", JsonObject{{"inviterUuid", leader.uuid.hex()},
-                                                                         {"inviteeUuid", invitee.uuid.hex()},
-                                                                         {"_callerUuid", invitee.uuid.hex()}}),
+        expect_team_reply(member.call("team.acceptInvitation",
+                                      JsonObject{{"inviterUuid", leader.uuid.hex()},
+                                                 {"inviteeUuid", invitee.uuid.hex()},
+                                                 {"_callerUuid", invitee.uuid.hex()}}),
                           "unauthorized");
         expect_team_reply(invitee.accept(leader), {});
         EXPECT_EQ((*manager)->get_team(invitee.uuid), teamId);

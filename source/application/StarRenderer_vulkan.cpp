@@ -2718,12 +2718,12 @@ Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& 
         bool const opted = vertex.contains(STAGE) && fragment.contains(STAGE) &&
                            fragment.contains("// @asterbound:surface-receiver-culling-v1");
         if (name == "world")
-            surfaceCulling_.world = opted;
+            surfaceCulling.world = opted;
         else if (name == "worldReflection")
-            surfaceCulling_.reflection = opted;
+            surfaceCulling.reflection = opted;
         else
-            surfaceCulling_.water = opted;
-        ++surfaceCulling_.revision;
+            surfaceCulling.water = opted;
+        ++surfaceCulling.revision;
     }
     return loaded;
 }

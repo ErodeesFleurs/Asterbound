@@ -68,6 +68,7 @@ import star.asset_source;
 import star.assets;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.status_effect_item;
 import star.effect_source_item;
 import star.previewable_item;
@@ -212,7 +213,7 @@ ToolUser::ToolUser(Root& root)
 
 [[nodiscard]] std::expected<Json, StarException> ToolUser::disk_store() const {
     JsonObject data;
-    auto versioning = root_.get().versioning_database();
+    auto versioning = root_.get().content().get<VersioningDatabase>();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));
     for (auto const& entry :
@@ -229,7 +230,7 @@ ToolUser::ToolUser(Root& root)
 }
 
 [[nodiscard]] std::expected<void, StarException> ToolUser::disk_load(Json const& store) {
-    auto database = root_.get().item_database();
+    auto database = root_.get().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto primaryJson = store.get("primaryHandItem", {});
@@ -371,7 +372,7 @@ ToolUser::render_object_previews(Vec2F aimPosition, Direction walkingDirection, 
         return {};
 
     auto generate = [&](ObjectItem const& item) -> std::expected<List<Drawable>, StarException> {
-        auto database = root_.get().object_database();
+        auto database = root_.get().content().get<ObjectDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto world = user_->get().world();
@@ -404,7 +405,7 @@ ToolUser::render_object_previews(Vec2F aimPosition, Direction walkingDirection, 
         ImageOperation op = BorderImageOperation{beamGunGlowBorder_, nearWhite.to_rgba(),
                                                  favoriteColor.to_rgba(), false, false};
 
-        auto imageMetadata = root_.get().image_metadata_database();
+        auto imageMetadata = root_.get().content().get<ImageMetadataDatabase>();
         if (!imageMetadata)
             return std::unexpected(std::move(imageMetadata.error()));
         auto operation = image_operation_to_string(op);
@@ -679,7 +680,7 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
 
     if (!suppress_.get()) {
         auto fireAndActivate = [shifting](NetItem const& slot, FireMode mode,
-                                         bool edge) -> std::expected<void, StarException> {
+                                          bool edge) -> std::expected<void, StarException> {
             auto fireable = as<FireableItem>(slot.get());
             if (fireable) {
                 auto fired = fireable->fire(mode, shifting, edge);
@@ -695,9 +696,9 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
 
         bool twoHanded = item_safe_two_handed(primaryHandItem_.get());
         if (twoHanded && (fireMain_ || fireAlt_)) {
-            auto fired = fireAndActivate(primaryHandItem_,
-                                         fireMain_ ? FireMode::Primary : FireMode::Alt,
-                                         edgeTriggeredMain || edgeTriggeredAlt);
+            auto fired =
+                fireAndActivate(primaryHandItem_, fireMain_ ? FireMode::Primary : FireMode::Alt,
+                                edgeTriggeredMain || edgeTriggeredAlt);
             if (!fired)
                 return fired;
         } else if (edgeSuppressedMain || edgeSuppressedAlt) {
@@ -706,22 +707,24 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
             bool endPrimary = edgeSuppressedMain || twoHanded;
             auto ending = as<FireableItem>((endPrimary ? primaryHandItem_ : altHandItem_).get());
             if (ending) {
-                auto ended = ending->end_fire(endPrimary ? FireMode::Primary : FireMode::Alt, shifting);
+                auto ended =
+                    ending->end_fire(endPrimary ? FireMode::Primary : FireMode::Alt, shifting);
                 if (!ended)
                     return ended;
             }
 
             if (endPrimary ? fireAlt_ : fireMain_) {
-                auto fired = endPrimary
-                                 ? fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt)
-                                 : fireAndActivate(primaryHandItem_, FireMode::Primary,
-                                                   edgeTriggeredMain);
+                auto fired =
+                    endPrimary
+                        ? fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt)
+                        : fireAndActivate(primaryHandItem_, FireMode::Primary, edgeTriggeredMain);
                 if (!fired)
                     return fired;
             }
         } else {
             if (fireMain_) {
-                auto fired = fireAndActivate(primaryHandItem_, FireMode::Primary, edgeTriggeredMain);
+                auto fired =
+                    fireAndActivate(primaryHandItem_, FireMode::Primary, edgeTriggeredMain);
                 if (!fired)
                     return fired;
             }
@@ -845,9 +848,8 @@ ToolUser::collect_render_events(RenderCallback& renderCallback) {
     return {};
 }
 
-[[nodiscard]] std::expected<void, StarException> ToolUser::render(RenderCallback& renderCallback,
-                                                                  bool shifting,
-                                                                  EntityRenderLayer renderLayer) {
+[[nodiscard]] std::expected<void, StarException>
+ToolUser::render(RenderCallback& renderCallback, bool shifting, EntityRenderLayer renderLayer) {
     if (suppress_.get())
         return {};
     auto preview = as<PreviewTileTool>(primaryHandItem_.get());
@@ -949,7 +951,8 @@ ToolUser::receive_message(String const& message, bool localMessage, JsonArray co
 
 [[nodiscard]] std::expected<float, StarException> ToolUser::beam_gun_radius() const {
     if (!user_)
-        return std::unexpected(ToolUserItemException("Cannot query beam radius without a tool owner"));
+        return std::unexpected(
+            ToolUserItemException("Cannot query beam radius without a tool owner"));
     auto bonus =
         user_->get().status_controller().status_property("bonusBeamGunRadius", 0).to_float();
     if (!bonus)
@@ -987,7 +990,7 @@ ToolUser::NetItem::net_load(DataStream& ds, NetCompatibilityRules rules) {
     auto descriptor = itemDescriptor_.net_load(ds, rules);
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
-    auto database = root_.get().item_database();
+    auto database = root_.get().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto loaded = (*database)->load_item(itemDescriptor_.get(), item_);
@@ -1103,7 +1106,7 @@ ToolUser::NetItem::read_net_delta(DataStream& ds, float interpolationTime,
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
             if (!item_ || !item_->matches(itemDescriptor_.get(), true)) {
-                auto database = root_.get().item_database();
+                auto database = root_.get().content().get<ItemDatabase>();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
                 auto loaded = (*database)->load_item(itemDescriptor_.get(), item_);

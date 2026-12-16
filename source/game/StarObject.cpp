@@ -76,6 +76,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.physics_entity;
 import star.movement_controller;
 import star.mobile_entity;
@@ -686,7 +687,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         auto animationPosition = std::move(*animationPositionResult);
         animationPosition_ = animationPosition / TILE_PIXELS;
         networkedAnimator_->set_flipped(false);
-        auto imageMetadataResult = root().image_metadata_database();
+        auto imageMetadataResult = root().content().get<ImageMetadataDatabase>();
         if (!imageMetadataResult)
             return std::unexpected(std::move(imageMetadataResult.error()));
         auto imageMetadata = std::move(*imageMetadataResult);
@@ -1204,7 +1205,7 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             if (!pool)
                 return std::unexpected(std::move(pool.error()));
             if (!pool->get().empty()) {
-                auto treasure = root().treasure_database();
+                auto treasure = root().content().get<TreasureDatabase>();
                 if (!treasure)
                     return std::unexpected(std::move(treasure.error()));
                 auto level = currentWorld.threat_level();
@@ -1215,7 +1216,8 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                     return std::unexpected(std::move(items.error()));
                 return dropItems(*items);
             }
-            auto const& dropOptions = doSmash ? config_->smashDropOptions : config_->breakDropOptions;
+            auto const& dropOptions =
+                doSmash ? config_->smashDropOptions : config_->breakDropOptions;
             if (!dropOptions.empty()) {
                 auto options = root().random().sample_ref(dropOptions);
                 if (!options)
@@ -1287,7 +1289,7 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             return std::unexpected(std::move(operation9.error()));
     }
     if (renderCallback && doSmash && !config_->smashParticles.empty()) {
-        auto particlesDatabaseResult = root().particle_database();
+        auto particlesDatabaseResult = root().content().get<ParticleDatabase>();
         if (!particlesDatabaseResult)
             return std::unexpected(std::move(particlesDatabaseResult.error()));
         auto particlesDatabase = std::move(*particlesDatabaseResult);
@@ -1428,7 +1430,7 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
         auto placementImage = std::move(*placementImageResult);
         if (direction_.get() == Direction::Left)
             placementImage += "?flipx";
-        auto metadataResult = root().image_metadata_database();
+        auto metadataResult = root().content().get<ImageMetadataDatabase>();
         if (!metadataResult)
             return std::unexpected(std::move(metadataResult.error()));
         auto metadata = std::move(*metadataResult);
@@ -2138,7 +2140,8 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                     [this](std::optional<JsonArray> const& newSpaces)
                                         -> std::expected<void, StarException> {
                                         List<MaterialSpace> spaces;
-                                        auto materialsResult = root().material_database();
+                                        auto materialsResult =
+                                            root().content().get<MaterialDatabase>();
                                         if (!materialsResult)
                                             return std::unexpected(
                                                 std::move(materialsResult.error()));
@@ -2435,7 +2438,7 @@ Object::orientation_layers_(std::size_t orientationIndex) const {
         return std::unexpected(std::move(orientationEntry.error()));
     auto const& orientation = *orientationEntry->get();
 
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
 

@@ -6,6 +6,7 @@ import star.string;
 import star.format;
 import star.json;
 import star.net_compatibility;
+import star.resource_graph;
 
 namespace Star {
 
@@ -23,7 +24,7 @@ using VehicleDatabaseException = StarError<VehicleDatabaseExceptionTag, StarExce
 class VehicleDatabase {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<VehicleDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<VehicleDatabase> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<Vehicle>, StarException>
     create(String const& vehicleName, Json extraConfig = {}) const;

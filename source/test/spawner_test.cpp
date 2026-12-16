@@ -271,7 +271,7 @@ void with_spawner_world(GameTest& test, Body body, std::optional<float> resoluti
 std::expected<std::shared_ptr<Object>, StarException>
 place_object(Root& root, WorldServer& world, EntityId id, Vec2I position,
              std::optional<String> uniqueId = {}) {
-    auto objects = root.object_database();
+    auto objects = root.content().get<ObjectDatabase>();
     if (!objects)
         return std::unexpected(std::move(objects.error()));
     auto object =
@@ -524,7 +524,7 @@ const GameTestRegistration DETACHED_AND_SEEDED(
                 !check_result(test, spawner.uninit(),
                               "warm native monster assets before comparing seeded runs"))
                 return;
-            auto monsters = root.monster_database();
+            auto monsters = root.content().get<MonsterDatabase>();
             if (!check_result(test, monsters, "open monster catalog for legacy RNG oracle"))
                 return;
             auto weighted = WeightedPool<String>::from_range(

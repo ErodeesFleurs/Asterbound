@@ -81,6 +81,8 @@ import star.falling_blocks_agent;
 namespace Star {
 class WorldServer;
 class Plant;
+class ContentSnapshot;
+class MaterialDatabase;
 }  // namespace Star
 
 import star.micro_dungeon;
@@ -184,9 +186,11 @@ public:
     WorldGeometry get_world_geometry() const override;
 private:
     [[nodiscard]] std::expected<void, StarException>
-    place_plant_(std::shared_ptr<Plant> const& plant, Vec2I const& position);
+    place_plant_(ContentSnapshot const& content, std::shared_ptr<Plant> const& plant,
+                 Vec2I const& position);
     [[nodiscard]] std::expected<void, StarException>
-    place_biome_items_(Vec2I const& pos, List<BiomeItemPlacement>& potentialItems);
+    place_biome_items_(ContentSnapshot const& content, Vec2I const& pos,
+                       List<BiomeItemPlacement>& potentialItems);
 
     WorldServer& worldServer_;
     bool markForActivation_;
@@ -280,7 +284,8 @@ private:
         std::optional<std::reference_wrapper<ActiveMicroDungeonSector const>> previous;
     };
 
-    [[nodiscard]] std::expected<void, StarException> prepare_tiles_(WorldStorage& worldStorage,
+    [[nodiscard]] std::expected<void, StarException> prepare_tiles_(ContentSnapshot const& content,
+                                                                    WorldStorage& worldStorage,
                                                                     Sector const& sector);
     [[nodiscard]] std::expected<void, StarException>
     generate_micro_dungeons_(WorldStorage& worldStorage, Sector const& sector);
@@ -291,13 +296,17 @@ private:
     run_micro_dungeon_trials_(WorldTemplate const& worldTemplate, RectI const& bounds,
                               MicroDungeonProgress& progress);
     [[nodiscard]] std::expected<void, StarException>
-    generate_cave_liquid_(WorldStorage& worldStorage, Sector const& sector);
-    [[nodiscard]] std::expected<void, StarException> prepare_sector_(WorldStorage& worldStorage,
+    generate_cave_liquid_(ContentSnapshot const& content, WorldStorage& worldStorage,
+                          Sector const& sector);
+    [[nodiscard]] std::expected<void, StarException> prepare_sector_(ContentSnapshot const& content,
+                                                                     WorldStorage& worldStorage,
                                                                      Sector const& sector);
     [[nodiscard]] std::expected<void, StarException>
-    prepare_sector_biome_blocks_(WorldStorage& worldStorage, Sector const& sector);
+    prepare_sector_biome_blocks_(ContentSnapshot const& content, WorldStorage& worldStorage,
+                                 Sector const& sector);
 
-    [[nodiscard]] std::expected<void, StarException> reapply_biome_(WorldStorage& worldStorage,
+    [[nodiscard]] std::expected<void, StarException> reapply_biome_(ContentSnapshot const& content,
+                                                                    WorldStorage& worldStorage,
                                                                     Sector const& sector);
 
     [[nodiscard]] static std::expected<Set<Vec2I>, StarException>
@@ -309,8 +318,8 @@ private:
     // Special plant placement routine that does slight terrain adjustments to
     // fit plants.
     [[nodiscard]] std::expected<bool, StarException>
-    place_plant_(WorldStorage& worldStorage, std::shared_ptr<Plant> const& plant,
-                 Vec2I const& position);
+    place_plant_(MaterialDatabase const& materials, WorldStorage& worldStorage,
+                 std::shared_ptr<Plant> const& plant, Vec2I const& position);
 
     WorldServer& worldServer_;
     MicroDungeonFactory microDungeonFactory_;

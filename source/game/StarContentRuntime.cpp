@@ -1,5 +1,6 @@
 import std;
 import star.content_runtime;
+import star.persistence_runtime;
 import star.root;
 import star.assets;
 import star.asset_graph;
@@ -202,6 +203,15 @@ struct ContentRuntime::Catalogs {
         return std::get<ResourceSlot<T>>(slots);
     }
 
+    // A synchronous constructor can wait for only one nested read at a time.
+    // Links identify slots, not just keys: two generations may coexist.
+    struct Build {
+        using Link = std::optional<std::reference_wrapper<Build>>;
+        Link waiting;
+    };
+    std::array<Build, RESOURCE_COUNT> builds;
+    std::expected<Build::Link, StarException> enter(ContentRuntime& runtime, ResourceKey key);
+
     struct Record {
         std::weak_ptr<void const> owner;
         std::uint64_t serial = 0;
@@ -267,7 +277,8 @@ struct ContentRuntime::Catalogs {
             resource_bit(K::TilesetDatabase) | resource_bit(K::DungeonDefinitions) |
             resource_bit(K::CollectionDatabase) | resource_bit(K::TenantDatabase) |
             resource_bit(K::StatisticsDatabase) | resource_bit(K::BehaviorDatabase) |
-            resource_bit(K::BiomeDatabase);
+            resource_bit(K::BiomeDatabase) | resource_bit(K::PlantDatabase) |
+            resource_bit(K::PlayerFactory) | resource_bit(K::VehicleDatabase);
         auto reused = previous.loaded & ~(affected | affected_resources(LOCAL, previous.consumers));
         if (!reused)
             return 0;
@@ -343,8 +354,7 @@ std::uint64_t ContentSnapshot::publication() const noexcept {
 }
 
 std::expected<void, StarException> ContentSnapshot::load(ResourceKey key) const {
-    auto binding = bind();
-    return runtime_.get().load(key);
+    return runtime_.get().load_(*this, key);
 }
 
 std::shared_ptr<ContentGeneration const> ContentRuntime::current_() const noexcept {
@@ -433,42 +443,51 @@ void ContentRuntime::publish_(Observation& build, std::shared_ptr<void const> co
     catalogs_().record(build.key_, build.reads_, build.dependencies_);
 }
 
-std::expected<void, StarException> ContentRuntime::enter_(ResourceKey key) {
+auto ContentRuntime::Catalogs::enter(ContentRuntime& runtime, ResourceKey key)
+    -> std::expected<Build::Link, StarException> {
     auto current = Observation::gCurrent;
     if (!current)
         return {};
-    if (std::addressof(current->get().runtime_) == this)
+    if (std::addressof(current->get().runtime_) == std::addressof(runtime))
         current->get().dependencies_ |= resource_bit(key);
-    // A lazy read can be nested under another factory. Check the actual
-    // outer slot before blocking, not just the innermost cache observer.
+    // Lua builders may need an independent catalog later in the startup order.
+    // Reject actual cycles before blocking, not the scheduler's tie-break order.
     for (; current; current = current->get().previous_) {
         auto const& parent = current->get();
-        if (!parent.building_ || std::addressof(parent.runtime_) != this)
+        if (!parent.building_ || std::addressof(parent.runtime_) != std::addressof(runtime))
             continue;
         auto from = resource_index(parent.key_);
         auto to = resource_index(key);
-        if (RESOURCE_PLAN.rank[to] >= RESOURCE_PLAN.rank[from])
-            return std::unexpected(
-                StarException::format("Resource dependency cycle or lock inversion: {} -> {}",
-                                      RESOURCE_DESCRIPTORS[from].name,
-                                      RESOURCE_DESCRIPTORS[to].name));
-        break;
+        auto& caller = parent.binding_.snapshot().generation_->catalogs.builds[from];
+        std::lock_guard lock(runtime.dependencyMutex_);
+        for (Build::Link next = builds[to]; next; next = next->get().waiting) {
+            if (std::addressof(next->get()) == std::addressof(caller))
+                return std::unexpected(StarException::format("Resource dependency cycle: {} -> {}",
+                                                             RESOURCE_DESCRIPTORS[from].name,
+                                                             RESOURCE_DESCRIPTORS[to].name));
+        }
+        caller.waiting = builds[to];
+        return std::ref(caller);
     }
     return {};
 }
 
 std::expected<void, StarException> ContentRuntime::load(ResourceKey key) {
-    auto binding = pin();
-    auto run = [this]<typename T>(ResourceSlot<T>&) {
-        if constexpr (std::same_as<T, Configuration>)
-            return root_.configuration().transform([](auto const&) {});
-        else
-            return get<T>().transform([](auto const&) {});
+    return capture().load(key);
+}
+
+std::expected<void, StarException> ContentRuntime::load_(ContentSnapshot const& content,
+                                                         ResourceKey key) {
+    auto run = [&content]<typename T>(ResourceSlot<T>&) {
+        return content.get<T>().transform([](auto const&) {});
     };
-    if (key == ResourceKey::Configuration)
-        return run(catalogs_().config);
+    if (key == ResourceKey::Configuration) {
+        ContentBinding binding(std::cref(content));
+        return root_.configuration().transform([](auto const&) {});
+    }
+    auto& catalogs = content.generation_->catalogs;
     if (key == ResourceKey::Assets)
-        return run(catalogs_().assets);
+        return run(catalogs.assets);
     std::expected<void, StarException> loaded;
     auto visit = [&]<typename T>(ResourceSlot<T>& slot) {
         if (key != RESOURCE_KEY<T>)
@@ -476,7 +495,7 @@ std::expected<void, StarException> ContentRuntime::load(ResourceKey key) {
         loaded = run(slot);
         return true;
     };
-    if (!std::apply([&](auto&... slot) { return (visit(slot) || ...); }, catalogs_().slots))
+    if (!std::apply([&](auto&... slot) { return (visit(slot) || ...); }, catalogs.slots))
         return std::unexpected(StarException("Unknown resource key"));
     return loaded;
 }
@@ -621,13 +640,12 @@ private:
             auto saved = previousConfig->snapshot();
             revision = saved.revision;
             if (config) {
-                std::lock_guard lock(root_.configurationMutex_);
-                if (auto written = root_.write_config_(); !written)
+                if (auto written =
+                        root_.persistence_.lock_configuration().write_config(previousConfig);
+                    !written)
                     return std::unexpected(std::move(written.error()));
             } else {
-                next.config.value =
-                    std::make_shared<Configuration>(root_.settings_.defaultConfiguration,
-                                                    std::move(saved.value));
+                next.config.value = root_.persistence_.configuration_copy(std::move(saved.value));
             }
         }
         auto binding = candidate_.bind();
@@ -711,7 +729,7 @@ private:
 
             // A catalog can have finished its first lazy load while the candidate
             // was building. Validate that catalog too before swapping the owner.
-            std::lock_guard configLock(root_.configurationMutex_);
+            auto persistence = root_.persistence_.lock_configuration();
             std::lock_guard index(previous.indexMutex);
             if (previous.loaded & ~next.loaded)
                 continue;
@@ -721,23 +739,10 @@ private:
             if (revision && previousConfig->snapshot().revision != *revision)
                 return std::unexpected(
                     StarException("Configuration changed during content reload"));
-            std::unique_lock storage(root_.modStorageMutex_, std::defer_lock);
-            if (!next.provisionalIds.empty()) {
-                storage.lock();
-                for (auto const& [path, name] : next.provisionalIds)
-                    if (root_.modStorageIds_.contains(path) ||
-                        root_.modStorageUsedIds_.contains(name.utf8()))
-                        return std::unexpected(
-                            StarException("Mod storage identities changed during reload"));
-                for (auto const& entry : next.provisionalIds)
-                    root_.modStorageUsedIds_.insert(entry.second.utf8());
-                // Node transfer preserves all outstanding name references.
-                root_.modStorageIds_.merge(next.provisionalIds);
-            }
+            if (auto committed = persistence.commit(next.provisionalIds, config); !committed)
+                return std::unexpected(std::move(committed.error()));
             if (!config && previousConfig)
                 next.config.value = previousConfig;
-            if (config)
-                root_.savedConfigRevision_.reset();
             if (directories)
                 queue_.staged = std::move(*directories);
             if (next.journal)
@@ -1059,11 +1064,6 @@ void ContentRuntime::cleanup_() {
     clean(catalogs_().slot<ImageMetadataDatabase>());
 }
 
-void ContentRuntime::clear_asset_cache_() {
-    if (auto assets = catalogs_().assets.snapshot())
-        assets->clear_cache();
-}
-
 std::expected<bool, StarException> ContentRuntime::allow_remote_() {
     return root_.configuration().and_then([](auto const& config) {
         return config->get_path("safe.allowRemoteAssets", true).and_then([](Json const& value) {
@@ -1133,14 +1133,15 @@ ContentRuntime::discover_(Catalogs& catalogs, bool allowRemote,
 }
 
 std::expected<std::shared_ptr<Assets const>, StarException>
-ContentRuntime::read_(std::type_identity<Assets>) {
-    auto& catalogs = catalogs_();
+ContentRuntime::assets_(ContentSnapshot const& content) {
+    auto& catalogs = content.generation_->catalogs;
     auto& slot = catalogs.assets;
     auto ticket = slot.failures.load(std::memory_order_acquire);
     std::unique_lock lock(slot.mutex);
     if (slot.value)
         return slot.value;
     lock.unlock();
+    ContentBinding binding(std::cref(content));
     auto allowed = allow_remote_();
     if (!allowed)
         return std::unexpected(std::move(allowed.error()));
@@ -1151,273 +1152,94 @@ ContentRuntime::read_(std::type_identity<Assets>) {
 }
 
 std::expected<AssetGraph, StarException> ContentRuntime::asset_graph() {
-    auto binding = pin();
-    auto loaded = get<Assets>();
+    auto content = capture();
+    auto loaded = content.get<Assets>();
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
-    return AssetGraph::create(publication(), std::move(*loaded));
+    return AssetGraph::create(content.publication(), std::move(*loaded));
 }
 
-std::expected<std::shared_ptr<ObjectDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<ObjectDatabase>) {
-    return load_resource_(catalogs_().slot<ObjectDatabase>());
-}
+namespace {
+template <typename T, typename... Args>
+concept catalog_factory = requires(Args&&... args) {
+    {
+        T::create(std::forward<Args>(args)...)
+    } -> std::same_as<std::expected<std::shared_ptr<T>, StarException>>;
+};
 
-std::expected<std::shared_ptr<PlantDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<PlantDatabase>) {
-    return load_resource_(catalogs_().slot<PlantDatabase>());
+// Pure parsers receive borrows, lazy consumers can request owners. A runtime
+// host is never a substitute for the declared construction dependencies.
+template <resource_catalog T, typename... D>
+std::expected<std::shared_ptr<T>, StarException>
+create_catalog(Root& root, ContentRuntime& content, Logger& logger,
+               ResourceDependencies<D...> const& inputs) {
+    using Inputs = ResourceInputs<T> const&;
+    if constexpr (catalog_factory<T, D const&...>)
+        return T::create(inputs.template get<D>()...);
+    else if constexpr (catalog_factory<T, std::shared_ptr<D const> const&...>)
+        return T::create(inputs.template owner<D>()...);
+    else if constexpr (catalog_factory<T, D const&..., Logger&>)
+        return T::create(inputs.template get<D>()..., logger);
+    else if constexpr (catalog_factory<T, D const&..., Logger&, RandomService&>)
+        return T::create(inputs.template get<D>()..., logger, root.random());
+    else if constexpr (catalog_factory<T, D const&..., ContentRuntime&>)
+        return T::create(inputs.template get<D>()..., content);
+    else if constexpr (catalog_factory<T, D const&..., ContentRuntime&, RandomService&>)
+        return T::create(inputs.template get<D>()..., content, root.random());
+    else if constexpr (catalog_factory<T, Inputs, Logger&>)
+        return T::create(inputs, logger);
+    else if constexpr (catalog_factory<T, Inputs, Logger&, RandomService&>)
+        return T::create(inputs, logger, root.random());
+    else if constexpr (catalog_factory<T, Inputs, Root&>)
+        return T::create(inputs, root);
+    else if constexpr (std::constructible_from<T, ContentRuntime&, RandomService&>)
+        return std::make_shared<T>(content, root.presentation_random());
+    else
+        static_assert(false, "Catalog constructor does not match declared inputs and services");
 }
+}  // namespace
 
-std::expected<std::shared_ptr<ProjectileDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<ProjectileDatabase>) {
-    return load_resource_(catalogs_().slot<ProjectileDatabase>());
-}
-
-std::expected<std::shared_ptr<MonsterDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<MonsterDatabase>) {
-    return load_resource_(catalogs_().slot<MonsterDatabase>());
-}
-
-std::expected<std::shared_ptr<NpcDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<NpcDatabase>) {
-    return load_resource_(catalogs_().slot<NpcDatabase>());
-}
-
-std::expected<std::shared_ptr<StagehandDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<StagehandDatabase>) {
-    return load_resource_(catalogs_().slot<StagehandDatabase>());
-}
-
-std::expected<std::shared_ptr<VehicleDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<VehicleDatabase>) {
-    return load_resource_(catalogs_().slot<VehicleDatabase>());
-}
-
-std::expected<std::shared_ptr<PlayerFactory const>, StarException>
-ContentRuntime::read_(std::type_identity<PlayerFactory>) {
-    return load_resource_(catalogs_().slot<PlayerFactory>());
-}
-
-std::expected<std::shared_ptr<EntityFactory const>, StarException>
-ContentRuntime::read_(std::type_identity<EntityFactory>) {
-    return load_resource_(catalogs_().slot<EntityFactory>());
-}
-
-std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException>
-ContentRuntime::read_(std::type_identity<PatternedNameGenerator>) {
-    return load_resource_(catalogs_().slot<PatternedNameGenerator>());
-}
-
-std::expected<std::shared_ptr<ItemDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<ItemDatabase>) {
-    return load_resource_(catalogs_().slot<ItemDatabase>());
-}
-
-std::expected<std::shared_ptr<MaterialDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<MaterialDatabase>) {
-    return load_resource_(catalogs_().slot<MaterialDatabase>(),
-                          [this]()
-                              -> std::expected<std::shared_ptr<MaterialDatabase>, StarException> {
-                              auto assetDatabase = get<Assets>();
-                              if (!assetDatabase)
-                                  return std::unexpected(std::move(assetDatabase.error()));
-                              auto particles = get<ParticleDatabase>();
-                              if (!particles)
-                                  return std::unexpected(std::move(particles.error()));
-                              auto metadata = get<ImageMetadataDatabase>();
-                              if (!metadata)
-                                  return std::unexpected(std::move(metadata.error()));
-                              return MaterialDatabase::create(**assetDatabase, **particles,
-                                                              **metadata, logger_, root_.random());
-                          });
-}
-
-std::expected<std::shared_ptr<TerrainDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<TerrainDatabase>) {
-    return load_resource_(catalogs_().slot<TerrainDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
-            return TerrainDatabase::create(*source);
+template <resource_catalog T>
+std::expected<std::shared_ptr<T>, StarException>
+ContentRuntime::resolve_(ContentSnapshot const& content, Construction mode) {
+    auto& runtime = content.runtime_.get();
+    constexpr auto KEY = RESOURCE_KEY<T>;
+    auto build = [&]<typename... D>(std::type_identity<ResourceDependencies<D...>>) {
+        return acquire_<D...>(content, [&](auto... owners) {
+            return create_catalog<T>(runtime.root_, runtime, runtime.logger_,
+                                     ResourceInputs<T>(std::move(owners)...));
         });
+    };
+    auto factory = [&] { return build(std::type_identity<ResourceInputs<T>>{}); };
+    if (mode == Construction::Fresh) {
+        ContentBinding binding(std::cref(content));
+        return factory();
+    }
+    auto& catalogs = content.generation_->catalogs;
+    auto& slot = catalogs.slot<T>();
+    auto ticket = slot.failures.load(std::memory_order_acquire);
+    auto caller = catalogs.enter(runtime, KEY);
+    if (!caller)
+        return std::unexpected(std::move(caller.error()));
+    std::lock_guard lock(slot.mutex);
+    auto leave = make_scope_exit([&] {
+        if (*caller) {
+            std::lock_guard guard(runtime.dependencyMutex_);
+            (*caller)->get().waiting.reset();
+        }
     });
+    if (slot.value)
+        return slot.value;
+    // Only constructors and their synchronous host callbacks need the bridge.
+    ContentBinding binding(std::cref(content));
+    Observation observation(runtime, KEY);
+    auto loaded = slot.load_locked(runtime.logger_, ticket, factory);
+    if (loaded)
+        runtime.publish_(observation, *loaded);
+    return loaded;
 }
 
-std::expected<std::shared_ptr<BiomeDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<BiomeDatabase>) {
-    return load_resource_(catalogs_().slot<BiomeDatabase>());
-}
-
-std::expected<std::shared_ptr<LiquidsDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<LiquidsDatabase>) {
-    return load_resource_(catalogs_().slot<LiquidsDatabase>(),
-                          [this]()
-                              -> std::expected<std::shared_ptr<LiquidsDatabase>, StarException> {
-                              auto assetDatabase = get<Assets>();
-                              if (!assetDatabase)
-                                  return std::unexpected(std::move(assetDatabase.error()));
-                              auto materials = get<MaterialDatabase>();
-                              if (!materials)
-                                  return std::unexpected(std::move(materials.error()));
-                              return LiquidsDatabase::create(**assetDatabase, **materials);
-                          });
-}
-
-std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<StatusEffectDatabase>) {
-    return load_resource_(catalogs_().slot<StatusEffectDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
-            return StatusEffectDatabase::create(*source);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<DamageDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<DamageDatabase>) {
-    return load_resource_(catalogs_().slot<DamageDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
-            return DamageDatabase::create(*source);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<ParticleDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<ParticleDatabase>) {
-    return load_resource_(catalogs_().slot<ParticleDatabase>());
-}
-
-std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<EffectSourceDatabase>) {
-    return load_resource_(catalogs_().slot<EffectSourceDatabase>());
-}
-
-std::expected<std::shared_ptr<FunctionDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<FunctionDatabase>) {
-    return load_resource_(catalogs_().slot<FunctionDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
-            return FunctionDatabase::create(*source);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<TreasureDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<TreasureDatabase>) {
-    return load_resource_(catalogs_().slot<TreasureDatabase>());
-}
-
-std::expected<std::shared_ptr<DungeonDefinitions const>, StarException>
-ContentRuntime::read_(std::type_identity<DungeonDefinitions>) {
-    return load_resource_(catalogs_().slot<DungeonDefinitions>());
-}
-
-std::expected<std::shared_ptr<TilesetDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<TilesetDatabase>) {
-    return load_resource_(catalogs_().slot<TilesetDatabase>());
-}
-
-std::expected<std::shared_ptr<StatisticsDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<StatisticsDatabase>) {
-    return load_resource_(catalogs_().slot<StatisticsDatabase>());
-}
-
-std::expected<std::shared_ptr<EmoteProcessor const>, StarException>
-ContentRuntime::read_(std::type_identity<EmoteProcessor>) {
-    return load_resource_(catalogs_().slot<EmoteProcessor>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
-            return EmoteProcessor::create(*source);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<SpeciesDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<SpeciesDatabase>) {
-    return load_resource_(catalogs_().slot<SpeciesDatabase>());
-}
-
-std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<ImageMetadataDatabase>) {
-    return load_resource_(catalogs_().slot<ImageMetadataDatabase>(),
-                          [this]() -> std::expected<std::shared_ptr<ImageMetadataDatabase>,
-                                                    StarException> {
-                              return std::make_shared<ImageMetadataDatabase>(root_);
-                          });
-}
-
-std::expected<std::shared_ptr<VersioningDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<VersioningDatabase>) {
-    return load_resource_(catalogs_().slot<VersioningDatabase>());
-}
-
-std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<QuestTemplateDatabase>) {
-    return load_resource_(catalogs_().slot<QuestTemplateDatabase>(), [this] {
-        return get<Assets>().and_then([this](std::shared_ptr<Assets const> const& assets) {
-            return QuestTemplateDatabase::create(*assets, logger_);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<AiDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<AiDatabase>) {
-    return load_resource_(catalogs_().slot<AiDatabase>());
-}
-
-std::expected<std::shared_ptr<TechDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<TechDatabase>) {
-    return load_resource_(catalogs_().slot<TechDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& assets) {
-            return TechDatabase::create(*assets);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<CodexDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<CodexDatabase>) {
-    return load_resource_(catalogs_().slot<CodexDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& assets) {
-            return CodexDatabase::create(*assets);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<BehaviorDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<BehaviorDatabase>) {
-    return load_resource_(catalogs_().slot<BehaviorDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> assets) {
-            return BehaviorDatabase::create(std::move(assets));
-        });
-    });
-}
-
-std::expected<std::shared_ptr<TenantDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<TenantDatabase>) {
-    return load_resource_(catalogs_().slot<TenantDatabase>());
-}
-
-std::expected<std::shared_ptr<DanceDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<DanceDatabase>) {
-    return load_resource_(catalogs_().slot<DanceDatabase>(), [this] {
-        return get<Assets>().and_then([this](std::shared_ptr<Assets const> const& source) {
-            return DanceDatabase::create(*source, logger_);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<SpawnTypeDatabase>) {
-    return load_resource_(catalogs_().slot<SpawnTypeDatabase>(), [this] {
-        return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
-            return SpawnTypeDatabase::create(*source);
-        });
-    });
-}
-
-std::expected<std::shared_ptr<RadioMessageDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<RadioMessageDatabase>) {
-    return load_resource_(catalogs_().slot<RadioMessageDatabase>());
-}
-
-std::expected<std::shared_ptr<CollectionDatabase const>, StarException>
-ContentRuntime::read_(std::type_identity<CollectionDatabase>) {
-    return load_resource_(catalogs_().slot<CollectionDatabase>());
-}
+constinit ContentRuntime::Resolvers const ContentRuntime::resolvers_ =
+    RESOURCE_REGISTRY.make_storage<Resolver>([]<typename T> { return std::ref(resolve_<T>); });
 
 }  // namespace Star

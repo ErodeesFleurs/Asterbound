@@ -120,7 +120,7 @@ TextPositioning TextPositioning::translated(Vec2F translation) const {
 
 TextPainter::TextPainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer,
                          std::shared_ptr<TextureGroup> textureGroup)
-    : root_(root),
+    : content_(root.content()),
       renderer_(std::move(renderer)),
       fontTextureGroup_(root, std::move(textureGroup)) {}
 
@@ -397,7 +397,7 @@ TextPainter::process_wrap_text(StringView text,
                                WrapTextCallback textFunc) {
     if (!textFunc)
         return std::unexpected(StarException("Cannot wrap text with an empty callback"));
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     auto ready = refresh_fonts_();
     if (!ready)
         return std::unexpected(std::move(ready.error()));
@@ -532,7 +532,7 @@ std::expected<void, StarException> TextPainter::clear_text_style() {
 }
 
 std::expected<void, StarException> TextPainter::refresh_fonts_() {
-    if (fontPublication_ != root_.assets_generation()) {
+    if (fontPublication_ != content_.publication()) {
         auto reloaded = reload_fonts();
         if (!reloaded)
             return std::unexpected(std::move(reloaded.error()));
@@ -549,8 +549,8 @@ std::expected<std::uint64_t, StarException> TextPainter::font_revision() {
 }
 
 std::expected<void, StarException> TextPainter::reload_fonts() {
-    auto binding = root_.content().pin();
-    auto assetsResult = root_.assets();
+    auto content = content_.capture();
+    auto assetsResult = content.get<Assets>();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto& assets = **assetsResult;
@@ -608,7 +608,7 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
         fontRevision_ = gNextFontRevision.fetch_add(1, std::memory_order_relaxed);
         fullLayout_.font.reset();
         revealLayout_.font.reset();
-        fontPublication_ = root_.assets_generation();
+        fontPublication_ = content.publication();
     }
     return replaced;
 }

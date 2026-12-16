@@ -49,6 +49,8 @@ namespace Star {
 
 class WorldClient;
 class PlayerBlueprints;
+class ContentSnapshot;
+class ItemDatabase;
 class ListWidget;
 class TextBoxWidget;
 class ButtonWidget;
@@ -103,7 +105,8 @@ private:
 
     [[nodiscard]] std::expected<RecipeInventory, StarException> capture_recipe_inventory_() const;
     [[nodiscard]] std::expected<RecipeListing, StarException>
-    determine_recipes_(RecipeInventory const& inventory, PlayerBlueprints const& blueprints);
+    determine_recipes_(ContentSnapshot const& content, ItemDatabase const& database,
+                       RecipeInventory const& inventory, PlayerBlueprints const& blueprints);
 
     [[nodiscard]] std::expected<void, StarException> update(float dt) override;
     [[nodiscard]] std::expected<void, StarException>
@@ -121,7 +124,7 @@ private:
     [[nodiscard]] std::expected<SelectedRecipe, StarException> selected_recipe_() const;
     [[nodiscard]] std::expected<void, StarException>
     setup_widget_(std::shared_ptr<Widget> const& widget, ItemRecipe const& recipe,
-                  PlayerBlueprints const& blueprints, bool available);
+                  ItemDatabase const& database, PlayerBlueprints const& blueprints, bool available);
     [[nodiscard]] std::expected<std::shared_ptr<Pane>, StarException>
     setup_tooltip_(ItemRecipe const& recipe);
 
@@ -147,6 +150,7 @@ private:
     int recipeRefreshCooldown_ = 0;
     bool refreshingRecipes_ = false;
 
+    std::uint64_t itemPublication_ = 0;
     HashMap<ItemDescriptor, std::shared_ptr<Item>> itemCache_;
 
     EntityId sourceEntityId_;

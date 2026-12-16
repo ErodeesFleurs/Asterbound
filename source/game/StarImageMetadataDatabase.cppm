@@ -10,12 +10,13 @@ import star.ttl_cache;
 import star.vector;
 namespace Star {
 class Assets;
-class Root;
+class ContentRuntime;
+class RandomService;
 
 // Entries expire during cleanup or on an asset revision change; callers receive owning values.
 class ImageMetadataDatabase {
 public:
-    explicit ImageMetadataDatabase(Root& root);
+    ImageMetadataDatabase(ContentRuntime& content, RandomService& random);
     [[nodiscard]] std::expected<Vec2U, StarException> image_size(AssetPath const& path) const;
     [[nodiscard]] std::expected<List<Vec2I>, StarException>
     image_spaces(AssetPath const& path, Vec2F position, float fillLimit, bool flip) const;
@@ -55,7 +56,7 @@ private:
 
     using SpacesEntry = std::tuple<AssetPath, Vec2F, float, bool>;
 
-    Root& root_;
+    ContentRuntime& content_;
     mutable std::mutex mutex_;
     mutable std::weak_ptr<Assets const> assets_;
     mutable Revision cachedRevision_{};

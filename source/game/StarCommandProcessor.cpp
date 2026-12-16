@@ -692,7 +692,8 @@ std::expected<String, StarException> CommandProcessor::tickrate_(ConnectionId,
     auto& arguments = *parsedArguments;
 
     if (arguments.empty())
-        return Star::format("Current tick rate is {:4.2f}Hz", 1.0f / root_.timing().server_time_step());
+        return Star::format("Current tick rate is {:4.2f}Hz",
+                            1.0f / root_.timing().server_time_step());
 
     auto parsedRate = lexical_cast<float>(arguments[0]);
     if (!parsedRate)
@@ -895,7 +896,8 @@ std::expected<String, StarException> CommandProcessor::spawn_item_(ConnectionId 
                 .execute_for_client(connectionId,
                                     [&](WorldServer& world, std::shared_ptr<Player> const& player)
                                         -> std::expected<void, StarException> {
-                                        auto itemDatabaseResult = root_.item_database();
+                                        auto itemDatabaseResult =
+                                            root_.content().get<ItemDatabase>();
                                         if (!itemDatabaseResult)
                                             return std::unexpected(
                                                 std::move(itemDatabaseResult.error()));
@@ -950,7 +952,8 @@ CommandProcessor::spawn_treasure_(ConnectionId connectionId, String const& argum
                 .execute_for_client(connectionId,
                                     [&](WorldServer& world, std::shared_ptr<Player> const& player)
                                         -> std::expected<void, StarException> {
-                                        auto treasureDatabaseResult = root_.treasure_database();
+                                        auto treasureDatabaseResult =
+                                            root_.content().get<TreasureDatabase>();
                                         if (!treasureDatabaseResult)
                                             return std::unexpected(
                                                 std::move(treasureDatabaseResult.error()));
@@ -1000,7 +1003,7 @@ CommandProcessor::spawn_monster_(ConnectionId connectionId, String const& argume
         if (!requiredArgument)
             return std::unexpected(std::move(requiredArgument.error()));
 
-        auto monsterDatabaseResult = root_.monster_database();
+        auto monsterDatabaseResult = root_.content().get<MonsterDatabase>();
         if (!monsterDatabaseResult)
             return std::unexpected(std::move(monsterDatabaseResult.error()));
         auto monsterDatabase = std::move(*monsterDatabaseResult);
@@ -1040,7 +1043,7 @@ std::expected<String, StarException> CommandProcessor::spawn_npc_(ConnectionId c
     auto& arguments = *parsedArguments;
 
     auto result = [&]() -> std::expected<String, StarException> {
-        auto npcDatabaseResult = root_.npc_database();
+        auto npcDatabaseResult = root_.content().get<NpcDatabase>();
         if (!npcDatabaseResult)
             return std::unexpected(std::move(npcDatabaseResult.error()));
         auto npcDatabase = std::move(*npcDatabaseResult);
@@ -1086,7 +1089,7 @@ std::expected<String, StarException> CommandProcessor::spawn_npc_(ConnectionId c
 std::expected<String, StarException>
 CommandProcessor::spawn_vehicle_(ConnectionId connectionId, String const& argumentString) {
     auto result = [&]() -> std::expected<String, StarException> {
-        auto vehicleDatabaseResult = root_.vehicle_database();
+        auto vehicleDatabaseResult = root_.content().get<VehicleDatabase>();
         if (!vehicleDatabaseResult)
             return std::unexpected(std::move(vehicleDatabaseResult.error()));
         auto vehicleDatabase = std::move(*vehicleDatabaseResult);
@@ -1128,7 +1131,7 @@ CommandProcessor::spawn_stagehand_(ConnectionId connectionId, String const& argu
         if (!requiredArgument)
             return std::unexpected(std::move(requiredArgument.error()));
 
-        auto stagehandDatabaseResult = root_.stagehand_database();
+        auto stagehandDatabaseResult = root_.content().get<StagehandDatabase>();
         if (!stagehandDatabaseResult)
             return std::unexpected(std::move(stagehandDatabaseResult.error()));
         auto stagehandDatabase = std::move(*stagehandDatabaseResult);
@@ -1197,7 +1200,7 @@ std::expected<String, StarException> CommandProcessor::spawn_liquid_(ConnectionI
         if (!requiredArgument)
             return std::unexpected(std::move(requiredArgument.error()));
 
-        auto liquidsDatabaseResult = root_.liquids_database();
+        auto liquidsDatabaseResult = root_.content().get<LiquidsDatabase>();
         if (!liquidsDatabaseResult)
             return std::unexpected(std::move(liquidsDatabaseResult.error()));
         auto liquidsDatabase = std::move(*liquidsDatabaseResult);

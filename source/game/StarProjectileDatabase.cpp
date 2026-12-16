@@ -23,6 +23,7 @@ import star.physics_entity;
 import star.poly;
 import star.projectile;
 import star.projectile_database;
+import star.resource_graph;
 import star.root;
 import star.set;
 import star.status_types;
@@ -158,22 +159,20 @@ ProjectileConfig::merge_movement_parameters(Json const& overrides) const {
 }
 
 std::expected<std::shared_ptr<ProjectileDatabase>, StarException>
-ProjectileDatabase::create(Root& root) {
+ProjectileDatabase::create(ResourceInputs<ProjectileDatabase> const& inputs, Root& root) {
     struct MakeShared final : ProjectileDatabase {
         explicit MakeShared(Root& root) : ProjectileDatabase(root) {}
     };
     auto database = std::make_shared<MakeShared>(root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("projectile");
+    auto const& assets = inputs.get<Assets>();
+    auto files = assets.scan_extension("projectile");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    if (auto queued = (*assets)->queue_jsons(files->get()); !queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& scannedFile : files->get()) {
         String const& file = scannedFile.string();
-        auto config = read_config_(**assets, file);
+        auto config = read_config_(assets, file);
         if (!config) {
             if (auto logged =
                     root.logger().error_exception(Star::format("Could not read projectile '{}'",
@@ -185,11 +184,11 @@ ProjectileDatabase::create(Root& root) {
         }
         auto const& typeName = (*config)->typeName;
         if (!database->configs_.try_emplace(typeName, std::move(*config)).second) {
-            auto error = (*assets)->with_asset_context(ProjectileDatabaseException::
-                                                           format("Duplicate projectile asset "
-                                                                  "typeName {}. configfile {}",
-                                                                  typeName, file),
-                                                       file, "Loading projectile");
+            auto error = assets.with_asset_context(ProjectileDatabaseException::
+                                                       format("Duplicate projectile asset "
+                                                              "typeName {}. configfile {}",
+                                                              typeName, file),
+                                                   file, "Loading projectile");
             if (auto logged = root.logger().error_exception("Error loading projectile",
                                                             ExceptionDiagnostic(error));
                 !logged)

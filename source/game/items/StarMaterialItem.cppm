@@ -103,6 +103,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.content_runtime;
 import star.tile_sector_array;
 import star.world_parameters;
@@ -323,7 +324,7 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
     if (!hue)
         return std::unexpected(std::move(hue.error()));
     item->materialHueShift_ = *hue;
-    auto database = root.material_database();
+    auto database = root.content().get<MaterialDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     if (item->material_hue_shift() != MaterialHue()) {
@@ -332,7 +333,7 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
             return std::unexpected(std::move(drawables.error()));
         for (auto& drawable : *drawables) {
             if (drawable.is_image()) {
-                auto metadata = root.image_metadata_database();
+                auto metadata = root.content().get<ImageMetadataDatabase>();
                 if (!metadata)
                     return std::unexpected(std::move(metadata.error()));
                 auto added = drawable.image_part()
@@ -469,7 +470,7 @@ std::expected<void, StarException> MaterialItem::update(float dt, FireMode fireM
     if (auto player = as_ref<Player>(itemOwner->get())) {
         if (auto input = itemOwner->get().is_master() ? player->get().input() : std::nullopt) {
             if (auto presses = input->get().bind_down("opensb", "materialCollisionCycle")) {
-                auto database = root().material_database();
+                auto database = root().content().get<MaterialDatabase>();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
                 auto baseKind = (*database)->material_collision_kind(material_);
@@ -569,7 +570,7 @@ std::expected<void, StarException> MaterialItem::render(RenderCallback& renderCa
         color.set_alpha_f(alpha * pulseA * 0.95f);
         auto addIndicator = [&](String const& path) -> std::expected<void, StarException> {
             Vec2F basePosition = Vec2F(0.5f, 0.5f);
-            auto metadata = root().image_metadata_database();
+            auto metadata = root().content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto indicator =
@@ -674,7 +675,7 @@ std::expected<void, StarException> MaterialItem::fire(FireMode mode, bool shifti
     if (collisionOverride_ != TileCollisionOverride::None) {
         collisionKind = collision_kind_from_override(collisionOverride_);
     } else {
-        auto database = root().material_database();
+        auto database = root().content().get<MaterialDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
         auto kind = (*database)->material_collision_kind(material_);
@@ -834,7 +835,7 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
         return std::unexpected(std::move(harvest.error()));
     damage.harvestLevel = *harvest;
 
-    auto materialDatabase = root().material_database();
+    auto materialDatabase = root().content().get<MaterialDatabase>();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
     auto canPlaceInLayer = (*materialDatabase)->can_place_in_layer(material_id(), layer);
@@ -1002,7 +1003,7 @@ MaterialItem::generated_preview(std::optional<std::reference_wrapper<TileDrawer>
     if (!generatedPreviewCache_ || !local || generatedPreviewCache_->publication != publication ||
         generatedPreviewCache_->position != previewPosition) {
         if (tileDrawer) {
-            auto database = root().material_database();
+            auto database = root().content().get<MaterialDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto collision = (*database)->material_collision_kind(material_);
@@ -1013,7 +1014,7 @@ MaterialItem::generated_preview(std::optional<std::reference_wrapper<TileDrawer>
                 tileDrawer->get().material_preview(material_, materialHueShift_, isBlock, position);
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
-            auto metadata = root().image_metadata_database();
+            auto metadata = root().content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto boundBox = Drawable::bound_box_all(**metadata, *drawables, true);

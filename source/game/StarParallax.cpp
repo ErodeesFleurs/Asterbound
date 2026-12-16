@@ -562,7 +562,7 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         return std::unexpected(std::move(noRandomOffset.error()));
     if (!*noRandomOffset) {
         if (!imageMetadata) {
-            auto metadata = root_.image_metadata_database();
+            auto metadata = root_.content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             imageMetadata = std::move(*metadata);

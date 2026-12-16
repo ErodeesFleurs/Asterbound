@@ -704,9 +704,9 @@ SystemObject::SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& con
 std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
                      JsonObject parameters) {
-    auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config),
-                                                  std::move(uuid), position, 0.0,
-                                                  std::move(parameters));
+    auto object =
+        std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config), std::move(uuid),
+                                       position, 0.0, std::move(parameters));
     auto initialized = object->init_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -716,12 +716,12 @@ SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F con
 std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
                      double spawnTime, JsonObject parameters) {
-    auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config),
-                                                  std::move(uuid), position, spawnTime,
-                                                  std::move(parameters));
+    auto object =
+        std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config), std::move(uuid),
+                                       position, spawnTime, std::move(parameters));
     for (auto const& entry : object->config_.generatedParameters) {
         if (!object->parameters_.contains(entry.first)) {
-            auto generator = root.name_generator();
+            auto generator = root.content().get<PatternedNameGenerator>();
             if (!generator)
                 return std::unexpected(std::move(generator.error()));
             auto name = (*generator)->generate_name(entry.second);
@@ -740,7 +740,7 @@ std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
     // Preserve the old disk-load constructor's random identity draw order.
     auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, SystemObjectConfig{},
-                                                  Uuid(root.random()), Vec2F{}, 0.0, JsonObject{});
+                                                 Uuid(root.random()), Vec2F{}, 0.0, JsonObject{});
     auto uuidText = diskStore.get_string("uuid");
     if (!uuidText)
         return std::unexpected(std::move(uuidText.error()));

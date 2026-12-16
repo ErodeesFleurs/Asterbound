@@ -81,6 +81,7 @@ import star.root_base;
 import star.configuration;
 import star.root;
 import star.content_runtime;
+import star.resource_graph;
 import star.container_entity;
 import star.item_recipe;
 import star.container_object;
@@ -196,7 +197,7 @@ std::expected<bool, StarException> ObjectOrientation::anchors_valid(World const&
                                                                     Vec2I const& position) const {
     if (anchors.empty())
         return true;
-    auto materialDatabaseResult = world.root().material_database();
+    auto materialDatabaseResult = world.root().content().get<MaterialDatabase>();
     if (!materialDatabaseResult)
         return std::unexpected(std::move(materialDatabaseResult.error()));
     auto materialDatabase = std::move(*materialDatabaseResult);
@@ -266,24 +267,20 @@ std::expected<std::size_t, StarException> ObjectConfig::find_valid_orientation(
 }
 
 std::expected<Json, StarException>
-ObjectDatabase::parse_touch_damage(Root& root, String const& path, Json const& config) {
+ObjectDatabase::parse_touch_damage(Assets const& assets, String const& path, Json const& config) {
     auto touchDamageResult = config.get("touchDamage", Json());
     if (!touchDamageResult)
         return std::unexpected(std::move(touchDamageResult.error()));
     auto touchDamage = std::move(*touchDamageResult);
     if (touchDamage.is_type(Json::Type::String)) {
-        auto assetsResult = root.assets();
-        if (!assetsResult)
-            return std::unexpected(std::move(assetsResult.error()));
-        auto assets = std::move(*assetsResult);
         auto damagePathResult = touchDamage.to_string();
         if (!damagePathResult)
             return std::unexpected(std::move(damagePathResult.error()));
         auto damagePath = AssetPath::relative_to(path, std::move(*damagePathResult));
-        auto damage = assets->json(damagePath);
+        auto damage = assets.json(damagePath);
         if (!damage)
-            return std::unexpected(assets->with_asset_context(std::move(damage.error()), damagePath,
-                                                              "Loading object touch damage"));
+            return std::unexpected(assets.with_asset_context(std::move(damage.error()), damagePath,
+                                                             "Loading object touch damage"));
         return damage;
     }
     return touchDamage;
@@ -350,21 +347,21 @@ read_particle_emitters(Root& root, String const& path, Json const& config,
 
 std::expected<List<std::shared_ptr<ObjectOrientation>>, StarException>
 ObjectDatabase::parse_orientations(Root& root, String const& path, Json const& configList,
-                                   Json const& baseConfig) {
-    return parse_orientations_impl_(root, path, configList, baseConfig, true);
+                                   Json const& baseConfig, bool loadEmitters) {
+    auto view = root.content().snapshot<MaterialDatabase, ImageMetadataDatabase>();
+    if (!view)
+        return std::unexpected(std::move(view.error()));
+    auto binding = view->bind();
+    return parse_orientations_impl_(root,
+                                    {view->assets(), view->get<MaterialDatabase>().get(),
+                                     view->get<ImageMetadataDatabase>().get()},
+                                    path, configList, baseConfig, loadEmitters);
 }
 
 std::expected<List<std::shared_ptr<ObjectOrientation>>, StarException>
-ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json const& configList,
+ObjectDatabase::parse_orientations_impl_(Root& root, OrientationInputs const& inputs,
+                                         String const& path, Json const& configList,
                                          Json const& baseConfig, bool loadEmitters) {
-    auto materialDatabaseResult = root.material_database();
-    if (!materialDatabaseResult)
-        return std::unexpected(std::move(materialDatabaseResult.error()));
-    auto materialDatabase = std::move(*materialDatabaseResult);
-    auto imageMetadataResult = root.image_metadata_database();
-    if (!imageMetadataResult)
-        return std::unexpected(std::move(imageMetadataResult.error()));
-    auto imageMetadata = std::move(*imageMetadataResult);
     List<std::shared_ptr<ObjectOrientation>> res;
     auto sourceConfigs = configList.array_ptr();
     if (!sourceConfigs)
@@ -438,7 +435,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
                 if (!drawableConfigResult)
                     return std::unexpected(std::move(drawableConfigResult.error()));
                 auto drawableConfig = std::move(*drawableConfigResult);
-                auto drawableResult = Drawable::create(*imageMetadata, drawableConfig);
+                auto drawableResult = Drawable::create(inputs.images, drawableConfig);
                 if (!drawableResult)
                     return std::unexpected(std::move(drawableResult.error()));
                 auto drawable = std::move(*drawableResult);
@@ -451,7 +448,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
                 return std::unexpected(std::move(imageResult.error()));
             auto image = std::move(*imageResult);
             auto drawableResult =
-                Drawable::make_image(*imageMetadata, AssetPath::relative_to(path, image),
+                Drawable::make_image(inputs.images, AssetPath::relative_to(path, image),
                                      1.0 / TILE_PIXELS, false, {});
             if (!drawableResult)
                 return std::unexpected(std::move(drawableResult.error()));
@@ -540,14 +537,14 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
                         return std::unexpected(std::move(thresholdResult.error()));
                     auto threshold = std::move(*thresholdResult);
                     auto scannedResult =
-                        imageMetadata
-                            ->image_spaces(image,
-                                           imagePosition +
-                                               (layer.position +
-                                                layer.image_part().transformation.transform_point(
-                                                    Vec2F())) *
-                                                   TILE_PIXELS,
-                                           threshold, orientation->flipImages);
+                        inputs.images
+                            .image_spaces(image,
+                                          imagePosition +
+                                              (layer.position +
+                                               layer.image_part().transformation.transform_point(
+                                                   Vec2F())) *
+                                                  TILE_PIXELS,
+                                          threshold, orientation->flipImages);
                     if (!scannedResult)
                         return std::unexpected(std::move(scannedResult.error()));
                     auto scanned = std::move(*scannedResult);
@@ -582,7 +579,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
             return std::unexpected(std::move(anchorMaterialNameResult.error()));
         auto anchorMaterialName = std::move(*anchorMaterialNameResult);
         if (anchorMaterialName) {
-            auto materialResult = materialDatabase->material_id(*anchorMaterialName);
+            auto materialResult = inputs.materials.material_id(*anchorMaterialName);
             if (!materialResult)
                 return std::unexpected(std::move(materialResult.error()));
             auto material = std::move(*materialResult);
@@ -695,7 +692,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
                 if (!spacePositionResult)
                     return std::unexpected(std::move(spacePositionResult.error()));
                 auto spacePosition = std::move(*spacePositionResult);
-                auto materialResult = materialDatabase->material_id(materialName);
+                auto materialResult = inputs.materials.material_id(materialName);
                 if (!materialResult)
                     return std::unexpected(std::move(materialResult.error()));
                 auto material = std::move(*materialResult);
@@ -779,7 +776,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
             auto statusEffectArea = std::move(*statusEffectAreaResult);
             orientation->statusEffectArea = std::move(statusEffectArea);
         }
-        auto touchDamageConfigResult = parse_touch_damage(root, path, orientationSettings);
+        auto touchDamageConfigResult = parse_touch_damage(inputs.assets, path, orientationSettings);
         if (!touchDamageConfigResult)
             return std::unexpected(std::move(touchDamageConfigResult.error()));
         auto touchDamageConfig = std::move(*touchDamageConfigResult);
@@ -789,49 +786,49 @@ ObjectDatabase::parse_orientations_impl_(Root& root, String const& path, Json co
     return res;
 }
 
-ObjectDatabase::ObjectDatabase(ConstructionKey, Root& root)
-    : root_(root),
+ObjectDatabase::ObjectDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root)
+    : assets_(std::move(assets)),
+      root_(root),
       configCache_(root.presentation_random()) {}
 
-std::expected<std::shared_ptr<ObjectDatabase>, StarException> ObjectDatabase::create(Root& root) {
-    auto database = std::make_shared<ObjectDatabase>(ConstructionKey{}, root);
-    auto rebuilder = Rebuilder::create(root, "object");
+std::expected<std::shared_ptr<ObjectDatabase>, StarException>
+ObjectDatabase::create(ResourceInputs<ObjectDatabase> const& inputs, Root& root) {
+    auto const& assets = inputs.get<Assets>();
+    auto database =
+        std::make_shared<ObjectDatabase>(ConstructionKey{}, inputs.owner<Assets>(), root);
+    auto rebuilder = Rebuilder::create(assets, root, "object");
     if (!rebuilder)
         return std::unexpected(std::move(rebuilder.error()));
     database->rebuilder_ = std::move(*rebuilder);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("object");
+    auto files = assets.scan_extension("object");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& entry : files->get()) {
         auto const& file = entry.string();
         auto name = [&]() -> std::expected<String, StarException> {
-            auto config = (*assets)->json(file);
+            auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             return config->get_string("objectName");
         }();
         if (!name) {
             auto logged =
-                root.logger()
-                    .error_exception(Star::format("Error loading object file {}", file),
-                                     ExceptionDiagnostic(
-                                         (*assets)->with_asset_context(std::move(name.error()),
-                                                                       file, "Loading object")));
+                root.logger().error_exception(Star::format("Error loading object file {}", file),
+                                              ExceptionDiagnostic(
+                                                  assets.with_asset_context(std::move(name.error()),
+                                                                            file,
+                                                                            "Loading object")));
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         } else if (database->paths_.contains(*name)) {
             auto error =
-                (*assets)
-                    ->with_asset_context(ObjectException::
-                                             format("Object {} defined twice, second time from {}",
-                                                    *name, file),
-                                         file, "Loading object");
+                assets.with_asset_context(ObjectException::
+                                              format("Object {} defined twice, second time from {}",
+                                                     *name, file),
+                                          file, "Loading object");
             auto logged =
                 root.logger().error_exception("Error loading object", ExceptionDiagnostic(error));
             if (!logged)
@@ -860,6 +857,12 @@ bool ObjectDatabase::is_object(String const& objectName) const {
 
 std::expected<std::shared_ptr<ObjectConfig>, StarException>
 ObjectDatabase::get_config(String const& objectName) const {
+    return get_config_(objectName, {});
+}
+
+std::expected<std::shared_ptr<ObjectConfig>, StarException>
+ObjectDatabase::get_config_(String const& objectName,
+                            std::optional<OrientationInputs> const& inputs) const {
     std::unique_lock lock(cacheMutex_);
     for (;;) {
         auto cached = configCache_.find_ref(objectName);
@@ -892,7 +895,11 @@ ObjectDatabase::get_config(String const& objectName) const {
         // block, and are not entered while holding the cache mutex.
         lock.unlock();
         auto reads = root_.content().observe(*this);
-        auto parsed = read_config_(path->get());
+        if (inputs) {
+            reads.depends_on<MaterialDatabase>();
+            reads.depends_on<ImageMetadataDatabase>();
+        }
+        auto parsed = read_config_(path->get(), inputs);
         if (!parsed)
             return std::unexpected(std::move(parsed.error()));
         lock.lock();
@@ -945,11 +952,8 @@ ObjectDatabase::construct_object_(std::shared_ptr<ObjectConfig const> const& con
                                     config->name));
     }();
     if (!created) {
-        auto assets = root_.assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        return std::unexpected((*assets)->with_asset_context(std::move(created.error()),
-                                                             config->path, "Constructing object"));
+        return std::unexpected(assets_->with_asset_context(std::move(created.error()), config->path,
+                                                           "Constructing object"));
     }
     return created;
 }
@@ -1074,8 +1078,8 @@ ObjectDatabase::parse_custom_orientations_(Root& root, ObjectConfig const& confi
         base->resize(entries.size());
     for (std::size_t i = 0; i < entries.size(); ++i)
         (*base)[i] = json_merge_nulling((*base)[i], entries[i]);
-    auto parsed = parse_orientations_impl_(root, config.path, Json(std::move(*base)), config.config,
-                                           loadEmitters);
+    auto parsed =
+        parse_orientations(root, config.path, Json(std::move(*base)), config.config, loadEmitters);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     return std::optional(std::move(*parsed));
@@ -1164,7 +1168,7 @@ std::expected<void, StarException> read_object_damage_team(Json const& config,
     return {};
 }
 
-std::expected<void, StarException> read_object_lighting(Root& root, Json const& config,
+std::expected<void, StarException> read_object_lighting(RandomService& random, Json const& config,
                                                         ObjectConfig& object) {
     auto singleColor = config.contains("lightColor");
     if (!singleColor)
@@ -1221,9 +1225,8 @@ std::expected<void, StarException> read_object_lighting(Root& root, Json const& 
         auto intensityVariance = config.get_float("flickerIntensityVariance", 0.0);
         if (!intensityVariance)
             return std::unexpected(std::move(intensityVariance.error()));
-        auto flicker =
-            PeriodicFunction<float>::create(root.presentation_random(), *period, *minimum, *maximum,
-                                            *periodVariance, *intensityVariance);
+        auto flicker = PeriodicFunction<float>::create(random, *period, *minimum, *maximum,
+                                                       *periodVariance, *intensityVariance);
         if (!flicker)
             return std::unexpected(ObjectException("Invalid object light flicker settings",
                                                    std::move(flicker.error())));
@@ -1235,12 +1238,9 @@ std::expected<void, StarException> read_object_lighting(Root& root, Json const& 
 }  // namespace
 
 std::expected<std::shared_ptr<ObjectConfig>, StarException>
-ObjectDatabase::read_config_(String const& path) const {
-    auto assetsResult = root_.assets();
-    if (!assetsResult)
-        return std::unexpected(ObjectException(Star::format("Error loading object '{}'", path),
-                                               std::move(assetsResult.error())));
-    auto assets = std::move(*assetsResult);
+ObjectDatabase::read_config_(String const& path,
+                             std::optional<OrientationInputs> const& inputs) const {
+    auto const& assets = assets_;
     auto result = [&,
                    &root = root_]() -> std::expected<std::shared_ptr<ObjectConfig>, StarException> {
         auto configResult = assets->json(path);
@@ -1484,7 +1484,8 @@ ObjectDatabase::read_config_(String const& path) const {
         if (auto damageTeam = read_object_damage_team(config, objectConfig->damageTeam);
             !damageTeam)
             return std::unexpected(std::move(damageTeam.error()));
-        if (auto lighting = read_object_lighting(root, config, *objectConfig); !lighting)
+        if (auto lighting = read_object_lighting(root.presentation_random(), config, *objectConfig);
+            !lighting)
             return std::unexpected(std::move(lighting.error()));
         auto soundEffectResult = config.get_string("soundEffect", "");
         if (!soundEffectResult)
@@ -1508,7 +1509,7 @@ ObjectDatabase::read_config_(String const& path) const {
             auto field35 = std::move(*field35Result);
             objectConfig->statusEffects.push_back(std::move(field35));
         }
-        auto touchDamageConfigResult = parse_touch_damage(root, path, config);
+        auto touchDamageConfigResult = parse_touch_damage(*assets, path, config);
         if (!touchDamageConfigResult)
             return std::unexpected(std::move(touchDamageConfigResult.error()));
         auto touchDamageConfig = std::move(*touchDamageConfigResult);
@@ -1574,7 +1575,9 @@ ObjectDatabase::read_config_(String const& path) const {
         if (!field40Result)
             return std::unexpected(std::move(field40Result.error()));
         auto field40 = std::move(*field40Result);
-        auto orientationsResult = parse_orientations(root, path, field40, config);
+        auto orientationsResult =
+            inputs ? parse_orientations_impl_(root, *inputs, path, field40, config, true)
+                   : parse_orientations(root, path, field40, config, true);
         if (!orientationsResult)
             return std::unexpected(std::move(orientationsResult.error()));
         auto orientations = std::move(*orientationsResult);
@@ -1613,7 +1616,7 @@ ObjectDatabase::cursor_hint_drawables(World const& world, String const& objectNa
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto const& config = **configResult;
-    auto metadata = root_.image_metadata_database();
+    auto metadata = root_.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto placementImage = json_merge_query("placementImage", config.config, parameters);

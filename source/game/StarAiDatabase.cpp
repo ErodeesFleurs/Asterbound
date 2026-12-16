@@ -8,6 +8,7 @@ import star.color;
 import star.format;
 import star.json;
 import star.lexical_cast;
+import star.resource_graph;
 import star.root;
 import star.string;
 
@@ -16,7 +17,8 @@ namespace Star {
 AiDatabase::AiDatabase(ConstructionKey, Animation&& staticAnimation, Animation&& scanlineAnimation)
     : animationConfig_(std::move(staticAnimation), std::move(scanlineAnimation)) {}
 
-std::expected<std::shared_ptr<AiDatabase>, StarException> AiDatabase::create(Root& root) {
+std::expected<std::shared_ptr<AiDatabase>, StarException>
+AiDatabase::create(ResourceInputs<AiDatabase> const& inputs, Root& root) {
     auto defaultStatic = Animation::create(root);
     if (!defaultStatic)
         return std::unexpected(std::move(defaultStatic.error()));
@@ -25,32 +27,29 @@ std::expected<std::shared_ptr<AiDatabase>, StarException> AiDatabase::create(Roo
         return std::unexpected(std::move(defaultScanline.error()));
     auto result = std::make_shared<AiDatabase>(ConstructionKey{}, std::move(*defaultStatic),
                                                std::move(*defaultScanline));
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/ai/ai.config");
+    auto const& assets = inputs.get<Assets>();
+    auto config = assets.json("/ai/ai.config");
     if (!config)
-        return std::unexpected((*assets)->with_asset_context(std::move(config.error()),
-                                                             "/ai/ai.config",
-                                                             "Loading AI configuration"));
-    auto missions = (*assets)->scan_extension("aimission");
+        return std::unexpected(assets.with_asset_context(std::move(config.error()), "/ai/ai.config",
+                                                         "Loading AI configuration"));
+    auto missions = assets.scan_extension("aimission");
     if (!missions)
         return std::unexpected(std::move(missions.error()));
-    auto queued = (*assets)->queue_jsons(missions->get());
+    auto queued = assets.queue_jsons(missions->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : missions->get()) {
         auto const& file = assetFile.string();
-        auto missionConfig = (*assets)->json(file);
+        auto missionConfig = assets.json(file);
         if (!missionConfig)
-            return std::unexpected((*assets)->with_asset_context(std::move(missionConfig.error()),
-                                                                 file, "Loading AI mission"));
+            return std::unexpected(assets.with_asset_context(std::move(missionConfig.error()), file,
+                                                             "Loading AI mission"));
         if (!*missionConfig)
             continue;
         auto mission = parse_mission_(*missionConfig);
         if (!mission)
-            return std::unexpected((*assets)->with_asset_context(std::move(mission.error()), file,
-                                                                 "Loading AI mission"));
+            return std::unexpected(
+                assets.with_asset_context(std::move(mission.error()), file, "Loading AI mission"));
         result->missions_.insert_or_assign(mission->missionName, std::move(*mission));
     }
     auto configured = [&]() -> std::expected<void, StarException> {
@@ -134,9 +133,9 @@ std::expected<std::shared_ptr<AiDatabase>, StarException> AiDatabase::create(Roo
         return {};
     }();
     if (!configured)
-        return std::unexpected((*assets)->with_asset_context(std::move(configured.error()),
-                                                             "/ai/ai.config",
-                                                             "Loading AI configuration"));
+        return std::unexpected(assets.with_asset_context(std::move(configured.error()),
+                                                         "/ai/ai.config",
+                                                         "Loading AI configuration"));
     return result;
 }
 

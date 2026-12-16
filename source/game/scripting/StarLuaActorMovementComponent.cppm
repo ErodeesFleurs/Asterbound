@@ -3,7 +3,6 @@ import std;
 import star.format;
 import star.lua;
 import star.lua_components;
-import star.root;
 import star.world;
 import star.string;
 import star.rpc_promise;
@@ -22,6 +21,8 @@ import star.algorithm;
 import star.output_proxy;
 
 namespace Star {
+
+class Root;
 
 template <typename ResultType, typename... ArgTypes>
 concept lua_movement_update_call = requires(LuaContext const& context, ArgTypes&&... args) {
@@ -534,17 +535,15 @@ public:
     requires lua_movement_update_call<ResultType, ArgTypes...>
     [[nodiscard]] std::expected<std::optional<ResultType>, StarException>
     update(ArgTypes&&... args) {
-        return update_with_([&] {
-            return update_.template update<ResultType>(std::forward<ArgTypes>(args)...);
-        });
+        return update_with_(
+            [&] { return update_.template update<ResultType>(std::forward<ArgTypes>(args)...); });
     }
     template <std::invocable MakeArg>
     requires lua_movement_update_call<LuaValue, std::invoke_result_t<MakeArg>>
     [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
     update_with_deferred_arg(MakeArg&& makeArg) {
-        return update_with_([&] {
-            return update_.update_with_deferred_arg(std::forward<MakeArg>(makeArg));
-        });
+        return update_with_(
+            [&] { return update_.update_with_deferred_arg(std::forward<MakeArg>(makeArg)); });
     }
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
                                          JsonArray const& args) override {

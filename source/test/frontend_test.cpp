@@ -18,6 +18,7 @@ import star.vector;
 import star.set;
 import star.string;
 import star.root;
+import star.image_metadata_database;
 import star.content_runtime;
 import star.configuration;
 import star.gui_context;
@@ -691,7 +692,7 @@ void exercise_sail(GameTest& fixture, Application const& application) {
     ASSERT_TRUE((*missions)->set_selected(0));
     EXPECT_EQ((*text)->text(), formatted);
     EXPECT_EQ((*text)->get_text_char_limit(), 0u);
-    auto database = root.ai_database();
+    auto database = root.content().get<AiDatabase>();
     ASSERT_TRUE(database) << database.error().what();
     float rate = (*database)->characters_per_second();
     ASSERT_GT(rate, 0.0f);
@@ -1635,7 +1636,7 @@ void exercise_portrait_layout(GameTest& fixture, Application const& application)
     auto previous = portrait.size();
     EXPECT_FALSE(portrait.set_mode(PortraitMode::Full));
     EXPECT_EQ(portrait.size(), previous);
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     ASSERT_TRUE(factory);
     auto player = (*factory)->create();
     ASSERT_TRUE(player);
@@ -1710,7 +1711,7 @@ void exercise_portrait_player(GameTest& fixture, Application const& application)
     auto& renderer = *application.renderer();
     ASSERT_TRUE(gui.render_init(application.renderer()));
     gui.set_interface_scale(2);
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     ASSERT_TRUE(factory);
     auto player = (*factory)->create();
     ASSERT_TRUE(player) << player.error().what();
@@ -2157,7 +2158,7 @@ void exercise_drawable_projection(GameTest& fixture, Application const& applicat
     EXPECT_EQ(vertices.back().screenCoordinate, Vec2F(40, 47.5f));
     EXPECT_EQ(vertices.back().color, tinted);
 
-    auto metadata = fixture.root().image_metadata_database();
+    auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
     ASSERT_TRUE(metadata);
     String const icon = "/objects/outpost/techlab/techlabscientistportrait.png";
     auto image = Drawable::make_image(**metadata, icon, 0.5f, true, {3, 4}, Color::rgba(start));
@@ -2657,7 +2658,7 @@ void exercise_optional_ui_content(GameTest& fixture, Application const& applicat
     EXPECT_FALSE(cinema.mute_music());
     EXPECT_FALSE(cinema.mute_sfx());
     ASSERT_TRUE(application.renderer()->set_scissor_rect({}));
-    auto database = root.item_database();
+    auto database = root.content().get<ItemDatabase>();
     ASSERT_TRUE(database);
     auto item =
         (*database)->from_json(JsonObject{{"name", "perfectlygenericitem"},
@@ -3143,7 +3144,7 @@ public:
             !acknowledged)
             return std::unexpected(std::move(acknowledged.error()));
 
-        auto players = game.player_factory();
+        auto players = game.content().get<PlayerFactory>();
         if (!players)
             return std::unexpected(std::move(players.error()));
         auto player = (*players)->create();
@@ -3169,7 +3170,7 @@ public:
     std::expected<std::shared_ptr<Object>, StarException>
     add_object(Vec2I offset, std::optional<Vec2I> input = Vec2I{0, 1},
                std::optional<Vec2I> output = Vec2I{0, 0}) {
-        auto objects = root_->object_database();
+        auto objects = root_->content().get<ObjectDatabase>();
         if (!objects)
             return std::unexpected(std::move(objects.error()));
         // Load the same orientation even on an occupied tile, just as stored
@@ -3492,9 +3493,9 @@ void exercise_character_focus_handoff(GameTest& fixture, Application const& appl
     auto world = client->world_client();
     ASSERT_TRUE(world && world->in_world());
 
-    auto items = root.item_database();
-    auto objects = root.object_database();
-    auto factory = root.player_factory();
+    auto items = root.content().get<ItemDatabase>();
+    auto objects = root.content().get<ObjectDatabase>();
+    auto factory = root.content().get<PlayerFactory>();
     auto assets = root.assets();
     ASSERT_TRUE(items && objects && factory && assets);
     auto secondarySave = (*factory)->create();
@@ -4193,7 +4194,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         !retainedIcon() || !equip(sharedHead) || !refresh() || !retainedIcon())
         return;
 
-    auto metadata = root.image_metadata_database();
+    auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!succeeded(metadata, "get private icon metadata"))
         return;
     auto layer = Drawable::make_image(**metadata, firstIcon, 1, false, {});
@@ -4222,7 +4223,7 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         !succeeded((*head)->set_image(secondIcon), "restore the equipped tech icon"))
         return;
 
-    auto previousCatalog = root.tech_database();
+    auto previousCatalog = root.content().get<TechDatabase>();
     auto bodyPosition = (*body)->screen_bound_rect().center();
     if (!succeeded(previousCatalog, "retain the old catalog through the reload") ||
         !writeIcon("two.png", {12, 9}) ||
@@ -4503,7 +4504,7 @@ void exercise_crafting_inventory_refresh(GameTest& fixture, Application const& a
     player->set_admin(false);
 
     auto inventory = player->inventory();
-    auto database = root.item_database();
+    auto database = root.content().get<ItemDatabase>();
     auto wrongMaterial = ItemDescriptor::create("plantfibre", 4, JsonObject{{"grade", "wrong"}});
     auto material = ItemDescriptor::create("plantfibre", 4, JsonObject{{"grade", "right"}});
     auto output = ItemDescriptor::create("torch");
@@ -4850,7 +4851,7 @@ void exercise_printer_scan_refresh(GameTest& fixture, Application const& applica
                    "initialize the native renderer"))
         return;
 
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     if (!succeeded(factory, "load player factory"))
         return;
     auto player = (*factory)->create();
@@ -5413,7 +5414,7 @@ const GameTestRegistration ITEM_SLOT_INDICATOR(
         ASSERT_TRUE((*configuration)->set("bindings", JsonObject{}));
         auto context = GuiContext::create(**root, {}, {});
         ASSERT_TRUE(context) << context.error().what();
-        auto items = (*root)->item_database();
+        auto items = (*root)->content().get<ItemDatabase>();
         ASSERT_TRUE(items) << items.error().what();
         auto item = (*items)->from_json(
             JsonObject{{"name", "dirtmaterial"}, {"count", 1}, {"parameters", JsonObject{}}});
@@ -6955,7 +6956,7 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(assets);
     auto area = (*assets)->json("/interface.config:itemDraggableArea").and_then(json_to_recti);
     ASSERT_TRUE(area);
-    auto database = root.item_database();
+    auto database = root.content().get<ItemDatabase>();
     ASSERT_TRUE(database);
     auto stack = (*database)->from_json(
         JsonObject{{"name", "dirtmaterial"}, {"count", 2}, {"parameters", JsonObject{}}});
@@ -7368,7 +7369,7 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     checkLabel("mode", HorizontalAnchor::LeftAnchor, VerticalAnchor::BottomAnchor);
     checkLabel("player", HorizontalAnchor::RightAnchor, VerticalAnchor::TopAnchor);
 
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     ASSERT_TRUE(factory);
     auto player = (*factory)->create();
     ASSERT_TRUE(player);
@@ -7452,7 +7453,7 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
     ASSERT_TRUE((*context)->render_init(application.renderer()));
     auto storage = PlayerStorage::create(root, File::relative_to(*directory, "player"));
     ASSERT_TRUE(storage) << storage.error().what();
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     ASSERT_TRUE(factory);
     auto removed = (*factory)->create();
     auto remaining = (*factory)->create();
@@ -7580,7 +7581,7 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
     if (!succeeded((*context)->render_init(application.renderer()), "initialize preview renderer"))
         return;
     auto storage = PlayerStorage::create(root, File::relative_to(*directory, "player"));
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     if (!succeeded(storage, "open player storage") || !succeeded(factory, "load player factory"))
         return;
 
@@ -12131,7 +12132,7 @@ const GameTestRegistration BOOKMARK_EDITOR(
         // Keep the real configured TextBox and production script/domain model. The
         // display-only image/label widgets need a renderer and are covered by GUI smoke.
         paneConfig->set("gui", JsonObject{{"name", *textboxLayout}});
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         if (!fixture.check(bool(factory), factory ? "load player factory" : factory.error().what()))
             return;
         auto player = (*factory)->create();
@@ -13182,7 +13183,7 @@ const GameTestRegistration CODEX_PRESENTATION(
         ASSERT_TRUE(context) << context.error().what();
         auto luaRoot = LuaRoot::create(root);
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
@@ -13571,11 +13572,11 @@ const GameTestRegistration QUEST_TRACKER_PRESENTATION(
         ASSERT_TRUE(context) << context.error().what();
         auto luaRoot = LuaRoot::create(root);
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         ASSERT_TRUE(versions) << versions.error().what();
         JsonObject quests;
         for (auto const& templateId : {String("zztracker"), String("zztracker-hidden")}) {
@@ -13845,7 +13846,7 @@ const GameTestRegistration DRAWABLE_GEOMETRY(
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
         auto context = (*luaRoot)->create_context(StringList{});
         ASSERT_TRUE(context) << context.error().what();
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata) << metadata.error().what();
         auto native =
             Drawable::create(**metadata,
@@ -13970,7 +13971,7 @@ void exercise_image_widget_projection(GameTest& fixture, Application const& appl
     auto context = GuiContext::create(fixture.root(), {}, application.app_controller());
     ASSERT_TRUE(context && (*context)->render_init(application.renderer()));
     (*context)->set_interface_scale(2);
-    auto metadata = fixture.root().image_metadata_database();
+    auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
     ASSERT_TRUE(metadata);
     String const icon = "/asterbound/modicon.png?crop=0;0;4;4";
     auto layer = Drawable::make_image(**metadata, icon, 1, false, {});
@@ -14083,13 +14084,13 @@ const GameTestRegistration QUEST_LOG_PRESENTATION(
         ASSERT_TRUE(context) << context.error().what();
         auto luaRoot = LuaRoot::create(root);
         ASSERT_TRUE(luaRoot) << luaRoot.error().what();
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         ASSERT_TRUE(versions) << versions.error().what();
-        auto items = root.item_database();
+        auto items = root.content().get<ItemDatabase>();
         ASSERT_TRUE(items) << items.error().what();
         auto reward = (*items)->from_json(
             JsonObject{{"name", "dirtmaterial"}, {"count", 2003}, {"parameters", JsonObject{}}});
@@ -14578,11 +14579,11 @@ const GameTestRegistration QUEST_DIALOGS(
                                                                    {"mods", JsonArray{}}}}}}));
         auto context = GuiContext::create(root, {}, {});
         ASSERT_TRUE(context);
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         ASSERT_TRUE(versions);
         auto storedQuest = [&](String const& id, String const& templateId, String const& state,
                                bool portrait) -> std::expected<Json, StarException> {
@@ -15103,7 +15104,7 @@ const GameTestRegistration PLANET_TEXT_PRESENTATION(
         auto luaRoot = LuaRoot::create(root);
         ASSERT_TRUE(luaRoot);
         ASSERT_TRUE(pane->set_lua_root(*luaRoot));
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);

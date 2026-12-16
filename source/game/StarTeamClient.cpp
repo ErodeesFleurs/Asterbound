@@ -117,6 +117,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.liquid_types;
 import star.tile_sector_array;
 import star.collision_generator;
@@ -434,7 +435,7 @@ parse_team_member(Json const& entry, Root& root,
     if (!portraitEntries)
         return std::unexpected(std::move(portraitEntries.error()));
     if (!metadata) {
-        auto loaded = root.image_metadata_database();
+        auto loaded = root.content().get<ImageMetadataDatabase>();
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         metadata = std::move(*loaded);
@@ -447,9 +448,9 @@ parse_team_member(Json const& entry, Root& root,
             return std::unexpected(std::move(drawable.error()));
         portrait.push_back(std::move(*drawable));
     }
-    return TeamClient::Member{std::move(*name), *uuid, static_cast<EntityId>(*entity),
-                              *health, *energy, std::move(*world), Vec2F(*x, *y),
-                              warp->get(), std::move(portrait)};
+    return TeamClient::Member{std::move(*name), *uuid,       static_cast<EntityId>(*entity),
+                              *health,          *energy,     std::move(*world),
+                              Vec2F(*x, *y),    warp->get(), std::move(portrait)};
 }
 
 }  // namespace
@@ -459,9 +460,9 @@ std::expected<void, StarException> TeamClient::pull_full_update() {
         return {};
     JsonObject request;
     request["playerUuid"] = clientContext_->player_uuid().hex();
-    return invoke_remote_("team.fetchTeamStatus", std::move(request),
-                          [this](Json const& response) { return apply_full_update_(response); },
-                          RpcPoll::FullUpdate);
+    return invoke_remote_(
+        "team.fetchTeamStatus", std::move(request),
+        [this](Json const& response) { return apply_full_update_(response); }, RpcPoll::FullUpdate);
 }
 
 std::expected<void, StarException> TeamClient::apply_full_update_(Json const& response) {
@@ -540,7 +541,8 @@ std::expected<void, StarException> TeamClient::status_update() {
     auto written = write_player_data_(request, mainPlayer_, fullWrite);
     if (!written)
         return std::unexpected(std::move(written.error()));
-    auto invoked = invoke_remote_("team.updateStatus", std::move(request), {}, RpcPoll::StatusUpdate);
+    auto invoked =
+        invoke_remote_("team.updateStatus", std::move(request), {}, RpcPoll::StatusUpdate);
     if (!invoked)
         return std::unexpected(std::move(invoked.error()));
     if (fullWrite) {
@@ -686,17 +688,17 @@ std::expected<void, StarException> TeamClient::handle_rpc_responses_() {
 
 void TeamClient::set_rpc_poll_running_(RpcPoll poll, bool running) {
     switch (poll) {
-    case RpcPoll::None:
-        break;
-    case RpcPoll::Invitation:
-        invitationPollRunning_ = running;
-        break;
-    case RpcPoll::FullUpdate:
-        fullUpdateRunning_ = running;
-        break;
-    case RpcPoll::StatusUpdate:
-        statusUpdateRunning_ = running;
-        break;
+        case RpcPoll::None:
+            break;
+        case RpcPoll::Invitation:
+            invitationPollRunning_ = running;
+            break;
+        case RpcPoll::FullUpdate:
+            fullUpdateRunning_ = running;
+            break;
+        case RpcPoll::StatusUpdate:
+            statusUpdateRunning_ = running;
+            break;
     }
 }
 

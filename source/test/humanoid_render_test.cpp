@@ -159,7 +159,7 @@ struct PlayerWorldContext {
             return std::unexpected(std::move(created.error()));
         world = std::move(*created);
         world->set_spawning_enabled(false);
-        auto acquired = root.player_factory();
+        auto acquired = root.content().get<PlayerFactory>();
         if (!acquired)
             return std::unexpected(std::move(acquired.error()));
         factory = std::move(*acquired);
@@ -889,7 +889,7 @@ const GameTestRegistration QUEST_FOCUS(
             return;
         player.aim({1030, 1024});
 
-        auto itemDatabase = (*root)->item_database();
+        auto itemDatabase = (*root)->content().get<ItemDatabase>();
         auto scannerDescriptor =
             ItemDescriptor::create("scanmode", 1,
                                    JsonObject{{"requireLineOfSight", false},
@@ -906,7 +906,7 @@ const GameTestRegistration QUEST_FOCUS(
                            "select scan tool"))
             return;
 
-        auto objectDatabase = (*root)->object_database();
+        auto objectDatabase = (*root)->content().get<ObjectDatabase>();
         if (!fixture.check(bool(objectDatabase), "load object assets"))
             return;
         constexpr std::array<std::string_view, 3> PROBE_NAMES{"original", "replacement", "peer"};
@@ -1095,7 +1095,7 @@ const GameTestRegistration
                            "configure stationary scanner owner"))
             return;
 
-        auto itemDatabase = (*root)->item_database();
+        auto itemDatabase = (*root)->content().get<ItemDatabase>();
         auto descriptor =
             ItemDescriptor::create("scanmode", 1,
                                    JsonObject{{"allowScanning", true},
@@ -1119,7 +1119,7 @@ const GameTestRegistration
             return;
         player.aim({1030, 1024});
 
-        auto objectDatabase = (*root)->object_database();
+        auto objectDatabase = (*root)->content().get<ObjectDatabase>();
         if (!fixture.check(bool(objectDatabase), "load scan probe object assets"))
             return;
         StringList const names{"shared-scan-name", "middle-scan-name", "shared-scan-name"};
@@ -1380,7 +1380,7 @@ const GameTestRegistration HANDHELD_LIGHT_UNITS(
             return;
         auto cleanup =
             make_scope_exit([&] { fixture.check(bool((*tools)->uninit()), "release tool hands"); });
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         if (!fixture.check(bool(database), "load item database"))
             return;
 
@@ -1622,7 +1622,7 @@ const GameTestRegistration
             cursor = packet->second;
             return (*replica)->read_net_state(packet->first, 0, rules);
         };
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         if (!fixture.check(bool(database), "load catalog"))
             return;
         String armor;
@@ -1735,8 +1735,8 @@ const GameTestRegistration PLAYER_LOUNGE_COSMETICS(
             (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
             (*floor)->get().update_collision(CollisionKind::Block);
         }
-        auto items = (*root)->item_database();
-        auto objects = (*root)->object_database();
+        auto items = (*root)->content().get<ItemDatabase>();
+        auto objects = (*root)->content().get<ObjectDatabase>();
         if (!fixture.check(items && objects, "load armor and chair catalogs"))
             return;
         String const inventoryMarker = "lounge-inventory-head";
@@ -1881,7 +1881,7 @@ const GameTestRegistration ARMOR_VISIBILITY_TRANSITIONS(
         auto owner = ArmorWearer::create(root);
         ASSERT_TRUE(owner);
         auto& wearer = **owner;
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         String name;
         for (auto const& candidate : (*database)->all_items()) {
@@ -2006,7 +2006,7 @@ const GameTestRegistration SLEEVE_LIGHTING(
         ASSERT_TRUE(humanoid) << humanoid.error().what();
         HumanoidIdentity identity;
         ASSERT_TRUE((*humanoid)->set_identity(identity));
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto names = (*database)->all_items();
         std::sort(names.begin(), names.end());
@@ -2076,8 +2076,8 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         Buffer png;
         ASSERT_TRUE(Image::filled(Vec2U(56, 8), {255, 255, 255, 255})
                         .write_png(fixture.root().logger(), png));
-        ASSERT_TRUE(File::write_file(png.take_data(),
-                                     File::relative_to(overlay, "tech-layer-probe.png")));
+        ASSERT_TRUE(
+            File::write_file(png.take_data(), File::relative_to(overlay, "tech-layer-probe.png")));
         ASSERT_TRUE(writeAsset("tech-layer-probe.frames", R"({
           "frameGrid":{"size":[8,8],"dimensions":[7,1],"names":[
             ["a-back-low","a-back-high","a-zero","a-front-0","a-front-1","b-back","b-front"]
@@ -2149,8 +2149,8 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         auto entered = setup.init(**root);
         ASSERT_TRUE(entered) << entered.error().what();
         auto& player = *setup.player;
-        auto equipped = player.override_tech(StringList{"tech-layer-a", "tech-layer-b",
-                                                        "tech-layer-bad"});
+        auto equipped =
+            player.override_tech(StringList{"tech-layer-a", "tech-layer-b", "tech-layer-bad"});
         ASSERT_TRUE(equipped) << equipped.error().what();
         constexpr float DT = 1.f / 60;
         auto firstTick = player.update(DT, 0);
@@ -2182,7 +2182,7 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         };
         // Preserve per-animator order, not global Z order; zero belongs in front.
         StringList expected{"a-back-low", "a-back-high", "b-back", "rig",
-                            "a-zero", "a-front-0", "b-front"};
+                            "a-zero",     "a-front-0",   "b-front"};
         auto before = render(0.f);
         ASSERT_TRUE(before) << before.error().what();
         EXPECT_EQ(sink.frames, expected);
@@ -2199,11 +2199,11 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         ASSERT_TRUE(hideParent && *hideParent);
         auto hidden = render(1.f);
         ASSERT_TRUE(hidden) << hidden.error().what();
-        EXPECT_EQ(sink.frames, (StringList{"a-back-low", "a-back-high", "b-back",
-                                          "a-zero", "a-front-1", "b-front"}));
+        EXPECT_EQ(sink.frames, (StringList{"a-back-low", "a-back-high", "b-back", "a-zero",
+                                           "a-front-1", "b-front"}));
 
-        auto showBad = player.receive_message(setup.world->connection(), "techLayerProbeShowBad",
-                                              {});
+        auto showBad =
+            player.receive_message(setup.world->connection(), "techLayerProbeShowBad", {});
         ASSERT_TRUE(showBad && *showBad);
         auto nextTick = player.update(DT, 1);
         ASSERT_TRUE(nextTick) << nextTick.error().what();
@@ -2566,43 +2566,44 @@ const GameTestRegistration SEMANTIC_PART_SAMPLING(
         EXPECT_NEAR(sampled->get().frameProgress, .4f, 1e-5f);
     });
 
-const GameTestRegistration ADDITIVE_PART_SAMPLING(
-    "HumanoidRenderTest", "AdditivePartSamplingKeepsIndependentVisualAndLogicalPoses",
-    [](GameTest&) {
-        auto config = Json::parse(R"({
+const GameTestRegistration
+    ADDITIVE_PART_SAMPLING("HumanoidRenderTest",
+                           "AdditivePartSamplingKeepsIndependentVisualAndLogicalPoses",
+                           [](GameTest&) {
+                               auto config = Json::parse(R"({
       "stateTypes":{"movement":{"states":{"walk":{"frames":2,"cycle":1,"mode":"loop"}}}},
       "parts":{"body":{"partStates":{"movement":{"walk":{
         "properties":{"interpolated":true},
         "frameProperties":{"transforms":[[["translate",[0,0]]],[["translate",[8,0]]]]}
       }}}}}
     })");
-        ASSERT_TRUE(config);
-        auto parts = AnimatedPartSet::create(*config, 1);
-        ASSERT_TRUE(parts);
-        AnimatedPartSet::Sample early;
-        AnimatedPartSet::Sample late;
-        auto check = [](auto const& result, float x) {
-            ASSERT_TRUE(result) << result.error().what();
-            EXPECT_NEAR(result->get().xTranslationAnimation, x, 1e-5f);
-        };
-        ASSERT_TRUE(parts->update(.4f));
-        parts->prepare_sample(early, .25f);
-        parts->prepare_sample(late, .75f);
-        check(parts->active_part("body", early), 1.6f);
-        check(parts->active_part("body"), 6.4f);
-        check(parts->active_part("body", late), 4.8f);
-        parts->prepare_sample(early, .5f);
-        check(parts->active_part("body", early), 3.2f);
-        check(parts->active_part("body"), 6.4f);
+                               ASSERT_TRUE(config);
+                               auto parts = AnimatedPartSet::create(*config, 1);
+                               ASSERT_TRUE(parts);
+                               AnimatedPartSet::Sample early;
+                               AnimatedPartSet::Sample late;
+                               auto check = [](auto const& result, float x) {
+                                   ASSERT_TRUE(result) << result.error().what();
+                                   EXPECT_NEAR(result->get().xTranslationAnimation, x, 1e-5f);
+                               };
+                               ASSERT_TRUE(parts->update(.4f));
+                               parts->prepare_sample(early, .25f);
+                               parts->prepare_sample(late, .75f);
+                               check(parts->active_part("body", early), 1.6f);
+                               check(parts->active_part("body"), 6.4f);
+                               check(parts->active_part("body", late), 4.8f);
+                               parts->prepare_sample(early, .5f);
+                               check(parts->active_part("body", early), 3.2f);
+                               check(parts->active_part("body"), 6.4f);
 
-        ASSERT_TRUE(parts->update(.05f));
-        parts->prepare_sample(early, .5f);
-        check(parts->active_part("body", early), 13.2f);
-        check(parts->active_part("body"), 13.6f);
-        parts->prepare_sample(late, 1.f);
-        check(parts->active_part("body", late), 13.6f);
-        check(parts->active_part("body", early), 13.2f);
-    });
+                               ASSERT_TRUE(parts->update(.05f));
+                               parts->prepare_sample(early, .5f);
+                               check(parts->active_part("body", early), 13.2f);
+                               check(parts->active_part("body"), 13.6f);
+                               parts->prepare_sample(late, 1.f);
+                               check(parts->active_part("body", late), 13.6f);
+                               check(parts->active_part("body", early), 13.2f);
+                           });
 
 const GameTestRegistration SAMPLE_LAYOUT_BOUNDARIES(
     "HumanoidRenderTest", "PartSampleRebindsAfterOwnerAssignmentAndRetainedLayoutEdits",
@@ -3481,7 +3482,7 @@ const GameTestRegistration ANIMATOR_DRAWABLE_CACHE(
     })");
         if (!GameTest::check(bool(config), "parse animator fixture"))
             return;
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         if (!GameTest::check(bool(metadata), "load image metadata"))
             return;
         String const path = "/humanoid/human/malehead.png";
@@ -3625,7 +3626,7 @@ static void exercise_movement_transitions(Root& root, Json const& config) {
 }
 
 static void exercise_dummy_preview(Root& root, Json const& config) {
-    auto database = root.item_database();
+    auto database = root.content().get<ItemDatabase>();
     ASSERT_TRUE(database);
     String headName, backName;
     for (auto const& name : (*database)->all_items()) {
@@ -3822,14 +3823,14 @@ const GameTestRegistration HUMANOID_ANIMATED_PORTRAITS(
         ASSERT_TRUE(built) << built.error().what();
         auto config = (*built)->humanoid_config(false);
         ASSERT_TRUE(config);
-        auto species = root.species_database();
+        auto species = root.content().get<SpeciesDatabase>();
         ASSERT_TRUE(species);
         auto human = (*species)->species(identity.species);
         ASSERT_TRUE(human);
         ASSERT_FALSE((*human)->personalities().empty());
         auto const& neutral = (*human)->personalities().front();
 
-        auto items = root.item_database();
+        auto items = root.content().get<ItemDatabase>();
         ASSERT_TRUE(items);
         String backName;
         for (auto const& name : (*items)->all_items()) {
@@ -3898,8 +3899,9 @@ const GameTestRegistration HUMANOID_ANIMATED_PORTRAITS(
                 reference.set_flipped(false);
                 reference.set_part_drawables("frontHandItem", {});
                 reference.set_part_drawables("backHandItem", {});
-                for (auto const& group : std::array<String, 4>{"headRotation", "frontArmRotation",
-                                                               "backArmRotation", "backCosmetic1Rotation"})
+                for (auto const& group :
+                     std::array<String, 4>{"headRotation", "frontArmRotation", "backArmRotation",
+                                           "backCosmetic1Rotation"})
                     ASSERT_TRUE(reference.reset_local_transformation_group(group));
                 ASSERT_TRUE(reference.set_local_state("frontArm", "idle"));
                 ASSERT_TRUE(reference.set_local_state("backArm", "idle"));
@@ -3911,10 +3913,14 @@ const GameTestRegistration HUMANOID_ANIMATED_PORTRAITS(
                 if (mode == PortraitMode::FullNeutral || mode == PortraitMode::FullNeutralNude) {
                     reference.set_local_tag("personalityIdle", neutral.idle);
                     reference.set_local_tag("personalityArmIdle", neutral.armIdle);
-                    ASSERT_TRUE(reference.set_local_transformation_group(
-                        "personalityHeadOffset", Mat3F::translation(neutral.headOffset / TILE_PIXELS)));
-                    ASSERT_TRUE(reference.set_local_transformation_group(
-                        "personalityArmOffset", Mat3F::translation(neutral.armOffset / TILE_PIXELS)));
+                    ASSERT_TRUE(reference.set_local_transformation_group("personalityHeadOffset",
+                                                                         Mat3F::translation(
+                                                                             neutral.headOffset /
+                                                                             TILE_PIXELS)));
+                    ASSERT_TRUE(reference.set_local_transformation_group("personalityArmOffset",
+                                                                         Mat3F::translation(
+                                                                             neutral.armOffset /
+                                                                             TILE_PIXELS)));
                 }
                 if (mode == PortraitMode::FullNude || mode == PortraitMode::FullNeutralNude) {
                     reference.set_local_tag("helmetMaskDirectives");
@@ -3948,7 +3954,7 @@ const GameTestRegistration MONSTER_ANIMATED_PORTRAITS(
     "HumanoidRenderTest", "MonsterPortraitFlipsGeometryImageAndLayerOrderOnlyForPortrait",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto monsters = root.monster_database();
+        auto monsters = root.content().get<MonsterDatabase>();
         ASSERT_TRUE(monsters);
         auto config = Json::parse(R"({
           "version":1,
@@ -3995,8 +4001,8 @@ const GameTestRegistration MONSTER_ANIMATED_PORTRAITS(
                 auto const& face = (*portrait)[reversed ? 0 : 1];
                 ASSERT_TRUE(face.is_image());
                 auto const& image = face.image_part();
-                std::string_view path = reversed ? "/humanoid/human/malehead.png"
-                                                 : "/humanoid/human/femalehead.png";
+                std::string_view path =
+                    reversed ? "/humanoid/human/malehead.png" : "/humanoid/human/femalehead.png";
                 EXPECT_EQ(image.image.basePath, path);
                 // No zero tick for monsters: the authored step must not move the face.
                 float xScale = reversed ? 1.5f : -1.5f;
@@ -4135,7 +4141,7 @@ const GameTestRegistration HUMANOID_DANCE_PLAYBACK(
                                      File::relative_to(overlay, "loopprobe.dance")));
         auto root = human_animation_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
-        auto metadata = (*root)->image_metadata_database();
+        auto metadata = (*root)->content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata);
         HumanoidIdentity identity;
         identity.personality.headOffset = {1, 2};
@@ -4765,7 +4771,7 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
         if (!GameTest::check(bool(root),
                              root ? "open projectile fixture Root" : root.error().what()))
             return;
-        auto database = (*root)->projectile_database();
+        auto database = (*root)->content().get<ProjectileDatabase>();
         if (!GameTest::check(bool(database),
                              database ? "load projectile catalog" : database.error().what()))
             return;

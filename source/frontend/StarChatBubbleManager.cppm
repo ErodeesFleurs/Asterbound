@@ -94,8 +94,6 @@ private:
     // Wrap widths are stored in unscaled interface pixels for measurement and drawing.
     TextPositioning scaled_positioning_(TextPositioning positioning, float pixelRatio) const;
 
-    [[nodiscard]] std::expected<RectF, StarException>
-    bubble_image_rect_(Vec2F screenPos, BubbleImage const& bubbleImage, float pixelRatio);
     [[nodiscard]] std::expected<void, StarException>
     draw_bubble_image_(Vec2F screenPos, BubbleImage const& bubbleImage, float pixelRatio,
                        int alpha);

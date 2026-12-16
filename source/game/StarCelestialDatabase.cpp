@@ -891,7 +891,7 @@ CelestialMasterDatabase::mark_persistent(CelestialCoordinate const& coordinate) 
 
 std::expected<void, StarException>
 CelestialMasterDatabase::persist_chunk_locked_(Vec2I const& chunkIndex, CelestialChunk& chunk) {
-    auto versioning = root_.versioning_database();
+    auto versioning = root_.content().get<VersioningDatabase>();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));
     auto versioned = chunk.to_json().and_then([&](Json const& value) {
@@ -944,7 +944,7 @@ CelestialMasterDatabase::get_chunk_locked_(
                                     auto versioned = VersionedJson::read_record(stream);
                                     if (!versioned)
                                         return std::unexpected(std::move(versioned.error()));
-                                    auto versioning = root_.versioning_database();
+                                    auto versioning = root_.content().get<VersioningDatabase>();
                                     if (!versioning)
                                         return std::unexpected(std::move(versioning.error()));
                                     auto current =

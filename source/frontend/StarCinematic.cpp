@@ -58,6 +58,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.collision_block;
 import star.liquid_types;
 import star.tile_damage;
@@ -552,7 +553,10 @@ std::expected<void, StarException> Cinematic::render() {
             return std::unexpected(std::move(scissor.error()));
     }
 
+    auto binding = guiContext.content().pin();
+    auto const& content = binding.snapshot();
     auto renderPanels = [&]() -> std::expected<void, StarException> {
+        std::shared_ptr<ImageMetadataDatabase const> metadata;
         String playerSpecies = "";
         if (player_)
             playerSpecies = player_->species();
@@ -580,10 +584,13 @@ std::expected<void, StarException> Cinematic::render() {
                     CinematicContentError("Invalid cinematic panel alpha or textPercentage"));
             auto frame = Star::to_string(static_cast<int>(values.frame) % panel->animationFrames);
             auto alphaColor = Color::rgba_f(1.0f, 1.0f, 1.0f, values.alpha);
+            if (!metadata && !panel->drawables.empty()) {
+                auto loaded = content.get<ImageMetadataDatabase>();
+                if (!loaded)
+                    return std::unexpected(std::move(loaded.error()));
+                metadata = std::move(*loaded);
+            }
             for (auto const& d : panel->drawables) {
-                auto metadata = guiContext_.get().root().image_metadata_database();
-                if (!metadata)
-                    return std::unexpected(std::move(metadata.error()));
                 auto image = d.get_string("image");
                 if (!image)
                     return std::unexpected(
@@ -594,7 +601,7 @@ std::expected<void, StarException> Cinematic::render() {
                 if (!definition)
                     return std::unexpected(CinematicContentError("Invalid panel image definition",
                                                                  std::move(definition.error())));
-                auto drawable = Drawable::create(**metadata, *definition);
+                auto drawable = Drawable::create(*metadata, *definition);
                 if (!drawable)
                     return std::unexpected(CinematicContentError("Invalid panel drawable",
                                                                  std::move(drawable.error())));
@@ -643,8 +650,9 @@ std::expected<void, StarException> Cinematic::render() {
                     if (!panel->revealLength) {
                         auto length = text::reveal_length(panel->text);
                         if (!length)
-                            return std::unexpected(CinematicContentError(
-                                "Invalid panel text", std::move(length.error())));
+                            return std::unexpected(
+                                CinematicContentError("Invalid panel text",
+                                                      std::move(length.error())));
                         panel->revealLength = *length;
                     }
                     tp.charLimit = std::floor(*panel->revealLength * values.textPercentage);
@@ -682,7 +690,7 @@ std::expected<void, StarException> Cinematic::render() {
         } else if (audioCues_[i].timecode <= current_timecode_()) {
             if (activeAudio_[i])
                 continue;
-            auto assets = guiContext_.get().root().assets();
+            auto assets = content.get<Assets>();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             auto audio = (*assets)->audio(audioCues_[i].resource);

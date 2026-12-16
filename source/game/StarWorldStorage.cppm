@@ -169,9 +169,7 @@ struct WorldGeneratorFacade {
 class Root;
 class WorldStorage {
     Root& root_;
-    Root& get_root_() const {
-        return root_;
-    }
+    struct SectorResources;
 public:
     using Sector = ServerTileSectorArray::Sector;
     using TileArray = ServerTileSectorArray::Array;
@@ -262,10 +260,9 @@ public:
     // Limits the total number of generation level increases when a budget is given.
     // With multiple queued sectors, collect the priority positions once and stably
     // sort by distance to the nearest position before spending any of the budget.
-    [[nodiscard]] std::expected<void, StarException>
-    generate_queue(std::optional<std::size_t> sectorGenerationLevelLimit,
-                   std::function<GenerationPriorityPositions()> const& collectPriorityPositions =
-                       {});
+    [[nodiscard]] std::expected<void, StarException> generate_queue(
+        std::optional<std::size_t> sectorGenerationLevelLimit,
+        std::function<GenerationPriorityPositions()> const& collectPriorityPositions = {});
     // Ticks down the TTL on sectors and generation queue entries, stores old
     // sectors, expires old generation queue entries, and unloads any zombie
     // entities.
@@ -350,7 +347,7 @@ private:
     [[nodiscard]] static std::expected<ByteArray, StarException>
     tile_sector_key_(Sector const& sector);
     [[nodiscard]] std::expected<TileSectorStore, StarException>
-    read_tile_sector_(ByteArray const& data);
+    read_tile_sector_(SectorResources& resources, ByteArray const& data);
     [[nodiscard]] std::expected<void, StarException>
     store_tile_sector_(Sector const& sector, SectorGenerationLevel generationLevel,
                        TileArray const& tiles);
@@ -388,23 +385,26 @@ private:
     // levels increased.  If any sector's generation level is brought up at all,
     // it will also reset the TTL for that sector.
     [[nodiscard]] std::expected<std::pair<bool, std::size_t>, StarException>
-    generate_sector_to_level_(Sector const& sector, SectorGenerationLevel targetGenerationLevel,
+    generate_sector_to_level_(SectorResources& resources, Sector const& sector,
+                              SectorGenerationLevel targetGenerationLevel,
                               std::size_t sectorGenerationLevelLimit = npos);
 
     // Bring the sector up to the given load level, and all surrounding sectors
     // as appropriate.  If the load level is brought up, also resets the TTL.
     [[nodiscard]] std::expected<void, StarException>
-    load_sector_to_level_(Sector const& sector, SectorLoadLevel targetLoadLevel);
+    load_sector_to_level_(SectorResources& resources, Sector const& sector,
+                          SectorLoadLevel targetLoadLevel);
 
     // Store and unload the given sector to the given level, given the state of
     // the surrounding sectors.  If force is true, will always unload to the
     // given level.
     [[nodiscard]] std::expected<bool, StarException>
-    unload_sector_to_level_(Sector const& sector, SectorLoadLevel targetLoadLevel,
-                            bool force = false);
+    unload_sector_to_level_(SectorResources& resources, Sector const& sector,
+                            SectorLoadLevel targetLoadLevel, bool force = false);
 
     // Sync this sector to disk without unloading it.
-    [[nodiscard]] std::expected<void, StarException> sync_sector_(Sector const& sector);
+    [[nodiscard]] std::expected<void, StarException> sync_sector_(SectorResources& resources,
+                                                                  Sector const& sector);
     [[nodiscard]] std::expected<void, StarException> sync_sectors_();
 
     // Returns the sectors within world_sector_size of the given sector.  This is

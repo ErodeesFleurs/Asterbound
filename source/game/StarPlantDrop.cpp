@@ -350,7 +350,7 @@ std::expected<void, StarException> PlantDrop::deliver_items_(World& world, ItemD
 
                 if (!delivery.center) {
                     if (!metadata) {
-                        auto loaded = root().image_metadata_database();
+                        auto loaded = root().content().get<ImageMetadataDatabase>();
                         if (!loaded)
                             return std::unexpected(std::move(loaded.error()));
                         metadata = std::move(*loaded);
@@ -496,7 +496,7 @@ PlantDrop::prepare_particles_(PlantDropPiece const& piece, Json const& config, S
     if (!is_finite(*density) || *density <= 0)
         return std::unexpected(
             PlantException("Plant drop particle density divisor must be positive and finite"));
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto size = (*metadata)->image_size(piece.image);
@@ -566,7 +566,7 @@ std::expected<void, StarException> PlantDrop::submit_particles_(RenderCallback& 
                 particles.sampledConfig = selected->get();
             }
             if (!database) {
-                auto loaded = root().particle_database();
+                auto loaded = root().content().get<ParticleDatabase>();
                 if (!loaded)
                     return std::unexpected(std::move(loaded.error()));
                 database = std::move(*loaded);

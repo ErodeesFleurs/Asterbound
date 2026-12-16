@@ -40,9 +40,11 @@ import star.entity_splash;
 
 import star.net_compatibility;
 import star.byte_array;
+import star.resource_graph;
 namespace Star {
 
 class Root;
+class Assets;
 class Rebuilder;
 class ItemDatabase;
 class Item;
@@ -101,9 +103,9 @@ class NpcDatabase {
         ConstructionKey() = default;
     };
 public:
-    explicit NpcDatabase(ConstructionKey, Root& root);
+    explicit NpcDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<NpcDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<NpcDatabase> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<NpcVariant, StarException> generate_npc_variant(
         String const& species, String const& typeName, float level,
@@ -137,13 +139,14 @@ public:
     [[nodiscard]] std::expected<Json, StarException>
     build_config(String const& typeName, Json const& overrides = Json()) const;
 private:
-    [[nodiscard]] std::expected<void, StarException> initialize_();
+    [[nodiscard]] std::expected<void, StarException> initialize_(Assets const& assets);
 
     struct TypeConfig {
         Json config;
         std::expected<String, StarException> baseType;
     };
 
+    std::shared_ptr<Assets const> assets_;
     Root& root_;
 
     std::shared_ptr<Rebuilder> rebuilder_;

@@ -29,6 +29,7 @@ import star.set;
 
 namespace Star {
 class Assets;
+class ContentSnapshot;
 class EnvironmentPainter;
 class TilePainter;
 class TileDrawer;
@@ -107,7 +108,8 @@ public:
     render(WorldRenderData& renderData,
            std::function<std::expected<bool, StarException>()> lightWaiter);
 private:
-    [[nodiscard]] std::expected<void, StarException> refresh_resources_();
+    [[nodiscard]] std::expected<void, StarException>
+    refresh_resources_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> initialize_(Assets const& assets);
     struct LightTextureState {
         std::optional<LightmapRevision> revision;

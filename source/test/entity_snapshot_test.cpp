@@ -166,7 +166,7 @@ const GameTestRegistration PERSISTENT_SNAPSHOT(
         ASSERT_TRUE(versioned) << versioned.error().what();
         EXPECT_EQ(versioned->identifier, String("ItemDropEntity"));
         EXPECT_EQ(versioned->content, *original);
-        auto factory = fixture.root().entity_factory();
+        auto factory = fixture.root().content().get<EntityFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto restored = (*factory)->load_versioned_entity(*versioned);
         ASSERT_TRUE(restored) << restored.error().what();
@@ -184,7 +184,7 @@ const GameTestRegistration REPLICA_PLAYER_SNAPSHOT(
         SnapshotWorld setup;
         auto initialized = setup.init(fixture.root());
         ASSERT_TRUE(initialized) << initialized.error().what();
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
@@ -262,7 +262,7 @@ const GameTestRegistration TRACKED_ORIGIN(
         SnapshotWorld setup;
         if (!fixture.check(bool(setup.init(fixture.root())), "open tracking world"))
             return;
-        auto database = fixture.root().projectile_database();
+        auto database = fixture.root().content().get<ProjectileDatabase>();
         if (!fixture.check(bool(database), "open projectile database"))
             return;
         Json settings = JsonObject{{"scripts", JsonArray{}},
@@ -320,7 +320,7 @@ const GameTestRegistration TRANSIENT_SNAPSHOTS(
             ItemDrop::create_randomized_drop(fixture.root(), *sourceDescriptor, Vec2F(1024, 1024));
         ASSERT_TRUE(source) << source.error().what();
         ASSERT_TRUE(setup.world->add_entity(*source, 4242));
-        auto database = fixture.root().projectile_database();
+        auto database = fixture.root().content().get<ProjectileDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto projectile =
             (*database)->create_projectile("grenade", JsonObject{{"actionOnReap", JsonArray{}},
@@ -338,7 +338,7 @@ const GameTestRegistration TRANSIENT_SNAPSHOTS(
                                            "Snapshot plant piece", false, JsonObject{},
                                            JsonObject{}, JsonObject{}, true, 0.25f);
         ASSERT_TRUE(plantDrop) << plantDrop.error().what();
-        auto factory = fixture.root().entity_factory();
+        auto factory = fixture.root().content().get<EntityFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         EXPECT_FALSE((*factory)->disk_store_entity({}));
         EXPECT_FALSE((*factory)->net_store_entity({}));

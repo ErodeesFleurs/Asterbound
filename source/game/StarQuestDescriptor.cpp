@@ -54,7 +54,7 @@ public:
 
     std::expected<VersioningDatabaseRef, StarException> versioning_database() {
         if (!database_) {
-            auto database = diskRoot_->get().versioning_database();
+            auto database = diskRoot_->get().content().get<VersioningDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             database_ = std::move(*database);

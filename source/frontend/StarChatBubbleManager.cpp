@@ -58,6 +58,7 @@ import star.asset_source;
 import star.assets;
 import star.root_base;
 import star.root;
+import star.content_runtime;
 import star.text_painter;
 
 import star.chat_bubble_separation;
@@ -162,7 +163,8 @@ ChatBubbleManager::create(GuiContext& context) {
 
 std::expected<void, StarException> ChatBubbleManager::initialize_() {
     auto& context = guiContext_.get();
-    auto assets = context.root().assets();
+    auto content = context.content().capture();
+    auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface/windowconfig/chatbubbles.config");
@@ -331,7 +333,7 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
             return std::unexpected(std::move(value.error()));
         bubbles_.set_movement_threshold(*value);
     }
-    auto functions = context.root().function_database();
+    auto functions = content.get<FunctionDatabase>();
     if (!functions)
         return std::unexpected(std::move(functions.error()));
     {
@@ -510,6 +512,7 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
     if (!*enabled)
         return {};
 
+    auto binding = guiContext_.get().content().pin();
     float pixelRatio = guiContext_.get().interface_scale();
 
     auto rendered =
@@ -588,6 +591,8 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
 
 std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<ChatAction> chatActions,
                                                                        bool silent) {
+    auto binding = guiContext_.get().content().pin();
+    std::shared_ptr<ImageMetadataDatabase const> metadata;
     float partSize = partSize_;
     float pixelRatio = guiContext_.get().interface_scale();
 
@@ -718,11 +723,18 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
 
             auto pos = camera_.world_to_screen(sayAction.position + bubbleOffset_);
             RectF boundBox = RectF::null();
+            if (!metadata && !backgroundImages.empty()) {
+                auto loaded = binding.snapshot().get<ImageMetadataDatabase>();
+                if (!loaded)
+                    return std::unexpected(std::move(loaded.error()));
+                metadata = std::move(*loaded);
+            }
             for (auto const& image : backgroundImages) {
-                auto bounds = bubble_image_rect_(pos, image, pixelRatio);
-                if (!bounds)
-                    return std::unexpected(std::move(bounds.error()));
-                boundBox.combine(*bounds);
+                auto size = metadata->image_size(std::get<0>(image));
+                if (!size)
+                    return std::unexpected(std::move(size.error()));
+                boundBox.combine(RectF::with_size(pos + std::get<1>(image) * pixelRatio,
+                                                  Vec2F(*size) * pixelRatio));
             }
             Bubble bubble = {.entity = sayAction.entity,
                              .text = std::move(sayAction.text),
@@ -805,7 +817,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
             if (!sound)
                 return std::unexpected(std::move(sound.error()));
             if (*sound) {
-                auto assets = guiContext_.get().root().assets();
+                auto assets = binding.snapshot().get<Assets>();
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
                 auto audio = (*assets)->audio(**sound);
@@ -831,17 +843,6 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
         }
     }
     return {};
-}
-
-std::expected<RectF, StarException>
-ChatBubbleManager::bubble_image_rect_(Vec2F screenPos, BubbleImage const& image, float pixelRatio) {
-    auto metadata = guiContext_.get().root().image_metadata_database();
-    if (!metadata)
-        return std::unexpected(std::move(metadata.error()));
-    auto size = (*metadata)->image_size(std::get<0>(image));
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    return RectF::with_size(screenPos + std::get<1>(image) * pixelRatio, Vec2F(*size) * pixelRatio);
 }
 
 std::expected<void, StarException> ChatBubbleManager::draw_bubble_image_(Vec2F screenPos,

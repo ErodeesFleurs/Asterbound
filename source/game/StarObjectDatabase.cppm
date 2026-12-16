@@ -50,9 +50,13 @@ import star.light_source;
 
 import star.net_compatibility;
 import star.byte_array;
+import star.resource_graph;
 namespace Star {
 
 class Root;
+class Assets;
+class MaterialDatabase;
+class ImageMetadataDatabase;
 class World;
 class Image;
 class ItemDatabase;
@@ -239,14 +243,14 @@ class ObjectDatabase {
     };
 public:
     [[nodiscard]] static std::expected<Json, StarException>
-    parse_touch_damage(Root& root, String const& path, Json const& touchDamage);
+    parse_touch_damage(Assets const& assets, String const& path, Json const& touchDamage);
     [[nodiscard]] static std::expected<List<std::shared_ptr<ObjectOrientation>>, StarException>
     parse_orientations(Root& root, String const& path, Json const& configList,
-                       Json const& baseConfig);
+                       Json const& baseConfig, bool loadEmitters = true);
 
-    ObjectDatabase(ConstructionKey, Root& root);
+    ObjectDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root);
     [[nodiscard]] static std::expected<std::shared_ptr<ObjectDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<ObjectDatabase> const& inputs, Root& root);
 
     void cleanup();
 
@@ -284,6 +288,15 @@ public:
                           bool testPlacement = true) const;
 private:
     friend class Object;
+    friend class ItemDatabase;
+
+    // Item catalog construction already owns these resources. Ordinary object
+    // lookups acquire them only on a cache miss that reaches orientation parsing.
+    struct OrientationInputs {
+        Assets const& assets;
+        MaterialDatabase const& materials;
+        ImageMetadataDatabase const& images;
+    };
 
     struct ConfigLoad {
         std::condition_variable completed;
@@ -291,8 +304,8 @@ private:
     };
 
     [[nodiscard]] static std::expected<List<std::shared_ptr<ObjectOrientation>>, StarException>
-    parse_orientations_impl_(Root& root, String const& path, Json const& configList,
-                             Json const& baseConfig, bool loadEmitters);
+    parse_orientations_impl_(Root& root, OrientationInputs const& inputs, String const& path,
+                             Json const& configList, Json const& baseConfig, bool loadEmitters);
     [[nodiscard]] static std::expected<std::optional<List<std::shared_ptr<ObjectOrientation>>>,
                                        StarException>
     parse_custom_orientations_(Root& root, ObjectConfig const& config, Json const& parameters,
@@ -301,8 +314,11 @@ private:
     construct_object_(std::shared_ptr<ObjectConfig const> const& config,
                       Json const& parameters) const;
     [[nodiscard]] std::expected<std::shared_ptr<ObjectConfig>, StarException>
-    read_config_(String const& path) const;
+    get_config_(String const& objectName, std::optional<OrientationInputs> const& inputs) const;
+    [[nodiscard]] std::expected<std::shared_ptr<ObjectConfig>, StarException>
+    read_config_(String const& path, std::optional<OrientationInputs> const& inputs) const;
 
+    std::shared_ptr<Assets const> assets_;
     Root& root_;
 
     StringMap<String> paths_;

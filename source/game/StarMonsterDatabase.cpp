@@ -91,6 +91,7 @@ import star.root_base;
 import star.configuration;
 import star.root;
 import star.content_runtime;
+import star.resource_graph;
 import star.rebuilder;
 
 import star.monster_database;
@@ -121,49 +122,49 @@ std::expected<T, StarException> read_unsigned_field(Json const& parameters, Stri
 }
 }  // namespace
 
-MonsterDatabase::MonsterDatabase(ConstructionKey, Root& root)
-    : root_(root),
+MonsterDatabase::MonsterDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root)
+    : assets_(std::move(assets)),
+      root_(root),
       monsterCache_(root.random()) {}
 
-std::expected<std::shared_ptr<MonsterDatabase>, StarException> MonsterDatabase::create(Root& root) {
-    auto database = std::make_shared<MonsterDatabase>(ConstructionKey{}, root);
-    auto initialized = database->initialize_();
+std::expected<std::shared_ptr<MonsterDatabase>, StarException>
+MonsterDatabase::create(ResourceInputs<MonsterDatabase> const& inputs, Root& root) {
+    auto const& assets = inputs.get<Assets>();
+    auto database =
+        std::make_shared<MonsterDatabase>(ConstructionKey{}, inputs.owner<Assets>(), root);
+    auto rebuilder = Rebuilder::create(assets, root, "monster");
+    if (!rebuilder)
+        return std::unexpected(std::move(rebuilder.error()));
+    database->rebuilder_ = std::move(*rebuilder);
+    auto initialized = database->initialize_(assets);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return database;
 }
 
-std::expected<void, StarException> MonsterDatabase::initialize_() {
-    auto rebuilder = Rebuilder::create(root_, "monster");
-    if (!rebuilder)
-        return std::unexpected(std::move(rebuilder.error()));
-    rebuilder_ = std::move(*rebuilder);
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-
-    auto monsterTypes = (*assets)->scan_extension("monstertype");
+std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& assets) {
+    auto monsterTypes = assets.scan_extension("monstertype");
     if (!monsterTypes)
         return std::unexpected(std::move(monsterTypes.error()));
-    auto monsterParts = (*assets)->scan_extension("monsterpart");
+    auto monsterParts = assets.scan_extension("monsterpart");
     if (!monsterParts)
         return std::unexpected(std::move(monsterParts.error()));
-    auto monsterSkills = (*assets)->scan_extension("monsterskill");
+    auto monsterSkills = assets.scan_extension("monsterskill");
     if (!monsterSkills)
         return std::unexpected(std::move(monsterSkills.error()));
-    auto monsterColors = (*assets)->scan_extension("monstercolors");
+    auto monsterColors = assets.scan_extension("monstercolors");
     if (!monsterColors)
         return std::unexpected(std::move(monsterColors.error()));
 
     for (auto const& files : {*monsterTypes, *monsterParts, *monsterSkills, *monsterColors}) {
-        if (auto queued = (*assets)->queue_jsons(files.get()); !queued)
+        if (auto queued = assets.queue_jsons(files.get()); !queued)
             return std::unexpected(std::move(queued.error()));
     }
 
     for (auto const& assetFile : monsterTypes->get()) {
         auto const& file = assetFile.string();
         auto loaded = [&, self = std::ref(*this)]() -> std::expected<void, StarException> {
-            auto config = (*assets)->json(file);
+            auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             auto typeName = config->get_string("type");
@@ -235,7 +236,7 @@ std::expected<void, StarException> MonsterDatabase::initialize_() {
                     return std::unexpected(std::move(partParametersFile.error()));
                 auto partParametersPath = AssetPath::relative_to(file, *partParametersFile);
                 auto partParameters = [&]() -> std::expected<void, StarException> {
-                    auto source = (*assets)->json(partParametersPath);
+                    auto source = assets.json(partParametersPath);
                     if (!source)
                         return std::unexpected(std::move(source.error()));
                     auto description = source->get_object("partParameterDescription");
@@ -250,9 +251,9 @@ std::expected<void, StarException> MonsterDatabase::initialize_() {
                 }();
                 if (!partParameters)
                     return std::unexpected(
-                        (*assets)->with_asset_context(std::move(partParameters.error()),
-                                                      partParametersPath,
-                                                      "Loading monster part parameters"));
+                        assets.with_asset_context(std::move(partParameters.error()),
+                                                  partParametersPath,
+                                                  "Loading monster part parameters"));
             } else {
                 // Older .monstertype files define the merge rules inline.
                 auto partParameterDescription = config->get_object("partParameterDescription", {});
@@ -266,14 +267,14 @@ std::expected<void, StarException> MonsterDatabase::initialize_() {
         if (!loaded)
             return std::unexpected(
                 MonsterException(Star::format("Error loading monster type '{}'", file),
-                                 (*assets)->with_asset_context(std::move(loaded.error()), file,
-                                                               "Loading monster type")));
+                                 assets.with_asset_context(std::move(loaded.error()), file,
+                                                           "Loading monster type")));
     }
 
     for (auto const& assetFile : monsterParts->get()) {
         auto const& file = assetFile.string();
         auto loaded = [&, self = std::ref(*this)]() -> std::expected<void, StarException> {
-            auto config = (*assets)->json(file);
+            auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             if (config->is_null())
@@ -310,14 +311,14 @@ std::expected<void, StarException> MonsterDatabase::initialize_() {
         if (!loaded)
             return std::unexpected(
                 MonsterException(Star::format("Error loading monster part '{}'", file),
-                                 (*assets)->with_asset_context(std::move(loaded.error()), file,
-                                                               "Loading monster part")));
+                                 assets.with_asset_context(std::move(loaded.error()), file,
+                                                           "Loading monster part")));
     }
 
     for (auto const& assetFile : monsterSkills->get()) {
         auto const& file = assetFile.string();
         auto loaded = [&, self = std::ref(*this)]() -> std::expected<void, StarException> {
-            auto config = (*assets)->json(file);
+            auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             if (config->is_null())
@@ -358,14 +359,14 @@ std::expected<void, StarException> MonsterDatabase::initialize_() {
         if (!loaded)
             return std::unexpected(
                 MonsterException(Star::format("Error loading monster skill '{}'", file),
-                                 (*assets)->with_asset_context(std::move(loaded.error()), file,
-                                                               "Loading monster skill")));
+                                 assets.with_asset_context(std::move(loaded.error()), file,
+                                                           "Loading monster skill")));
     }
 
     for (auto const& assetFile : monsterColors->get()) {
         auto const& file = assetFile.string();
         auto loaded = [&, self = std::ref(*this)]() -> std::expected<void, StarException> {
-            auto config = (*assets)->json(file);
+            auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             if (config->is_null())
@@ -405,8 +406,8 @@ std::expected<void, StarException> MonsterDatabase::initialize_() {
         if (!loaded)
             return std::unexpected(
                 MonsterException(Star::format("Error loading monster colors '{}'", file),
-                                 (*assets)->with_asset_context(std::move(loaded.error()), file,
-                                                               "Loading monster colors")));
+                                 assets.with_asset_context(std::move(loaded.error()), file,
+                                                           "Loading monster colors")));
     }
     return {};
 }
@@ -1021,14 +1022,11 @@ MonsterDatabase::produce_monster_(String const& typeName, std::uint64_t seed,
     variant.seed = seed;
     variant.uniqueParameters = uniqueParameters;
 
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto animation = (*assets)->fetch_json(monsterType.animationConfigPath);
+    auto animation = assets_->fetch_json(monsterType.animationConfigPath);
     if (!animation)
-        return std::unexpected((*assets)->with_asset_context(std::move(animation.error()),
-                                                             monsterType.animationConfigPath,
-                                                             "Loading monster animation"));
+        return std::unexpected(assets_->with_asset_context(std::move(animation.error()),
+                                                           monsterType.animationConfigPath,
+                                                           "Loading monster animation"));
     variant.animatorConfig = std::move(*animation);
     variant.reversed = monsterType.reversed;
 

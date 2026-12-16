@@ -40,9 +40,8 @@ import star.application_controller;
 import star.renderer;
 import star.asset_source;
 import star.assets;
-import star.root_base;
+import star.content_runtime;
 import star.configuration;
-import star.root;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -61,7 +60,9 @@ namespace Star {
 
 TextBoxWidget::TextBoxWidget(ConstructionKey, GuiContext& context, String text, String hint,
                              WidgetCallbackFunc callback)
-    : Widget(context), text_(std::move(text)), hint_(std::move(hint)),
+    : Widget(context),
+      text_(std::move(text)),
+      hint_(std::move(hint)),
       callback_(std::move(callback)) {}
 
 std::expected<std::shared_ptr<TextBoxWidget>, StarException>
@@ -74,7 +75,8 @@ TextBoxWidget::create(GuiContext& context, String text, String hint, WidgetCallb
         return std::unexpected(std::move(length.error()));
     if (*length > std::numeric_limits<int>::max())
         return std::unexpected(GuiException("Text box content is too long"));
-    widget->selectionAnchor_ = widget->cursorOffset_ = widget->textLength_ = static_cast<int>(*length);
+    widget->selectionAnchor_ = widget->cursorOffset_ = widget->textLength_ =
+        static_cast<int>(*length);
     if (batch && batch->get()) {
         auto const& defaults = *batch->get();
         widget->textStyle_ = defaults.style;
@@ -92,7 +94,7 @@ TextBoxWidget::create(GuiContext& context, String text, String hint, WidgetCallb
 }
 
 std::expected<void, StarException> TextBoxWidget::initialize_() {
-    auto assets = context().root().assets();
+    auto assets = context().content().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config");
@@ -164,11 +166,12 @@ TextBoxWidget::display_text_() const {
 namespace {
 
 int anchor_width(HorizontalAnchor anchor, int width) {
-    return anchor == HorizontalAnchor::RightAnchor ? width
-           : anchor == HorizontalAnchor::HMidAnchor ? width / 2 : 0;
+    return anchor == HorizontalAnchor::RightAnchor  ? width
+           : anchor == HorizontalAnchor::HMidAnchor ? width / 2
+                                                    : 0;
 }
 
-}
+}  // namespace
 
 std::expected<TextBoxWidget::Widths, StarException>
 TextBoxWidget::widths_(StringView text, int selectionAnchor) const {
@@ -268,14 +271,16 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
             int left = static_cast<int>(widths->selectionStart / scale);
             int width = static_cast<int>(widths->selection / scale);
             int offset = anchor_width(hAnchor_, static_cast<int>(widths->full / scale));
-            auto highlighted = context().draw_interface_quad(
-                RectF::with_size(pos + Vec2F(left - offset, 0), Vec2F(width, textStyle_.fontSize)),
-                Vec4B(70, 100, 180, 160));
+            auto highlighted =
+                context().draw_interface_quad(RectF::with_size(pos + Vec2F(left - offset, 0),
+                                                               Vec2F(width, textStyle_.fontSize)),
+                                              Vec4B(70, 100, 180, 160));
             if (!highlighted)
                 return std::unexpected(std::move(highlighted.error()));
         }
-        auto result = context().render_interface_text(text_.empty() ? hint_ : text,
-                                                      {pos, hAnchor_, VerticalAnchor::BottomAnchor});
+        auto result =
+            context().render_interface_text(text_.empty() ? hint_ : text,
+                                            {pos, hAnchor_, VerticalAnchor::BottomAnchor});
         if (!result)
             return std::unexpected(std::move(result.error()));
         return {};
@@ -505,11 +510,13 @@ void TextBoxWidget::set_on_blur_callback(WidgetCallbackFunc onBlur) {
 }
 
 void TextBoxWidget::set_on_enter_key_callback(WidgetCallbackFunc onEnterKey) {
-    onEnterKey_ = onEnterKey ? std::make_shared<WidgetCallbackFunc>(std::move(onEnterKey)) : nullptr;
+    onEnterKey_ =
+        onEnterKey ? std::make_shared<WidgetCallbackFunc>(std::move(onEnterKey)) : nullptr;
 }
 
 void TextBoxWidget::set_on_escape_key_callback(WidgetCallbackFunc onEscapeKey) {
-    onEscapeKey_ = onEscapeKey ? std::make_shared<WidgetCallbackFunc>(std::move(onEscapeKey)) : nullptr;
+    onEscapeKey_ =
+        onEscapeKey ? std::make_shared<WidgetCallbackFunc>(std::move(onEscapeKey)) : nullptr;
 }
 
 void TextBoxWidget::set_next_focus(std::optional<String> nextFocus) {
@@ -591,8 +598,9 @@ TextBoxWidget::keyboard_capture_area() const {
             if (!offset)
                 return std::unexpected(std::move(offset.error()));
             float scale = context().interface_scale();
-            float origin = hAnchor_ == HorizontalAnchor::HMidAnchor ? size().x() / 2.f
-                         : hAnchor_ == HorizontalAnchor::RightAnchor ? size().x() : 0.f;
+            float origin = hAnchor_ == HorizontalAnchor::HMidAnchor    ? size().x() / 2.f
+                           : hAnchor_ == HorizontalAnchor::RightAnchor ? size().x()
+                                                                       : 0.f;
             auto cursor = *offset + (origin - shift_(*offset / scale)) * scale;
             return std::make_pair(screen_bound_rect().scaled(scale),
                                   static_cast<int>(std::round(cursor)));
@@ -685,7 +693,8 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
                 context().set_clipboard(std::move(*selected));
                 if (keyDown.key == Key::X) {
                     // Whole-field cut is validated before changing either endpoint.
-                    auto modified = wholeField ? edit_text_(0, textLength_, "") : replace_selection_("");
+                    auto modified =
+                        wholeField ? edit_text_(0, textLength_, "") : replace_selection_("");
                     if (!modified)
                         return std::unexpected(std::move(modified.error()));
                     if (*modified && wholeField)
@@ -715,8 +724,9 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
         if (keyDown.key == Key::Backspace || keyDown.key == Key::Delete ||
             keyDown.key == Key::Left || keyDown.key == Key::Right) {
             bool right = keyDown.key == Key::Delete || keyDown.key == Key::Right;
-            repeatKeyThreshold_ = std::chrono::round<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now()) + std::chrono::milliseconds(300);
+            repeatKeyThreshold_ =
+                std::chrono::round<std::chrono::milliseconds>(std::chrono::steady_clock::now()) +
+                std::chrono::milliseconds(300);
             bool deleting = keyDown.key == Key::Backspace || keyDown.key == Key::Delete;
             if (selectionAnchor_ != cursorOffset_) {
                 if (deleting) {
@@ -804,7 +814,9 @@ std::expected<bool, StarException> TextBoxWidget::edit_text_(std::size_t start, 
         return true;
     std::string result;
     result.reserve(bytes.size() - removed + replacement.utf8().size());
-    result.append(bytes.substr(0, first)).append(replacement.utf8()).append(bytes.substr(first + removed));
+    result.append(bytes.substr(0, first))
+        .append(replacement.utf8())
+        .append(bytes.substr(first + removed));
     String candidate(std::move(result));
     auto valid = new_text_valid_(candidate);
     if (!valid || !*valid)
@@ -823,8 +835,8 @@ std::expected<bool, StarException> TextBoxWidget::replace_selection_(String cons
     return accepted;
 }
 
-std::expected<void, StarException>
-TextBoxWidget::step_(SpecialRepeatKeyCodes code, int steps, bool selecting) {
+std::expected<void, StarException> TextBoxWidget::step_(SpecialRepeatKeyCodes code, int steps,
+                                                        bool selecting) {
     using enum SpecialRepeatKeyCodes;
     bool right = code == Right || code == Delete;
     steps = std::min(steps, right ? textLength_ - cursorOffset_ : cursorOffset_);

@@ -1,5 +1,6 @@
 module;
 import std;
+import star.resource_graph;
 import star.format;
 import star.string;
 import star.json;
@@ -19,7 +20,8 @@ class BiomeDatabase {
 public:
     BiomeDatabase(ConstructionKey, Root& root) : root_(root) {}
     [[nodiscard]]
-    static std::expected<std::shared_ptr<BiomeDatabase>, StarException> create(Root& root);
+    static std::expected<std::shared_ptr<BiomeDatabase>, StarException>
+    create(ResourceInputs<BiomeDatabase> const& inputs, Root& root);
 
     StringList biome_names() const;
 

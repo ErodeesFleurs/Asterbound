@@ -27,7 +27,7 @@ const GameTestRegistration
     })");
                         ASSERT_TRUE(spec) << spec.error().what();
 
-                        auto imageMetadata = fixture.root().image_metadata_database();
+                        auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
                         ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
                         auto profile = parse_material_render_profile(**imageMetadata, *spec);
                         ASSERT_TRUE(profile) << profile.error().what();
@@ -52,7 +52,7 @@ const GameTestRegistration
     })");
         ASSERT_TRUE(spec) << spec.error().what();
 
-        auto imageMetadata = fixture.root().image_metadata_database();
+        auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
         auto profile = parse_material_render_profile(**imageMetadata, *spec);
         ASSERT_TRUE(profile) << profile.error().what();
@@ -75,7 +75,7 @@ const GameTestRegistration
     })");
                          ASSERT_TRUE(spec) << spec.error().what();
 
-                         auto imageMetadata = fixture.root().image_metadata_database();
+                         auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
                          ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
                          auto profile = parse_material_render_profile(**imageMetadata, *spec);
                          ASSERT_TRUE(profile) << profile.error().what();
@@ -100,7 +100,7 @@ const GameTestRegistration OPTICAL_INVALID_ABSORPTION(
     })");
         ASSERT_TRUE(spec) << spec.error().what();
 
-        auto imageMetadata = fixture.root().image_metadata_database();
+        auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
         auto profile = parse_material_render_profile(**imageMetadata, *spec);
         EXPECT_FALSE(profile.has_value());
@@ -119,7 +119,7 @@ const GameTestRegistration OPTICAL_NEGATIVE_ABSORPTION(
         }
     })");
         ASSERT_TRUE(spec) << spec.error().what();
-        auto imageMetadata = fixture.root().image_metadata_database();
+        auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
         EXPECT_FALSE(parse_material_render_profile(**imageMetadata, *spec).has_value());
     });
@@ -137,7 +137,7 @@ const GameTestRegistration OPTICAL_NONFINITE_ABSORPTION(
         }
     })");
         ASSERT_TRUE(spec) << spec.error().what();
-        auto imageMetadata = fixture.root().image_metadata_database();
+        auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
         EXPECT_FALSE(parse_material_render_profile(**imageMetadata, *spec).has_value());
     });
@@ -156,7 +156,7 @@ const GameTestRegistration OPTICAL_REFLECTIVITY_RANGE(
         }
     })");
         ASSERT_TRUE(spec) << spec.error().what();
-        auto imageMetadata = fixture.root().image_metadata_database();
+        auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
         EXPECT_FALSE(parse_material_render_profile(**imageMetadata, *spec).has_value());
     });
@@ -175,7 +175,7 @@ const GameTestRegistration OPTICAL_SPECULARITY_RANGE(
         }
     })");
         ASSERT_TRUE(spec) << spec.error().what();
-        auto imageMetadata = fixture.root().image_metadata_database();
+        auto imageMetadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(imageMetadata) << imageMetadata.error().what();
         EXPECT_FALSE(parse_material_render_profile(**imageMetadata, *spec).has_value());
     });

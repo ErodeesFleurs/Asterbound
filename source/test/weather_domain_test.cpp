@@ -257,7 +257,7 @@ const GameTestRegistration WEATHER_TRANSITION_DRAW_ORDER(
         WeatherPool pool;
         ASSERT_TRUE(pool.insert(1.0, "transition-b"));
         weather.setup(pool, 0, WorldGeometry(Vec2U(128, 128)), {});
-        ASSERT_TRUE((*root)->biome_database());
+        ASSERT_TRUE((*root)->content().get<BiomeDatabase>());
 
         constexpr std::uint64_t SEED = 971;
         (*root)->random().seed(SEED);
@@ -353,7 +353,7 @@ const GameTestRegistration WEATHER_DOMAIN_EXPLICIT_LAYER_WEATHER_CREATES_INDEPEN
 
 const GameTestRegistration WEATHER_DOMAIN_WEATHER_PROPERTY_PRESENCE_IS_DISTINCT_FROM_OMISSION(
     "WeatherDomainTest", "WeatherPropertyPresenceIsDistinctFromOmission", [](GameTest& fixture) {
-        auto biomes = fixture.root().biome_database();
+        auto biomes = fixture.root().content().get<BiomeDatabase>();
         ASSERT_TRUE(biomes);
         auto garden = (*biomes)->biome_has_weather("garden");
         ASSERT_TRUE(garden);

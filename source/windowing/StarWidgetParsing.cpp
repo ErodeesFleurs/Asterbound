@@ -16,8 +16,7 @@ import star.bi_map;
 import star.text;
 import star.game_types;
 import star.assets;
-import star.root_base;
-import star.root;
+import star.content_runtime;
 import star.image_metadata_database;
 import star.anchor_types;
 import star.text_painter;
@@ -136,6 +135,8 @@ WidgetParser::dispatch(String const& type, String const& name, Json const& confi
 }
 
 struct WidgetParser::Defaults {
+    explicit Defaults(std::uint64_t publication) : publication(publication) {}
+    std::uint64_t publication;
     struct SlotBatch {
         String path;
         ItemSlotWidget::Batch batch;
@@ -157,6 +158,7 @@ class WidgetParser::ParseBatch {
     WidgetParser& parser_;
     std::optional<std::reference_wrapper<ParseBatch>> previous_;
 public:
+    ContentBinding binding;
     RowDefaults resources;
     std::vector<std::reference_wrapper<String const>> includes;
     std::vector<std::weak_ptr<Widget>> focus;
@@ -165,13 +167,14 @@ public:
     bool single{};
     explicit ParseBatch(WidgetParser& parser)
         : parser_(parser),
-          previous_(std::exchange(parser.batch_, std::ref(*this))) {}
+          previous_(std::exchange(parser.batch_, std::ref(*this))),
+          binding(parser.context.content().pin()) {}
     ~ParseBatch() {
         parser_.batch_ = previous_;
     }
     Defaults& shared() {
         if (!resources)
-            resources = std::make_shared<Defaults>();
+            resources = std::make_shared<Defaults>(binding.snapshot().publication());
         return *resources;
     }
     ButtonWidget::Defaults& defaults() {
@@ -184,7 +187,10 @@ public:
 std::expected<void, StarException> WidgetParser::construct_row(Json const& config, Widget& widget,
                                                                RowDefaults& defaults) {
     ParseBatch batch(*this);
-    batch.resources = std::move(defaults);
+    if (defaults && defaults->publication == batch.binding.snapshot().publication())
+        batch.resources = std::move(defaults);
+    else
+        defaults.reset();
     auto previous = std::exchange(ownerPane_, std::weak_ptr<Pane>{});
     auto result = construct_impl(config, widget);
     ownerPane_ = std::move(previous);
@@ -319,7 +325,7 @@ WidgetParser::collect_widgets_(Json const& config, List<WidgetConstructResult>& 
                 if (active.get() == file->get())
                     return std::unexpected(
                         WidgetParserException::format("Circular GUI include: {}", file->get()));
-            auto assets = context.root().assets();
+            auto assets = batch.binding.snapshot().get<Assets>();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             auto included = (*assets)->json(file->get());
@@ -759,13 +765,10 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
                                           *callback));
     auto& cache = batch_->get().shared().spinner;
     if (!cache) {
-        auto assets = context.root().assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto metadata = context.root().image_metadata_database();
-        if (!metadata)
-            return std::unexpected(std::move(metadata.error()));
-        auto spinner = (*assets)->json("/interface.config:spinner");
+        auto view = batch_->get().binding.snapshot().snapshot<ImageMetadataDatabase>();
+        if (!view)
+            return std::unexpected(std::move(view.error()));
+        auto spinner = view->assets().json("/interface.config:spinner");
         if (!spinner)
             return std::unexpected(std::move(spinner.error()));
         auto leftBase = spinner->get_string("leftBase");
@@ -780,7 +783,7 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
         auto rightHover = spinner->get_string("rightHover");
         if (!rightHover)
             return std::unexpected(std::move(rightHover.error()));
-        auto imageSize = (*metadata)->image_size(*leftBase);
+        auto imageSize = view->get<ImageMetadataDatabase>().get().image_size(*leftBase);
         if (!imageSize)
             return std::unexpected(std::move(imageSize.error()));
         auto padding = spinner->get_int("defaultPadding");

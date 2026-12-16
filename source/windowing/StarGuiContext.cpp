@@ -79,6 +79,10 @@ Root& GuiContext::root() const {
     return root_;
 }
 
+ContentRuntime& GuiContext::content() const {
+    return root_.content();
+}
+
 void GuiContext::bind_input(Input& input) {
     input_ = std::ref(input);
 }

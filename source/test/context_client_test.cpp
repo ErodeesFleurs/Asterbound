@@ -551,7 +551,7 @@ const GameTestRegistration WORLD_CLIENT_CONFIG(
         auto universe =
             UniverseClient::create(**root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
-        auto factory = (*root)->player_factory();
+        auto factory = (*root)->content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
@@ -735,9 +735,9 @@ const GameTestRegistration VEHICLE_CONTROL_PACKETS(
             "movementSettings":{"collisionPoly":[[-1,-1],[1,-1],[1,1],[-1,1]]}
         })");
         ASSERT_TRUE(config) << config.error().what();
-        auto vehicle =
-            Vehicle::create(root, *config, "/",
-                            JsonObject{{"slaveControlHeartbeat", 3.5f * root.timing().time_step()}});
+        auto vehicle = Vehicle::create(root, *config, "/",
+                                       JsonObject{{"slaveControlHeartbeat",
+                                                   3.5f * root.timing().time_step()}});
         ASSERT_TRUE(vehicle) << vehicle.error().what();
         constexpr EntityId ID = 217;
         (*vehicle)->set_position({12, 12});

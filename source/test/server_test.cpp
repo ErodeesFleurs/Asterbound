@@ -146,6 +146,8 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
+import star.particle_database;
 import star.content_runtime;
 import star.game_test;
 import star.test_universe;
@@ -189,8 +191,9 @@ struct WorldServerTestAccess {
         std::shared_ptr<EntityFactory const> factory;
         List<RectI> const regions{RectI::with_center(Vec2I::floor(position), {16, 16})};
         for (auto observer : observers) {
-            if (auto queued = world.queue_update_packets_(observer, true, regions, sectors,
-                                                          netStates, factory);
+            if (auto queued =
+                    world.queue_update_packets_(world.root().content().capture(), observer, true,
+                                                regions, sectors, netStates, factory);
                 !queued)
                 return queued;
         }
@@ -535,7 +538,7 @@ const GameTestRegistration WORLD_CENTRAL_STRUCTURE(
         ASSERT_TRUE(root) << root.error().what();
         auto structure = WorldStructure::create(**root, "/central-structure-probe.structure");
         ASSERT_TRUE(structure) << structure.error().what();
-        auto materials = (*root)->material_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         auto cobblestone = (*materials)->material_id("cobblestone");
@@ -940,7 +943,7 @@ const GameTestRegistration TILE_PACKET_FAILURE_ORDER(
                                           {std::make_shared<WorldStartAcknowledgePacket>()}));
         ASSERT_TRUE(world.generate_region(RectI::with_size({1023, 1023}, {6, 4})));
 
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt);
@@ -1005,7 +1008,7 @@ const GameTestRegistration FIRST_REPLICA_RETRY(
                                "acknowledge world start"))
                 return;
         }
-        auto players = root.player_factory();
+        auto players = root.content().get<PlayerFactory>();
         if (!fixture.check(players.has_value(), "acquire the player factory"))
             return;
         auto donor = (*players)->create();
@@ -1085,7 +1088,11 @@ const GameTestRegistration SERVER_BREAK_CLOCK(
         }
         auto chair = std::make_shared<BreakCountingChair>(root);
         chair
-            ->initialize(root.object_database().value()->get_config("woodenchair").value(),
+            ->initialize(root.content()
+                             .get<ObjectDatabase>()
+                             .value()
+                             ->get_config("woodenchair")
+                             .value(),
                          JsonObject())
             .value();
         chair->set_tile_position(pos).value();
@@ -1109,7 +1116,7 @@ const GameTestRegistration APPLY_TILE_EDITS_RETRY_CHAIN(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         ASSERT_TRUE(world.generate_region(RectI::with_size({1018, 1018}, {20, 16})));
 
-        auto materials = fixture.root().material_database().value();
+        auto materials = fixture.root().content().get<MaterialDatabase>().value();
         auto dirt = materials->material_id("dirt");
         auto stone = materials->material_id("cobblestone");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -1167,7 +1174,7 @@ const GameTestRegistration APPLY_TILE_EDITS_COLOR(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         ASSERT_TRUE(world.generate_region(RectI(1016, 1016, 1032, 1032)));
 
-        auto materials = root.material_database().value();
+        auto materials = root.content().get<MaterialDatabase>().value();
         std::optional<MaterialId> multiColor;
         for (auto const& name : materials->material_names()) {
             auto id = materials->material_id(name).value();
@@ -1406,7 +1413,7 @@ const GameTestRegistration ITEM_INDEPENDENT_PACKETS(
 
         ASSERT_TRUE(File::write_file(String("{}"), File::relative_to(overlay, "broken.item")));
         ASSERT_TRUE(root.reload());
-        auto catalog = root.item_database();
+        auto catalog = root.content().get<ItemDatabase>();
         ASSERT_FALSE(catalog);
         ASSERT_TRUE(world->handle_incoming_packets(CLIENT, {}));
         auto received =
@@ -1426,7 +1433,7 @@ const GameTestRegistration TILE_DELTA_RECIPIENTS(
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
-        auto materials = root.material_database().value();
+        auto materials = root.content().get<MaterialDatabase>().value();
         auto dirt = materials->material_id("dirt").value();
         auto parameters = materials->material_damage_parameters(dirt).value();
         constexpr ConnectionId WEST = MIN_CLIENT_CONNECTION_ID, EAST = WEST + 1;
@@ -1499,7 +1506,7 @@ const GameTestRegistration APPLY_TILE_EDITS_LIQUID(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         ASSERT_TRUE(world.generate_region(RectI(1016, 1016, 1032, 1032)));
 
-        auto liquids = fixture.root().liquids_database().value();
+        auto liquids = fixture.root().content().get<LiquidsDatabase>().value();
         auto water = liquids->liquid_id("water");
         auto lava = liquids->liquid_id("lava");
         ASSERT_TRUE(water) << water.error().what();
@@ -1568,7 +1575,7 @@ const GameTestRegistration FOREGROUND_TILE_DAMAGE_BATCH(
         ASSERT_TRUE(world.generate_region(RectI::with_size({-3, 1023}, {6, 4})));
         ASSERT_TRUE(world.entity_ids().empty());
 
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -1626,7 +1633,7 @@ const GameTestRegistration ROOTED_TILE_DAMAGE_BATCH(
         ASSERT_TRUE(world.generate_region(RectI::with_size({-2, 1020}, {6, 8})));
 
         Vec2I const origin{0, 1024}, support{0, 1023};
-        auto dirt = (*root)->material_database().value()->material_id("dirt");
+        auto dirt = (*root)->content().get<MaterialDatabase>().value()->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
         auto supportTile = world.modify_server_tile(support);
         ASSERT_TRUE(supportTile && *supportTile);
@@ -1686,7 +1693,7 @@ const GameTestRegistration LAYERED_TILE_DAMAGE_RECOVERY(
         ASSERT_TRUE(world.generate_region(RectI::with_size({1022, 1022}, {6, 6})));
         ASSERT_TRUE(world.entity_ids().empty());
 
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
@@ -1766,7 +1773,7 @@ const GameTestRegistration SWAP_MIXED_LAYER_DAMAGE(
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         ASSERT_TRUE(world.generate_region(RectI::with_size({-3, 1022}, {6, 6})));
 
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
@@ -1819,7 +1826,7 @@ const GameTestRegistration SWAP_ROOTED_GROUP_DAMAGE(
         ASSERT_TRUE(world.generate_region(RectI::with_size({-2, 1020}, {6, 8})));
 
         Vec2I const origin{0, 1024}, support{0, 1023}, tip{-1, 1026};
-        auto materials = (*root)->material_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
@@ -1868,7 +1875,7 @@ const GameTestRegistration SWAP_PLACEMENT_PREFLIGHT(
         auto& world = **created;
         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
         ASSERT_TRUE(world.generate_region(RectI::with_size({1014, 1014}, {28, 22})));
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
@@ -1903,9 +1910,12 @@ const GameTestRegistration SWAP_PLACEMENT_PREFLIGHT(
             floor.update_collision(CollisionKind::Block);
         }
         auto chair = std::make_shared<BreakCountingChair>(root);
-        ASSERT_TRUE(
-            chair->initialize(root.object_database().value()->get_config("woodenchair").value(),
-                              JsonObject{}));
+        ASSERT_TRUE(chair->initialize(root.content()
+                                          .get<ObjectDatabase>()
+                                          .value()
+                                          ->get_config("woodenchair")
+                                          .value(),
+                                      JsonObject{}));
         ASSERT_TRUE(chair->set_tile_position(occupied));
         ASSERT_TRUE(world.add_entity(chair));
         auto& blocked = world.modify_server_tile(occupied).value().value().get();
@@ -1939,7 +1949,7 @@ constexpr std::string_view SWAP_MOD_NAME = "tile-swap-test-ore";
 
 std::expected<std::unique_ptr<Root>, StarException> tile_swap_test_root(GameTest& fixture,
                                                                         String const& directory) {
-    auto materials = fixture.root().material_database();
+    auto materials = fixture.root().content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     auto id = static_cast<ModId>(FIRST_META_MOD - 1);
@@ -1992,7 +2002,7 @@ const GameTestRegistration SWAP_SEPARATE_MODS(
         ASSERT_TRUE(world.set_fidelity(WorldServerFidelity::High));
         ASSERT_TRUE(world.generate_region(RectI::with_size({1022, 1022}, {6, 6})));
 
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
@@ -2057,7 +2067,7 @@ const GameTestRegistration SWAP_DROP_COMMIT(
                 EXPECT_TRUE(world.remove_entity(id, false));
         });
 
-        auto materials = (*root)->material_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         auto stone = (*materials)->material_id("cobblestone");
@@ -2112,8 +2122,8 @@ const GameTestRegistration SWAP_MATERIAL_ITEM_PROTOCOL(
         ASSERT_TRUE(player->set_secret_property("building.blockSwap", true));
         ASSERT_EQ(player->get_secret_property("building.blockSwap"), Json(true));
 
-        auto materials = root.material_database();
-        auto items = root.item_database();
+        auto materials = root.content().get<MaterialDatabase>();
+        auto items = root.content().get<ItemDatabase>();
         ASSERT_TRUE(materials && items);
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt);
@@ -2401,7 +2411,7 @@ const GameTestRegistration SECTOR_UNIQUE_INDEX(
         }
 
         auto generator = std::make_shared<WorldGenerator>(**world);
-        auto objects = root.object_database();
+        auto objects = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects) << objects.error().what();
         auto add = [&](WorldStorage& storage, Vec2I position, String const& id) {
             auto chair =
@@ -2572,7 +2582,7 @@ const GameTestRegistration FINALIZE_BIOME_LAYERS(
     "WorldGeneration", "FinalizeKeepsPaintedCollisionAndUsesTheLocalGrassHue",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         auto grass = (*materials)->mod_id("grass");
@@ -2700,7 +2710,7 @@ const GameTestRegistration MICRO_DUNGEON_RETRY(
             return;
         auto& root = **rootResult;
         auto assets = root.assets();
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         if (!checked(assets, "load assets") || !checked(materials, "load materials"))
             return;
         auto dirt = (*materials)->material_id("dirt");
@@ -2980,8 +2990,8 @@ const GameTestRegistration WORLD_CONTENT_TICK(
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto overlay = File::relative_to(*directory, "assets");
-        auto materials = fixture.root().material_database().value();
-        auto liquids = fixture.root().liquids_database().value();
+        auto materials = fixture.root().content().get<MaterialDatabase>().value();
+        auto liquids = fixture.root().content().get<LiquidsDatabase>().value();
         auto dirt = materials->material_id("dirt").value();
         auto stone = materials->material_id("cobblestone").value();
         auto water = liquids->liquid_id("water").value();
@@ -3113,7 +3123,7 @@ const GameTestRegistration FALLING_BLOCK_WORLD_EDGES(
         ASSERT_TRUE(sourceTile && *sourceTile && targetTile && *targetTile);
         auto& source = (*sourceTile)->get();
         auto& target = (*targetTile)->get();
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto sand = (*materials)->material_id("sand");
         ASSERT_TRUE(sand);
@@ -3189,7 +3199,7 @@ const GameTestRegistration FALLING_BLOCK_PROTECTION(
         target.foreground = EMPTY_MATERIAL_ID;
         world.set_tile_protection_enabled(true);
         ASSERT_TRUE(world.set_tile_protection(17, true));
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto sand = (*materials)->material_id("sand");
         auto grass = (*materials)->mod_id("grass");
@@ -3244,7 +3254,7 @@ const GameTestRegistration FALLING_BLOCK_PROTECTION(
             (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
             (*floor)->get().update_collision(CollisionKind::Block);
         }
-        auto objects = fixture.root().object_database();
+        auto objects = fixture.root().content().get<ObjectDatabase>();
         ASSERT_TRUE(objects);
         auto chair =
             (*objects)->create_for_placement(world, "woodenchair", chairPos, Direction::Left);
@@ -3304,7 +3314,7 @@ const GameTestRegistration FALLING_BLOCK_PARTIAL_DROP(
         target.foreground = EMPTY_MATERIAL_ID;
         world.set_tile_protection_enabled(true);
         ASSERT_TRUE(world.set_tile_protection(17, true));
-        auto materials = (*root)->material_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto sand = (*materials)->material_id("sand");
         auto copper = (*materials)->mod_id("copper");
@@ -3585,7 +3595,7 @@ const GameTestRegistration WORKER_ERROR_SURVIVES_CLOSE(
 
 std::expected<void, StarException> write_universe_settings_test_save(Root& root, String const& path,
                                                                      Json savedTime) {
-    auto database = root.versioning_database();
+    auto database = root.content().get<VersioningDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto settings =
@@ -4049,8 +4059,8 @@ const GameTestRegistration PLANT_ITEM_DELIVERY(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = plant_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
-        ASSERT_TRUE((*root)->item_database());
-        ASSERT_TRUE((*root)->image_metadata_database());
+        ASSERT_TRUE((*root)->content().get<ItemDatabase>());
+        ASSERT_TRUE((*root)->content().get<ImageMetadataDatabase>());
         auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
@@ -4159,8 +4169,8 @@ const GameTestRegistration PLANT_EFFECT_DELIVERY(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = plant_test_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
-        ASSERT_TRUE((*root)->particle_database());
-        ASSERT_TRUE((*root)->image_metadata_database());
+        ASSERT_TRUE((*root)->content().get<ParticleDatabase>());
+        ASSERT_TRUE((*root)->content().get<ImageMetadataDatabase>());
         auto created = create_scheduling_world(**root);
         ASSERT_TRUE(created) << created.error().what();
         auto& world = **created;
@@ -4279,8 +4289,8 @@ const GameTestRegistration PLANT_PARTICLE_BUDGET(
         }
         auto root = plant_test_root(fixture, *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
-        ASSERT_TRUE((*root)->particle_database());
-        ASSERT_TRUE((*root)->image_metadata_database());
+        ASSERT_TRUE((*root)->content().get<ParticleDatabase>());
+        ASSERT_TRUE((*root)->content().get<ImageMetadataDatabase>());
 
         auto createDrop = [&](String image, float density) {
             Json config =

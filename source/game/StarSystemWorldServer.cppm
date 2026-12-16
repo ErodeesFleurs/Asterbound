@@ -35,6 +35,7 @@ import star.system_world;
 namespace Star {
 
 class Root;
+class ContentSnapshot;
 
 struct Packet;
 
@@ -105,8 +106,9 @@ private:
     [[nodiscard]] std::expected<void, StarException> queue_update_packets_();
 
     // random position for new ships entering the system
-    [[nodiscard]] std::expected<void, StarException> place_initial_objects_();
-    [[nodiscard]] std::expected<void, StarException> spawn_objects_();
+    [[nodiscard]] std::expected<void, StarException>
+    place_initial_objects_(ContentSnapshot const& content);
+    [[nodiscard]] std::expected<void, StarException> spawn_objects_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<Vec2F, StarException>
     random_object_spawn_position_(RandomSource& rand) const;
 

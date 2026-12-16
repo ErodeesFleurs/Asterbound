@@ -1,34 +1,21 @@
 module;
-import star.json;
-import star.ordered_map;
-import star.bi_map;
-import star.thread;
-import star.io_device;
-import star.list;
-import star.image_processing;
-import star.hash;
-import star.data_stream;
-import star.string_view;
-import star.directives;
-import star.asset_path;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
 import std;
 import star.format;
 import star.string;
-
-import star.asset_source;
+import star.json;
+import star.thread;
+import star.logging;
+import star.listener;
 import star.assets;
 import star.asset_graph;
 import star.content_runtime;
+import star.persistence_runtime;
 import star.root_base;
 import star.engine_kernel;
 import star.execution;
 import star.resource_loader;
 import star.resource_budget;
 import star.task;
-import star.configuration;
 import star.random;
 import star.game_types;
 import star.curve25519;
@@ -37,44 +24,6 @@ import star.worker_pool;
 
 namespace Star {
 
-class ItemDatabase;
-class MaterialDatabase;
-class ObjectDatabase;
-class PlantDatabase;
-class ProjectileDatabase;
-class MonsterDatabase;
-class NpcDatabase;
-class StagehandDatabase;
-class VehicleDatabase;
-class PlayerFactory;
-class EntityFactory;
-class TerrainDatabase;
-class BiomeDatabase;
-class LiquidsDatabase;
-class StatusEffectDatabase;
-class DamageDatabase;
-class ParticleDatabase;
-class EffectSourceDatabase;
-class FunctionDatabase;
-class TreasureDatabase;
-class DungeonDefinitions;
-class TilesetDatabase;
-class StatisticsDatabase;
-class EmoteProcessor;
-class SpeciesDatabase;
-class ImageMetadataDatabase;
-class VersioningDatabase;
-class QuestTemplateDatabase;
-class AiDatabase;
-class TechDatabase;
-class CodexDatabase;
-class BehaviorDatabase;
-class TenantDatabase;
-class PatternedNameGenerator;
-class DanceDatabase;
-class SpawnTypeDatabase;
-class RadioMessageDatabase;
-class CollectionDatabase;
 class ModStorage;
 
 // Owns persistent services and the replaceable content runtime.
@@ -165,7 +114,7 @@ public:
         void report() const&& = delete;
         [[nodiscard]] std::expected<void, StarException> finish();
     private:
-        Task<void> run_(Root& root);
+        Task<void> run_(ContentSnapshot snapshot, Logger& logger);
         ExecutionRuntime runtime_;
         ResourceLoadReport report_;
         // On early destruction the scope stops and drains its borrowers before
@@ -213,79 +162,6 @@ public:
     // even after resource reloads or further source registrations.
     [[nodiscard]] std::expected<std::reference_wrapper<String const>, StarException>
     mod_storage_id(Assets const& assets, String const& sourcePath) &;
-
-    [[nodiscard]] std::expected<std::shared_ptr<ObjectDatabase const>, StarException>
-    object_database();
-    [[nodiscard]] std::expected<std::shared_ptr<PlantDatabase const>, StarException>
-    plant_database();
-    [[nodiscard]] std::expected<std::shared_ptr<ProjectileDatabase const>, StarException>
-    projectile_database();
-    [[nodiscard]] std::expected<std::shared_ptr<MonsterDatabase const>, StarException>
-    monster_database();
-    [[nodiscard]] std::expected<std::shared_ptr<NpcDatabase const>, StarException> npc_database();
-    [[nodiscard]] std::expected<std::shared_ptr<StagehandDatabase const>, StarException>
-    stagehand_database();
-    [[nodiscard]] std::expected<std::shared_ptr<VehicleDatabase const>, StarException>
-    vehicle_database();
-    [[nodiscard]] std::expected<std::shared_ptr<PlayerFactory const>, StarException>
-    player_factory();
-    [[nodiscard]] std::expected<std::shared_ptr<EntityFactory const>, StarException>
-    entity_factory();
-    [[nodiscard]] std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException>
-    name_generator();
-    [[nodiscard]] std::expected<std::shared_ptr<ItemDatabase const>, StarException> item_database();
-    [[nodiscard]] std::expected<std::shared_ptr<MaterialDatabase const>, StarException>
-    material_database();
-    [[nodiscard]] std::expected<std::shared_ptr<TerrainDatabase const>, StarException>
-    terrain_database();
-    [[nodiscard]] std::expected<std::shared_ptr<BiomeDatabase const>, StarException>
-    biome_database();
-    [[nodiscard]] std::expected<std::shared_ptr<LiquidsDatabase const>, StarException>
-    liquids_database();
-    [[nodiscard]] std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException>
-    status_effect_database();
-    [[nodiscard]] std::expected<std::shared_ptr<DamageDatabase const>, StarException>
-    damage_database();
-    [[nodiscard]] std::expected<std::shared_ptr<ParticleDatabase const>, StarException>
-    particle_database();
-    [[nodiscard]] std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException>
-    effect_source_database();
-    [[nodiscard]] std::expected<std::shared_ptr<FunctionDatabase const>, StarException>
-    function_database();
-    [[nodiscard]] std::expected<std::shared_ptr<TreasureDatabase const>, StarException>
-    treasure_database();
-    [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinitions const>, StarException>
-    dungeon_definitions();
-    [[nodiscard]] std::expected<std::shared_ptr<TilesetDatabase const>, StarException>
-    tileset_database();
-    [[nodiscard]] std::expected<std::shared_ptr<StatisticsDatabase const>, StarException>
-    statistics_database();
-    [[nodiscard]] std::expected<std::shared_ptr<EmoteProcessor const>, StarException>
-    emote_processor();
-    [[nodiscard]] std::expected<std::shared_ptr<SpeciesDatabase const>, StarException>
-    species_database();
-    [[nodiscard]] std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException>
-    image_metadata_database();
-    [[nodiscard]] std::expected<std::shared_ptr<VersioningDatabase const>, StarException>
-    versioning_database();
-    [[nodiscard]] std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException>
-    quest_template_database();
-    [[nodiscard]] std::expected<std::shared_ptr<AiDatabase const>, StarException> ai_database();
-    [[nodiscard]] std::expected<std::shared_ptr<TechDatabase const>, StarException> tech_database();
-    [[nodiscard]] std::expected<std::shared_ptr<CodexDatabase const>, StarException>
-    codex_database();
-    [[nodiscard]] std::expected<std::shared_ptr<BehaviorDatabase const>, StarException>
-    behavior_database();
-    [[nodiscard]] std::expected<std::shared_ptr<TenantDatabase const>, StarException>
-    tenant_database();
-    [[nodiscard]] std::expected<std::shared_ptr<DanceDatabase const>, StarException>
-    dance_database();
-    [[nodiscard]] std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException>
-    spawn_type_database();
-    [[nodiscard]] std::expected<std::shared_ptr<RadioMessageDatabase const>, StarException>
-    radio_message_database();
-    [[nodiscard]] std::expected<std::shared_ptr<CollectionDatabase const>, StarException>
-    collection_database();
 
     ContentRuntime& content() & noexcept {
         return content_;
@@ -337,9 +213,6 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     reload_resources_(std::optional<StringList> directories);
 
-    // Serialize persistence against full configuration replacement.
-    [[nodiscard]] std::expected<void, StarException> write_config_();
-
     // Services outlive the resource catalogs and all work borrowing them.
     Logger logger_;
     LogMap logMap_;
@@ -356,26 +229,15 @@ private:
     Settings settings_;
     std::shared_ptr<ResourceLedger> resourceLedger_ = std::make_shared<ResourceLedger>();
 
-    std::mutex modStorageMutex_;
-    std::unique_ptr<ModStorage> modStorage_;
-    std::unordered_map<std::string, String> modStorageIds_;
-    // Views borrow immutable values in the node-based map above.
-    std::unordered_set<std::string_view> modStorageUsedIds_;
-
+    PersistenceRuntime persistence_;
     ListenerGroup reloadListeners_;
     ListenerGroup validators_;
-
-    std::optional<String> lastWrittenConfigText_;
-    std::weak_ptr<JsonObject const> lastSavedConfigRoot_;
-    std::optional<std::uint64_t> savedConfigRevision_;
-    std::optional<String> runtimeConfigFile_;
 
     ThreadFunction<void> maintenanceThread_;
     std::mutex maintenanceStopMutex_;
     std::condition_variable maintenanceStopCondition_;
     std::stop_source maintenanceStopSource_{std::nostopstate};
 
-    std::mutex configurationMutex_;
     ContentRuntime content_;
 };
 
@@ -384,44 +246,6 @@ private:
 export module star.root;
 
 export namespace Star {
-using ::Star::ItemDatabase;
-using ::Star::MaterialDatabase;
-using ::Star::ObjectDatabase;
-using ::Star::PlantDatabase;
-using ::Star::ProjectileDatabase;
-using ::Star::MonsterDatabase;
-using ::Star::NpcDatabase;
-using ::Star::StagehandDatabase;
-using ::Star::VehicleDatabase;
-using ::Star::PlayerFactory;
-using ::Star::EntityFactory;
-using ::Star::TerrainDatabase;
-using ::Star::BiomeDatabase;
-using ::Star::LiquidsDatabase;
-using ::Star::StatusEffectDatabase;
-using ::Star::DamageDatabase;
-using ::Star::ParticleDatabase;
-using ::Star::EffectSourceDatabase;
-using ::Star::FunctionDatabase;
-using ::Star::TreasureDatabase;
-using ::Star::DungeonDefinitions;
-using ::Star::TilesetDatabase;
-using ::Star::StatisticsDatabase;
-using ::Star::EmoteProcessor;
-using ::Star::SpeciesDatabase;
-using ::Star::ImageMetadataDatabase;
-using ::Star::VersioningDatabase;
-using ::Star::QuestTemplateDatabase;
-using ::Star::AiDatabase;
-using ::Star::TechDatabase;
-using ::Star::CodexDatabase;
-using ::Star::BehaviorDatabase;
-using ::Star::TenantDatabase;
-using ::Star::PatternedNameGenerator;
-using ::Star::DanceDatabase;
-using ::Star::SpawnTypeDatabase;
-using ::Star::RadioMessageDatabase;
-using ::Star::CollectionDatabase;
 using ::Star::ModStorage;
 using ::Star::AssetGraph;
 using ::Star::EngineKernel;

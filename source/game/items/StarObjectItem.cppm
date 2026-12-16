@@ -274,7 +274,7 @@ std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
     auto aimPosition = itemOwner->get().aim_position();
     if (!aimPosition)
         return std::unexpected(std::move(aimPosition.error()));
-    auto database = root().object_database();
+    auto database = root().content().get<ObjectDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto name = object_name();
@@ -345,7 +345,7 @@ std::expected<bool, StarException> ObjectItem::can_place(bool) const {
     auto aimPosition = itemOwner->get().aim_position();
     if (!aimPosition)
         return std::unexpected(std::move(aimPosition.error()));
-    auto database = root().object_database();
+    auto database = root().content().get<ObjectDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto itemWorld = world();

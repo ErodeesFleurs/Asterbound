@@ -57,7 +57,7 @@ const GameTestRegistration TILE_PREFLIGHT_ORDER(
     "TileModificationPreflight", "SingletonAndBatchPreserveSupportOrderingAndProtection",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -79,8 +79,9 @@ const GameTestRegistration TILE_PREFLIGHT_ORDER(
         ASSERT_TRUE((*server)->is_tile_protected(protectedPosition));
 
         World const& world = **server;
-        TileModification const material =
-            PlaceMaterial{.layer = TileLayer::Foreground, .material = *dirt, .materialHueShift = {}};
+        TileModification const material = PlaceMaterial{.layer = TileLayer::Foreground,
+                                                        .material = *dirt,
+                                                        .materialHueShift = {}};
         for (auto const& [position, expected] :
              std::array{std::pair{deferredA, false}, std::pair{deferredB, false},
                         std::pair{definiteA, true}, std::pair{definiteB, true},
@@ -99,15 +100,19 @@ const GameTestRegistration TILE_PREFLIGHT_ORDER(
 
         MaterialId const unknownMaterial = FIRST_META_MATERIAL_ID - 1;
         ASSERT_FALSE((*materials)->is_valid_material_id(unknownMaterial));
-        TileModification const invalid = PlaceMaterial{
-            .layer = TileLayer::Background, .material = unknownMaterial, .materialHueShift = {}};
+        TileModification const invalid = PlaceMaterial{.layer = TileLayer::Background,
+                                                       .material = unknownMaterial,
+                                                       .materialHueShift = {}};
         EXPECT_EQ(world.can_modify_tile(protectedPosition, invalid, true), false);
         EXPECT_FALSE(world.can_modify_tile(definiteA, invalid, true).has_value());
 
-        auto valid = world.valid_tile_modifications(
-            {{deferredB, material}, {definiteB, material}, {protectedPosition, invalid},
-             {deferredA, material}, {definiteA, material}, {definiteB, std::monostate{}}},
-            true);
+        auto valid = world.valid_tile_modifications({{deferredB, material},
+                                                     {definiteB, material},
+                                                     {protectedPosition, invalid},
+                                                     {deferredA, material},
+                                                     {definiteA, material},
+                                                     {definiteB, std::monostate{}}},
+                                                    true);
         ASSERT_TRUE(valid) << valid.error().what();
         ASSERT_EQ(valid->size(), 4u);
         EXPECT_EQ((*valid)[0].first, definiteB);
@@ -123,8 +128,8 @@ const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
     "TileModificationPreflight", "ClientKeepsCenterSupportAcrossPredictedNeighborReads",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto materials = root.material_database();
-        auto liquids = root.liquids_database();
+        auto materials = root.content().get<MaterialDatabase>();
+        auto liquids = root.content().get<LiquidsDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         ASSERT_TRUE(liquids) << liquids.error().what();
         auto dirt = (*materials)->material_id("dirt");
@@ -135,7 +140,8 @@ const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
         auto directory = File::temporary_directory(root.random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto universe = UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        auto universe =
+            UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
         auto storage = File::ephemeral_file(root.random());
         ASSERT_TRUE(storage) << storage.error().what();
@@ -146,10 +152,12 @@ const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
         ASSERT_TRUE(client) << client.error().what();
         auto closeClient = make_scope_exit([&] { EXPECT_TRUE((*client)->close()); });
 
-        TileModification const foreground =
-            PlaceMaterial{.layer = TileLayer::Foreground, .material = *dirt, .materialHueShift = {}};
-        TileModification const background =
-            PlaceMaterial{.layer = TileLayer::Background, .material = *dirt, .materialHueShift = {}};
+        TileModification const foreground = PlaceMaterial{.layer = TileLayer::Foreground,
+                                                          .material = *dirt,
+                                                          .materialHueShift = {}};
+        TileModification const background = PlaceMaterial{.layer = TileLayer::Background,
+                                                          .material = *dirt,
+                                                          .materialHueShift = {}};
         TileModification const liquid = PlaceLiquid{.liquid = *water, .liquidLevel = 0.5f};
         Vec2I const supported(10, 10), unsupported(15, 10), lastNeighbor(1, 1);
         EXPECT_EQ((*client)->can_modify_tile(supported, foreground, true), false);
@@ -180,10 +188,12 @@ const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
         auto loaded = (*client)->handle_incoming_packets({tiles});
         ASSERT_TRUE(loaded) << loaded.error().what();
 
-        auto pending = (*client)->apply_tile_modifications(
-            {{supported, background}, {supported + lastNeighbor, liquid}, {unsupported, liquid},
-             {unsupported + lastNeighbor, background}},
-            true);
+        auto pending =
+            (*client)->apply_tile_modifications({{supported, background},
+                                                 {supported + lastNeighbor, liquid},
+                                                 {unsupported, liquid},
+                                                 {unsupported + lastNeighbor, background}},
+                                                true);
         ASSERT_TRUE(pending) << pending.error().what();
         ASSERT_TRUE(pending->empty());
 
@@ -202,16 +212,18 @@ const GameTestRegistration TILE_PREFLIGHT_PREDICTED_SUPPORT(
     });
 
 const GameTestRegistration MONITORED_TILE_RETENTION(
-    "WorldClientTest", "MonitoringRetainsWrappedTilesAndEvictsDistantSectors", [](GameTest& fixture) {
+    "WorldClientTest", "MonitoringRetainsWrappedTilesAndEvictsDistantSectors",
+    [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials);
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt);
         auto directory = File::temporary_directory(root.random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto universe = UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        auto universe =
+            UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
         auto storage = File::ephemeral_file(root.random());
         ASSERT_TRUE(storage);
@@ -257,8 +269,8 @@ const GameTestRegistration MONITORED_TILE_RETENTION(
 
 const GameTestRegistration TILE_MATCH_RULES(
     "TileDrawerTest", "RuleJoinsPreserveFailuresAndLayerSemantics", [](GameTest& fixture) {
-        auto materials = fixture.root().material_database();
-        auto metadata = fixture.root().image_metadata_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         if (!fixture.check(bool(materials),
                            materials ? "load material catalog" : materials.error().what()) ||
             !fixture.check(bool(metadata),
@@ -411,8 +423,8 @@ const GameTestRegistration TILE_MATCH_RULES(
 const GameTestRegistration TILE_MATCH_ORDER(
     "TileDrawerTest", "EmitsParentBeforeChildrenAndHaltsTheCorrectSiblingList",
     [](GameTest& fixture) {
-        auto materials = fixture.root().material_database();
-        auto metadata = fixture.root().image_metadata_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         if (!fixture.check(bool(materials),
                            materials ? "load material catalog" : materials.error().what()) ||
             !fixture.check(bool(metadata),
@@ -664,16 +676,17 @@ TEST(TileDrawerTraversal, ClipsRowsAndVisitsRepeatedWrappedColumnsInWorldOrder) 
             renderData.tiles(x, y).foreground = static_cast<MaterialId>(1 + 2 * x + y);
 
     List<std::pair<Vec2I, MaterialId>> samples;
-    auto result = TileDrawer::for_each_render_tile(
-        renderData, RectI{{-4, 8}, {10, 14}},
-        [&](Vec2I pos, RenderTile const& tile) -> std::expected<void, StarException> {
-            samples.emplace_back(pos, tile.foreground);
-            return {};
-        });
+    auto result = TileDrawer::for_each_render_tile(renderData, RectI{{-4, 8}, {10, 14}},
+                                                   [&](Vec2I pos, RenderTile const& tile)
+                                                       -> std::expected<void, StarException> {
+                                                       samples.emplace_back(pos, tile.foreground);
+                                                       return {};
+                                                   });
     ASSERT_TRUE(result);
-    List<std::pair<Vec2I, MaterialId>> const expected{
-        {{-2, 10}, 1}, {{-2, 11}, 2}, {{-1, 10}, 3}, {{-1, 11}, 4}, {{0, 10}, 5}, {{0, 11}, 6},
-        {{6, 10}, 1},  {{6, 11}, 2},  {{7, 10}, 3},  {{7, 11}, 4},  {{8, 10}, 5}, {{8, 11}, 6}};
+    List<std::pair<Vec2I, MaterialId>> const expected{{{-2, 10}, 1}, {{-2, 11}, 2}, {{-1, 10}, 3},
+                                                      {{-1, 11}, 4}, {{0, 10}, 5},  {{0, 11}, 6},
+                                                      {{6, 10}, 1},  {{6, 11}, 2},  {{7, 10}, 3},
+                                                      {{7, 11}, 4},  {{8, 10}, 5},  {{8, 11}, 6}};
     EXPECT_EQ(samples, expected);
 }
 
@@ -685,12 +698,13 @@ TEST(TileDrawerTraversal, ClipsEuclideanIntegerExtremesAndStopsOnCallbackError) 
     ASSERT_TRUE(renderData.tiles.set_size({1, 2}, TileDrawer::DEFAULT_RENDER_TILE));
 
     List<Vec2I> positions;
-    auto result = TileDrawer::for_each_render_tile(
-        renderData, RectI{{LOW, LOW}, {HIGH, HIGH}},
-        [&](Vec2I pos, RenderTile const&) -> std::expected<void, StarException> {
-            positions.push_back(pos);
-            return std::unexpected(StarException("tile traversal stopped"));
-        });
+    auto result = TileDrawer::for_each_render_tile(renderData, RectI{{LOW, LOW}, {HIGH, HIGH}},
+                                                   [&](Vec2I pos, RenderTile const&)
+                                                       -> std::expected<void, StarException> {
+                                                       positions.push_back(pos);
+                                                       return std::unexpected(
+                                                           StarException("tile traversal stopped"));
+                                                   });
     ASSERT_FALSE(result);
     EXPECT_EQ(positions, (List<Vec2I>{{HIGH - 1, HIGH - 2}}));
 }
@@ -713,8 +727,8 @@ TEST(TileAreaBrush, SortsIntegerExtremesAndBreaksDistanceTiesLexicographically) 
 }
 
 TEST(TileAreaBrush, PreservesFractionalCircleMaskAtNegativeCoordinates) {
-    List<Vec2I> const expected{
-        {0, 0}, {-1, 0}, {0, 1}, {-1, 1}, {-2, 0}, {-2, 1}, {-1, 2}, {-2, 2}};
+    List<Vec2I> const expected{{0, 0},  {-1, 0}, {0, 1},  {-1, 1},
+                               {-2, 0}, {-2, 1}, {-1, 2}, {-2, 2}};
     EXPECT_EQ(tile_area_brush(1.75f, {-0.25f, 1.0f}, false), expected);
 }
 
@@ -978,16 +992,15 @@ const GameTestRegistration
         // rounds away that shift. The leftward ray wraps the tile lookup.
         for (float direction : {1.0f, -1.0f}) {
             Vec2F const end(2 * direction, 2);
-            EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0, 0}, end, solids),
-                      false);
+            EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0, 0}, end, solids), false);
             EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, {0x1p-60f * direction, 0},
                                                       end, solids),
                       true);
         }
     });
 
-const GameTestRegistration INSPECTION_SIGHT_TILE_READS(
-    "InspectionSight", "StopsAtFirstNonTargetTile", [](GameTest&) {
+const GameTestRegistration
+    INSPECTION_SIGHT_TILE_READS("InspectionSight", "StopsAtFirstNonTargetTile", [](GameTest&) {
         struct CountedTiles {
             ClientTileSectorArray const& source;
             mutable std::size_t reads = 0;
@@ -1019,9 +1032,11 @@ const GameTestRegistration INSPECTION_SIGHT_TILE_READS(
             Vec2I const position(to, 4);
             auto begin = center_of_tile(Vec2I(from, 4));
             auto end = center_of_tile(position);
-            auto collisions = world_impl::colliding_tiles_along_line(
-                geometry, tiles, begin, end, DEFAULT_COLLISION_SET,
-                std::numeric_limits<std::size_t>::max(), true);
+            auto collisions =
+                world_impl::colliding_tiles_along_line(geometry, tiles, begin, end,
+                                                       DEFAULT_COLLISION_SET,
+                                                       std::numeric_limits<std::size_t>::max(),
+                                                       true);
             ASSERT_TRUE(collisions) << collisions.error().what();
             auto legacyBlocked = std::ranges::any_of(*collisions, [&](Vec2I const& collision) {
                 return collision != position && !targetSpaces.contains(collision);
@@ -1030,8 +1045,9 @@ const GameTestRegistration INSPECTION_SIGHT_TILE_READS(
             EXPECT_EQ(tiles.reads, listReads);
 
             tiles.reads = 0;
-            auto hit = world_impl::line_tile_collision_excluding(
-                geometry, tiles, begin, end, position, targetSpaces, DEFAULT_COLLISION_SET);
+            auto hit =
+                world_impl::line_tile_collision_excluding(geometry, tiles, begin, end, position,
+                                                          targetSpaces, DEFAULT_COLLISION_SET);
             EXPECT_EQ(hit, blocked);
             EXPECT_EQ(tiles.reads, earlyReads);
         };
@@ -1053,7 +1069,8 @@ const GameTestRegistration INSPECTION_SIGHT_CLIENT_STATE(
         auto directory = File::temporary_directory(root.random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto universe = UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
+        auto universe =
+            UniverseClient::create(root, {}, {}, File::relative_to(*directory, "client"));
         ASSERT_TRUE(universe) << universe.error().what();
         auto client = WorldClient::create(root, MAIN_CLIENT_WORLD_ID, **universe);
         ASSERT_TRUE(client) << client.error().what();
@@ -1071,9 +1088,8 @@ const GameTestRegistration INSPECTION_SIGHT_CLIENT_STATE(
         auto accepted = (*server)->add_client(MIN_CLIENT_CONNECTION_ID,
                                               SpawnTargetPosition(Vec2F(31, 42)), true);
         ASSERT_TRUE(accepted && *accepted);
-        auto removeClient = make_scope_exit([&] {
-            EXPECT_TRUE((*server)->remove_client(MIN_CLIENT_CONNECTION_ID));
-        });
+        auto removeClient = make_scope_exit(
+            [&] { EXPECT_TRUE((*server)->remove_client(MIN_CLIENT_CONNECTION_ID)); });
         auto packets = (*server)->get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
         ASSERT_TRUE(packets) << packets.error().what();
         ASSERT_TRUE((*client)->handle_incoming_packets(*packets));
@@ -1255,7 +1271,8 @@ const GameTestRegistration
         EXPECT_TRUE(TileArray::Sector(0, 3) == tileSectorArray.adjacent_sector({3, 3}, {1, 0}));
         EXPECT_EQ(tileSectorArray.adjacent_sector({0, 3}, {-1, 0}), TileArray::Sector(3, 3));
         EXPECT_EQ(tileSectorArray.adjacent_sector({0, 1}, {-5, 1}), TileArray::Sector(3, 2));
-        EXPECT_FALSE(tileSectorArray.sector_valid(tileSectorArray.adjacent_sector({0, 0}, {0, -1})));
+        EXPECT_FALSE(
+            tileSectorArray.sector_valid(tileSectorArray.adjacent_sector({0, 0}, {0, -1})));
         EXPECT_FALSE(tileSectorArray.sector_valid(tileSectorArray.adjacent_sector({3, 3}, {0, 1})));
         EXPECT_FALSE(tileSectorArray.copy_sector({4, 0}));
         EXPECT_FALSE(std::as_const(tileSectorArray).sector_array({4, 0}));

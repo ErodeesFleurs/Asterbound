@@ -12,6 +12,7 @@ import star.rect;
 import star.actor_movement_controller;
 import star.item_descriptor;
 import star.humanoid;
+import star.resource_graph;
 import star.status_types;
 
 import star.entity_splash;
@@ -122,7 +123,7 @@ class PlayerFactory {
     };
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerFactory>, StarException>
-    create(Root& root);
+    create(ResourceInputs<PlayerFactory> const& inputs, Root& root);
     PlayerFactory(ConstructionKey, Root& root, std::shared_ptr<PlayerConfig const> config,
                   std::shared_ptr<Rebuilder> rebuilder);
 

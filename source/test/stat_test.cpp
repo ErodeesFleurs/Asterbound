@@ -290,7 +290,7 @@ TEST(StatTest, ResourceWireOrderAndIndependentDeltaReaders) {
 
 const GameTestRegistration ZERO_MAXIMUM_PLAYER_AND_LUA(
     "StatPlayerTest", "ZeroMaximumIsNumericThroughPlayerAndLua", [](GameTest& fixture) {
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto player = (*factory)->create();
         ASSERT_TRUE(player) << player.error().what();
@@ -542,7 +542,7 @@ const GameTestRegistration GROUP_DELETIONS(
 
 const GameTestRegistration NEGATIVE_MAXIMUM_PLAYER_AND_LUA(
     "StatPlayerTest", "NegativeEffectiveMaximumIsZeroThroughPlayerAndLua", [](GameTest& fixture) {
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         if (!fixture.check(bool(factory), factory ? "load player factory" : factory.error().what()))
             return;
         auto player = (*factory)->create();
@@ -648,7 +648,7 @@ const GameTestRegistration STATUS_DISK_PREDECODE(
             return;
         auto close =
             make_scope_exit([&] { fixture.check(bool((*world)->close()), "close the world"); });
-        auto npcs = (*root)->npc_database();
+        auto npcs = (*root)->content().get<NpcDatabase>();
         if (!fixture.check(bool(npcs), npcs ? "load the NPC database" : npcs.error().what()))
             return;
         auto variant = (*npcs)->generate_npc_variant("human", "villager", 1.0f, 1234, JsonObject{});

@@ -106,101 +106,139 @@ struct ResourceDescriptor {
     ResourceMask dependencies;
 };
 
-namespace resource_detail {
-template <typename T>
-struct Entry {
-    ResourceDescriptor descriptor;
+// A constructor can only read declared inputs. Owners are copied explicitly
+// only when a consumer needs to retain a dependency after construction.
+template <typename... T>
+class ResourceDependencies {
+public:
+    explicit ResourceDependencies(std::shared_ptr<T const>... owners)
+        : owners_(std::move(owners)...) {}
+
+    template <typename D>
+    requires(std::same_as<D, T> || ...)
+    std::shared_ptr<D const> const& owner() const& noexcept {
+        return std::get<std::shared_ptr<D const>>(owners_);
+    }
+    template <typename D>
+    std::shared_ptr<D const> const& owner() const&& = delete;
+
+    template <typename D>
+    requires(std::same_as<D, T> || ...)
+    D const& get() const& noexcept {
+        return *owner<D>();
+    }
+    template <typename D>
+    D const& get() const&& = delete;
+private:
+    std::tuple<std::shared_ptr<T const>...> owners_;
 };
 
-template <typename... T>
-struct Registry {
-    std::tuple<Entry<T>...> entries;
-    consteval explicit Registry(Entry<T>... descriptions) : entries(descriptions...) {}
-    template <typename Database>
+namespace resource_detail {
+template <typename T, typename... Dependencies>
+struct Entry {
+    using Type = T;
+    using Inputs = ResourceDependencies<Assets, Dependencies...>;
+    ResourceKey key;
+    std::string_view name;
+
+    constexpr Entry const& entry(std::type_identity<T>) const noexcept {
+        return *this;
+    }
+    consteval ResourceDescriptor describe(auto const& registry) const {
+        auto mask = (resource_bit(ResourceKey::Assets) | ... |
+                     resource_bit(registry.template key<Dependencies>()));
+        if (std::popcount(mask) != sizeof...(Dependencies) + 1)
+            return {};
+        return {key, name, mask};
+    }
+};
+
+template <typename... Entries>
+struct Registry : Entries... {
+    using Entries::entry...;
+    consteval explicit Registry(Entries... entries) : Entries(entries)... {}
+    template <typename T>
     consteval ResourceKey key() const {
-        if constexpr (std::same_as<Database, Assets>)
+        if constexpr (std::same_as<T, Assets>)
             return ResourceKey::Assets;
-        else if constexpr (std::same_as<Database, Configuration>)
+        else if constexpr (std::same_as<T, Configuration>)
             return ResourceKey::Configuration;
         else
-            return std::get<Entry<Database>>(entries).descriptor.key;
+            return entry(std::type_identity<T>{}).key;
     }
     template <template <typename> class Slot>
-    using Storage = std::tuple<Slot<T>...>;
+    using Storage = std::tuple<Slot<typename Entries::Type>...>;
+    template <template <typename> class Slot>
+    static consteval auto make_storage(auto factory) {
+        return Storage<Slot>{factory.template operator()<typename Entries::Type>()...};
+    }
     consteval auto descriptors() const {
-        static_assert(sizeof...(T) + 2 == RESOURCE_COUNT);
+        static_assert(sizeof...(Entries) + 2 == RESOURCE_COUNT);
         std::array<ResourceDescriptor, RESOURCE_COUNT> result{};
         result[0] = {ResourceKey::Configuration, "Configuration", 0};
         result[1] = {ResourceKey::Assets, "Assets", resource_bit(ResourceKey::Configuration)};
-        ((result[resource_index(key<T>())] = std::get<Entry<T>>(entries).descriptor), ...);
+        ((result[resource_index(Entries::key)] = Entries::describe(*this)), ...);
         return result;
     }
 };
-
-template <typename T, typename... Keys>
-requires(std::same_as<Keys, ResourceKey> && ...)
-consteval Entry<T> catalog(ResourceKey key, std::string_view name, Keys... deps) {
-    return {{key, name, (resource_bit(ResourceKey::Assets) | ... | resource_bit(deps))}};
-}
 }  // namespace resource_detail
 
-// One registration controls the slot type, factory dispatch, startup and retirement.
-// Only construction prerequisites go here; runtime/cache reads are tracked separately.
+// Only construction prerequisites go here. Lazy runtime reads are observed
+// separately. The same types drive injection, scheduling and retirement.
 inline constexpr auto RESOURCE_REGISTRY = [] consteval {
-    using resource_detail::catalog;
+    using resource_detail::Entry;
     using K = ResourceKey;
     return resource_detail::
-        Registry(catalog<class EntityFactory>(K::EntityFactory, "EntityFactory", K::PlayerFactory,
-                                              K::MonsterDatabase, K::ObjectDatabase,
-                                              K::ProjectileDatabase, K::NpcDatabase,
-                                              K::VehicleDatabase, K::VersioningDatabase),
-                 catalog<class SpeciesDatabase>(K::SpeciesDatabase, "SpeciesDatabase"),
-                 catalog<class ItemDatabase>(K::ItemDatabase, "ItemDatabase", K::ObjectDatabase,
-                                             K::CodexDatabase, K::MaterialDatabase,
-                                             K::ImageMetadataDatabase),
-                 catalog<class ObjectDatabase>(K::ObjectDatabase, "ObjectDatabase"),
-                 catalog<class PlayerFactory>(K::PlayerFactory, "PlayerFactory"),
-                 catalog<class NpcDatabase>(K::NpcDatabase, "NpcDatabase"),
-                 catalog<class StagehandDatabase>(K::StagehandDatabase, "StagehandDatabase"),
-                 catalog<class VehicleDatabase>(K::VehicleDatabase, "VehicleDatabase"),
-                 catalog<class MonsterDatabase>(K::MonsterDatabase, "MonsterDatabase"),
-                 catalog<class PlantDatabase>(K::PlantDatabase, "PlantDatabase"),
-                 catalog<class ProjectileDatabase>(K::ProjectileDatabase, "ProjectileDatabase"),
-                 catalog<class BiomeDatabase>(K::BiomeDatabase, "BiomeDatabase"),
-                 catalog<class DungeonDefinitions>(K::DungeonDefinitions, "DungeonDefinitions"),
-                 catalog<class TilesetDatabase>(K::TilesetDatabase, "TilesetDatabase"),
-                 catalog<class StatisticsDatabase>(K::StatisticsDatabase, "StatisticsDatabase"),
-                 catalog<class LiquidsDatabase>(K::LiquidsDatabase, "LiquidsDatabase",
-                                                K::MaterialDatabase),
-                 catalog<class MaterialDatabase>(K::MaterialDatabase, "MaterialDatabase",
-                                                 K::ParticleDatabase, K::ImageMetadataDatabase),
-                 catalog<class DamageDatabase>(K::DamageDatabase, "DamageDatabase"),
-                 catalog<class EffectSourceDatabase>(K::EffectSourceDatabase,
-                                                     "EffectSourceDatabase"),
-                 catalog<class StatusEffectDatabase>(K::StatusEffectDatabase,
-                                                     "StatusEffectDatabase"),
-                 catalog<class TreasureDatabase>(K::TreasureDatabase, "TreasureDatabase"),
-                 catalog<class CodexDatabase>(K::CodexDatabase, "CodexDatabase"),
-                 catalog<class BehaviorDatabase>(K::BehaviorDatabase, "BehaviorDatabase"),
-                 catalog<class TechDatabase>(K::TechDatabase, "TechDatabase"),
-                 catalog<class AiDatabase>(K::AiDatabase, "AiDatabase"),
-                 catalog<class QuestTemplateDatabase>(K::QuestTemplateDatabase,
-                                                      "QuestTemplateDatabase"),
-                 catalog<class EmoteProcessor>(K::EmoteProcessor, "EmoteProcessor"),
-                 catalog<class TerrainDatabase>(K::TerrainDatabase, "TerrainDatabase"),
-                 catalog<class ParticleDatabase>(K::ParticleDatabase, "ParticleDatabase"),
-                 catalog<class VersioningDatabase>(K::VersioningDatabase, "VersioningDatabase"),
-                 catalog<class FunctionDatabase>(K::FunctionDatabase, "FunctionDatabase"),
-                 catalog<class ImageMetadataDatabase>(K::ImageMetadataDatabase,
-                                                      "ImageMetadataDatabase"),
-                 catalog<class TenantDatabase>(K::TenantDatabase, "TenantDatabase"),
-                 catalog<class PatternedNameGenerator>(K::PatternedNameGenerator, "NameGenerator"),
-                 catalog<class DanceDatabase>(K::DanceDatabase, "DanceDatabase"),
-                 catalog<class SpawnTypeDatabase>(K::SpawnTypeDatabase, "SpawnTypeDatabase"),
-                 catalog<class RadioMessageDatabase>(K::RadioMessageDatabase,
-                                                     "RadioMessageDatabase"),
-                 catalog<class CollectionDatabase>(K::CollectionDatabase, "CollectionDatabase"));
+        Registry(Entry<EntityFactory, PlayerFactory, MonsterDatabase, ObjectDatabase,
+                       ProjectileDatabase, NpcDatabase, VehicleDatabase,
+                       VersioningDatabase>{K::EntityFactory, "EntityFactory"},
+                 Entry<SpeciesDatabase>{K::SpeciesDatabase, "SpeciesDatabase"},
+                 Entry<ItemDatabase, ObjectDatabase, CodexDatabase, MaterialDatabase,
+                       ImageMetadataDatabase>{K::ItemDatabase, "ItemDatabase"},
+                 Entry<ObjectDatabase>{K::ObjectDatabase, "ObjectDatabase"},
+                 Entry<PlayerFactory>{K::PlayerFactory, "PlayerFactory"},
+                 Entry<NpcDatabase>{K::NpcDatabase, "NpcDatabase"},
+                 Entry<StagehandDatabase>{K::StagehandDatabase, "StagehandDatabase"},
+                 Entry<VehicleDatabase>{K::VehicleDatabase, "VehicleDatabase"},
+                 Entry<MonsterDatabase>{K::MonsterDatabase, "MonsterDatabase"},
+                 Entry<PlantDatabase>{K::PlantDatabase, "PlantDatabase"},
+                 Entry<ProjectileDatabase>{K::ProjectileDatabase, "ProjectileDatabase"},
+                 Entry<BiomeDatabase>{K::BiomeDatabase, "BiomeDatabase"},
+                 Entry<DungeonDefinitions>{K::DungeonDefinitions, "DungeonDefinitions"},
+                 Entry<TilesetDatabase>{K::TilesetDatabase, "TilesetDatabase"},
+                 Entry<StatisticsDatabase>{K::StatisticsDatabase, "StatisticsDatabase"},
+                 Entry<LiquidsDatabase, MaterialDatabase>{K::LiquidsDatabase, "LiquidsDatabase"},
+                 Entry<MaterialDatabase, ParticleDatabase,
+                       ImageMetadataDatabase>{K::MaterialDatabase, "MaterialDatabase"},
+                 Entry<DamageDatabase>{K::DamageDatabase, "DamageDatabase"},
+                 Entry<EffectSourceDatabase>{K::EffectSourceDatabase, "EffectSourceDatabase"},
+                 Entry<StatusEffectDatabase>{K::StatusEffectDatabase, "StatusEffectDatabase"},
+                 Entry<TreasureDatabase>{K::TreasureDatabase, "TreasureDatabase"},
+                 Entry<CodexDatabase>{K::CodexDatabase, "CodexDatabase"},
+                 Entry<BehaviorDatabase>{K::BehaviorDatabase, "BehaviorDatabase"},
+                 Entry<TechDatabase>{K::TechDatabase, "TechDatabase"},
+                 Entry<AiDatabase>{K::AiDatabase, "AiDatabase"},
+                 Entry<QuestTemplateDatabase>{K::QuestTemplateDatabase, "QuestTemplateDatabase"},
+                 Entry<EmoteProcessor>{K::EmoteProcessor, "EmoteProcessor"},
+                 Entry<TerrainDatabase>{K::TerrainDatabase, "TerrainDatabase"},
+                 Entry<ParticleDatabase>{K::ParticleDatabase, "ParticleDatabase"},
+                 Entry<VersioningDatabase>{K::VersioningDatabase, "VersioningDatabase"},
+                 Entry<FunctionDatabase>{K::FunctionDatabase, "FunctionDatabase"},
+                 Entry<ImageMetadataDatabase>{K::ImageMetadataDatabase, "ImageMetadataDatabase"},
+                 Entry<TenantDatabase>{K::TenantDatabase, "TenantDatabase"},
+                 Entry<PatternedNameGenerator>{K::PatternedNameGenerator, "NameGenerator"},
+                 Entry<DanceDatabase>{K::DanceDatabase, "DanceDatabase"},
+                 Entry<SpawnTypeDatabase>{K::SpawnTypeDatabase, "SpawnTypeDatabase"},
+                 Entry<RadioMessageDatabase>{K::RadioMessageDatabase, "RadioMessageDatabase"},
+                 Entry<CollectionDatabase>{K::CollectionDatabase, "CollectionDatabase"});
 }();
+
+template <typename T>
+concept resource_catalog = requires { RESOURCE_REGISTRY.entry(std::type_identity<T>{}); };
+
+template <resource_catalog T>
+using ResourceInputs = typename std::remove_cvref_t<decltype(RESOURCE_REGISTRY.entry(
+    std::type_identity<T>{}))>::Inputs;
 
 template <typename T>
 inline constexpr auto RESOURCE_KEY = RESOURCE_REGISTRY.key<T>();
@@ -283,6 +321,9 @@ inline constexpr auto RESOURCE_CONSUMERS = [] {
 
 export module star.resource_graph;
 export namespace Star {
+using ::Star::ResourceDependencies;
+using ::Star::ResourceInputs;
+using ::Star::resource_catalog;
 using ::Star::ResourceKey;
 using ::Star::ResourceDescriptor;
 using ::Star::ResourceMask;

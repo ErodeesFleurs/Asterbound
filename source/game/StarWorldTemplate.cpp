@@ -642,9 +642,8 @@ public:
     int blendNoiseOffset;
 };
 
-std::expected<float, StarException> sample_terrain_selector(WorldLayout const& layout,
-                                                           TerrainSelectorIndex index,
-                                                           int x, int y) {
+std::expected<float, StarException>
+sample_terrain_selector(WorldLayout const& layout, TerrainSelectorIndex index, int x, int y) {
     auto selector = layout.get_terrain_selector(index);
     if (!selector)
         return std::unexpected(std::move(selector.error()));
@@ -693,9 +692,10 @@ select_block_materials(WorldTemplate::BlockInfo& info, WorldLayout const& layout
     return {};
 }
 
-std::expected<void, StarException>
-select_block_ore(ModId& mod, WorldLayout const& layout, Biome const& biome,
-                 List<TerrainSelectorIndex> const& indexes, int x, int y) {
+std::expected<void, StarException> select_block_ore(ModId& mod, WorldLayout const& layout,
+                                                    Biome const& biome,
+                                                    List<TerrainSelectorIndex> const& indexes,
+                                                    int x, int y) {
     if (indexes.empty())
         return {};
     auto selected = first_positive_selector(layout, indexes, biome.ores.size(), x, y);
@@ -1129,7 +1129,7 @@ std::expected<void, StarException> WorldTemplate::determine_world_name_() {
     if (celestialParameters_) {
         worldName_ = celestialParameters_->name();
     } else if (auto parameters = as<FloatingDungeonWorldParameters>(worldParameters_)) {
-        auto definitions = this->get_root_().dungeon_definitions();
+        auto definitions = this->get_root_().content().get<DungeonDefinitions>();
         if (!definitions)
             return std::unexpected(std::move(definitions.error()));
         auto dungeon = (*definitions)->get(parameters->primaryDungeon);
@@ -1185,7 +1185,7 @@ WorldTemplate::prepare_world_parameters_(
              .effectsMinHeight = terrestrial.surfaceLayer.layerMinHeight});
         update.weatherLayers.reserve(definitions.size());
 
-        auto biomeDatabase = get_root_().biome_database();
+        auto biomeDatabase = get_root_().content().get<BiomeDatabase>();
         if (!biomeDatabase)
             return std::unexpected(std::move(biomeDatabase.error()));
         for (std::size_t i = 0; i < definitions.size(); ++i) {
@@ -1307,7 +1307,8 @@ WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
 }
 
 std::expected<WorldTemplate::BlockInfo, StarException>
-WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, std::uint32_t y) const {
+WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x,
+                                  std::uint32_t y) const {
     BlockInfo blockInfo;
     auto samples = BlockWeightingSamples::sample(layout, x, y, geometry_.size());
     if (!samples)

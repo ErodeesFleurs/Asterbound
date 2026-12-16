@@ -26,6 +26,7 @@ import star.poly;
 import star.rect;
 import star.resource_budget;
 import star.root;
+import star.content_runtime;
 import star.set;
 import star.string;
 import star.vector;
@@ -143,7 +144,7 @@ const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
 
         std::array paths{base, tinted, padded, replaced, split, trailing, partial};
         for (bool reverse : {false, true}) {
-            ImageMetadataDatabase metadata(**root);
+            ImageMetadataDatabase metadata((*root)->content(), (*root)->presentation_random());
             if (reverse)
                 std::ranges::reverse(paths);
             for (auto const& path : paths) {
@@ -171,7 +172,7 @@ const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
             }
         }
 
-        ImageMetadataDatabase metadata(**root);
+        ImageMetadataDatabase metadata((*root)->content(), (*root)->presentation_random());
         ASSERT_EQ(metadata.non_empty_region(split), RectU::null());
         ASSERT_EQ(metadata.image_spaces(split, {}, 1.0f / 64, false), List<Vec2I>{});
         AssetPath invalid = split;
@@ -201,7 +202,7 @@ const GameTestRegistration
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto root = metadata_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
-        ImageMetadataDatabase metadata(**root);
+        ImageMetadataDatabase metadata((*root)->content(), (*root)->presentation_random());
 
         Drawable sprite;
         sprite.position = {16, -8};

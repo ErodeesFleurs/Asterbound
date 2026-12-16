@@ -51,7 +51,7 @@ namespace {
 enum class BagFormat { Descriptor, Disk };
 
 std::expected<ItemBag, StarException> decode_bag(Root& root, Json const& store, BagFormat format) {
-    auto database = root.item_database();
+    auto database = root.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto entries = store.array_ptr();
@@ -88,7 +88,7 @@ std::expected<Json, StarException> ItemBag::to_json() const {
 }
 
 std::expected<Json, StarException> ItemBag::disk_store() const {
-    auto database = root_.get().versioning_database();
+    auto database = root_.get().content().get<VersioningDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     JsonArray entries;
@@ -511,7 +511,7 @@ std::expected<void, StarException> ItemBag::condense_stacks() {
 }
 
 std::expected<void, StarException> ItemBag::read(DataStream& ds) {
-    auto database = root_.get().item_database();
+    auto database = root_.get().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto size = ds.read_vlq_u();

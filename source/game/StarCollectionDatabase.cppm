@@ -10,8 +10,8 @@ import star.thread;
 
 namespace Star {
 
-class Json;
-class Root;
+class Assets;
+class ContentRuntime;
 class ItemDatabase;
 
 struct CollectionDatabaseExceptionTag {
@@ -62,9 +62,9 @@ class CollectionDatabase {
         std::variant<StringMap<Collectable>, std::unique_ptr<LazyEntries>> entries;
     };
 public:
-    CollectionDatabase(ConstructionKey, Root& root) : root_(root) {}
+    CollectionDatabase(ConstructionKey, ContentRuntime& content) : content_(content) {}
     [[nodiscard]] static std::expected<std::shared_ptr<CollectionDatabase>, StarException>
-    create(Root& root);
+    create(Assets const& assets, ContentRuntime& content);
     List<Collection> collections() const;
     [[nodiscard]] std::expected<Collection, StarException> collection(String const& name) const;
     [[nodiscard]] std::expected<List<Collectable>, StarException>
@@ -80,7 +80,7 @@ private:
                                                              Json const& config) const;
     std::expected<Collectable, StarException> parse_item_(String const& name, Json const& config,
                                                           ItemCatalog catalog) const;
-    Root& root_;
+    ContentRuntime& content_;
     StringMap<Group> groups_;
 };
 

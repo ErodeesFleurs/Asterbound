@@ -22,6 +22,7 @@ import star.renderer;
 
 namespace Star {
 class Image;
+class ContentRuntime;
 class Root;
 class Input;
 class Voice;
@@ -59,6 +60,7 @@ public:
     ~GuiContext();
 
     Root& root() const;
+    ContentRuntime& content() const;
     void bind_input(Input& input);
     [[nodiscard]] std::expected<std::reference_wrapper<Input>, StarException> input() const;
     void bind_voice(Voice& voice);
@@ -185,7 +187,9 @@ public:
     [[nodiscard]] std::expected<void, StarException> play_optional_audio(String const& audioAsset);
     bool shift_held() const;
     void set_shift_source(Key key, bool held);
-    void clear_shift_sources() noexcept { shiftSources_.reset(); }
+    void clear_shift_sources() noexcept {
+        shiftSources_.reset();
+    }
     String get_clipboard() const;
     bool set_clipboard(String text);
     [[nodiscard]] std::expected<bool, StarException>

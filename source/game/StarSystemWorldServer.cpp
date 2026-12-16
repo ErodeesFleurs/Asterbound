@@ -117,7 +117,7 @@ SystemWorldServer::create(Root& root, Vec3I location, std::shared_ptr<Clock cons
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     server->systemLocation = std::move(location);
-    auto placed = server->place_initial_objects_();
+    auto placed = server->place_initial_objects_(binding.snapshot());
     if (!placed)
         return std::unexpected(std::move(placed.error()));
     server->lastSpawn_ = server->time() - server->system_config().objectSpawnCycle;
@@ -126,7 +126,7 @@ SystemWorldServer::create(Root& root, Vec3I location, std::shared_ptr<Clock cons
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     server->objectSpawnTime_ = *interval;
-    auto spawned = server->spawn_objects_();
+    auto spawned = server->spawn_objects_(binding.snapshot());
     if (!spawned)
         return std::unexpected(std::move(spawned.error()));
     return server;
@@ -167,7 +167,7 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     server->objectSpawnTime_ = *interval;
-    auto spawned = server->spawn_objects_();
+    auto spawned = server->spawn_objects_(binding.snapshot());
     if (!spawned)
         return std::unexpected(std::move(spawned.error()));
     return server;
@@ -457,7 +457,7 @@ std::expected<void, StarException> SystemWorldServer::update(float dt) {
                 return std::unexpected(std::move(removed.error()));
         }
     }
-    auto spawned = spawn_objects_();
+    auto spawned = spawn_objects_(binding.snapshot());
     if (!spawned)
         return std::unexpected(std::move(spawned.error()));
     auto queued = queue_update_packets_();
@@ -578,8 +578,9 @@ std::expected<Json, StarException> SystemWorldServer::disk_store() {
                       {"objectSpawnTime", objectSpawnTime_}};
 }
 
-std::expected<void, StarException> SystemWorldServer::place_initial_objects_() {
-    auto assets = root().assets();
+std::expected<void, StarException>
+SystemWorldServer::place_initial_objects_(ContentSnapshot const& content) {
+    auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/systemworld.config");
@@ -622,7 +623,8 @@ std::expected<void, StarException> SystemWorldServer::place_initial_objects_() {
     return {};
 }
 
-std::expected<void, StarException> SystemWorldServer::spawn_objects_() {
+std::expected<void, StarException>
+SystemWorldServer::spawn_objects_(ContentSnapshot const& content) {
     double diff = std::min(system_config().objectSpawnCycle, time() - lastSpawn_);
     lastSpawn_ = time() - diff;
     WeightedPool<String> pool;
@@ -635,7 +637,7 @@ std::expected<void, StarException> SystemWorldServer::spawn_objects_() {
             return std::unexpected(std::move(interval.error()));
         objectSpawnTime_ = *interval;
         diff = time() - lastSpawn_;
-        auto assets = root().assets();
+        auto assets = content.get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto poolJson = (*assets)->json("/systemworld.config:objectSpawnPool");

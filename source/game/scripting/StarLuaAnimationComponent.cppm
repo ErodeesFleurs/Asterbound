@@ -21,12 +21,15 @@ import star.entity_rendering_types;
 import star.mixer;
 import star.particle;
 import star.assets;
-import star.root;
+import star.content_runtime;
+import star.image_metadata_database;
 import star.particle_database;
 import star.light_source;
 import star.algorithm;
 
 namespace Star {
+
+class Root;
 
 struct LuaAnimationComponentExceptionTag {
     static constexpr std::string_view name() {
@@ -71,7 +74,7 @@ private:
                                                         std::optional<float> volume)
                                             -> std::expected<std::shared_ptr<AudioInstance>,
                                                              StarException> {
-                                            auto assets = self.host_.root().assets();
+                                            auto assets = self.host_.content().get<Assets>();
                                             if (!assets)
                                                 return std::unexpected(std::move(assets.error()));
                                             auto source = (*assets)->audio(sound);
@@ -93,7 +96,8 @@ private:
                                         [&self = *this](Json const& config,
                                                         std::optional<Vec2F> const& position)
                                             -> std::expected<void, StarException> {
-                                            auto database = self.host_.root().particle_database();
+                                            auto database =
+                                                self.host_.content().get<ParticleDatabase>();
                                             if (!database)
                                                 return std::unexpected(std::move(database.error()));
                                             auto particle = (*database)->particle(config);
@@ -136,7 +140,8 @@ private:
                 .register_callback("addJsonDrawable",
                                    [&self = *this](Json config, std::optional<String> layerName)
                                        -> std::expected<void, StarException> {
-                                       auto metadata = self.host_.root().image_metadata_database();
+                                       auto metadata =
+                                           self.host_.content().get<ImageMetadataDatabase>();
                                        if (!metadata)
                                            return std::unexpected(std::move(metadata.error()));
                                        auto drawable = Drawable::create(**metadata, config);

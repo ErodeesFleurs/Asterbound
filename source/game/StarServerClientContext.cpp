@@ -152,7 +152,8 @@ std::expected<void, StarException> ServerClientContext::initialize_() {
                                                       std::move(entityId.error()));
                                               if (auto container = as<ContainerEntity>(
                                                       server.entity(*entityId))) {
-                                                  auto itemDatabase = server.root().item_database();
+                                                  auto itemDatabase =
+                                                      server.root().content().get<ItemDatabase>();
                                                   if (!itemDatabase)
                                                       return std::unexpected(
                                                           std::move(itemDatabase.error()));

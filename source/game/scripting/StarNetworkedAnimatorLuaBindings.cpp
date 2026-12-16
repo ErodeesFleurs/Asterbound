@@ -1,6 +1,6 @@
 module;
 import star.lua_root;
-import star.root;
+import star.content_runtime;
 import star.image_metadata_database;
 import std;
 import star.format;
@@ -49,10 +49,10 @@ std::expected<void, StarException>
 apply_animator_json_drawables(LuaEngine& engine, JsonArray const& drawablesConfig,
                               std::invocable<List<Drawable>&&> auto apply) {
     // Keep this execution scope alive through the mutation, including empty lists.
-    auto root = lua_execution_root(engine);
-    if (!root)
-        return std::unexpected(std::move(root.error()));
-    auto metadata = root->get().image_metadata_database();
+    auto content = lua_execution_content(engine);
+    if (!content)
+        return std::unexpected(std::move(content.error()));
+    auto metadata = content->get().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     List<Drawable> drawables;

@@ -799,7 +799,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!particles)
             return std::unexpected(std::move(particles.error()));
         for (auto const& particleConfig : *particles) {
-            auto database = root.particle_database();
+            auto database = root.content().get<ParticleDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto particle = particleConfig.get("particle");
@@ -1431,10 +1431,10 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
                 return std::unexpected(std::move(configuredCenter.error()));
             center = *configuredCenter;
         }
-        float angle = sample && !sample->get().presentation_.get().portraitFlip
-                          ? angle_lerp(sample->get().interpolation(), value.previousAngle,
-                                       value.currentAngle)
-                          : value.currentAngle;
+        float angle =
+            sample && !sample->get().presentation_.get().portraitFlip
+                ? angle_lerp(sample->get().interpolation(), value.previousAngle, value.currentAngle)
+                : value.currentAngle;
         transformation = Mat3F::rotation(angle, center) * transformation;
     }
     if (auto anchorJson = part.properties.find_ref("anchorPart")) {
@@ -2104,7 +2104,8 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
     List<Part> parts;
     parts.reserve(partCount);
     std::size_t drawableCount = partCount;
-    auto const portraitFlip = sample ? sample->get().presentation_.get().portraitFlip : std::nullopt;
+    auto const portraitFlip =
+        sample ? sample->get().presentation_.get().portraitFlip : std::nullopt;
     bool const flipped = portraitFlip.value_or(flipped_.get());
     bool const hasAnimationTags = version() > 0;
     auto attachmentsFor = [&](String const& name) -> std::span<Drawable const> {
@@ -2159,7 +2160,7 @@ NetworkedAnimator::collect_drawables_(Vec2F const& position, SampleView sample) 
     std::shared_ptr<ImageMetadataDatabase const> metadata;
     auto ensureMetadata = [&]() -> std::expected<void, StarException> {
         if (!metadata) {
-            auto loaded = root_.get().image_metadata_database();
+            auto loaded = root_.get().content().get<ImageMetadataDatabase>();
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
             metadata = std::move(*loaded);
@@ -2608,7 +2609,8 @@ std::expected<void, StarException> NetworkedAnimator::update_portrait_(Sample& s
         auto& cache = presentation.parts.states[type.presentationIndex];
         auto const& state = cache.overrideState ? *cache.overrideState : *type.activeStateReference;
         if (state.cycle <= 0) {
-            if (state.animationMode == AnimatedPartSet::Transition && cache.state.timer > state.cycle) {
+            if (state.animationMode == AnimatedPartSet::Transition &&
+                cache.state.timer > state.cycle) {
                 auto next = type.states.get(state.transitionState);
                 if (!next)
                     return std::unexpected(std::move(next.error()));
@@ -2625,9 +2627,9 @@ std::expected<void, StarException> NetworkedAnimator::update_portrait_(Sample& s
         return checked;
     if (version() > 0) {
         for (auto const& [name, group] : transformationGroups_) {
-            auto transform = animation_group_transformation_(name, group,
-                                                             group.animation_affine_transform(),
-                                                             std::cref(staged));
+            auto transform =
+                animation_group_transformation_(name, group, group.animation_affine_transform(),
+                                                std::cref(staged));
             if (!transform)
                 return std::unexpected(std::move(transform.error()));
             // Match the decomposition and recomposition performed by the logical group.
@@ -2641,8 +2643,8 @@ std::expected<void, StarException> NetworkedAnimator::update_portrait_(Sample& s
     return {};
 }
 
-std::expected<List<Drawable>, StarException>
-NetworkedAnimator::draw_portrait_(Sample& staged, bool flipped) const {
+std::expected<List<Drawable>, StarException> NetworkedAnimator::draw_portrait_(Sample& staged,
+                                                                               bool flipped) const {
     auto& presentation = staged.presentation_.get();
     presentation.portraitFlip = flipped;
     presentation.invalidate_part_transforms();

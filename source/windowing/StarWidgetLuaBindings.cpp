@@ -20,6 +20,8 @@ import star.lua_components;
 import star.item;
 import star.item_descriptor;
 import star.item_database;
+import star.content_runtime;
+import star.image_metadata_database;
 import star.root;
 import star.gui_context;
 import star.widget;
@@ -194,7 +196,7 @@ std::expected<TextStyle, StarException> canvas_text_style(Json const& sizeOrStyl
 
 std::expected<void, StarException> draw_json(CanvasWidget& canvas, std::span<Json const> configs,
                                              Vec2F position) {
-    auto metadata = canvas.context().root().image_metadata_database();
+    auto metadata = canvas.context().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     // Keep the successfully parsed prefix queued on error.
@@ -353,7 +355,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
                                     std::optional<Color> color, std::optional<float> rotation)
                                      -> std::expected<void, StarException> {
                                      auto metadata =
-                                         canvas.context().root().image_metadata_database();
+                                         canvas.context().content().get<ImageMetadataDatabase>();
                                      if (!metadata)
                                          return std::unexpected(std::move(metadata.error()));
                                      auto drawable =
@@ -1134,7 +1136,8 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                           }
                           if (capacity > MAX_GRID_CAPACITY)
                               return std::unexpected(GuiException("Grid capacity exceeds limit"));
-                          auto database = widget.context().root().item_database();
+                          auto binding = widget.context().content().pin();
+                          auto database = binding.snapshot().get<ItemDatabase>();
                           if (!database)
                               return std::unexpected(std::move(database.error()));
                           auto bag = std::make_shared<ItemBag>(widget.context().root(), capacity);
@@ -1226,7 +1229,8 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
     if (auto registered = bindChild("setItemSlotItem",
                                     [](ItemSlotWidget& widget,
                                        Json const& config) -> std::expected<void, StarException> {
-                                        auto database = widget.context().root().item_database();
+                                        auto binding = widget.context().content().pin();
+                                        auto database = binding.snapshot().get<ItemDatabase>();
                                         if (!database)
                                             return std::unexpected(std::move(database.error()));
                                         auto item = (*database)->from_json(config);

@@ -18,6 +18,7 @@ import star.material_types;
 import star.math_common;
 import star.rect;
 import star.root;
+import star.image_metadata_database;
 import star.static_random;
 import star.string;
 import star.tile_damage;
@@ -291,10 +292,10 @@ std::expected<List<Drawable>, StarException>
 TileDrawer::material_preview(MaterialId material, MaterialHue hue, bool isBlock,
                              Vec2I const& position) const {
     auto binding = root_.content().pin();
-    auto database = root_.material_database();
+    auto database = root_.content().get<MaterialDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto metadata = root_.image_metadata_database();
+    auto metadata = root_.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
 

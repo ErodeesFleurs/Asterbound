@@ -45,9 +45,8 @@ import star.application_controller;
 import star.renderer;
 import star.asset_source;
 import star.assets;
-import star.root_base;
+import star.content_runtime;
 import star.configuration;
-import star.root;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -80,7 +79,8 @@ ErrorScreen::create(GuiContext& context) {
     if (!manager)
         return std::unexpected(std::move(manager.error()));
     screen->paneManager_ = std::move(*manager);
-    auto assets = context.root().assets();
+    auto binding = context.content().pin();
+    auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto pane = Pane::create(context);

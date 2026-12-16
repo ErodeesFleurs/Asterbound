@@ -72,7 +72,7 @@ std::expected<StringList, StarException> AugmentItem::augment_scripts() const {
 
 std::expected<std::shared_ptr<Item>, StarException>
 AugmentItem::apply_to(std::shared_ptr<Item> const item) {
-    auto database = root().item_database();
+    auto database = root().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     return (*database)->apply_augment(item, *this);

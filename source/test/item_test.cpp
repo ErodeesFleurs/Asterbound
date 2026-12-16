@@ -33,6 +33,8 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.versioning_database;
+import star.content_runtime;
 
 #include "gtest/gtest.h"
 
@@ -371,7 +373,7 @@ const GameTestRegistration
         auto root = Root::create(std::move(settings));
         if (!fixture.check(bool(root), "create private root"))
             return;
-        auto database = (*root)->item_database();
+        auto database = (*root)->content().get<ItemDatabase>();
         if (!fixture.check(bool(database), "bad recipe does not prevent catalog construction"))
             return;
         auto material = inventory_test_item(**database, "perfectlygenericitem", 5);
@@ -478,8 +480,8 @@ const GameTestRegistration CONTAINER_FUEL_BURN(
         auto world = WorldServer::create(root, {128, 128}, std::move(*storage));
         ASSERT_TRUE(world);
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto objects = root.object_database();
-        auto database = root.item_database();
+        auto objects = root.content().get<ObjectDatabase>();
+        auto database = root.content().get<ItemDatabase>();
         ASSERT_TRUE(objects && database);
         auto object =
             (*objects)->create_object("woodenchest", JsonObject{{"slotCount", 12},
@@ -578,8 +580,8 @@ const GameTestRegistration SCRIPTED_CONTAINER_RECIPES(
         if (!succeeded(world, "create world"))
             return;
         auto close = make_scope_exit([&] { succeeded((*world)->close(), "close world"); });
-        auto objects = root.object_database();
-        auto database = root.item_database();
+        auto objects = root.content().get<ObjectDatabase>();
+        auto database = root.content().get<ItemDatabase>();
         auto assets = root.assets();
         if (!succeeded(objects, "load object database") ||
             !succeeded(database, "load item database") || !succeeded(assets, "load assets"))
@@ -728,7 +730,7 @@ const GameTestRegistration SCRIPTED_CONTAINER_RECIPES(
 
 const GameTestRegistration ITEM_DISK_LOAD(
     "ItemTest", "TypedDiskLoadDistinguishesFailureUnchangedAndClear", [](GameTest& fixture) {
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         if (!fixture.check(bool(database), "load catalog"))
             return;
         auto original = inventory_test_item(**database, "perfectlygenericitem", 3);
@@ -840,7 +842,7 @@ const GameTestRegistration ITEM_FALLBACK_DIAGNOSTICS(
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root);
-        auto database = (*root)->item_database();
+        auto database = (*root)->content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         auto sink = std::make_shared<DiagnosticSink>();
         sink->set_level(LogLevel::Error);
@@ -885,7 +887,7 @@ const GameTestRegistration ITEM_FALLBACK_DIAGNOSTICS(
     });
 
 const GameTestRegistration ITEM_COMPARISON("ItemTest", "ItemComparison", [](GameTest& fixture) {
-    auto database = fixture.root().item_database();
+    auto database = fixture.root().content().get<ItemDatabase>();
     ASSERT_TRUE(database);
     auto& itemDatabase = **database;
     auto plainItem = inventory_test_item(itemDatabase, "perfectlygenericitem");
@@ -971,7 +973,7 @@ const GameTestRegistration ITEM_COMPARISON("ItemTest", "ItemComparison", [](Game
 
 const GameTestRegistration ITEM_STACKING_PRESERVES_COUNTS_AND_NULL_SEMANTICS(
     "ItemTest", "ItemStackingPreservesCountsAndNullSemantics", [](GameTest& fixture) {
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         auto targetResult =
             inventory_test_item(**database, "perfectlygenericitem", 4, JsonObject{{"maxStack", 5}});
@@ -1152,7 +1154,7 @@ const GameTestRegistration ITEM_DROP_MERGE(
         auto root = Root::create(std::move(settings));
         if (!fixture.check(bool(root), "create private drop root"))
             return;
-        auto database = (*root)->item_database();
+        auto database = (*root)->content().get<ItemDatabase>();
         auto storage = File::ephemeral_file((*root)->random());
         if (!fixture.check(database && storage, "open drop catalog and world storage"))
             return;
@@ -1369,7 +1371,7 @@ const GameTestRegistration ITEM_PARAMETER_UPDATES(
 
 const GameTestRegistration ITEM_ICON_NORMALIZATION(
     "ItemTest", "AuthoredAndUpdatedIconsShareNormalization", [](GameTest& fixture) {
-        auto metadata = fixture.root().image_metadata_database();
+        auto metadata = fixture.root().content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata) << metadata.error().what();
         Json const layer =
             JsonObject{{"poly", JsonArray{JsonArray{0, 0}, JsonArray{32, 0}, JsonArray{0, 24}}},
@@ -1416,7 +1418,7 @@ const GameTestRegistration ITEM_ICON_NORMALIZATION(
 
 const GameTestRegistration BAG_STACK_QUERIES_AND_TRANSFERS_PRESERVE_BEHAVIOR(
     "ItemTest", "BagStackQueriesAndTransfersPreserveBehavior", [](GameTest& fixture) {
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         auto targetResult =
             inventory_test_item(**database, "perfectlygenericitem", 4, JsonObject{{"maxStack", 5}});
@@ -1511,7 +1513,7 @@ const GameTestRegistration BAG_STACK_QUERIES_AND_TRANSFERS_PRESERVE_BEHAVIOR(
     });
 
 const GameTestRegistration CONSTRUCT_ITEMS("ItemTest", "ConstructItems", [](GameTest& fixture) {
-    auto itemDatabase = fixture.root().item_database();
+    auto itemDatabase = fixture.root().content().get<ItemDatabase>();
     ASSERT_TRUE(itemDatabase);
     for (auto const& itemName : (*itemDatabase)->all_items()) {
         auto item = inventory_test_item(**itemDatabase, itemName);
@@ -1522,7 +1524,7 @@ const GameTestRegistration CONSTRUCT_ITEMS("ItemTest", "ConstructItems", [](Game
 const GameTestRegistration
     BAG_WIRE_SNAPSHOT("ItemTest", "BagWireSnapshotCommitsOnlyCompletePrefix",
                       [](GameTest& fixture) {
-                          auto database = fixture.root().item_database();
+                          auto database = fixture.root().content().get<ItemDatabase>();
                           ASSERT_TRUE(database);
                           auto item = inventory_test_item(**database, "perfectlygenericitem", 3);
                           ASSERT_TRUE(item && *item);
@@ -1554,7 +1556,7 @@ const GameTestRegistration
 
 const GameTestRegistration CONST_BAG_OBSERVES_EMPTY_STACKS_WITHOUT_RELEASING_THEM(
     "ItemTest", "ConstBagObservesEmptyStacksWithoutReleasingThem", [](GameTest& fixture) {
-        auto itemDatabase = fixture.root().item_database();
+        auto itemDatabase = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(itemDatabase);
         auto makeEmptyBag = [&]() -> std::expected<ItemBag, StarException> {
             ItemBag bag(fixture.root(), 2);
@@ -1614,7 +1616,7 @@ const GameTestRegistration CONST_BAG_OBSERVES_EMPTY_STACKS_WITHOUT_RELEASING_THE
 
 const GameTestRegistration BAG_PLACEMENT_SKIPS_OVERFILLED_TARGETS(
     "ItemTest", "BagPlacementSkipsOverfilledTargets", [](GameTest& fixture) {
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         auto makeStack = [&](std::uint64_t count) {
             return inventory_test_item(**database, "perfectlygenericitem", count,
@@ -1663,7 +1665,7 @@ const GameTestRegistration BAG_PLACEMENT_SKIPS_OVERFILLED_TARGETS(
 
 const GameTestRegistration BAG_PLACEMENT_DISTINGUISHES_RETAINED_ZERO(
     "ItemTest", "BagPlacementDistinguishesRetainedZero", [](GameTest& fixture) {
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         Json const parameters = JsonObject{{"maxStack", 5}};
         auto target = inventory_test_item(**database, "perfectlygenericitem", 4, parameters);
@@ -1702,7 +1704,7 @@ const GameTestRegistration BAG_PLACEMENT_DISTINGUISHES_RETAINED_ZERO(
 
 const GameTestRegistration BAG_CONDENSE_PREFERS_HIGH_TARGETS_AND_LOW_DONORS(
     "ItemTest", "BagCondensePrefersHighTargetsAndLowDonors", [](GameTest& fixture) {
-        auto database = fixture.root().item_database();
+        auto database = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         ItemBag bag(fixture.root(), 8);
         std::array<std::shared_ptr<Item>, 8> slots;
@@ -1737,7 +1739,7 @@ namespace {
 
 [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
 inventory_test_head_armor(Root& root) {
-    auto itemDatabase = root.item_database();
+    auto itemDatabase = root.content().get<ItemDatabase>();
     if (!itemDatabase)
         return std::unexpected(std::move(itemDatabase.error()));
     for (auto const& name : (*itemDatabase)->all_items()) {
@@ -1795,9 +1797,9 @@ auto pickup_inventory(Root& root, std::size_t aSize, std::size_t bSize) {
 const GameTestRegistration INVENTORY_FULL_BAGS_ACCEPT_SWAP_MATERIAL(
     "ItemTest", "PickupAcceptsHeldSwapMaterialWithFullBags", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         auto assets = root.assets();
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         if (!fixture.check(factory && assets && database, "load player and inventory resources"))
             return;
         auto directory = File::temporary_directory(root.random());
@@ -1855,7 +1857,7 @@ const GameTestRegistration INVENTORY_PICKUP_ALIASED_BAG_MATERIAL(
     "ItemTest", "InventoryPickupCountsAliasedMaterialStacksOnce", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = pickup_inventory(root, 2, 2);
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         if (!fixture.check(inventory && database, "create two bags"))
             return;
         Json const parameters =
@@ -1910,7 +1912,7 @@ const GameTestRegistration INVENTORY_BAG_INSERTION_LINKS_ONLY_VACANCIES(
     "ItemTest", "InventoryPickupLinksOnlyNewlyOccupiedSlot", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto inventory = pickup_inventory(root, 2, 1);
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         auto configuration = root.configuration();
         if (!fixture.check(inventory && database && configuration, "load inventory resources"))
             return;
@@ -2050,7 +2052,7 @@ const GameTestRegistration INVENTORY_CLEAR_SWAP_VALIDATES_RETURN_FILTER(
 const GameTestRegistration FILTERED_LUA_CONSUMPTION(
     "ItemTest", "FilteredLuaConsumptionTargetsLiveStacks", [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         if (!fixture.check(bool(factory), "load player factory"))
             return;
         auto player = (*factory)->create();
@@ -2072,7 +2074,7 @@ const GameTestRegistration FILTERED_LUA_CONSUMPTION(
             return;
 
         // Bag filters resolve the stack's name through the catalog, even for a custom instance.
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         if (!fixture.check(bool(database), "load catalog for bag filters"))
             return;
         auto base = (*database)->item_config("plantfibre", JsonObject{});
@@ -2140,7 +2142,7 @@ const GameTestRegistration UNIVERSE_MAP_LUA_BINDINGS(
     "PlayerUniverseMapTest", "LuaBindingsPreserveShapeOrderAndTargetIdentity",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         if (!fixture.check(bool(factory), "load player factory"))
             return;
         auto player = (*factory)->create();
@@ -2318,7 +2320,7 @@ const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
         (*world)->set_tile_protection_enabled(false);
         ASSERT_TRUE((*world)->generate_region(RectI(1008, 1008, 1040, 1040)));
 
-        auto factory = (*root)->player_factory();
+        auto factory = (*root)->content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);
@@ -2334,8 +2336,8 @@ const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
         auto uninitOwner = make_scope_exit([&] { EXPECT_TRUE(owner.uninit()); });
         ASSERT_TRUE((*player)->move_to(Vec2F(1024, 1024)));
 
-        auto materials = (*root)->material_database();
-        auto objects = (*root)->object_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
+        auto objects = (*root)->content().get<ObjectDatabase>();
         auto configuration = (*root)->configuration();
         ASSERT_TRUE(materials && objects && configuration);
         ASSERT_TRUE((*configuration)->set("placementAttempts", 0));
@@ -2620,9 +2622,9 @@ const GameTestRegistration
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto statistics = Statistics::create(root, *directory);
         ASSERT_TRUE(statistics);
-        auto db = root.item_database();
+        auto db = root.content().get<ItemDatabase>();
         ASSERT_TRUE(db);
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto made = (*factory)->create();
         ASSERT_TRUE(made);
@@ -2736,7 +2738,7 @@ const GameTestRegistration
 const GameTestRegistration CONST_INVENTORY_OBSERVES_EXTERNALLY_CONSUMED_ITEMS_WITHOUT_MUTATION(
     "ItemTest", "ConstInventoryObservesExternallyConsumedItemsWithoutMutation",
     [](GameTest& fixture) {
-        auto itemDatabase = fixture.root().item_database();
+        auto itemDatabase = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(itemDatabase);
         auto createdInventory = PlayerInventory::create(fixture.root());
         ASSERT_TRUE(createdInventory);
@@ -2840,7 +2842,7 @@ const GameTestRegistration CONST_INVENTORY_OBSERVES_EXTERNALLY_CONSUMED_ITEMS_WI
 
 const GameTestRegistration INVENTORY_MUTATION_NORMALIZES_EMPTY_SLOTS(
     "ItemTest", "InventoryMutationNormalizesEmptySlots", [](GameTest& fixture) {
-        auto itemDatabase = fixture.root().item_database();
+        auto itemDatabase = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(itemDatabase);
         auto createdInventory = PlayerInventory::create(fixture.root());
         ASSERT_TRUE(createdInventory);
@@ -3054,7 +3056,7 @@ const GameTestRegistration INVENTORY_SORT_LINKS(
     "ItemTest", "InventorySortKeepsLiveLinksAndClearsVacancies", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto made = layout_inventory(root, 1, 2, "bag", 3);
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         if (!fixture.check(made && database, "create sort fixture"))
             return;
         Json parameters = JsonObject{{"inventoryFilters", JsonObject{{"default", JsonObject{}}}}};
@@ -3106,7 +3108,7 @@ const GameTestRegistration
         ASSERT_TRUE(inventory.set_custom_bar_group(1));
         ASSERT_TRUE(inventory.select_action_bar_location(CustomBarIndex{255}));
         EXPECT_FALSE(inventory.set_custom_bar_primary_slot(256, {}));
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         auto item = inventory_test_item(**database, "perfectlygenericitem", 3,
                                         JsonObject{{"inventoryFilters",
@@ -3238,7 +3240,7 @@ const GameTestRegistration INVENTORY_DELTA_VISIBILITY(
         auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
         ASSERT_TRUE(world);
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);
@@ -3246,7 +3248,7 @@ const GameTestRegistration INVENTORY_DELTA_VISIBILITY(
         Entity& entity = **player;
         ASSERT_TRUE(entity.init(**world, 100, EntityMode::Slave));
         auto uninit = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         ASSERT_TRUE(database);
 
         for (bool adminFirst : {false, true}) {
@@ -3281,7 +3283,7 @@ const GameTestRegistration INVENTORY_DELTA_VISIBILITY(
 
 const GameTestRegistration INVENTORY_MUTABLE_TRAVERSAL_AND_NETWORK_NORMALIZE_CONSUMPTION(
     "ItemTest", "InventoryMutableTraversalAndNetworkNormalizeConsumption", [](GameTest& fixture) {
-        auto itemDatabase = fixture.root().item_database();
+        auto itemDatabase = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(itemDatabase);
         auto masterResult = NetElementTop<PlayerInventory>::create(fixture.root());
         ASSERT_TRUE(masterResult);
@@ -3606,7 +3608,7 @@ end
 
         // These strings are recorded by the INITIAL recipe scan while the Root has
         // not published ItemDatabase. A later db.item() alone could hide a fallback.
-        auto databaseResult = root.item_database();
+        auto databaseResult = root.content().get<ItemDatabase>();
         ASSERT_TRUE(databaseResult);
         auto const& database = *databaseResult;
         auto builtRecipes = database->recipes_for_output_item("readycatalogbuilt");
@@ -3630,7 +3632,7 @@ end
         EXPECT_EQ(rebuilt->count(), 3u);
         EXPECT_EQ(rebuilt->friendly_name(), "RebuiltReady_LeafOwner");
         EXPECT_EQ(rebuilt->parameters().get_string("nestedCatalog"), "rebuilder");
-        auto collections = root.collection_database();
+        auto collections = root.content().get<CollectionDatabase>();
         ASSERT_TRUE(collections);
         auto leaf = (*collections)->collectable("readycatalogcollection", "leaf");
         ASSERT_TRUE(leaf);
@@ -3701,7 +3703,7 @@ const GameTestRegistration TREASURE_PARSED_NAMES_AND_ROUNDS(
   "treasureZeroCount":[[0,{"fill":[{"item":["treasureplainprobe",0]}]}]]
 })"}},
                              [](Root& root, String const& overlay) {
-                                 auto database = TreasureDatabase::create(root);
+                                 auto database = root.content().construct<TreasureDatabase>();
                                  ASSERT_TRUE(database) << database.error().what();
                                  std::pair<String, std::size_t> const cases[] =
                                      {{"treasureDefault", 1},         {"treasureScalarFraction", 2},
@@ -3737,7 +3739,7 @@ const GameTestRegistration TREASURE_PARSED_NAMES_AND_ROUNDS(
                                      ASSERT_TRUE(File::write_file(text, path));
                                      ASSERT_TRUE(
                                          root.reload_changed({"/treasure-contract.treasurepools"}));
-                                     auto invalid = TreasureDatabase::create(root);
+                                     auto invalid = root.content().construct<TreasureDatabase>();
                                      ASSERT_FALSE(invalid);
                                      std::string_view const error = invalid.error().what();
                                      EXPECT_TRUE(error.contains("treasureInvalidName")) << error;
@@ -3756,7 +3758,7 @@ const GameTestRegistration TREASURE_PARSED_NAMES_AND_ROUNDS(
                                      ASSERT_TRUE(File::write_file(text, path));
                                      ASSERT_TRUE(
                                          root.reload_changed({"/treasure-contract.treasurepools"}));
-                                     EXPECT_FALSE(TreasureDatabase::create(root));
+                                     EXPECT_FALSE(root.content().construct<TreasureDatabase>());
                                  }
                              });
     });
@@ -3814,7 +3816,7 @@ end
                                  ASSERT_TRUE(configuration) << configuration.error().what();
                                  ASSERT_TRUE(
                                      (*configuration)->set("treasureBuilderCalls", JsonArray{}));
-                                 auto database = root.treasure_database();
+                                 auto database = root.content().get<TreasureDatabase>();
                                  ASSERT_TRUE(database) << database.error().what();
 
                                  // At exactly the second entry's start level the preceding entry still wins.
@@ -3909,7 +3911,7 @@ const GameTestRegistration TREASURE_BAG_AND_CYCLES(
 })"}},
                              [](Root& root, String const&) {
                                  constexpr std::uint64_t SEED = 123;
-                                 auto treasure = root.treasure_database();
+                                 auto treasure = root.content().get<TreasureDatabase>();
                                  ASSERT_TRUE(treasure) << treasure.error().what();
                                  auto plain = [](std::uint64_t count) {
                                      return treasure_descriptor_json("treasurebagstack", count);
@@ -3923,7 +3925,7 @@ const GameTestRegistration TREASURE_BAG_AND_CYCLES(
                                  EXPECT_EQ(treasure_descriptors(*siblings),
                                            Json(JsonArray{plain(3), other, plain(3), other}));
 
-                                 auto catalog = root.item_database();
+                                 auto catalog = root.content().get<ItemDatabase>();
                                  ASSERT_TRUE(catalog) << catalog.error().what();
                                  auto existing =
                                      inventory_test_item(**catalog, "treasurebagstack", 4);
@@ -3976,7 +3978,7 @@ const GameTestRegistration BEAM_PRESENTATION_BOUNDARY(
         ASSERT_TRUE(world) << world.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
         (*world)->set_spawning_enabled(false);
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto made = (*factory)->create();
         ASSERT_TRUE(made);
@@ -3997,7 +3999,7 @@ const GameTestRegistration BEAM_PRESENTATION_BOUNDARY(
         ASSERT_TRUE(tools);
         ASSERT_TRUE((*tools)->init(player));
         auto uninitTools = make_scope_exit([&] { EXPECT_TRUE((*tools)->uninit()); });
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         auto paint = (*database)->item_config("painttool", JsonObject{});
         ASSERT_TRUE(paint);
@@ -4185,7 +4187,7 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
     ASSERT_TRUE(world) << world.error().what();
     auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
     (*world)->set_spawning_enabled(false);
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     ASSERT_TRUE(factory);
     auto made = (*factory)->create();
     ASSERT_TRUE(made);
@@ -4319,7 +4321,7 @@ end
                                      ASSERT_TRUE(start);
                                      ASSERT_TRUE((*client)->handle_incoming_packets(*start));
 
-                                     auto factory = root.player_factory();
+                                     auto factory = root.content().get<PlayerFactory>();
                                      ASSERT_TRUE(factory);
                                      auto owner = (*factory)->create();
                                      ASSERT_TRUE(owner);
@@ -4900,11 +4902,11 @@ const GameTestRegistration COLLECTION_RESOLUTION(
         auto created = Root::create(std::move(settings));
         ASSERT_TRUE(created);
         auto& root = **created;
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto player = (*factory)->create();
         ASSERT_TRUE(player);
-        auto db = root.collection_database();
+        auto db = root.content().get<CollectionDatabase>();
         ASSERT_TRUE(db);
         auto config = root.configuration();
         ASSERT_TRUE(config);
@@ -4982,7 +4984,7 @@ const GameTestRegistration CODEX_ITEM_MESSAGES(
         auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*storage));
         ASSERT_TRUE(world);
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         ASSERT_TRUE(factory);
         auto createdPlayer = (*factory)->create();
         ASSERT_TRUE(createdPlayer);
@@ -4996,7 +4998,7 @@ const GameTestRegistration CODEX_ITEM_MESSAGES(
         Entity& entity = player;
         ASSERT_TRUE(entity.init(**world, 100, EntityMode::Master));
         auto uninitPlayer = make_scope_exit([&] { EXPECT_TRUE(entity.uninit()); });
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         auto item = inventory_test_item(**database, "codexhintfixture-codex");
         ASSERT_TRUE(item && *item);
@@ -5084,7 +5086,7 @@ const GameTestRegistration BLUEPRINT_LEARNING(
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto factory = (*root)->player_factory();
+        auto factory = (*root)->content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto created = (*factory)->create();
         ASSERT_TRUE(created) << created.error().what();
@@ -5135,7 +5137,7 @@ const GameTestRegistration BLUEPRINT_LEARNING(
         // A registered item with invalid instance parameters cannot be constructed,
         // including its perfectlygenericitem fallback. Failed new unlocks must not
         // publish either known or unread blueprint state.
-        auto database = (*root)->item_database();
+        auto database = (*root)->content().get<ItemDatabase>();
         ASSERT_TRUE(database);
         ASSERT_TRUE((*database)->has_item("perfectlygenericitem"));
         auto broken = ItemDescriptor::create("perfectlygenericitem", 1,
@@ -5296,7 +5298,7 @@ end
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->item_database();
+        auto database = (*root)->content().get<ItemDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto configuration = (*root)->configuration();
         ASSERT_TRUE(configuration);
@@ -5394,7 +5396,7 @@ end
 
 const GameTestRegistration OBJECT_CONFIG_DOMAINS(
     "ItemTest", "ObjectConfigPreservesDamageLightingPresenceAndErrorOrder", [](GameTest& fixture) {
-        auto originalDatabase = fixture.root().object_database();
+        auto originalDatabase = fixture.root().content().get<ObjectDatabase>();
         ASSERT_TRUE(originalDatabase);
         auto original = (*originalDatabase)->get_config("perfectlygenericitem");
         ASSERT_TRUE(original) << original.error().what();
@@ -5492,7 +5494,7 @@ const GameTestRegistration OBJECT_CONFIG_DOMAINS(
         settings.includeUGC = false;
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto database = (*root)->object_database();
+        auto database = (*root)->content().get<ObjectDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         for (auto const& test : cases) {
             SCOPED_TRACE(test.name);
@@ -5740,7 +5742,7 @@ const GameTestRegistration ITEM_DESCRIPTOR_LEGACY_JSON(
 
 const GameTestRegistration ITEM_DESCRIPTOR_LARGE_COUNT(
     "ItemTest", "ItemDescriptorLargeCountRoundTripsThroughJsonDiskAndWire", [](GameTest& fixture) {
-        auto versions = fixture.root().versioning_database();
+        auto versions = fixture.root().content().get<VersioningDatabase>();
         if (!fixture.check(bool(versions), "load item versioning database"))
             return;
         for (auto count :
@@ -5782,7 +5784,7 @@ const GameTestRegistration ITEM_DESCRIPTOR_LARGE_COUNT(
 
 const GameTestRegistration ITEM_DESCRIPTOR_DISK_ENVELOPE(
     "ItemTest", "ItemDescriptorDiskEnvelopePreservesEmptyStates", [](GameTest& fixture) {
-        auto versions = fixture.root().versioning_database();
+        auto versions = fixture.root().content().get<VersioningDatabase>();
         if (!fixture.check(bool(versions), "load item versioning database"))
             return;
         Json const parameters = JsonObject{{"keep", 17}};
@@ -5900,7 +5902,7 @@ const GameTestRegistration ITEM_DROP_AGING_REPLACEMENT(
         if (!fixture.check(bool(createdRoot), "load the isolated item assets"))
             return;
         auto& root = **createdRoot;
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         auto config = root.configuration();
         auto storage = File::ephemeral_file(root.random());
         if (!fixture.check(database && config && storage,
@@ -5992,7 +5994,7 @@ const GameTestRegistration ITEM_DROP_REPLICA_REPLACEMENT(
         if (!fixture.check(bool(isolated), "create isolated catalog for deliberate load failures"))
             return;
         auto& root = **isolated;
-        auto database = root.item_database();
+        auto database = root.content().get<ItemDatabase>();
         auto storage = File::ephemeral_file(root.random());
         if (!fixture.check(database && storage,
                            "open native item database and ephemeral world storage"))

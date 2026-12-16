@@ -86,7 +86,7 @@ const GameTestRegistration
         ASSERT_TRUE(world) << world.error().what();
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
 
-        auto objects = root.object_database();
+        auto objects = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects);
         auto object = (*objects)->create_object("stoneteleporter",
                                                 JsonObject{{"scripts", JsonArray{}},
@@ -105,7 +105,7 @@ const GameTestRegistration
         expect_action(**object, request, InteractActionType::Message,
                       JsonArray{37, JsonArray{3, 4}});
 
-        auto npcs = root.npc_database();
+        auto npcs = root.content().get<NpcDatabase>();
         ASSERT_TRUE(npcs);
         auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
         ASSERT_TRUE(villager) << villager.error().what();
@@ -116,7 +116,7 @@ const GameTestRegistration
         auto releaseNpc = make_scope_exit([&] { EXPECT_TRUE((*npc)->uninit()); });
         expect_actor_script(**npc, **npc, 2);
 
-        auto monsters = root.monster_database();
+        auto monsters = root.content().get<MonsterDatabase>();
         ASSERT_TRUE(monsters);
         auto poptop =
             (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
@@ -243,19 +243,21 @@ const GameTestRegistration VEHICLE_CONTROL(
         ASSERT_TRUE((*vehicle)->lounge_control(0, LoungeControl::Up));
         ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{"Right"}}));
         expectLua("return vehicle.controlHeld('a', 'Right') and vehicle.controlHeld('a', 'Jump') "
-                   "and vehicle.controlHeld('a', 'Up') and not vehicle.shiftingHeld('a')", true);
+                  "and vehicle.controlHeld('a', 'Up') and not vehicle.shiftingHeld('a')",
+                  true);
         ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{}}));
         expectLua("return not vehicle.controlHeld('a', 'Right') "
-                   "and vehicle.controlHeld('a', 'Jump') and vehicle.controlHeld('b', 'Jump') "
-                   "and vehicle.controlHeld('a', 'Up')", true);
+                  "and vehicle.controlHeld('a', 'Jump') and vehicle.controlHeld('b', 'Jump') "
+                  "and vehicle.controlHeld('a', 'Up')",
+                  true);
         ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_off", {0, "Jump"}));
         ASSERT_TRUE((*vehicle)->receive_message(SECOND, "control_off", {0, "AltFire"}));
         expectLua("return vehicle.controlHeld('a', 'Jump') or vehicle.controlHeld('a', 'AltFire')",
-                   false);
+                  false);
 
-        ASSERT_TRUE((*vehicle)->eval_script(
-            "message.setHandler('WireProbe', function(name, isLocal, arg) "
-            "return {name, isLocal, arg} end)"));
+        ASSERT_TRUE(
+            (*vehicle)->eval_script("message.setHandler('WireProbe', function(name, isLocal, arg) "
+                                    "return {name, isLocal, arg} end)"));
         auto custom = (*vehicle)->receive_message(SERVER_CONNECTION_ID, "WireProbe", {42});
         ASSERT_TRUE(custom) << custom.error().what();
         ASSERT_TRUE(*custom && std::holds_alternative<Json>(**custom));
@@ -269,25 +271,28 @@ const GameTestRegistration VEHICLE_CONTROL(
         expectLua("return vehicle.controlHeld('a', 'Up')", false);
         EXPECT_FALSE((*vehicle)->receive_message(FIRST, "control_all",
                                                  {0, JsonArray{"Left", "NotAControl"}}));
-        EXPECT_FALSE((*vehicle)->receive_message(
-            FIRST, "control_all", {0, JsonArray{"Left", Json(std::string("Jump\xff"))}}));
-        EXPECT_FALSE((*vehicle)->receive_message(
-            FIRST, String(std::string("control_all_\xff")), {0, JsonArray{"Left"}}));
+        EXPECT_FALSE(
+            (*vehicle)->receive_message(FIRST, "control_all",
+                                        {0, JsonArray{"Left", Json(std::string("Jump\xff"))}}));
+        EXPECT_FALSE((*vehicle)->receive_message(FIRST, String(std::string("control_all_\xff")),
+                                                 {0, JsonArray{"Left"}}));
 
         expectLua("return vehicle.controlHeld('a', 'Right') "
-                   "and not vehicle.controlHeld('a', 'Left')", true);
+                  "and not vehicle.controlHeld('a', 'Left')",
+                  true);
         ASSERT_TRUE((*vehicle)->receive_message(SECOND, "AiM", {0, 12, 34}));
         EXPECT_FALSE((*vehicle)->receive_message(FIRST, "aim", {0, 99, "invalid"}));
         expectLua("local aim = vehicle.aimPosition('a'); return aim[1] == 12 and aim[2] == 34",
-                   true);
+                  true);
         // The rejected packets did not extend FIRST's lease. SECOND's valid aim did.
         ASSERT_TRUE((*vehicle)->update(timeStep, 2));
         expectLua("return not vehicle.controlHeld('a', 'Right') "
-                   "and not vehicle.controlHeld('b', 'Jump') and vehicle.controlHeld('a', 'Down')",
-                   true);
+                  "and not vehicle.controlHeld('b', 'Jump') and vehicle.controlHeld('a', 'Down')",
+                  true);
         ASSERT_TRUE((*vehicle)->receive_message(FIRST, "control_all", {0, JsonArray{"Left"}}));
         expectLua("return vehicle.controlHeld('a', 'Left') "
-                   "and not vehicle.controlHeld('a', 'Right')", true);
+                  "and not vehicle.controlHeld('a', 'Right')",
+                  true);
     });
 
 const GameTestRegistration ENTITY_DISK_REPAIR(
@@ -295,8 +300,9 @@ const GameTestRegistration ENTITY_DISK_REPAIR(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = make_entity_asset_root(fixture, *directory, {
-            {"_metadata", R"({
+        auto root = make_entity_asset_root(fixture, *directory,
+                                           {
+                                               {"_metadata", R"({
     "name":"entity_disk_repair_fixture",
     "errorHandlers":{
       "monster":["/entity-disk-repair.lua"],
@@ -304,7 +310,7 @@ const GameTestRegistration ENTITY_DISK_REPAIR(
       "vehicle":["/entity-disk-repair.lua"]
     }
   })"},
-            {"entity-disk-repair.lua", R"(
+                                               {"entity-disk-repair.lua", R"(
     function error(store, message)
       assert(message:find("scriptStorage", 1, true), message)
       local state = store.state or store
@@ -312,19 +318,19 @@ const GameTestRegistration ENTITY_DISK_REPAIR(
       return store
     end
   )"},
-            {"entity-disk-repair.vehicle", R"({
+                                               {"entity-disk-repair.vehicle", R"({
     "name":"entity-disk-repair-vehicle", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
     "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
     "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
   })"},
-        });
+                                           });
         ASSERT_TRUE(root) << root.error().what();
 
         auto removeScriptStorage = [](Json const& state) { return state.erase("scriptStorage"); };
         auto scriptStorage = [](Json const& state) { return state.get("scriptStorage"); };
         Json restoredStorage = JsonObject{{"repairMarker", "restored"}};
 
-        auto monsters = (*root)->monster_database();
+        auto monsters = (*root)->content().get<MonsterDatabase>();
         ASSERT_TRUE(monsters) << monsters.error().what();
         auto poptop =
             (*monsters)->monster_variant("poptop", 1234, JsonObject{{"scripts", JsonArray{}}});
@@ -341,7 +347,7 @@ const GameTestRegistration ENTITY_DISK_REPAIR(
         EXPECT_EQ((*restoredMonster)->position(), monsterPosition);
         EXPECT_EQ((*restoredMonster)->disk_store().and_then(scriptStorage), restoredStorage);
 
-        auto npcs = (*root)->npc_database();
+        auto npcs = (*root)->content().get<NpcDatabase>();
         ASSERT_TRUE(npcs) << npcs.error().what();
         auto villager = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
         ASSERT_TRUE(villager) << villager.error().what();
@@ -357,7 +363,7 @@ const GameTestRegistration ENTITY_DISK_REPAIR(
         EXPECT_EQ((*restoredNpc)->position(), npcPosition);
         EXPECT_EQ((*restoredNpc)->disk_store().and_then(scriptStorage), restoredStorage);
 
-        auto vehicles = (*root)->vehicle_database();
+        auto vehicles = (*root)->content().get<VehicleDatabase>();
         ASSERT_TRUE(vehicles) << vehicles.error().what();
         auto vehicle = (*vehicles)->create("entity-disk-repair-vehicle", JsonObject{});
         ASSERT_TRUE(vehicle) << vehicle.error().what();
@@ -377,15 +383,20 @@ const GameTestRegistration ENTITY_DISK_REPAIR(
     });
 
 const GameTestRegistration VEHICLE_DUPLICATE(
-    "InteractionEntities", "VehicleCatalogDuplicateReportsSecondScannedAsset", [](GameTest& fixture) {
+    "InteractionEntities", "VehicleCatalogDuplicateReportsSecondScannedAsset",
+    [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = make_entity_asset_root(fixture, *directory, {
-            {"_metadata", R"({"name":"vehicle_duplicate_fixture"})"},
-            {"vehicle-duplicate-probe/a.vehicle", R"({"name":"vehicle-duplicate-probe"})"},
-            {"vehicle-duplicate-probe/b.vehicle", R"({"name":"vehicle-duplicate-probe"})"},
-        });
+        auto root =
+            make_entity_asset_root(fixture, *directory,
+                                   {
+                                       {"_metadata", R"({"name":"vehicle_duplicate_fixture"})"},
+                                       {"vehicle-duplicate-probe/a.vehicle",
+                                        R"({"name":"vehicle-duplicate-probe"})"},
+                                       {"vehicle-duplicate-probe/b.vehicle",
+                                        R"({"name":"vehicle-duplicate-probe"})"},
+                                   });
         ASSERT_TRUE(root) << root.error().what();
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
@@ -393,15 +404,15 @@ const GameTestRegistration VEHICLE_DUPLICATE(
         ASSERT_TRUE(files) << files.error().what();
         // The extension index, not filename order, determines which declaration is rejected.
         auto duplicates = files->get() | std::views::filter([](auto const& file) {
-            return file.string() == "/vehicle-duplicate-probe/a.vehicle" ||
-                   file.string() == "/vehicle-duplicate-probe/b.vehicle";
-        });
+                              return file.string() == "/vehicle-duplicate-probe/a.vehicle" ||
+                                     file.string() == "/vehicle-duplicate-probe/b.vehicle";
+                          });
         auto first = duplicates.begin();
         ASSERT_TRUE(first != duplicates.end());
         auto second = std::next(first);
         ASSERT_TRUE(second != duplicates.end());
 
-        auto catalog = (*root)->vehicle_database();
+        auto catalog = (*root)->content().get<VehicleDatabase>();
         ASSERT_FALSE(catalog);
         auto const& diagnostic = *catalog.error().diagnostic_summary();
         EXPECT_EQ(diagnostic.asset, second->string().utf8()) << catalog.error().what();
@@ -412,28 +423,31 @@ const GameTestRegistration VEHICLE_DUPLICATE(
     });
 
 const GameTestRegistration VEHICLE_RELATIVE_ASSETS(
-    "InteractionEntities", "VehicleCatalogResolvesRelativeScriptAndAnimation", [](GameTest& fixture) {
+    "InteractionEntities", "VehicleCatalogResolvesRelativeScriptAndAnimation",
+    [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = make_entity_asset_root(fixture, *directory, {
-            {"vehicle-relative-probe/catalog/drive.vehicle", R"({
+        auto root =
+            make_entity_asset_root(fixture, *directory,
+                                   {
+                                       {"vehicle-relative-probe/catalog/drive.vehicle", R"({
     "name":"vehicle-relative-probe", "script":"scripts/drive.lua", "boundBox":[-1,-1,1,1],
     "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
     "animation":"anim/drive.animation"
   })"},
-            {"vehicle-relative-probe/catalog/scripts/drive.lua", R"(
+                                       {"vehicle-relative-probe/catalog/scripts/drive.lua", R"(
     function onInteraction()
       local mount = animator.partPoint("body", "mount")
       return {"Message", {"relative-script", mount[1], mount[2]}}
     end
   )"},
-            {"vehicle-relative-probe/catalog/anim/drive.animation", R"({
+                                       {"vehicle-relative-probe/catalog/anim/drive.animation", R"({
     "animatedParts":{"stateTypes":{},"parts":{"body":{"properties":{"mount":[3,-2]}}}}
   })"},
-        });
+                                   });
         ASSERT_TRUE(root) << root.error().what();
-        auto vehicles = (*root)->vehicle_database();
+        auto vehicles = (*root)->content().get<VehicleDatabase>();
         ASSERT_TRUE(vehicles) << vehicles.error().what();
         auto vehicle = (*vehicles)->create("vehicle-relative-probe");
         ASSERT_TRUE(vehicle) << vehicle.error().what();
@@ -453,12 +467,13 @@ const GameTestRegistration VEHICLE_TYPE_REPAIR(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = make_entity_asset_root(fixture, *directory, {
-            {"_metadata", R"({
+        auto root = make_entity_asset_root(fixture, *directory,
+                                           {
+                                               {"_metadata", R"({
     "name":"vehicle_type_repair_fixture",
     "errorHandlers":{"vehicle":["/vehicle-type-repair.lua"]}
   })"},
-            {"vehicle-type-repair.lua", R"(
+                                               {"vehicle-type-repair.lua", R"(
     function error(store, message)
       assert(message:find("scriptStorage", 1, true), message)
       assert(store.name == "vehicle-before-repair" and store.dynamicConfig.name == "old-shadow")
@@ -470,30 +485,30 @@ const GameTestRegistration VEHICLE_TYPE_REPAIR(
       return store
     end
   )"},
-            {"vehicle-before-repair.vehicle", R"({
+                                               {"vehicle-before-repair.vehicle", R"({
     "name":"vehicle-before-repair", "script":"/scripts/util.lua", "boundBox":[-1,-1,1,1],
     "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
     "persistent":true, "interactive":false,
     "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
   })"},
-            {"vehicle-after-repair.vehicle", R"({
+                                               {"vehicle-after-repair.vehicle", R"({
     "name":"vehicle-after-repair", "script":"/scripts/util.lua", "boundBox":[-2,-3,4,5],
     "slaveControlTimeout":1, "slaveControlHeartbeat":1, "movementSettings":{},
     "interactive":false, "animation":{"animatedParts":{"stateTypes":{},"parts":{}}}
   })"},
-        });
+                                           });
         ASSERT_TRUE(root) << root.error().what();
-        auto vehicles = (*root)->vehicle_database();
+        auto vehicles = (*root)->content().get<VehicleDatabase>();
         ASSERT_TRUE(vehicles) << vehicles.error().what();
-        auto source = (*vehicles)->create("vehicle-before-repair", JsonObject{{"name", "old-shadow"}});
+        auto source =
+            (*vehicles)->create("vehicle-before-repair", JsonObject{{"name", "old-shadow"}});
         ASSERT_TRUE(source) << source.error().what();
         (*source)->set_position({57.5f, 67.25f});
         auto original = (*vehicles)->disk_store(**source);
         ASSERT_TRUE(original) << original.error().what();
         // The load applies movement, damage team and persistence before reading scriptStorage.
-        auto state = original->get("state").and_then([](Json const& value) {
-            return value.erase("scriptStorage");
-        });
+        auto state = original->get("state").and_then(
+            [](Json const& value) { return value.erase("scriptStorage"); });
         ASSERT_TRUE(state) << state.error().what();
         auto broken = original->set("state", std::move(*state));
         ASSERT_TRUE(broken) << broken.error().what();
@@ -517,13 +532,14 @@ const GameTestRegistration VEHICLE_TYPE_REPAIR(
         EXPECT_EQ(stored->get("dynamicConfig"), repairedConfig);
         auto storedState = stored->get("state");
         ASSERT_TRUE(storedState) << storedState.error().what();
-        EXPECT_EQ(storedState->get("scriptStorage"), Json(JsonObject{{"repairMarker", "switched"}}));
+        EXPECT_EQ(storedState->get("scriptStorage"),
+                  Json(JsonObject{{"repairMarker", "switched"}}));
         auto diskReload = (*vehicles)->disk_load(*stored);
         ASSERT_TRUE(diskReload) << diskReload.error().what();
         expectReplacement(**diskReload);
         EXPECT_EQ((*vehicles)->disk_store(**diskReload), *stored);
 
-        auto factory = (*root)->entity_factory();
+        auto factory = (*root)->content().get<EntityFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         NetCompatibilityRules rules;
         auto network = (*factory)->net_store_entity(*repaired, rules);

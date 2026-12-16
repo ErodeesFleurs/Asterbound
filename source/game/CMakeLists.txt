@@ -31,6 +31,25 @@ target_include_directories(star_simulation_boundary PRIVATE
 target_link_libraries(star_simulation_boundary PUBLIC star_base_modules star_game_types PRIVATE star_build_config)
 set_target_properties(star_simulation_boundary PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
+# Compile the contracts without access to Root or game catalogs. A reverse
+# import is a module dependency error, not a convention checked by name.
+add_library(star_content_contracts STATIC
+    StarPersistenceRuntime.cpp
+    StarModStorage.cpp)
+target_sources(star_content_contracts PUBLIC FILE_SET CXX_MODULES FILES
+    StarResourceGraph.cppm
+    StarResourceLoader.cppm
+    StarContentRuntime.cppm
+    StarPersistenceRuntime.cppm
+    StarModStorage.cppm)
+target_include_directories(star_content_contracts PRIVATE
+    ${STAR_EXTERN_INCLUDES}
+    ${STAR_CORE_INCLUDES}
+    ${STAR_BASE_INCLUDES}
+    ${STAR_GAME_INCLUDES})
+target_link_libraries(star_content_contracts PUBLIC star_base_modules PRIVATE star_build_config)
+set_target_properties(star_content_contracts PROPERTIES CXX_SCAN_FOR_MODULES ON)
+
 add_library (star_game_module_interfaces OBJECT)
 target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
     StarMessageTypes.cppm
@@ -74,11 +93,7 @@ target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
     StarWorldClientThread.cppm
     StarTileSectorArray.cppm
     StarDungeonGenerator.cppm
-    StarResourceGraph.cppm
-    StarResourceLoader.cppm
-    StarContentRuntime.cppm
     StarRoot.cppm
-    StarModStorage.cppm
     StarRootLoader.cppm
     scripting/StarEntityLuaBindings.cppm
     scripting/StarMovementControllerLuaBindings.cppm
@@ -312,7 +327,7 @@ target_include_directories (star_game_module_interfaces PRIVATE
     ${STAR_GAME_INCLUDES}
   )
 target_link_libraries (star_game_module_interfaces PUBLIC
-    star_base_modules star_platform_modules star_game_types star_simulation_boundary
+    star_base_modules star_platform_modules star_game_types star_simulation_boundary star_content_contracts
     PRIVATE star_modules star_build_config)
 
 # Keep implementation template instantiations out of interface BMIs.
@@ -340,7 +355,6 @@ add_library (star_game_modules STATIC
     StarContentRuntime.cpp
     StarResourceLoader.cpp
     StarRoot.cpp
-    StarModStorage.cpp
     StarProjectile.cpp
     StarPlayer.cpp
     StarPlant.cpp

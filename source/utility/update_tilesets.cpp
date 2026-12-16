@@ -93,7 +93,7 @@ Vec3B const SOURCE_LIQUID_BORDER_COLOR(0x80, 0x80, 0x00);
 
 [[nodiscard]]
 std::expected<void, StarException> scan_materials(Root& root, TilesetUpdater& updater) {
-    auto materialsResult = root.material_database();
+    auto materialsResult = root.content().get<MaterialDatabase>();
     if (!materialsResult)
         return std::unexpected(std::move(materialsResult.error()));
     auto const& materials = **materialsResult;
@@ -170,7 +170,7 @@ std::expected<StringSet, StarException> categorize_object(Root& root, String con
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto objects = root.object_database();
+    auto objects = root.content().get<ObjectDatabase>();
     if (!objects)
         return std::unexpected(std::move(objects.error()));
     auto defaults = (*assets)->json("/objects/defaultCategories.config");
@@ -238,7 +238,7 @@ define_object_orientation(Root& root, TilesetUpdater& updater, String const& obj
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto assets = *assetsResult;
-    auto objectsResult = root.object_database();
+    auto objectsResult = root.content().get<ObjectDatabase>();
     if (!objectsResult)
         return std::unexpected(std::move(objectsResult.error()));
     auto objects = *objectsResult;
@@ -342,7 +342,7 @@ define_object_orientation(Root& root, TilesetUpdater& updater, String const& obj
 
 [[nodiscard]]
 std::expected<void, StarException> scan_objects(Root& root, TilesetUpdater& updater) {
-    auto objects = root.object_database();
+    auto objects = root.content().get<ObjectDatabase>();
     if (!objects)
         return std::unexpected(std::move(objects.error()));
     for (String const& objectName : (*objects)->all_objects()) {
@@ -375,7 +375,7 @@ std::expected<void, StarException> scan_objects(Root& root, TilesetUpdater& upda
 
 [[nodiscard]]
 std::expected<void, StarException> scan_liquids(Root& root, TilesetUpdater& updater) {
-    auto liquids = root.liquids_database();
+    auto liquids = root.content().get<LiquidsDatabase>();
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
     auto assets = root.assets();

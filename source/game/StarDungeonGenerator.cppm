@@ -1,5 +1,6 @@
 module;
 import std;
+import star.resource_graph;
 import star.string;
 import star.list;
 import star.map;
@@ -868,7 +869,7 @@ public:
         return root_;
     }
     [[nodiscard]] static std::expected<std::shared_ptr<DungeonDefinitions>, StarException>
-    create(Root& root);
+    create(ResourceInputs<DungeonDefinitions> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinition const>, StarException>
     get(String const& name) const;

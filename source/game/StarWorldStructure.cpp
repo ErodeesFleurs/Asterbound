@@ -146,8 +146,10 @@ read_block_key(Json const& config, MaterialDatabase const& materials) {
     auto objectName = config.get_string("object", "");
     if (!objectName)
         return std::unexpected(std::move(objectName.error()));
-    auto objectDirection = config.get_string("objectDirection", "left").and_then(
-        [](String const& name) { return enum_value<DIRECTION_NAMES>(name); });
+    auto objectDirection =
+        config.get_string("objectDirection", "left").and_then([](String const& name) {
+            return enum_value<DIRECTION_NAMES>(name);
+        });
     if (!objectDirection)
         return std::unexpected(std::move(objectDirection.error()));
     auto objectParameters = read_object_or_empty(config, "objectParameters");
@@ -166,12 +168,12 @@ read_block_key(Json const& config, MaterialDatabase const& materials) {
             return std::unexpected(std::move(parsed.error()));
         flags = std::move(*parsed);
     }
-    auto foregroundColor = read_material_field(config, "foregroundMatColor",
-                                               DEFAULT_MATERIAL_COLOR_VARIANT);
+    auto foregroundColor =
+        read_material_field(config, "foregroundMatColor", DEFAULT_MATERIAL_COLOR_VARIANT);
     if (!foregroundColor)
         return std::unexpected(std::move(foregroundColor.error()));
-    auto backgroundColor = read_material_field(config, "backgroundMatColor",
-                                               DEFAULT_MATERIAL_COLOR_VARIANT);
+    auto backgroundColor =
+        read_material_field(config, "backgroundMatColor", DEFAULT_MATERIAL_COLOR_VARIANT);
     if (!backgroundColor)
         return std::unexpected(std::move(backgroundColor.error()));
     auto foregroundHue = read_material_field(config, "foregroundMatHue", MaterialHue{0});
@@ -184,27 +186,26 @@ read_block_key(Json const& config, MaterialDatabase const& materials) {
     auto color = config.get("value").and_then(block_key_color);
     if (!color)
         return std::unexpected(std::move(color.error()));
-    return std::pair{
-        color->to_rgba(),
-        BlockKey{.foreground = {.materialId = *foregroundMat,
-                                .modId = *foregroundMod,
-                                .color = *foregroundColor,
-                                .hue = *foregroundHue,
-                                .enabled = *foregroundBlock,
-                                .residual = *foregroundResidual},
-                 .background = {.materialId = *backgroundMat,
-                                .modId = *backgroundMod,
-                                .color = *backgroundColor,
-                                .hue = *backgroundHue,
-                                .enabled = *backgroundBlock,
-                                .residual = *backgroundResidual},
-                 .object = {.position = {},
-                            .name = std::move(*objectName),
-                            .direction = *objectDirection,
-                            .parameters = std::move(*objectParameters),
-                            .residual = *objectResidual},
-                 .flags = std::move(flags),
-                 .anchor = *anchor}};
+    return std::pair{color->to_rgba(),
+                     BlockKey{.foreground = {.materialId = *foregroundMat,
+                                             .modId = *foregroundMod,
+                                             .color = *foregroundColor,
+                                             .hue = *foregroundHue,
+                                             .enabled = *foregroundBlock,
+                                             .residual = *foregroundResidual},
+                              .background = {.materialId = *backgroundMat,
+                                             .modId = *backgroundMod,
+                                             .color = *backgroundColor,
+                                             .hue = *backgroundHue,
+                                             .enabled = *backgroundBlock,
+                                             .residual = *backgroundResidual},
+                              .object = {.position = {},
+                                         .name = std::move(*objectName),
+                                         .direction = *objectDirection,
+                                         .parameters = std::move(*objectParameters),
+                                         .residual = *objectResidual},
+                              .flags = std::move(flags),
+                              .anchor = *anchor}};
 }
 
 }  // namespace
@@ -217,7 +218,7 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto imageMetadata = root.image_metadata_database();
+    auto imageMetadata = root.content().get<ImageMetadataDatabase>();
     if (!imageMetadata)
         return std::unexpected(std::move(imageMetadata.error()));
     auto settings = (*assets)->json(configPath);
@@ -278,7 +279,7 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
         blockPosition = *position;
     }
 
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     HashMap<Vec4B, BlockKey> blockKeys;
@@ -412,8 +413,9 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Json const& 
         auto name = value.get_string("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto direction = value.get_string("direction").and_then(
-            [](String const& name) { return enum_value<DIRECTION_NAMES>(name); });
+        auto direction = value.get_string("direction").and_then([](String const& name) {
+            return enum_value<DIRECTION_NAMES>(name);
+        });
         if (!direction)
             return std::unexpected(std::move(direction.error()));
         auto parameters = value.get("parameters", {});

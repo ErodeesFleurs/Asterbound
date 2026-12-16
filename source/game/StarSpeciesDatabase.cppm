@@ -11,9 +11,12 @@ import star.item_descriptor;
 import star.humanoid;
 import star.status_types;
 import star.lua_root;
+import star.resource_graph;
 
 namespace Star {
 
+class Assets;
+class ContentRuntime;
 class Root;
 class ItemDatabase;
 class SpeciesDatabase;
@@ -67,9 +70,9 @@ class SpeciesDefinition {
         explicit ConstructionKey() = default;
     };
 public:
-    SpeciesDefinition(ConstructionKey, Root& root) : root_(root) {}
+    SpeciesDefinition(ConstructionKey, ContentRuntime& content) : content_(content) {}
     [[nodiscard]] static std::expected<std::shared_ptr<SpeciesDefinition const>, StarException>
-    create(Root& root, Json const& config);
+    create(ContentRuntime& content, Assets const& assets, Json const& config);
 
     // Borrowed values remain valid while this definition is owned.
     Json const& config() const;
@@ -88,8 +91,11 @@ public:
 
     SpeciesCharCreationTooltip const& tooltip() const;
 private:
-    [[nodiscard]] std::expected<void, StarException> init_(Json const& config);
-    Root& root_;
+    [[nodiscard]] std::expected<void, StarException> init_(Assets const& assets,
+                                                           Json const& config);
+    [[nodiscard]] std::expected<Json, StarException>
+    read_humanoid_config_(Assets const& assets) const;
+    ContentRuntime& content_;
     String kind_;
     SpeciesCharCreationTooltip tooltip_;
     Json config_;
@@ -121,7 +127,7 @@ public:
         : root_(root),
           luaRoot_(std::move(luaRoot)) {}
     [[nodiscard]] static std::expected<std::shared_ptr<SpeciesDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<SpeciesDatabase> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<std::shared_ptr<SpeciesDefinition const>, StarException>
     species(String const& kind) const;

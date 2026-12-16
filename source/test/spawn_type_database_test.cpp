@@ -11,6 +11,7 @@ import star.logging;
 import star.map;
 import star.random;
 import star.root;
+import star.material_database;
 import star.spawn_type_database;
 import star.string;
 import star.unicode;
@@ -334,10 +335,10 @@ const GameTestRegistration BIOME_GROUPS(
         auto root = Root::create(std::move(settings));
         if (!checked(test, root, "open root with biome fixtures"))
             return;
-        auto biomes = (*root)->biome_database();
+        auto biomes = (*root)->content().get<BiomeDatabase>();
         if (!checked(test, biomes, "load native biome catalog"))
             return;
-        if (!checked(test, (*root)->material_database(),
+        if (!checked(test, (*root)->content().get<MaterialDatabase>(),
                      "warm material dependencies before checking gameplay RNG"))
             return;
 
@@ -427,7 +428,7 @@ const GameTestRegistration BIOME_GROUPS(
                         Star::format("used malformed group reports its asset: {}", reason)))
             return;
         auto expectCommon = [&](String const& name) {
-            biomes = (*root)->biome_database();
+            biomes = (*root)->content().get<BiomeDatabase>();
             if (!checked(test, biomes, "acquire current biome catalog"))
                 return;
             auto generated = (*biomes)->create_biome("spawn-audit-common", 42, 32, 1);

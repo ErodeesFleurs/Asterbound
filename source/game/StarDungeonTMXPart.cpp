@@ -492,7 +492,7 @@ std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json c
         if (!path)
             return std::unexpected(std::move(path.error()));
         if (!database) {
-            auto loaded = root.tileset_database();
+            auto loaded = root.content().get<TilesetDatabase>();
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
             database = std::move(*loaded);

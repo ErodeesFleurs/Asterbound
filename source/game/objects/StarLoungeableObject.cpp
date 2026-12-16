@@ -73,6 +73,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 
 import star.loungeable_object;
 import star.object_database;
@@ -109,7 +110,7 @@ std::expected<void, StarException> LoungeableObject::render(RenderCallback& rend
         auto lounging = std::move(*loungingResult);
         if (!lounging.empty()) {
             if (auto orientation = current_orientation()) {
-                auto metadataResult = root().image_metadata_database();
+                auto metadataResult = root().content().get<ImageMetadataDatabase>();
                 if (!metadataResult)
                     return std::unexpected(std::move(metadataResult.error()));
                 auto metadata = std::move(*metadataResult);

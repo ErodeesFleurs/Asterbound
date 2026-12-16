@@ -207,7 +207,7 @@ UniverseClient::create(Root& root, std::shared_ptr<PlayerStorage> playerStorage,
         return std::unexpected(std::move(luaRootResult.error()));
     auto luaRoot = std::move(*luaRootResult);
     client->luaRoot_ = std::move(luaRoot);
-    auto reset = client->reset_();
+    auto reset = client->reset_(binding.snapshot());
     if (!reset)
         return std::unexpected(std::move(reset.error()));
     return client;
@@ -290,12 +290,12 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                         String const& account, String const& password, bool const& forceLegacy) {
     auto binding = root_.content().pin();
     auto joined = [&]() -> std::expected<std::optional<String>, StarException> {
-        auto assetsResult = root_.assets();
+        auto assetsResult = binding.snapshot().get<Assets>();
         if (!assetsResult)
             return std::unexpected(std::move(assetsResult.error()));
         auto assets = std::move(*assetsResult);
         auto initialInput = mainPlayer_ ? mainPlayer_->input() : std::nullopt;
-        auto operation1 = reset_();
+        auto operation1 = reset_(binding.snapshot());
         if (!operation1)
             return std::unexpected(std::move(operation1.error()));
         disconnectReason_.reset();
@@ -535,7 +535,7 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
         return String("Join failed! Expected ConnectSuccess/Failure, but none received");
     }();
     if (!joined && (connection_ || worldClient_ || clientContext_)) {
-        auto cleared = reset_();
+        auto cleared = reset_(binding.snapshot());
         if (!cleared)
             return std::unexpected(joined.error().with_context(
                 Star::format("Error rolling back universe connection: {}",
@@ -556,7 +556,7 @@ std::expected<void, StarException> UniverseClient::disconnect() {
     auto retired = make_scope_exit([&] { retiringSession_ = false; });
     stop_sub_world_admission_();
     auto drained = [&]() -> std::expected<void, StarException> {
-        auto assetsResult = root_.assets();
+        auto assetsResult = binding.snapshot().get<Assets>();
         if (!assetsResult)
             return std::unexpected(std::move(assetsResult.error()));
         auto assets = std::move(*assetsResult);
@@ -591,14 +591,14 @@ std::expected<void, StarException> UniverseClient::disconnect() {
             if (!packetsResult)
                 return std::unexpected(std::move(packetsResult.error()));
             auto packets = std::move(*packetsResult);
-            auto operation20 = handle_packets_(packets);
+            auto operation20 = handle_packets_(binding.snapshot(), packets);
             if (!operation20)
                 return std::unexpected(std::move(operation20.error()));
         }
         return {};
     }();
     root_.timing().set_time_scale(1.0f);
-    auto cleared = reset_();
+    auto cleared = reset_(binding.snapshot());
     if (mainPlayer_)
         mainPlayer_->set_universe_client(std::nullopt);
     mainPlayer_.reset();
@@ -635,7 +635,7 @@ std::shared_ptr<SystemWorldClient> UniverseClient::system_world_client() const {
 
 std::expected<void, StarException> UniverseClient::update(float dt) {
     auto binding = root_.content().pin();
-    auto assetsResult = root_.assets();
+    auto assetsResult = binding.snapshot().get<Assets>();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto assets = std::move(*assetsResult);
@@ -742,13 +742,13 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
         if (!packetsResult)
             return std::unexpected(std::move(packetsResult.error()));
         auto packets = std::move(*packetsResult);
-        return handle_packets_(packets);
+        return handle_packets_(binding.snapshot(), packets);
     }();
     if (!handled) {
         auto logged =
             root_.logger().error_exception("Exception caught handling incoming server packets",
                                            ExceptionDiagnostic(handled.error()));
-        auto cleared = reset_();
+        auto cleared = reset_(binding.snapshot());
         if (!disconnectReason_)
             disconnectReason_ = "Exception caught handling incoming server packets, check log";
         if (!logged) {
@@ -1001,7 +1001,7 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
                             Star::format("^cyan;{}^reset; ({:4.3f} kB/s)", *typeName,
                                          float(stats->worstPacketSize) / 1000.f));
     }
-    return process_character_requests_();
+    return process_character_requests_(binding.snapshot());
 }
 
 std::optional<BeamUpRule> UniverseClient::beam_up_rule() const {
@@ -1209,10 +1209,11 @@ UniverseClient::set_lua_callbacks(String const& groupName, LuaCallbacks const& c
 }
 
 std::expected<void, StarException> UniverseClient::restart_lua() {
+    auto binding = root_.content().pin();
     auto operation24 = luaRoot_->restart();
     if (!operation24)
         return std::unexpected(std::move(operation24.error()));
-    auto assetsResult = root_.assets();
+    auto assetsResult = binding.snapshot().get<Assets>();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto assets = std::move(*assetsResult);
@@ -1249,8 +1250,9 @@ std::expected<void, StarException> UniverseClient::restart_lua() {
 }
 
 std::expected<void, StarException> UniverseClient::start_lua_scripts() {
+    auto binding = root_.content().pin();
     auto started = [&]() -> std::expected<void, StarException> {
-        auto assetsResult = root_.assets();
+        auto assetsResult = binding.snapshot().get<Assets>();
         if (!assetsResult)
             return std::unexpected(std::move(assetsResult.error()));
         auto assets = std::move(*assetsResult);
@@ -1503,7 +1505,7 @@ UniverseClient::add_character_(Uuid const& uuid) {
 }
 
 std::expected<std::shared_ptr<Player>, StarException>
-UniverseClient::create_character_(CharacterCreation creation) {
+UniverseClient::create_character_(ContentSnapshot const& content, CharacterCreation creation) {
     if (!creation.identity.is_type(Json::Type::Object))
         return std::unexpected(StarException("Expected a humanoid identity object"));
     auto appearance = HumanoidIdentity::create(std::move(creation.identity));
@@ -1516,7 +1518,7 @@ UniverseClient::create_character_(CharacterCreation creation) {
             return std::unexpected(std::move(object.error()));
         properties = std::move(*object);
     }
-    auto factory = root_.player_factory();
+    auto factory = content.get<PlayerFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto created = (*factory)->create(creation.scriptContexts
@@ -1665,7 +1667,7 @@ UniverseClient::control_character_(std::shared_ptr<Player> const& player, bool r
 }
 
 std::expected<Json, StarException>
-UniverseClient::execute_character_request_(CharacterAction action) {
+UniverseClient::execute_character_request_(ContentSnapshot const& content, CharacterAction action) {
     if (!is_connected() || !worldClient_ || !worldClient_->in_world() || !mainPlayer_)
         return std::unexpected(StarException("Client world is unavailable"));
     if (changingCharacter_ || respawning_ || respawnWarped_ || warping_ || warpRequestPending_ ||
@@ -1676,7 +1678,7 @@ UniverseClient::execute_character_request_(CharacterAction action) {
     changingCharacter_ = true;
     auto completed = make_scope_exit([&] { changingCharacter_ = false; });
     if (auto creation = std::get_if<CharacterCreation>(&action)) {
-        auto created = create_character_(std::move(*creation));
+        auto created = create_character_(content, std::move(*creation));
         if (!created)
             return std::unexpected(std::move(created.error()));
         return character_state_(*created, true, false);
@@ -1733,7 +1735,8 @@ UniverseClient::execute_character_request_(CharacterAction action) {
     return std::unexpected(StarException("Unknown character operation"));
 }
 
-std::expected<void, StarException> UniverseClient::process_character_requests_() {
+std::expected<void, StarException>
+UniverseClient::process_character_requests_(ContentSnapshot const& content) {
     for (auto const& player : secondaryPlayers_) {
         if (player->in_world()) {
             if (auto processed = player->process_secondary_interactions(); !processed)
@@ -1771,7 +1774,7 @@ std::expected<void, StarException> UniverseClient::process_character_requests_()
             characterRequests_ = std::move(requests);
             return {};
         }
-        auto result = execute_character_request_(std::move(request.action));
+        auto result = execute_character_request_(content, std::move(request.action));
         if (handoff && worldClient_)
             worldClient_->cancel_main_player_handoff();
         auto replied = result
@@ -1841,6 +1844,7 @@ std::expected<bool, StarException> UniverseClient::reload_player(Json const& dat
     if (world->get().in_world() && world->get().main_player_handoff_pending())
         return std::unexpected(StarException(
             "World item transactions are pending; retry the character change after they finish"));
+    auto binding = root_.content().pin();
     if (playerReloadPreCallback_) {
         if (auto prepared = playerReloadPreCallback_(resetInterfaces); !prepared)
             return std::unexpected(std::move(prepared.error()));
@@ -1861,7 +1865,7 @@ std::expected<bool, StarException> UniverseClient::reload_player(Json const& dat
     bool loadAttempted = false;
     auto loaded = [&]() -> std::expected<void, StarException> {
         if (playerInWorld && showIndicator) {
-            auto database = root_.projectile_database();
+            auto database = binding.snapshot().get<ProjectileDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto config = (*database)->projectile_config("opensb:playerloading");
@@ -1937,6 +1941,7 @@ std::expected<bool, StarException> UniverseClient::switch_player(Uuid const& uui
     if (uuid == current)
         return false;
     if (auto data = playerStorage_->maybe_get_player_data(uuid)) {
+        auto binding = root_.content().pin();
         auto reloadedResult = [&]() -> std::expected<bool, StarException> {
             if (!mainPlayer_->is_temporary())
                 return reload_player(*data, uuid, true, true);
@@ -1950,14 +1955,15 @@ std::expected<bool, StarException> UniverseClient::switch_player(Uuid const& uui
             // An in-place disk load would give a temporary instance a saved identity.
             // Use the regular handoff to a distinct saved Player instead.
             auto operation = *active ? CharacterOperation::Control : CharacterOperation::Replace;
-            return execute_character_request_(CharacterSelection{operation, uuid})
+            return execute_character_request_(binding.snapshot(),
+                                              CharacterSelection{operation, uuid})
                 .transform([](Json const&) { return true; });
         }();
         if (!reloadedResult)
             return std::unexpected(std::move(reloadedResult.error()));
         auto reloaded = std::move(*reloadedResult);
         if (reloaded) {
-            auto assetsResult = root_.assets();
+            auto assetsResult = binding.snapshot().get<Assets>();
             if (!assetsResult)
                 return std::unexpected(std::move(assetsResult.error()));
             auto assets = std::move(*assetsResult);
@@ -2333,7 +2339,8 @@ void UniverseClient::set_pause_(bool pause) {
 }
 
 std::expected<void, StarException>
-UniverseClient::handle_packets_(List<std::shared_ptr<Packet>> const& packets) {
+UniverseClient::handle_packets_(ContentSnapshot const& content,
+                                List<std::shared_ptr<Packet>> const& packets) {
     for (auto const& packet : packets) {
         if (auto group = as_ref<ClientSubWorldPackets>(*packet);
             group && group->get().packets.size() == 1 && clientContext_ &&
@@ -2427,7 +2434,7 @@ UniverseClient::handle_packets_(List<std::shared_ptr<Packet>> const& packets) {
             } else if (auto time = as<UniverseTimeUpdatePacket>(packet)) {
                 universeClock_->set_time(time->universeTime);
             } else if (auto disconnect = as<ServerDisconnectPacket>(packet)) {
-                auto operation76 = reset_();
+                auto operation76 = reset_(content);
                 if (!operation76)
                     return std::unexpected(std::move(operation76.error()));
                 disconnectReason_ = disconnect->reason;
@@ -2707,7 +2714,7 @@ UniverseClient::persist_context_updates_(ClientContext& clientContext) {
     return {};
 }
 
-std::expected<void, StarException> UniverseClient::reset_() {
+std::expected<void, StarException> UniverseClient::reset_(ContentSnapshot const& content) {
     auto wasRetiring = std::exchange(retiringSession_, true);
     auto retired = make_scope_exit([&] { retiringSession_ = wasRetiring; });
     stop_sub_world_admission_();
@@ -2781,7 +2788,7 @@ std::expected<void, StarException> UniverseClient::reset_() {
     warpResultReceived_ = false;
     respawning_ = respawnWarped_ = false;
     auto timers = [&]() -> std::expected<void, StarException> {
-        auto assetsResult = root_.assets();
+        auto assetsResult = content.get<Assets>();
         if (!assetsResult)
             return std::unexpected(std::move(assetsResult.error()));
         auto assets = std::move(*assetsResult);

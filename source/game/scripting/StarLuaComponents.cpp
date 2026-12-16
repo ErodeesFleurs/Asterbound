@@ -60,6 +60,11 @@ LuaBaseComponent::~LuaBaseComponent() {
 Root& LuaBaseComponent::root() const {
     return root_;
 }
+
+ContentRuntime& LuaBaseComponent::content() const {
+    return root_.content();
+}
+
 StringList const& LuaBaseComponent::scripts() const {
     return scripts_;
 }
@@ -197,7 +202,7 @@ std::expected<bool, StarException> LuaBaseComponent::init() {
         "init", "Exception while initializing Lua session", ErrorPolicy::DisableContext,
         [&]() -> std::expected<std::optional<bool>, StarException> {
             initPending_ = false;
-            publication_ = root_.assets_generation();
+            publication_ = content().publication();
             rootGeneration_ = luaRoot_ ? luaRoot_->generation() : 0;
             if (auto stopped = shutdown_context({}); !stopped)
                 return std::unexpected(std::move(stopped.error()));
@@ -243,7 +248,7 @@ std::expected<void, StarException> LuaBaseComponent::uninit(String const& before
         "uninit", "Exception while uninitializing Lua session", ErrorPolicy::KeepContext,
         [&]() -> std::expected<std::optional<bool>, StarException> {
             initPending_ = false;
-            publication_ = root_.assets_generation();
+            publication_ = content().publication();
             rootGeneration_ = luaRoot_ ? luaRoot_->generation() : 0;
             if (auto stopped = shutdown_context(beforeUninit); !stopped)
                 return std::unexpected(std::move(stopped.error()));
@@ -438,7 +443,7 @@ std::expected<void, StarException> LuaBaseComponent::finish_execution() {
 std::expected<bool, StarException> LuaBaseComponent::check_initialization() {
     if (activeCalls_ != 0)
         return initialized() && !shutdownPending_;
-    bool reloaded = autoReinit_ && publication_ != root_.assets_generation();
+    bool reloaded = autoReinit_ && publication_ != content().publication();
     bool replaced = luaRoot_ && rootGeneration_ != luaRoot_->generation();
     if (initPending_ || ((initialized() || error()) && (reloaded || replaced)))
         return init();
@@ -492,7 +497,7 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                 .register_callback("create",
                                    [&self = *this](
                                        Json parameters) -> std::expected<String, StarException> {
-                                       if (self.root_.content().validating())
+                                       if (self.content().validating())
                                            return std::unexpected(
                                                LuaComponentException("Cannot create a Lua thread "
                                                                      "during content validation"));
@@ -802,7 +807,7 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptWorld::init(World& world) {
-    auto binding = host_.root().content().pin();
+    auto binding = host_.content().pin();
     if (host_.initialized()) {
         if (auto result = uninit(); !result)
             return std::unexpected(std::move(result.error()));

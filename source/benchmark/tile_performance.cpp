@@ -145,10 +145,10 @@ struct TileFixture {
 };
 
 std::expected<TileFixture, StarException> make_fixture(Root& root) {
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
-    auto liquids = root.liquids_database();
+    auto liquids = root.content().get<LiquidsDatabase>();
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
     auto dirt = (*materials)->material_id("dirt");
@@ -307,7 +307,7 @@ validate_fixture(Root& root, std::shared_ptr<VulkanRenderer> const& renderer) {
             StarException("Liquid-bottom fixture does not distinguish the two geometries"));
     if (!matches)
         return std::unexpected(StarException("Foreground edit left cached liquid geometry stale"));
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     for (bool damage : {true, false}) {

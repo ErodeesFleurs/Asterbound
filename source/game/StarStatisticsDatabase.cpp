@@ -6,7 +6,7 @@ import star.json_extra;
 import star.list;
 import star.logging;
 import star.map;
-import star.root;
+import star.resource_graph;
 import star.set;
 import star.statistics_database;
 import star.string;
@@ -25,12 +25,9 @@ std::expected<StringList, StarException> read_triggers(Json const& config) {
 }  // namespace
 
 std::expected<std::shared_ptr<StatisticsDatabase>, StarException>
-StatisticsDatabase::create(Root& root) {
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto result = std::make_shared<StatisticsDatabase>(ConstructionKey{}, std::move(*assets));
-    if (auto loaded = result->load_(root.logger()); !loaded)
+StatisticsDatabase::create(ResourceInputs<StatisticsDatabase> const& inputs, Logger& logger) {
+    auto result = std::make_shared<StatisticsDatabase>(ConstructionKey{}, inputs.owner<Assets>());
+    if (auto loaded = result->load_(logger); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return result;
 }

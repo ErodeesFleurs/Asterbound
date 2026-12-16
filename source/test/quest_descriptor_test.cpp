@@ -183,7 +183,7 @@ test_root(GameTest& test, String const& directory,
 
 std::expected<std::shared_ptr<Player>, StarException>
 attach_quest_player(Root& root, WorldServer& world, String const& directory) {
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto player = (*factory)->create();
@@ -251,7 +251,7 @@ const GameTestRegistration
             return;
         auto close =
             make_scope_exit([&] { check_result(test, (*world)->close(), "close quest world"); });
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         if (!check_result(test, factory, "load player factory"))
             return;
         auto player = (*factory)->create();
@@ -343,7 +343,7 @@ const GameTestRegistration
             return;
         auto& root = **rootResult;
         // Warm versioning before testing the descriptor stream rather than Root initialization.
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         if (!check_result(test, versions, "load versioning database"))
             return;
         JsonObject const
@@ -537,7 +537,7 @@ const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIn
     Json const arcJson =
         JsonObject{{"quests", std::move(stages)}, {"stagehandUniqueId", "runtime-stagehand"}};
     auto arc = QuestArcDescriptor::from_json(root, arcJson);
-    auto objects = root.object_database();
+    auto objects = root.content().get<ObjectDatabase>();
     if (!check_result(test, arc, "parse runtime arc") ||
         !check_result(test, objects, "load object catalog"))
         return;
@@ -612,7 +612,7 @@ const GameTestRegistration RUNTIME("QuestDescriptorTest", "LiveLuaAndPublisherIn
                    changed->get_string("value") == String("runtime changed"),
                "disk stores authoritative arc and current parameters independently");
 
-    auto items = root.item_database();
+    auto items = root.content().get<ItemDatabase>();
     if (!check_result(test, items, "load item database"))
         return;
     auto chair = (*objects)->create_object("woodenchair");
@@ -874,7 +874,7 @@ const GameTestRegistration
                        (*legacy)->rewards()[1]->descriptor() ==
                            (*quest)->rewards()[1]->descriptor(),
                    "legacy null is filtered without losing or reordering neighboring items");
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         if (!check_result(test, versions, "load item versioning for the malformed reward"))
             return;
         auto encodedNull = ItemDescriptor{}.disk_store(**versions);
@@ -1033,7 +1033,7 @@ const GameTestRegistration MANAGER_DISK(
                               File::relative_to(*directory, "assets/versioning")),
                           "create private versioning asset directory"))
             return;
-        auto baseVersions = test.root().versioning_database();
+        auto baseVersions = test.root().content().get<VersioningDatabase>();
         if (!check_result(test, baseVersions, "load baseline versioning"))
             return;
         auto baseItem = (*baseVersions)->make_current_versioned_json("Item", JsonObject{});
@@ -1057,17 +1057,17 @@ const GameTestRegistration MANAGER_DISK(
         if (!check_result(test, rootResult, "create manager disk Root"))
             return;
         auto& root = **rootResult;
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         if (!check_result(test, factory, "load player factory"))
             return;
         auto player = (*factory)->create();
         if (!check_result(test, player, "create player"))
             return;
         auto manager = (*player)->quest_manager();
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         if (!check_result(test, versions, "load fixture versioning"))
             return;
-        auto items = root.item_database();
+        auto items = root.content().get<ItemDatabase>();
         if (!check_result(test, items, "warm the Item database before recording RNG"))
             return;
 

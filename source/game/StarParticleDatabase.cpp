@@ -1,4 +1,5 @@
 import std;
+import star.resource_graph;
 import star.json;
 import star.string;
 import star.format;
@@ -72,20 +73,18 @@ Particle ParticleConfig::instance() const {
 }
 
 std::expected<std::shared_ptr<ParticleDatabase>, StarException>
-ParticleDatabase::create(Root& root) {
+ParticleDatabase::create(ResourceInputs<ParticleDatabase> const& inputs, Root& root) {
     auto result = std::make_shared<ParticleDatabase>(ConstructionKey{}, root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("particle");
+    auto const& assets = inputs.get<Assets>();
+    auto files = assets.scan_extension("particle");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& file : files->get()) {
         auto loaded = [&]() -> std::expected<void, StarException> {
-            auto json = (*assets)->json(file.string());
+            auto json = assets.json(file.string());
             if (!json)
                 return std::unexpected(std::move(json.error()));
             auto config = ParticleConfig::create(root, *json);
@@ -101,9 +100,8 @@ ParticleDatabase::create(Root& root) {
             return {};
         }();
         if (!loaded)
-            return std::unexpected((*assets)->with_asset_context(std::move(loaded.error()),
-                                                                 file.string(),
-                                                                 "Loading particle"));
+            return std::unexpected(assets.with_asset_context(std::move(loaded.error()),
+                                                             file.string(), "Loading particle"));
     }
     return result;
 }

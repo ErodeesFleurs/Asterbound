@@ -371,9 +371,11 @@ const GameTestRegistration TILESET_PROPERTY_DEFAULTS(
     "DungeonTmxTest", "NullEntryInheritsDefaultsButAnUnassignedIdStaysEmpty",
     [](GameTest& fixture) {
         auto create = [&](Json entry) {
-            return tiled::Tileset::create(fixture.root(), JsonObject{
-                {"tilecount", 2}, {"properties", JsonObject{}},
-                {"tileproperties", JsonObject{{"0", std::move(entry)}}}});
+            return tiled::Tileset::create(fixture.root(),
+                                          JsonObject{{"tilecount", 2},
+                                                     {"properties", JsonObject{}},
+                                                     {"tileproperties",
+                                                      JsonObject{{"0", std::move(entry)}}}});
         };
         auto set = create(Json{});
         ASSERT_TRUE(set) << set.error().what();
@@ -500,7 +502,7 @@ const GameTestRegistration SURFACE_LAYERS(
     "DungeonTmxTest", "PaintAndResolveSurfaceLayersWithoutChangingOverrides",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         auto sand = (*materials)->material_id("sand");
@@ -664,37 +666,37 @@ const GameTestRegistration STABLE_BRUSH_ORDER(
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
-        auto root = tmx_test_root(
-            fixture, *directory,
-            {
-                {"implicit.json", R"({"tilecount":1,"tileproperties":{"0":{
+        auto root =
+            tmx_test_root(fixture, *directory,
+                          {
+                              {"implicit.json", R"({"tilecount":1,"tileproperties":{"0":{
                     "npc":"human","monster":"poptop","seed":"stable",
                     "worldGenMustContainAir":"","worldGenMustContainSolid":"",
                     "connectDirection":"ignored-without-connector"
                 }}})"},
-                {"explicit.json", R"({"tilecount":1,"tileproperties":{"0":{
+                              {"explicit.json", R"({"tilecount":1,"tileproperties":{"0":{
                     "layer":"front","npc":"human","monster":"poptop","seed":"stable",
                     "worldGenMustContainAir":"","worldGenMustContainSolid":""
                 }}})"},
-                {"invalid-surface.json", R"({"tilecount":1,"tileproperties":{"0":{
+                              {"invalid-surface.json", R"({"tilecount":1,"tileproperties":{"0":{
                     "npc":"human","monster":"poptop","seed":"stable",
                     "surface":"bad-variant","liquid":false
                 }}})"},
-                {"invalid-npc.json", R"({"tilecount":1,"tileproperties":{"0":{
+                              {"invalid-npc.json", R"({"tilecount":1,"tileproperties":{"0":{
                     "npc":"human","monster":"poptop","seed":"stable","typeName":null,
                     "surface":"bad-variant"
                 }}})"},
-                {"invalid-layer.json", R"({"tilecount":1,"tileproperties":{"0":{
+                              {"invalid-layer.json", R"({"tilecount":1,"tileproperties":{"0":{
                     "layer":null,"npc":"human","monster":"poptop","seed":"stable"
                 }}})"},
-            });
+                          });
         ASSERT_TRUE(root) << root.error().what();
         // Asset discovery is outside the checked construction RNG boundary.
         auto assets = (*root)->assets();
         ASSERT_TRUE(assets) << assets.error().what();
         auto load = [&](String const& source) {
-            return TmxTilesets::create(
-                **root, JsonArray{JsonObject{{"source", source}, {"firstgid", 1}}});
+            return TmxTilesets::create(**root,
+                                       JsonArray{JsonObject{{"source", source}, {"firstgid", 1}}});
         };
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage) << storage.error().what();
@@ -734,8 +736,8 @@ const GameTestRegistration STABLE_BRUSH_ORDER(
             RandomSource expected(SEED);
             auto tiles = load(explicitLayer ? "/explicit.json" : "/implicit.json");
             ASSERT_TRUE(tiles) << tiles.error().what();
-            std::array const seeds{expected.next_u64(), expected.next_u64(),
-                                   expected.next_u64(), expected.next_u64()};
+            std::array const seeds{expected.next_u64(), expected.next_u64(), expected.next_u64(),
+                                   expected.next_u64()};
             EXPECT_EQ(random.next_u64(), expected.next_u64());
 
             SpawnTracingWorld facade(**world);
@@ -944,7 +946,7 @@ const GameTestRegistration WRITER_RESET(
         fixture.check(facade.wireGroups.size() == 3, "do not replay wire groups on reuse");
 
         writer.reset();
-        auto materials = (*root)->material_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
         if (!checked(materials, "load materials for writer failure"))
             return;
         auto dirt = (*materials)->material_id("dirt");

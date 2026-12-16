@@ -84,7 +84,7 @@ std::expected<void, StarException> Statistics::write_statistics() {
         if (!settled)
             break;
     }
-    auto database = root_.versioning_database();
+    auto database = root_.content().get<VersioningDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     String filename = File::relative_to(storageDirectory_, "statistics");
@@ -222,7 +222,7 @@ std::expected<void, StarException> Statistics::process_event_(Event const& event
         if (auto logged = root_.logger().debug("Event {} {}", event.name, *text); !logged)
             return std::unexpected(std::move(logged.error()));
     }
-    auto database = root_.statistics_database();
+    auto database = root_.content().get<StatisticsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto definition = (*database)->event(event.name);
@@ -252,7 +252,7 @@ std::expected<void, StarException> Statistics::set_stat_(String const& name, Str
         if (auto logged = root_.logger().debug("Stat {} ({}) : {}", name, type, *text); !logged)
             return std::unexpected(std::move(logged.error()));
     }
-    auto database = root_.statistics_database();
+    auto database = root_.content().get<StatisticsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     stats_[name] = Stat{std::move(type), std::move(value)};
@@ -277,7 +277,7 @@ std::expected<bool, StarException> Statistics::check_achievement_(String const& 
     for (String const& active : activeChecks_)
         if (active == name)
             return false;
-    auto database = root_.statistics_database();
+    auto database = root_.content().get<StatisticsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto achievement = (*database)->achievement(name);
@@ -301,7 +301,7 @@ std::expected<bool, StarException> Statistics::check_achievement_(String const& 
 }
 
 std::expected<void, StarException> Statistics::read_statistics_() {
-    auto database = root_.versioning_database();
+    auto database = root_.content().get<VersioningDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto loaded = [&]() -> std::expected<void, StarException> {

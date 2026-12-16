@@ -581,11 +581,11 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
         if (settings_.debug)
             debugSpawnInfo_[cell] = SpawnCellDebugInfo{*progress.parameters, 0, 0};
     }
-    auto monsters = root_.monster_database();
+    auto monsters = root_.content().get<MonsterDatabase>();
     if (!monsters)
         return std::unexpected(std::move(monsters.error()));
     if (!progress.types) {
-        auto types = root_.spawn_type_database();
+        auto types = root_.content().get<SpawnTypeDatabase>();
         if (!types)
             return std::unexpected(std::move(types.error()));
         progress.types = std::move(*types);

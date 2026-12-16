@@ -4,35 +4,33 @@ import star.string;
 import star.format;
 
 import star.assets;
-import star.root;
+import star.resource_graph;
 import star.stagehand;
 import star.stagehand_database;
 
 namespace Star {
+class Root;
 
 std::expected<std::shared_ptr<StagehandDatabase>, StarException>
-StagehandDatabase::create(Root& root) {
+StagehandDatabase::create(ResourceInputs<StagehandDatabase> const& inputs, Root& root) {
     auto database = std::make_shared<StagehandDatabase>(ConstructionKey{}, root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("stagehand");
+    auto const& assets = inputs.get<Assets>();
+    auto files = assets.scan_extension("stagehand");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    if (auto queued = (*assets)->queue_jsons(files->get()); !queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     database->stagehandTypes_.reserve(files->get().size());
     for (auto const& scannedFile : files->get()) {
         auto const& file = scannedFile.string();
-        auto registered = (*assets)->json(file).and_then(
+        auto registered = assets.json(file).and_then(
             [&database](Json&& config) { return database->register_type_(std::move(config)); });
         if (!registered)
             return std::unexpected(
                 StagehandDatabaseException(Star::format("Error loading stagehand type '{}'", file),
-                                           (*assets)
-                                               ->with_asset_context(std::move(registered.error()),
-                                                                    file,
-                                                                    "Loading stagehand type")));
+                                           assets.with_asset_context(std::move(registered.error()),
+                                                                     file,
+                                                                     "Loading stagehand type")));
     }
     return database;
 }

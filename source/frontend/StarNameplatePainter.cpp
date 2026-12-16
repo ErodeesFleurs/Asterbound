@@ -113,9 +113,8 @@ import star.font_texture_group;
 import star.anchor_types;
 import star.asset_source;
 import star.assets;
-import star.root_base;
+import star.content_runtime;
 import star.configuration;
-import star.root;
 import star.text_painter;
 
 import star.world_camera;
@@ -176,7 +175,7 @@ NameplatePainter::create(GuiContext& context) {
 }
 
 std::expected<void, StarException> NameplatePainter::initialize_() {
-    auto assets = guiContext_.get().root().assets();
+    auto assets = guiContext_.get().content().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config:nametag");

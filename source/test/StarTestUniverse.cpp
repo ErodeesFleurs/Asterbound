@@ -192,7 +192,7 @@ TestUniverse::create(Root& root, Vec2U clientWindowSize, bool forceLegacy,
     auto started = fixture->server_->start();
     if (!started)
         return std::unexpected(std::move(started.error()));
-    auto playerFactory = root.player_factory();
+    auto playerFactory = root.content().get<PlayerFactory>();
     if (!playerFactory)
         return std::unexpected(std::move(playerFactory.error()));
     auto player = (*playerFactory)->create();

@@ -169,7 +169,7 @@ struct LiquidRun {
 
 std::expected<void, StarException>
 register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
-    auto database = session.root.liquids_database();
+    auto database = session.root.content().get<LiquidsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto water = (*database)->liquid_id("water");

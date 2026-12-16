@@ -156,7 +156,7 @@ LiquidItem::create(Root& root, Json const& config, String const& directory, Json
     auto beam = item->initialize_beam(config);
     if (!beam)
         return std::unexpected(std::move(beam.error()));
-    auto database = root.liquids_database();
+    auto database = root.content().get<LiquidsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto liquid = config.get_string("liquid");

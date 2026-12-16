@@ -10,6 +10,7 @@ namespace Star {
 class LuaContext;
 class LuaRoot;
 class Root;
+class Assets;
 class ItemDatabase;
 
 template <typename Loader>
@@ -27,7 +28,7 @@ class Rebuilder {
     };
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<Rebuilder>, StarException>
-    create(Root& root, String const& id,
+    create(Assets const& assets, Root& root, String const& id,
            std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog = {});
     explicit Rebuilder(ConstructionKey);
     ~Rebuilder();

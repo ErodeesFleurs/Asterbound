@@ -30,6 +30,7 @@ import star.drawable;
 import star.celestial_coordinate;
 import star.quest_descriptor;
 import star.item;
+import star.resource_graph;
 
 namespace Star {
 
@@ -37,6 +38,8 @@ class Root;
 class Player;
 class AugmentItem;
 class Assets;
+class CodexDatabase;
+class Logger;
 
 class Rebuilder;
 class LuaRoot;
@@ -112,7 +115,7 @@ class ItemDatabase {
         ConstructionKey(ConstructionKey const&) = default;
     };
 public:
-    ItemDatabase(ConstructionKey, Root& root);
+    ItemDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root);
 
     // During item loading, the ItemDatabase takes the ItemDescriptor and
     // produces a set of things from it:
@@ -145,7 +148,8 @@ public:
     gui_filter_string(std::shared_ptr<Item> const& item);
 
     [[nodiscard]]
-    static std::expected<std::shared_ptr<ItemDatabase>, StarException> create(Root& root);
+    static std::expected<std::shared_ptr<ItemDatabase>, StarException>
+    create(ResourceInputs<ItemDatabase> const& inputs, Root& root);
 
     void cleanup();
 
@@ -279,19 +283,23 @@ private:
     std::expected<void, StarException> add_item_set_(Assets const& assets, ItemType type,
                                                      ItemPaths const& files);
     [[nodiscard]]
-    std::expected<void, StarException>
-    add_object_drop_item_(Assets const& assets, String const& objectPath, Json const& objectConfig);
+    std::expected<void, StarException> add_object_drop_item_(Assets const& assets, Logger& logger,
+                                                             String const& objectPath,
+                                                             Json const& objectConfig);
 
     [[nodiscard]]
-    std::expected<void, StarException> scan_items_();
+    std::expected<void, StarException> scan_items_(Assets const& assets);
     [[nodiscard]]
-    std::expected<void, StarException> add_object_items_();
+    std::expected<void, StarException> add_object_items_(ResourceInputs<ItemDatabase> const& inputs,
+                                                         Logger& logger);
     [[nodiscard]]
-    std::expected<void, StarException> scan_recipes_();
+    std::expected<void, StarException> scan_recipes_(Assets const& assets, Logger& logger);
     [[nodiscard]]
-    std::expected<void, StarException> add_blueprints_();
+    std::expected<void, StarException> add_blueprints_(Assets const& assets, Logger& logger);
     [[nodiscard]]
-    std::expected<void, StarException> add_codexes_();
+    std::expected<void, StarException> add_codexes_(Assets const& assets,
+                                                    CodexDatabase const& database, Logger& logger);
+    std::shared_ptr<Assets const> assets_;
     Root& root_;
 
     // Retain an immutable entry across reentrant Lua without borrowing flat-map storage.

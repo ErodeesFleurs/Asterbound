@@ -116,7 +116,7 @@ std::expected<void, StarException> Item::initialize(Json config, String director
         return std::unexpected(std::move(rarityValue.error()));
     rarity_ = *rarityValue;
 
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto loadIcon = [&](Json const& icon) -> std::expected<List<Drawable>, StarException> {
@@ -463,7 +463,7 @@ void Item::set_price(std::uint64_t price) {
 }
 
 std::expected<void, StarException> Item::set_icon_drawables(List<Drawable> drawables) {
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     if (auto result = normalize_icon_drawables(**metadata, drawables); !result)
@@ -478,7 +478,7 @@ Item::set_secondary_icon_drawables(std::optional<List<Drawable>> drawables) {
         secondaryIconDrawables_.reset();
         return {};
     }
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     if (auto result = normalize_icon_drawables(**metadata, *drawables); !result)

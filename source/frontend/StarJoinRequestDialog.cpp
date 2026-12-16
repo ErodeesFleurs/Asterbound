@@ -38,9 +38,8 @@ import star.application_controller;
 import star.renderer;
 import star.asset_source;
 import star.assets;
-import star.root_base;
+import star.content_runtime;
 import star.configuration;
-import star.root;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -80,7 +79,8 @@ std::expected<void, StarException> JoinRequestDialog::display_request(
     std::function<std::expected<void, StarException>(P2PJoinRequestReply)> callback) {
     if (!callback)
         return std::unexpected(StarException("Join request has no reply callback"));
-    auto assets = context().root().assets();
+    auto binding = context().content().pin();
+    auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     remove_all_children();

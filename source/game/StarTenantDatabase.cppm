@@ -4,12 +4,14 @@ import star.string;
 import star.map;
 import star.format;
 import star.json;
-
+import star.resource_graph;
 import star.ttl_cache;
 
 namespace Star {
 
-class Root;
+class Assets;
+class Logger;
+class RandomService;
 
 struct TenantExceptionTag {
     static constexpr std::string_view name() {
@@ -23,9 +25,11 @@ class TenantDatabase {
         explicit ConstructionKey() = default;
     };
 public:
-    TenantDatabase(ConstructionKey, Root& root);
+    TenantDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, RandomService& random)
+        : assets_(std::move(assets)),
+          tenantCache_(random) {}
     [[nodiscard]] static std::expected<std::shared_ptr<TenantDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<TenantDatabase> const& inputs, Logger& logger, RandomService& random);
 
     void cleanup();
 
@@ -44,7 +48,7 @@ private:
     [[nodiscard]] std::expected<std::reference_wrapper<CachedTenant>, StarException>
     cached_tenant_locked_(String const& name) const;
 
-    Root& root_;
+    std::shared_ptr<Assets const> assets_;
     Map<String, String> paths_;
     mutable std::mutex cacheMutex_;
     mutable HashTtlCache<String, CachedTenant> tenantCache_;

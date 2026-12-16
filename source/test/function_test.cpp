@@ -320,7 +320,7 @@ const GameTestRegistration SEARCH_RESOLUTION(
 
 const GameTestRegistration INLINE_CURVE(
     "StoredCurveContract", "InlineCurvePreservesModesAndOwnsSamples", [](GameTest& fixture) {
-        auto database = fixture.root().function_database();
+        auto database = fixture.root().content().get<FunctionDatabase>();
         if (!GameTest::check(database.has_value(), "load function catalog"))
             return;
         auto curve = (*database)->function(
@@ -343,7 +343,7 @@ const GameTestRegistration INLINE_CURVE(
 #pragma float_control(precise, on, push)
 const GameTestRegistration CONFIG_BINS(
     "StoredCurveContract", "ConfigBinsValidateThenTruncateKeysAndQueries", [](GameTest& fixture) {
-        auto database = fixture.root().function_database();
+        auto database = fixture.root().content().get<FunctionDatabase>();
         if (!GameTest::check(database.has_value(), "load function catalog"))
             return;
         auto config = (*database)->config_function(JsonArray{
@@ -411,7 +411,7 @@ const GameTestRegistration CONFIG_BINS(
 
 const GameTestRegistration INLINE_GRID(
     "StoredCurveContract", "InlineGridPreservesAxesAndSampleLayout", [](GameTest& fixture) {
-        auto database = fixture.root().function_database();
+        auto database = fixture.root().content().get<FunctionDatabase>();
         if (!GameTest::check(database.has_value(), "load function catalog"))
             return;
         auto grid = (*database)->function_2d(JsonArray{"Linear", "Clamp",
@@ -450,7 +450,7 @@ const GameTestRegistration DUPLICATE_AND_EMPTY_AXES(
                             "direct empty axis fails on interpolation, not setup");
         }
 
-        auto database = fixture.root().function_database();
+        auto database = fixture.root().content().get<FunctionDatabase>();
         if (!GameTest::check(database.has_value(), "load function catalog"))
             return;
         auto duplicate = (*database)->function_2d(JsonArray{"Linear", "Clamp",

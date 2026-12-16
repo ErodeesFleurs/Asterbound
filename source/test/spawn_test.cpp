@@ -45,6 +45,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.lua;
 import star.lua_root;
 
@@ -303,7 +304,7 @@ const GameTestRegistration CLIENT_PAINT_PREDICTION(
     "WorldClientTileEdits", "PaintReconcilesHueAndVariantAcrossRepliesAndExpiry",
     [](GameTest& fixture) {
         auto& root = fixture.root();
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         std::optional<MaterialId> colorable;
         for (auto const& name : (*materials)->material_names()) {
@@ -387,9 +388,8 @@ const GameTestRegistration CLIENT_PAINT_PREDICTION(
             return world->handle_incoming_packets({delta});
         };
         auto reject = [&](Vec2I position, TileModification const& edit) {
-            return world->handle_incoming_packets(
-                {std::make_shared<TileModificationFailurePacket>(
-                    TileModificationList{{position + wrap, edit}})});
+            return world->handle_incoming_packets({std::make_shared<TileModificationFailurePacket>(
+                TileModificationList{{position + wrap, edit}})});
         };
 
         PlaceMaterialColor const foregroundZero{.layer = TileLayer::Foreground, .color = 0};
@@ -439,7 +439,8 @@ const GameTestRegistration CLIENT_PAINT_PREDICTION(
         verify(mixed, {*colorable, 17, 2}, {STRUCTURE_MATERIAL_ID, 31, 2});
 
         PlaceMaterial const placement{.layer = TileLayer::Foreground,
-                                      .material = *colorable, .materialHueShift = 42};
+                                      .material = *colorable,
+                                      .materialHueShift = 42};
         // Paint on a pending place sees the new material, not the authoritative
         // empty tile. Refusing that paint reveals the predicted placement tint.
         apply({{placed, placement}, {placed, foregroundOne}});
@@ -977,8 +978,8 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         ASSERT_TRUE(world->render(display, 0, std::nullopt, PresentationContext(0.25f)));
         auto lights =
             std::span(display.surfaceLightEmitters).first(display.surfaceLightEmitterCount);
-        auto sampledLight = std::ranges::find(lights, emitter->light->color,
-                                              &SurfaceLightEmitter::color);
+        auto sampledLight =
+            std::ranges::find(lights, emitter->light->color, &SurfaceLightEmitter::color);
         ASSERT_NE(sampledLight, lights.end());
         EXPECT_FLOAT_EQ(sampledLight->position.x(), width - 1.25f);
         EXPECT_FLOAT_EQ(sampledLight->position.y(), y + 0.5f);
@@ -1088,7 +1089,7 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
             {std::make_shared<WorldParametersUpdatePacket>(std::move(*unknownRule))}));
         EXPECT_EQ(world->current_template()->world_parameters(), installed);
         (*parameters)->beamUpRule = savedRule;
-        auto metadata = root.image_metadata_database();
+        auto metadata = root.content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata);
         auto image = Drawable::make_image(**metadata, "/rendering/sprites/error.png", 1.0f, false,
                                           newborn.position);

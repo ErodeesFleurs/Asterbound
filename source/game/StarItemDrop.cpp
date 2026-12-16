@@ -35,6 +35,7 @@ import star.item_database;
 import star.item_drop;
 import star.assets;
 import star.root;
+import star.image_metadata_database;
 import star.drawable;
 import star.entity_rendering_types;
 import star.light_source;
@@ -82,7 +83,7 @@ ItemDrop::create_randomized_drop(Root& rootContext, ItemDescriptor const& descri
                                  Vec2F const& position, bool eternal) {
     if (descriptor.is_empty())
         return std::shared_ptr<ItemDrop>();
-    auto database = rootContext.item_database();
+    auto database = rootContext.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(descriptor);
@@ -119,7 +120,7 @@ ItemDrop::throw_drop(Root& rootContext, ItemDescriptor const& descriptor, Vec2F 
                      Vec2F const& velocity, Vec2F const& direction, bool eternal) {
     if (descriptor.is_empty())
         return std::shared_ptr<ItemDrop>();
-    auto database = rootContext.item_database();
+    auto database = rootContext.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(descriptor);
@@ -169,7 +170,7 @@ std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& r
     auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, rootContext);
     if (auto initialized = drop->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto database = rootContext.item_database();
+    auto database = rootContext.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto itemStore = store.get("item");
@@ -220,7 +221,7 @@ ItemDrop::create(Root& rootContext, ByteArray store, NetCompatibilityRules rules
     auto descriptor = ds.read<ItemDescriptor>();
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
-    auto database = rootContext.item_database();
+    auto database = rootContext.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(*descriptor);
@@ -241,7 +242,7 @@ ItemDrop::create(Root& rootContext, ByteArray store, NetCompatibilityRules rules
 }
 
 std::expected<Json, StarException> ItemDrop::disk_store() const {
-    auto database = root().item_database();
+    auto database = root().content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto stored = (*database)->disk_store(item_);
@@ -519,7 +520,7 @@ std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
             mode_.get() == Mode::Available)
             mode_.set(Mode::Intangible);
         if (mode_.get() <= Mode::Available && ageItemsTimer_.elapsed_time() > ageItemsEvery_) {
-            auto database = root().item_database();
+            auto database = root().content().get<ItemDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto replacement = item_;
@@ -549,7 +550,7 @@ std::expected<void, StarException> ItemDrop::update(float dt, std::uint64_t) {
                 if (item_->count() != descriptor.count())
                     item_->set_count(descriptor.count(), true);
             } else {
-                auto database = root().item_database();
+                auto database = root().content().get<ItemDatabase>();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
                 auto replacement = (*database)->item(descriptor);
@@ -654,7 +655,7 @@ std::expected<void, StarException> ItemDrop::render(RenderCallback& renderCallba
         if (!directives)
             return std::unexpected(std::move(directives.error()));
         if (Directives dropDirectives = *directives) {
-            auto metadata = root().image_metadata_database();
+            auto metadata = root().content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             for (auto& drawable : generated) {

@@ -21,6 +21,7 @@ import star.vector;
 namespace Star {
 
 class GuiContext;
+class ContentSnapshot;
 class Assets;
 class ImageMetadataDatabase;
 
@@ -44,12 +45,16 @@ public:
     [[nodiscard]] std::expected<void, StarException> update(float dt);
 private:
     explicit InterfaceCursor(GuiContext& context);
-    std::expected<void, StarException> select_cursor_(String const& configFile, bool optional);
+    std::expected<void, StarException> select_cursor_(ContentSnapshot const& content,
+                                                      String const& configFile, bool optional);
     std::expected<void, StarException> load_cursor_(String const& configFile, Assets const& assets,
                                                     ImageMetadataDatabase const& metadata);
     std::reference_wrapper<GuiContext> guiContext_;
     String configFile_;
+    std::uint64_t publication_ = 0;
+    bool defaultCursor_ = true;
     std::optional<String> rejectedOverride_;
+    std::uint64_t rejectedPublication_ = 0;
     Vec2I offset_;
     Vec2I size_;
     unsigned int scale_;

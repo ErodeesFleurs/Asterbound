@@ -89,7 +89,7 @@ std::expected<List<std::pair<String, float>>, StarException> CelestialGraphics::
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto liquidsDatabase = root.liquids_database();
+    auto liquidsDatabase = root.content().get<LiquidsDatabase>();
     if (!liquidsDatabase)
         return std::unexpected(std::move(liquidsDatabase.error()));
     auto const& shadowParameters =
@@ -345,7 +345,7 @@ CelestialGraphics::world_horizon_images(Root& root,
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto liquidsDatabase = root.liquids_database();
+    auto liquidsDatabase = root.content().get<LiquidsDatabase>();
     if (!liquidsDatabase)
         return std::unexpected(std::move(liquidsDatabase.error()));
     auto getLr = [](String const& base) -> std::expected<std::pair<String, String>, StarException> {

@@ -19,7 +19,6 @@ import star.lua_root;
 import star.lua_converters;
 import star.lua_game_converters;
 import star.world;
-import star.root;
 import star.algorithm;
 
 namespace Star {
@@ -48,6 +47,7 @@ recover_lua_script_error(std::expected<T, StarException> result) {
     return result;
 }
 
+class Root;
 class ScriptableThread;
 class LuaScriptWorld;
 
@@ -58,6 +58,7 @@ class LuaBaseComponent {
 public:
     explicit LuaBaseComponent(Root& root);
     Root& root() const;
+    ContentRuntime& content() const;
     // Native callbacks capture the issuing session, not the target widget's owner.
     static std::optional<std::reference_wrapper<LuaBaseComponent>> active_component() {
         return gActiveComponent;
@@ -284,8 +285,9 @@ LuaBaseComponent::execute(StringView name, char const* operation, ErrorPolicy po
                           Function&& function, Entry entry) {
     // Pin before checking the session: replacement, dispatch and deferred
     // teardown must agree even when a nested native callback publishes content.
-    auto binding = root_.content().pin();
-    if (context_ && publication_ != root_.assets_generation() && root_.content().validating())
+    auto& runtime = content();
+    auto binding = runtime.pin();
+    if (context_ && publication_ != binding.snapshot().publication() && runtime.validating())
         return std::unexpected(
             LuaComponentException("Cannot enter a live Lua session during content validation"));
     if (entry != Entry::Lifecycle) {

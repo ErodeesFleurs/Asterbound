@@ -886,7 +886,7 @@ PlayerInventory::condense_bag_stacks(String const& bagType) {
     std::array<std::uint8_t, SLOT_CAPACITY> order;
     std::array<std::uint8_t, SLOT_CAPACITY> destination;
     std::array<ItemType, SLOT_CAPACITY> slotTypes;
-    auto database = root_.item_database();
+    auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     Map<String, ItemType> types;
@@ -1367,7 +1367,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
 }
 
 [[nodiscard]] std::expected<void, StarException> PlayerInventory::load(Json const& store) {
-    auto database = root_.item_database();
+    auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto loadItem = [&](String const& key, std::shared_ptr<Item>& item,
@@ -1498,7 +1498,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
 }
 
 [[nodiscard]] std::expected<Json, StarException> PlayerInventory::store() const {
-    auto database = root_.item_database();
+    auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     JsonArray bar;
@@ -1818,7 +1818,7 @@ PlayerInventory::check_inventory_filter_(std::shared_ptr<Item> const& items,
             return std::unexpected(std::move(list.error()));
 
         if (field != Field::Category && !database) {
-            auto loaded = root_.item_database();
+            auto loaded = root_.content().get<ItemDatabase>();
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
             database = std::move(*loaded);
@@ -1998,7 +1998,7 @@ void PlayerInventory::NetItem::updated() {
     };
     if (auto valid = validateBar(); !valid)
         return std::unexpected(std::move(valid.error()));
-    auto database = root_.item_database();
+    auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     bool builtItem = false;

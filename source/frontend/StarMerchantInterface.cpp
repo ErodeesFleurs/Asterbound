@@ -135,6 +135,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -362,13 +363,13 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     if (!*findChildResult596)
         return std::unexpected(GuiException("Merchant requires a buySellTabs tab set"));
     tabSet_ = std::move(*findChildResult596);
-    tabSet_->set_callback([owner = std::weak_ptr(as<MerchantPane>(shared_from_this()))](Widget&)
-                              -> std::expected<void, StarException> {
+    tabSet_->set_callback([owner = std::weak_ptr(as<MerchantPane>(shared_from_this()))](
+                              Widget&) -> std::expected<void, StarException> {
         auto pane = owner.lock();
         if (!pane)
             return std::unexpected(GuiException("Merchant tab owner no longer exists"));
         auto body = pane->tabSet_->selected_tab() == 0 ? pane->settings_.get_string("buyBody")
-                                                      : pane->settings_.get_string("sellBody");
+                                                       : pane->settings_.get_string("sellBody");
         if (!body)
             return std::unexpected(std::move(body.error()));
         auto background = pane->get_bg();
@@ -460,7 +461,8 @@ MerchantPane::create_tooltip(Vec2I const& screenPosition) {
             auto entry = itemGuiList_->item_at(i);
             if (entry->get_child_at(screenPosition)) {
                 auto itemConfig = itemList_.get(i);
-                auto itemDatabaseResult615 = context().root().item_database();
+                auto binding = context().content().pin();
+                auto itemDatabaseResult615 = binding.snapshot().get<ItemDatabase>();
                 if (!itemDatabaseResult615)
                     return std::unexpected(std::move(itemDatabaseResult615.error()));
                 auto getResult616 = itemConfig.get("item");
@@ -517,12 +519,18 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
     }
 
     if (refreshTimer_.wrap_tick(context().root().timing().time_step())) {
-        for (std::size_t i = 0; i < itemList_.size(); ++i) {
-            auto itemConfig = itemList_.get(i);
-            auto itemWidget = itemGuiList_->item_at(i);
-            auto setupWidgetResult625 = setup_widget_(itemWidget, itemConfig);
-            if (!setupWidgetResult625)
-                return std::unexpected(std::move(setupWidgetResult625.error()));
+        if (!itemList_.empty()) {
+            auto view = context().content().snapshot<ItemDatabase>();
+            if (!view)
+                return std::unexpected(std::move(view.error()));
+            auto binding = view->bind();
+            auto const& database = view->get<ItemDatabase>().get();
+            for (std::size_t i = 0; i < itemList_.size(); ++i) {
+                auto itemConfig = itemList_.get(i);
+                auto itemWidget = itemGuiList_->item_at(i);
+                if (auto setup = setup_widget_(itemWidget, itemConfig, database); !setup)
+                    return setup;
+            }
         }
         if (auto updated = update_buy_total_(); !updated)
             return std::unexpected(std::move(updated.error()));
@@ -613,7 +621,8 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
         return std::unexpected(std::move(getArrayResult640.error()));
     itemList_ = std::move(*getArrayResult640);
 
-    auto itemDatabaseResult641 = context().root().item_database();
+    auto binding = context().content().pin();
+    auto itemDatabaseResult641 = binding.snapshot().get<ItemDatabase>();
     if (!itemDatabaseResult641)
         return std::unexpected(std::move(itemDatabaseResult641.error()));
     auto itemDatabase = std::move(*itemDatabaseResult641);
@@ -694,7 +703,7 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
         auto widget = itemGuiList_->construct_widget(defaults);
         if (!widget)
             return std::unexpected(std::move(widget.error()));
-        if (auto setup = setup_widget_(*widget, itemConfig); !setup)
+        if (auto setup = setup_widget_(*widget, itemConfig, *itemDatabase); !setup)
             return setup;
         rows.push_back(std::move(*widget));
     }
@@ -702,22 +711,15 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
 }
 
 std::expected<void, StarException>
-MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& itemConfig) {
-    auto& root = context().root();
-    auto assetsResult651 = root.assets();
-    if (!assetsResult651)
-        return std::unexpected(std::move(assetsResult651.error()));
-    auto assets = std::move(*assetsResult651);
-    auto itemDatabaseResult652 = root.item_database();
-    if (!itemDatabaseResult652)
-        return std::unexpected(std::move(itemDatabaseResult652.error()));
+MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& itemConfig,
+                            ItemDatabase const& database) {
     auto getResult653 = itemConfig.get("item");
     if (!getResult653)
         return std::unexpected(std::move(getResult653.error()));
     auto createResult654 = ItemDescriptor::create(std::move(*getResult653));
     if (!createResult654)
         return std::unexpected(std::move(createResult654.error()));
-    auto listedItem = std::move(*itemDatabaseResult652)->item_shared(std::move(*createResult654));
+    auto listedItem = database.item_shared(std::move(*createResult654));
     if (!listedItem)
         return std::unexpected(std::move(listedItem.error()));
     std::shared_ptr<Item> item = std::move(*listedItem);
@@ -787,7 +789,8 @@ std::expected<void, StarException> MerchantPane::update_selection_() {
 
         if (selectedIndex_ != npos) {
             auto itemConfig = itemList_.get(selectedIndex_);
-            auto itemDatabaseResult665 = context().root().item_database();
+            auto binding = context().content().pin();
+            auto itemDatabaseResult665 = binding.snapshot().get<ItemDatabase>();
             if (!itemDatabaseResult665)
                 return std::unexpected(std::move(itemDatabaseResult665.error()));
             auto getResult666 = itemConfig.get("item");

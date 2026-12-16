@@ -246,16 +246,19 @@ std::expected<void, StarException> SystemWorldServerThread::run_() {
     TickRateApproacher tickApproacher(1.0 / SYSTEM_WORLD_TIME_STEP, 0.5);
     while (!stopToken.stop_requested()) {
         logMap.set_value(rateKey, Star::format("{:4.2f}Hz", tickApproacher.rate()));
-        auto updated = update_(true);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
-        auto const now = StorageClock::now();
-        if (firstUpdate || *updated || now >= storageDeadline) {
-            firstUpdate = false;
-            storageDeadline = now + STORAGE_INTERVAL;
-            auto stored = store_();
-            if (!stored)
-                return std::unexpected(std::move(stored.error()));
+        {
+            auto binding = systemWorld_->root().content().pin();
+            auto updated = update_(true);
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+            auto const now = StorageClock::now();
+            if (firstUpdate || *updated || now >= storageDeadline) {
+                firstUpdate = false;
+                storageDeadline = now + STORAGE_INTERVAL;
+                auto stored = store_(binding.snapshot());
+                if (!stored)
+                    return std::unexpected(std::move(stored.error()));
+            }
         }
         auto sampledRate = tickApproacher.tick();
         double spareTime = tickApproacher.spare_time(sampledRate);
@@ -279,7 +282,8 @@ std::expected<void, StarException> SystemWorldServerThread::close() {
     if (!joined)
         return std::unexpected(std::move(joined.error()));
 
-    auto stored = store_();
+    auto binding = systemWorld_->root().content().pin();
+    auto stored = store_(binding.snapshot());
     if (!stored) {
         if (workerError_)
             return std::unexpected(
@@ -299,13 +303,13 @@ bool SystemWorldServerThread::has_pending_final_store() const {
 }
 
 std::expected<void, StarException> SystemWorldServerThread::update() {
+    auto binding = systemWorld_->root().content().pin();
     return update_(false).transform([](bool) {});
 }
 
 std::expected<bool, StarException> SystemWorldServerThread::update_(bool readStorageTrigger) {
     // The update callback can read queues while the world lock is held.
     std::unique_lock locker(mutex_);
-    auto binding = systemWorld_->root().content().pin();
     std::unique_lock queueLock(queueMutex_);
     for (auto const& packet : std::exchange(incomingPacketQueue_, {})) {
         auto handled = systemWorld_->handle_incoming_packet(packet.first, packet.second);
@@ -454,9 +458,8 @@ SystemWorldServerThread::pull_outgoing_packets(ConnectionId clientId) {
     return {};
 }
 
-std::expected<void, StarException> SystemWorldServerThread::store_() {
+std::expected<void, StarException> SystemWorldServerThread::store_(ContentSnapshot const& content) {
     std::shared_lock locker(mutex_);
-    auto binding = systemWorld_->root().content().pin();
     auto data = systemWorld_->disk_store();
     if (!data)
         return std::unexpected(std::move(data.error()));
@@ -467,7 +470,7 @@ std::expected<void, StarException> SystemWorldServerThread::store_() {
                                             systemLocation_.z());
     if (!logged)
         return std::unexpected(std::move(logged.error()));
-    auto versioning = systemWorld_->root().versioning_database();
+    auto versioning = content.get<VersioningDatabase>();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));
     auto versioned = (*versioning)->make_current_versioned_json("System", *data);

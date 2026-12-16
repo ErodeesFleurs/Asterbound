@@ -1,5 +1,6 @@
 module;
 import std;
+import star.resource_graph;
 import star.string;
 import star.list;
 import star.format;
@@ -20,6 +21,7 @@ import star.dungeon_generator;
 
 namespace Star {
 class Root;
+class Assets;
 namespace tiled {
 extern std::expected<EnumMap<TileLayer>, StarException> const LAYER_NAMES;
 
@@ -28,7 +30,9 @@ class Properties {
 public:
     Properties();
     Properties(Json json);
-    Json const& json() const& { return properties_; }
+    Json const& json() const& {
+        return properties_;
+    }
     Json const& json() const&& = delete;
     [[nodiscard]] Properties inherit(Json const& defaults) const;
     [[nodiscard]] Properties inherit(Properties const& defaults) const;
@@ -71,14 +75,17 @@ private:
 class TilesetDatabase {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<TilesetDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<TilesetDatabase> const& inputs, Root& root);
     [[nodiscard]] std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
     get(String const& path) const;
 private:
-    explicit TilesetDatabase(Root& root) : root_(root) {}
+    TilesetDatabase(Root& root, std::shared_ptr<Assets const> assets)
+        : root_(root),
+          assets_(std::move(assets)) {}
     [[nodiscard]] std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
     read_tileset_(String const& path) const;
     Root& root_;
+    std::shared_ptr<Assets const> assets_;
     mutable std::mutex cacheMutex_;
     mutable HashLruCache<String, std::shared_ptr<tiled::Tileset const>> tilesetCache_;
 };

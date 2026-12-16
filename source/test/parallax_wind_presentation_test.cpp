@@ -148,7 +148,7 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
         ASSERT_TRUE(inputCallbacks) << inputCallbacks.error().what();
         auto installed = (*universe)->set_lua_callbacks("input", *inputCallbacks);
         ASSERT_TRUE(installed) << installed.error().what();
-        auto players = root.player_factory();
+        auto players = root.content().get<PlayerFactory>();
         ASSERT_TRUE(players) << players.error().what();
         auto player = (*players)->create();
         ASSERT_TRUE(player) << player.error().what();

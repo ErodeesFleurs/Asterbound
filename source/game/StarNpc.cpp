@@ -43,6 +43,7 @@ import star.force_regions;
 import star.world;
 import star.assets;
 import star.root;
+import star.image_metadata_database;
 import star.item_drop;
 import star.drawable;
 import star.entity_rendering_types;
@@ -83,7 +84,7 @@ namespace Star {
 
 std::expected<std::shared_ptr<Npc>, StarException>
 Npc::create(Root& rootContext, ByteArray const& netStore, NetCompatibilityRules rules) {
-    auto database = rootContext.npc_database();
+    auto database = rootContext.content().get<NpcDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto variant = (*database)->read_npc_variant(netStore, rules);
@@ -210,7 +211,7 @@ std::expected<void, StarException> Npc::initialize_() {
     if (!result18)
         return std::unexpected(std::move(result18.error()));
 
-    auto result19 = this->root().species_database();
+    auto result19 = this->root().content().get<SpeciesDatabase>();
     if (!result19)
         return std::unexpected(std::move(result19.error()));
     auto result21 = (*result19)->species(species());
@@ -420,7 +421,7 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
 }
 
 std::expected<Json, StarException> Npc::disk_store() const {
-    auto result66 = this->root().npc_database();
+    auto result66 = this->root().content().get<NpcDatabase>();
     if (!result66)
         return std::unexpected(std::move(result66.error()));
     auto result67 = std::move(*result66)->write_npc_variant_to_json(npcVariant_);
@@ -485,7 +486,7 @@ std::expected<Json, StarException> Npc::disk_store() const {
 }
 
 std::expected<ByteArray, StarException> Npc::net_store(NetCompatibilityRules rules) {
-    auto result79 = this->root().npc_database();
+    auto result79 = this->root().content().get<NpcDatabase>();
     if (!result79)
         return std::unexpected(std::move(result79.error()));
     return std::move(*result79)->write_npc_variant(npcVariant_, rules);
@@ -526,7 +527,7 @@ std::expected<void, StarException> Npc::init(World& world, EntityId entityId, En
         if (!result85)
             return std::unexpected(std::move(result85.error()));
 
-        auto result86 = this->root().item_database();
+        auto result86 = this->root().content().get<ItemDatabase>();
         if (!result86)
             return std::unexpected(std::move(result86.error()));
         auto itemDatabase = std::move(*result86);
@@ -940,7 +941,7 @@ Npc::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallbac
         return std::unexpected(std::move(result174.error()));
 
     if (is_master() && !dropPools_.get().empty()) {
-        auto result175 = this->root().treasure_database();
+        auto result175 = this->root().content().get<TreasureDatabase>();
         if (!result175)
             return std::unexpected(std::move(result175.error()));
         auto treasureDatabase = std::move(*result175);
@@ -1228,8 +1229,8 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
     auto origin = position();
     auto const& directives = presentationHumanoidDirectives_;
     if (directives.empty()) {
-        if (auto submitted = renderCallback.add_drawables(std::move(*drawables), renderLayer,
-                                                          origin);
+        if (auto submitted =
+                renderCallback.add_drawables(std::move(*drawables), renderLayer, origin);
             !submitted)
             return submitted;
     } else {
@@ -1238,7 +1239,7 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
             drawable.translate(origin);
             if (drawable.is_image()) {
                 if (!metadata) {
-                    auto database = root().image_metadata_database();
+                    auto database = root().content().get<ImageMetadataDatabase>();
                     if (!database)
                         return std::unexpected(std::move(database.error()));
                     metadata = std::move(*database);
@@ -1261,8 +1262,7 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
         !submitted)
         return submitted;
 
-    if (auto rendered = tools_->render(renderCallback, shifting_.get(), renderLayer);
-        !rendered)
+    if (auto rendered = tools_->render(renderCallback, shifting_.get(), renderLayer); !rendered)
         return rendered;
 
     auto aim = aim_position();
@@ -2661,7 +2661,7 @@ std::expected<Vec2F, StarException> Npc::quest_indicator_position() const {
 
 std::expected<bool, StarException> Npc::set_item_slot_(String const& slot,
                                                        ItemDescriptor itemDescriptor) {
-    auto result490 = this->root().item_database();
+    auto result490 = this->root().content().get<ItemDatabase>();
     if (!result490)
         return std::unexpected(std::move(result490.error()));
     auto result491 =

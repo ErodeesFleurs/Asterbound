@@ -25,6 +25,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 
 import star.animation;
 
@@ -48,7 +49,8 @@ InterfaceCursor::create(GuiContext& context) {
 }
 
 std::expected<void, StarException> InterfaceCursor::reset_cursor() {
-    auto assets = guiContext_.get().root().assets();
+    auto binding = guiContext_.get().content().pin();
+    auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config:defaultCursor");
@@ -57,34 +59,43 @@ std::expected<void, StarException> InterfaceCursor::reset_cursor() {
     auto path = config->to_string();
     if (!path)
         return std::unexpected(std::move(path.error()));
-    return select_cursor_(*path, false);
+    return select_cursor_(binding.snapshot(), *path, false);
 }
 
 std::expected<void, StarException> InterfaceCursor::set_cursor(String const& configFile) {
-    return select_cursor_(configFile, true);
+    auto binding = guiContext_.get().content().pin();
+    return select_cursor_(binding.snapshot(), configFile, true);
 }
 
-std::expected<void, StarException> InterfaceCursor::select_cursor_(String const& configFile,
+std::expected<void, StarException> InterfaceCursor::select_cursor_(ContentSnapshot const& content,
+                                                                   String const& configFile,
                                                                    bool optional) {
-    if (optional && rejectedOverride_ == configFile)
+    if (optional && rejectedPublication_ == content.publication() &&
+        rejectedOverride_ == configFile)
         return {};
     rejectedOverride_.reset();
-    if (!std::holds_alternative<std::monostate>(drawable_) && configFile_ == configFile)
+    if (publication_ == content.publication() &&
+        !std::holds_alternative<std::monostate>(drawable_) && configFile_ == configFile) {
+        defaultCursor_ = !optional;
         return {};
+    }
 
-    auto& root = guiContext_.get().root();
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto imageMetadata = root.image_metadata_database();
-    if (!imageMetadata)
-        return std::unexpected(std::move(imageMetadata.error()));
-    auto loaded = load_cursor_(configFile, **assets, **imageMetadata);
-    if (loaded || !optional)
+    auto view = content.snapshot<ImageMetadataDatabase>();
+    if (!view)
+        return std::unexpected(std::move(view.error()));
+    auto loaded =
+        load_cursor_(configFile, view->assets(), view->get<ImageMetadataDatabase>().get());
+    if (loaded) {
+        publication_ = content.publication();
+        defaultCursor_ = !optional;
+        return {};
+    }
+    if (!optional)
         return loaded;
     rejectedOverride_ = configFile;
-    return root.logger().warn("Ignoring invalid cursor override '{}': {}", configFile,
-                              loaded.error().what());
+    rejectedPublication_ = content.publication();
+    return guiContext_.get().root().logger().warn("Ignoring invalid cursor override '{}': {}",
+                                                  configFile, loaded.error().what());
 }
 
 std::expected<void, StarException>
@@ -150,7 +161,7 @@ InterfaceCursor::load_cursor_(String const& configFile, Assets const& assets,
 std::expected<Drawable, StarException> InterfaceCursor::drawable() const {
     if (std::holds_alternative<String>(drawable_)) {
         auto const& image = std::get<String>(drawable_);
-        auto metadata = guiContext_.get().root().image_metadata_database();
+        auto metadata = guiContext_.get().root().content().get<ImageMetadataDatabase>();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
         return Drawable::make_image(**metadata, image, 1.0f, false, {});
@@ -173,6 +184,11 @@ float InterfaceCursor::scale(float interfaceScale) const {
 }
 
 std::expected<void, StarException> InterfaceCursor::update(float dt) {
+    if (publication_ != guiContext_.get().content().publication()) {
+        auto refreshed = defaultCursor_ ? reset_cursor() : set_cursor(configFile_);
+        if (!refreshed)
+            return refreshed;
+    }
     if (std::holds_alternative<Animation>(drawable_))
         std::get<Animation>(drawable_).update(dt);
     return {};

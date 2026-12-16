@@ -16,6 +16,7 @@ import star.list;
 import star.net_element_basic_fields;
 import star.optional;
 import star.root;
+import star.versioning_database;
 import star.set;
 import star.status_controller;
 import star.status_types;
@@ -207,7 +208,7 @@ std::expected<Json, StarException> ArmorWearer::disk_store() const {
         ++first;
     if (first == armors_.size())
         return res;
-    auto versioning = root_.versioning_database();
+    auto versioning = root_.content().get<VersioningDatabase>();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));
     for (std::size_t i = first; i != armors_.size(); ++i) {
@@ -223,7 +224,7 @@ std::expected<Json, StarException> ArmorWearer::disk_store() const {
 }
 
 std::expected<void, StarException> ArmorWearer::disk_load(Json const& store) {
-    auto database = root_.item_database();
+    auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     for (std::size_t i = 0; i != armors_.size(); ++i) {
@@ -310,7 +311,7 @@ bool ArmorWearer::set_cosmetic_item(std::size_t slot, std::shared_ptr<ArmorItem>
 }
 
 std::expected<void, StarException> ArmorWearer::net_elements_need_load(bool) {
-    auto database = root_.item_database();
+    auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     for (std::size_t slot = 0; slot != armors_.size(); ++slot) {

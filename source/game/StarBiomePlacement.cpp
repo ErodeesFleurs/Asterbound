@@ -174,7 +174,7 @@ struct TreeCandidates {
     std::expected<std::reference_wrapper<PlantDatabase const>, StarException>
     plant_database(Root& root) {
         if (!plants) {
-            auto database = root.plant_database();
+            auto database = root.content().get<PlantDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             plants = std::move(*database);
@@ -325,7 +325,7 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
         auto grasses = json_to_string_list(*grassConfig);
         if (!grasses)
             return std::unexpected(std::move(grasses.error()));
-        auto plants = root.plant_database();
+        auto plants = root.content().get<PlantDatabase>();
         if (!plants)
             return std::unexpected(std::move(plants.error()));
         auto grass = rand.sample_ref(*grasses);
@@ -347,7 +347,7 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
         auto name = settings->get_string("name");
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto plants = root.plant_database();
+        auto plants = root.content().get<PlantDatabase>();
         if (!plants)
             return std::unexpected(std::move(plants.error()));
         auto mods = (*plants)->bush_mods(*name);

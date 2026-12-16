@@ -294,7 +294,7 @@ std::expected<bool, StarException> FarmableObject::harvest() {
         return std::unexpected(std::move(currentWorldResult.error()));
     auto currentWorld = std::move(*currentWorldResult);
     auto dropped = [&]() -> std::expected<void, StarException> {
-        auto treasureResult = root().treasure_database();
+        auto treasureResult = root().content().get<TreasureDatabase>();
         if (!treasureResult)
             return std::unexpected(std::move(treasureResult.error()));
         auto treasure = std::move(*treasureResult);
@@ -374,7 +374,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
             if (!assetsResult)
                 return std::unexpected(std::move(assetsResult.error()));
             auto assets = std::move(*assetsResult);
-            auto materialsResult = root().material_database();
+            auto materialsResult = root().content().get<MaterialDatabase>();
             if (!materialsResult)
                 return std::unexpected(std::move(materialsResult.error()));
             auto const& materials = **materialsResult;
@@ -441,7 +441,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
         if (!foliageHueShift)
             return std::unexpected(std::move(foliageHueShift.error()));
         auto plantPosition = tile_position();
-        auto plants = root().plant_database();
+        auto plants = root().content().get<PlantDatabase>();
         if (!plants)
             return std::unexpected(std::move(plants.error()));
         auto variant = foliageName->empty()

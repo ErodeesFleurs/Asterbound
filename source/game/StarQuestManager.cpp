@@ -32,10 +32,10 @@ namespace Star {
 QuestManager::QuestManager(Root& root, Player& player) : root_(root), player_(player) {}
 std::expected<StringMap<std::shared_ptr<Quest>>, StarException>
 QuestManager::read_quests_(Root& root, Json const& json) {
-    auto versions = root.versioning_database();
+    auto versions = root.content().get<VersioningDatabase>();
     if (!versions)
         return std::unexpected(std::move(versions.error()));
-    auto templates = root.quest_template_database();
+    auto templates = root.content().get<QuestTemplateDatabase>();
     if (!templates)
         return std::unexpected(std::move(templates.error()));
     auto entries = json.iterate_object();
@@ -137,7 +137,7 @@ void QuestManager::detach_player() {
 std::expected<bool, StarException> QuestManager::can_start(QuestArcDescriptor const& arc) const {
     if (!player_ || arc.quests.empty())
         return false;
-    auto database = root_.quest_template_database();
+    auto database = root_.content().get<QuestTemplateDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto first = first_template_if_startable_(arc, **database);
@@ -686,7 +686,7 @@ QuestManager::get_quest_indicator(std::shared_ptr<Entity> const& entity) const {
             }
         }
         if (!type) {
-            auto templates = root_.quest_template_database();
+            auto templates = root_.content().get<QuestTemplateDatabase>();
             if (!templates)
                 return std::unexpected(std::move(templates.error()));
             if (auto arcs = giver->get().offered_quests()) {

@@ -5,8 +5,7 @@ import star.string;
 import star.format;
 import star.assets;
 import star.widget_parsing;
-import star.root_base;
-import star.root;
+import star.content_runtime;
 import star.gui_context;
 import star.widget;
 import star.pane;
@@ -34,7 +33,8 @@ std::expected<void, StarException> HttpTrustDialog::display_request(String const
     if (!reply || reply_)
         return std::unexpected(
             StarException("HTTP trust dialog requires exactly one pending reply"));
-    auto assets = context().root().assets();
+    auto binding = context().content().pin();
+    auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     remove_all_children();

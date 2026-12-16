@@ -8,6 +8,7 @@ import star.string;
 
 import star.lua_game_converters;
 import star.root;
+import star.content_runtime;
 
 module star.behavior_lua_bindings;
 
@@ -23,11 +24,11 @@ lua_bindings::make_behavior_callbacks(Root& root, List<std::shared_ptr<BehaviorS
     auto registration =
         callbacks
             .register_callback("behavior",
-                               [&root, &list](Json const& config, JsonObject const& parameters,
-                                              LuaTable context,
-                                              std::optional<LuaUserData> blackboard)
+                               [&content = root.content(),
+                                &list](Json const& config, JsonObject const& parameters,
+                                       LuaTable context, std::optional<LuaUserData> blackboard)
                                    -> std::expected<std::weak_ptr<BehaviorState>, StarException> {
-                                   auto behaviorDatabase = root.behavior_database();
+                                   auto behaviorDatabase = content.get<BehaviorDatabase>();
                                    if (!behaviorDatabase)
                                        return std::unexpected(std::move(behaviorDatabase.error()));
                                    std::optional<std::weak_ptr<Blackboard>> board;

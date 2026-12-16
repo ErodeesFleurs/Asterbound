@@ -77,6 +77,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 import star.uuid;
 import star.animated_part_set;
 import star.mixer;
@@ -160,7 +161,7 @@ BlueprintItem::create(Root& root, Json const& config, String const& directory, J
     if (!recipe)
         return std::unexpected(std::move(recipe.error()));
     item->recipe_ = std::move(*recipe);
-    auto metadata = root.image_metadata_database();
+    auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto assets = root.assets();

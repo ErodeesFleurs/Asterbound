@@ -99,6 +99,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 
 export module star.unlock_item;
 
@@ -175,7 +176,7 @@ UnlockItem::create(Root& root, Json const& config, String const& directory,
         item->instance_value("image").and_then([](Json const& value) { return value.to_string(); });
     if (!image)
         return std::unexpected(std::move(image.error()));
-    auto metadata = root.image_metadata_database();
+    auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto drawable = Drawable::make_image(**metadata, AssetPath::relative_to(directory, *image),

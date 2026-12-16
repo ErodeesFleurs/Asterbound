@@ -19,8 +19,7 @@ import star.lua;
 import star.lua_converters;
 import star.item;
 import star.assets;
-import star.root_base;
-import star.root;
+import star.content_runtime;
 import star.pane;
 import star.asset_path;
 import star.asset_texture_group;
@@ -86,7 +85,7 @@ std::expected<std::shared_ptr<Pane>, StarException> Pane::create(GuiContext& con
 }
 
 std::expected<void, StarException> Pane::initialize_pane() {
-    auto assets = context().root().assets();
+    auto assets = context().content().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface.config");
@@ -149,7 +148,8 @@ std::expected<void, StarException> Pane::release_pointer_() {
     if (hovered && hovered != pressed) {
         auto out = hovered->mouse_out();
         if (!result && !out)
-            return std::unexpected(result.error().with_related(out.error(), "Pane mouse out failed"));
+            return std::unexpected(
+                result.error().with_related(out.error(), "Pane mouse out failed"));
         if (!out)
             return out;
     }
@@ -263,8 +263,8 @@ std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
                 return std::unexpected(std::move(out.error()));
             if (interrupted())
                 return false;
-            if (target && (target->attachment_ != attachment || !first.current() ||
-                           !accepts_input_(*target)))
+            if (target &&
+                (target->attachment_ != attachment || !first.current() || !accepts_input_(*target)))
                 target.reset();
         }
         if (target) {
@@ -499,8 +499,9 @@ Vec2I Pane::cursor_relative_to_pane(Vec2I const& position) const {
     Vec2I relative;
     for (std::size_t axis = 0; axis < 2; ++axis) {
         auto const distance = std::int64_t{position[axis]} - origin[axis];
-        relative[axis] = static_cast<int>(std::clamp<std::int64_t>(
-            distance, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+        relative[axis] =
+            static_cast<int>(std::clamp<std::int64_t>(distance, std::numeric_limits<int>::min(),
+                                                      std::numeric_limits<int>::max()));
     }
     return relative;
 }
@@ -567,9 +568,9 @@ std::expected<bool, StarException> Pane::setup_draw_region(RectI const& region) 
 }
 
 std::expected<void, StarException> Pane::measure_background_(String const& header,
-                                                            String const& body,
-                                                            String const& footer,
-                                                            std::uint64_t revision, bool fit) {
+                                                             String const& body,
+                                                             String const& footer,
+                                                             std::uint64_t revision, bool fit) {
     auto measure = [&](String const& path) -> std::expected<Vec2I, StarException> {
         if (path.empty())
             return Vec2I{};
@@ -599,8 +600,8 @@ std::expected<void, StarException> Pane::measure_background_(String const& heade
     backgroundRevision_ = revision;
     fitBackground_ = fit;
     if (fit)
-        Widget::set_size({std::max({top->x(), middle->x(), bottom->x()}),
-                          top->y() + middle->y() + bottom->y()});
+        Widget::set_size(
+            {std::max({top->x(), middle->x(), bottom->x()}), top->y() + middle->y() + bottom->y()});
     return {};
 }
 
@@ -731,8 +732,8 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
         registerPaneCallback("playSound",
                              [](Pane& pane, String const& audio, std::optional<int> loops,
                                 std::optional<float> volume) -> std::expected<void, StarException> {
-                                 auto instance = pane.context().play_audio(
-                                     audio, loops.value_or(0), volume.value_or(1.0f));
+                                 auto instance = pane.context().play_audio(audio, loops.value_or(0),
+                                                                           volume.value_or(1.0f));
                                  if (!instance)
                                      return std::unexpected(std::move(instance.error()));
                                  pane.playingSounds_.emplace_back(audio, std::move(*instance));
@@ -741,22 +742,21 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
     if (!playSound)
         return std::unexpected(std::move(playSound.error()));
 
-    auto stopSounds =
-        registerPaneCallback("stopAllSounds",
-                             [](Pane& pane, std::optional<String> const& audio)
-                                 -> std::expected<bool, StarException> {
-                                 bool stopped{};
-                                 pane.playingSounds_.filter([&](auto const& sound) {
-                                     if (audio && sound.first != *audio)
-                                         return true;
-                                     if (!sound.second->finished()) {
-                                         sound.second->stop();
-                                         stopped = true;
-                                     }
-                                     return false;
-                                 });
-                                 return stopped;
-                             });
+    auto stopSounds = registerPaneCallback("stopAllSounds",
+                                           [](Pane& pane, std::optional<String> const& audio)
+                                               -> std::expected<bool, StarException> {
+                                               bool stopped{};
+                                               pane.playingSounds_.filter([&](auto const& sound) {
+                                                   if (audio && sound.first != *audio)
+                                                       return true;
+                                                   if (!sound.second->finished()) {
+                                                       sound.second->stop();
+                                                       stopped = true;
+                                                   }
+                                                   return false;
+                                               });
+                                               return stopped;
+                                           });
     if (!stopSounds)
         return std::unexpected(std::move(stopSounds.error()));
 
@@ -837,7 +837,8 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
                                 std::optional<String> const& widgetName)
                                  -> std::expected<std::optional<LuaCallbacks>, StarException> {
                                  auto guiReader = pane.reader();
-                                 auto widget = lua_bindings::add_widget(pane, *guiReader, config, widgetName);
+                                 auto widget =
+                                     lua_bindings::add_widget(pane, *guiReader, config, widgetName);
                                  if (!widget)
                                      return std::unexpected(std::move(widget.error()));
                                  if (!*widget)
@@ -874,11 +875,10 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
         });
     if (!displayedCallback)
         return std::unexpected(std::move(displayedCallback.error()));
-    auto focusCallback =
-        registerPaneCallback("hasFocus", [](Pane& pane) {
-            return pane.has_focus().transform(
-                [&](bool focused) { return focused || pane.has_focused_child(); });
-        });
+    auto focusCallback = registerPaneCallback("hasFocus", [](Pane& pane) {
+        return pane.has_focus().transform(
+            [&](bool focused) { return focused || pane.has_focused_child(); });
+    });
     if (!focusCallback)
         return std::unexpected(std::move(focusCallback.error()));
     auto showCallback = registerPaneCallback("show", [](Pane& pane) { return pane.show(); });
@@ -1002,8 +1002,9 @@ std::expected<void, StarException> Pane::render_impl() {
         auto const parentClip = drawingArea;
         auto rendered = icon->render(parentClip);
         drawingArea = parentClip;
-        auto result = finish(std::move(rendered), widgetContext.set_interface_scissor_rect(parentClip),
-                             "Restoring pane scissor also failed");
+        auto result =
+            finish(std::move(rendered), widgetContext.set_interface_scissor_rect(parentClip),
+                   "Restoring pane scissor also failed");
         if (!result || !render_active_() || icon != paneTitleIcon)
             return result;
     }

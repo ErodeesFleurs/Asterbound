@@ -69,6 +69,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.animation;
 import star.particle;
 import star.animated_part_set;
@@ -1287,21 +1288,25 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         !registered)
         return std::unexpected(std::move(registered.error()));
 
+    auto makeItem = [&content = root.content()](
+                        Json const& item) -> std::expected<std::shared_ptr<Item>, StarException> {
+        auto binding = content.pin();
+        auto database = binding.snapshot().get<ItemDatabase>();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        auto descriptor = ItemDescriptor::create(item);
+        if (!descriptor)
+            return std::unexpected(std::move(descriptor.error()));
+        return (*database)->item(*descriptor);
+    };
     if (auto registered =
             callbacks.register_callback("itemAllowedInBag",
-                                        [&root, &player](String const& bagName, Json const& item)
+                                        [makeItem, &player](String const& bagName, Json const& item)
                                             -> std::expected<bool, StarException> {
                                             auto inventory = player.inventory();
                                             if (!inventory->bag_contents(bagName))
                                                 return false;
-                                            auto database = root.item_database();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            auto created = (*database)->item(*descriptor);
+                                            auto created = makeItem(item);
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
                                             return inventory->item_allowed_in_bag(*created,
@@ -1327,26 +1332,21 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         return std::unexpected(std::move(registered.error()));
 
     if (auto registered =
-            callbacks
-                .register_callback("setItem",
-                                   [&root, &player](InventorySlot const& slot, Json const& item)
-                                       -> std::expected<void, StarException> {
-                                       if (!player.inventory()->slot_valid(slot))
-                                           return {};
-                                       auto database = root.item_database();
-                                       if (!database)
-                                           return std::unexpected(std::move(database.error()));
-                                       auto descriptor = ItemDescriptor::create(item);
-                                       if (!descriptor)
-                                           return std::unexpected(std::move(descriptor.error()));
-                                       auto created = (*database)->item(*descriptor);
-                                       if (!created)
-                                           return std::unexpected(std::move(created.error()));
-                                       auto changed = player.inventory()->set_item(slot, *created);
-                                       if (!changed)
-                                           return std::unexpected(std::move(changed.error()));
-                                       return {};
-                                   });
+            callbacks.register_callback("setItem",
+                                        [makeItem, &player](InventorySlot const& slot,
+                                                            Json const& item)
+                                            -> std::expected<void, StarException> {
+                                            if (!player.inventory()->slot_valid(slot))
+                                                return {};
+                                            auto created = makeItem(item);
+                                            if (!created)
+                                                return std::unexpected(std::move(created.error()));
+                                            auto changed =
+                                                player.inventory()->set_item(slot, *created);
+                                            if (!changed)
+                                                return std::unexpected(std::move(changed.error()));
+                                            return {};
+                                        });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
@@ -1646,9 +1646,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered = callbacks.register_callback(
             "availableRecipes",
-            [&root, &player](
+            [&content = root.content(), &player](
                 std::optional<StringSet> const& filter) -> std::expected<JsonArray, StarException> {
-                auto database = root.item_database();
+                auto binding = content.pin();
+                auto database = binding.snapshot().get<ItemDatabase>();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
                 auto inventory = player.inventory();
@@ -1791,19 +1792,13 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("giveEssentialItem",
-                                        [&root, &player](String const& slotName, Json const& item)
+                                        [makeItem, &player](String const& slotName,
+                                                            Json const& item)
                                             -> std::expected<void, StarException> {
                                             auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
-                                            auto database = root.item_database();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            auto created = (*database)->item(*descriptor);
+                                            auto created = makeItem(item);
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
                                             player.inventory()->set_essential_item(*slot, *created);
@@ -1841,19 +1836,13 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("setEquippedItem",
-                                        [&root, &player](String const& slotName, Json const& item)
+                                        [makeItem, &player](String const& slotName,
+                                                            Json const& item)
                                             -> std::expected<void, StarException> {
                                             auto slot = enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
                                             if (!slot)
                                                 return std::unexpected(std::move(slot.error()));
-                                            auto database = root.item_database();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            auto created = (*database)->item(*descriptor);
+                                            auto created = makeItem(item);
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
                                             auto changed =
@@ -2146,16 +2135,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
 
     if (auto registered =
             callbacks.register_callback("setSwapSlotItem",
-                                        [&root, &player](Json const& item)
+                                        [makeItem, &player](Json const& item)
                                             -> std::expected<void, StarException> {
-                                            auto database = root.item_database();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            auto created = (*database)->item(*descriptor);
+                                            auto created = makeItem(item);
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
                                             return player.inventory()->set_swap_slot_item(*created);

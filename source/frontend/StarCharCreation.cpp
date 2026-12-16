@@ -93,6 +93,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -224,7 +225,8 @@ std::expected<std::shared_ptr<CharCreationPane>, StarException> CharCreationPane
 
 std::expected<void, StarException> CharCreationPane::init_(
     std::function<std::expected<void, StarException>(std::shared_ptr<Player>)> requestCloseFunc) {
-    auto assets = context().root().assets();
+    auto binding = context().content().pin();
+    auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto speciesConfig =
@@ -364,7 +366,7 @@ std::expected<void, StarException> CharCreationPane::init_(
 }
 
 std::expected<void, StarException> CharCreationPane::create_player_() {
-    auto factory = context().root().player_factory();
+    auto factory = context().content().get<PlayerFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto player = (*factory)->create();
@@ -419,7 +421,9 @@ std::expected<bool, StarException> CharCreationPane::send_event(InputEvent const
 }
 
 std::expected<void, StarException> CharCreationPane::randomize_name() {
-    auto database = context().root().species_database();
+    auto binding = context().content().pin();
+    auto const& content = binding.snapshot();
+    auto database = content.get<SpeciesDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto species = (*database)->species(speciesList_[speciesChoice_]);
@@ -432,7 +436,7 @@ std::expected<void, StarException> CharCreationPane::randomize_name() {
     auto genderOption = options.wrap(genderChoice_);
     if (!genderOption)
         return std::unexpected(std::move(genderOption.error()));
-    auto generator = context().root().name_generator();
+    auto generator = content.get<PatternedNameGenerator>();
     if (!generator)
         return std::unexpected(std::move(generator.error()));
     auto gender = genderOption->get().gender;
@@ -455,7 +459,8 @@ std::expected<void, StarException> CharCreationPane::randomize_name() {
 }
 
 std::expected<void, StarException> CharCreationPane::changed_() {
-    auto& root = context().root();
+    auto binding = context().content().pin();
+    auto const& content = binding.snapshot();
     auto setRequiredLabel = [this](String const& name,
                                    String const& text) -> std::expected<void, StarException> {
         auto label = require_child<LabelWidget>(name);
@@ -466,7 +471,7 @@ std::expected<void, StarException> CharCreationPane::changed_() {
     auto textBox = require_child<TextBoxWidget>("name");
     if (!textBox)
         return std::unexpected(std::move(textBox.error()));
-    auto database = root.species_database();
+    auto database = content.get<SpeciesDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto speciesDefinition = (*database)->species(speciesList_[speciesChoice_]);
@@ -581,7 +586,7 @@ std::expected<void, StarException> CharCreationPane::changed_() {
         return std::unexpected(std::move(result.error()));
     if (auto result = previewPlayer_->refresh_humanoid_parameters(); !result)
         return std::unexpected(std::move(result.error()));
-    auto itemDatabase = root.item_database();
+    auto itemDatabase = content.get<ItemDatabase>();
     if (!itemDatabase)
         return std::unexpected(std::move(itemDatabase.error()));
     for (auto const& slot : EQUIPMENT_SLOT_NAMES) {
@@ -626,7 +631,8 @@ CharCreationPane::create_tooltip(Vec2I const& screenPosition) {
             std::size_t speciesIndex = (*button)->button_group_id();
             if (speciesIndex >= speciesList_.size())
                 return std::shared_ptr<Pane>{};
-            auto database = context().root().species_database();
+            auto binding = context().content().pin();
+            auto database = binding.snapshot().get<SpeciesDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto definition = (*database)->species(speciesList_[speciesIndex]);
@@ -637,7 +643,7 @@ CharCreationPane::create_tooltip(Vec2I const& screenPosition) {
                 return std::unexpected(std::move(tooltip.error()));
             (*tooltip)->remove_all_children();
             GuiReader reader(context());
-            auto assets = context().root().assets();
+            auto assets = binding.snapshot().get<Assets>();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
             auto config = (*assets)->json("/interface/tooltips/species.tooltip");

@@ -542,7 +542,7 @@ std::expected<void, StarException> Plant::initialize_(GrassVariant const& config
 
     Vec2F offset;
     if (ceiling_) {
-        auto metadata = root().image_metadata_database();
+        auto metadata = root().content().get<ImageMetadataDatabase>();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
         auto size = (*metadata)->image_size(imageName);
@@ -850,7 +850,7 @@ RectF Plant::interactive_bound_box() const {
 std::expected<Plant::PieceGeometry, StarException>
 Plant::prepare_piece_geometry_(List<PlantPiece>& pieces) const {
     if (!pieces.empty()) {
-        auto metadata = root().image_metadata_database();
+        auto metadata = root().content().get<ImageMetadataDatabase>();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
 
@@ -1013,7 +1013,7 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
                     return std::unexpected(std::move(size.error()));
                 if (*size != 0) {
                     if (!database) {
-                        auto loaded = root().particle_database();
+                        auto loaded = root().content().get<ParticleDatabase>();
                         if (!loaded)
                             return std::unexpected(std::move(loaded.error()));
                         database = std::move(*loaded);

@@ -38,9 +38,8 @@ import star.application_controller;
 import star.renderer;
 import star.asset_source;
 import star.assets;
-import star.root_base;
+import star.content_runtime;
 import star.configuration;
-import star.root;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -77,7 +76,7 @@ std::expected<std::shared_ptr<ModsMenu>, StarException> ModsMenu::create(GuiCont
 }
 
 std::expected<void, StarException> ModsMenu::init_() {
-    auto assets = context().root().assets();
+    auto assets = context().content().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
 
@@ -198,7 +197,7 @@ std::expected<void, StarException> ModsMenu::refresh_selection_() {
         auto source = assetsSources_.at(selectedItem);
         if (!source)
             return std::unexpected(std::move(source.error()));
-        auto assets = context().root().assets();
+        auto assets = context().content().get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto epoch = (*assets)->reload_epoch();
@@ -275,7 +274,7 @@ std::expected<void, StarException> ModsMenu::open_link_() {
 
 std::expected<void, StarException> ModsMenu::open_workshop_() {
     if (auto desktopService = context().application_controller()->desktop_service()) {
-        auto assets = context().root().assets();
+        auto assets = context().content().get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto config = (*assets)->json("/interface/modsmenu/modsmenu.config:workshopLink");

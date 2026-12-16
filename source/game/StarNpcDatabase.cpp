@@ -92,6 +92,8 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
+import star.resource_graph;
 import star.item;
 import star.status_effect_item;
 import star.effect_source_item;
@@ -137,8 +139,9 @@ std::expected<void, StarException> read_script_config(NpcVariant& variant, Json 
     return {};
 }
 
-std::expected<void, StarException> read_movement_and_status(Root& root, NpcVariant& variant,
-                                                            Json const& config, bool disk = false) {
+std::expected<void, StarException> read_movement_and_status(ContentSnapshot const& content,
+                                                            NpcVariant& variant, Json const& config,
+                                                            bool disk = false) {
     auto movement = config.get("movementParameters", {});
     if (!movement)
         return std::unexpected(std::move(movement.error()));
@@ -146,7 +149,7 @@ std::expected<void, StarException> read_movement_and_status(Root& root, NpcVaria
         disk ? config.get("statusControllerSettings", {}) : config.get("statusControllerSettings");
     if (!status)
         return std::unexpected(std::move(status.error()));
-    auto functions = root.function_database();
+    auto functions = content.get<FunctionDatabase>();
     if (!functions)
         return std::unexpected(std::move(functions.error()));
     auto multiplier = [&](String const& name) -> std::expected<float, StarException> {
@@ -212,9 +215,10 @@ std::expected<void, StarException> read_display(Root& root, NpcVariant& variant,
     return {};
 }
 
-std::expected<void, StarException> read_humanoid_config(Root& root, NpcVariant& variant,
+std::expected<void, StarException> read_humanoid_config(ContentSnapshot const& content,
+                                                        Assets const& assets, NpcVariant& variant,
                                                         Json const& config) {
-    auto speciesDatabase = root.species_database();
+    auto speciesDatabase = content.get<SpeciesDatabase>();
     if (!speciesDatabase)
         return std::unexpected(std::move(speciesDatabase.error()));
     auto species = (*speciesDatabase)->species(variant.species);
@@ -226,17 +230,13 @@ std::expected<void, StarException> read_humanoid_config(Root& root, NpcVariant& 
     auto humanoidConfig = [&]() -> std::expected<Json, StarException> {
         if (!*unique)
             return (*species)->humanoid_config();
-        auto assets = root.assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
         auto path = config.get_string("humanoidConfig");
         if (!path)
             return std::unexpected(std::move(path.error()));
-        auto value = (*assets)->json(*path);
+        auto value = assets.json(*path);
         if (!value)
-            return std::unexpected(
-                (*assets)->with_asset_context(std::move(value.error()), *path,
-                                              "Loading NPC humanoid configuration"));
+            return std::unexpected(assets.with_asset_context(std::move(value.error()), *path,
+                                                             "Loading NPC humanoid configuration"));
         return value;
     }();
     if (!humanoidConfig)
@@ -248,37 +248,36 @@ std::expected<void, StarException> read_humanoid_config(Root& root, NpcVariant& 
 
 }  // namespace
 
-NpcDatabase::NpcDatabase(ConstructionKey, Root& root) : root_(root) {}
+NpcDatabase::NpcDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root)
+    : assets_(std::move(assets)),
+      root_(root) {}
 
-std::expected<std::shared_ptr<NpcDatabase>, StarException> NpcDatabase::create(Root& root) {
-    auto database = std::make_shared<NpcDatabase>(ConstructionKey{}, root);
-    auto initialized = database->initialize_();
+std::expected<std::shared_ptr<NpcDatabase>, StarException>
+NpcDatabase::create(ResourceInputs<NpcDatabase> const& inputs, Root& root) {
+    auto const& assets = inputs.get<Assets>();
+    auto database = std::make_shared<NpcDatabase>(ConstructionKey{}, inputs.owner<Assets>(), root);
+    auto rebuilder = Rebuilder::create(assets, root, "npc");
+    if (!rebuilder)
+        return std::unexpected(std::move(rebuilder.error()));
+    database->rebuilder_ = std::move(*rebuilder);
+    auto initialized = database->initialize_(assets);
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return database;
 }
 
-std::expected<void, StarException> NpcDatabase::initialize_() {
-    auto rebuilder = Rebuilder::create(root_, "npc");
-    if (!rebuilder)
-        return std::unexpected(std::move(rebuilder.error()));
-    rebuilder_ = std::move(*rebuilder);
-    auto result1 = root_.assets();
-    if (!result1)
-        return std::unexpected(std::move(result1.error()));
-    auto assets = std::move(*result1);
-
-    auto result2 = assets->scan_extension("npctype");
+std::expected<void, StarException> NpcDatabase::initialize_(Assets const& assets) {
+    auto result2 = assets.scan_extension("npctype");
     if (!result2)
         return std::unexpected(std::move(result2.error()));
     auto& files = result2->get();
-    auto result3 = assets->queue_jsons(files);
+    auto result3 = assets.queue_jsons(files);
     if (!result3)
         return std::unexpected(std::move(result3.error()));
     for (auto const& assetFile : files) {
         auto const& file = assetFile.string();
         auto loaded = [&, &types = npcTypes_]() -> std::expected<void, StarException> {
-            auto result4 = assets->json(file);
+            auto result4 = assets.json(file);
             if (!result4)
                 return std::unexpected(std::move(result4.error()));
             auto config = std::move(*result4);
@@ -299,8 +298,8 @@ std::expected<void, StarException> NpcDatabase::initialize_() {
         if (!loaded)
             return std::unexpected(
                 NpcException(Star::format("Error loading npc type '{}'", file),
-                             assets->with_asset_context(std::move(loaded.error()), file,
-                                                        "Loading NPC type")));
+                             assets.with_asset_context(std::move(loaded.error()), file,
+                                                       "Loading NPC type")));
     }
     return {};
 }
@@ -350,7 +349,9 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
 
-    auto database = root_.species_database();
+    auto binding = root_.content().pin();
+    auto const& content = binding.snapshot();
+    auto database = content.get<SpeciesDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto const& speciesDatabase = **database;
@@ -380,7 +381,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         if (!hasNameGen)
             return std::unexpected(std::move(hasNameGen.error()));
         if (*hasNameGen) {
-            auto generator = root_.name_generator();
+            auto generator = content.get<PatternedNameGenerator>();
             if (!generator)
                 return std::unexpected(std::move(generator.error()));
             auto rules = config.get("nameGen");
@@ -428,14 +429,11 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         return std::unexpected(std::move(result31.error()));
     variant.uniqueHumanoidConfig = std::move(*result31);
     if (variant.uniqueHumanoidConfig) {
-        auto result32 = root_.assets();
-        if (!result32)
-            return std::unexpected(std::move(result32.error()));
         auto result33 = config.get_string("humanoidConfig");
         if (!result33)
             return std::unexpected(std::move(result33.error()));
         auto humanoidLoaded = [&]() -> std::expected<void, StarException> {
-            auto result34 = (*result32)->json(*result33);
+            auto result34 = assets_->json(*result33);
             if (!result34)
                 return std::unexpected(std::move(result34.error()));
             variant.humanoidConfig = std::move(*result34);
@@ -459,8 +457,8 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         }();
         if (!humanoidLoaded)
             return std::unexpected(
-                (*result32)->with_asset_context(std::move(humanoidLoaded.error()), *result33,
-                                                "Loading NPC humanoid configuration"));
+                assets_->with_asset_context(std::move(humanoidLoaded.error()), *result33,
+                                            "Loading NPC humanoid configuration"));
     } else {
         auto definition = speciesDatabase.species(species);
         if (!definition)
@@ -493,7 +491,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
 
     variant.humanoidIdentity = std::move(identity);
 
-    auto movementAndStatus = read_movement_and_status(root_, variant, config);
+    auto movementAndStatus = read_movement_and_status(content, variant, config);
     if (!movementAndStatus)
         return std::unexpected(std::move(movementAndStatus.error()));
 
@@ -771,11 +769,13 @@ NpcDatabase::read_npc_variant(ByteArray const& data, NetCompatibilityRules rules
         variant.description = std::move(*result118);
     }
 
-    auto humanoidConfig = read_humanoid_config(root_, variant, config);
+    auto binding = root_.content().pin();
+    auto const& content = binding.snapshot();
+    auto humanoidConfig = read_humanoid_config(content, *assets_, variant, config);
     if (!humanoidConfig)
         return std::unexpected(std::move(humanoidConfig.error()));
 
-    auto movementAndStatus = read_movement_and_status(root_, variant, config);
+    auto movementAndStatus = read_movement_and_status(content, variant, config);
     if (!movementAndStatus)
         return std::unexpected(std::move(movementAndStatus.error()));
 
@@ -812,7 +812,7 @@ NpcDatabase::read_npc_variant(ByteArray const& data, NetCompatibilityRules rules
 
 std::expected<Json, StarException>
 NpcDatabase::write_npc_variant_to_json(NpcVariant const& variant) const {
-    auto result152 = root_.versioning_database();
+    auto result152 = root_.content().get<VersioningDatabase>();
     if (!result152)
         return std::unexpected(std::move(result152.error()));
     auto versioningDatabase = std::move(*result152);
@@ -904,15 +904,17 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
         return std::unexpected(std::move(result169.error()));
     variant.humanoidParameters = std::move(*result169);
 
-    auto humanoidConfig = read_humanoid_config(root_, variant, config);
+    auto binding = root_.content().pin();
+    auto const& content = binding.snapshot();
+    auto humanoidConfig = read_humanoid_config(content, *assets_, variant, config);
     if (!humanoidConfig)
         return std::unexpected(std::move(humanoidConfig.error()));
 
-    auto movementAndStatus = read_movement_and_status(root_, variant, config, true);
+    auto movementAndStatus = read_movement_and_status(content, variant, config, true);
     if (!movementAndStatus)
         return std::unexpected(std::move(movementAndStatus.error()));
 
-    auto result191 = root_.versioning_database();
+    auto result191 = content.get<VersioningDatabase>();
     if (!result191)
         return std::unexpected(std::move(result191.error()));
     auto versioningDatabase = std::move(*result191);
@@ -993,6 +995,7 @@ NpcDatabase::net_load_npc(ByteArray const& netStore, NetCompatibilityRules rules
 std::expected<List<Drawable>, StarException> NpcDatabase::npc_portrait(
     NpcVariant const& npcVariant, PortraitMode mode,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
+    auto binding = root_.content().pin();
     auto result207 =
         Humanoid::create(root_, npcVariant.humanoidIdentity, npcVariant.humanoidParameters,
                          npcVariant.uniqueHumanoidConfig ? npcVariant.humanoidConfig : Json(),
@@ -1003,7 +1006,7 @@ std::expected<List<Drawable>, StarException> NpcDatabase::npc_portrait(
 
     std::shared_ptr<ItemDatabase const> itemDatabase;
     if (!itemCatalog) {
-        auto result208 = root_.item_database();
+        auto result208 = binding.snapshot().get<ItemDatabase>();
         if (!result208)
             return std::unexpected(std::move(result208.error()));
         itemDatabase = std::move(*result208);

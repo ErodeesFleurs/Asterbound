@@ -33,9 +33,6 @@ import star.asset_source;
 import star.assets;
 import star.asset_dependencies;
 import star.content_runtime;
-import star.root_base;
-import star.configuration;
-import star.root;
 
 import star.image_metadata_database;
 
@@ -47,26 +44,26 @@ constexpr std::chrono::seconds CACHE_LIFETIME{60};
 constexpr std::chrono::seconds CACHE_SMEAR{2};
 }  // namespace
 
-ImageMetadataDatabase::ImageMetadataDatabase(Root& root)
-    : root_(root),
-      sizeCache_(root.presentation_random(), CACHE_LIFETIME, CACHE_SMEAR),
-      spacesCache_(root.presentation_random(), CACHE_LIFETIME, CACHE_SMEAR),
-      regionCache_(root.presentation_random(), CACHE_LIFETIME, CACHE_SMEAR) {}
+ImageMetadataDatabase::ImageMetadataDatabase(ContentRuntime& content, RandomService& random)
+    : content_(content),
+      sizeCache_(random, CACHE_LIFETIME, CACHE_SMEAR),
+      spacesCache_(random, CACHE_LIFETIME, CACHE_SMEAR),
+      regionCache_(random, CACHE_LIFETIME, CACHE_SMEAR) {}
 
 auto ImageMetadataDatabase::revision_(Assets const& assets) const -> Revision {
-    return {root_.assets_generation(), assets.reload_epoch()};
+    return {content_.publication(), assets.reload_epoch()};
 }
 
 std::expected<std::shared_ptr<Assets const>, StarException>
 ImageMetadataDatabase::cache_assets_(std::unique_lock<std::mutex>& lock) const {
-    if (root_.assets_generation() == cachedRevision_.generation)
+    if (content_.publication() == cachedRevision_.generation)
         if (auto cached = assets_.lock())
             return cached;
 
     // The caller pins its generation while the metadata lock is released.
-    // Root's catalog locks must never nest under the metadata lock.
+    // Catalog locks must never nest under the metadata lock.
     lock.unlock();
-    auto assets = root_.assets();
+    auto assets = content_.get<Assets>();
     lock.lock();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -82,7 +79,7 @@ ImageMetadataDatabase::cache_assets_(std::unique_lock<std::mutex>& lock) const {
 }
 
 std::expected<Vec2U, StarException> ImageMetadataDatabase::image_size(AssetPath const& path) const {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     auto layout = cached_image_layout_(path);
     if (!layout)
         return std::unexpected(std::move(layout.error()));
@@ -295,7 +292,7 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
     auto const& path = geometry_path(key);
     AssetReadScope::record(path.basePath);
 
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     std::unique_lock lock(mutex_);
     auto assets = cache_assets_(lock);
     if (!assets)

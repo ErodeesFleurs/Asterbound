@@ -82,6 +82,7 @@ namespace Star {
 class WorldCamera;
 
 class Assets;
+class ContentSnapshot;
 class MaterialDatabase;
 class Root;
 
@@ -232,7 +233,8 @@ private:
         std::chrono::milliseconds textureTimeout;
         List<LiquidInfo> liquids;
     };
-    [[nodiscard]] std::expected<Resources, StarException> load_resources_();
+    [[nodiscard]] std::expected<Resources, StarException>
+    load_resources_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> refresh_unprepared_();
     void reset_caches_();
     void invalidate_maps_();

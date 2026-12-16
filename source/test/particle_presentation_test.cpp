@@ -246,7 +246,7 @@ const GameTestRegistration LEGACY_PARTICLE_WIRE(
                      decoded.destructionSet || decoded.directives);
         EXPECT_FLOAT_EQ(decoded.baseSize, 3.0f);
 
-        auto metadata = root.image_metadata_database();
+        auto metadata = root.content().get<ImageMetadataDatabase>();
         ASSERT_TRUE(metadata) << metadata.error().what();
         auto drawable = Drawable::make_image(**metadata, decoded.image, 1, true, decoded.position);
         ASSERT_TRUE(drawable) << drawable.error().what();

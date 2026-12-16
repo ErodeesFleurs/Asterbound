@@ -138,6 +138,7 @@ class WorldServer;
 class UniverseSettings;
 class ServerClientContext;
 class Root;
+class ContentSnapshot;
 
 struct UniverseServerExceptionTag {
     static constexpr std::string_view name() {
@@ -341,7 +342,8 @@ private:
     [[nodiscard]] std::expected<void, StarException> send_pending_chat_();
     [[nodiscard]] std::expected<void, StarException> update_teams_();
     [[nodiscard]] std::expected<void, StarException> update_ships_();
-    [[nodiscard]] std::expected<void, StarException> send_clock_updates_();
+    [[nodiscard]] std::expected<void, StarException>
+    send_clock_updates_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException>
     send_client_context_update_(ServerClientContext& client);
     [[nodiscard]] std::expected<void, StarException> send_client_context_updates_();
@@ -349,11 +351,12 @@ private:
     [[nodiscard]] std::expected<void, StarException> reap_connections_();
     [[nodiscard]] std::expected<void, StarException> process_planet_type_changes_();
     [[nodiscard]] std::expected<void, StarException> warp_players_();
-    [[nodiscard]] std::expected<void, StarException> fly_ships_();
+    [[nodiscard]] std::expected<void, StarException> fly_ships_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> arrive_ships_();
     [[nodiscard]] std::expected<void, StarException> respond_to_celestial_requests_();
     [[nodiscard]] std::expected<void, StarException> process_chat_();
-    [[nodiscard]] std::expected<void, StarException> clear_broken_worlds_();
+    [[nodiscard]] std::expected<void, StarException>
+    clear_broken_worlds_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> handle_world_messages_();
     [[nodiscard]] std::expected<void, StarException> handle_universe_messages_();
     [[nodiscard]] std::expected<void, StarException> shutdown_inactive_worlds_();
@@ -371,7 +374,8 @@ private:
     refresh_client_world_chunks_(std::shared_ptr<ServerClientContext> const& client,
                                  ClientStoragePhase phase);
     [[nodiscard]] std::expected<void, StarException>
-    save_client_context_(std::shared_ptr<ServerClientContext> const& client,
+    save_client_context_(ContentSnapshot const& content,
+                         std::shared_ptr<ServerClientContext> const& client,
                          ClientStoragePhase phase);
 
     struct StorageSnapshot {
@@ -382,11 +386,14 @@ private:
         }
     };
     [[nodiscard]] std::expected<void, StarException> flush_periodic_storage_();
-    [[nodiscard]] std::expected<StorageSnapshot, StarException> settings_snapshot_();
-    [[nodiscard]] std::expected<StorageSnapshot, StarException> temp_world_index_snapshot_();
-    [[nodiscard]] std::expected<void, StarException> load_settings_();
+    [[nodiscard]] std::expected<StorageSnapshot, StarException>
+    settings_snapshot_(ContentSnapshot const& content);
+    [[nodiscard]] std::expected<StorageSnapshot, StarException>
+    temp_world_index_snapshot_(ContentSnapshot const& content);
+    [[nodiscard]] std::expected<void, StarException> load_settings_(ContentSnapshot const& content);
 
-    [[nodiscard]] std::expected<void, StarException> start_lua_scripts_();
+    [[nodiscard]] std::expected<void, StarException>
+    start_lua_scripts_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> update_lua_();
     [[nodiscard]] std::expected<void, StarException> stop_lua_();
 
@@ -396,7 +403,8 @@ private:
     [[nodiscard]] std::expected<std::optional<CelestialCoordinate>, StarException>
     next_starter_world_();
 
-    [[nodiscard]] std::expected<void, StarException> load_temp_world_index_();
+    [[nodiscard]] std::expected<void, StarException>
+    load_temp_world_index_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> save_temp_world_index_();
     String temp_world_file_(InstanceWorldId const& worldId) const;
 
@@ -411,7 +419,8 @@ private:
     [[nodiscard]] std::expected<void, StarException> remove_timed_ban_();
 
     [[nodiscard]] std::expected<void, StarException>
-    add_celestial_requests_(ConnectionId clientId, List<CelestialRequest> requests);
+    add_celestial_requests_(ContentSnapshot const& content, ConnectionId clientId,
+                            List<CelestialRequest> requests);
 
     [[nodiscard]] std::expected<void, StarException> world_updated_(WorldServerThread& worldServer);
     [[nodiscard]] std::expected<void, StarException>
@@ -421,7 +430,8 @@ private:
                       List<std::shared_ptr<Packet>> packets);
 
     [[nodiscard]] std::expected<void, StarException>
-    accept_connection_(UniverseConnection connection, std::optional<HostAddress> remoteAddress);
+    accept_connection_(ContentSnapshot const& content, UniverseConnection connection,
+                       std::optional<HostAddress> remoteAddress);
 
     // Main lock and clients read lock must be held when calling
     [[nodiscard]] std::expected<WarpToWorld, StarException>

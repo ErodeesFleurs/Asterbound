@@ -1,93 +1,33 @@
+import std;
+import star.algorithm;
+import star.asset_path;
+import star.assets;
+import star.casting;
+import star.container_object;
+import star.content_runtime;
+import star.format;
+import star.game_types;
+import star.item;
+import star.item_bag;
+import star.item_database;
+import star.item_descriptor;
 import star.json;
 import star.json_extra;
-import star.id_map;
-import star.casting;
-import star.vector;
-import star.data_stream;
-import star.game_types;
-import star.strong_typedef;
-import star.bi_map;
 import star.list;
-import star.small_vector;
-import star.rpc_promise;
-import star.set;
-import star.string;
-import star.color;
-import star.image_processing;
-import star.hash;
-import star.string_view;
-import star.thread;
-import star.directives;
-import star.asset_path;
-import star.ordered_map;
-import star.io_device;
-import star.ref_ptr;
-import star.logging;
-import star.listener;
-import std;
-import star.format;
-import star.random;
-import star.weighted_pool;
-import star.periodic;
-import star.periodic_function;
-import star.lua;
-import star.audio;
 import star.map;
-
-import star.drawable;
-import star.item;
-import star.asset_source;
-import star.assets;
-import star.root_base;
-import star.configuration;
-import star.root;
-import star.damage_types;
-import star.world_geometry;
-import star.status_types;
-import star.damage;
-import star.light_source;
-import star.entity;
-import star.tile_damage;
-import star.interaction_types;
-import star.item_descriptor;
-import star.celestial_coordinate;
-import star.quest_descriptor;
-import star.interactive_entity;
-import star.collision_block;
-import star.tile_entity;
-import star.tile_modification;
-import star.lua_root;
-import star.force_regions;
-import star.world;
-import star.lua_components;
-import star.lua_animation_component;
-import star.status_effect_entity;
-import star.scripted_entity;
-import star.chat_action;
-import star.chatty_entity;
-import star.wiring;
-import star.wire_entity;
-import star.inspectable_entity;
-import star.animated_part_set;
-import star.animation;
-import star.particle;
-import star.mixer;
-import star.networked_animator;
-import star.entity_rendering_types;
-import star.entity_rendering;
 import star.object;
-import star.container_entity;
-import star.item_recipe;
-import star.container_object;
-
 import star.object_database;
-import star.item_database;
-import star.treasure;
-
-import star.item_bag;
-
+import star.parametric_function;
+import star.random;
+import star.set;
+import star.small_vector;
 import star.static_random;
-import star.algorithm;
+import star.string;
+import star.treasure;
+import star.vector;
+import star.weighted_pool;
+import star.world;
+
 namespace Star {
 namespace {
 
@@ -108,23 +48,20 @@ std::optional<int> scalar_pool_rounds(double input) {
 }  // namespace
 
 std::expected<std::shared_ptr<TreasureDatabase>, StarException>
-TreasureDatabase::create(Root& root) {
-    auto database = std::shared_ptr<TreasureDatabase>(new TreasureDatabase(root));
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto treasurePools = (*assets)->scan_extension("treasurepools");
+TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomService& random) {
+    auto database = std::make_shared<TreasureDatabase>(ConstructionKey{}, content, random);
+    auto treasurePools = assets.scan_extension("treasurepools");
     if (!treasurePools)
         return std::unexpected(std::move(treasurePools.error()));
-    auto treasureChests = (*assets)->scan_extension("treasurechests");
+    auto treasureChests = assets.scan_extension("treasurechests");
     if (!treasureChests)
         return std::unexpected(std::move(treasureChests.error()));
-    if (auto queued = (*assets)->queue_jsons(treasurePools->get()); !queued)
+    if (auto queued = assets.queue_jsons(treasurePools->get()); !queued)
         return std::unexpected(std::move(queued.error()));
-    if (auto queued = (*assets)->queue_jsons(treasureChests->get()); !queued)
+    if (auto queued = assets.queue_jsons(treasureChests->get()); !queued)
         return std::unexpected(std::move(queued.error()));
-    auto parse_entry = [](Json const& entry, String const& poolName, String const& file)
-        -> std::expected<TreasureEntry, StarException> {
+    auto parseEntry = [](Json const& entry, String const& poolName,
+                          String const& file) -> std::expected<TreasureEntry, StarException> {
         auto hasPool = entry.contains("pool");
         if (!hasPool)
             return std::unexpected(std::move(hasPool.error()));
@@ -145,8 +82,10 @@ TreasureDatabase::create(Root& root) {
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
             if (descriptor->is_null())
-                return std::unexpected(TreasureException::format(
-                    "Null item descriptor in treasure pool '{}' from file '{}'", poolName, file));
+                return std::unexpected(
+                    TreasureException::
+                        format("Null item descriptor in treasure pool '{}' from file '{}'",
+                               poolName, file));
             return TreasureEntry(std::move(*descriptor));
         }
         auto text = entry.repr();
@@ -158,8 +97,8 @@ TreasureDatabase::create(Root& root) {
     };
     for (auto const& assetFile : treasurePools->get()) {
         auto const& file = assetFile.string();
-        auto definitions = (*assets)->json(file).and_then(
-            [](Json const& value) { return value.iterate_object(); });
+        auto definitions =
+            assets.json(file).and_then([](Json const& value) { return value.iterate_object(); });
         if (!definitions)
             return std::unexpected(std::move(definitions.error()));
         for (auto const& pair : *definitions) {
@@ -189,7 +128,7 @@ TreasureDatabase::create(Root& root) {
                 if (!fill)
                     return std::unexpected(std::move(fill.error()));
                 for (auto const& fillEntry : *fill) {
-                    auto parsed = parse_entry(fillEntry, pair.first, file);
+                    auto parsed = parseEntry(fillEntry, pair.first, file);
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
                     itemPool.fill.push_back(std::move(*parsed));
@@ -212,7 +151,7 @@ TreasureDatabase::create(Root& root) {
                     auto weight = poolEntry.get_float("weight");
                     if (!weight)
                         return std::unexpected(std::move(weight.error()));
-                    auto parsed = parse_entry(poolEntry, pair.first, file);
+                    auto parsed = parseEntry(poolEntry, pair.first, file);
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
                     auto inserted = itemPool.pool.insert(*weight, std::move(*parsed));
@@ -228,8 +167,10 @@ TreasureDatabase::create(Root& root) {
                         return std::unexpected(std::move(rounds.error()));
                     auto count = scalar_pool_rounds(*rounds);
                     if (!count)
-                        return std::unexpected(TreasureException::format(
-                            "poolRounds outside int range in '{}' from file '{}'", pair.first, file));
+                        return std::unexpected(
+                            TreasureException::
+                                format("poolRounds outside int range in '{}' from file '{}'",
+                                       pair.first, file));
                     auto inserted = itemPool.poolRounds.insert(1.0, *count);
                     if (!inserted)
                         return std::unexpected(std::move(inserted.error()));
@@ -245,10 +186,12 @@ TreasureDatabase::create(Root& root) {
                         if (!count)
                             return std::unexpected(std::move(count.error()));
                         if (!std::in_range<int>(*count))
-                            return std::unexpected(TreasureException::format(
-                                "poolRounds outside int range in '{}' from file '{}'", pair.first,
-                                file));
-                        auto inserted = itemPool.poolRounds.insert(*weight, static_cast<int>(*count));
+                            return std::unexpected(
+                                TreasureException::
+                                    format("poolRounds outside int range in '{}' from file '{}'",
+                                           pair.first, file));
+                        auto inserted =
+                            itemPool.poolRounds.insert(*weight, static_cast<int>(*count));
                         if (!inserted)
                             return std::unexpected(std::move(inserted.error()));
                     }
@@ -270,8 +213,8 @@ TreasureDatabase::create(Root& root) {
     }
     for (auto const& assetFile : treasureChests->get()) {
         auto const& file = assetFile.string();
-        auto definitions = (*assets)->json(file).and_then(
-            [](Json const& value) { return value.iterate_object(); });
+        auto definitions =
+            assets.json(file).and_then([](Json const& value) { return value.iterate_object(); });
         if (!definitions)
             return std::unexpected(std::move(definitions.error()));
         for (auto const& pair : *definitions) {
@@ -334,7 +277,7 @@ TreasureDatabase::TreasureChest::TreasureChest() : minimumLevel() {}
 
 std::expected<List<std::shared_ptr<Item>>, StarException>
 TreasureDatabase::create_treasure(String const& treasurePool, float level) const {
-    return create_treasure(treasurePool, level, root_.random().next_u64());
+    return create_treasure(treasurePool, level, random_.next_u64());
 }
 
 std::expected<List<std::shared_ptr<Item>>, StarException>
@@ -346,6 +289,7 @@ TreasureDatabase::create_treasure(String const& treasurePool, float level,
 std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::create_treasure(
     String const& treasurePool, float level, std::uint64_t seed,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
+    auto binding = content_.pin();
     StringSet activePools;
     return create_treasure_(treasurePool, level, seed, activePools, itemCatalog);
 }
@@ -365,7 +309,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
     auto leavePool = make_scope_exit([&] { activePools.erase(treasurePool); });
     std::shared_ptr<ItemDatabase const> catalogOwner;
     if (!itemCatalog) {
-        auto catalog = root_.item_database();
+        auto catalog = content_.get<ItemDatabase>();
         if (!catalog)
             return std::unexpected(std::move(catalog.error()));
         catalogOwner = std::move(*catalog);
@@ -377,8 +321,8 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
     if (!selected)
         return std::unexpected(std::move(selected.error()));
     auto const& itemPool = selected->get();
-    auto append_pool = [&](String const& name, std::uint64_t childSeed)
-        -> std::expected<void, StarException> {
+    auto appendPool = [&](String const& name,
+                           std::uint64_t childSeed) -> std::expected<void, StarException> {
         auto contents = create_treasure_(name, level, childSeed, activePools, itemCatalog);
         if (!contents)
             return std::unexpected(std::move(contents.error()));
@@ -396,7 +340,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
     unsigned int mix = 0;
     for (auto const& fillEntry : itemPool.fill) {
         if (std::holds_alternative<String>(fillEntry)) {
-            if (auto added = append_pool(std::get<String>(fillEntry), seed + ++mix); !added)
+            if (auto added = appendPool(std::get<String>(fillEntry), seed + ++mix); !added)
                 return std::unexpected(std::move(added.error()));
         } else {
             float itemLevel = level + itemPool.levelVariance[0] +
@@ -420,7 +364,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
             auto const& poolEntry = itemPool.pool.items()[index].second;
 
             if (std::holds_alternative<String>(poolEntry)) {
-                auto added = append_pool(std::get<String>(poolEntry),
+                auto added = appendPool(std::get<String>(poolEntry),
                                          static_random_u64(seed, i, "TreasureSeedRecursion"));
                 if (!added)
                     return std::unexpected(std::move(added.error()));
@@ -447,7 +391,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
 std::expected<List<std::shared_ptr<Item>>, StarException>
 TreasureDatabase::fill_with_treasure(std::shared_ptr<ItemBag> const& itemBag,
                                      String const& treasurePool, float level) const {
-    return fill_with_treasure(itemBag, treasurePool, level, root_.random().next_u64());
+    return fill_with_treasure(itemBag, treasurePool, level, random_.next_u64());
 }
 
 std::expected<List<std::shared_ptr<Item>>, StarException>
@@ -471,15 +415,15 @@ TreasureDatabase::fill_with_treasure(std::shared_ptr<ItemBag> const& itemBag,
 std::expected<std::shared_ptr<ContainerObject>, StarException>
 TreasureDatabase::create_treasure_chest(World& world, String const& treasureChestSet,
                                         Vec2I const& position, Direction direction) const {
-    return create_treasure_chest(world, treasureChestSet, position, direction,
-                                 root_.random().next_u64());
+    return create_treasure_chest(world, treasureChestSet, position, direction, random_.next_u64());
 }
 
 std::expected<std::shared_ptr<ContainerObject>, StarException>
 TreasureDatabase::create_treasure_chest(World& world, String const& treasureChestSet,
                                         Vec2I const& position, Direction direction,
                                         std::uint64_t seed) const {
-    auto objectDatabase = root_.object_database();
+    auto binding = content_.pin();
+    auto objectDatabase = binding.snapshot().get<ObjectDatabase>();
     if (!objectDatabase)
         return std::unexpected(std::move(objectDatabase.error()));
     auto set = treasureChestSets_.find_ref(treasureChestSet);

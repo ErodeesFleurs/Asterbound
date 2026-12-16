@@ -15,7 +15,7 @@ import star.text;
 import star.game_types;
 import star.drawable;
 import star.assets;
-import star.root;
+import star.content_runtime;
 import star.anchor_types;
 import star.text_painter;
 import star.gui_types;
@@ -61,7 +61,8 @@ static String format_short_size(std::uint64_t n) {
 }
 
 ItemSlotWidget::ItemSlotWidget(ConstructionKey, GuiContext& context,
-                               std::shared_ptr<Item> const& item, std::shared_ptr<AssetPath const> backingImage,
+                               std::shared_ptr<Item> const& item,
+                               std::shared_ptr<AssetPath const> backingImage,
                                Animation&& newItemIndicator, Animation&& highlightAnimation)
     : Widget(context),
       item_(item),
@@ -109,7 +110,7 @@ std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json co
     durabilityOffset_ = *offset;
     Vec2I backingSize;
     if (!backingImage_.empty()) {
-        auto metadata = context_.root().image_metadata_database();
+        auto metadata = context_.content().get<ImageMetadataDatabase>();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
         auto size = (*metadata)->image_size(backingImage_);
@@ -124,11 +125,11 @@ std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json co
 
 std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
 ItemSlotWidget::Batch::create(std::shared_ptr<Item> const& item) {
-    auto& root = context_.root();
+    auto binding = context_.content().pin();
     std::shared_ptr<Assets const> assets;
     Json config;
     if (!parser_) {
-        auto source = root.assets();
+        auto source = binding.snapshot().get<Assets>();
         if (!source)
             return std::unexpected(std::move(source.error()));
         assets = std::move(*source);
@@ -139,14 +140,15 @@ ItemSlotWidget::Batch::create(std::shared_ptr<Item> const& item) {
     }
 
     // Resolve in order, but draw an independent variant and clock for every slot.
-    auto animation = [&](std::string_view key, Json& spec) -> std::expected<Animation, StarException> {
+    auto animation = [&](std::string_view key,
+                         Json& spec) -> std::expected<Animation, StarException> {
         if (!parser_) {
             auto value = config.get(key);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             spec = std::move(*value);
         }
-        return Animation::create(root, spec);
+        return Animation::create(context_.root(), spec);
     };
     auto indicator = animation("newItemAnimation", newItemAnimation_);
     if (!indicator)
@@ -248,7 +250,8 @@ std::shared_ptr<Item> ItemSlotWidget::item() const {
 
 void ItemSlotWidget::set_progress(float progress) {
     if (is_finite(progress))
-        cooldownFrame_ = static_cast<std::uint8_t>(std::round(std::clamp(progress, 0.0f, 1.0f) * 18));
+        cooldownFrame_ =
+            static_cast<std::uint8_t>(std::round(std::clamp(progress, 0.0f, 1.0f) * 18));
 }
 
 void ItemSlotWidget::set_backing_image_affinity(bool full, bool empty) {
@@ -298,7 +301,7 @@ void ItemSlotWidget::set_highlight_enabled(bool highlight) {
 }
 
 static std::expected<void, StarException> draw_rarity_border(GuiContext& context, Item const& item,
-                                                          Vec2F position) {
+                                                             Vec2F position) {
     static std::array const borders{
         AssetPath("/interface/inventory/itembordercommon.png"),
         AssetPath("/interface/inventory/itemborderuncommon.png"),
@@ -324,8 +327,8 @@ static std::expected<void, StarException> draw_rarity_border(GuiContext& context
             auto const& bytes = name.utf8();
             bool absolute = bytes.front() == '/';
             if (!absolute) {
-                constexpr std::array<std::string_view, 5> NAMES{
-                    "common", "uncommon", "rare", "legendary", "essential"};
+                constexpr std::array<std::string_view, 5> NAMES{"common", "uncommon", "rare",
+                                                                "legendary", "essential"};
                 for (std::size_t i = 0; i < NAMES.size(); ++i)
                     if (std::ranges::equal(bytes, NAMES[i], {}, [](char c) {
                             return char(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
@@ -342,7 +345,8 @@ static std::expected<void, StarException> draw_rarity_border(GuiContext& context
                 path.append(SUFFIX);
             if (path.find_first_of(":?") != std::string::npos)
                 return context.draw_interface_quad(AssetPath(std::string_view(path)), position);
-            return context.draw_interface_quad(AssetPath(String(std::move(path)), {}, {}), position);
+            return context.draw_interface_quad(AssetPath(String(std::move(path)), {}, {}),
+                                               position);
         }
     }
 
@@ -377,7 +381,8 @@ std::expected<void, StarException> ItemSlotWidget::draw_count_(Vec2F position) {
     auto style = gui.set_text_style(textStyle_);
     if (!style)
         return std::unexpected(std::move(style.error()));
-    auto text = gui.render_interface_text(format_short_size(count), countPosition_.translated(position));
+    auto text =
+        gui.render_interface_text(format_short_size(count), countPosition_.translated(position));
     auto cleared = gui.clear_text_style();
     if (!text)
         return std::unexpected(std::move(text.error()));
@@ -386,8 +391,8 @@ std::expected<void, StarException> ItemSlotWidget::draw_count_(Vec2F position) {
 
 std::expected<void, StarException> ItemSlotWidget::render_impl() {
     auto& gui = context();
-    bool const backing = backingImage_ &&
-                         (item_ ? drawBackingImageWhenFull_ : drawBackingImageWhenEmpty_);
+    bool const backing =
+        backingImage_ && (item_ ? drawBackingImageWhenFull_ : drawBackingImageWhenEmpty_);
     if (!item_ && !backing && !highlightEnabled_)
         return update_durability_();
 

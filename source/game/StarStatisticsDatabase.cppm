@@ -3,13 +3,13 @@ import std;
 import star.format;
 import star.json;
 import star.map;
+import star.resource_graph;
 import star.string;
 
 namespace Star {
 
 class Assets;
 class Logger;
-class Root;
 
 struct StatisticsScriptDefinition {
     StringList scripts;
@@ -30,7 +30,7 @@ class StatisticsDatabase {
     };
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<StatisticsDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<StatisticsDatabase> const& inputs, Logger& logger);
     StatisticsDatabase(ConstructionKey, std::shared_ptr<Assets const> assets)
         : assets_(std::move(assets)) {}
 

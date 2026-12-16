@@ -50,6 +50,7 @@ import star.poly;
 import star.random;
 import star.ref_ptr;
 import star.root;
+import star.image_metadata_database;
 import star.sky_render_data;
 import star.sky_types;
 import star.tile_painter;
@@ -2322,7 +2323,7 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
     };
     std::array cool{28.0 / 255, 100.0 / 255, 190.0 / 255};
     auto expectedPixel = [&](Vec2U pixel, Vec2I origin, std::optional<Vec2I> preview,
-                              bool previewLiquid, bool lit) {
+                             bool previewLiquid, bool lit) {
         if (!lit)
             return Pixel{255, 255, 255, 255};
         // The publication straddles x=0 even when its left edge is closer one period away.
@@ -2658,7 +2659,7 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
         checked(painter->render(frame, {}));
         return pixels();
     };
-    auto metadata = checked(root->image_metadata_database());
+    auto metadata = checked(root->content().get<ImageMetadataDatabase>());
     auto marker = [&](Vec2F pos) {
         return checked(Drawable::make_image(*metadata, AssetPath("/marker.png"), 1.f / TILE_PIXELS,
                                             false, pos));
@@ -2853,7 +2854,7 @@ TEST_F(VulkanRendererRegression, ProjectedSpriteKeepsMirroredUvsAndEmission) {
     TileTestAssets assets;
     assets.write_png(logger, "sprite.png", Image::filled({7, 3}, Vec4B::filled(255)));
     auto root = assets.open_root();
-    auto metadata = checked(root->image_metadata_database());
+    auto metadata = checked(root->content().get<ImageMetadataDatabase>());
     auto drawable = checked(Drawable::make_image(*metadata, "/sprite.png", 1.f, false, {}));
     auto& matrix = drawable.image_part().transformation;
     matrix.scale({-1.5f, 2.f});
@@ -4499,8 +4500,8 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     painter->set_camera_position(frame.geometry, CENTER);
     auto resizedEnabled = paint();
     overlayPixel = painter->camera().world_to_screen(OVERLAY_POSITION);
-    expect_pixel(resizedEnabled, SMALLER[0], overlayPixel.x(), overlayPixel.y(),
-                 {255, 0, 255, 255}, 0);
+    expect_pixel(resizedEnabled, SMALLER[0], overlayPixel.x(), overlayPixel.y(), {255, 0, 255, 255},
+                 0);
     checked(configuration->set("waterEffects", false));
     auto resizedDisabled = paint();
     EXPECT_NE(sample(resizedEnabled, WATER_SAMPLE, SMALLER[0]),
@@ -4524,7 +4525,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         "effectTextures": {"maskMap":{"textureUniform":"maskMap", "textureAddressing":"clamp", "textureFiltering":"nearest"}}
     })"),
            "outColor = vec4(texture(maskMap, uv).r, 0, 0, 1);");
-    auto metadata = checked(root->image_metadata_database());
+    auto metadata = checked(root->content().get<ImageMetadataDatabase>());
     constexpr Vec2F CASTER_POSITION{7, 11};
     constexpr Vec2F OVERLAY_SPRITE_POSITION{9, 11};
     constexpr Vec2F NON_CASTER_POSITION{11, 11};
@@ -4561,7 +4562,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
         return pixels(SMALLER[0], SMALLER[1]);
     };
     auto expectMask = [&](std::vector<Pixel> const& image, Vec2F origin, Vec2F offset,
-                           Pixel value) {
+                          Pixel value) {
         auto pixel = painter->camera().world_to_screen(origin) + offset;
         expect_pixel(image, SMALLER[0], pixel.x(), pixel.y(), value, 0);
     };
@@ -4786,7 +4787,7 @@ TEST_F(VulkanRendererRegression, SourceAwareBloomSeparatesEquallyBrightWorldPixe
     TileTestAssets assets;
     assets.write_png(logger, "white.png", Image::filled({1, 1}, Vec4B::filled(255)));
     auto root = assets.open_root();
-    auto metadata = checked(root->image_metadata_database());
+    auto metadata = checked(root->content().get<ImageMetadataDatabase>());
     DrawablePainter
         painter(renderer,
                 std::make_shared<AssetTextureGroup>(*root,

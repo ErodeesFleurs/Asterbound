@@ -9,6 +9,9 @@ import star.format;
 import star.game_test;
 import star.list;
 import star.logging;
+import star.liquids_database;
+import star.material_database;
+import star.particle_database;
 import star.resource_graph;
 import star.resource_loader;
 import star.root;
@@ -21,6 +24,20 @@ using namespace Star;
 namespace {
 using Key = ResourceKey;
 using Status = ResourceLoadStatus;
+
+template <typename Catalog, typename Dependency>
+concept declared_input = requires(ResourceInputs<Catalog> const& inputs) {
+    { inputs.template get<Dependency>() } -> std::same_as<Dependency const&>;
+    {
+        inputs.template owner<Dependency>()
+    } -> std::same_as<std::shared_ptr<Dependency const> const&>;
+};
+static_assert(declared_input<MaterialDatabase, ParticleDatabase>);
+static_assert(declared_input<LiquidsDatabase, MaterialDatabase>);
+// A transitive prerequisite must not silently become a direct factory input.
+static_assert(!declared_input<LiquidsDatabase, ParticleDatabase>);
+static_assert(!declared_input<ParticleDatabase, MaterialDatabase>);
+static_assert(!resource_catalog<Root>);
 
 Root::Settings isolated_settings(GameTest& fixture, String const& directory) {
     auto settings = fixture.root_settings();
@@ -122,6 +139,34 @@ const GameTestRegistration LOAD_FAILURE(
                     break;
                 }
             }
+        });
+    });
+
+const GameTestRegistration REENTRANT_LOAD(
+    "ResourceLoader", "ConstructorCallbackCycleFailsAndTheSlotCanRetry", [](GameTest& fixture) {
+        with_private_assets(fixture, [](Root& root, String const&) {
+            ASSERT_TRUE(root.assets());
+            // The load diagnostic runs after parsing but before publication.
+            struct Reader final : LogSink {
+                explicit Reader(ContentRuntime& content) : content(content) {}
+                ContentRuntime& content;
+                bool armed = true;
+                std::expected<void, StarException> log(std::string_view, LogLevel) override {
+                    if (!std::exchange(armed, false))
+                        return {};
+                    return content.get<TechDatabase>().transform([](auto const&) {});
+                }
+            };
+            auto reader = std::make_shared<Reader>(root.content());
+            reader->set_level(LogLevel::Info);
+            root.logger().add_sink(reader);
+            auto failed = root.content().get<TechDatabase>();
+            ASSERT_FALSE(failed);
+            EXPECT_TRUE(
+                std::string_view(failed.error().what()).contains("TechDatabase -> TechDatabase"));
+            auto retried = root.content().get<TechDatabase>();
+            ASSERT_TRUE(retried) << retried.error().what();
+            EXPECT_EQ(root.content().get<TechDatabase>(), *retried);
         });
     });
 

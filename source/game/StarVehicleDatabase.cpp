@@ -9,34 +9,34 @@ import star.string;
 
 import star.assets;
 import star.rebuilder;
-import star.root;
+import star.resource_graph;
 import star.vehicle;
 import star.vehicle_database;
 
 namespace Star {
+class Root;
 
-std::expected<std::shared_ptr<VehicleDatabase>, StarException> VehicleDatabase::create(Root& root) {
+std::expected<std::shared_ptr<VehicleDatabase>, StarException>
+VehicleDatabase::create(ResourceInputs<VehicleDatabase> const& inputs, Root& root) {
     struct MakeShared final : VehicleDatabase {
         explicit MakeShared(Root& root) : VehicleDatabase(root) {}
     };
     auto database = std::make_shared<MakeShared>(root);
-    auto rebuilder = Rebuilder::create(root, "vehicle");
+    auto const& assets = inputs.get<Assets>();
+    auto rebuilder = Rebuilder::create(assets, root, "vehicle");
     if (!rebuilder)
         return std::unexpected(std::move(rebuilder.error()));
     database->rebuilder_ = std::move(*rebuilder);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("vehicle");
+    auto files = assets.scan_extension("vehicle");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    if (auto queued = (*assets)->queue_jsons(files->get()); !queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     database->vehicles_.reserve(files->get().size());
     for (auto const& scannedFile : files->get()) {
         auto const& file = scannedFile.string();
-        auto registered = (*assets)->json(file).and_then(
-            [&](Json&& config) -> std::expected<void, StarException> {
+        auto registered =
+            assets.json(file).and_then([&](Json&& config) -> std::expected<void, StarException> {
                 auto name = json_detail::string_field(config, "name");
                 if (!name)
                     return std::unexpected(std::move(name.error()));
@@ -50,8 +50,8 @@ std::expected<std::shared_ptr<VehicleDatabase>, StarException> VehicleDatabase::
         if (!registered)
             return std::unexpected(
                 VehicleDatabaseException(Star::format("Error loading vehicle '{}'", file),
-                                         (*assets)->with_asset_context(std::move(registered.error()),
-                                                                       file, "Loading vehicle")));
+                                         assets.with_asset_context(std::move(registered.error()),
+                                                                   file, "Loading vehicle")));
     }
     return database;
 }
@@ -93,8 +93,9 @@ std::expected<Json, StarException> VehicleDatabase::disk_store(Vehicle const& ve
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
 VehicleDatabase::disk_load(Json const& diskStore) const {
-    return rebuilder_->load_with_repair(
-        diskStore, [this](Json const& store) { return load_disk_candidate_(store); });
+    return rebuilder_->load_with_repair(diskStore, [this](Json const& store) {
+        return load_disk_candidate_(store);
+    });
 }
 
 std::expected<std::shared_ptr<Vehicle>, StarException>

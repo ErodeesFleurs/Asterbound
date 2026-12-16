@@ -46,9 +46,8 @@ import star.application_controller;
 import star.renderer;
 import star.asset_source;
 import star.assets;
-import star.root_base;
+import star.content_runtime;
 import star.configuration;
-import star.root;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -103,7 +102,8 @@ std::expected<void, StarException> BaseScriptPane::init(Json config, bool constr
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     rawConfig = config;
-    auto assets = context().root().assets();
+    auto binding = context().content().pin();
+    auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     bool hasBase = false;
@@ -411,7 +411,8 @@ BaseScriptPane::shift_item_from_inventory(std::shared_ptr<Item> const& input) {
         return std::unexpected(std::move(result.error()));
     if (!*result || (**result).is_null())
         return std::optional<std::shared_ptr<Item>>{};
-    auto database = context().root().item_database();
+    auto binding = context().content().pin();
+    auto database = binding.snapshot().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     ItemDescriptor descriptor;

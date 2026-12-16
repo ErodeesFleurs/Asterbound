@@ -54,7 +54,7 @@ void with_platform_world(GameTest& fixture, Callback callback) {
     ASSERT_TRUE(world->generate_region(RectI::with_size(origin - Vec2I(20, 16), Vec2I(40, 40))));
     ASSERT_TRUE(world->set_dungeon_gravity(NO_DUNGEON_ID, 60.0f));
     ASSERT_TRUE(world->set_dungeon_gravity(CONSTRUCTION_DUNGEON_ID, 60.0f));
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     ASSERT_TRUE(materials) << materials.error().what();
     auto dirt = (*materials)->material_id("dirt");
     ASSERT_TRUE(dirt) << dirt.error().what();
@@ -178,7 +178,7 @@ void record_path(std::string const& label, platformer_a_star::Path const& path, 
 
 std::expected<void, StarException> place_ledge(Root& root, WorldServer& world, Vec2F origin,
                                                TileCollisionOverride collision) {
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     auto dirt = (*materials)->material_id("dirt");
@@ -843,7 +843,7 @@ const GameTestRegistration PLATFORM_COMPOUND_SLOPES(
     "PlatformerAStar", "CompoundPlatformSlopesPreserveWalkingTransitions", [](GameTest& fixture) {
         with_platform_world(fixture, [&](WorldServer& world, Vec2F origin,
                                          ActorMovementParameters parameters) {
-            auto materials = fixture.root().material_database();
+            auto materials = fixture.root().content().get<MaterialDatabase>();
             ASSERT_TRUE(materials) << materials.error().what();
             auto dirt = (*materials)->material_id("dirt");
             ASSERT_TRUE(dirt) << dirt.error().what();

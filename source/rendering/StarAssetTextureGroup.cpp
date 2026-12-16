@@ -27,10 +27,11 @@ auto texture_time() {
 }  // namespace
 
 AssetTextureGroup::AssetTextureGroup(Root& root, std::shared_ptr<TextureGroup> textureGroup)
-    : root_(root),
+    : content_(root.content()),
+      budget_(root.resource_budget()),
       textureGroup_(std::move(textureGroup)),
       usage_(root.resource_ledger(), TextureCacheUsage::Kind::Texture),
-      publication_(root_.assets_generation()),
+      publication_(content_.publication()),
       revision_(next_texture_revision()) {}
 
 std::expected<TexturePtr, StarException>
@@ -45,7 +46,7 @@ AssetTextureGroup::try_texture(AssetPath const& imagePath) {
 
 bool AssetTextureGroup::refresh() {
     // A notification alone cannot identify which generation this frame is using.
-    auto const publication = root_.assets_generation();
+    auto const publication = content_.publication();
     if (publication_ == publication)
         return false;
     publication_ = publication;
@@ -64,10 +65,10 @@ std::uint64_t AssetTextureGroup::revision() {
 }
 
 std::expected<std::int64_t, StarException> AssetTextureGroup::texture_timeout() {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     refresh();
     if (!textureTimeout_) {
-        auto assets = root_.assets();
+        auto assets = binding.snapshot().get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto config = (*assets)->json("/rendering.config:textureTimeout");
@@ -84,14 +85,13 @@ std::expected<std::int64_t, StarException> AssetTextureGroup::texture_timeout() 
 bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
     refresh();
     auto reloaded = std::exchange(reloadPending_, false);
-    auto const& budget = root_.resource_budget();
-    auto allowance = usage_.allowance(budget);
+    auto allowance = usage_.allowance(budget_);
     auto now = texture_time();
     auto timeout = std::chrono::milliseconds(textureTimeout);
     while (!textureMap_.empty()) {
         auto path = textureMap_.begin();
         // A reload notification must not age out the new publication's fresh entries.
-        if (budget.textureBytes && usage_.bytes() <= allowance &&
+        if (budget_.textureBytes && usage_.bytes() <= allowance &&
             (reloaded || now - path->second.lastUsed < timeout))
             break;
         auto& image = path->second.image.get();
@@ -107,7 +107,7 @@ bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
 
 std::expected<TexturePtr, StarException>
 AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
-    auto binding = root_.content().pin();
+    auto binding = content_.pin();
     refresh();
     auto cached = textureMap_.find(imagePath);
     if (cached != textureMap_.end()) {
@@ -117,7 +117,7 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
         return cached->second.image.get().second.texture;
     }
 
-    auto assetsResult = root_.assets();
+    auto assetsResult = binding.snapshot().get<Assets>();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
     auto const& assets = *assetsResult;

@@ -114,6 +114,7 @@ namespace Star {
 
 class Root;
 class Assets;
+class ContentSnapshot;
 
 struct Biome;
 class WorldTemplate;
@@ -659,10 +660,11 @@ private:
     };
 
     void refresh_lighting_generation_();
-    [[nodiscard]] std::expected<void, StarException> lighting_tile_gather_();
     [[nodiscard]] std::expected<void, StarException>
-    prepare_lighting_(RectI const& lightRange, List<LightSource> const& lights,
-                      WorldRenderData& renderData);
+    lighting_tile_gather_(ContentSnapshot const& content);
+    [[nodiscard]] std::expected<void, StarException>
+    prepare_lighting_(ContentSnapshot const& content, RectI const& lightRange,
+                      List<LightSource> const& lights, WorldRenderData& renderData);
 
     [[nodiscard]] std::expected<void, StarException> init_world_(WorldStartPacket const& packet);
     [[nodiscard]] std::expected<void, StarException>
@@ -702,15 +704,18 @@ private:
 
     // Queues pending (step based) updates to server,
     [[nodiscard]] std::expected<void, StarException> queue_update_packets_(bool sendEntityUpdates);
-    [[nodiscard]] std::expected<void, StarException> handle_damage_notifications_();
+    [[nodiscard]] std::expected<void, StarException>
+    handle_damage_notifications_(ContentSnapshot const& content);
 
-    [[nodiscard]] std::expected<void, StarException> spark_damaged_blocks_();
+    [[nodiscard]] std::expected<void, StarException>
+    spark_damaged_blocks_(ContentSnapshot const& content);
 
     Vec2I environment_biome_track_position_() const;
     [[nodiscard]] std::expected<std::reference_wrapper<std::optional<String> const>, StarException>
     current_weather_domain_() const;
     [[nodiscard]] std::expected<void, StarException>
-    update_weather_parallax_(std::optional<std::reference_wrapper<String const>> asset,
+    update_weather_parallax_(Assets const& assets,
+                             std::optional<std::reference_wrapper<String const>> asset,
                              std::shared_ptr<Biome const> const& biome);
 
     void play_alt_music_(StringList tracks, float fadeTime, int loops);
@@ -792,17 +797,17 @@ private:
 
     bool interactiveHighlightMode_ = false;
 
-    template <std::size_t Count>
+    template <std::size_t count>
     struct HighlightSettings {
         std::weak_ptr<Assets const> assets;
         std::weak_ptr<JsonObject const> document;
         std::uint64_t epoch = 0;
-        std::array<float, Count> values{};
+        std::array<float, count> values{};
     };
-    template <std::size_t Count>
-    [[nodiscard]] static std::expected<std::array<float, Count>, StarException>
+    template <std::size_t count>
+    [[nodiscard]] static std::expected<std::array<float, count>, StarException>
     highlight_settings_(std::shared_ptr<Assets const> const& assets,
-                        HighlightSettings<Count>& cached, std::array<String, Count> const& keys);
+                        HighlightSettings<count>& cached, std::array<String, count> const& keys);
 
     HighlightSettings<2> interactivePulseSettings_;
     HighlightSettings<1> inspectionFlickerSettings_;

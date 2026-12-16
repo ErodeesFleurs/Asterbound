@@ -147,7 +147,7 @@ struct ItemFixture {
 };
 
 std::expected<ItemFixture, StarException> prepare_items(Root& root) {
-    auto database = root.item_database();
+    auto database = root.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     if (!(*database)->has_item("perfectlygenericitem"))

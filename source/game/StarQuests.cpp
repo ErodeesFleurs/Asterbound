@@ -38,6 +38,7 @@ import star.quest_template_database;
 import star.quests;
 import star.random;
 import star.root;
+import star.image_metadata_database;
 import star.set;
 import star.status_controller_lua_bindings;
 import star.string;
@@ -149,7 +150,7 @@ Quest::create_from_arc_(Root& root, std::shared_ptr<QuestArcDescriptor const> ar
         return std::unexpected(StarException::format("Quest arc position {} out of range", arcPos));
     quest->arc_ = std::move(arc);
     quest->arcPos_ = arcPos;
-    auto items = root.item_database();
+    auto items = root.content().get<ItemDatabase>();
     if (!items)
         return std::unexpected(std::move(items.error()));
     auto config = quest->get_template();
@@ -271,7 +272,7 @@ Quest::disk_load_(Root& root, Json const& record,
         return std::unexpected(std::move(defaults.error()));
     quest->indicatorDefaults_ = std::move(*defaults);
     if (!inspectedArc) {
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         if (!versions)
             return std::unexpected(std::move(versions.error()));
         store = readRecord(**versions);
@@ -365,7 +366,7 @@ Quest::disk_load_(Root& root, Json const& record,
         return std::unexpected(StarException::format("Quest '{}' money reward overflows the total",
                                                      quest->quest_id()));
     quest->money_ = *money;
-    auto items = root.item_database();
+    auto items = root.content().get<ItemDatabase>();
     if (!items)
         return std::unexpected(std::move(items.error()));
     auto rewards = store->get_array("rewards");
@@ -440,7 +441,7 @@ Quest::disk_load_(Root& root, Json const& record,
         StringMap<List<Drawable>>>(*portraitsJson,
                                    [&root](Json const& portrait)
                                        -> std::expected<List<Drawable>, StarException> {
-                                       auto metadata = root.image_metadata_database();
+                                       auto metadata = root.content().get<ImageMetadataDatabase>();
                                        if (!metadata)
                                            return std::unexpected(std::move(metadata.error()));
                                        auto array = portrait.to_array();
@@ -504,7 +505,7 @@ Quest::disk_load_(Root& root, Json const& record,
         journal.nextReward = static_cast<std::size_t>(*nextReward);
         journal.moneyDelivered = *moneyDelivered;
         if (*spill) {
-            auto versions = root.versioning_database();
+            auto versions = root.content().get<VersioningDatabase>();
             if (!versions)
                 return std::unexpected(std::move(versions.error()));
             auto descriptor = ItemDescriptor::load_store(**versions, **spill);
@@ -525,7 +526,7 @@ std::expected<Json, StarException> Quest::disk_store() const {
     if (completion_ && terminalInFlight_)
         return std::unexpected(
             StarException::format("Cannot save quest '{}' during completion", quest_id()));
-    auto versions = root_.versioning_database();
+    auto versions = root_.content().get<VersioningDatabase>();
     if (!versions)
         return std::unexpected(std::move(versions.error()));
     if (!QUEST_STATE_NAMES)
@@ -557,7 +558,7 @@ std::expected<Json, StarException> Quest::disk_store() const {
         return std::unexpected(std::move(location.error()));
     result["location"] = std::move(*location);
     result["serverUuid"] = json_from_optional(serverUuid_.transform(std::mem_fn(&Uuid::hex)));
-    auto items = root_.item_database();
+    auto items = root_.content().get<ItemDatabase>();
     if (!items)
         return std::unexpected(std::move(items.error()));
     auto rewards = json_from_list(rewards_, [&items](std::shared_ptr<Item const> const& item) {
@@ -611,7 +612,7 @@ std::expected<Json, StarException> Quest::disk_store() const {
 }
 
 std::expected<std::shared_ptr<QuestTemplate const>, StarException> Quest::get_template() const {
-    auto database = root_.quest_template_database();
+    auto database = root_.content().get<QuestTemplateDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto result = (*database)->quest_template(template_id());
@@ -1512,7 +1513,8 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks_(Player& 
                                                 }
                                                 return {};
                                             }
-                                            auto metadata = quest.root_.image_metadata_database();
+                                            auto metadata =
+                                                quest.root_.content().get<ImageMetadataDatabase>();
                                             if (!metadata)
                                                 return std::unexpected(std::move(metadata.error()));
                                             List<Drawable> result;
@@ -1610,7 +1612,7 @@ std::expected<void, StarException> Quest::add_reward_(ItemDescriptor const& rewa
         money_ += reward.count();
         return {};
     }
-    auto database = root_.item_database();
+    auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto item = (*database)->item(reward);
@@ -1633,7 +1635,7 @@ String const& Quest::default_custom_indicator_() const {
 std::expected<std::shared_ptr<Quest>, StarException>
 create_preview_quest(Root& root, String const& templateId, String const& position,
                      String const& questGiverSpecies, Player& player) {
-    auto templates = root.quest_template_database();
+    auto templates = root.content().get<QuestTemplateDatabase>();
     if (!templates)
         return std::unexpected(std::move(templates.error()));
     auto config = (*templates)->find_quest_template(templateId);

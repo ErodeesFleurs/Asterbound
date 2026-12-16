@@ -100,7 +100,7 @@ const GameTestRegistration WORLD_TRACKING_ORDER(
             !check_result(awayText, "serialize the nonmatching world"))
             return;
 
-        auto factory = root.player_factory();
+        auto factory = root.content().get<PlayerFactory>();
         if (!check_result(factory, "load isolated player factory"))
             return;
         auto player = (*factory)->create();
@@ -113,7 +113,7 @@ const GameTestRegistration WORLD_TRACKING_ORDER(
         (*player)->set_universe_client(std::ref(*client));
         auto manager = (*player)->quest_manager();
 
-        auto versions = root.versioning_database();
+        auto versions = root.content().get<VersioningDatabase>();
         if (!check_result(versions, "load isolated quest versioning database"))
             return;
         JsonObject quests;

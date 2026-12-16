@@ -5,6 +5,7 @@ import star.list;
 import star.format;
 import star.json;
 
+import star.resource_graph;
 import star.tile_damage;
 
 namespace Star {
@@ -93,7 +94,7 @@ struct BushVariant {
 class PlantDatabase {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<PlantDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<PlantDatabase> const& inputs, Root& root);
 
     [[nodiscard]] std::expected<StringList, StarException>
     tree_stem_names(bool ceiling = false) const;
@@ -133,7 +134,9 @@ public:
     tree_foliage_config(String const& foliageName) const;
     [[nodiscard]] std::expected<Json, StarException> tree_stem_config(String const& stemName) const;
 private:
-    explicit PlantDatabase(Root& root) : root_(root) {}
+    PlantDatabase(ResourceInputs<PlantDatabase> const& inputs, Root& root)
+        : root_(root),
+          assets_(inputs.owner<Assets>()) {}
     struct Config {
         String directory;
         Json settings;
@@ -151,6 +154,7 @@ private:
                           std::optional<FoliageSelection> foliage) const;
 
     Root& root_;
+    std::shared_ptr<Assets const> assets_;
 
     ConfigMap treeStemConfigs_;
     ConfigMap treeFoliageConfigs_;

@@ -52,6 +52,7 @@ import star.root_base;
 import star.configuration;
 import star.root;
 import star.content_runtime;
+import star.resource_graph;
 import star.damage_types;
 import star.world_geometry;
 import star.status_types;
@@ -120,6 +121,8 @@ import star.item_lua_bindings;
 import star.codex_database;
 import star.codex;
 import star.object_database;
+import star.material_database;
+import star.image_metadata_database;
 import star.versioning_database;
 
 import star.math_common;
@@ -257,33 +260,39 @@ bool ItemDatabase::can_make_recipe(ItemRecipe const& recipe,
     return max_craftable_in_bag(availableIngredients, availableCurrencies, recipe) != 0;
 }
 
-ItemDatabase::ItemDatabase(ConstructionKey, Root& root) : root_(root), itemCache_(root.random()) {}
+ItemDatabase::ItemDatabase(ConstructionKey, std::shared_ptr<Assets const> assets, Root& root)
+    : assets_(std::move(assets)),
+      root_(root),
+      itemCache_(root.random()) {}
 
-std::expected<std::shared_ptr<ItemDatabase>, StarException> ItemDatabase::create(Root& root) {
-    auto database = std::make_shared<ItemDatabase>(ConstructionKey{}, root);
+std::expected<std::shared_ptr<ItemDatabase>, StarException>
+ItemDatabase::create(ResourceInputs<ItemDatabase> const& inputs, Root& root) {
+    auto const& assets = inputs.get<Assets>();
+    auto& logger = root.logger();
+    auto database = std::make_shared<ItemDatabase>(ConstructionKey{}, inputs.owner<Assets>(), root);
     auto luaRoot = LuaRoot::create(root);
     if (!luaRoot)
         return std::unexpected(std::move(luaRoot.error()));
     database->luaRoot_ = std::move(*luaRoot);
-    auto scanned = database->scan_items_();
+    auto scanned = database->scan_items_(assets);
     if (!scanned)
         return std::unexpected(std::move(scanned.error()));
-    auto objects = database->add_object_items_();
+    auto objects = database->add_object_items_(inputs, logger);
     if (!objects)
         return std::unexpected(std::move(objects.error()));
-    auto codexes = database->add_codexes_();
+    auto codexes = database->add_codexes_(assets, inputs.get<CodexDatabase>(), logger);
     if (!codexes)
         return std::unexpected(std::move(codexes.error()));
     // Builders can query the complete base catalog without re-entering Root's
     // still-unpublished ItemDatabase loader.
-    auto rebuilder = Rebuilder::create(root, "item", std::cref(*database));
+    auto rebuilder = Rebuilder::create(assets, root, "item", std::cref(*database));
     if (!rebuilder)
         return std::unexpected(std::move(rebuilder.error()));
     database->rebuilder_ = std::move(*rebuilder);
-    auto recipes = database->scan_recipes_();
+    auto recipes = database->scan_recipes_(assets, logger);
     if (!recipes)
         return std::unexpected(std::move(recipes.error()));
-    auto blueprints = database->add_blueprints_();
+    auto blueprints = database->add_blueprints_(assets, logger);
     if (!blueprints)
         return std::unexpected(std::move(blueprints.error()));
     return database;
@@ -298,7 +307,7 @@ void ItemDatabase::cleanup() {
 
 std::expected<ItemDescriptor, StarException>
 ItemDatabase::load_descriptor_(Json const& store) const {
-    auto versioning = root_.versioning_database();
+    auto versioning = root_.content().get<VersioningDatabase>();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));
     return ItemDescriptor::load_store(**versioning, store);
@@ -326,7 +335,7 @@ std::expected<Json, StarException>
 ItemDatabase::disk_store(std::shared_ptr<Item const> const& item) const {
     if (!item)
         return Json();
-    auto versioning = root_.versioning_database();
+    auto versioning = root_.content().get<VersioningDatabase>();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));
     return item->descriptor().disk_store(**versioning);
@@ -415,12 +424,9 @@ ItemDatabase::build_item_config_(ItemData const& data, Json parameters, std::opt
         return config;
     }();
     if (!loaded && data.assetConfig) {
-        auto assets = root_.assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        return std::unexpected((*assets)->with_asset_context(std::move(loaded.error()),
-                                                             data.sourcePath,
-                                                             "Loading item configuration"));
+        return std::unexpected(assets_->with_asset_context(std::move(loaded.error()),
+                                                           data.sourcePath,
+                                                           "Loading item configuration"));
     }
     return loaded;
 }
@@ -628,15 +634,13 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
         } else {
             if (!defaultDuration) {
                 defaultDuration.emplace(
-                    root_.assets().and_then([](std::shared_ptr<Assets const> const& assets) {
-                        return assets->json("/items/defaultParameters.config:defaultCraftDuration")
-                            .and_then([](Json const& value) { return value.to_float(); })
-                            .transform_error([&](StarException error) {
-                                return assets->with_asset_context(std::move(error),
-                                                                  "/items/defaultParameters.config",
-                                                                  "Loading recipe defaults");
-                            });
-                    }));
+                    assets_->json("/items/defaultParameters.config:defaultCraftDuration")
+                        .and_then([](Json const& value) { return value.to_float(); })
+                        .transform_error([&assets = *assets_](StarException error) {
+                            return assets.with_asset_context(std::move(error),
+                                                             "/items/defaultParameters.config",
+                                                             "Loading recipe defaults");
+                        }));
             }
             if (!*defaultDuration)
                 return std::unexpected(defaultDuration->error());
@@ -884,12 +888,9 @@ ItemDatabase::try_create_item_(ItemDescriptor const& descriptor, std::optional<f
                             return create_item_(entry.type, config);
                         });
         if (!item && !entry.sourcePath.empty()) {
-            auto assets = root_.assets();
-            if (!assets)
-                return std::unexpected(std::move(assets.error()));
-            return std::unexpected((*assets)->with_asset_context(std::move(item.error()),
-                                                                 entry.sourcePath,
-                                                                 "Constructing item"));
+            return std::unexpected(assets_->with_asset_context(std::move(item.error()),
+                                                               entry.sourcePath,
+                                                               "Constructing item"));
         }
         return item;
     };
@@ -1035,6 +1036,7 @@ std::expected<void, StarException> ItemDatabase::add_item_set_(Assets const& ass
 }
 
 std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets const& assets,
+                                                                       Logger& logger,
                                                                        String const& objectPath,
                                                                        Json const& objectConfig) {
     auto name = objectConfig.get_string("objectName");
@@ -1064,7 +1066,7 @@ std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets co
                                                              "/objects/defaultParameters.config",
                                                              "Loading object item defaults"));
         (*config)["inventoryIcon"] = std::move(*icon);
-        auto logged = root_.logger().warn("Missing inventoryIcon for {}, using default", *name);
+        auto logged = logger.warn("Missing inventoryIcon for {}, using default", *name);
         if (!logged)
             return std::unexpected(std::move(logged.error()));
     }
@@ -1086,10 +1088,7 @@ std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets co
     return {};
 }
 
-std::expected<void, StarException> ItemDatabase::scan_items_() {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
+std::expected<void, StarException> ItemDatabase::scan_items_(Assets const& assets) {
     static constexpr auto ITEM_SETS = std::to_array<std::pair<ItemType, std::string_view>>(
         {{ItemType::Generic, "item"},
          {ItemType::LiquidItem, "liqitem"},
@@ -1116,69 +1115,66 @@ std::expected<void, StarException> ItemDatabase::scan_items_() {
          {ItemType::AugmentItem, "augment"}});
     std::array<ItemPaths, ITEM_SETS.size()> filesByType;
     for (std::size_t i = 0; i < ITEM_SETS.size(); ++i) {
-        auto files = (*assets)->scan_extension(ITEM_SETS[i].second);
+        auto files = assets.scan_extension(ITEM_SETS[i].second);
         if (!files)
             return std::unexpected(std::move(files.error()));
         filesByType[i] = ItemPaths(files->get().begin(), files->get().end());
     }
-    auto queued = (*assets)->queue_jsons(std::views::join(filesByType));
+    auto queued = assets.queue_jsons(std::views::join(filesByType));
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     for (std::size_t i = 0; i < ITEM_SETS.size(); ++i) {
-        auto added = add_item_set_(**assets, ITEM_SETS[i].first, filesByType[i]);
+        auto added = add_item_set_(assets, ITEM_SETS[i].first, filesByType[i]);
         if (!added)
             return std::unexpected(std::move(added.error()));
     }
     return {};
 }
 
-std::expected<void, StarException> ItemDatabase::add_object_items_() {
-    auto objects = root_.object_database();
-    if (!objects)
-        return std::unexpected(std::move(objects.error()));
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    for (auto const& objectName : (*objects)->all_objects()) {
-        auto config = (*objects)->get_config(objectName);
+std::expected<void, StarException>
+ItemDatabase::add_object_items_(ResourceInputs<ItemDatabase> const& inputs, Logger& logger) {
+    auto const& assets = inputs.get<Assets>();
+    auto const& objects = inputs.get<ObjectDatabase>();
+    std::optional<ObjectDatabase::OrientationInputs> const
+        orientations(std::in_place, assets, inputs.get<MaterialDatabase>(),
+                     inputs.get<ImageMetadataDatabase>());
+    for (auto const& objectName : objects.all_objects()) {
+        auto config = objects.get_config_(objectName, orientations);
         if (!config)
             return std::unexpected(std::move(config.error()));
         if ((*config)->hasObjectItem) {
-            auto added = add_object_drop_item_(**assets, (*config)->path, (*config)->config);
+            auto added = add_object_drop_item_(assets, logger, (*config)->path, (*config)->config);
             if (!added)
-                return std::unexpected((*assets)->with_asset_context(std::move(added.error()),
-                                                                     (*config)->path,
-                                                                     "Loading object drop item"));
+                return std::unexpected(assets.with_asset_context(std::move(added.error()),
+                                                                 (*config)->path,
+                                                                 "Loading object drop item"));
         }
     }
     return {};
 }
 
-std::expected<void, StarException> ItemDatabase::scan_recipes_() {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("recipe");
+std::expected<void, StarException> ItemDatabase::scan_recipes_(Assets const& assets,
+                                                               Logger& logger) {
+    auto files = assets.scan_extension("recipe");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     RecipeDefaultDuration defaultDuration;
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
-        auto recipe = (*assets)->json(file).and_then(
+        auto recipe = assets.json(file).and_then(
             [&](Json const& config) { return parse_recipe_(config, defaultDuration); });
         if (recipe) {
             recipe->sourcePath = file;
             recipes_.add(std::move(*recipe));
         } else {
             auto logged =
-                root_.logger()
-                    .error_exception(Star::format("Could not load recipe {}", file),
-                                     ExceptionDiagnostic(
-                                         (*assets)->with_asset_context(std::move(recipe.error()),
-                                                                       file, "Loading recipe")));
+                logger.error_exception(Star::format("Could not load recipe {}", file),
+                                       ExceptionDiagnostic(
+                                           assets.with_asset_context(std::move(recipe.error()),
+                                                                     file, "Loading recipe")));
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
@@ -1186,10 +1182,8 @@ std::expected<void, StarException> ItemDatabase::scan_recipes_() {
     return {};
 }
 
-std::expected<void, StarException> ItemDatabase::add_blueprints_() {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
+std::expected<void, StarException> ItemDatabase::add_blueprints_(Assets const& assets,
+                                                                 Logger& logger) {
 
     struct BlueprintDefaults {
         String description;
@@ -1197,7 +1191,7 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_() {
         Json category;
     };
     auto loadDefaults = [&]() -> std::expected<BlueprintDefaults, StarException> {
-        auto config = (*assets)->json("/blueprint.config");
+        auto config = assets.json("/blueprint.config");
         if (!config)
             return std::unexpected(std::move(config.error()));
         auto description = config->get_string("description");
@@ -1232,8 +1226,8 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_() {
                 return std::unexpected(std::move(baseData.error()));
             if (!defaults) {
                 defaults.emplace(loadDefaults().transform_error([&](StarException error) {
-                    return (*assets)->with_asset_context(std::move(error), "/blueprint.config",
-                                                         "Loading blueprint defaults");
+                    return assets.with_asset_context(std::move(error), "/blueprint.config",
+                                                     "Loading blueprint defaults");
                 }));
             }
             if (!*defaults)
@@ -1278,11 +1272,10 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_() {
         if (!created) {
             auto error = std::move(created.error());
             if (baseData && !(*baseData)->sourcePath.empty())
-                error = (*assets)->with_asset_context(std::move(error), (*baseData)->sourcePath,
-                                                      "Creating blueprint item");
-            auto logged =
-                root_.logger().error_exception("Could not create blueprint item from recipe",
-                                               ExceptionDiagnostic(error));
+                error = assets.with_asset_context(std::move(error), (*baseData)->sourcePath,
+                                                  "Creating blueprint item");
+            auto logged = logger.error_exception("Could not create blueprint item from recipe",
+                                                 ExceptionDiagnostic(error));
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
@@ -1290,32 +1283,26 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_() {
     return {};
 }
 
-std::expected<void, StarException> ItemDatabase::add_codexes_() {
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/codex.config");
+std::expected<void, StarException>
+ItemDatabase::add_codexes_(Assets const& assets, CodexDatabase const& database, Logger& logger) {
+    auto config = assets.json("/codex.config");
     if (!config)
-        return std::unexpected((*assets)->with_asset_context(std::move(config.error()),
-                                                             "/codex.config",
-                                                             "Loading codex item defaults"));
-    auto database = root_.codex_database();
-    if (!database)
-        return std::unexpected(std::move(database.error()));
+        return std::unexpected(assets.with_asset_context(std::move(config.error()), "/codex.config",
+                                                         "Loading codex item defaults"));
 
     // Only non-conflicting books need the defaults; a failure is reported for each affected book.
     std::optional<std::expected<Json, StarException>> defaults;
     constexpr std::string_view SUFFIX = "-codex";
-    for (auto const& [id, book] : (*database)->entries()) {
+    for (auto const& [id, book] : database.entries()) {
         String name;
         name.reserve(id.utf8().size() + SUFFIX.size());
         name.append(id);
         name.append(SUFFIX);
         auto [entry, inserted] = items_.try_emplace(std::move(name));
         if (!inserted) {
-            auto logged = root_.logger().warn("Couldn't create codex item {} because an item with "
-                                              "that name is already defined",
-                                              entry->first);
+            auto logged = logger.warn("Couldn't create codex item {} because an item with "
+                                      "that name is already defined",
+                                      entry->first);
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             continue;
@@ -1323,8 +1310,8 @@ std::expected<void, StarException> ItemDatabase::add_codexes_() {
         if (!defaults) {
             defaults.emplace(
                 config->get("defaultItemConfig").transform_error([&](StarException error) {
-                    return (*assets)->with_asset_context(std::move(error), "/codex.config",
-                                                         "Loading codex item defaults");
+                    return assets.with_asset_context(std::move(error), "/codex.config",
+                                                     "Loading codex item defaults");
                 }));
         }
         auto merged = defaults->and_then(
@@ -1332,13 +1319,12 @@ std::expected<void, StarException> ItemDatabase::add_codexes_() {
         if (!merged) {
             items_.erase(entry);
             auto logged =
-                root_.logger()
-                    .error_exception(Star::format("Could not create item for codex {}", id),
-                                     ExceptionDiagnostic(
-                                         (*assets)->with_asset_context(std::move(merged.error()),
-                                                                       book->directory() +
-                                                                           book->filename(),
-                                                                       "Creating codex item")));
+                logger.error_exception(Star::format("Could not create item for codex {}", id),
+                                       ExceptionDiagnostic(
+                                           assets.with_asset_context(std::move(merged.error()),
+                                                                     book->directory() +
+                                                                         book->filename(),
+                                                                     "Creating codex item")));
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
             continue;

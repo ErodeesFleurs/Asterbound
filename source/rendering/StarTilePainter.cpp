@@ -177,8 +177,9 @@ TilePainter::create(Root& root, std::shared_ptr<Renderer> renderer) {
     return painter;
 }
 
-std::expected<TilePainter::Resources, StarException> TilePainter::load_resources_() {
-    auto snapshot = root_.content().snapshot<MaterialDatabase, LiquidsDatabase>();
+std::expected<TilePainter::Resources, StarException>
+TilePainter::load_resources_(ContentSnapshot const& content) {
+    auto snapshot = content.snapshot<MaterialDatabase, LiquidsDatabase>();
     if (!snapshot)
         return std::unexpected(std::move(snapshot.error()));
     auto const& assets = snapshot->assets();
@@ -269,10 +270,13 @@ void TilePainter::invalidate_maps_() {
 }
 
 std::expected<void, StarException> TilePainter::refresh_unprepared_() {
-    if (framePrepared_ ||
-        (resources_.assets && resources_.publication == root_.assets_generation()))
+    if (framePrepared_)
         return {};
-    auto loaded = load_resources_();
+    auto binding = root_.content().pin();
+    auto const& content = binding.snapshot();
+    if (resources_.assets && resources_.publication == content.publication())
+        return {};
+    auto loaded = load_resources_(content);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     resources_ = std::move(*loaded);
@@ -808,12 +812,13 @@ bool TilePainter::has_surface_water() const {
 std::expected<void, StarException> TilePainter::setup(WorldCamera const& camera,
                                                       WorldRenderData const& renderData) {
     auto binding = root_.content().pin();
-    if (resources_.publication == root_.assets_generation())
+    auto const& content = binding.snapshot();
+    if (resources_.publication == content.publication())
         return setup_chunks_(camera, renderData);
 
     // Chunk hashes cover tile bytes, not their generation's profiles or textures.
     // Keep the old providers as well as the pending buffers until setup succeeds.
-    auto next = load_resources_();
+    auto next = load_resources_(content);
     if (!next)
         return std::unexpected(std::move(next.error()));
     std::swap(resources_, *next);

@@ -732,8 +732,8 @@ testing::AssertionResult read_rcon_bytes(TcpSocket& socket, std::string_view exp
     return testing::AssertionSuccess();
 }
 
-const GameTestRegistration RCON_LISTENER(
-    "Rcon", "ValidatesTimeoutAndReapsIdleConnections", [](GameTest& fixture) {
+const GameTestRegistration
+    RCON_LISTENER("Rcon", "ValidatesTimeoutAndReapsIdleConnections", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -755,8 +755,8 @@ const GameTestRegistration RCON_LISTENER(
             return ServerRconThread::create(**universe, {HostAddress::localhost(), 0});
         };
         constexpr std::int64_t MAX_TIMEOUT = std::numeric_limits<unsigned>::max();
-        for (auto const& invalid : {Json(-1), Json(MAX_TIMEOUT + 1), Json(-0.5), Json(0.5),
-                                    Json("invalid")}) {
+        for (auto const& invalid :
+             {Json(-1), Json(MAX_TIMEOUT + 1), Json(-0.5), Json(0.5), Json("invalid")}) {
             ASSERT_TRUE((*config)->set("rconServerTimeout", invalid));
             auto rejected = listen();
             ASSERT_FALSE(rejected);
@@ -881,7 +881,7 @@ const GameTestRegistration RCON_DELAYED_COMMAND(
             ASSERT_TRUE(peer->set_timeout(5000));
             ASSERT_TRUE(SocketTestAccess::set_buffer_size(*accepted, SO_SNDBUF, 4096));
             auto worker = ServerRconClient::create(**universe, std::move(accepted),
-                                                    std::chrono::milliseconds::zero());
+                                                   std::chrono::milliseconds::zero());
             ASSERT_TRUE(worker) << worker.error().what();
             ASSERT_TRUE((*worker)->start());
             ASSERT_TRUE(write_rcon_bytes(*peer, rcon_packet(8, 3, "incorrect")));
@@ -950,7 +950,7 @@ const GameTestRegistration RCON_DELAYED_COMMAND(
             auto& [peer, accepted] = *sockets;
             ASSERT_TRUE(peer->set_timeout(3000));
             auto worker = ServerRconClient::create(**universe, std::move(accepted),
-                                                    std::chrono::milliseconds::zero());
+                                                   std::chrono::milliseconds::zero());
             ASSERT_TRUE(worker) << worker.error().what();
             ASSERT_TRUE((*worker)->start());
             ASSERT_TRUE(write_rcon_bytes(*peer, rcon_packet(9, 3, "loopback") +
@@ -1856,50 +1856,47 @@ const GameTestRegistration SUBWORLD_RETIREMENT(
         EXPECT_TRUE(rejectedDuringShutdown);
     });
 
-const GameTestRegistration
-    LOG_MAP_BROADCAST("UniverseConnections", "LogMapBroadcastRetainsWireAndLocalPacket",
-                      [](GameTest& fixture) {
-                          LogMap logMap;
-                          logMap.set_value("z", "last");
-                          logMap.set_value("a", "first");
-                          auto batch = std::make_shared<LogMapUpdate>(logMap.drain());
-                          auto local = LocalPacketSocket::open_pair();
-                          ASSERT_TRUE(local.first->send_packets({batch}));
-                          logMap.set_value("z", "next batch");
+const GameTestRegistration LOG_MAP_BROADCAST(
+    "UniverseConnections", "LogMapBroadcastRetainsWireAndLocalPacket", [](GameTest& fixture) {
+        LogMap logMap;
+        logMap.set_value("z", "last");
+        logMap.set_value("a", "first");
+        auto batch = std::make_shared<LogMapUpdate>(logMap.drain());
+        auto local = LocalPacketSocket::open_pair();
+        ASSERT_TRUE(local.first->send_packets({batch}));
+        logMap.set_value("z", "next batch");
 
-                          auto pair = connection_test_tcp_pair(fixture.root().logger());
-                          ASSERT_TRUE(pair) << pair.error().what();
-                          auto tcp = TcpPacketSocket::open(fixture.root().logger(),
-                                                           std::move(pair->first));
-                          ASSERT_TRUE(tcp) << tcp.error().what();
-                          UniverseConnection sender(std::move(*tcp));
-                          auto peer = TcpPacketSocket::open(fixture.root().logger(),
-                                                            std::move(pair->second));
-                          ASSERT_TRUE(peer) << peer.error().what();
-                          UniverseConnection receiver(std::move(*peer));
-                          ASSERT_TRUE(sender.push_single(batch));
-                          ASSERT_EQ(sender.send_all(2000), true);
-                          ASSERT_EQ(receiver.receive_any(2000), true);
-                          auto received = receiver.pull_single();
-                          ASSERT_TRUE(received);
-                          auto decoded = as<LogMapUpdate>(*received);
-                          ASSERT_TRUE(decoded);
-                          EXPECT_EQ(decoded->map, batch->map);
-                          auto forwarded = local.second->receive_packets();
-                          ASSERT_TRUE(forwarded);
-                          ASSERT_EQ(forwarded->size(), 1u);
-                          EXPECT_EQ(forwarded->front(), batch);
-                          EXPECT_EQ(batch->compression_mode(), PacketCompressionMode::Automatic);
-                          EXPECT_EQ(logMap.get_value("z"), "next batch");
+        auto pair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto tcp = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->first));
+        ASSERT_TRUE(tcp) << tcp.error().what();
+        UniverseConnection sender(std::move(*tcp));
+        auto peer = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->second));
+        ASSERT_TRUE(peer) << peer.error().what();
+        UniverseConnection receiver(std::move(*peer));
+        ASSERT_TRUE(sender.push_single(batch));
+        ASSERT_EQ(sender.send_all(2000), true);
+        ASSERT_EQ(receiver.receive_any(2000), true);
+        auto received = receiver.pull_single();
+        ASSERT_TRUE(received);
+        auto decoded = as<LogMapUpdate>(*received);
+        ASSERT_TRUE(decoded);
+        EXPECT_EQ(decoded->map, batch->map);
+        auto forwarded = local.second->receive_packets();
+        ASSERT_TRUE(forwarded);
+        ASSERT_EQ(forwarded->size(), 1u);
+        EXPECT_EQ(forwarded->front(), batch);
+        EXPECT_EQ(batch->compression_mode(), PacketCompressionMode::Automatic);
+        EXPECT_EQ(logMap.get_value("z"), "next batch");
 
-                          DataStreamBuffer wire;
-                          ASSERT_TRUE(batch->write(wire));
-                          DataStreamBuffer expected;
-                          ASSERT_TRUE(expected.write_vlq_u(2));
-                          for (auto const& field : std::array<String, 4>{"a", "first", "z", "last"})
-                              ASSERT_TRUE(expected.write(field));
-                          EXPECT_EQ(wire.data(), expected.data());
-                      });
+        DataStreamBuffer wire;
+        ASSERT_TRUE(batch->write(wire));
+        DataStreamBuffer expected;
+        ASSERT_TRUE(expected.write_vlq_u(2));
+        for (auto const& field : std::array<String, 4>{"a", "first", "z", "last"})
+            ASSERT_TRUE(expected.write(field));
+        EXPECT_EQ(wire.data(), expected.data());
+    });
 
 const GameTestRegistration
     UNIVERSE_CONNECTIONS_WORLD_UPDATE_PACKETS_TRANSFER_RVALUES_AND_COPY_LVALUES(
@@ -3257,7 +3254,7 @@ bool check_route_result(std::expected<T, StarException> const& result,
 
 std::expected<EntityId, StarException> add_route_replica(Root& root, WorldServer& world,
                                                          ConnectionId owner) {
-    auto factory = root.player_factory();
+    auto factory = root.content().get<PlayerFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto player = (*factory)->create();

@@ -62,7 +62,7 @@ struct EffectEmitter::PendingEvents {
                     rejectedParticle.reset();
                 } else {
                     if (!database) {
-                        auto loaded = root.particle_database();
+                        auto loaded = root.content().get<ParticleDatabase>();
                         if (!loaded)
                             return std::unexpected(std::move(loaded.error()));
                         database = std::move(*loaded);
@@ -199,7 +199,7 @@ std::expected<void, StarException> EffectEmitter::reconcile_sources_() {
         if (running)
             continue;
         if (!database) {
-            auto loaded = root_.effect_source_database();
+            auto loaded = root_.content().get<EffectSourceDatabase>();
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));
             database = std::move(*loaded);

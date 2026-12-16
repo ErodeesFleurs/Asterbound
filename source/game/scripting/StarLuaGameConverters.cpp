@@ -27,7 +27,7 @@ import star.bi_map;
 
 import star.collection_database;
 import star.lua_root;
-import star.root;
+import star.content_runtime;
 import star.image_metadata_database;
 
 import star.behavior_database;
@@ -735,10 +735,10 @@ std::expected<std::optional<Drawable>, StarException> LuaConverter<Drawable>::to
                 return std::unexpected(std::move(readCentered.error()));
             if (!*readCentered)
                 return std::nullopt;
-            auto root = lua_execution_root(v.stack().engine());
-            if (!root)
-                return std::unexpected(std::move(root.error()));
-            auto metadata = root->get().image_metadata_database();
+            auto content = lua_execution_content(v.stack().engine());
+            if (!content)
+                return std::unexpected(std::move(content.error()));
+            auto metadata = content->get().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
             auto converted = Drawable::make_image(**metadata, std::move(*image), 1.0f,

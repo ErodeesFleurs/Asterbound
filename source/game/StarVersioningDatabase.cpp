@@ -46,7 +46,10 @@ import star.asset_source;
 import star.assets;
 import star.root_base;
 import star.configuration;
+import star.content_runtime;
+import star.resource_graph;
 import star.root;
+import star.item_database;
 import star.stored_functions;
 import star.versioning_database;
 import star.root_lua_bindings;
@@ -68,12 +71,15 @@ std::expected<VersionNumber, StarException> json_version(Json const& value) {
         return static_cast<VersionNumber>(*number);
     if (number)
         return std::unexpected(
-            VersionedJsonException::format("Version {} is outside the unsigned 32-bit range", *number));
+            VersionedJsonException::format("Version {} is outside the unsigned 32-bit range",
+                                           *number));
     if (value.is_type(Json::Type::Float))
-        return std::unexpected(VersionedJsonException::format(
-            "Expected an unsigned 32-bit integer version, got {}", *value.to_double()));
-    return std::unexpected(VersionedJsonException::format(
-        "Expected an unsigned 32-bit integer version, got {}", value.type_name()));
+        return std::unexpected(
+            VersionedJsonException::format("Expected an unsigned 32-bit integer version, got {}",
+                                           *value.to_double()));
+    return std::unexpected(
+        VersionedJsonException::format("Expected an unsigned 32-bit integer version, got {}",
+                                       value.type_name()));
 }
 
 std::expected<VersionNumber, StarException> filename_version(String const& token) {
@@ -94,7 +100,9 @@ std::expected<std::optional<VersionNumber>, StarException> optional_version(Json
         return std::unexpected(std::move(field.error()));
     if (!*field || (*field)->get().is_null())
         return std::optional<VersionNumber>{};
-    return json_version((*field)->get()).transform([](VersionNumber v) { return std::optional{v}; });
+    return json_version((*field)->get()).transform([](VersionNumber v) {
+        return std::optional{v};
+    });
 }
 
 JsonObject encode_versions(StringMap<VersionNumber> const& versions) {
@@ -105,7 +113,7 @@ JsonObject encode_versions(StringMap<VersionNumber> const& versions) {
 }
 
 std::expected<void, StarException> merge_versions(Json const& source,
-                                                   StringMap<VersionNumber>& versions) {
+                                                  StringMap<VersionNumber>& versions) {
     auto entries = source.object_ref();
     if (!entries)
         return std::unexpected(std::move(entries.error()));
@@ -296,33 +304,30 @@ operator<<(DataStream& ds, VersionedJson const& versionedJson) {
 }
 
 std::expected<std::shared_ptr<VersioningDatabase>, StarException>
-VersioningDatabase::create(Root& root) {
+VersioningDatabase::create(ResourceInputs<VersioningDatabase> const& inputs, Root& root) {
     auto result = std::shared_ptr<VersioningDatabase>(new VersioningDatabase(root));
-    auto initialized = result->init_();
+    auto initialized = result->init_(inputs.get<Assets>());
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
     return result;
 }
-std::expected<void, StarException> VersioningDatabase::init_() {
+std::expected<void, StarException> VersioningDatabase::init_(Assets const& assets) {
     auto luaRoot = LuaRoot::create(root_);
     if (!luaRoot)
         return std::unexpected(std::move(luaRoot.error()));
     luaRoot_ = std::move(*luaRoot);
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
     auto configured = [&]() -> std::expected<void, StarException> {
-        auto versions = (*assets)->json("/versioning.config");
+        auto versions = assets.json("/versioning.config");
         if (!versions)
             return std::unexpected(std::move(versions.error()));
         return merge_versions(*versions, currentVersions_);
     }();
     if (!configured)
-        return std::unexpected((*assets)->with_asset_context(std::move(configured.error()),
-                                                             "/versioning.config",
-                                                             "Loading versioning configuration"));
+        return std::unexpected(assets.with_asset_context(std::move(configured.error()),
+                                                         "/versioning.config",
+                                                         "Loading versioning configuration"));
     auto subConfigured = [&]() -> std::expected<void, StarException> {
-        auto subVersions = (*assets)->json("/versioning/subVersioning.config");
+        auto subVersions = assets.json("/versioning/subVersioning.config");
         if (!subVersions)
             return std::unexpected(std::move(subVersions.error()));
         auto subEntries = subVersions->iterate_object();
@@ -338,11 +343,10 @@ std::expected<void, StarException> VersioningDatabase::init_() {
         return {};
     }();
     if (!subConfigured)
-        return std::unexpected(
-            (*assets)->with_asset_context(std::move(subConfigured.error()),
-                                          "/versioning/subVersioning.config",
-                                          "Loading sub-versioning configuration"));
-    auto scripts = (*assets)->scan("/versioning/", ".lua");
+        return std::unexpected(assets.with_asset_context(std::move(subConfigured.error()),
+                                                         "/versioning/subVersioning.config",
+                                                         "Loading sub-versioning configuration"));
+    auto scripts = assets.scan("/versioning/", ".lua");
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     for (auto const& script : *scripts) {
@@ -388,10 +392,10 @@ std::expected<void, StarException> VersioningDatabase::init_() {
                 VersioningDatabaseException(Star::format("Error parsing version information from "
                                                          "versioning script '{}'",
                                                          script),
-                                            (*assets)->with_asset_context(std::move(parse.error()),
-                                                                          script,
-                                                                          "Parsing versioning "
-                                                                          "script filename")));
+                                            assets.with_asset_context(std::move(parse.error()),
+                                                                      script,
+                                                                      "Parsing versioning "
+                                                                      "script filename")));
     }
     // Preserve the existing stable selection order for matching upgrades.
     auto order = [](VersionUpdateScript const& lhs, VersionUpdateScript const& rhs) {
@@ -441,7 +445,10 @@ class VersioningDatabase::Migration {
 public:
     Migration(VersioningDatabase const& database,
               std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog)
-        : database_(database), itemCatalog_(itemCatalog), lock_(database.luaMutex_, std::defer_lock) {
+        : database_(database),
+          itemCatalog_(itemCatalog),
+          binding_(database.root_.content().pin()),
+          lock_(database.luaMutex_, std::defer_lock) {
         lock_with_diagnostics(lock_);
     }
 
@@ -451,7 +458,7 @@ public:
     }
 
     [[nodiscard]] std::expected<Json, StarException> invoke(String const& script,
-                                                           Json const& content) {
+                                                            Json const& content) {
         auto context = database_.luaRoot_->create_context();
         if (!context)
             return std::unexpected(std::move(context.error()));
@@ -471,7 +478,6 @@ public:
             return std::unexpected(std::move(restoredVersioning.error()));
         return invoked;
     }
-
 private:
     template <typename Factory>
     [[nodiscard]] std::expected<void, StarException>
@@ -495,6 +501,10 @@ private:
 
     VersioningDatabase const& database_;
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog_;
+    // Script bodies reload independently of the filename index. Keep the entire chain, including
+    // nested Lua callbacks, on the caller's generation.
+    ContentBinding binding_;
+    std::shared_ptr<Assets const> assets_;
     std::unique_lock<std::recursive_mutex> lock_;
     std::stop_source lifetime_;
     std::shared_ptr<CelestialMasterDatabase> celestialDatabase_;
@@ -504,8 +514,9 @@ private:
     std::optional<LuaCallbacks> versioningCallbacks_;
 };
 
-std::expected<Json, StarException> VersioningDatabase::Migration::run_script_(
-    LuaContext& context, String const& script, Json const& content) {
+std::expected<Json, StarException> VersioningDatabase::Migration::run_script_(LuaContext& context,
+                                                                              String const& script,
+                                                                              Json const& content) {
     auto removed = context.remove("root");
     if (!removed)
         return std::unexpected(std::move(removed.error()));
@@ -533,10 +544,13 @@ std::expected<Json, StarException> VersioningDatabase::Migration::run_script_(
     if (!installed)
         return std::unexpected(std::move(installed.error()));
 
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto bytes = (*assets)->bytes(script);
+    if (!assets_) {
+        auto assets = binding_.snapshot().get<Assets>();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        assets_ = std::move(*assets);
+    }
+    auto bytes = assets_->bytes(script);
     if (!bytes)
         return std::unexpected(std::move(bytes.error()));
     auto loaded = context.load(**bytes, script);
@@ -548,25 +562,29 @@ std::expected<Json, StarException> VersioningDatabase::Migration::run_script_(
 std::expected<LuaCallbacks, StarException>
 VersioningDatabase::Migration::make_celestial_callbacks_() {
     LuaCallbacks callbacks;
-    auto registered = callbacks.register_callback(
-        "parameters", [this](Json const& coordinate) -> std::expected<Json, StarException> {
-            auto coord = CelestialCoordinate::create(coordinate);
-            if (!coord)
-                return std::unexpected(std::move(coord.error()));
-            if (!celestialDatabase_) {
-                auto created = CelestialMasterDatabase::create(database_.root_);
-                if (!created)
-                    return std::unexpected(std::move(created.error()));
-                celestialDatabase_ = std::move(*created);
-            }
-            auto parameters = celestialDatabase_->parameters(*coord);
-            if (!parameters)
-                return std::unexpected(std::move(parameters.error()));
-            if (!*parameters)
-                return std::unexpected(VersioningDatabaseException(
-                    "Missing celestial parameters in versioning script"));
-            return (*parameters)->disk_store();
-        });
+    auto registered =
+        callbacks
+            .register_callback("parameters",
+                               [this](
+                                   Json const& coordinate) -> std::expected<Json, StarException> {
+                                   auto coord = CelestialCoordinate::create(coordinate);
+                                   if (!coord)
+                                       return std::unexpected(std::move(coord.error()));
+                                   if (!celestialDatabase_) {
+                                       auto created =
+                                           CelestialMasterDatabase::create(database_.root_);
+                                       if (!created)
+                                           return std::unexpected(std::move(created.error()));
+                                       celestialDatabase_ = std::move(*created);
+                                   }
+                                   auto parameters = celestialDatabase_->parameters(*coord);
+                                   if (!parameters)
+                                       return std::unexpected(std::move(parameters.error()));
+                                   if (!*parameters)
+                                       return std::unexpected(VersioningDatabaseException(
+                                           "Missing celestial parameters in versioning script"));
+                                   return (*parameters)->disk_store();
+                               });
     if (!registered)
         return std::unexpected(std::move(registered.error()));
     return callbacks;
@@ -717,8 +735,8 @@ VersioningDatabase::Migration::make_versioning_callbacks_() const {
     auto registered =
         callbacks
             .register_callback("loadVersionedJson",
-                               [&database = database_, itemCatalog = itemCatalog_](
-                                   String const& storagePath)
+                               [&database = database_,
+                                itemCatalog = itemCatalog_](String const& storagePath)
                                    -> std::expected<Json, StarException> {
                                    auto loaded = [&]() -> std::expected<Json, StarException> {
                                        auto filePath = File::full_path(

@@ -611,7 +611,7 @@ const GameTestRegistration PROJECTILE_TEMPLATE_CONTRACTS(
         if (!GameTest::check(isolated.has_value(), "create the isolated projectile Root"))
             return;
         auto& root = **isolated;
-        auto database = root.projectile_database();
+        auto database = root.content().get<ProjectileDatabase>();
         auto assets = root.assets();
         if (!GameTest::check(database && assets, "load the native projectile catalog and assets"))
             return;

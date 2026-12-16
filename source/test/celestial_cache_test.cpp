@@ -82,8 +82,8 @@ struct UniverseServerTempWorldTestAccess {
         return server.worlds_.contains(id);
     }
 
-    static std::expected<VersionedJson, StarException>
-    checkpoint(UniverseServer& server, String const& path) {
+    static std::expected<VersionedJson, StarException> checkpoint(UniverseServer& server,
+                                                                  String const& path) {
         if (auto saved = server.save_temp_world_index_(); !saved)
             return std::unexpected(std::move(saved.error()));
         return VersionedJson::read_file(path);
@@ -119,9 +119,9 @@ void load_system_fixture(Root& root, std::shared_ptr<SystemWorldServer>& world,
     ASSERT_TRUE(assets);
     auto database = CelestialSlaveDatabase::create(*assets, root.random(), base_info());
     ASSERT_TRUE(database);
-    auto star = CelestialParameters::create(root, CelestialCoordinate{location}, 5, "Star",
-                                            JsonObject{{"spaceThreatLevel", 1},
-                                                       {"typeName", "whitestar"}});
+    auto star =
+        CelestialParameters::create(root, CelestialCoordinate{location}, 5, "Star",
+                                    JsonObject{{"spaceThreatLevel", 1}, {"typeName", "whitestar"}});
     ASSERT_TRUE(star);
     CelestialChunk chunk;
     chunk.chunkIndex = {0, 0};
@@ -138,19 +138,21 @@ void load_system_fixture(Root& root, std::shared_ptr<SystemWorldServer>& world,
         ASSERT_TRUE(planet);
         bodies.planets[orbit].planetParameters = std::move(*planet);
     }
-    ASSERT_TRUE((*database)->push_responses({make_left(std::move(chunk)),
-                                             make_right(std::move(bodies))}));
+    ASSERT_TRUE(
+        (*database)->push_responses({make_left(std::move(chunk)), make_right(std::move(bodies))}));
     auto loaded = SystemWorldServer::create(root,
-        JsonObject{{"location", JsonArray{1, 1, 7}}, {"objects", JsonArray{}},
-                   {"lastSpawn", 0}, {"objectSpawnTime", settings.spawnInterval}},
-        std::move(settings.clock), *database);
+                                            JsonObject{{"location", JsonArray{1, 1, 7}},
+                                                       {"objects", JsonArray{}},
+                                                       {"lastSpawn", 0},
+                                                       {"objectSpawnTime", settings.spawnInterval}},
+                                            std::move(settings.clock), *database);
     ASSERT_TRUE(loaded) << loaded.error().what();
     world = std::move(*loaded);
 }
 
 std::expected<void, StarException> write_temp_index(Root& root, String const& path,
-                                                   JsonObject content) {
-    auto database = root.versioning_database();
+                                                    JsonObject content) {
+    auto database = root.content().get<VersioningDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto index = (*database)->make_current_versioned_json("TempWorldIndex", std::move(content));
@@ -173,8 +175,7 @@ auto temp_index_root(GameTest& fixture, String const& directory,
 }
 
 const GameTestRegistration INSTANCE_WORLD_LEVEL_KEYS(
-    "Warping", "InstanceWorldLevelsHaveConsistentKeyOrder",
-    [](GameTest&) {
+    "Warping", "InstanceWorldLevelsHaveConsistentKeyOrder", [](GameTest&) {
         struct LevelCase {
             std::optional<std::uint32_t> bits;
             int rank;
@@ -205,8 +206,8 @@ const GameTestRegistration INSTANCE_WORLD_LEVEL_KEYS(
         for (auto const& left : LEVELS) {
             setLevel(lhs, left);
             for (auto const& right : LEVELS) {
-                SCOPED_TRACE(testing::Message() << "level bits " << left.bits.value_or(0)
-                                                << " vs " << right.bits.value_or(0));
+                SCOPED_TRACE(testing::Message() << "level bits " << left.bits.value_or(0) << " vs "
+                                                << right.bits.value_or(0));
                 setLevel(rhs, right);
                 EXPECT_EQ(lhs < rhs, left.rank < right.rank);
                 EXPECT_EQ(lhs == rhs, left.rank == right.rank);
@@ -227,11 +228,11 @@ const GameTestRegistration TEMP_WORLD_LEVEL_IDENTITY(
         auto const storage = File::relative_to(*directory, "universe");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::create_directory(storage));
-        ASSERT_TRUE(File::write_file(
-            String(R"([
+        ASSERT_TRUE(File::write_file(String(R"([
                 {"op":"add","path":"/outpost/persistent","value":false},
                 {"op":"add","path":"/outpost/tempWorldDeleteTime","value":1000}
-            ])"), File::relative_to(overlay, "instance_worlds.config.patch")));
+            ])"),
+                                     File::relative_to(overlay, "instance_worlds.config.patch")));
         auto root = temp_index_root(fixture, *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
 
@@ -304,11 +305,11 @@ const GameTestRegistration TEMP_WORLD_LIFECYCLE(
         auto storage = File::relative_to(*directory, "universe");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::create_directory(storage));
-        ASSERT_TRUE(File::write_file(
-            String(R"([
+        ASSERT_TRUE(File::write_file(String(R"([
                 {"op":"add","path":"/outpost/persistent","value":false},
                 {"op":"add","path":"/outpost/tempWorldDeleteTime","value":1000}
-            ])"), File::relative_to(overlay, "instance_worlds.config.patch")));
+            ])"),
+                                     File::relative_to(overlay, "instance_worlds.config.patch")));
         auto root = temp_index_root(fixture, *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
 
@@ -320,16 +321,18 @@ const GameTestRegistration TEMP_WORLD_LIFECYCLE(
         auto const idleKey = print_world_id(idleId);
         auto const producedKey = print_world_id(producedId);
         ASSERT_TRUE(dockKey && idleKey && producedKey);
-        auto const dockFile = File::relative_to(
-            storage, Star::format("temp-index-dock-{}-2.tempworld", dockUuid.hex()));
+        auto const dockFile =
+            File::relative_to(storage,
+                              Star::format("temp-index-dock-{}-2.tempworld", dockUuid.hex()));
         auto const idleFile = File::relative_to(storage, "temp-index-idle.tempworld");
         auto const producedFile = File::relative_to(storage, "outpost.tempworld");
         auto const indexFile = File::relative_to(storage, "tempworlds.index");
         Json const initialExpiry = JsonArray{100, 1000};
         ASSERT_TRUE(File::write_file(String("docked instance"), dockFile));
         ASSERT_TRUE(File::write_file(String("idle instance"), idleFile));
-        auto seeded = write_temp_index(
-            **root, indexFile, JsonObject{{*dockKey, initialExpiry}, {*idleKey, initialExpiry}});
+        auto seeded =
+            write_temp_index(**root, indexFile,
+                             JsonObject{{*dockKey, initialExpiry}, {*idleKey, initialExpiry}});
         ASSERT_TRUE(seeded) << seeded.error().what();
 
         auto universe = UniverseServer::create(**root, storage, true);
@@ -358,8 +361,10 @@ const GameTestRegistration TEMP_WORLD_LIFECYCLE(
         auto station = SystemObject::create(**root, std::move(*dockConfig), dockUuid, {20, 30});
         ASSERT_TRUE(station) << station.error().what();
         ASSERT_EQ(system->add_object(*station), true);
-        auto systemThread = std::make_shared<SystemWorldServerThread>(
-            system->location(), system, File::relative_to(storage, "temp-index.system"));
+        auto systemThread =
+            std::make_shared<SystemWorldServerThread>(system->location(), system,
+                                                      File::relative_to(storage,
+                                                                        "temp-index.system"));
         systemThread->set_pause(std::make_shared<std::atomic<bool>>(true));
         ASSERT_TRUE(systemThread->add_client(1, Uuid{(*root)->random()}, 1, dockUuid));
         ASSERT_TRUE(systemThread->update());
@@ -427,7 +432,9 @@ const GameTestRegistration TEMP_WORLD_EXPIRY_FAILURE(
         ASSERT_TRUE(File::write_file(String("last"), lastFile));
         Json const expiry = JsonArray{5, 10};
         auto seeded = write_temp_index(**root, indexFile,
-            JsonObject{{*firstKey, expiry}, {*blockedKey, expiry}, {*lastKey, expiry}});
+                                       JsonObject{{*firstKey, expiry},
+                                                  {*blockedKey, expiry},
+                                                  {*lastKey, expiry}});
         ASSERT_TRUE(seeded) << seeded.error().what();
 
         auto universe = UniverseServer::create(**root, *directory, true);
@@ -524,7 +531,7 @@ const GameTestRegistration FLAG_ACTION_DELIVERY(
         auto active = Access::create_world(server, InstanceWorldId{"flag-active"});
         ASSERT_TRUE(active && *active)
             << (active ? "fixture instance did not start" : active.error().what());
-        auto materials = (*root)->material_database();
+        auto materials = (*root)->content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
@@ -699,8 +706,7 @@ std::expected<std::shared_ptr<SystemWorldClient>, StarException> make_system_rep
     return SystemWorldClient::create(root, std::make_shared<Clock>(false), {}, std::move(map));
 }
 
-void apply_system_packets(SystemWorldClient& client,
-                          List<std::shared_ptr<Packet>> const& packets) {
+void apply_system_packets(SystemWorldClient& client, List<std::shared_ptr<Packet>> const& packets) {
     for (auto const& packet : packets) {
         auto handled = client.handle_incoming_packet(packet);
         ASSERT_TRUE(handled) << handled.error().what();
@@ -767,8 +773,8 @@ const GameTestRegistration THREAD_OUTBOXES(
 
         auto transport = UniverseConnectionServer::create(
             root.logger(),
-            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
-                -> std::expected<void, StarException> {
+            [](UniverseConnectionServer&, ConnectionId,
+               List<std::shared_ptr<Packet>>) -> std::expected<void, StarException> {
                 return std::unexpected(StarException("Unexpected inbound system test packet"));
             },
             1);
@@ -782,7 +788,8 @@ const GameTestRegistration THREAD_OUTBOXES(
         for (auto client : members | std::views::drop(1)) {
             SCOPED_TRACE(client);
             auto [serverSocket, clientSocket] = LocalPacketSocket::open_pair();
-            ASSERT_TRUE((*transport)->add_connection(client, UniverseConnection(std::move(serverSocket))));
+            ASSERT_TRUE(
+                (*transport)->add_connection(client, UniverseConnection(std::move(serverSocket))));
             ASSERT_TRUE((*transport)->send_packets(client, thread.pull_outgoing_packets(client)));
             auto delivered = clientSocket->receive_packets();
             ASSERT_TRUE(delivered) << delivered.error().what();
@@ -875,7 +882,8 @@ const GameTestRegistration FAILED_THREAD_CLOSE(
             SCOPED_TRACE(blocked);
             std::shared_ptr<SystemWorldServer> world;
             ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
-            auto folder = File::relative_to(*directory, blocked ? String("blocked") : String("writable"));
+            auto folder =
+                File::relative_to(*directory, blocked ? String("blocked") : String("writable"));
             auto path = File::relative_to(folder, "final.system");
             if (blocked)
                 ASSERT_TRUE(File::write_file(String("this is a file, not a directory"), folder));
@@ -927,19 +935,20 @@ const GameTestRegistration NORMAL_THREAD_CLOSE(
         unsigned updates = 0;
         SystemWorldServerThread thread{world->location(), world, path};
         thread.set_pause(std::make_shared<std::atomic<bool>>(true));
-        thread.set_update_action([&](SystemWorldServerThread&) -> std::expected<void, StarException> {
-            if (++updates == 2) {
-                checkpoint = VersionedJson::read_file(path);
-                // Make the independent final write observable even after a successful checkpoint.
-                if (*checkpoint) {
-                    auto removed = File::remove(path);
-                    if (!removed)
-                        return std::unexpected(std::move(removed.error()));
+        thread.set_update_action(
+            [&](SystemWorldServerThread&) -> std::expected<void, StarException> {
+                if (++updates == 2) {
+                    checkpoint = VersionedJson::read_file(path);
+                    // Make the independent final write observable even after a successful checkpoint.
+                    if (*checkpoint) {
+                        auto removed = File::remove(path);
+                        if (!removed)
+                            return std::unexpected(std::move(removed.error()));
+                    }
+                    sampled.store(true, std::memory_order_release);
                 }
-                sampled.store(true, std::memory_order_release);
-            }
-            return {};
-        });
+                return {};
+            });
         auto started = thread.start();
         ASSERT_TRUE(started && *started);
         while (!sampled.load(std::memory_order_acquire) && thread.is_running())
@@ -966,9 +975,9 @@ const GameTestRegistration MULTIPLAYER_REPLICATION(
         auto& root = fixture.root();
         std::shared_ptr<SystemWorldServer> world;
         ASSERT_NO_FATAL_FAILURE(load_system_fixture(root, world));
-        for (auto [hex, position] : std::array{
-                 std::pair{"00000000000000000000000000000011", Vec2F{20, 0}},
-                 std::pair{"00000000000000000000000000000012", Vec2F{40, 0}}}) {
+        for (auto [hex, position] :
+             std::array{std::pair{"00000000000000000000000000000011", Vec2F{20, 0}},
+                        std::pair{"00000000000000000000000000000012", Vec2F{40, 0}}}) {
             auto id = Uuid::from_hex(hex);
             ASSERT_TRUE(id) << id.error().what();
             auto const& uuid = *id;
@@ -1017,8 +1026,8 @@ const GameTestRegistration MULTIPLAYER_REPLICATION(
             EXPECT_EQ(start->get().location, world->location());
             EXPECT_EQ(start->get().clientShip, ships[index]);
             EXPECT_EQ(start->get().objectStores, objectStores);
-            EXPECT_TRUE(std::ranges::is_permutation(
-                start->get().shipStores, std::views::take(shipStores, index)));
+            EXPECT_TRUE(std::ranges::is_permutation(start->get().shipStores,
+                                                    std::views::take(shipStores, index)));
         };
         auto expectCreate = [&](Packet const& packet, std::size_t index) {
             auto create = as_ref<SystemShipCreatePacket>(packet);
@@ -1136,7 +1145,8 @@ const GameTestRegistration REJOINED_UUID(
         ASSERT_TRUE(world->add_client_ship(PEER, peer, 1, Vec2F{1, 2}));
         ASSERT_TRUE(world->add_client_ship(ORIGINAL, ship, 1, oldPosition));
         ASSERT_TRUE(world->update(0));
-        ASSERT_NO_FATAL_FAILURE(apply_system_packets(**replica, world->pull_outgoing_packets(PEER)));
+        ASSERT_NO_FATAL_FAILURE(
+            apply_system_packets(**replica, world->pull_outgoing_packets(PEER)));
         auto original = (*replica)->get_ship(ship);
         ASSERT_TRUE(original);
         ASSERT_EQ(original->system_location(), oldPosition);
@@ -1210,15 +1220,15 @@ const GameTestRegistration EXPLICIT_SPAWN_RANGE(
             SystemObject::create(root, std::move(*stationConfig), stationId, {stationRadius, 0});
         ASSERT_TRUE(station) << station.error().what();
         ASSERT_EQ(world->add_object(*station), true);
-        for (auto [radius, accepted] : std::array{
-                 std::pair{minRange - STEP, false}, std::pair{minRange, true},
-                 std::pair{stationRadius - padding, true},
-                 std::pair{stationRadius - padding + STEP, false},
-                 std::pair{stationRadius + padding - STEP, false},
-                 std::pair{stationRadius + padding, true}, std::pair{innerEdge, true},
-                 std::pair{innerEdge + STEP, false}, std::pair{outerEdge - STEP, false},
-                 std::pair{outerEdge, true}, std::pair{maxRange, true},
-                 std::pair{maxRange + STEP, false}}) {
+        for (auto [radius, accepted] :
+             std::array{std::pair{minRange - STEP, false}, std::pair{minRange, true},
+                        std::pair{stationRadius - padding, true},
+                        std::pair{stationRadius - padding + STEP, false},
+                        std::pair{stationRadius + padding - STEP, false},
+                        std::pair{stationRadius + padding, true}, std::pair{innerEdge, true},
+                        std::pair{innerEdge + STEP, false}, std::pair{outerEdge - STEP, false},
+                        std::pair{outerEdge, true}, std::pair{maxRange, true},
+                        std::pair{maxRange + STEP, false}}) {
             SCOPED_TRACE(radius);
             Uuid const uuid{root.random()};
             Vec2F const position{radius, 0};
@@ -1241,7 +1251,8 @@ const GameTestRegistration ASTEROID_SPACE_PRESENTATION(
         auto beltPosition = world->planet_position(rockBelt);
         auto planetPosition = world->planet_position(planet);
         ASSERT_TRUE(beltPosition && planetPosition);
-        float const outerEdge = beltPosition->magnitude() + world->system_config().asteroidBeamDistance;
+        float const outerEdge =
+            beltPosition->magnitude() + world->system_config().asteroidBeamDistance;
         auto emptySky = world->system_config().emptySkyParameters.to_json();
         ASSERT_TRUE(emptySky) << emptySky.error().what();
         auto assets = root.assets();
@@ -1258,7 +1269,8 @@ const GameTestRegistration ASTEROID_SPACE_PRESENTATION(
         SystemLocation const edge{Vec2F{0, -outerEdge}};
         ASSERT_TRUE(thread.add_client(NON_ASTEROID, Uuid{root.random()}, 1, *planetPosition));
         ASSERT_TRUE(thread.add_client(EDGE, Uuid{root.random()}, 1, edge));
-        ASSERT_TRUE(thread.add_client(OUTSIDE, Uuid{root.random()}, 1, Vec2F{0, -outerEdge - 0.25f}));
+        ASSERT_TRUE(
+            thread.add_client(OUTSIDE, Uuid{root.random()}, 1, Vec2F{0, -outerEdge - 0.25f}));
         ASSERT_TRUE(thread.update());
 
         for (auto client : {NON_ASTEROID, OUTSIDE}) {
@@ -1290,8 +1302,8 @@ const GameTestRegistration TIMED_SPAWN_CATCH_UP(
         auto& root = fixture.root();
         auto clock = std::make_shared<Clock>(false);
         std::shared_ptr<SystemWorldServer> world;
-        ASSERT_NO_FATAL_FAILURE(load_system_fixture(
-            root, world, {.clock = clock, .spawnInterval = FIRST_INTERVAL}));
+        ASSERT_NO_FATAL_FAILURE(
+            load_system_fixture(root, world, {.clock = clock, .spawnInterval = FIRST_INTERVAL}));
         auto const& config = world->system_config();
         ASSERT_GT(config.objectSpawnCycle, FIRST_INTERVAL + config.objectSpawnInterval[1]);
         ASSERT_GT(config.objectSpawnInterval[0], 0);
@@ -1299,8 +1311,8 @@ const GameTestRegistration TIMED_SPAWN_CATCH_UP(
         ASSERT_TRUE(world->add_client_ship(CLIENT, Uuid{root.random()}, 1, Vec2F{0, 0}));
         auto replica = make_system_replica(root);
         ASSERT_TRUE(replica) << replica.error().what();
-        ASSERT_NO_FATAL_FAILURE(apply_system_packets(
-            **replica, world->pull_outgoing_packets(CLIENT)));
+        ASSERT_NO_FATAL_FAILURE(
+            apply_system_packets(**replica, world->pull_outgoing_packets(CLIENT)));
 
         clock->set_time(FIRST_INTERVAL);
         ASSERT_TRUE(world->update(0));

@@ -19,6 +19,7 @@ import star.game_types;
 import star.light_source;
 import star.movement_controller;
 import star.physics_entity;
+import star.resource_graph;
 import star.status_types;
 
 namespace Star {
@@ -137,7 +138,7 @@ struct ProjectileConfig {
 class ProjectileDatabase {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<ProjectileDatabase>, StarException>
-    create(Root& root);
+    create(ResourceInputs<ProjectileDatabase> const& inputs, Root& root);
 
     StringList all_projectile_types() const;
     bool is_projectile(String const& typeName) const;

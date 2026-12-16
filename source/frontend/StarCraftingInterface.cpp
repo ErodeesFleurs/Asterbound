@@ -59,6 +59,7 @@ import star.asset_source;
 import star.assets;
 import star.root_base;
 import star.root;
+import star.content_runtime;
 import star.tile_sector_array;
 import star.force_regions;
 import star.world_parameters;
@@ -423,7 +424,8 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
                     if (!iconItemResult375)
                         return std::unexpected(std::move(iconItemResult375.error()));
                     if (std::move(*iconItemResult375)) {
-                        auto itemDatabaseResult376 = context().root().item_database();
+                        auto binding = context().content().pin();
+                        auto itemDatabaseResult376 = binding.snapshot().get<ItemDatabase>();
                         if (!itemDatabaseResult376)
                             return std::unexpected(std::move(itemDatabaseResult376.error()));
                         auto itemDatabase = std::move(*itemDatabaseResult376);
@@ -465,8 +467,8 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
                 }
             }
             if (auto portraitEntity = as<PortraitEntity>(entity)) {
-                auto portrait = PortraitWidget::create(
-                    context(), portraitEntity, {.mode = PortraitMode::Bust, .icon = true});
+                auto portrait = PortraitWidget::create(context(), portraitEntity,
+                                                       {.mode = PortraitMode::Bust, .icon = true});
                 if (!portrait)
                     return std::unexpected(std::move(portrait.error()));
                 String title = this->title();
@@ -603,11 +605,19 @@ std::expected<void, StarException> CraftingPane::update(float dt) {
         return {};
     }
 
+    auto binding = context().content().pin();
+    auto const& content = binding.snapshot();
+    bool const reloaded = itemPublication_ != content.publication();
+    if (reloaded) {
+        if (auto result = refresh_recipes_(); !result)
+            return result;
+    }
     bool selectionChanged = displayedRecipe_ != guiList_->selected_item();
     if (selectionChanged) {
         stop_crafting_();
         displayedRecipe_ = guiList_->selected_item();
-
+    }
+    if (selectionChanged || reloaded) {
         auto recipe = selected_recipe_();
         if (!recipe)
             return std::unexpected(std::move(recipe.error()));
@@ -616,7 +626,7 @@ std::expected<void, StarException> CraftingPane::update(float dt) {
             return std::unexpected(std::move(description.error()));
         (*description)->remove_all_children();
         if (*recipe && !(**recipe).get().is_null()) {
-            auto database = context().root().item_database();
+            auto database = content.get<ItemDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto item = (*database)->item_shared((**recipe).get().output);
@@ -723,8 +733,9 @@ std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selection
 
     recipeRefreshCooldown_ = 30;
 
-    // Keep one owned snapshot for this synchronous refresh; UI callbacks and
-    // item builders cannot make individual rows observe a newer inventory.
+    // Nested callbacks must see the same catalogs as the inventory and every row.
+    auto binding = context().content().pin();
+    auto const& content = binding.snapshot();
     auto inventory = capture_recipe_inventory_();
     if (!inventory)
         return std::unexpected(std::move(inventory.error()));
@@ -735,9 +746,14 @@ std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selection
 
     // Disk loading can replace the player's library. Retain the current one only for this refresh.
     auto blueprints = player_->blueprints();
-    auto listing = determine_recipes_(*inventory, *blueprints);
+    auto database = content.get<ItemDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto listing = determine_recipes_(content, **database, *inventory, *blueprints);
     if (!listing)
         return std::unexpected(std::move(listing.error()));
+    if (itemPublication_ != content.publication())
+        itemCache_.clear();
 
     auto previousSelection = guiList_->selected_widget();
     if (auto result = guiList_->clear(); !result)
@@ -763,7 +779,8 @@ std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selection
         bool available =
             listing->allCraftable || inventory->admin ||
             ItemDatabase::can_make_recipe(recipe, inventory->stock, inventory->balances);
-        if (auto result = setup_widget_(widget, recipe, *blueprints, available); !result)
+        if (auto result = setup_widget_(widget, recipe, **database, *blueprints, available);
+            !result)
             return std::unexpected(std::move(result.error()));
         if (widget == previousSelection) {
             restoredSelection = row;
@@ -788,19 +805,20 @@ std::expected<void, StarException> CraftingPane::refresh_recipes_(bool selection
                              ItemDatabase::can_make_recipe((**recipe).get(), inventory->stock,
                                                            inventory->balances));
     }
-    return update_craft_buttons_(*inventory, selectedAvailable);
+    auto updated = update_craft_buttons_(*inventory, selectedAvailable);
+    if (updated)
+        itemPublication_ = content.publication();
+    return updated;
 }
 
 std::expected<void, StarException>
 CraftingPane::setup_widget_(std::shared_ptr<Widget> const& widget, ItemRecipe const& recipe,
-                            PlayerBlueprints const& blueprints, bool available) {
+                            ItemDatabase const& database, PlayerBlueprints const& blueprints,
+                            bool available) {
     auto single = recipe.output.singular();
     auto item = itemCache_.value(single);
     if (!item) {
-        auto database = context().root().item_database();
-        if (!database)
-            return std::unexpected(std::move(database.error()));
-        auto shared = (*database)->item_shared(single);
+        auto shared = database.item_shared(single);
         if (!shared)
             return std::unexpected(std::move(shared.error()));
         item = std::move(*shared);
@@ -856,15 +874,16 @@ CraftingPane::setup_widget_(std::shared_ptr<Widget> const& widget, ItemRecipe co
 
 std::expected<std::shared_ptr<Pane>, StarException>
 CraftingPane::setup_tooltip_(ItemRecipe const& recipe) {
+    auto binding = context().content().pin();
+    auto const& content = binding.snapshot();
     auto inventory = capture_recipe_inventory_();
     if (!inventory)
         return std::unexpected(std::move(inventory.error()));
 
-    auto& root = context().root();
     auto tooltip = Pane::create(context());
     if (!tooltip)
         return std::unexpected(std::move(tooltip.error()));
-    auto assets = root.assets();
+    auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto config = (*assets)->json("/interface/craftingtooltip/craftingtooltip.config");
@@ -906,7 +925,7 @@ CraftingPane::setup_tooltip_(ItemRecipe const& recipe) {
         return (*widget)->show();
     };
 
-    auto database = root.item_database();
+    auto database = content.get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     if (!recipe.currencyInputs.empty()) {
@@ -1021,7 +1040,8 @@ std::expected<void, StarException> CraftingPane::craft_(int count) {
         return {};
     }
 
-    auto database = context().root().item_database();
+    auto binding = context().content().pin();
+    auto database = binding.snapshot().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto const& selected = (**recipe).get();
@@ -1081,11 +1101,9 @@ std::expected<void, StarException> CraftingPane::count_changed_() {
 }
 
 std::expected<CraftingPane::RecipeListing, StarException>
-CraftingPane::determine_recipes_(RecipeInventory const& inventory,
+CraftingPane::determine_recipes_(ContentSnapshot const& content, ItemDatabase const& database,
+                                 RecipeInventory const& inventory,
                                  PlayerBlueprints const& blueprints) {
-    auto database = context().root().item_database();
-    if (!database)
-        return std::unexpected(std::move(database.error()));
 
     StringSet categoryFilter;
     auto categories = fetch_child<ButtonGroupWidget>("categories");
@@ -1136,7 +1154,7 @@ CraftingPane::determine_recipes_(RecipeInventory const& inventory,
     if (!printer)
         return std::unexpected(std::move(printer.error()));
     if (*printer) {
-        auto objects = context().root().object_database();
+        auto objects = content.get<ObjectDatabase>();
         if (!objects)
             return std::unexpected(std::move(objects.error()));
         auto printTime = settings_.get_float("printTime", 0);
@@ -1154,13 +1172,13 @@ CraftingPane::determine_recipes_(RecipeInventory const& inventory,
             auto config = (*objects)->get_config(name);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            if (!*config || !(*config)->printable || !(*database)->has_item(name))
+            if (!*config || !(*config)->printable || !database.has_item(name))
                 continue;
 
             auto output = ItemDescriptor::create(name, 1);
             if (!output)
                 return std::unexpected(std::move(output.error()));
-            auto item = (*database)->item_shared(*output);
+            auto item = database.item_shared(*output);
             if (!item)
                 return std::unexpected(std::move(item.error()));
             auto price = static_cast<double>((*item)->price()) * *printFactor;
@@ -1193,9 +1211,9 @@ CraftingPane::determine_recipes_(RecipeInventory const& inventory,
                     auto name = entry.to_string();
                     if (!name)
                         return std::unexpected(std::move(name.error()));
-                    recipes.insert_range((*database)->recipes_for_output_item(*name));
+                    recipes.insert_range(database.recipes_for_output_item(*name));
                 } else {
-                    auto recipe = (*database)->parse_recipe(entry);
+                    auto recipe = database.parse_recipe(entry);
                     if (!recipe)
                         return std::unexpected(std::move(recipe.error()));
                     recipes.add(std::move(*recipe));
@@ -1205,10 +1223,10 @@ CraftingPane::determine_recipes_(RecipeInventory const& inventory,
                 recipes = ItemDatabase::recipes_from_subset(inventory.stock, inventory.balances,
                                                             recipes, filter_);
         } else if (requireMaterials) {
-            recipes = (*database)->recipes_from_bag_contents(inventory.stock, inventory.balances,
-                                                             filter_);
+            recipes =
+                database.recipes_from_bag_contents(inventory.stock, inventory.balances, filter_);
         } else {
-            recipes = (*database)->all_recipes(filter_);
+            recipes = database.all_recipes(filter_);
         }
     }
 
@@ -1256,7 +1274,7 @@ CraftingPane::determine_recipes_(RecipeInventory const& inventory,
     auto sorted = sort_by_key(sortedRecipes,
                               [&](ItemRecipe const& recipe)
                                   -> std::expected<std::tuple<String, String>, StarException> {
-                                  auto name = (*database)->item_friendly_name(recipe.output.name());
+                                  auto name = database.item_friendly_name(recipe.output.name());
                                   if (!name)
                                       return std::unexpected(std::move(name.error()));
                                   auto trimmed = name->trim();

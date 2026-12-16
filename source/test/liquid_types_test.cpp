@@ -210,16 +210,18 @@ struct CaveLiquidFixture {
                                 .encloseLiquids = enclose,
                                 .fillMicrodungeons = false};
         auto const size = storage.tile_array()->size();
-        auto layout = WorldLayout::create(
-            world.root(), JsonObject{{"worldSize", JsonArray{size.x(), size.y()}},
-                                     {"biomes", JsonArray{std::move(*encodedBiome)}},
-                                     {"terrainSelectors", JsonArray{}},
-                                     {"layers", JsonArray{JsonObject{
-                                                    {"yStart", 0},
-                                                    {"boundaries", JsonArray{}},
-                                                    {"cells", JsonArray{region.to_json()}}}}},
-                                     {"regionBlending", 1},
-                                     {"playerStartSearchRegions", JsonArray{}}});
+        auto layout =
+            WorldLayout::create(world.root(),
+                                JsonObject{{"worldSize", JsonArray{size.x(), size.y()}},
+                                           {"biomes", JsonArray{std::move(*encodedBiome)}},
+                                           {"terrainSelectors", JsonArray{}},
+                                           {"layers",
+                                            JsonArray{JsonObject{{"yStart", 0},
+                                                                 {"boundaries", JsonArray{}},
+                                                                 {"cells",
+                                                                  JsonArray{region.to_json()}}}}},
+                                           {"regionBlending", 1},
+                                           {"playerStartSearchRegions", JsonArray{}}});
         if (!layout)
             return std::unexpected(std::move(layout.error()));
         world.world_template()->set_world_layout(std::move(*layout));
@@ -252,12 +254,12 @@ struct CaveLiquidFixture {
 
 void with_cave_liquid(GameTest& fixture, Vec2U const& size, auto&& test) {
     auto& root = fixture.root();
-    auto materials = root.material_database();
+    auto materials = root.content().get<MaterialDatabase>();
     ASSERT_TRUE(materials) << materials.error().what();
     auto wall = (*materials)->material_id("cobblestone");
     auto dirt = (*materials)->material_id("dirt");
     ASSERT_TRUE(wall && dirt);
-    auto liquids = root.liquids_database();
+    auto liquids = root.content().get<LiquidsDatabase>();
     ASSERT_TRUE(liquids) << liquids.error().what();
     auto water = (*liquids)->liquid_id("water");
     ASSERT_TRUE(water) << water.error().what();
@@ -302,53 +304,74 @@ const GameTestRegistration CAVE_LIQUID_STEPS(
     "CaveLiquidGeneration", "SolidSeedFillsStaircaseToItsLowestOpening", [](GameTest& fixture) {
         with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
             ASSERT_TRUE(cave.set_layout(4.0f));  // Only seed in this sector: (50, 50).
-            cave.clear_foreground({{47, 48}, {48, 48}, {49, 48},
-                                   {47, 49}, {48, 49}, {49, 49},
-                                   {47, 50}, {49, 50}, {49, 51}});
+            cave.clear_foreground({{47, 48},
+                                   {48, 48},
+                                   {49, 48},
+                                   {47, 49},
+                                   {48, 49},
+                                   {49, 49},
+                                   {47, 50},
+                                   {49, 50},
+                                   {49, 51}});
             cave.tile({48, 48}).background = cave.wall;
             auto generated = cave.generate({1, 1});
             ASSERT_TRUE(generated) << generated.error().what();
             for (int y = 48; y <= 51; ++y) {
                 for (int x = 46; x <= 50; ++x) {
                     float const pressure = x >= 47 && x <= 49 && y <= 49 ? 50.0f - y : 0.0f;
-                    auto const background =
-                        x == 48 && y == 48 ? cave.wall
-                                           : pressure > 0 ? cave.biomeBlock : EMPTY_MATERIAL_ID;
+                    auto const background = x == 48 && y == 48 ? cave.wall
+                                            : pressure > 0     ? cave.biomeBlock
+                                                               : EMPTY_MATERIAL_ID;
                     cave.expect_tile({x, y}, pressure, background);
                 }
             }
         });
     });
 
-const GameTestRegistration CAVE_LIQUID_LEAK(
-    "CaveLiquidGeneration", "RejectedEmptyTileLeaksSidewaysAndUpButNotDown", [](GameTest& fixture) {
-        with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
-            ASSERT_TRUE(cave.set_layout(4.0f));
-            cave.clear_foreground({{49, 48}, {51, 48},
-                                   {49, 49}, {50, 49}, {51, 49},
-                                   {49, 50}, {51, 50}, {49, 51}, {48, 51}});
-            // The protected empty tile is not a candidate, but leaks into both
-            // sides and up through the open passage above the left branch.
-            cave.tile({50, 49}).dungeonId = 42;
-            auto generated = cave.generate({1, 1});
-            ASSERT_TRUE(generated) << generated.error().what();
-            for (int y = 48; y <= 51; ++y) {
-                for (int x = 48; x <= 52; ++x) {
-                    bool const bottom = y == 48 && (x == 49 || x == 51);
-                    cave.expect_tile({x, y}, bottom ? 1.0f : 0.0f,
-                                     bottom ? cave.biomeBlock : EMPTY_MATERIAL_ID);
-                }
-            }
-        });
-    });
+const GameTestRegistration
+    CAVE_LIQUID_LEAK("CaveLiquidGeneration", "RejectedEmptyTileLeaksSidewaysAndUpButNotDown",
+                     [](GameTest& fixture) {
+                         with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
+                             ASSERT_TRUE(cave.set_layout(4.0f));
+                             cave.clear_foreground({{49, 48},
+                                                    {51, 48},
+                                                    {49, 49},
+                                                    {50, 49},
+                                                    {51, 49},
+                                                    {49, 50},
+                                                    {51, 50},
+                                                    {49, 51},
+                                                    {48, 51}});
+                             // The protected empty tile is not a candidate, but leaks into both
+                             // sides and up through the open passage above the left branch.
+                             cave.tile({50, 49}).dungeonId = 42;
+                             auto generated = cave.generate({1, 1});
+                             ASSERT_TRUE(generated) << generated.error().what();
+                             for (int y = 48; y <= 51; ++y) {
+                                 for (int x = 48; x <= 52; ++x) {
+                                     bool const bottom = y == 48 && (x == 49 || x == 51);
+                                     cave.expect_tile({x, y}, bottom ? 1.0f : 0.0f,
+                                                      bottom ? cave.biomeBlock : EMPTY_MATERIAL_ID);
+                                 }
+                             }
+                         });
+                     });
 
 const GameTestRegistration CAVE_LIQUID_SEAM(
-    "CaveLiquidGeneration", "WrappedClustersKeepTheirAsymmetricSeamPressure", [](GameTest& fixture) {
+    "CaveLiquidGeneration", "WrappedClustersKeepTheirAsymmetricSeamPressure",
+    [](GameTest& fixture) {
         with_cave_liquid(fixture, {17, 96}, [](CaveLiquidFixture& cave) {
             ASSERT_TRUE(cave.set_layout(4.0f));  // Only seed in this sector: (0, 50).
-            cave.clear_foreground({{16, 48}, {0, 48}, {1, 48},
-                                   {16, 49}, {0, 49}, {1, 49},
-                                   {16, 50}, {1, 50}, {16, 51}, {1, 51}});
+            cave.clear_foreground({{16, 48},
+                                   {0, 48},
+                                   {1, 48},
+                                   {16, 49},
+                                   {0, 49},
+                                   {1, 49},
+                                   {16, 50},
+                                   {1, 50},
+                                   {16, 51},
+                                   {1, 51}});
             auto generated = cave.generate({0, 1});
             ASSERT_TRUE(generated) << generated.error().what();
             // The -1 search column writes physical column 16. Its middle cell
@@ -356,8 +379,7 @@ const GameTestRegistration CAVE_LIQUID_SEAM(
             for (int y = 47; y <= 52; ++y) {
                 for (int x = 0; x < 17; ++x) {
                     float pressure = 0.0f;
-                    if ((x == 16 || x == 0 || x == 1) && y >= 48 && y <= 50 &&
-                        !(x == 0 && y == 50))
+                    if ((x == 16 || x == 0 || x == 1) && y >= 48 && y <= 50 && !(x == 0 && y == 50))
                         pressure = x == 16 && y == 49 ? 1.0f : 51.0f - y;
                     cave.expect_tile({x, y}, pressure,
                                      pressure > 0 ? cave.biomeBlock : EMPTY_MATERIAL_ID);
@@ -404,10 +426,10 @@ const GameTestRegistration CAVE_LIQUID_ERRORS(
                 ASSERT_TRUE(generated) << generated.error().what();
             }
 
-            for (float density : {-1.0f, 101.0f, std::numeric_limits<float>::quiet_NaN(),
-                                  std::numeric_limits<float>::infinity(),
-                                  -std::numeric_limits<float>::infinity(),
-                                  4.0e-8f, std::numeric_limits<float>::min()}) {
+            for (float density :
+                 {-1.0f, 101.0f, std::numeric_limits<float>::quiet_NaN(),
+                  std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                  4.0e-8f, std::numeric_limits<float>::min()}) {
                 ASSERT_TRUE(cave.set_layout(density, false));
                 auto rejected = cave.generate({1, 1});
                 ASSERT_FALSE(rejected);
@@ -530,8 +552,8 @@ const GameTestRegistration TILE_COPY_STATE(
             source.foregroundColorVariant = 3;
             source.biomeTransition = true;
             source.collision = CollisionKind::Block;
-            ASSERT_TRUE(source.collisionCache.push_back(
-                CollisionBlock::null_block(sourceCachePosition)));
+            ASSERT_TRUE(
+                source.collisionCache.push_back(CollisionBlock::null_block(sourceCachePosition)));
             source.collisionCacheDirty = false;
 
             auto checkState = [&](Tile const& copy) {
@@ -640,8 +662,8 @@ const GameTestRegistration TILE_SECTOR_VERSIONS(
                 EXPECT_EQ(tile.blockBiomeIndex, isFirst ? 1 : 3);
                 EXPECT_EQ(tile.environmentBiomeIndex, isFirst ? 2 : 4);
                 EXPECT_EQ(tile.biomeTransition, isFirst && version >= 417);
-                auto expectedRoot = isFirst && version == 418 ? std::optional{Vec2I{-3, 400}}
-                                                             : std::nullopt;
+                auto expectedRoot =
+                    isFirst && version == 418 ? std::optional{Vec2I{-3, 400}} : std::nullopt;
                 EXPECT_EQ(tile.rootSource, expectedRoot);
             };
 
@@ -718,11 +740,11 @@ const GameTestRegistration TILE_SECTOR_PERSISTENCE(
         ASSERT_TRUE(storage.load_sector(sector));
         auto tiles = storage.tile_array()->sector_array(sector);
         ASSERT_TRUE(tiles);
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto dirt = (*materials)->material_id("dirt");
         ASSERT_TRUE(dirt) << dirt.error().what();
-        auto liquids = root.liquids_database();
+        auto liquids = root.content().get<LiquidsDatabase>();
         ASSERT_TRUE(liquids) << liquids.error().what();
         auto water = (*liquids)->liquid_id("water");
         ASSERT_TRUE(water) << water.error().what();
@@ -907,8 +929,8 @@ const GameTestRegistration LIQUID_SOURCE_UPDATES(
                       "supplied finite level");
     });
 
-const GameTestRegistration REGIONAL_LIQUID_UNIT_CELLS(
-    "WorldSnapshot", "RegionalLiquidUnitCells", [](GameTest&) {
+const GameTestRegistration
+    REGIONAL_LIQUID_UNIT_CELLS("WorldSnapshot", "RegionalLiquidUnitCells", [](GameTest&) {
         ClientTile defaultTile;
         defaultTile.liquid = {7, 0.25f};
         TileSectorArray<ClientTile, 4> tiles({8, 4}, std::move(defaultTile));
@@ -937,8 +959,8 @@ const GameTestRegistration REGIONAL_LIQUID_UNIT_CELLS(
         expect(unit({2, 0}), {});
         expect(unit({3, 0}), {EMPTY_LIQUID_ID, -0.25f});
         expect(unit({0, 1}), {});
-        expect(unit({4, 0}), {7, 0.25f});  // Unloaded sector.
-        expect(unit({0, -1}), {7, 0.25f}); // Out-of-world row.
+        expect(unit({4, 0}), {7, 0.25f});   // Unloaded sector.
+        expect(unit({0, -1}), {7, 0.25f});  // Out-of-world row.
         expect(RectF(-0.5f, 0, 0.5f, 1), {1, 0.625f});
         // Its width rounds to one, but the second cell still contributes.
         expect(RectF(-1, 0, 0x1p-25f, 1), {7, 0.25f + 0x1p-25f});
@@ -1075,7 +1097,7 @@ const GameTestRegistration SPLASH_WORLD_CASES(
         Vec2F position(1024.25f, 1024.75f);
         Vec2I bottom(1023, 1024), top(1024, 1025);
         ASSERT_TRUE(world.generate_region(RectI::with_size(bottom, Vec2I(4, 4))));
-        auto database = root.liquids_database();
+        auto database = root.content().get<LiquidsDatabase>();
         ASSERT_TRUE(database);
         auto water = (*database)->liquid_id("water");
         auto lava = (*database)->liquid_id("lava");
@@ -1280,8 +1302,8 @@ const GameTestRegistration LIQUID_MATERIAL_CONFIG(
                                                  File::relative_to(tiles, "defaultDamage.config"))),
                            "write material damage defaults"))
             return;
-        auto particles = root.particle_database();
-        auto imageMetadata = root.image_metadata_database();
+        auto particles = root.content().get<ParticleDatabase>();
+        auto imageMetadata = root.content().get<ImageMetadataDatabase>();
         if (!fixture.check(particles && imageMetadata, "load material catalog dependencies"))
             return;
         auto withInteractions = [](String const& header, std::string_view second) {
@@ -1359,7 +1381,7 @@ liquids_fixture(GameTest& fixture, String const& directory, Json const& config,
     auto assets = open_liquid_fixture_assets(fixture, directory, logger);
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto materials = fixture.root().material_database();
+    auto materials = fixture.root().content().get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
     return LiquidsDatabase::create(**assets, **materials);
@@ -1491,7 +1513,7 @@ const GameTestRegistration LIQUID_CONFLICT_PROVIDERS(
         settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, root.random(), root.log_map(), settings, {a, b});
         ASSERT_TRUE(assets) << assets.error().what();
-        auto materials = root.material_database();
+        auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
         auto catalog = LiquidsDatabase::create(**assets, **materials);
         ASSERT_FALSE(catalog);
@@ -1565,7 +1587,7 @@ const GameTestRegistration LIQUID_CATALOG_LOOKUP(
         auto cleanup = make_scope_exit([&] {
             fixture.check(bool(File::remove_all(*directory)), "remove liquid test directory");
         });
-        auto materials = fixture.root().material_database();
+        auto materials = fixture.root().content().get<MaterialDatabase>();
         if (!fixture.check(bool(materials),
                            materials ? "load materials" : materials.error().what()))
             return;
@@ -1699,7 +1721,7 @@ using LiquidBasin = SizedLiquidBasin<5, 3>;
 const GameTestRegistration
     LIQUID_BORROW_RECOVERY("LiquidEngine", "WrappedFlowConservesMassAfterReadFailure",
                            [](GameTest& fixture) {
-                               auto database = fixture.root().liquids_database();
+                               auto database = fixture.root().content().get<LiquidsDatabase>();
                                ASSERT_TRUE(database) << database.error().what();
                                auto water = (*database)->liquid_id("water");
                                ASSERT_TRUE(water) << water.error().what();
@@ -1791,7 +1813,7 @@ public:
 
 const GameTestRegistration LIQUID_CALLBACK_RECOVERY(
     "LiquidEngine", "PhaseStorageSurvivesSourceAndCallbackFailures", [](GameTest& fixture) {
-        auto database = fixture.root().liquids_database();
+        auto database = fixture.root().content().get<LiquidsDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto water = (*database)->liquid_id("water");
         ASSERT_TRUE(water) << water.error().what();
@@ -1905,7 +1927,7 @@ public:
 
 const GameTestRegistration LIQUID_BUDGET_ORDERING(
     "LiquidEngine", "UnlimitedCellsAfterBudgetAndOverlappingRegions", [](GameTest& fixture) {
-        auto database = fixture.root().liquids_database();
+        auto database = fixture.root().content().get<LiquidsDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto water = (*database)->liquid_id("water");
         ASSERT_TRUE(water) << water.error().what();
@@ -1994,7 +2016,7 @@ const GameTestRegistration LIQUID_BUDGET_ORDERING(
 
 const GameTestRegistration LIQUID_PARTIAL_READ_RECOVERY(
     "LiquidEngine", "LateReadFailurePreservesRetirementAndBudgetOrder", [](GameTest& fixture) {
-        auto database = fixture.root().liquids_database();
+        auto database = fixture.root().content().get<LiquidsDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto water = (*database)->liquid_id("water");
         ASSERT_TRUE(water) << water.error().what();
@@ -2060,7 +2082,7 @@ const GameTestRegistration LIQUID_PARTIAL_READ_RECOVERY(
     });
 const GameTestRegistration LIQUID_CACHE_MOVES(
     "LiquidEngine", "WorkingCacheSurvivesMovesAndRepeatedPhaseFailures", [](GameTest& fixture) {
-        auto database = fixture.root().liquids_database();
+        auto database = fixture.root().content().get<LiquidsDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto water = (*database)->liquid_id("water");
         ASSERT_TRUE(water) << water.error().what();
@@ -2094,7 +2116,7 @@ const GameTestRegistration LIQUID_CACHE_MOVES(
 
 const GameTestRegistration LIQUID_READBACK_SCALES(
     "LiquidEngine", "ReadbackScaleChangesRecoverFromLateReadFailure", [](GameTest& fixture) {
-        auto database = fixture.root().liquids_database();
+        auto database = fixture.root().content().get<LiquidsDatabase>();
         ASSERT_TRUE(database) << database.error().what();
         auto water = (*database)->liquid_id("water");
         ASSERT_TRUE(water) << water.error().what();

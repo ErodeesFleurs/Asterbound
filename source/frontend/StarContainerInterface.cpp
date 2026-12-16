@@ -96,6 +96,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.font_texture_group;
 import star.anchor_types;
 import star.text_painter;
@@ -545,7 +546,8 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
         if (!iconItemResult274)
             return std::unexpected(std::move(iconItemResult274.error()));
         if (std::move(*iconItemResult274)) {
-            auto itemDatabaseResult275 = context().root().item_database();
+            auto binding = context().content().pin();
+            auto itemDatabaseResult275 = binding.snapshot().get<ItemDatabase>();
             if (!itemDatabaseResult275)
                 return std::unexpected(std::move(itemDatabaseResult275.error()));
             auto itemDatabase = std::move(*itemDatabaseResult275);

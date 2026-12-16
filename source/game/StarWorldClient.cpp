@@ -193,6 +193,7 @@ import star.universe;
 // TODO: make this more thread safe
 import star.universe_client;
 import star.stored_functions;
+import star.image_metadata_database;
 
 import star.curve25519;
 import star.universe_client_lua_bindings;
@@ -1137,9 +1138,9 @@ WorldClient::can_modify_tile(Vec2I const& pos, TileModification const& modificat
                              bool allowEntityOverlap) const {
     if (!in_world() || is_tile_protected(pos))
         return false;
-    auto result =
-        world_impl::validate_tile_modification(this->root(), entityMap_, pos, modification,
-                                               allowEntityOverlap, tileGetterFunction_);
+    auto result = world_impl::validate_tile_modification(root().content().capture(), entityMap_,
+                                                         pos, modification, allowEntityOverlap,
+                                                         tileGetterFunction_);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return *result == world_impl::TileModificationValidity::Valid;
@@ -1150,9 +1151,9 @@ WorldClient::valid_tile_modifications(TileModificationList const& modificationLi
                                       bool allowEntityOverlap) const {
     if (!in_world())
         return TileModificationList{};
-    return world_impl::filter_tile_modifications(this->root(), entityMap_, modificationList,
-                                                 allowEntityOverlap, tileGetterFunction_,
-                                                 [this](Vec2I const& pos) {
+    return world_impl::filter_tile_modifications(root().content().capture(), entityMap_,
+                                                 modificationList, allowEntityOverlap,
+                                                 tileGetterFunction_, [this](Vec2I const& pos) {
                                                      return is_tile_protected(pos);
                                                  });
 }
@@ -1227,8 +1228,9 @@ WorldClient::apply_tile_edits_(TileModificationList const& modificationList,
             return false;
 
         auto valid =
-            world_impl::validate_tile_modification(root(), entityMap_, position, modification,
-                                                   allowEntityOverlap, tileGetterFunction_);
+            world_impl::validate_tile_modification(binding.snapshot(), entityMap_, position,
+                                                   modification, allowEntityOverlap,
+                                                   tileGetterFunction_);
         if (!valid)
             return std::unexpected(std::move(valid.error()));
         if (*valid != world_impl::TileModificationValidity::Valid)
@@ -1324,7 +1326,8 @@ WorldClient::replace_tile_edits_(TileModificationList const& modificationList,
         bool valid = false;
         auto key = tile_edit_key_(pair.first, pair.second);
         if (!pendingTileEdits_.contains(key) && !is_tile_protected(pair.first)) {
-            auto replacement = world_impl::validate_tile_replacement(this->root(), pair.second);
+            auto replacement =
+                world_impl::validate_tile_replacement(binding.snapshot(), pair.second);
             if (!replacement) {
                 if (batch)
                     for (auto const& [position, modification] : success)
@@ -1364,7 +1367,8 @@ WorldClient::damage_would_destroy(Vec2I const& pos, TileLayer layer,
     if (!in_world()) {
         return false;
     }
-    return world_impl::damage_would_destroy(this->root(), *tileArray_, pos, layer, tileDamage);
+    return world_impl::damage_would_destroy(root().content().capture(), *tileArray_, pos, layer,
+                                            tileDamage);
 }
 
 std::expected<float, StarException> WorldClient::gravity(Vec2F const& pos) const {
@@ -1500,6 +1504,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return {};
     }
     auto binding = root().content().pin();
+    auto const& content = binding.snapshot();
     refresh_lighting_generation_();
     if (!asyncLighting_) {
         if (auto stopped = lighting_.stop(); !stopped)
@@ -1570,12 +1575,12 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             return lights;
 
         // Pad by one tile so lights spread correctly across the frame's edges.
-        if (auto prepared = prepare_lighting_(window.padded(1), gatherLights_, renderData);
+        if (auto prepared = prepare_lighting_(content, window.padded(1), gatherLights_, renderData);
             !prepared)
             return prepared;
     }
 
-    auto assets = root().assets();
+    auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     static std::array<String, 2> const pulseKeys{"interactivePulseAmount", "interactivePulseRate"};
@@ -1620,6 +1625,15 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
 
     auto directives = directive_parameters_();
     std::shared_ptr<ImageMetadataDatabase const> imageMetadata;
+    auto acquireMetadata = [&]() -> std::expected<void, StarException> {
+        if (!imageMetadata) {
+            auto loaded = content.get<ImageMetadataDatabase>();
+            if (!loaded)
+                return std::unexpected(std::move(loaded.error()));
+            imageMetadata = std::move(*loaded);
+        }
+        return {};
+    };
     std::size_t drawableIndex = 0;
     auto result72 = entityMap_->for_all_entities(
         [&, &self = *this](
@@ -1680,12 +1694,10 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                                                                         std::numbers::pi * 2.0)) *
                                                 0.2f,
                                      0.0f, 0.0f);
-                    auto result66 = self.root().image_metadata_database();
-                    if (!result66)
-                        return std::unexpected(std::move(result66.error()));
-                    auto result67 =
-                        Drawable::make_image(*(std::move(*result66)), image, 1.0f / TILE_PIXELS,
-                                             true, entity->position(), color);
+                    if (auto loaded = acquireMetadata(); !loaded)
+                        return loaded;
+                    auto result67 = Drawable::make_image(*imageMetadata, image, 1.0f / TILE_PIXELS,
+                                                         true, entity->position(), color);
                     if (!result67)
                         return std::unexpected(std::move(result67.error()));
                     auto drawable = (std::move(*result67));
@@ -1701,12 +1713,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                 for (auto& layer : ed.layers) {
                     for (auto& d : layer.second) {
                         if (d.is_image()) {
-                            if (!imageMetadata) {
-                                auto metadata = self.root().image_metadata_database();
-                                if (!metadata)
-                                    return std::unexpected(std::move(metadata.error()));
-                                imageMetadata = std::move(*metadata);
-                            }
+                            if (auto loaded = acquireMetadata(); !loaded)
+                                return loaded;
                             auto result70 = d.image_part().add_directives(*imageMetadata,
                                                                           selected->get(), true);
                             if (!result70)
@@ -1860,7 +1868,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return std::unexpected(std::move(weatherDomain.error()));
     auto weatherAsset =
         weatherDomain->get() == weatherDomain_ ? weather_->weather_parallax() : std::nullopt;
-    if (auto updated = update_weather_parallax_(weatherAsset, environmentBiome); !updated)
+    if (auto updated = update_weather_parallax_(**assets, weatherAsset, environmentBiome); !updated)
         return std::unexpected(std::move(updated.error()));
 
     auto layers = renderData.parallaxLayers.sample_sources(currentParallax_, nextParallax_,
@@ -1905,7 +1913,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
 
             if (!layer.timeOfDayCorrelation.empty()) {
                 if (!functions) {
-                    auto database = this->root().function_database();
+                    auto database = content.get<FunctionDatabase>();
                     if (!database)
                         return std::unexpected(std::move(database.error()));
                     functions = std::move(*database);
@@ -1922,13 +1930,12 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
     }
 
     auto overlayToDrawable =
-        [&self = *this](
+        [&acquireMetadata, &imageMetadata](
             WorldStructure::Overlay const& overlay) -> std::expected<Drawable, StarException> {
-        auto result88 = self.root().image_metadata_database();
-        if (!result88)
-            return std::unexpected(std::move(result88.error()));
-        auto result89 = Drawable::make_image(*(std::move(*result88)), overlay.image,
-                                             1.0f / TILE_PIXELS, false, overlay.min);
+        if (auto loaded = acquireMetadata(); !loaded)
+            return std::unexpected(std::move(loaded.error()));
+        auto result89 = Drawable::make_image(*imageMetadata, overlay.image, 1.0f / TILE_PIXELS,
+                                             false, overlay.min);
         if (!result89)
             return std::unexpected(std::move(result89.error()));
         Drawable drawable = (std::move(*result89));
@@ -1991,9 +1998,11 @@ void WorldClient::set_parallax(std::shared_ptr<Parallax> const& newParallax) {
 }
 
 std::expected<void, StarException>
-WorldClient::update_weather_parallax_(std::optional<std::reference_wrapper<String const>> asset,
+WorldClient::update_weather_parallax_(Assets const& assets,
+                                      std::optional<std::reference_wrapper<String const>> asset,
                                       std::shared_ptr<Biome const> const& biome) {
     auto const& cached = weatherParallax_;
+    // A live overlay survives reload until its weather or biome changes.
     if (biome == cached.biome &&
         (asset ? cached.asset && asset->get() == *cached.asset : !cached.asset))
         return {};
@@ -2001,10 +2010,7 @@ WorldClient::update_weather_parallax_(std::optional<std::reference_wrapper<Strin
     WeatherParallax pending{.asset = {}, .biome = biome, .overlay = {}};
     if (asset) {
         auto const& path = asset->get();
-        auto assets = this->root().assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto exists = (*assets)->asset_exists(path);
+        auto exists = assets.asset_exists(path);
         if (!exists)
             return std::unexpected(std::move(exists.error()));
 
@@ -2075,9 +2081,11 @@ void WorldClient::set_collision_debug(bool collisionDebug) {
 }
 
 namespace {
-std::expected<void, StarException> load_packet_database(Root& root, auto load, auto& database) {
+template <typename T>
+std::expected<void, StarException> load_packet_database(ContentSnapshot const& content,
+                                                        std::shared_ptr<T const>& database) {
     if (!database) {
-        auto loaded = (root.*load)();
+        auto loaded = content.get<T>();
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         database = std::move(*loaded);
@@ -2176,7 +2184,8 @@ std::expected<void, StarException> apply_net_tile(ClientTileSectorArray& tiles, 
 }
 
 std::expected<void, StarException>
-apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& packet, Root& root,
+apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& packet,
+                     ContentSnapshot const& content,
                      std::shared_ptr<MaterialDatabase const>& materials,
                      HashMap<Vec2I, PredictedTile>& predictions) {
     auto const width = packet.array.extent(0);
@@ -2191,7 +2200,7 @@ apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& 
     int const yMax = static_cast<int>(std::min(worldHeight, inputY + std::int64_t(height)));
     if (yMin >= yMax)
         return {};
-    if (auto loaded = load_packet_database(root, &Root::material_database, materials); !loaded)
+    if (auto loaded = load_packet_database(content, materials); !loaded)
         return loaded;
 
     int x = positive_mod(packet.min[0], worldWidth);
@@ -2277,6 +2286,7 @@ std::expected<void, StarException>
 WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> packets) {
     auto& root = this->root();
     auto binding = root.content().pin();
+    auto const& content = binding.snapshot();
     std::shared_ptr<MaterialDatabase const> materialDatabase;
     std::shared_ptr<ItemDatabase const> itemDatabase;
     std::shared_ptr<EntityFactory const> entityFactory;
@@ -2308,12 +2318,8 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
             if (!result97)
                 return std::unexpected(std::move(result97.error()));
         } else if (auto entityCreate = as<EntityCreatePacket>(packet)) {
-            if (!entityFactory) {
-                auto loaded = root.entity_factory();
-                if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
-                entityFactory = std::move(*loaded);
-            }
+            if (auto acquired = load_packet_database(content, entityFactory); !acquired)
+                return acquired;
 
             auto const rules = clientState_->net_compatibility_rules();
             auto loaded = entityFactory->net_load_entity(entityCreate->entityType,
@@ -2430,16 +2436,14 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                 return std::unexpected(std::move(result112.error()));
             centralStructure_ = (std::move(*result112));
         } else if (auto tileArrayUpdate = as<TileArrayUpdatePacket>(packet)) {
-            auto result = apply_net_tile_array(*tileArray_, *tileArrayUpdate, root,
+            auto result = apply_net_tile_array(*tileArray_, *tileArrayUpdate, content,
                                                materialDatabase, predictedTiles_);
             if (!result)
                 return result;
         } else if (auto tileUpdate = as<TileUpdatePacket>(packet)) {
             auto const position = worldState_.geometry().xwrap(tileUpdate->position);
             if (auto tile = tileArray_->modify_tile(position)) {
-                if (auto loaded =
-                        load_packet_database(root, &Root::material_database, materialDatabase);
-                    !loaded)
+                if (auto loaded = load_packet_database(content, materialDatabase); !loaded)
                     return loaded;
                 auto result = apply_net_tile(*tileArray_, tile->get(), position, tileUpdate->tile,
                                              *materialDatabase, predictedTiles_, true);
@@ -2510,8 +2514,7 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                         auto const material = std::get_if<PlaceMaterial>(&modification.second);
                         auto const mod = std::get_if<PlaceMod>(&modification.second);
                         if (material || mod) {
-                            if (auto loaded = load_packet_database(root, &Root::material_database,
-                                                                   materialDatabase);
+                            if (auto loaded = load_packet_database(content, materialDatabase);
                                 !loaded)
                                 return loaded;
                             auto drop =
@@ -2524,9 +2527,7 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                     }
                     auto const& refund = batch.refund ? batch.refund : inferredRefund;
                     if (refund) {
-                        if (auto loaded =
-                                load_packet_database(root, &Root::item_database, itemDatabase);
-                            !loaded)
+                        if (auto loaded = load_packet_database(content, itemDatabase); !loaded)
                             return loaded;
                         auto item = itemDatabase->item(refund);
                         if (!item)
@@ -2553,8 +2554,7 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
             if (headless_) {
                 // TODO: call something on world script
             } else {
-                if (auto loaded = load_packet_database(root, &Root::item_database, itemDatabase);
-                    !loaded)
+                if (auto loaded = load_packet_database(content, itemDatabase); !loaded)
                     return loaded;
                 auto result122 = itemDatabase->item(giveItem->item);
                 if (!result122)
@@ -2857,7 +2857,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
             return begun;
     }
 
-    auto result153 = this->root().assets();
+    auto result153 = binding.snapshot().get<Assets>();
     if (!result153)
         return std::unexpected(std::move(result153.error()));
     auto assets = (std::move(*result153));
@@ -3038,7 +3038,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
 
     if (auto updated = damageManager_->update(dt); !updated)
         return updated;
-    if (auto presented = handle_damage_notifications_(); !presented)
+    if (auto presented = handle_damage_notifications_(binding.snapshot()); !presented)
         return presented;
 
     if (!headless_) {
@@ -3118,7 +3118,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
             requestedDrops_.clear();
         }
 
-        auto result176 = spark_damaged_blocks_();
+        auto result176 = spark_damaged_blocks_(binding.snapshot());
         if (!result176)
             return std::unexpected(std::move(result176.error()));
 
@@ -3459,7 +3459,7 @@ std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entit
         }
         return {};
     }
-    auto factory = root().entity_factory();
+    auto factory = binding.snapshot().get<EntityFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
     auto rules = clientState_->net_compatibility_rules();
@@ -3697,7 +3697,8 @@ std::expected<void, StarException> WorldClient::queue_update_packets_(bool sendE
     return {};
 }
 
-std::expected<void, StarException> WorldClient::handle_damage_notifications_() {
+std::expected<void, StarException>
+WorldClient::handle_damage_notifications_(ContentSnapshot const& content) {
     if (!in_world())
         return {};
 
@@ -3713,7 +3714,7 @@ std::expected<void, StarException> WorldClient::handle_damage_notifications_() {
         if (rounded <= 0)
             return {};
 
-        auto particles = root().particle_database();
+        auto particles = content.get<ParticleDatabase>();
         if (!particles)
             return std::unexpected(std::move(particles.error()));
         auto particle = (*particles)->particle(particleKind);
@@ -3755,7 +3756,7 @@ std::expected<void, StarException> WorldClient::handle_damage_notifications_() {
     if (!damageManager_->has_pending_notifications())
         return loggingStatus;
     // A catalog failure is global. Do not take any records off the queue yet.
-    auto catalog = root().damage_database();
+    auto catalog = content.get<DamageDatabase>();
     if (!catalog)
         return std::unexpected(std::move(catalog.error()));
 
@@ -3849,11 +3850,12 @@ std::expected<void, StarException> WorldClient::handle_damage_notifications_() {
     return loggingStatus;
 }
 
-std::expected<void, StarException> WorldClient::spark_damaged_blocks_() {
+std::expected<void, StarException>
+WorldClient::spark_damaged_blocks_(ContentSnapshot const& content) {
     if (!in_world() || damagedBlocks_.empty())
         return {};
 
-    auto materialDatabase = root().material_database();
+    auto materialDatabase = content.get<MaterialDatabase>();
     if (!materialDatabase)
         return std::unexpected(std::move(materialDatabase.error()));
     auto& random = root().random();
@@ -4107,22 +4109,22 @@ void collect_surface_lights(WorldRenderData& frame, RectI const& visible,
 }
 }  // namespace
 
-std::expected<void, StarException> WorldClient::lighting_tile_gather_() {
+std::expected<void, StarException>
+WorldClient::lighting_tile_gather_(ContentSnapshot const& content) {
     auto const start = LightingClock::now();
     Vec3F environmentLight = sky_->environment_light().to_rgb_f();
     float undergroundLevel = worldTemplate_->underground_level();
-    auto liquidsDatabase = this->root().liquids_database();
-    if (!liquidsDatabase)
-        return std::unexpected(std::move(liquidsDatabase.error()));
-    auto materials = this->root().material_database();
-    if (!materials)
-        return std::unexpected(std::move(materials.error()));
+    auto resources = content.snapshot<LiquidsDatabase, MaterialDatabase>();
+    if (!resources)
+        return std::unexpected(std::move(resources.error()));
     auto workers = this->root().workers();
     if (!workers)
         return std::unexpected(std::move(workers.error()));
-    auto gathered = gather_client_lighting_tiles(gatherLighting_.calculator, *tileArray_,
-                                                 workers->get(), **materials, **liquidsDatabase,
-                                                 environmentLight, undergroundLevel);
+    auto gathered =
+        gather_client_lighting_tiles(gatherLighting_.calculator, *tileArray_, workers->get(),
+                                     resources->get<MaterialDatabase>().get(),
+                                     resources->get<LiquidsDatabase>().get(), environmentLight,
+                                     undergroundLevel);
     if (!gathered)
         return gathered;
     log_lighting_time(this->root().log_map(), "client_render_world_async_light_gather",
@@ -4130,7 +4132,8 @@ std::expected<void, StarException> WorldClient::lighting_tile_gather_() {
     return {};
 }
 
-std::expected<void, StarException> WorldClient::prepare_lighting_(RectI const& lightRange,
+std::expected<void, StarException> WorldClient::prepare_lighting_(ContentSnapshot const& content,
+                                                                  RectI const& lightRange,
                                                                   List<LightSource> const& lights,
                                                                   WorldRenderData& renderData) {
     auto const prepStart = LightingClock::now();
@@ -4150,7 +4153,7 @@ std::expected<void, StarException> WorldClient::prepare_lighting_(RectI const& l
     });
     if (!monochrome)
         return std::unexpected(std::move(monochrome.error()));
-    auto assets = root.assets();
+    auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     auto rawConfig = (*assets)->json("/lighting.config:lighting");
@@ -4178,7 +4181,7 @@ std::expected<void, StarException> WorldClient::prepare_lighting_(RectI const& l
                                    *spreadReach, *pointReach);
         }
     }
-    if (auto gathered = lighting_tile_gather_(); !gathered)
+    if (auto gathered = lighting_tile_gather_(content); !gathered)
         return gathered;
 
     submit_client_lighting_sources(calculator, worldState_.geometry(), lights, newLighting);
@@ -4731,7 +4734,7 @@ WorldClient::notify_entity_create_(std::shared_ptr<Entity> const& entity,
     if (!firstState)
         return std::unexpected(std::move(firstState.error()));
     if (!entityFactory) {
-        auto loaded = root().entity_factory();
+        auto loaded = root().content().get<EntityFactory>();
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         entityFactory = std::move(*loaded);
@@ -4803,8 +4806,9 @@ std::expected<float, StarException> WorldClient::light_level(Vec2F const& pos) c
     if (!in_world()) {
         return 0.0f;
     }
-    return world_impl::light_level(this->root(), tileArray_, entityMap_, worldState_.geometry(),
-                                   worldTemplate_, sky_, lightIntensityCalculator_, pos);
+    return world_impl::light_level(root().content().capture(), tileArray_, entityMap_,
+                                   worldState_.geometry(), worldTemplate_, sky_,
+                                   lightIntensityCalculator_, pos);
 }
 
 std::expected<bool, StarException> WorldClient::breathable(Vec2F const& pos) const {
@@ -5318,7 +5322,7 @@ WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& m
     std::optional<CollisionKind> collision;
     bool stationary = false;
     if (placement && placement->layer == TileLayer::Foreground) {
-        auto materials = root().material_database();
+        auto materials = root().content().get<MaterialDatabase>();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         auto behavior = (*materials)->falling_behavior(placement->material);
@@ -5334,7 +5338,7 @@ WorldClient::inform_tile_prediction_(Vec2I const& pos, TileModification const& m
             collision = collision_kind_from_override(placement->collisionOverride);
         }
     } else if (color) {
-        auto materials = root().material_database();
+        auto materials = root().content().get<MaterialDatabase>();
         if (!materials)
             return std::unexpected(std::move(materials.error()));
         auto tile = tileGetterFunction_(pos);

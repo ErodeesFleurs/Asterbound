@@ -126,6 +126,7 @@ import star.universe;
 namespace Star {
 
 class Root;
+class ContentSnapshot;
 class WorldTemplate;
 class ClientContext;
 class Sky;
@@ -298,16 +299,16 @@ private:
     void set_pause_(bool pause);
 
     [[nodiscard]] std::expected<void, StarException>
-    handle_packets_(List<std::shared_ptr<Packet>> const& packets);
-    [[nodiscard]] std::expected<void, StarException>
-    retire_sub_world_(ClientSubWorldId id, bool serverFinished = false);
+    handle_packets_(ContentSnapshot const& content, List<std::shared_ptr<Packet>> const& packets);
+    [[nodiscard]] std::expected<void, StarException> retire_sub_world_(ClientSubWorldId id,
+                                                                       bool serverFinished = false);
     [[nodiscard]] std::expected<void, StarException> handle_sub_world_reject_(ClientSubWorldId id);
     [[nodiscard]] std::expected<void, StarException>
     route_sub_world_packets_(ClientSubWorldId id, std::span<std::shared_ptr<Packet> const> packets);
     void stop_sub_world_admission_();
     [[nodiscard]] std::expected<void, StarException>
     persist_context_updates_(ClientContext& clientContext);
-    [[nodiscard]] std::expected<void, StarException> reset_();
+    [[nodiscard]] std::expected<void, StarException> reset_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
     active_character_(Uuid const& uuid) const;
     [[nodiscard]] std::expected<Json, StarException>
@@ -323,7 +324,7 @@ private:
         std::optional<StringMap<String>> scriptContexts;
     };
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
-    create_character_(CharacterCreation creation);
+    create_character_(ContentSnapshot const& content, CharacterCreation creation);
     [[nodiscard]] std::expected<std::shared_ptr<Player>, StarException>
     join_secondary_character_(std::shared_ptr<Player> player);
     [[nodiscard]] std::expected<void, StarException>
@@ -337,8 +338,9 @@ private:
     using CharacterAction = std::variant<CharacterSelection, CharacterCreation>;
     RpcPromise<Json> queue_character_request_(CharacterAction action, std::stop_token lifetime);
     [[nodiscard]] std::expected<Json, StarException>
-    execute_character_request_(CharacterAction action);
-    [[nodiscard]] std::expected<void, StarException> process_character_requests_();
+    execute_character_request_(ContentSnapshot const& content, CharacterAction action);
+    [[nodiscard]] std::expected<void, StarException>
+    process_character_requests_(ContentSnapshot const& content);
     [[nodiscard]] std::expected<void, StarException> save_characters_();
 
     struct CharacterRequest {
@@ -402,7 +404,7 @@ private:
     enum class SubWorldPhase {
         Reserved,
         Pending,
-        Started, // The worker opens its mailbox only after applying WorldStart.
+        Started,  // The worker opens its mailbox only after applying WorldStart.
         Closing,
         AwaitingRetirementAck,
         LegacyAwaitingStart,

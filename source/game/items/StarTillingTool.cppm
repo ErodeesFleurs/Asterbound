@@ -79,6 +79,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.image_metadata_database;
 
 export module star.tilling_tool;
 import star.material_database;
@@ -197,7 +198,7 @@ std::expected<std::shared_ptr<Item>, StarException> TillingTool::clone() const {
 }
 
 std::expected<List<Drawable>, StarException> TillingTool::drawables() const {
-    auto metadata = root().image_metadata_database();
+    auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto const& image =
@@ -231,7 +232,7 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
     auto itemWorld = world();
     if (!itemWorld)
         return std::unexpected(std::move(itemWorld.error()));
-    auto database = root().material_database();
+    auto database = root().content().get<MaterialDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto aimPosition = itemOwner->get().aim_position();

@@ -136,6 +136,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 
 module star.celestial_lua_bindings;
 import star.biome_database;
@@ -219,7 +220,8 @@ lua_bindings::make_celestial_callbacks(Root& root,
     if (auto registration =
             callbacks
                 .register_callback("planetOres",
-                                   [&root, celestialDatabase](Json const& coords, float threatLevel)
+                                   [&content = root.content(),
+                                    celestialDatabase](Json const& coords, float threatLevel)
                                        -> std::expected<List<String>, StarException> {
                                        auto coordinate = CelestialCoordinate::create(coords);
                                        if (!coordinate)
@@ -233,7 +235,7 @@ lua_bindings::make_celestial_callbacks(Root& root,
                                            (*parameters)->visitable_parameters();
                                        if (!visitableParameters)
                                            return {};
-                                       auto biomeDatabase = root.biome_database();
+                                       auto biomeDatabase = content.get<BiomeDatabase>();
                                        if (!biomeDatabase)
                                            return std::unexpected(std::move(biomeDatabase.error()));
                                        StringSet planetOres;
@@ -608,9 +610,10 @@ lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
             return std::unexpected(std::move(registration.error()));
 
         if (auto registration =
-                callbacks.register_callback("systemObjects", [systemWorld]() {
-                    return systemWorld->object_uuid_hexes();
-                });
+                callbacks.register_callback("systemObjects",
+                                            [systemWorld]() {
+                                                return systemWorld->object_uuid_hexes();
+                                            });
             !registration)
             return std::unexpected(std::move(registration.error()));
         if (auto registration =
@@ -726,9 +729,10 @@ lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
             return std::unexpected(std::move(registration.error()));
 
         if (auto registration =
-                callbacks.register_callback("playerShips", [systemWorld]() {
-                    return systemWorld->remote_ship_uuid_hexes();
-                });
+                callbacks.register_callback("playerShips",
+                                            [systemWorld]() {
+                                                return systemWorld->remote_ship_uuid_hexes();
+                                            });
             !registration)
             return std::unexpected(std::move(registration.error()));
         if (auto registration =

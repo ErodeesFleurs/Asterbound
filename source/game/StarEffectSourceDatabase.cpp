@@ -1,4 +1,5 @@
 import std;
+import star.resource_graph;
 import star.format;
 import star.json;
 import star.json_extra;
@@ -26,21 +27,19 @@ EffectSourceDatabase::canonical_kind_(String const& kind) {
 }
 
 std::expected<std::shared_ptr<EffectSourceDatabase>, StarException>
-EffectSourceDatabase::create(Root& root) {
+EffectSourceDatabase::create(ResourceInputs<EffectSourceDatabase> const& inputs, Root& root) {
     auto result = std::make_shared<EffectSourceDatabase>(ConstructionKey{}, root);
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan_extension("effectsource");
+    auto const& assets = inputs.get<Assets>();
+    auto files = assets.scan_extension("effectsource");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = (*assets)->queue_jsons(files->get());
+    auto queued = assets.queue_jsons(files->get());
     if (!queued)
         return std::unexpected(std::move(queued.error()));
     result->sourceConfigs_.reserve(files->get().size());
     for (auto const& file : files->get()) {
         auto loaded = [&]() -> std::expected<void, StarException> {
-            auto json = (*assets)->json(file.string());
+            auto json = assets.json(file.string());
             if (!json)
                 return std::unexpected(std::move(json.error()));
             auto kind = json->get("kind");
@@ -59,9 +58,9 @@ EffectSourceDatabase::create(Root& root) {
             return {};
         }();
         if (!loaded)
-            return std::unexpected((*assets)->with_asset_context(std::move(loaded.error()),
-                                                                 file.string(),
-                                                                 "Loading effect source"));
+            return std::unexpected(assets.with_asset_context(std::move(loaded.error()),
+                                                             file.string(),
+                                                             "Loading effect source"));
     }
     return result;
 }
@@ -331,7 +330,7 @@ particles_from_definition(Root& root, Json const& config, Vec2F const& position)
             if (auto name = entry.string_ref(); !name)
                 return std::unexpected(std::move(name.error()));
             if (!database) {
-                auto loaded = root.particle_database();
+                auto loaded = root.content().get<ParticleDatabase>();
                 if (!loaded)
                     return std::unexpected(std::move(loaded.error()));
                 database = std::move(*loaded);

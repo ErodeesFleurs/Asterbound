@@ -33,6 +33,7 @@ import star.player_storage;
 import star.player_universe_map;
 import star.player_types;
 import star.root;
+import star.content_runtime;
 import star.rpc_promise;
 import star.server_client_context;
 import star.set;
@@ -60,7 +61,8 @@ import star.world_storage;
 namespace Star {
 struct UniverseServerPersistenceTestAccess {
     static auto accept(UniverseServer& server, UniverseConnection connection) {
-        return server.accept_connection_(std::move(connection), {});
+        return server.accept_connection_(server.root_.content().capture(), std::move(connection),
+                                         {});
     }
     static auto context(UniverseServer& server, ConnectionId id) {
         std::shared_lock lock(server.clientsLock_);
@@ -101,9 +103,8 @@ struct UniverseServerPersistenceTestAccess {
         return server.reap_connections_();
     }
     static void use_two_client_ids(UniverseServer& server) {
-        server.clients_ =
-            decltype(server.clients_)::with_range<MIN_CLIENT_CONNECTION_ID,
-                                                  MIN_CLIENT_CONNECTION_ID + 1>();
+        server.clients_ = decltype(server.clients_)::with_range<MIN_CLIENT_CONNECTION_ID,
+                                                                MIN_CLIENT_CONNECTION_ID + 1>();
     }
     static auto pending_disconnect_order(UniverseServer& server) {
         std::lock_guard lock(server.mainLock_);
@@ -118,11 +119,12 @@ struct UniverseServerPersistenceTestAccess {
     static ChatProcessor& chat(UniverseServer& server) {
         return server.chatProcessor_;
     }
-    static std::expected<void, StarException>
-    send_party_message(UniverseServer& server, ConnectionId id, String message) {
-        if (auto received = server.packets_received_(
-                *server.connectionServer_, id,
-                {std::make_shared<ChatSendPacket>(std::move(message), ChatSendMode::Party)});
+    static std::expected<void, StarException> send_party_message(UniverseServer& server,
+                                                                 ConnectionId id, String message) {
+        if (auto received =
+                server.packets_received_(*server.connectionServer_, id,
+                                         {std::make_shared<ChatSendPacket>(std::move(message),
+                                                                           ChatSendMode::Party)});
             !received)
             return received;
         return server.process_chat_();
@@ -134,8 +136,8 @@ using namespace Star;
 
 namespace {
 auto create_context(GameTest& fixture, Uuid const& uuid = Uuid::nil()) {
-    return ServerClientContext::create(fixture.root(), 1, {}, NetCompatibilityRules(15u),
-                                       uuid, "player", "human", true, {}, {}, {});
+    return ServerClientContext::create(fixture.root(), 1, {}, NetCompatibilityRules(15u), uuid,
+                                       "player", "human", true, {}, {}, {});
 }
 
 struct LocalContextPeer {
@@ -338,7 +340,8 @@ const GameTestRegistration RELOAD_PREFLIGHT(
         });
         unsigned preCalls = 0, postCalls = 0;
         auto const veto = StarException("UI vetoed character reload");
-        client->player_reload_pre_callback() = [&](bool reset) -> std::expected<void, StarException> {
+        client->player_reload_pre_callback() =
+            [&](bool reset) -> std::expected<void, StarException> {
             EXPECT_TRUE(reset);
             ++preCalls;
             return std::unexpected(veto);
@@ -435,13 +438,13 @@ const GameTestRegistration REMOTE_DEFERRED_REPLIES(
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(
-            String(R"([{"op":"add","path":"/universeScriptContexts","value":{"probe":["/reply.lua"]}}])"),
+            String(
+                R"([{"op":"add","path":"/universeScriptContexts","value":{"probe":["/reply.lua"]}}])"),
             File::relative_to(overlay, "client.config.patch")));
-        ASSERT_TRUE(File::write_file(
-            String(R"(function init()
+        ASSERT_TRUE(File::write_file(String(R"(function init()
                 message.setHandler("deferred", function(_, _, index) return probe.reply(index) end)
             end)"),
-            File::relative_to(overlay, "reply.lua")));
+                                     File::relative_to(overlay, "reply.lua")));
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
         settings.storageDirectory = File::relative_to(*directory, "storage");
@@ -465,8 +468,9 @@ const GameTestRegistration REMOTE_DEFERRED_REPLIES(
         ASSERT_TRUE(client->set_lua_callbacks("probe", host));
         ASSERT_TRUE(client->start_lua_scripts());
         auto request = [&](int index) {
-            return (*universe)->server()->send_universe_message(
-                client->client_context()->connection_id(), "deferred", {Json(index)});
+            return (*universe)->server()->send_universe_message(client->client_context()
+                                                                    ->connection_id(),
+                                                                "deferred", {Json(index)});
         };
         auto first = request(0);
         auto second = request(1);
@@ -565,9 +569,10 @@ const GameTestRegistration SYSTEM_ENUMERATION(
         }
         auto duplicateObject = std::make_shared<SystemObjectCreatePacket>(objectStores.front());
         auto duplicateShip = std::make_shared<SystemShipCreatePacket>(shipStores.front());
-        ASSERT_TRUE(apply(std::make_shared<SystemWorldStartPacket>(
-            Vec3I{121, -45, 9}, std::move(objectStores), std::move(shipStores),
-            std::pair{*localShip, position})));
+        ASSERT_TRUE(apply(
+            std::make_shared<SystemWorldStartPacket>(Vec3I{121, -45, 9}, std::move(objectStores),
+                                                     std::move(shipStores),
+                                                     std::pair{*localShip, position})));
 
         auto lua = LuaRoot::create(root);
         ASSERT_TRUE(lua) << lua.error().what();
@@ -649,12 +654,13 @@ const GameTestRegistration PAUSED_SYSTEM_PACKETS(
         (*context)->set_ship_location(position);
         auto data = (*context)->store_server_data();
         ASSERT_TRUE(data) << data.error().what();
-        auto versioning = root.versioning_database();
+        auto versioning = root.content().get<VersioningDatabase>();
         ASSERT_TRUE(versioning) << versioning.error().what();
         auto save = (*versioning)->make_current_versioned_json("ClientContext", *data);
         ASSERT_TRUE(save) << save.error().what();
-        auto written = VersionedJson::write_file(
-            *save, File::relative_to(*directory, player.hex() + ".clientcontext"));
+        auto written =
+            VersionedJson::write_file(*save, File::relative_to(*directory,
+                                                               player.hex() + ".clientcontext"));
         ASSERT_TRUE(written) << written.error().what();
 
         // Login loads a new system thread through the real connection accept path.
@@ -662,8 +668,8 @@ const GameTestRegistration PAUSED_SYSTEM_PACKETS(
         ASSERT_TRUE(paused) << paused.error().what();
         auto peer = connect_local_peer(server, player);
         ASSERT_TRUE(peer) << peer.error().what();
-        auto receiveUntil = [&](auto match, bool expectPaused)
-            -> std::expected<void, StarException> {
+        auto receiveUntil = [&](auto match,
+                                bool expectPaused) -> std::expected<void, StarException> {
             using namespace std::chrono;
             auto deadline = steady_clock::now() + seconds(2);
             while (true) {
@@ -689,38 +695,44 @@ const GameTestRegistration PAUSED_SYSTEM_PACKETS(
             }
             return std::unexpected(StarException("Timed out waiting for the system packet"));
         };
-        auto started = receiveUntil([&](auto const& packet) {
-            auto start = as<SystemWorldStartPacket>(packet);
-            if (!start)
-                return false;
-            EXPECT_EQ(start->location, system.location());
-            EXPECT_EQ(start->clientShip.first, player);
-            EXPECT_EQ(start->clientShip.second, position);
-            return true;
-        }, true);
+        auto started = receiveUntil(
+            [&](auto const& packet) {
+                auto start = as<SystemWorldStartPacket>(packet);
+                if (!start)
+                    return false;
+                EXPECT_EQ(start->location, system.location());
+                EXPECT_EQ(start->clientShip.first, player);
+                EXPECT_EQ(start->clientShip.second, position);
+                return true;
+            },
+            true);
         ASSERT_TRUE(started) << started.error().what();
 
         // An incoming spawn and its outgoing create packet still cross the queues paused.
         Uuid const station{root.random()};
-        auto queued = peer->connection.push_single(std::make_shared<SystemObjectSpawnPacket>(
-            "playerstation", station, std::nullopt, JsonObject{}));
+        auto queued = peer->connection.push_single(
+            std::make_shared<SystemObjectSpawnPacket>("playerstation", station, std::nullopt,
+                                                      JsonObject{}));
         ASSERT_TRUE(queued) << queued.error().what();
         auto sent = peer->connection.send_all(2000);
         ASSERT_TRUE(sent) << sent.error().what();
         ASSERT_TRUE(*sent);
-        auto created = receiveUntil([&](auto const& packet) {
-            auto object = as<SystemObjectCreatePacket>(packet);
-            if (!object)
-                return false;
-            DataStreamReader reader(object->objectStore.span());
-            return reader.read<Uuid>() == station;
-        }, true);
+        auto created = receiveUntil(
+            [&](auto const& packet) {
+                auto object = as<SystemObjectCreatePacket>(packet);
+                if (!object)
+                    return false;
+                DataStreamReader reader(object->objectStore.span());
+                return reader.read<Uuid>() == station;
+            },
+            true);
         ASSERT_TRUE(created) << created.error().what();
 
         auto resumed = server.set_pause(false);
         ASSERT_TRUE(resumed) << resumed.error().what();
-        auto updated = receiveUntil(
-            [](auto const& packet) { return is<SystemWorldUpdatePacket>(packet); }, false);
+        auto updated =
+            receiveUntil([](auto const& packet) { return is<SystemWorldUpdatePacket>(packet); },
+                         false);
         EXPECT_TRUE(updated) << updated.error().what();
     });
 
@@ -971,8 +983,8 @@ const GameTestRegistration STALE_CONTEXT_STORAGE(
                       "the replacement loaded the previous session's final revive position");
     });
 
-const GameTestRegistration TEAM_SYNC(
-    "UniverseServerTest", "SynchronizesPartyChatAndPvpTeams", [](GameTest& fixture) {
+const GameTestRegistration
+    TEAM_SYNC("UniverseServerTest", "SynchronizesPartyChatAndPvpTeams", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;
         auto& root = fixture.root();
         auto directory = File::temporary_directory(root.random());
@@ -1006,14 +1018,15 @@ const GameTestRegistration TEAM_SYNC(
             ASSERT_TRUE(chat.pull_pending_messages(id));  // Drain connection notices.
         }
         ASSERT_TRUE(Access::sync_teams(server));
-        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
+        EXPECT_EQ(leaderContext->team(),
+                  EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
 
         // The invitation uses the name directory published by the server update.
         auto& manager = Access::team_manager(server);
         auto leaderHandlers = manager.authenticated_rpc_handlers(leaderUuid);
         auto wingHandlers = manager.authenticated_rpc_handlers(wingUuid);
-        auto invoke = [](JsonRpcHandlers const& handlers, String const& method, JsonObject args)
-            -> std::expected<Json, StarException> {
+        auto invoke = [](JsonRpcHandlers const& handlers, String const& method,
+                         JsonObject args) -> std::expected<Json, StarException> {
             auto handler = handlers.get(method);
             if (!handler)
                 return std::unexpected(std::move(handler.error()));
@@ -1028,8 +1041,9 @@ const GameTestRegistration TEAM_SYNC(
         auto polled = invoke(wingHandlers, "team.pollInvitation", {{"playerUuid", wingUuid.hex()}});
         ASSERT_TRUE(polled) << polled.error().what();
         EXPECT_EQ(polled->get_string("inviterUuid"), leaderUuid.hex());
-        auto accepted = invoke(wingHandlers, "team.acceptInvitation",
-                               {{"inviterUuid", leaderUuid.hex()}, {"inviteeUuid", wingUuid.hex()}});
+        auto accepted =
+            invoke(wingHandlers, "team.acceptInvitation",
+                   {{"inviterUuid", leaderUuid.hex()}, {"inviteeUuid", wingUuid.hex()}});
         ASSERT_TRUE(accepted) << accepted.error().what();
         ASSERT_TRUE(accepted->is_null());
         auto team = manager.get_team(leaderUuid);
@@ -1070,7 +1084,8 @@ const GameTestRegistration TEAM_SYNC(
         ASSERT_TRUE(removed) << removed.error().what();
         ASSERT_TRUE(removed->is_null());
         ASSERT_TRUE(Access::sync_teams(server));
-        EXPECT_EQ(leaderContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
+        EXPECT_EQ(leaderContext->team(),
+                  EntityDamageTeam(TeamType::PVP, solo_pvp_team(leader->id)));
         EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
         for (auto id : clients)
             EXPECT_EQ(chat.client_channels(id), StringList{*worldChannel});
@@ -1196,8 +1211,8 @@ const GameTestRegistration PENDING_DISCONNECTION_RETRY(
         auto firstContext = Access::context(server, first.id);
         auto secondContext = Access::context(server, second.id);
         ASSERT_TRUE(firstContext && secondContext);
-        auto filename = File::relative_to(*directory, firstContext->player_uuid().hex() +
-                                                          ".clientcontext");
+        auto filename =
+            File::relative_to(*directory, firstContext->player_uuid().hex() + ".clientcontext");
         auto blocked = File::create_directory(filename);
         ASSERT_TRUE(blocked) << blocked.error().what();
         auto unblock = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(filename)); });
@@ -1323,15 +1338,15 @@ const GameTestRegistration WORLD_THREAD_STOP_WAIT(
         thread.set_pause(std::make_shared<std::atomic<bool>>(true));
         constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
         ASSERT_EQ(thread.add_client(CLIENT, SpawnTargetPosition(1024, 1024), true), true);
-        thread.set_update_action([&](WorldServerThread&, WorldServer&)
-                                     -> std::expected<void, StarException> {
-            auto tick = ++ticks;
-            if (tick == 1)
-                firstTick.set_value();
-            else if (tick == 2)
-                secondTick.set_value();
-            return {};
-        });
+        thread.set_update_action(
+            [&](WorldServerThread&, WorldServer&) -> std::expected<void, StarException> {
+                auto tick = ++ticks;
+                if (tick == 1)
+                    firstTick.set_value();
+                else if (tick == 2)
+                    secondTick.set_value();
+                return {};
+            });
 
         ASSERT_TRUE(thread.start());
         ASSERT_EQ(first.wait_for(2s), std::future_status::ready);
@@ -1383,7 +1398,7 @@ const GameTestRegistration UNANIMATED_CHARACTER_WARP(
         auto save = original->disk_store().and_then(
             [&](Json const& data) { return data.set("uuid", uuid.hex()); });
         ASSERT_TRUE(save) << save.error().what();
-        auto factory = fixture.root().player_factory();
+        auto factory = fixture.root().content().get<PlayerFactory>();
         ASSERT_TRUE(factory) << factory.error().what();
         auto other = (*factory)->disk_load_player(*save);
         ASSERT_TRUE(other) << other.error().what();

@@ -210,7 +210,7 @@ void Animation::clear_tags() {
 std::expected<Drawable, StarException> Animation::drawable(float pixelSize) const {
     if (frame_ < 0 || (!appendFrame_ && frameTemplate_.empty()))
         return Drawable();
-    auto imageMetadata = root_.get().image_metadata_database();
+    auto imageMetadata = root_.get().content().get<ImageMetadataDatabase>();
     if (!imageMetadata)
         return std::unexpected(std::move(imageMetadata.error()));
     auto drawable = Drawable::make_animation_image(**imageMetadata, image_, pixelSize, centered_,

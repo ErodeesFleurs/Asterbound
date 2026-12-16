@@ -29,7 +29,7 @@ std::expected<PlayerTech, StarException> PlayerTech::create(Root& root, Json con
     if (equipped && (*equipped)->empty())
         return result;
 
-    auto database = root.tech_database();
+    auto database = root.content().get<TechDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     // Keep the catalogue error ahead of a malformed equipped section.
@@ -92,7 +92,7 @@ std::expected<void, StarException> PlayerTech::equip(Root& root, String const& t
     if (!enabledTechs_.contains(techName))
         return std::unexpected(
             PlayerTechException::format("Equipping tech module '{}' when not enabled", techName));
-    auto database = root.tech_database();
+    auto database = root.content().get<TechDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto tech = (*database)->require_tech(techName);

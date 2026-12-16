@@ -1,4 +1,5 @@
 import std;
+import star.resource_graph;
 import star.json_extra;
 import star.json;
 import star.poly;
@@ -433,7 +434,7 @@ std::expected<void, StarException> FrontBrush::paint(Vec2I position, Phase phase
                                                      DungeonGeneratorWriter& writer) const {
     if (phase != Phase::WallPhase)
         return {};
-    auto database = writer.root().material_database();
+    auto database = writer.root().content().get<MaterialDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto material = (*database)->material_id(material_);
@@ -469,7 +470,7 @@ std::expected<void, StarException> BackBrush::paint(Vec2I position, Phase phase,
                                                     DungeonGeneratorWriter& writer) const {
     if (phase != Phase::WallPhase)
         return {};
-    auto database = writer.root().material_database();
+    auto database = writer.root().content().get<MaterialDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto material = (*database)->material_id(material_);
@@ -620,7 +621,7 @@ std::expected<void, StarException> SurfaceBrush::paint(Vec2I position, Phase pha
     }
     if (phase == Phase::ModsPhase) {
         if (mod_) {
-            auto database = writer.root().material_database();
+            auto database = writer.root().content().get<MaterialDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto mod = (*database)->mod_id(*mod_);
@@ -645,7 +646,7 @@ SurfaceBackgroundBrush::paint(Vec2I position, Phase phase, DungeonGeneratorWrite
     }
     if (phase == Phase::ModsPhase) {
         if (mod_) {
-            auto database = writer.root().material_database();
+            auto database = writer.root().content().get<MaterialDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto mod = (*database)->mod_id(*mod_);
@@ -666,7 +667,7 @@ LiquidBrush::LiquidBrush(String const& liquidName, float quantity, bool source)
 
 std::expected<void, StarException> LiquidBrush::paint(Vec2I position, Phase phase,
                                                       DungeonGeneratorWriter& writer) const {
-    auto database = writer.root().liquids_database();
+    auto database = writer.root().content().get<LiquidsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
     auto id = (*database)->liquid_id(liquid_);
@@ -1751,16 +1752,14 @@ DungeonDefinitions::DungeonDefinitions(Root& root)
       definitionCache_(DEFINITIONS_CACHE_SIZE) {}
 
 std::expected<std::shared_ptr<DungeonDefinitions>, StarException>
-DungeonDefinitions::create(Root& root) {
+DungeonDefinitions::create(ResourceInputs<DungeonDefinitions> const& inputs, Root& root) {
     auto result = std::shared_ptr<DungeonDefinitions>(new DungeonDefinitions(root));
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto files = (*assets)->scan(".dungeon");
+    auto const& assets = inputs.get<Assets>();
+    auto files = assets.scan(".dungeon");
     if (!files)
         return std::unexpected(std::move(files.error()));
     for (auto const& file : *files) {
-        auto dungeon = (*assets)->json(file);
+        auto dungeon = assets.json(file);
         if (!dungeon)
             return std::unexpected(std::move(dungeon.error()));
         auto metadata = dungeon->get("metadata");
@@ -1988,7 +1987,7 @@ DungeonGenerator::DungeonGenerator(Root& root, std::shared_ptr<DungeonDefinition
 std::expected<DungeonGenerator, StarException>
 DungeonGenerator::create(Root& root, String const& dungeonName, std::uint64_t seed,
                          float threatLevel, std::optional<DungeonId> dungeonId) {
-    auto definitions = root.dungeon_definitions();
+    auto definitions = root.content().get<DungeonDefinitions>();
     if (!definitions)
         return std::unexpected(std::move(definitions.error()));
     auto definition = (*definitions)->get(dungeonName);

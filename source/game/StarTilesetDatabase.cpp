@@ -15,6 +15,7 @@ import star.casting;
 import star.logging;
 import star.listener;
 import std;
+import star.resource_graph;
 import star.string;
 import star.format;
 import star.output_proxy;
@@ -555,8 +556,9 @@ std::expected<String, StarException> PropertyConverter<String>::from(String cons
 }
 }  // namespace tiled
 
-std::expected<std::shared_ptr<TilesetDatabase>, StarException> TilesetDatabase::create(Root& root) {
-    return std::shared_ptr<TilesetDatabase>(new TilesetDatabase(root));
+std::expected<std::shared_ptr<TilesetDatabase>, StarException>
+TilesetDatabase::create(ResourceInputs<TilesetDatabase> const& inputs, Root& root) {
+    return std::shared_ptr<TilesetDatabase>(new TilesetDatabase(root, inputs.owner<Assets>()));
 }
 std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
 TilesetDatabase::get(String const& path) const {
@@ -571,17 +573,14 @@ TilesetDatabase::get(String const& path) const {
 std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
 TilesetDatabase::read_tileset_(String const& path) const {
     auto reads = root_.content().observe(*this);
-    auto assets = root_.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto json = (*assets)->json(path);
+    auto json = assets_->json(path);
     if (!json)
         return std::unexpected(
-            (*assets)->with_asset_context(std::move(json.error()), path, "Loading tileset"));
+            assets_->with_asset_context(std::move(json.error()), path, "Loading tileset"));
     auto result = tiled::Tileset::create(root_, *json);
     if (!result)
         return std::unexpected(
-            (*assets)->with_asset_context(std::move(result.error()), path, "Loading tileset"));
+            assets_->with_asset_context(std::move(result.error()), path, "Loading tileset"));
     return std::move(*result);
 }
 }  // namespace Star
