@@ -47,6 +47,7 @@ import star.world;
 import star.world_client_state;
 import star.world_services;
 import star.world_simulation;
+import star.simulation_graph;
 import star.assets;
 import star.asset_source;
 import star.configuration;
@@ -477,7 +478,7 @@ std::expected<void, StarException> WorldClient::collect_detached_plant_effects_(
 }
 
 std::expected<void, StarException> WorldClient::collect_entity_events_(
-    List<EntityId> const& toRemove,
+    std::span<EntityId const> toRemove,
     std::shared_ptr<VisitableWorldParameters const> const& directives) {
     // Entity events are born at this completed tick's state. Unlike weather,
     // they must not integrate/age for the timestep that produced their birth.
@@ -485,7 +486,7 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
                                                       -> std::expected<void, StarException> {
         // The removal path performs the final live-event drain before destroy().
         // Collectors may synthesize effects, so a queued death must not run both.
-        if (toRemove.contains(entity->entity_id()))
+        if (std::ranges::contains(toRemove, entity->entity_id()))
             return {};
         // Offscreen entities still emit once per tick. Startup-hidden entities
         // consume their queues without exposing effects before their spawn.

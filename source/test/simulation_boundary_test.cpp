@@ -1,5 +1,8 @@
 import std;
 import star.simulation_boundary;
+import star.format;
+import star.game_types;
+import star.simulation_graph;
 import star.world_geometry;
 
 #include <gtest/gtest.h>
@@ -53,4 +56,50 @@ TEST(WorldState, ReconfiguresPublishedMetadata) {
     EXPECT_DOUBLE_EQ(state.elapsed(), 0.0);
 }
 
+TEST(SimulationGraph, StableOrderStopsAtFailureAndResetsOnNextTurn) {
+    using P = TickPhase;
+    static constexpr SimulationGraph graph{{P::Finish, SimulationGraph::bit(P::Scripts) |
+                                                           SimulationGraph::bit(P::Damage)},
+                                           {P::Entities, 0},
+                                           {P::Scripts, SimulationGraph::bit(P::Entities)},
+                                           {P::Damage, SimulationGraph::bit(P::Entities)}};
+    SimulationExecutor executor;
+    TickContext first(12, 7, 0.125f);
+    std::vector<P> calls;
+    auto failed =
+        executor.execute(graph, first, [&](P phase) -> std::expected<void, StarException> {
+            calls.push_back(phase);
+            if (phase == P::Scripts)
+                return std::unexpected(StarException("script failed"));
+            return {};
+        });
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(calls, (std::vector<P>{P::Entities, P::Scripts}));
+    EXPECT_EQ(executor.last_tick().failed, P::Scripts);
+    TickContext second(13, 8, 0.125f);
+    calls.clear();
+    ASSERT_TRUE(executor.execute(graph, second, [&](P phase) -> std::expected<void, StarException> {
+        calls.push_back(phase);
+        return {};
+    }));
+    EXPECT_EQ(calls, (std::vector<P>{P::Entities, P::Scripts, P::Damage, P::Finish}));
+    EXPECT_FALSE(executor.last_tick().failed);
+    EXPECT_EQ(executor.last_tick().publication, 8u);
+}
+
+TEST(SimulationClock, PauseAndRetargetDoNotChangeAnAdmittedStep) {
+    GameTiming timing;
+    timing.set_server_time_step(0.125f);
+    timing.set_time_step(0.25f);
+    timing.set_time_scale(0.5f);
+    auto server = SimulationClock::server(timing);
+    auto client = SimulationClock::client(timing.client_snapshot());
+    timing.set_time_scale(0);
+    EXPECT_FALSE(server.advances(true));
+    EXPECT_TRUE(server.advances(false));
+    EXPECT_EQ(server.delta, 0.0625f);
+    EXPECT_EQ(client.delta, 0.125f);
+    EXPECT_FALSE(SimulationClock::server(timing).advances(false));
+    EXPECT_FALSE(SimulationClock::client(timing.client_snapshot()).advances(false));
+}
 }  // namespace Star

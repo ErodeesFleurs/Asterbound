@@ -58,6 +58,7 @@ import star.entity_rendering;
 import star.rect;
 import star.net_packets;
 import star.world_client;
+import star.simulation_graph;
 import star.plant;
 import star.plant_drop;
 import star.image;
@@ -849,6 +850,8 @@ const GameTestRegistration WORLD_ACTION_LIFETIMES(
         world.timer(2 * DT, retired);
         ASSERT_TRUE(world.update(DT));
         EXPECT_EQ(newActions, 0u);
+        EXPECT_TRUE(world.last_tick().interrupted);
+        EXPECT_EQ(world.last_tick().executed, SimulationGraph::bit(TickPhase::Timers));
         EXPECT_EQ(world.current_step(), 0u);
         ASSERT_TRUE(world.update(DT));
         EXPECT_EQ(world.current_step(), 1u);

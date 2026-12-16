@@ -44,6 +44,7 @@ import star.wiring;
 import star.lua_components;
 import star.world;
 import star.world_simulation;
+import star.simulation_graph;
 import star.world_scripts;
 import star.world_structure;
 import star.game_timers;
@@ -194,6 +195,9 @@ public:
     ConnectionId connection() const override;
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
+    TickTrace last_tick() const noexcept {
+        return executor_.last_tick();
+    }
     WorldSnapshot snapshot() const override;
     MaterialId material(Vec2I const& position, TileLayer layer) const override;
     MaterialHue material_hue_shift(Vec2I const& position, TileLayer layer) const override;
@@ -859,12 +863,12 @@ private:
     [[nodiscard]] std::expected<void, StarException> retire_entity_(EntityId id, bool andDie);
     void expire_predictions_();
     [[nodiscard]] std::expected<void, StarException>
-    update_entities_(float dt, List<EntityId>& toRemove, RectI& particleRegion);
+    update_entities_(float dt, std::pmr::vector<EntityId>& toRemove, RectI& particleRegion);
     [[nodiscard]] std::expected<void, StarException>
     update_effects_(ContentSnapshot const& content, std::shared_ptr<Assets const> const& assets,
-                    float dt, RectI const& particleRegion, List<EntityId> const& toRemove);
+                    float dt, RectI const& particleRegion, std::span<EntityId const> toRemove);
     [[nodiscard]] std::expected<void, StarException>
-    collect_entity_events_(List<EntityId> const& toRemove,
+    collect_entity_events_(std::span<EntityId const> toRemove,
                            std::shared_ptr<VisitableWorldParameters const> const& directives);
     [[nodiscard]] std::expected<void, StarException> finish_sectors_();
 
@@ -921,6 +925,7 @@ private:
     Json clientConfig_;
     ClientScene worldState_;
     WorldSimulation simulation_;
+    SimulationExecutor executor_;
     WorldScripts scripts_;
     WorldPresentation presentation_;
     ClientReplication replication_;

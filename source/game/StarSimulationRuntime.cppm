@@ -4,6 +4,7 @@ import star.algorithm;
 import star.content_runtime;
 import star.format;
 import star.game_types;
+import star.simulation_graph;
 import star.logging;
 import star.owner_scheduler;
 import star.string;
@@ -37,8 +38,8 @@ public:
     void set_pause(std::shared_ptr<std::atomic<bool> const> pause) {
         pause_ = std::move(pause);
     }
-    bool should_advance(float dt) const {
-        return dt > 0.0f && (!pause_ || !pause_->load());
+    bool should_advance(SimulationClock tick) const {
+        return tick.advances(pause_ && pause_->load());
     }
     std::optional<OwnerScheduler> scheduler() const;
 
@@ -64,7 +65,7 @@ public:
             services.logMap.set_value(rateKey, Star::format("{:4.2f}Hz", rate->rate()));
             auto retiring = [&] {
                 auto binding = startup ? startup->bind() : services.content.pin();
-                return update(timing.scaled_time_step(), stop);
+                return update(SimulationClock::client(timing), stop);
             }();
             startup.reset();
             if (!retiring)

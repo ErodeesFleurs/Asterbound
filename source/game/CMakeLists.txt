@@ -23,6 +23,7 @@ set_target_properties(star_game_types PROPERTIES CXX_SCAN_FOR_MODULES ON)
 add_library(star_simulation_boundary STATIC)
 target_sources(star_simulation_boundary PUBLIC FILE_SET CXX_MODULES FILES
     StarSimulationBoundary.cppm
+    StarSimulationGraph.cppm
     StarWorldSimulation.cppm)
 target_sources(star_simulation_boundary PRIVATE StarWorldSimulation.cpp)
 target_include_directories(star_simulation_boundary PRIVATE

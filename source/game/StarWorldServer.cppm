@@ -50,6 +50,7 @@ import star.world;
 import star.world_geometry;
 import star.world_scripts;
 import star.world_simulation;
+import star.simulation_graph;
 import star.world_storage;
 import star.world_structure;
 import star.world_template;
@@ -212,6 +213,9 @@ public:
     ConnectionId connection() const override;
     WorldGeometry geometry() const override;
     std::uint64_t current_step() const override;
+    TickTrace last_tick() const noexcept {
+        return executor_.last_tick();
+    }
     WorldSnapshot snapshot() const override;
     MaterialId material(Vec2I const& position, TileLayer layer) const override;
     MaterialHue material_hue_shift(Vec2I const& position, TileLayer layer) const override;
@@ -691,8 +695,8 @@ private:
     void update_liquid_(ServerTile& tile, Vec2I const& pos, LiquidId liquid, float level,
                         float pressure);
 
-    [[nodiscard]] std::expected<void, StarException> update_entities_(float dt,
-                                                                      List<EntityId>& toRemove);
+    [[nodiscard]] std::expected<void, StarException>
+    update_entities_(float dt, std::pmr::vector<EntityId>& toRemove);
     [[nodiscard]] std::expected<void, StarException> update_damage_and_wiring_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_environment_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_blocks_(ContentSnapshot const& content,
@@ -782,6 +786,7 @@ private:
     HashMap<EntityId, TileEntitySpaces> tileEntitySpaces_;
 
     WorldSimulation simulation_;
+    SimulationExecutor executor_;
 
     bool needsGlobalBreakCheck_ = false;
 

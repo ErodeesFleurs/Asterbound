@@ -20,6 +20,7 @@ import star.root;
 import star.rpc_promise;
 import star.set;
 import star.simulation_runtime;
+import star.simulation_graph;
 import star.world_actor;
 import star.string;
 import star.thread;
@@ -529,11 +530,11 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
     unerroredClientIds.erase(kept, unerroredClientIds.end());
 
     auto const& timing = actor_.services().timing;
-    float dt = timing.server_time_step() * timing.time_scale();
+    auto tick = SimulationClock::server(timing);
     if (auto set = turn.world().set_fidelity(fidelity); !set)
         return std::unexpected(std::move(set.error()));
-    if (actor_.runtime().should_advance(dt)) {
-        auto updated = turn.world().update(dt);
+    if (actor_.runtime().should_advance(tick)) {
+        auto updated = turn.world().update(tick.delta);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }

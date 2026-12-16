@@ -48,6 +48,7 @@ import star.world;
 import star.world_client_state;
 import star.world_services;
 import star.world_simulation;
+import star.simulation_graph;
 import star.assets;
 import star.configuration;
 import star.world_impl;
@@ -1022,72 +1023,116 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     auto triggeredActions = simulation_.begin_tick(worldState_, dt, [&](double now) {
         replication_.interpolation.update(now);
     });
-    if (!triggeredActions.empty()) {
-        auto const world = worldState_.entities;
-        for (auto const& action : triggeredActions) {
-            if (auto triggered = action(*this); !triggered)
-                return triggered;
-            // A callback may close or replace the world, including the rest of this batch.
-            if (worldState_.entities != world)
-                return {};
-        }
-    }
-
-    List<EntityId> toRemove;
+    TickContext tick(worldState_.current_step(), content.publication(), dt);
+    auto& toRemove = tick.scratch.removals;
     RectI particleRegion;
-    if (auto updated = update_entities_(dt, toRemove, particleRegion); !updated)
-        return updated;
-    if (auto updated = scripts_.update(dt); !updated)
-        return updated;
-    if (auto updated = damageManager_->update(dt); !updated)
-        return updated;
-    if (auto presented = handle_damage_notifications_(content); !presented)
-        return presented;
+    using P = TickPhase;
+    static constexpr SimulationGraph graph{{P::Timers, 0},
+                                           {P::Entities, SimulationGraph::bit(P::Timers)},
+                                           {P::Scripts, SimulationGraph::bit(P::Entities)},
+                                           {P::Damage, SimulationGraph::bit(P::Scripts)},
+                                           {P::Environment, SimulationGraph::bit(P::Damage)},
+                                           {P::Effects, SimulationGraph::bit(P::Environment)},
+                                           {P::Removal, SimulationGraph::bit(P::Effects)},
+                                           {P::Replies, SimulationGraph::bit(P::Removal)},
+                                           {P::Replication, SimulationGraph::bit(P::Replies)},
+                                           {P::Finish, SimulationGraph::bit(P::Replication)}};
+    return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
+        switch (phase) {
+            case P::Timers:
+                {
+                    if (!triggeredActions.empty()) {
+                        auto const world = worldState_.entities;
+                        for (auto const& action : triggeredActions) {
+                            if (auto triggered = action(*this); !triggered)
+                                return triggered;
+                            // A callback may close or replace the world, including the rest of this batch.
+                            if (worldState_.entities != world) {
+                                tick.interrupt();
+                                return {};
+                            }
+                        }
+                    }
 
-    if (!headless_) {
-        presentation_.windTime.begin_update(worldState_.sky->epoch_time());
-        worldState_.sky->begin_update();
-    }
-    if (auto updated = worldState_.sky->update(dt); !updated)
-        return updated;
-    if (auto updated = weather_->update(dt); !updated)
-        return updated;
-    if (!headless_) {
-        if (auto updated = update_effects_(content, *assets, dt, particleRegion, toRemove);
-            !updated)
-            return updated;
-    }
+                    return {};
+                }
+            case P::Entities:
+                {
+                    return update_entities_(dt, toRemove, particleRegion);
+                }
+            case P::Scripts:
+                {
+                    return scripts_.update(dt);
+                }
+            case P::Damage:
+                {
+                    if (auto updated = damageManager_->update(dt); !updated)
+                        return updated;
+                    return handle_damage_notifications_(content);
+                }
+            case P::Environment:
+                {
+                    if (!headless_) {
+                        presentation_.windTime.begin_update(worldState_.sky->epoch_time());
+                        worldState_.sky->begin_update();
+                    }
+                    if (auto updated = worldState_.sky->update(dt); !updated)
+                        return updated;
+                    return weather_->update(dt);
+                }
+            case P::Effects:
+                {
+                    if (headless_)
+                        return {};
+                    return update_effects_(content, *assets, dt, particleRegion, toRemove);
+                }
+            case P::Removal:
+                {
+                    for (auto id : toRemove) {
+                        if (auto removed = retire_entity_(id, true); !removed)
+                            return removed;
+                    }
+                    if (!presentation_.detachedProjectileEffects.empty()) {
+                        if (auto detached = collect_detached_projectile_effects_(); !detached)
+                            return detached;
+                    }
+                    if (!headless_)
+                        sync_main_player_id_();
+                    return {};
+                }
+            case P::Replies:
+                {
+                    if (replication_.pending_replies()) {
+                        auto const world = worldState_.entities;
+                        if (auto drained = replication_.drain_replies(); !drained)
+                            return drained;
+                        // Progress may have stopped the world or replaced it before returning.
+                        if (!inWorld_ || worldState_.entities != world)
+                            tick.interrupt();
+                    }
 
-    for (auto id : toRemove) {
-        if (auto removed = retire_entity_(id, true); !removed)
-            return removed;
-    }
-    if (!presentation_.detachedProjectileEffects.empty()) {
-        if (auto detached = collect_detached_projectile_effects_(); !detached)
-            return detached;
-    }
-    if (!headless_)
-        sync_main_player_id_();
-    if (replication_.pending_replies()) {
-        auto const world = worldState_.entities;
-        if (auto drained = replication_.drain_replies(); !drained)
-            return drained;
-        // Progress may have stopped the world or replaced it before returning.
-        if (!inWorld_ || worldState_.entities != world)
-            return {};
-    }
-
-    if (auto queued =
-            replication_.queue_updates(content, worldState_, clientConfig_, damageManager_, dt);
-        !queued)
-        return queued;
-    services().logMap.set(Star::format("client_{}_ping", subWorldId_),
-                          replication_.latency.count());
-    if (auto finished = finish_sectors_(); !finished)
-        return finished;
-    if (headless_)
-        return {};
-    return presentation_.finish_update(*worldState_.entities, worldState_.geometry(), dt);
+                    return {};
+                }
+            case P::Replication:
+                {
+                    return replication_.queue_updates(content, worldState_, clientConfig_,
+                                                      damageManager_, dt);
+                }
+            case P::Finish:
+                {
+                    services().logMap.set(Star::format("client_{}_ping", subWorldId_),
+                                          replication_.latency.count());
+                    if (auto finished = finish_sectors_(); !finished)
+                        return finished;
+                    if (headless_)
+                        return {};
+                    return presentation_.finish_update(*worldState_.entities,
+                                                       worldState_.geometry(), dt);
+                }
+            default:
+                std::unreachable();
+        }
+    });
 }
 
 void WorldClient::expire_predictions_() {
@@ -1127,8 +1172,9 @@ void WorldClient::expire_predictions_() {
     });
 }
 
-std::expected<void, StarException> WorldClient::update_entities_(float dt, List<EntityId>& toRemove,
-                                                                 RectI& particleRegion) {
+std::expected<void, StarException>
+WorldClient::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove,
+                              RectI& particleRegion) {
     List<EntityId> clientPresenceEntities;
     auto result160 = worldState_.entities->update_all_entities(
         [&, &self = *this](
@@ -1224,7 +1270,7 @@ std::expected<void, StarException> WorldClient::update_entities_(float dt, List<
 std::expected<void, StarException>
 WorldClient::update_effects_(ContentSnapshot const& content,
                              std::shared_ptr<Assets const> const& assets, float dt,
-                             RectI const& particleRegion, List<EntityId> const& toRemove) {
+                             RectI const& particleRegion, std::span<EntityId const> toRemove) {
     if (auto updated = presentation_.update_flicker(assets, services().random); !updated)
         return updated;
     double parallaxEpoch = worldState_.sky->epoch_time();

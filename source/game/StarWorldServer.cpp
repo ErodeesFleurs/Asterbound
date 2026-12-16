@@ -102,6 +102,7 @@ import star.world_scripts;
 import star.world_server;
 import star.world_services;
 import star.world_simulation;
+import star.simulation_graph;
 import star.world_storage;
 import star.world_structure;
 import star.world_template;
@@ -1459,56 +1460,104 @@ std::expected<void, StarException> WorldServer::update(float dt) {
         for (auto const& [id, client] : replication_.clients)
             client->interpolationTracker.update(now);
     });
-    for (auto const& action : triggeredActions) {
-        if (!action)
-            return std::unexpected(WorldServerException("Empty world timer action"));
-        if (auto result = action(*this); !result)
-            return result;
-    }
+    TickContext tick(worldState_.current_step(), binding.snapshot().publication(), dt);
+    auto& toRemove = tick.scratch.removals;
+    using P = TickPhase;
+    static constexpr SimulationGraph graph{{P::Timers, 0},
+                                           {P::Entities, SimulationGraph::bit(P::Timers)},
+                                           {P::Scripts, SimulationGraph::bit(P::Entities)},
+                                           {P::Damage, SimulationGraph::bit(P::Scripts)},
+                                           {P::Environment, SimulationGraph::bit(P::Damage)},
+                                           {P::Blocks, SimulationGraph::bit(P::Environment)},
+                                           {P::Storage, SimulationGraph::bit(P::Blocks)},
+                                           {P::Removal, SimulationGraph::bit(P::Storage)},
+                                           {P::Replies, SimulationGraph::bit(P::Removal)},
+                                           {P::Replication, SimulationGraph::bit(P::Replies)},
+                                           {P::Finish, SimulationGraph::bit(P::Replication)}};
+    return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
+        switch (phase) {
+            case P::Timers:
+                {
+                    for (auto const& action : triggeredActions) {
+                        if (!action)
+                            return std::unexpected(
+                                WorldServerException("Empty world timer action"));
+                        if (auto result = action(*this); !result)
+                            return result;
+                    }
 
-    List<EntityId> toRemove;
-    if (auto updated = update_entities_(dt, toRemove); !updated)
-        return updated;
-    if (auto updated = scripts_.update(dt); !updated)
-        return updated;
-    if (auto updated = update_damage_and_wiring_(dt); !updated)
-        return updated;
-    if (auto updated = update_environment_(dt); !updated)
-        return updated;
-    if (auto updated = update_blocks_(binding.snapshot(), dt); !updated)
-        return updated;
-    if (auto updated = persistence_.update(*this); !updated)
-        return updated;
+                    return {};
+                }
+            case P::Entities:
+                {
+                    return update_entities_(dt, toRemove);
+                }
+            case P::Scripts:
+                {
+                    return scripts_.update(dt);
+                }
+            case P::Damage:
+                {
+                    return update_damage_and_wiring_(dt);
+                }
+            case P::Environment:
+                {
+                    return update_environment_(dt);
+                }
+            case P::Blocks:
+                {
+                    return update_blocks_(binding.snapshot(), dt);
+                }
+            case P::Storage:
+                {
+                    return persistence_.update(*this);
+                }
+            case P::Removal:
+                {
+                    // A dying entity remains visible through storage and its generation callbacks.
+                    for (EntityId entityId : toRemove) {
+                        if (auto removed = remove_entity(entityId, true); !removed)
+                            return removed;
+                    }
+                    return {};
+                }
+            case P::Replies:
+                {
+                    if (auto drained = replication_.drain_replies(); !drained)
+                        return drained;
+                    if (persistence_.closing())
+                        tick.interrupt();
+                    return {};
+                }
+            case P::Replication:
+                {
+                    return replication_.flush(*this, binding.snapshot(), dt);
+                }
+            case P::Finish:
+                {
+                    expiryTimer_.tick(dt);
 
-    // A dying entity remains visible through storage and its generation callbacks.
-    for (EntityId entityId : toRemove) {
-        if (auto removed = remove_entity(entityId, true); !removed)
-            return removed;
-    }
-    if (auto drained = replication_.drain_replies(); !drained)
-        return drained;
-    if (persistence_.closing())
-        return {};
-    if (auto queued = replication_.flush(*this, binding.snapshot(), dt); !queued)
-        return queued;
-
-    expiryTimer_.tick(dt);
-
-    services().logMap.set(Star::format("server_{}_entities", worldId_),
-                          Star::format("{} in {} sectors", worldState_.entities->size(),
-                                       worldState_.tiles->loaded_sector_count()));
-    services().logMap.set(Star::format("server_{}_time", worldId_),
-                          Star::format("age = {:4.2f}, day = {:4.2f}/{:4.2f}s", epoch_time(),
-                                       time_of_day(), day_length()));
-    services().logMap.set(Star::format("server_{}_active_liquid", worldId_),
-                          liquidEngine_->active_cells());
-    services().logMap.set(Star::format("server_{}_lua_mem", worldId_),
-                          scripts_.lua->lua_memory_usage());
-    return {};
+                    services().logMap.set(Star::format("server_{}_entities", worldId_),
+                                          Star::format("{} in {} sectors",
+                                                       worldState_.entities->size(),
+                                                       worldState_.tiles->loaded_sector_count()));
+                    services().logMap.set(Star::format("server_{}_time", worldId_),
+                                          Star::format("age = {:4.2f}, day = {:4.2f}/{:4.2f}s",
+                                                       epoch_time(), time_of_day(), day_length()));
+                    services().logMap.set(Star::format("server_{}_active_liquid", worldId_),
+                                          liquidEngine_->active_cells());
+                    services().logMap.set(Star::format("server_{}_lua_mem", worldId_),
+                                          scripts_.lua->lua_memory_usage());
+                    return {};
+                }
+            default:
+                std::unreachable();
+        }
+    });
 }
 
-std::expected<void, StarException> WorldServer::update_entities_(float dt,
-                                                                 List<EntityId>& toRemove) {
+std::expected<void, StarException>
+WorldServer::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove) {
     auto result154 = spawner_->update(dt);
     if (!result154)
         return std::unexpected(std::move(result154.error()));

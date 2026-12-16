@@ -6,6 +6,7 @@ import star.json;
 import star.list;
 import star.rpc_promise;
 import star.simulation_runtime;
+import star.simulation_graph;
 import star.world_actor;
 import star.string;
 import star.thread;
@@ -47,7 +48,8 @@ private:
     WorldClientThread(ClientSubWorldId subWorldId, std::shared_ptr<WorldClient> worldClient,
                       std::shared_ptr<std::atomic<bool> const> pause);
     [[nodiscard]]
-    std::expected<bool, StarException> update_(float dt, std::stop_token const& stopToken);
+    std::expected<bool, StarException> update_(SimulationClock tick,
+                                               std::stop_token const& stopToken);
     [[nodiscard]]
     std::expected<void, StarException> run_loop_();
 

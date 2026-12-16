@@ -121,6 +121,7 @@ import star.interpolation_tracker;
 import star.spawn_type_database;
 import star.spawner;
 import star.world_server;
+import star.simulation_graph;
 import star.world_actor;
 import star.world_server_thread;
 import star.owner_scheduler;
@@ -1203,6 +1204,7 @@ const GameTestRegistration
         EXPECT_NE(std::string_view(failed.error().what()).find("timer failed"),
                   std::string_view::npos);
         EXPECT_EQ(steps, (std::vector<std::uint64_t>{1}));
+        EXPECT_EQ(world.last_tick().failed, TickPhase::Timers);
         ASSERT_TRUE(world.update(0.125f));
         ASSERT_TRUE(world.update(0.125f));
         EXPECT_EQ(steps, (std::vector<std::uint64_t>{1, 2, 2}));

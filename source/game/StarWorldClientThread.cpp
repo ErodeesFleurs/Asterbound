@@ -11,6 +11,7 @@ import star.net_packets;
 import star.root;
 import star.rpc_promise;
 import star.simulation_runtime;
+import star.simulation_graph;
 import star.world_actor;
 import star.string;
 import star.thread;
@@ -141,12 +142,12 @@ std::expected<void, StarException> WorldClientThread::run_loop_() {
 
     return actor_.runtime().run_client(actor_.services(), subWorldId_, std::move(startup),
                                        *updateMeasureWindow,
-                                       [&](float dt, std::stop_token const& stop) {
-                                           return update_(dt, stop);
+                                       [&](SimulationClock tick, std::stop_token const& stop) {
+                                           return update_(tick, stop);
                                        });
 }
 
-std::expected<bool, StarException> WorldClientThread::update_(float dt,
+std::expected<bool, StarException> WorldClientThread::update_(SimulationClock tick,
                                                               std::stop_token const& stopToken) {
     std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
@@ -159,8 +160,8 @@ std::expected<bool, StarException> WorldClientThread::update_(float dt,
     }
     if (stopToken.stop_requested())
         return true;
-    if (actor_.runtime().should_advance(dt)) {
-        auto updated = turn.world().update(dt);
+    if (actor_.runtime().should_advance(tick)) {
+        auto updated = turn.world().update(tick.delta);
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
