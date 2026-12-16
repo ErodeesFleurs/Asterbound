@@ -141,6 +141,7 @@ import star.assets;
 
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.plant_database;
 import star.biome_placement;
 import star.spawn_type_database;
@@ -276,6 +277,7 @@ std::expected<void, StarException> WorldClient::initialize_config_() {
 std::expected<std::shared_ptr<WorldClient>, StarException>
 WorldClient::create(Root& root, std::shared_ptr<Player> mainPlayer,
                     std::shared_ptr<LuaRoot> luaRoot, UniverseClient& universe) {
+    auto binding = root.content().pin();
     auto client = std::shared_ptr<WorldClient>(new WorldClient(root, universe));
     if (auto config = client->initialize_config_(); !config)
         return std::unexpected(std::move(config.error()));
@@ -436,6 +438,7 @@ std::expected<void, StarException> WorldClient::initialize_(std::shared_ptr<Play
 
 std::expected<std::shared_ptr<WorldClient>, StarException>
 WorldClient::create(Root& root, ClientSubWorldId subWorldId, UniverseClient& universe) {
+    auto binding = root.content().pin();
     auto client = std::shared_ptr<WorldClient>(new WorldClient(root, universe));
     if (auto config = client->initialize_config_(); !config)
         return std::unexpected(std::move(config.error()));
@@ -522,6 +525,7 @@ WorldClient::~WorldClient() {
 }
 
 std::expected<void, StarException> WorldClient::close() {
+    auto binding = root().content().pin();
     std::optional<StarException> error;
     if (auto stopped = lighting_.stop(); !stopped)
         error.emplace(std::move(stopped.error()));
@@ -734,6 +738,7 @@ std::expected<void, StarException> WorldClient::resend_entity(EntityId entityId)
 }
 
 std::expected<void, StarException> WorldClient::remove_entity(EntityId entityId, bool andDie) {
+    auto binding = root().content().pin();
     broadcastVerifiers_.erase(entityId);
     auto entity = entityMap_->entity(entityId);
     if (!entity)
@@ -1186,6 +1191,7 @@ WorldClient::apply_tile_edits_(TileModificationList const& modificationList,
                                std::optional<std::reference_wrapper<Item const>> consumed) {
     if (!in_world() || drainingItemRequests_)
         return modificationList;
+    auto binding = root().content().pin();
     TileModificationList success, failures;
     std::shared_ptr<TileEditBatch const> batch;
     struct PreviousEdit {
@@ -1308,6 +1314,7 @@ WorldClient::replace_tile_edits_(TileModificationList const& modificationList,
                                  std::optional<std::reference_wrapper<Item const>> consumed) {
     if (!in_world() || drainingItemRequests_)
         return modificationList;
+    auto binding = root().content().pin();
     if (!net_compatibility_rules().supports_tile_replacement())
         return modificationList;
 
@@ -1444,11 +1451,11 @@ void WorldClient::reset_presentation() {
         sky_->reset_presentation();
 }
 
-template <std::size_t Count>
-std::expected<std::array<float, Count>, StarException>
+template <std::size_t count>
+std::expected<std::array<float, count>, StarException>
 WorldClient::highlight_settings_(std::shared_ptr<Assets const> const& assets,
-                                 HighlightSettings<Count>& cached,
-                                 std::array<String, Count> const& keys) {
+                                 HighlightSettings<count>& cached,
+                                 std::array<String, count> const& keys) {
     auto const epoch = assets->reload_epoch();
     // Asset identity covers Root reload, and a weak document also lets normal
     // eviction or explicit cache clearing invalidate the parsed values.
@@ -1460,8 +1467,8 @@ WorldClient::highlight_settings_(std::shared_ptr<Assets const> const& assets,
     auto config = assets->json(path);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    std::array<float, Count> values;
-    for (std::size_t i = 0; i < Count; ++i) {
+    std::array<float, count> values;
+    for (std::size_t i = 0; i < count; ++i) {
         auto field = config->query(keys[i]);
         if (!field) {
             // Match the former asset subpath lookup's error for missing fields.
@@ -1492,6 +1499,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
     if (headless_) {
         return {};
     }
+    auto binding = root().content().pin();
+    refresh_lighting_generation_();
     if (!asyncLighting_) {
         if (auto stopped = lighting_.stop(); !stopped)
             return stopped;
@@ -2267,6 +2276,7 @@ apply_net_tile_array(ClientTileSectorArray& tiles, TileArrayUpdatePacket const& 
 std::expected<void, StarException>
 WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> packets) {
     auto& root = this->root();
+    auto binding = root.content().pin();
     std::shared_ptr<MaterialDatabase const> materialDatabase;
     std::shared_ptr<ItemDatabase const> itemDatabase;
     std::shared_ptr<EntityFactory const> entityFactory;
@@ -2791,6 +2801,7 @@ List<std::shared_ptr<Packet>> WorldClient::get_outgoing_packets() {
 
 MessageResponseResult WorldClient::receive_message(ConnectionId fromConnection,
                                                    String const& message, JsonArray const& args) {
+    auto binding = root().content().pin();
     expiryTimer_.reset();
     if (!in_world()) {
         // script contexts aren't active to handle this message
@@ -2814,6 +2825,7 @@ WorldClient::script_context(String const& contextName) {
 }
 
 std::expected<void, StarException> WorldClient::update(float dt) {
+    auto binding = root().content().pin();
     expiryTimer_.tick(dt);
     if (!in_world()) {
         return {};
@@ -3417,6 +3429,7 @@ std::shared_ptr<Entity> WorldClient::entity(EntityId entityId) const {
 
 std::expected<void, StarException> WorldClient::add_entity(std::shared_ptr<Entity> const& entity,
                                                            EntityId entityId) {
+    auto binding = root().content().pin();
     if (!entity)
         return {};
     if (!in_world())
@@ -3519,6 +3532,7 @@ DungeonId WorldClient::dungeon_id(Vec2I const& pos) const {
 std::expected<bool, StarException> WorldClient::collect_liquid(List<Vec2I> const& tilePositions,
                                                                LiquidId liquidId,
                                                                std::optional<EntityId> collector) {
+    auto binding = root().content().pin();
     // The protocol sends an anonymous GiveItem result to the connection.
     if (!in_world() || drainingItemRequests_ ||
         (collector && *collector != clientState_->player_id()))
@@ -3578,8 +3592,19 @@ std::expected<bool, StarException> WorldClient::collect_liquid(List<Vec2I> const
     return true;
 }
 
+void WorldClient::refresh_lighting_generation_() {
+    // Propagation uses only gathered values. Retire both completed work and
+    // any in-flight publication before accepting a map for different content.
+    auto const publication = root().assets_generation();
+    if (publication != lightingContentPublication_) {
+        lighting_.reset();
+        lightingContentPublication_ = publication;
+    }
+}
+
 std::expected<bool, StarException>
 WorldClient::wait_for_lighting(std::optional<std::reference_wrapper<WorldRenderData>> renderData) {
+    refresh_lighting_generation_();
     return lighting_.take(renderData);
 }
 

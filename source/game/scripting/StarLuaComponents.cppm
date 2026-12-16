@@ -10,7 +10,7 @@ import star.periodic;
 import star.logging;
 import star.output_proxy;
 import star.thread;
-import star.listener;
+import star.content_runtime;
 import star.game_types;
 import star.message_types;
 import star.list;
@@ -159,8 +159,8 @@ private:
     StringMap<CallbackGroup> callbacks_;
     StringMap<LuaCallbacks> threadCallbacks_;
     std::shared_ptr<LuaRoot> luaRoot_;
-    std::shared_ptr<TrackerListener> reloadTracker_;
-    ListenerSubscription reloadSubscription_;
+    bool autoReinit_ = true;
+    std::uint64_t publication_ = 0;
     std::uint64_t rootGeneration_ = 0;
     std::optional<LuaContext> context_;
     std::stop_source callbackScope_{std::nostopstate};
@@ -226,7 +226,7 @@ public:
     // Called by the concrete host's destructor, while all callback targets live.
     void destroy();
 private:
-    template <typename Ret, bool Deferred, typename... V>
+    template <typename Ret, bool deferred, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update_(V&&... args);
 
     struct ThreadMessage {
@@ -282,6 +282,12 @@ template <typename Ret, typename Function>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaBaseComponent::execute(StringView name, char const* operation, ErrorPolicy policy,
                           Function&& function, Entry entry) {
+    // Pin before checking the session: replacement, dispatch and deferred
+    // teardown must agree even when a nested native callback publishes content.
+    auto binding = root_.content().pin();
+    if (context_ && publication_ != root_.assets_generation() && root_.content().validating())
+        return std::unexpected(
+            LuaComponentException("Cannot enter a live Lua session during content validation"));
     if (entry != Entry::Lifecycle) {
         auto ready = check_initialization();
         if (!ready)
@@ -392,7 +398,7 @@ LuaScriptUpdate::update_with_deferred_arg(MakeArg&& makeArg) {
     return update_<LuaValue, true>(std::forward<MakeArg>(makeArg));
 }
 
-template <typename Ret, bool Deferred, typename... V>
+template <typename Ret, bool deferred, typename... V>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaScriptUpdate::update_(V&&... args) {
     return host_.execute<Ret>(
@@ -405,7 +411,7 @@ LuaScriptUpdate::update_(V&&... args) {
                 return std::optional<Ret>{};
             if (auto cleaned = host_.clean_threads(); !cleaned)
                 return std::unexpected(std::move(cleaned.error()));
-            if constexpr (Deferred)
+            if constexpr (deferred)
                 return host_.template invoke<Ret>("update", std::invoke(std::forward<V>(args)...));
             else
                 return host_.template invoke<Ret>("update", std::forward<V>(args)...);

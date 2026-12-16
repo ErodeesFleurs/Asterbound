@@ -6,11 +6,18 @@ import star.resource_graph;
 import star.task;
 
 namespace Star {
-class ContentRuntime;
+struct ContentBuildContext;
 
 // Blocked: a prerequisite failed. Stopped: cancelled at admission or in the
 // queue. Skipped: never submitted because the graph was stopped.
-enum class ResourceLoadStatus : std::uint8_t { Skipped, Stopped, Blocked, Failed, Loaded };
+enum class ResourceLoadStatus : std::uint8_t {
+    Unrequested,
+    Skipped,
+    Stopped,
+    Blocked,
+    Failed,
+    Loaded
+};
 
 struct ResourceLoadRecord {
     ResourceLoadStatus status = ResourceLoadStatus::Skipped;
@@ -37,9 +44,9 @@ struct ResourceLoadReport {
     ResourceLoadRecord const& operator[](ResourceKey) const&& = delete;
 };
 
-// Keep content and the exclusive report destination alive through completion.
-// Join only after the terminal signal: each completion may admit more work.
-Task<void> load_resources(ExecutionScope const& scope, ContentRuntime& content,
+// Own the generation through all completions. The caller owns the report and
+// joins only after the terminal signal: each completion may admit more work.
+Task<void> load_resources(ExecutionScope const& scope, ContentBuildContext context,
                           ResourceLoadReport& report);
 }  // namespace Star
 

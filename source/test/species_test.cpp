@@ -187,9 +187,9 @@ const GameTestRegistration SPECIES_CANONICAL_KEYS(
                 SCOPED_TRACE(firstKind.utf8());
                 ASSERT_TRUE(write_species_config(firstFile, species_config(firstKind, {})));
                 ASSERT_TRUE(write_species_config(secondFile, species_config(secondKind, {})));
-                ASSERT_TRUE(root.reload());
-                auto duplicate = root.species_database();
+                auto duplicate = root.reload();
                 ASSERT_FALSE(duplicate);
+                EXPECT_EQ(root.species_database(), *database);
                 EXPECT_NE(duplicate.error().what().find("Duplicate species"), std::string::npos);
                 EXPECT_EQ(duplicate.error().diagnostic_summary()->asset, secondPath.utf8());
             }
@@ -198,9 +198,9 @@ const GameTestRegistration SPECIES_CANONICAL_KEYS(
                                                 "\xff"
                                                 R"("})"),
                                          secondFile));
-            ASSERT_TRUE(root.reload());
-            auto malformedAsset = root.species_database();
+            auto malformedAsset = root.reload();
             ASSERT_FALSE(malformedAsset);
+            EXPECT_EQ(root.species_database(), *database);
             EXPECT_EQ(malformedAsset.error().diagnostic_summary()->asset, secondPath.utf8());
             EXPECT_NE(malformedAsset.error().what().find("UTF-8"), std::string::npos);
         });
@@ -482,12 +482,32 @@ const GameTestRegistration SPECIES_HUMANOID_RELOAD(
             ASSERT_EQ((*newDefinition)->personalities().size(), 1u);
             EXPECT_EQ((*newDefinition)->personalities()[0].idle, "idle.3");
 
-            // An empty object still replaces a non-object base, unlike the object fast path.
+            // Replacing the live species requires a valid personality list.
+            ASSERT_TRUE(File::write_file(String("[]"), humanoidFile));
+            EXPECT_FALSE(root.reload());
+            EXPECT_EQ(root.species_database(), *reloaded);
+            EXPECT_EQ((*definition)->humanoid_config(), *newBase);
+            EXPECT_EQ(personalities[0].idle, "idle.1");
+        });
+
+        // Exercise the lazy base-config parser independently of Root's preflight:
+        // a stand-alone database does not register a live catalog with Root.
+        with_species_assets(fixture, [](Root& root, String const& overlay) {
+            auto const humanoidFile = File::relative_to(overlay, "test-humanoid.config");
+            auto config = species_config("Reloadable", {});
+            config.set("humanoidOverrides", JsonObject{});
+            ASSERT_TRUE(write_species_config(File::relative_to(overlay, "reloadable.species"),
+                                             std::move(config)));
+            auto database = SpeciesDatabase::create(root);
+            ASSERT_TRUE(database);
+            auto definition = (*database)->species("reloadable");
+            ASSERT_TRUE(definition);
+            HumanoidIdentity identity;
+            identity.species = "reloadable";
             ASSERT_TRUE(File::write_file(String("[]"), humanoidFile));
             ASSERT_TRUE(root.reload());
             EXPECT_EQ((*definition)->humanoid_config(), Json(JsonObject{}));
             EXPECT_EQ((*database)->humanoid_config(identity), Json(JsonObject{}));
-            EXPECT_EQ(personalities[0].idle, "idle.1");
 
             // An already-built object bypasses both base asset loading and parameters.
             ASSERT_TRUE(File::write_file(String("not a config"), humanoidFile));

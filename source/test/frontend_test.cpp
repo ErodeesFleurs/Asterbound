@@ -18,6 +18,7 @@ import star.vector;
 import star.set;
 import star.string;
 import star.root;
+import star.content_runtime;
 import star.configuration;
 import star.gui_context;
 import star.widget;
@@ -158,9 +159,9 @@ import star.player_tech;
 import star.tech_database;
 import star.asset_texture_group;
 import star.char_creation;
- import star.humanoid;
- import star.portrait_entity;
- import star.portrait_widget;
+import star.humanoid;
+import star.portrait_entity;
+import star.portrait_widget;
 import star.armors;
 import star.item_tooltip;
 import star.net_packets;
@@ -1494,7 +1495,13 @@ void exercise_gui_texture_reload(GameTest& fixture, Application const& applicati
 
     ASSERT_TRUE(writeIcon({7, 3}));
     ASSERT_TRUE(patchTimeout(R"({"textureTimeout":"bad"})"));
-    ASSERT_TRUE(root.hot_reload());
+    {
+        auto binding = root.content().pin();
+        ASSERT_TRUE(root.hot_reload());
+        ASSERT_TRUE(gui.draw_quad(icon, screen));
+        EXPECT_EQ(std::get<RenderQuad>(draws.back()).texture, original);
+        ASSERT_TRUE(gui.cleanup());
+    }
     // The first draw precedes cleanup; its texture and scaled bounds must both be fresh.
     ASSERT_TRUE(gui.draw_quad(icon, screen.min(), 2.0f));
     auto const& scaled = std::get<RenderQuad>(draws.back());
@@ -1557,7 +1564,8 @@ void exercise_portrait_layout(GameTest& fixture, Application const& application)
     ASSERT_TRUE(File::write_file(String(R"({
         "portraitNullPlayerImageFull":"/full.png", "portraitNullPlayerImagePart":"/part.png",
         "portraitIconImage":"/frame.png", "portraitIconOffset":[3,-2]
-    })"), patch));
+    })"),
+                                 patch));
     auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
                                              "portrait.config");
     ASSERT_TRUE(owned) << owned.error().what();
@@ -1580,7 +1588,8 @@ void exercise_portrait_layout(GameTest& fixture, Application const& application)
         ASSERT_TRUE(quad && quad->texture);
         EXPECT_EQ(quad->texture->size(), pixels);
         EXPECT_EQ(quad->a.screenCoordinate, origin * gui.interface_scale());
-        EXPECT_EQ(quad->c.screenCoordinate, (origin + Vec2F(pixels) * scale) * gui.interface_scale());
+        EXPECT_EQ(quad->c.screenCoordinate,
+                  (origin + Vec2F(pixels) * scale) * gui.interface_scale());
     };
 
     auto created = PortraitWidget::create(gui, {}, {.scale = 0.5f});
@@ -1612,9 +1621,9 @@ void exercise_portrait_layout(GameTest& fixture, Application const& application)
     EXPECT_EQ(portrait.size(), Vec2I(8, 11));
     ASSERT_TRUE(portrait.set_scale(1.5f));
     volatile std::uint32_t infinityBits{0x7f800000u};
-    for (float invalid : {std::bit_cast<float>(std::uint32_t{infinityBits}),
-                          std::bit_cast<float>(infinityBits | 0x400000u),
-                          std::numeric_limits<float>::max()}) {
+    for (float invalid :
+         {std::bit_cast<float>(std::uint32_t{infinityBits}),
+          std::bit_cast<float>(infinityBits | 0x400000u), std::numeric_limits<float>::max()}) {
         EXPECT_FALSE(portrait.set_scale(invalid));
         EXPECT_EQ(portrait.size(), Vec2I(8, 11));
         ASSERT_TRUE(draw(portrait));
@@ -1622,8 +1631,8 @@ void exercise_portrait_layout(GameTest& fixture, Application const& application)
         check(0, {5, 7}, {37, 25}, 1.5f);
     }
 
-    auto icon = PortraitWidget::create(gui, {}, {.mode = PortraitMode::Bust,
-                                                 .scale = 1.5f, .icon = true});
+    auto icon =
+        PortraitWidget::create(gui, {}, {.mode = PortraitMode::Bust, .scale = 1.5f, .icon = true});
     ASSERT_TRUE(icon) << icon.error().what();
     (*icon)->set_position({40, 30});
     EXPECT_EQ((*icon)->size(), Vec2I(17, 14));
@@ -1637,7 +1646,8 @@ void exercise_portrait_layout(GameTest& fixture, Application const& application)
     // An authored size equal to the original natural size must still survive reload.
     GuiReader reader(gui);
     auto fixed = reader.make_single("fixed", JsonObject{{"type", "portrait"},
-                                                        {"portraitMode", "bust"}, {"scale", 1.5},
+                                                        {"portraitMode", "bust"},
+                                                        {"scale", 1.5},
                                                         {"position", JsonArray{40, 30}},
                                                         {"size", JsonArray{8, 11}}});
     ASSERT_TRUE(fixed) << fixed.error().what();
@@ -1822,8 +1832,8 @@ void exercise_reader_stretch_bars(GameTest& fixture, Application const& applicat
     ASSERT_TRUE(progress);
     auto drawBar = [&] { return progress->render(progress->screen_bound_rect()); };
     // Materialize IEEE inputs as storage, not fast-math floating-point results.
-    auto const invalid = std::bit_cast<std::array<float, 2>>(
-        std::array<std::uint32_t, 2>{0x7f800000u, 0x7fc00000u});
+    auto const invalid =
+        std::bit_cast<std::array<float, 2>>(std::array<std::uint32_t, 2>{0x7f800000u, 0x7fc00000u});
     for (auto const& value : invalid) {
         progress->set_current_progress_level(value);
         EXPECT_FALSE(drawBar());
@@ -4175,7 +4185,8 @@ void exercise_inventory_tech_icons(GameTest& fixture, Application const& applica
         !retainedIcon() ||
         !fixture.check((*head)->screen_bound_rect() == originalBounds, "old alignment survives") ||
         !succeeded((*head)->render((*head)->screen_bound_rect()), "render the retained icon") ||
-        !fixture.check(draws.size() == first + 1 && std::holds_alternative<RenderQuad>(draws.back()) &&
+        !fixture.check(draws.size() == first + 1 &&
+                           std::holds_alternative<RenderQuad>(draws.back()) &&
                            std::get<RenderQuad>(draws.back()).c.textureCoordinate == Vec2F{10, 8},
                        "only the old icon is submitted") ||
         !succeeded((*head)->set_rotation(0), "rebuild from the retained base layer") ||
@@ -5250,8 +5261,8 @@ const GameTestRegistration KEYBINDING_SPECIFICITY(
         EXPECT_TRUE(bindings->actions_for_key(Key::B).empty());
         EXPECT_EQ(bindings->actions_for_key(Key::A),
                   (InterfaceActions{InterfaceAction::PlayerLeft, InterfaceAction::PlayerRight,
-                                        InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
-                                        InterfaceAction::PlayerJump}));
+                                    InterfaceAction::PlayerUp, InterfaceAction::PlayerDown,
+                                    InterfaceAction::PlayerJump}));
 
         auto tiedConfig = Json::parse_json(R"JSON({
     "PlayerRight": [{"type":"key","value":"A","mods":["LShift"]}],
@@ -5266,16 +5277,17 @@ const GameTestRegistration KEYBINDING_SPECIFICITY(
 
 std::expected<std::shared_ptr<GuiContext>, StarException> text_editor_context(GameTest& fixture);
 
-const GameTestRegistration KEYBINDING_REFRESH(
-    "KeyBindings", "AtomicRefreshAndIndependentSources", [](GameTest& fixture) {
+const GameTestRegistration
+    KEYBINDING_REFRESH("KeyBindings", "AtomicRefreshAndIndependentSources", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
         ASSERT_TRUE(context);
         auto& gui = **context;
         auto config = fixture.root().configuration();
         ASSERT_TRUE(config);
         auto make = [](Json key) {
-            return JsonObject{{"PlayerUp", JsonArray{JsonObject{{"type", "key"},
-                                                               {"value", key}, {"mods", JsonArray{}}}}}};
+            return JsonObject{
+                {"PlayerUp",
+                 JsonArray{JsonObject{{"type", "key"}, {"value", key}, {"mods", JsonArray{}}}}}};
         };
         auto original = (*config)->get("bindings");
         ASSERT_TRUE(original);
@@ -5419,8 +5431,8 @@ JsonObject list_test_schema() {
             {"disabledBG", "/asterbound/modicon.png"}};
 }
 
-const GameTestRegistration LIST_SELECTION(
-    "ListWidget", "SelectionAndDisabledStateFollowRows", [](GameTest& fixture) {
+const GameTestRegistration
+    LIST_SELECTION("ListWidget", "SelectionAndDisabledStateFollowRows", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
         ASSERT_TRUE(context) << context.error().what();
         auto created = ListWidget::create(**context, list_test_schema());
@@ -5494,78 +5506,80 @@ const GameTestRegistration LIST_LUA_CHILDREN(
         EXPECT_EQ(lua->eval<bool>("return widget.getListSelected('list') == nil"), true);
     });
 
-const GameTestRegistration LIST_REENTRY(
-    "ListWidget", "DisableCallbackCanClearAndReselectReplacement", [](GameTest& fixture) {
-        auto context = text_editor_context(fixture);
-        ASSERT_TRUE(context) << context.error().what();
-        auto created = ListWidget::create(**context, list_test_schema());
-        ASSERT_TRUE(created) << created.error().what();
-        auto& list = **created;
-        auto original = list.add_item();
-        auto replacement = list.construct_widget();
-        ASSERT_TRUE(original && replacement);
-        ASSERT_TRUE(list.set_selected(0));
-        int calls{};
-        list.set_callback([&](Widget&) -> std::expected<void, StarException> {
-            ++calls;
-            if (calls == 1) {
-                EXPECT_FALSE(list.selected_widget());
-                if (auto cleared = list.clear(); !cleared)
-                    return cleared;
-                auto added = list.add_item(*replacement);
-                if (!added)
-                    return std::unexpected(std::move(added.error()));
-                return list.set_selected(0);
-            }
-            EXPECT_EQ(list.selected_widget(), *replacement);
-            return {};
-        });
-        ASSERT_TRUE(list.set_enabled(0, false));
-        EXPECT_EQ(calls, 2);
-        EXPECT_FALSE((*original)->parent());
-        EXPECT_EQ(list.selected_widget(), *replacement);
-        auto background = (*replacement)->require_child<ImageWidget>("background");
-        ASSERT_TRUE(background);
-        EXPECT_EQ((*background)->size(), Vec2I(3, 2));
-    });
+const GameTestRegistration
+    LIST_REENTRY("ListWidget", "DisableCallbackCanClearAndReselectReplacement",
+                 [](GameTest& fixture) {
+                     auto context = text_editor_context(fixture);
+                     ASSERT_TRUE(context) << context.error().what();
+                     auto created = ListWidget::create(**context, list_test_schema());
+                     ASSERT_TRUE(created) << created.error().what();
+                     auto& list = **created;
+                     auto original = list.add_item();
+                     auto replacement = list.construct_widget();
+                     ASSERT_TRUE(original && replacement);
+                     ASSERT_TRUE(list.set_selected(0));
+                     int calls{};
+                     list.set_callback([&](Widget&) -> std::expected<void, StarException> {
+                         ++calls;
+                         if (calls == 1) {
+                             EXPECT_FALSE(list.selected_widget());
+                             if (auto cleared = list.clear(); !cleared)
+                                 return cleared;
+                             auto added = list.add_item(*replacement);
+                             if (!added)
+                                 return std::unexpected(std::move(added.error()));
+                             return list.set_selected(0);
+                         }
+                         EXPECT_EQ(list.selected_widget(), *replacement);
+                         return {};
+                     });
+                     ASSERT_TRUE(list.set_enabled(0, false));
+                     EXPECT_EQ(calls, 2);
+                     EXPECT_FALSE((*original)->parent());
+                     EXPECT_EQ(list.selected_widget(), *replacement);
+                     auto background = (*replacement)->require_child<ImageWidget>("background");
+                     ASSERT_TRUE(background);
+                     EXPECT_EQ((*background)->size(), Vec2I(3, 2));
+                 });
 
-const GameTestRegistration LIST_SCHEMA(
-    "ListWidget", "SchemaAndGeometryFailuresKeepRowsAndTemplate", [](GameTest& fixture) {
-        auto context = text_editor_context(fixture);
-        ASSERT_TRUE(context) << context.error().what();
-        auto created = ListWidget::create(**context, list_test_schema());
-        ASSERT_TRUE(created) << created.error().what();
-        auto& list = **created;
-        auto first = list.add_item();
-        ASSERT_TRUE(first && list.set_selected(0));
-        EXPECT_FALSE(list.set_schema(JsonObject{{"spacing", JsonArray{9, 9}},
-                                                {"memberSize", JsonArray{4}}}));
-        EXPECT_FALSE(list.set_columns(0));
-        EXPECT_FALSE(list.set_columns(std::numeric_limits<std::uint64_t>::max()));
-        EXPECT_EQ(list.selected_widget(), *first);
-        auto second = list.add_item();
-        ASSERT_TRUE(second && (*second)->require_child<ImageWidget>("background"));
-        EXPECT_EQ(list.size(), Vec2I(10, 12));
-        EXPECT_EQ((*first)->relative_position(), Vec2I(0, 7));
+const GameTestRegistration
+    LIST_SCHEMA("ListWidget", "SchemaAndGeometryFailuresKeepRowsAndTemplate",
+                [](GameTest& fixture) {
+                    auto context = text_editor_context(fixture);
+                    ASSERT_TRUE(context) << context.error().what();
+                    auto created = ListWidget::create(**context, list_test_schema());
+                    ASSERT_TRUE(created) << created.error().what();
+                    auto& list = **created;
+                    auto first = list.add_item();
+                    ASSERT_TRUE(first && list.set_selected(0));
+                    EXPECT_FALSE(list.set_schema(
+                        JsonObject{{"spacing", JsonArray{9, 9}}, {"memberSize", JsonArray{4}}}));
+                    EXPECT_FALSE(list.set_columns(0));
+                    EXPECT_FALSE(list.set_columns(std::numeric_limits<std::uint64_t>::max()));
+                    EXPECT_EQ(list.selected_widget(), *first);
+                    auto second = list.add_item();
+                    ASSERT_TRUE(second && (*second)->require_child<ImageWidget>("background"));
+                    EXPECT_EQ(list.size(), Vec2I(10, 12));
+                    EXPECT_EQ((*first)->relative_position(), Vec2I(0, 7));
 
-        // A single row fits, but the second would overflow the list's height.
-        constexpr int HEIGHT = std::numeric_limits<int>::max() / 2 + 1;
-        ASSERT_TRUE(list.set_schema(JsonObject{{"spacing", JsonArray{0, 0}},
-                                               {"memberSize", JsonArray{8, HEIGHT}}}));
-        std::array rows{*first, *second};
-        EXPECT_FALSE(list.add_items(rows));
-        EXPECT_FALSE((*first)->parent());
-        EXPECT_FALSE((*second)->parent());
-        EXPECT_EQ(list.size(), Vec2I());
-        ASSERT_TRUE(list.add_item(*first));
-        EXPECT_FALSE(list.add_item(*second));
-        EXPECT_EQ(list.size(), Vec2I(8, HEIGHT));
-        EXPECT_EQ((*first)->relative_position(), Vec2I());
-        EXPECT_FALSE((*second)->parent());
-    });
+                    // A single row fits, but the second would overflow the list's height.
+                    constexpr int HEIGHT = std::numeric_limits<int>::max() / 2 + 1;
+                    ASSERT_TRUE(list.set_schema(JsonObject{{"spacing", JsonArray{0, 0}},
+                                                           {"memberSize", JsonArray{8, HEIGHT}}}));
+                    std::array rows{*first, *second};
+                    EXPECT_FALSE(list.add_items(rows));
+                    EXPECT_FALSE((*first)->parent());
+                    EXPECT_FALSE((*second)->parent());
+                    EXPECT_EQ(list.size(), Vec2I());
+                    ASSERT_TRUE(list.add_item(*first));
+                    EXPECT_FALSE(list.add_item(*second));
+                    EXPECT_EQ(list.size(), Vec2I(8, HEIGHT));
+                    EXPECT_EQ((*first)->relative_position(), Vec2I());
+                    EXPECT_FALSE((*second)->parent());
+                });
 
-const GameTestRegistration LIST_BATCH(
-    "ListWidget", "BatchLayoutRestoresMovedRowsAndWrapsBothWays", [](GameTest& fixture) {
+const GameTestRegistration
+    LIST_BATCH("ListWidget", "BatchLayoutRestoresMovedRowsAndWrapsBothWays", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
         ASSERT_TRUE(context) << context.error().what();
         for (bool down : {false, true}) {
@@ -5626,8 +5640,8 @@ void exercise_list_pointer(GameTest& fixture, Application const& application) {
     ASSERT_TRUE((*lower)->in_member(center) && (*upper)->in_member(center));
     auto pixel = (Vec2F(center) + Vec2F(0.25f, 0.25f)) * (*context)->interface_scale();
     volatile std::uint32_t infinityBits{0x7f800000u};
-    for (float x : {std::bit_cast<float>(infinityBits | 0x400000u),
-                    std::numeric_limits<float>::max()}) {
+    for (float x :
+         {std::bit_cast<float>(infinityBits | 0x400000u), std::numeric_limits<float>::max()}) {
         EXPECT_EQ(list.send_event(MouseMoveEvent{{}, {x, pixel[1]}}), false);
         EXPECT_EQ(list.send_event(MouseButtonDownEvent{MouseButton::Left, {x, pixel[1]}}), false);
         EXPECT_FALSE(list.selected_widget());
@@ -5664,10 +5678,10 @@ void exercise_list_pointer(GameTest& fixture, Application const& application) {
     EXPECT_EQ(list.selected_widget(), *lower);
 }
 
-const GameTestRegistration LIST_POINTER(
-    "ListWidget", "OverlappingHoverInvalidMouseAndImageRetry", [](GameTest& fixture) {
-        run_surface_scenario(fixture, exercise_list_pointer);
-    });
+const GameTestRegistration LIST_POINTER("ListWidget", "OverlappingHoverInvalidMouseAndImageRetry",
+                                        [](GameTest& fixture) {
+                                            run_surface_scenario(fixture, exercise_list_pointer);
+                                        });
 
 void exercise_radio_images(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
@@ -5941,22 +5955,22 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     EXPECT_EQ(button.size(), Vec2I(6, 4));
     EXPECT_TRUE(draws.empty());
     ASSERT_TRUE(File::write_file(String(R"({"disabledButton":"?border=2;ffffff"})"), patch));
-    auto assets = root.assets();
-    ASSERT_TRUE(assets);
-    (*assets)->hot_reload();  // Repair without sending a second Root notification.
+    ASSERT_TRUE(root.hot_reload());
     ASSERT_TRUE(button.render(RectI(0, 0, 10, 8)));
     EXPECT_EQ(button.size(), Vec2I(10, 8));
     expectImage(button, "/base.png", {2, 2});
     button.set_checked(true);
     expectImage(button, "/base.png?border=2;ffffff", {0, 0});
 
-    // A replacement texture group gets fresh assets without any root notification.
+    // Replacement groups still have distinct identities within a publication.
     ASSERT_TRUE(renderer.flush());
     ASSERT_TRUE(icon("base.png", {8, 6}, {255, 255, 255, 255}));
-    (*assets)->hot_reload();
+    ASSERT_TRUE(root.hot_reload());
+    auto const previousRevision = textures->get().revision();
     ASSERT_TRUE(gui.render_init(application.renderer()));
     textures = gui.asset_texture_group();
     ASSERT_TRUE(textures);
+    EXPECT_NE(textures->get().revision(), previousRevision);
     ASSERT_TRUE(button.render(RectI(0, 0, 12, 10)));
     EXPECT_EQ(button.size(), Vec2I(12, 10));
     expectImage(button, "/base.png?border=2;ffffff", {0, 0});
@@ -6160,9 +6174,7 @@ void exercise_scroll_buttons(GameTest& fixture, Application const& application) 
     EXPECT_FALSE((*tabs)->render((*tabs)->screen_bound_rect()));
     ASSERT_TRUE(File::write_file(String(R"({"disabledButton":""})"), patch));
     ASSERT_TRUE(icon("selected.png", {8, 7}));
-    auto assets = root.assets();
-    ASSERT_TRUE(assets);
-    (*assets)->hot_reload();  // Repair without another texture revision.
+    ASSERT_TRUE(root.hot_reload());
     ASSERT_TRUE((*tabs)->update(0));
     EXPECT_EQ((*first)->size(), Vec2I(7, 11));
     EXPECT_EQ((*second)->size(), Vec2I(10, 7));
@@ -6321,7 +6333,8 @@ void exercise_scroll_geometry(GameTest& fixture, Application const& application)
         if (!tiny && dual) {
             EXPECT_EQ(area->get_child_at(grip), *thumb);
             auto const left = MouseButtonDownEvent{MouseButton::Left, pixel(grip)};
-            ASSERT_EQ(area->send_event(MouseButtonDownEvent{MouseButton::Right, pixel(grip)}), true);
+            ASSERT_EQ(area->send_event(MouseButtonDownEvent{MouseButton::Right, pixel(grip)}),
+                      true);
             EXPECT_FALSE((*thumb)->is_pressed());
             ASSERT_EQ(area->send_event(left), true);
             ASSERT_EQ(area->send_event(MouseButtonUpEvent{MouseButton::Right, pixel(grip)}), true);
@@ -6412,7 +6425,6 @@ const GameTestRegistration
         run_surface_scenario(fixture, exercise_scroll_geometry);
     });
 
-
 const GameTestRegistration
     GUI_READER_COMMANDS("GuiReader", "PaneCommandsValidateBeforeMutation", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
@@ -6464,7 +6476,7 @@ const GameTestRegistration VERTICAL_JSON(
         })");
         ASSERT_TRUE(children);
         JsonObject spec{{"type", "layout"}, {"layoutType", "vertical"}, {"spacing", -1},
-                        {"hAnchor", "mid"}, {"vAnchor", "mid"}, {"children", *children}};
+                        {"hAnchor", "mid"}, {"vAnchor", "mid"},         {"children", *children}};
         for (bool down : {false, true}) {
             SCOPED_TRACE(down);
             if (down)
@@ -6488,47 +6500,49 @@ const GameTestRegistration VERTICAL_JSON(
         }
     });
 
-const GameTestRegistration VERTICAL_EXTENT(
-    "VerticalLayout", "ReversedOverlapAndSameSizeReplacement", [](GameTest& fixture) {
-        auto context = text_editor_context(fixture);
-        ASSERT_TRUE(context);
-        VerticalLayoutConfig config;
-        config.verticalSpacing = -15;
-        VerticalLayout column(**context, config);
-        auto first = std::make_shared<Widget>(**context);
-        auto last = std::make_shared<Widget>(**context);
-        first->set_size({8, 10});
-        last->set_size({8, 10});
-        ASSERT_TRUE(column.add_child("first", first));
-        ASSERT_TRUE(column.add_child("last", last));
-        ASSERT_TRUE(column.update(0));
-        EXPECT_EQ(column.local_bound_rect(), RectI(0, -15, 8, 0));
-        EXPECT_EQ(first->relative_position(), Vec2I(0, -15));
-        EXPECT_EQ(last->relative_position(), Vec2I(0, -10));
-        column.set_fill_down(true);
-        ASSERT_TRUE(column.update(0));
-        EXPECT_EQ(first->relative_position(), Vec2I(0, -10));
-        EXPECT_EQ(last->relative_position(), Vec2I(0, -15));
-        ASSERT_TRUE(column.remove_child_at(1));
-        auto replacement = std::make_shared<Widget>(**context);
-        replacement->set_size(last->size());
-        ASSERT_TRUE(column.add_child("replacement", replacement));
-        ASSERT_TRUE(column.update(0));
-        EXPECT_EQ(replacement->relative_position(), Vec2I(0, -15));
-        first->set_position({4, 3});
-        ASSERT_TRUE(column.update(0));
-        EXPECT_EQ(first->relative_position(), Vec2I(0, -10));
-        column.remove_all_children();
-        ASSERT_TRUE(column.update(0));
-        EXPECT_EQ(column.size(), Vec2I());
-    });
+const GameTestRegistration
+    VERTICAL_EXTENT("VerticalLayout", "ReversedOverlapAndSameSizeReplacement",
+                    [](GameTest& fixture) {
+                        auto context = text_editor_context(fixture);
+                        ASSERT_TRUE(context);
+                        VerticalLayoutConfig config;
+                        config.verticalSpacing = -15;
+                        VerticalLayout column(**context, config);
+                        auto first = std::make_shared<Widget>(**context);
+                        auto last = std::make_shared<Widget>(**context);
+                        first->set_size({8, 10});
+                        last->set_size({8, 10});
+                        ASSERT_TRUE(column.add_child("first", first));
+                        ASSERT_TRUE(column.add_child("last", last));
+                        ASSERT_TRUE(column.update(0));
+                        EXPECT_EQ(column.local_bound_rect(), RectI(0, -15, 8, 0));
+                        EXPECT_EQ(first->relative_position(), Vec2I(0, -15));
+                        EXPECT_EQ(last->relative_position(), Vec2I(0, -10));
+                        column.set_fill_down(true);
+                        ASSERT_TRUE(column.update(0));
+                        EXPECT_EQ(first->relative_position(), Vec2I(0, -10));
+                        EXPECT_EQ(last->relative_position(), Vec2I(0, -15));
+                        ASSERT_TRUE(column.remove_child_at(1));
+                        auto replacement = std::make_shared<Widget>(**context);
+                        replacement->set_size(last->size());
+                        ASSERT_TRUE(column.add_child("replacement", replacement));
+                        ASSERT_TRUE(column.update(0));
+                        EXPECT_EQ(replacement->relative_position(), Vec2I(0, -15));
+                        first->set_position({4, 3});
+                        ASSERT_TRUE(column.update(0));
+                        EXPECT_EQ(first->relative_position(), Vec2I(0, -10));
+                        column.remove_all_children();
+                        ASSERT_TRUE(column.update(0));
+                        EXPECT_EQ(column.size(), Vec2I());
+                    });
 
-const GameTestRegistration VERTICAL_NESTED(
-    "VerticalLayout", "NestedOverflowPreservesPlacementAndRetries", [](GameTest& fixture) {
-        auto context = text_editor_context(fixture);
-        ASSERT_TRUE(context) << context.error().what();
-        GuiReader reader(**context);
-        auto spec = Json::parse(R"({
+const GameTestRegistration
+    VERTICAL_NESTED("VerticalLayout", "NestedOverflowPreservesPlacementAndRetries",
+                    [](GameTest& fixture) {
+                        auto context = text_editor_context(fixture);
+                        ASSERT_TRUE(context) << context.error().what();
+                        GuiReader reader(**context);
+                        auto spec = Json::parse(R"({
             "type":"layout","layoutType":"vertical","vAnchor":"bottom","spacing":1,
             "children":{
                 "header":{"type":"widget","zlevel":0,"size":[3,2]},
@@ -6539,36 +6553,36 @@ const GameTestRegistration VERTICAL_NESTED(
                 }}
             }
         })");
-        ASSERT_TRUE(spec);
-        auto outer = reader.make_single("outer", *spec);
-        ASSERT_TRUE(outer) << outer.error().what();
-        auto header = (*outer)->require_child("header");
-        auto inner = (*outer)->require_child("inner");
-        auto body = (*outer)->require_child("inner.body");
-        ASSERT_TRUE(header && inner && body);
-        auto checkOriginal = [&] {
-            EXPECT_EQ((*outer)->size(), Vec2I(5, 10));
-            EXPECT_EQ((*header)->relative_position(), Vec2I(0, 8));
-            EXPECT_EQ((*inner)->size(), Vec2I(5, 7));
-            EXPECT_EQ((*inner)->relative_position(), Vec2I(5, 7));
-            EXPECT_EQ((*body)->relative_position(), Vec2I(-5, -7));
-        };
-        checkOriginal();
-        (*header)->set_size({12, 2});
-        (*body)->set_size({11, std::numeric_limits<int>::max()});
-        auto failed = (*outer)->update(0);
-        ASSERT_FALSE(failed);
-        EXPECT_TRUE(failed.error().is<GuiException>()) << failed.error().what();
-        checkOriginal();
+                        ASSERT_TRUE(spec);
+                        auto outer = reader.make_single("outer", *spec);
+                        ASSERT_TRUE(outer) << outer.error().what();
+                        auto header = (*outer)->require_child("header");
+                        auto inner = (*outer)->require_child("inner");
+                        auto body = (*outer)->require_child("inner.body");
+                        ASSERT_TRUE(header && inner && body);
+                        auto checkOriginal = [&] {
+                            EXPECT_EQ((*outer)->size(), Vec2I(5, 10));
+                            EXPECT_EQ((*header)->relative_position(), Vec2I(0, 8));
+                            EXPECT_EQ((*inner)->size(), Vec2I(5, 7));
+                            EXPECT_EQ((*inner)->relative_position(), Vec2I(5, 7));
+                            EXPECT_EQ((*body)->relative_position(), Vec2I(-5, -7));
+                        };
+                        checkOriginal();
+                        (*header)->set_size({12, 2});
+                        (*body)->set_size({11, std::numeric_limits<int>::max()});
+                        auto failed = (*outer)->update(0);
+                        ASSERT_FALSE(failed);
+                        EXPECT_TRUE(failed.error().is<GuiException>()) << failed.error().what();
+                        checkOriginal();
 
-        (*body)->set_size({7, 6});
-        ASSERT_TRUE((*outer)->update(0));
-        EXPECT_EQ((*outer)->size(), Vec2I(12, 12));
-        EXPECT_EQ((*header)->relative_position(), Vec2I(0, 10));
-        EXPECT_EQ((*inner)->relative_position(), Vec2I(7, 9));
-        EXPECT_EQ((*inner)->relative_bound_rect(), RectI(0, 0, 7, 9));
-        EXPECT_EQ((*body)->relative_position(), Vec2I(-7, -9));
-    });
+                        (*body)->set_size({7, 6});
+                        ASSERT_TRUE((*outer)->update(0));
+                        EXPECT_EQ((*outer)->size(), Vec2I(12, 12));
+                        EXPECT_EQ((*header)->relative_position(), Vec2I(0, 10));
+                        EXPECT_EQ((*inner)->relative_position(), Vec2I(7, 9));
+                        EXPECT_EQ((*inner)->relative_bound_rect(), RectI(0, 0, 7, 9));
+                        EXPECT_EQ((*body)->relative_position(), Vec2I(-7, -9));
+                    });
 
 void exercise_update_mutation(GameTest& fixture, Application const& application) {
     auto config = fixture.root().configuration();
@@ -6791,12 +6805,13 @@ const GameTestRegistration
         EXPECT_EQ(layout.size(), Vec2I(11, 10));
     });
 
-const GameTestRegistration FLOW_OVERFLOW(
-    "FlowLayout", "LateOverflowKeepsPositionsAndOccupiedHeight", [](GameTest& fixture) {
-        auto context = text_editor_context(fixture);
-        ASSERT_TRUE(context) << context.error().what();
-        GuiReader reader(**context);
-        auto spec = Json::parse(R"({
+const GameTestRegistration
+    FLOW_OVERFLOW("FlowLayout", "LateOverflowKeepsPositionsAndOccupiedHeight",
+                  [](GameTest& fixture) {
+                      auto context = text_editor_context(fixture);
+                      ASSERT_TRUE(context) << context.error().what();
+                      GuiReader reader(**context);
+                      auto spec = Json::parse(R"({
             "type":"layout","layoutType":"flow","size":[20,10],"spacing":[1,1],"wrap":false,
             "children":{
                 "first":{"type":"widget","zlevel":0,"size":[3,4]},
@@ -6804,32 +6819,32 @@ const GameTestRegistration FLOW_OVERFLOW(
                 "last":{"type":"widget","zlevel":2,"size":[2,6]}
             }
         })");
-        ASSERT_TRUE(spec);
-        auto row = reader.make_single("row", *spec);
-        ASSERT_TRUE(row) << row.error().what();
-        auto flow = as<FlowLayout>(*row);
-        ASSERT_TRUE(flow);
-        auto first = flow->require_child("first");
-        auto middle = flow->require_child("middle");
-        auto last = flow->require_child("last");
-        ASSERT_TRUE(first && middle && last);
-        (*first)->set_size({7, 8});
-        (*middle)->set_size({std::numeric_limits<int>::max() - 6, 2});
-        auto failed = flow->update(0);
-        ASSERT_FALSE(failed);
-        EXPECT_TRUE(failed.error().is<GuiException>()) << failed.error().what();
-        EXPECT_EQ((*first)->relative_position(), Vec2I(0, 6));
-        EXPECT_EQ((*middle)->relative_position(), Vec2I(4, 5));
-        EXPECT_EQ((*last)->relative_position(), Vec2I(9, 4));
-        EXPECT_EQ(flow->occupied_height(), 6);
+                      ASSERT_TRUE(spec);
+                      auto row = reader.make_single("row", *spec);
+                      ASSERT_TRUE(row) << row.error().what();
+                      auto flow = as<FlowLayout>(*row);
+                      ASSERT_TRUE(flow);
+                      auto first = flow->require_child("first");
+                      auto middle = flow->require_child("middle");
+                      auto last = flow->require_child("last");
+                      ASSERT_TRUE(first && middle && last);
+                      (*first)->set_size({7, 8});
+                      (*middle)->set_size({std::numeric_limits<int>::max() - 6, 2});
+                      auto failed = flow->update(0);
+                      ASSERT_FALSE(failed);
+                      EXPECT_TRUE(failed.error().is<GuiException>()) << failed.error().what();
+                      EXPECT_EQ((*first)->relative_position(), Vec2I(0, 6));
+                      EXPECT_EQ((*middle)->relative_position(), Vec2I(4, 5));
+                      EXPECT_EQ((*last)->relative_position(), Vec2I(9, 4));
+                      EXPECT_EQ(flow->occupied_height(), 6);
 
-        (*middle)->set_size({1, 2});
-        ASSERT_TRUE(flow->update(0));
-        EXPECT_EQ((*first)->relative_position(), Vec2I(0, 2));
-        EXPECT_EQ((*middle)->relative_position(), Vec2I(8, 8));
-        EXPECT_EQ((*last)->relative_position(), Vec2I(10, 4));
-        EXPECT_EQ(flow->occupied_height(), 8);
-    });
+                      (*middle)->set_size({1, 2});
+                      ASSERT_TRUE(flow->update(0));
+                      EXPECT_EQ((*first)->relative_position(), Vec2I(0, 2));
+                      EXPECT_EQ((*middle)->relative_position(), Vec2I(8, 8));
+                      EXPECT_EQ((*last)->relative_position(), Vec2I(10, 4));
+                      EXPECT_EQ(flow->occupied_height(), 8);
+                  });
 
 const GameTestRegistration FLOW_LUA(
     "FlowLayout", "LuaBatchesImagesAndStopsBeforePlacementOnChildFailure", [](GameTest& fixture) {
@@ -6946,8 +6961,10 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     EXPECT_EQ(click(point), true);
     EXPECT_EQ(click(point + Vec2I(40, 0)), false);
     volatile std::uint32_t infinityBits{0x7f800000u};
-    EXPECT_EQ(grid.send_event(MouseButtonDownEvent{
-                  MouseButton::Left, {std::bit_cast<float>(infinityBits | 0x400000u), 0}}), false);
+    EXPECT_EQ(grid.send_event(
+                  MouseButtonDownEvent{MouseButton::Left,
+                                       {std::bit_cast<float>(infinityBits | 0x400000u), 0}}),
+              false);
     EXPECT_FALSE(grid.update_all_item_slots(std::bit_cast<float>(std::uint32_t{infinityBits})));
     ASSERT_TRUE((*stack)->consume(1));
     ASSERT_TRUE(grid.update_item_state());
@@ -6995,7 +7012,8 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     auto empty = lua->eval<bool>("return #widget.itemGridItems('grid') == 0");
     ASSERT_TRUE(empty && *empty);
     ASSERT_TRUE(owner->add_child("23", std::make_shared<Widget>(**context)));
-    ASSERT_TRUE(owner->add_child("较长的控件路径用于测试名称借用", std::make_shared<Widget>(**context)));
+    ASSERT_TRUE(
+        owner->add_child("较长的控件路径用于测试名称借用", std::make_shared<Widget>(**context)));
     auto capacities = lua->eval<bool>(R"LUA(
         widget.setPosition(23, {4, 7})
         assert(widget.getPosition("23")[1] == 4)
@@ -7023,8 +7041,8 @@ void exercise_offset_grid(GameTest& fixture, Application const& application) {
     ASSERT_TRUE((*standalone)->render((*standalone)->screen_bound_rect()));
     EXPECT_FALSE(renderer.immediate_primitives().empty());
     auto small = std::make_shared<ItemBag>(root, 1);
-    auto invalid = ItemGridWidget::create(**context, small, {2, 1}, {40, 40},
-                                          "relative-slot.png", 1);
+    auto invalid =
+        ItemGridWidget::create(**context, small, {2, 1}, {40, 40}, "relative-slot.png", 1);
     ASSERT_TRUE(invalid);
     std::expected<void, StarException> rebound;
     EXPECT_NONFATAL_FAILURE(rebound = (*invalid)->set_item_bag(bag),
@@ -7106,8 +7124,9 @@ void exercise_label_layout(GameTest& fixture, Application const& application) {
     style.shadow = Vec4B::filled(0);
     auto checkPrefix = [&] {
         ASSERT_TRUE(gui.set_text_style(style));
-        auto measured = gui.determine_interface_text_size(
-            "ii", {Vec2F{}, HorizontalAnchor::RightAnchor, VerticalAnchor::TopAnchor});
+        auto measured =
+            gui.determine_interface_text_size("ii", {Vec2F{}, HorizontalAnchor::RightAnchor,
+                                                     VerticalAnchor::TopAnchor});
         ASSERT_TRUE(measured) << measured.error().what();
         auto const bounds = RectI(*measured).translated({160, 80});
         EXPECT_EQ(label->relative_bound_rect(), bounds);
@@ -7150,9 +7169,10 @@ void exercise_label_layout(GameTest& fixture, Application const& application) {
     checkPrefix();
 }
 
-const GameTestRegistration LABEL_LAYOUT(
-    "LabelWidget", "ExplicitSizeFractionalScaleAndStyledReveal",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_label_layout); });
+const GameTestRegistration LABEL_LAYOUT("LabelWidget", "ExplicitSizeFractionalScaleAndStyledReveal",
+                                        [](GameTest& fixture) {
+                                            run_surface_scenario(fixture, exercise_label_layout);
+                                        });
 
 void exercise_label_recovery(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
@@ -7183,7 +7203,8 @@ void exercise_label_recovery(GameTest& fixture, Application const& application) 
     auto const before = label.relative_bound_rect();
     style.font = "unifont";
     ASSERT_TRUE(gui.set_text_style(style));
-    TextPositioning const origin{Vec2F{}, HorizontalAnchor::LeftAnchor, VerticalAnchor::BottomAnchor};
+    TextPositioning const origin{Vec2F{}, HorizontalAnchor::LeftAnchor,
+                                 VerticalAnchor::BottomAnchor};
     auto expected = gui.determine_interface_text_size("ii", origin);
     auto replacement = gui.determine_interface_text_size("W", origin);
     ASSERT_TRUE(expected && replacement);
@@ -7202,12 +7223,10 @@ void exercise_label_recovery(GameTest& fixture, Application const& application) 
     EXPECT_EQ(label.relative_bound_rect(), before);
     EXPECT_EQ(label.size(), before.size());
 
-    // Retry the same text without a second root notification. The original style,
-    // anchors and visible prefix must all survive the rejected changes.
+    // Retry the same text after repair. The original style, anchors and visible
+    // prefix must all survive the rejected changes.
     ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"unifont"}})"), patch));
-    auto assets = root.assets();
-    ASSERT_TRUE(assets);
-    (*assets)->hot_reload();
+    ASSERT_TRUE(root.hot_reload());
     auto retry = label.set_text("iii");
     ASSERT_TRUE(retry) << retry.error().what();
     EXPECT_EQ(label.relative_bound_rect(), RectI(*expected));
@@ -7218,9 +7237,10 @@ void exercise_label_recovery(GameTest& fixture, Application const& application) 
     EXPECT_EQ(label.relative_bound_rect(), RectI(*replacement));
 }
 
-const GameTestRegistration LABEL_RECOVERY(
-    "LabelWidget", "RejectedChangesAndFontReloadRetry",
-    [](GameTest& fixture) { run_surface_scenario(fixture, exercise_label_recovery); });
+const GameTestRegistration
+    LABEL_RECOVERY("LabelWidget", "RejectedChangesAndFontReloadRetry", [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_label_recovery);
+    });
 
 void exercise_widget_anchors(GameTest& fixture, Application const& application) {
     auto directory = File::temporary_directory(fixture.root().random());
@@ -7361,9 +7381,7 @@ void exercise_widget_anchors(GameTest& fixture, Application const& application) 
     EXPECT_EQ((*nameLabel)->text(), "Longer name");
     EXPECT_EQ((*nameLabel)->size(), previousNameSize);
     ASSERT_TRUE(File::write_file(String("{}"), patch));
-    auto assets = root.assets();
-    ASSERT_TRUE(assets);
-    (*assets)->hot_reload();  // No second notification to the widget.
+    ASSERT_TRUE(root.hot_reload());
     auto recovered = (*plate)->render(edge);
     ASSERT_TRUE(recovered) << recovered.error().what();
     EXPECT_EQ((*nameLabel)->text(), "A");
@@ -7436,8 +7454,8 @@ void exercise_stale_character_selection(GameTest& fixture, Application const& ap
             selected = player;
             return {};
         },
-        [&](Uuid uuid, PlayerStorage::StoredPlayerSnapshot snapshot)
-            -> std::expected<void, StarException> {
+        [&](Uuid uuid,
+            PlayerStorage::StoredPlayerSnapshot snapshot) -> std::expected<void, StarException> {
             ++deleteRequests;
             EXPECT_EQ(uuid, *removedId);
             EXPECT_EQ(snapshot, *displayed);
@@ -7582,8 +7600,8 @@ void exercise_character_preview_revisions(GameTest& fixture, Application const& 
             selected = player;
             return {};
         },
-        [&](Uuid uuid, PlayerStorage::StoredPlayerSnapshot snapshot)
-            -> std::expected<void, StarException> {
+        [&](Uuid uuid,
+            PlayerStorage::StoredPlayerSnapshot snapshot) -> std::expected<void, StarException> {
             fixture.check((*storage)->player_snapshot(uuid) == snapshot,
                           "delete targets the displayed save revision");
             deleted.push_back(uuid);
@@ -7707,59 +7725,60 @@ const GameTestRegistration CHARACTER_PREVIEW_REVISIONS(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_character_preview_revisions); });
 #endif
 
-const GameTestRegistration STACK_TRANSITION(
-    "StackWidget", "FailedSelectionRestoresPageAndHiddenUpdatesAreOptIn", [](GameTest& fixture) {
-        auto context = text_editor_context(fixture);
-        ASSERT_TRUE(context);
-        struct Page final : Widget {
-            using Widget::Widget;
-            int updates{};
-            bool fail{};
-            std::function<void()> onHide;
-            std::expected<void, StarException> update(float) override {
-                ++updates;
-                return {};
-            }
-            std::expected<void, StarException> show() override {
-                auto shown = Widget::show();
-                if (fail)
-                    return std::unexpected(GuiException("Page rejected"));
-                return shown;
-            }
-            std::expected<void, StarException> hide() override {
-                if (onHide)
-                    onHide();
-                return Widget::hide();
-            }
-        };
-        StackWidget pages(**context);
-        auto first = std::make_shared<Page>(**context);
-        auto next = std::make_shared<Page>(**context);
-        ASSERT_TRUE(pages.add_child("first", first));
-        ASSERT_TRUE(pages.add_child("next", next));
-        ASSERT_TRUE(pages.update(0));
-        EXPECT_EQ(next->updates, 1);
-        pages.set_pause_hidden_pages(true);
-        ASSERT_TRUE(pages.update(0));
-        EXPECT_EQ(next->updates, 1);
-        EXPECT_EQ(first->updates, 2);
-        next->fail = true;
-        EXPECT_FALSE(pages.show_page("next"));
-        EXPECT_TRUE(first->visibility());
-        EXPECT_FALSE(next->visibility());
-        next->fail = false;
-        first->onHide = [&] {
-            EXPECT_FALSE(pages.show_page(0));
-            EXPECT_TRUE(pages.remove_child("next"));
-        };
-        EXPECT_FALSE(pages.show_page("next"));
-        EXPECT_TRUE(first->visibility());
-        EXPECT_FALSE(next->parent());
-        first->onHide = {};
-        ASSERT_TRUE(pages.add_child("next", next));
-        ASSERT_TRUE(pages.show_page(1));
-        EXPECT_TRUE(next->visibility());
-    });
+const GameTestRegistration
+    STACK_TRANSITION("StackWidget", "FailedSelectionRestoresPageAndHiddenUpdatesAreOptIn",
+                     [](GameTest& fixture) {
+                         auto context = text_editor_context(fixture);
+                         ASSERT_TRUE(context);
+                         struct Page final : Widget {
+                             using Widget::Widget;
+                             int updates{};
+                             bool fail{};
+                             std::function<void()> onHide;
+                             std::expected<void, StarException> update(float) override {
+                                 ++updates;
+                                 return {};
+                             }
+                             std::expected<void, StarException> show() override {
+                                 auto shown = Widget::show();
+                                 if (fail)
+                                     return std::unexpected(GuiException("Page rejected"));
+                                 return shown;
+                             }
+                             std::expected<void, StarException> hide() override {
+                                 if (onHide)
+                                     onHide();
+                                 return Widget::hide();
+                             }
+                         };
+                         StackWidget pages(**context);
+                         auto first = std::make_shared<Page>(**context);
+                         auto next = std::make_shared<Page>(**context);
+                         ASSERT_TRUE(pages.add_child("first", first));
+                         ASSERT_TRUE(pages.add_child("next", next));
+                         ASSERT_TRUE(pages.update(0));
+                         EXPECT_EQ(next->updates, 1);
+                         pages.set_pause_hidden_pages(true);
+                         ASSERT_TRUE(pages.update(0));
+                         EXPECT_EQ(next->updates, 1);
+                         EXPECT_EQ(first->updates, 2);
+                         next->fail = true;
+                         EXPECT_FALSE(pages.show_page("next"));
+                         EXPECT_TRUE(first->visibility());
+                         EXPECT_FALSE(next->visibility());
+                         next->fail = false;
+                         first->onHide = [&] {
+                             EXPECT_FALSE(pages.show_page(0));
+                             EXPECT_TRUE(pages.remove_child("next"));
+                         };
+                         EXPECT_FALSE(pages.show_page("next"));
+                         EXPECT_TRUE(first->visibility());
+                         EXPECT_FALSE(next->parent());
+                         first->onHide = {};
+                         ASSERT_TRUE(pages.add_child("next", next));
+                         ASSERT_TRUE(pages.show_page(1));
+                         EXPECT_TRUE(next->visibility());
+                     });
 
 const GameTestRegistration
     STACK_PAGE_VISIBILITY("StackWidget", "PageSelectionPreservesVisibleChild",
@@ -8154,7 +8173,7 @@ const GameTestRegistration REPLACE_FIXED_FONTS(
     });
 
 const GameTestRegistration TEXT_FONT_RELOAD_RETRY(
-    "TextPainter", "RetriesFailedFontReloadWithoutAnotherRootNotification", [](GameTest& fixture) {
+    "TextPainter", "RetriesFailedFontReloadAcrossPublications", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -8172,8 +8191,6 @@ const GameTestRegistration TEXT_FONT_RELOAD_RETRY(
                                                  "font-reload.config");
         ASSERT_TRUE(owned) << owned.error().what();
         auto& root = **owned;
-        auto assets = root.assets();
-        ASSERT_TRUE(assets);
         auto painter = TextPainter::create(root, {}, {});
         ASSERT_TRUE(painter) << painter.error().what();
         (*painter)->set_font_size(32);
@@ -8183,31 +8200,47 @@ const GameTestRegistration TEXT_FONT_RELOAD_RETRY(
         ASSERT_TRUE(after);
         ASSERT_NE(*before, *after);
 
+        auto old = root.content().capture();
+        auto revision = (*painter)->font_revision();
+        ASSERT_TRUE(revision);
         ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"missing"}})"), patch));
-        ASSERT_TRUE(root.hot_reload());
+        {
+            auto binding = old.bind();
+            ASSERT_TRUE(root.hot_reload());
+            EXPECT_EQ((*painter)->glyph_width(U'i').value_or(-1), *before);
+            EXPECT_EQ((*painter)->font_revision().value_or(0), *revision);
+        }
         EXPECT_FALSE((*painter)->glyph_width(U'i'));
         EXPECT_FALSE((*painter)->determine_text_size("i", {}));
+        {
+            auto binding = old.bind();
+            EXPECT_EQ((*painter)->font_revision().value_or(0), *revision);
+        }
 
-        // Invalidate only the underlying assets; the painter gets no new notification.
         ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":false}})"), patch));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         EXPECT_FALSE((*painter)->string_width("i"));
         ASSERT_TRUE(File::write_file(String(R"({"font":{"defaultFont":"replacement"}})"), patch));
         ASSERT_TRUE(File::write_file(String("invalid font"), face));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         EXPECT_FALSE((*painter)->determine_line_size("i", {}));
         ASSERT_TRUE(File::write_file(**replacement, face));
         ASSERT_TRUE(File::write_file(
             String(
                 R"({"font":{"defaultFont":"replacement","replacement":{"alphaThreshold":256}}})"),
             patch));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         EXPECT_FALSE((*painter)->glyph_width(U'i'));
         ASSERT_TRUE(File::write_file(
             String(
                 R"({"font":{"defaultFont":"replacement","replacement":{"alphaThreshold":255}}})"),
             patch));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
+        EXPECT_EQ((*painter)->glyph_width(U'i').value_or(-1), *after);
+        {
+            auto binding = old.bind();
+            EXPECT_EQ((*painter)->glyph_width(U'i').value_or(-1), *before);
+        }
         EXPECT_EQ((*painter)->glyph_width(U'i').value_or(-1), *after);
     });
 
@@ -8643,9 +8676,7 @@ void exercise_gui_cursor_reload(GameTest& fixture, Application const& applicatio
 
     // The same ID, scale and hotspot no longer fit the reloaded image.
     ASSERT_TRUE(writeCursor({3, 8}));
-    auto assets = root.assets();
-    ASSERT_TRUE(assets);
-    (*assets)->hot_reload();
+    ASSERT_TRUE(root.hot_reload());
     hardware({4, 2}, 1, false);
     hardware({2, 2}, 1, true);
 }
@@ -9007,9 +9038,7 @@ const GameTestRegistration TEXT_EDITOR_LEGACY(
         EXPECT_EQ(editor.send_event(KeyDownEvent{Key::Return, KeyMod::NoMod}), false);
 
         TextBoxWidget::Batch batch;
-        auto make = [&] {
-            return TextBoxWidget::create(**context, "", "", {}, std::ref(batch));
-        };
+        auto make = [&] { return TextBoxWidget::create(**context, "", "", {}, std::ref(batch)); };
         auto first = make();
         ASSERT_TRUE(first);
         auto size = (*first)->size();
@@ -9702,21 +9731,21 @@ void exercise_canvas_rebinding(MainInterface& interface, Application const& appl
 }
 
 const GameTestRegistration CANVAS_REBINDING(
-    "CanvasWidget", "RebindingInterfaceCanvasUpdatesSizeImmediately",
-    [](GameTest& fixture) {
+    "CanvasWidget", "RebindingInterfaceCanvasUpdatesSizeImmediately", [](GameTest& fixture) {
         run_surface_scenario(fixture, exercise_main_interface<exercise_canvas_rebinding>);
     });
 
 void exercise_pane_instances(MainInterface& ui, Application const&) {
     auto& panes = ui.pane_manager();
     String const id = "instanceProbe";
-    Json config = JsonObject{{"gui", JsonObject{}}, {"size", JsonArray{24, 16}},
+    Json config = JsonObject{{"gui", JsonObject{}},
+                             {"size", JsonArray{24, 16}},
                              {"paneLayer", "ModalWindow"}};
     ASSERT_TRUE(ui.create_pane(id, config, "ModalWindow"));
     auto original = ui.find_registered_pane(id);
     ASSERT_TRUE(original && *original);
-    auto replace = [&ui, id, config](std::shared_ptr<Pane> const&)
-        -> std::expected<void, StarException> {
+    auto replace = [&ui, id,
+                    config](std::shared_ptr<Pane> const&) -> std::expected<void, StarException> {
         if (auto removed = ui.destroy_pane(id); !removed)
             return removed;
         if (auto created = ui.create_pane(id, config, "ModalWindow"); !created)
@@ -9740,7 +9769,8 @@ void exercise_pane_instances(MainInterface& ui, Application const&) {
     ASSERT_TRUE(panes.dismiss_pane(*original));
     ASSERT_TRUE(ui.destroy_pane(id));
 
-    ASSERT_TRUE(ui.handle_interact_action({InteractActionType::ScriptPane, NULL_ENTITY_ID, config}));
+    ASSERT_TRUE(
+        ui.handle_interact_action({InteractActionType::ScriptPane, NULL_ENTITY_ID, config}));
     auto hidden = panes.top_pane({PaneLayer::ModalWindow});
     ASSERT_TRUE(hidden);
     Vec2I const position{9, 13};
@@ -10475,8 +10505,8 @@ const GameTestRegistration GUI_READER_DEPTH(
         EXPECT_TRUE(parent->require_child<Widget>(leafPath + "leaf"));
     });
 
-const GameTestRegistration GUI_READER_NESTED(
-    "GuiReader", "NestedFocusAndInvalidSiblings", [](GameTest& fixture) {
+const GameTestRegistration
+    GUI_READER_NESTED("GuiReader", "NestedFocusAndInvalidSiblings", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
         ASSERT_TRUE(context);
         auto pane = Pane::create(**context);
@@ -10496,12 +10526,12 @@ const GameTestRegistration GUI_READER_NESTED(
             EXPECT_EQ((*pane)->num_children(), 1u);
             EXPECT_EQ((*field)->has_focus(), true);
         }
-        constexpr int low = std::numeric_limits<int>::min();
+        constexpr int LOW = std::numeric_limits<int>::min();
         for (auto spec : {JsonObject{{"type", "widget"}, {"zlevel", 1e100}},
                           JsonObject{{"type", "widget"}, {"position", JsonArray{0, 4294967296.0}}},
-                          JsonObject{{"type", "widget"}, {"rect", JsonArray{low, 0, 1, 1}}},
-                          JsonObject{{"type", "widget"}, {"rect", JsonArray{JsonArray{low, 0},
-                                                                             JsonArray{0, 1}}}}})
+                          JsonObject{{"type", "widget"}, {"rect", JsonArray{LOW, 0, 1, 1}}},
+                          JsonObject{{"type", "widget"},
+                                     {"rect", JsonArray{JsonArray{LOW, 0}, JsonArray{0, 1}}}}})
             EXPECT_FALSE(reader.make_single("bad", spec));
     });
 
@@ -10609,38 +10639,39 @@ const GameTestRegistration SCRIPT_PANE_ESTABLISHED_BOUNDS(
         EXPECT_EQ((*pane)->size(), (Vec2I{128, 90}));
     });
 
-const GameTestRegistration PANE_FOCUS_TRANSFER(
-    "Pane", "DetachedSubtreeCannotReceiveInputFromFormerPane", [](GameTest& fixture) {
-        auto context = text_editor_context(fixture);
-        ASSERT_TRUE(context);
-        auto first = Pane::create(**context);
-        auto second = Pane::create(**context);
-        auto group = std::make_shared<Widget>(**context);
-        auto editor = text_editor(**context, "");
-        ASSERT_TRUE(first && second && editor);
-        (*editor)->set_editor_rendering(false);
-        ASSERT_TRUE((*first)->displayed() && (*second)->displayed());
-        ASSERT_TRUE((*first)->add_child("group", group));
-        ASSERT_TRUE(group->add_child("editor", *editor));
-        ASSERT_TRUE((*editor)->focus());
-        ASSERT_EQ((*first)->send_event(TextInputEvent{"A"}), true);
+const GameTestRegistration
+    PANE_FOCUS_TRANSFER("Pane", "DetachedSubtreeCannotReceiveInputFromFormerPane",
+                        [](GameTest& fixture) {
+                            auto context = text_editor_context(fixture);
+                            ASSERT_TRUE(context);
+                            auto first = Pane::create(**context);
+                            auto second = Pane::create(**context);
+                            auto group = std::make_shared<Widget>(**context);
+                            auto editor = text_editor(**context, "");
+                            ASSERT_TRUE(first && second && editor);
+                            (*editor)->set_editor_rendering(false);
+                            ASSERT_TRUE((*first)->displayed() && (*second)->displayed());
+                            ASSERT_TRUE((*first)->add_child("group", group));
+                            ASSERT_TRUE(group->add_child("editor", *editor));
+                            ASSERT_TRUE((*editor)->focus());
+                            ASSERT_EQ((*first)->send_event(TextInputEvent{"A"}), true);
 
-        ASSERT_TRUE((*second)->add_child("moved", group));
-        ASSERT_TRUE((*editor)->focus());
-        EXPECT_EQ((*first)->send_event(TextInputEvent{"B"}), false);
-        EXPECT_EQ((*second)->send_event(TextInputEvent{"C"}), true);
-        EXPECT_EQ((*editor)->get_text(), "AC");
+                            ASSERT_TRUE((*second)->add_child("moved", group));
+                            ASSERT_TRUE((*editor)->focus());
+                            EXPECT_EQ((*first)->send_event(TextInputEvent{"B"}), false);
+                            EXPECT_EQ((*second)->send_event(TextInputEvent{"C"}), true);
+                            EXPECT_EQ((*editor)->get_text(), "AC");
 
-        group->remove_all_children();
-        EXPECT_EQ((*second)->send_event(TextInputEvent{"D"}), false);
-        EXPECT_EQ((*editor)->get_text(), "AC");
-        std::weak_ptr<Widget> lifetime = *editor;
-        editor->reset();
-        EXPECT_TRUE(lifetime.expired());
-    });
+                            group->remove_all_children();
+                            EXPECT_EQ((*second)->send_event(TextInputEvent{"D"}), false);
+                            EXPECT_EQ((*editor)->get_text(), "AC");
+                            std::weak_ptr<Widget> lifetime = *editor;
+                            editor->reset();
+                            EXPECT_TRUE(lifetime.expired());
+                        });
 
-const GameTestRegistration PANE_REENTRANT_FOCUS(
-    "Pane", "BlurCallbackCanRedirectFocus", [](GameTest& fixture) {
+const GameTestRegistration
+    PANE_REENTRANT_FOCUS("Pane", "BlurCallbackCanRedirectFocus", [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
         ASSERT_TRUE(context);
         auto pane = Pane::create(**context);
@@ -10672,7 +10703,8 @@ const GameTestRegistration PANE_UPDATE_MUTATION(
     "Pane", "UpdateSkipsRemovedChildrenAndDefersInsertions", [](GameTest& fixture) {
         struct UpdatingChild final : Widget {
             UpdatingChild(GuiContext& context, WidgetCallbackFunc callback)
-                : Widget(context), callback_(std::move(callback)) {}
+                : Widget(context),
+                  callback_(std::move(callback)) {}
             std::expected<void, StarException> update(float) override {
                 return callback_(*this);
             }
@@ -10692,7 +10724,8 @@ const GameTestRegistration PANE_UPDATE_MUTATION(
             EXPECT_TRUE((*pane)->remove_child(self));
             EXPECT_TRUE((*pane)->remove_child("B"));
             order += self.name().utf8();
-            return (*pane)->add_child_at("D", std::make_shared<UpdatingChild>(**context, record), 0);
+            return (*pane)->add_child_at("D", std::make_shared<UpdatingChild>(**context, record),
+                                         0);
         };
         ASSERT_TRUE((*pane)->add_child("A", std::make_shared<UpdatingChild>(**context, mutate)));
         ASSERT_TRUE((*pane)->add_child("B", std::make_shared<UpdatingChild>(**context, record)));
@@ -10711,18 +10744,19 @@ const GameTestRegistration TITLE_REGISTERED_TRANSITION(
             auto& root = game.root();
             auto config = root.configuration();
             ASSERT_TRUE(config);
-            for (auto const& [name, value] : JsonObject{{"bindings", JsonObject{}},
-                                                        {"instrumentVol", 100},
-                                                        {"sfxVol", 100},
-                                                        {"musicVol", 100},
-                                                        {"tutorialMessages", true},
-                                                        {"allowAssetsMismatch", false},
-                                                        {"fullscreenResolution", JsonArray{800, 600}},
-                                                        {"fullscreen", false},
-                                                        {"borderless", false},
-                                                        {"speechBubbles", true},
-                                                        {"interactiveHighlight", true},
-                                                        {"monochromeLighting", false}})
+            for (auto const& [name, value] :
+                 JsonObject{{"bindings", JsonObject{}},
+                            {"instrumentVol", 100},
+                            {"sfxVol", 100},
+                            {"musicVol", 100},
+                            {"tutorialMessages", true},
+                            {"allowAssetsMismatch", false},
+                            {"fullscreenResolution", JsonArray{800, 600}},
+                            {"fullscreen", false},
+                            {"borderless", false},
+                            {"speechBubbles", true},
+                            {"interactiveHighlight", true},
+                            {"monochromeLighting", false}})
                 ASSERT_TRUE((*config)->set(name, value));
             auto input = Input::create(root);
             auto voice = Voice::create(root, application.app_controller());
@@ -10761,7 +10795,8 @@ const GameTestRegistration TITLE_REGISTERED_TRANSITION(
 #endif
 
 const GameTestRegistration REGISTERED_REPLACE(
-    "RegisteredPaneManager", "ReplaceRetriesAndProtectsReentrantRegistration", [](GameTest& fixture) {
+    "RegisteredPaneManager", "ReplaceRetriesAndProtectsReentrantRegistration",
+    [](GameTest& fixture) {
         auto context = text_editor_context(fixture);
         ASSERT_TRUE(context);
         RegisteredPaneManager<unsigned> manager(**context);
@@ -10773,14 +10808,16 @@ const GameTestRegistration REGISTERED_REPLACE(
         EXPECT_FALSE(manager.register_pane(1, PaneLayer::Hud, {}));
         EXPECT_FALSE(manager.registered_pane(1));
         ASSERT_TRUE(manager.register_pane(1, PaneLayer::Hud, *old,
-            [](auto const&) -> std::expected<void, StarException> {
-                return std::unexpected(GuiException("Dismiss failed"));
-            }));
+                                          [](auto const&) -> std::expected<void, StarException> {
+                                              return std::unexpected(
+                                                  GuiException("Dismiss failed"));
+                                          }));
         ASSERT_EQ(manager.display_registered_pane(1), true);
         EXPECT_FALSE(manager.replace_pane(1, PaneLayer::Window, *next));
         EXPECT_EQ(manager.registered_pane(1), *old);
-        ASSERT_TRUE(manager.replace_pane(1, PaneLayer::Window, *next,
-            [&](auto const& pane) { return manager.replace_pane(1, PaneLayer::Hud, pane); }));
+        ASSERT_TRUE(manager.replace_pane(1, PaneLayer::Window, *next, [&](auto const& pane) {
+            return manager.replace_pane(1, PaneLayer::Hud, pane);
+        }));
         ASSERT_EQ(manager.display_registered_pane(1), true);
         EXPECT_FALSE(manager.replace_pane(1, PaneLayer::Window, *old));
         EXPECT_EQ(manager.registered_pane(1), *next);
@@ -10799,7 +10836,8 @@ const GameTestRegistration REGISTERED_PANE_TOGGLE(
         (*pane)->set_anchor(PaneAnchor::BottomLeft);
         std::string const key{"registered-pane-with-a-long-string-key"};
         unsigned dismissed{};
-        auto notify = [&](std::shared_ptr<Pane> const& closed) -> std::expected<void, StarException> {
+        auto notify =
+            [&](std::shared_ptr<Pane> const& closed) -> std::expected<void, StarException> {
             EXPECT_EQ(closed, *pane);
             ++dismissed;
             return {};
@@ -10832,7 +10870,8 @@ const GameTestRegistration REGISTERED_PANE_BATCH(
             unsigned peer{};
             std::shared_ptr<Pane> replacement;
             // Whichever key is visited first, its callback removes the other.
-            auto close = [&](std::shared_ptr<Pane> const& pane) -> std::expected<void, StarException> {
+            auto close =
+                [&](std::shared_ptr<Pane> const& pane) -> std::expected<void, StarException> {
                 if (++dismissed != 1)
                     return {};
                 auto removed = manager.deregister_pane(peer);
@@ -10855,11 +10894,11 @@ const GameTestRegistration REGISTERED_PANE_BATCH(
                 ASSERT_TRUE(pane);
                 (*pane)->set_anchor(PaneAnchor::BottomLeft);
                 ASSERT_TRUE(manager.register_pane(id, PaneLayer::Window, *pane,
-                    [&, id](std::shared_ptr<Pane> const& closed) {
-                        if (!dismissed)
-                            peer = 1 - id;
-                        return close(closed);
-                    }));
+                                                  [&, id](std::shared_ptr<Pane> const& closed) {
+                                                      if (!dismissed)
+                                                          peer = 1 - id;
+                                                      return close(closed);
+                                                  }));
                 ASSERT_EQ(manager.display_registered_pane(id), true);
             }
             auto result = manager.deregister_all_panes();
@@ -10892,7 +10931,8 @@ const GameTestRegistration REGISTERED_PANE_BATCH_ERROR(
         }
         auto failed = manager.deregister_all_panes();
         ASSERT_FALSE(failed);
-        EXPECT_TRUE(std::string_view(failed.error().what()).contains("registration dismissal failed"));
+        EXPECT_TRUE(
+            std::string_view(failed.error().what()).contains("registration dismissal failed"));
         EXPECT_EQ(dismissed, 1u);
         EXPECT_TRUE(manager.top_pane());
         ASSERT_TRUE(manager.deregister_all_panes());
@@ -10907,10 +10947,12 @@ const GameTestRegistration PANE_MODAL_CAPTURE(
         ASSERT_TRUE(context);
         auto configuration = fixture.root().configuration();
         ASSERT_TRUE(configuration);
-        ASSERT_TRUE((*configuration)->set(
-            "bindings", JsonObject{{"GuiClose", JsonArray{JsonObject{{"type", "key"},
-                                                                     {"value", "Esc"},
-                                                                     {"mods", JsonArray{}}}}}}));
+        ASSERT_TRUE(
+            (*configuration)
+                ->set("bindings",
+                      JsonObject{{"GuiClose", JsonArray{JsonObject{{"type", "key"},
+                                                                   {"value", "Esc"},
+                                                                   {"mods", JsonArray{}}}}}}));
         ASSERT_TRUE((*context)->refresh_keybindings());
         PaneManager manager(**context);
         auto window = Pane::create(**context);
@@ -11004,7 +11046,8 @@ const GameTestRegistration PANE_MODAL_DRAG(
         EXPECT_EQ(manager.send_input_event(MouseMoveEvent{{}, {8, 10}}), false);
         EXPECT_EQ((*window)->relative_position(), Vec2I());
 
-        ASSERT_EQ(manager.send_input_event(MouseButtonDownEvent{MouseButton::Left, {24, 24}}), true);
+        ASSERT_EQ(manager.send_input_event(MouseButtonDownEvent{MouseButton::Left, {24, 24}}),
+                  true);
         ASSERT_TRUE((*modal)->drag_active());
         ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, *front));
         EXPECT_FALSE((*modal)->drag_active());
@@ -11097,10 +11140,12 @@ const GameTestRegistration PANE_REENTRANT_CLOSE(
         ASSERT_TRUE(context);
         auto configuration = fixture.root().configuration();
         ASSERT_TRUE(configuration);
-        ASSERT_TRUE((*configuration)->set(
-            "bindings", JsonObject{{"GuiClose", JsonArray{JsonObject{{"type", "key"},
-                                                                     {"value", "Esc"},
-                                                                     {"mods", JsonArray{}}}}}}));
+        ASSERT_TRUE(
+            (*configuration)
+                ->set("bindings",
+                      JsonObject{{"GuiClose", JsonArray{JsonObject{{"type", "key"},
+                                                                   {"value", "Esc"},
+                                                                   {"mods", JsonArray{}}}}}}));
         ASSERT_TRUE((*context)->refresh_keybindings());
         PaneManager manager(**context);
         auto window = Pane::create(**context);
@@ -11128,12 +11173,13 @@ const GameTestRegistration PANE_REENTRANT_CLOSE(
         EXPECT_EQ(closed, 1u);
     });
 
-const GameTestRegistration PANE_LUA_SOUNDS(
-    "Pane", "StopAllSoundsReportsOnlyMatchingPlayback", [](GameTest& fixture) {
+const GameTestRegistration
+    PANE_LUA_SOUNDS("Pane", "StopAllSoundsReportsOnlyMatchingPlayback", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto configuration = root.configuration();
         ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
-        auto context = GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), {});
+        auto context =
+            GuiContext::create(root, std::make_shared<Mixer>(root.logger(), 44100, 2), {});
         ASSERT_TRUE(context);
         auto pane = Pane::create(**context);
         ASSERT_TRUE(pane && (*pane)->displayed());
@@ -11230,8 +11276,7 @@ void exercise_pane_manager_layout(GameTest& fixture, Application const& applicat
     EXPECT_EQ((*added)->position(), Vec2I(29, 12));
     ASSERT_TRUE(manager.render());
     EXPECT_EQ((*added)->position(), Vec2I(29, 12));
-    EXPECT_FALSE(manager.bring_pane_adjacent(*existing, *added,
-                                            std::numeric_limits<float>::max()));
+    EXPECT_FALSE(manager.bring_pane_adjacent(*existing, *added, std::numeric_limits<float>::max()));
     EXPECT_EQ((*added)->position(), Vec2I(29, 12));
     bounds = gui.window_interface_size();
     ASSERT_TRUE(bounds);
@@ -11299,9 +11344,10 @@ void exercise_pane_input_and_clip(GameTest& fixture, Application const& applicat
     ASSERT_TRUE((*front)->in_member(center) && (*back)->in_member(center));
     auto pixel = Vec2F(center) * (*context)->interface_scale();
     volatile std::uint32_t infinityBits{0x7f800000u};
-    for (float x : {std::bit_cast<float>(infinityBits | 0x400000u),
-                    std::numeric_limits<float>::max()}) {
-        EXPECT_EQ((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, {x, pixel[1]}}), false);
+    for (float x :
+         {std::bit_cast<float>(infinityBits | 0x400000u), std::numeric_limits<float>::max()}) {
+        EXPECT_EQ((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, {x, pixel[1]}}),
+                  false);
         EXPECT_FALSE((*pane)->drag_active());
     }
     ASSERT_EQ((*pane)->send_event(MouseButtonDownEvent{MouseButton::Left, pixel}), true);
@@ -11330,7 +11376,8 @@ void exercise_manager_tooltip(GameTest& fixture, Application const& application)
         "tooltipMouseoverRadius":1.4142135623730951,
         "tooltipMouseoverOffset":[4,-3],
         "tooltipMouseoverTime":1
-    })"), patch));
+    })"),
+                                 patch));
     auto root =
         create_private_overlay_root(fixture.root_settings(), *directory, overlay, "hover.config");
     ASSERT_TRUE(root) << root.error().what();
@@ -11437,8 +11484,9 @@ void exercise_manager_tooltip(GameTest& fixture, Application const& application)
     }
     ASSERT_TRUE(manager.dismiss_all_panes());
 
-    ASSERT_TRUE(File::write_file(
-        String(R"({"tooltipMouseoverRadius":-1,"tooltipMouseoverTime":1})"), patch));
+    ASSERT_TRUE(
+        File::write_file(String(R"({"tooltipMouseoverRadius":-1,"tooltipMouseoverTime":1})"),
+                         patch));
     ASSERT_TRUE((*root)->hot_reload());
     auto immediate = PaneManager::create(gui);
     ASSERT_TRUE(immediate);
@@ -13876,8 +13924,9 @@ const GameTestRegistration IMAGE_WIDGET_LIMITS(
         }
         EXPECT_FALSE(image.set_min_size({-1, 0}));
         EXPECT_FALSE(image.set_max_size({32, -1}));
-        EXPECT_FALSE(image.set_image(icon, {.scale = std::numeric_limits<float>::max(),
-                                            .maxSize = Vec2I::filled(std::numeric_limits<int>::max())}));
+        EXPECT_FALSE(
+            image.set_image(icon, {.scale = std::numeric_limits<float>::max(),
+                                   .maxSize = Vec2I::filled(std::numeric_limits<int>::max())}));
         EXPECT_EQ(image.size(), (Vec2I{12, 4}));
         image.set_size({1, 1});
         ASSERT_TRUE(image.set_image(strip));
@@ -13909,9 +13958,9 @@ void exercise_image_widget_projection(GameTest& fixture, Application const& appl
     image.set_position({10, 20});
     image.set_offset({3, -5});
     ASSERT_TRUE(image.set_drawables({*layer, mirrored}, {.scale = -2,
-                                                        .rotation = std::numbers::pi_v<float> / 2,
-                                                        .centered = true,
-                                                        .maxSize = {4, 100}}));
+                                                         .rotation = std::numbers::pi_v<float> / 2,
+                                                         .centered = true,
+                                                         .maxSize = {4, 100}}));
 
     // The union is centered at (6,4). After rotation and signed clamping, each
     // relative point (x,y) maps to (y,-x) at the physical origin (23,35).
@@ -15498,11 +15547,13 @@ const GameTestRegistration PANE_LOOP_LIFETIME(
         )LUA");
         ASSERT_TRUE(played) << played.error().what();
         ASSERT_TRUE((*pane)->dismissed());
-        auto remaining = lua->eval<bool>("return pane.stopAllSounds() and not pane.stopAllSounds()");
+        auto remaining =
+            lua->eval<bool>("return pane.stopAllSounds() and not pane.stopAllSounds()");
         ASSERT_TRUE(remaining) << remaining.error().what();
         EXPECT_TRUE(*remaining);
         ASSERT_TRUE((*pane)->displayed());
-        ASSERT_TRUE(lua->eval<bool>("pane.playSound('/sfx/interface/voice_on.ogg', -1); return true"));
+        ASSERT_TRUE(
+            lua->eval<bool>("pane.playSound('/sfx/interface/voice_on.ogg', -1); return true"));
         ASSERT_TRUE((*pane)->dismissed());
         auto stopped = lua->eval<bool>("return pane.stopAllSounds()");
         ASSERT_TRUE(stopped) << stopped.error().what();

@@ -5,6 +5,8 @@ import star.assets;
 import star.buffer;
 import star.casting;
 import star.collision_block;
+import star.color;
+import star.content_runtime;
 import star.drawable;
 import star.file;
 import star.format;
@@ -148,8 +150,8 @@ const GameTestRegistration MATERIAL_BRUSH_CACHE(
         EXPECT_EQ(area(2.0f, boundary), shifted);
 
         // The wider brush starts at the same tile; the radius still invalidates the entry.
-        List<Vec2I> const enlarged{
-            {-1, 1}, {-2, 1}, {-1, 2}, {-2, 2}, {-3, 1}, {-1, 3}, {-3, 2}, {-2, 3}, {-3, 3}};
+        List<Vec2I> const enlarged{{-1, 1}, {-2, 1}, {-1, 2}, {-2, 2}, {-3, 1},
+                                   {-1, 3}, {-3, 2}, {-2, 3}, {-3, 3}};
         EXPECT_EQ(area(2.25f, boundary), enlarged);
     });
 
@@ -386,10 +388,10 @@ const GameTestRegistration MATERIAL_PREVIEW(
           ]]]
         })json"));
         Buffer atlas;
-        ASSERT_TRUE(Image::filled({16, 8}, {13, 17, 19, 255})
-                        .write_png(fixture.root().logger(), atlas));
-        ASSERT_TRUE(File::write_file(atlas.take_data(),
-                                     File::relative_to(overlay, "previewatlas.png")));
+        ASSERT_TRUE(
+            Image::filled({16, 8}, {13, 17, 19, 255}).write_png(fixture.root().logger(), atlas));
+        ASSERT_TRUE(
+            File::write_file(atlas.take_data(), File::relative_to(overlay, "previewatlas.png")));
 
         auto stockMaterials = fixture.root().material_database();
         ASSERT_TRUE(stockMaterials) << stockMaterials.error().what();
@@ -438,7 +440,7 @@ const GameTestRegistration MATERIAL_PREVIEW(
             auto config = dirt->config.set("materialId", test.id);
             ASSERT_TRUE(config) << config.error().what();
             auto item = MaterialItem::create(**root, *config, dirt->directory,
-                                              JsonObject{{"materialHueShift", 90}});
+                                             JsonObject{{"materialHueShift", 90}});
             ASSERT_TRUE(item) << item.error().what();
 
             // Cold item cache with a real drawer, authored match graph and atlas.
@@ -446,23 +448,23 @@ const GameTestRegistration MATERIAL_PREVIEW(
             ASSERT_TRUE(first) << first.error().what();
             auto const& drawables = first->get();
             ASSERT_EQ(drawables.size(), 2);
-            auto crop_x = [&](Vec2I const& seed) {
+            auto cropX = [&](Vec2I const& seed) {
                 return (static_random_u32(seed[0], seed[1], static_cast<int>(test.layer), "main") %
                         4) *
                        4;
             };
             auto hue = material_hue_to_degrees((*item)->material_hue_shift());
-            auto image_path = [&](Vec2I const& seed, int cropY) {
-                auto cropX = crop_x(seed);
-                return Star::format("/previewatlas.png?crop={};{};{};{}?hueshift={}", cropX, cropY,
-                                    cropX + 4, cropY + 4, hue);
+            auto imagePath = [&](Vec2I const& seed, int cropY) {
+                auto x = cropX(seed);
+                return Star::format("/previewatlas.png?crop={};{};{};{}?hueshift={}", x, cropY,
+                                    x + 4, cropY + 4, hue);
             };
             for (std::size_t i = 0; i != drawables.size(); ++i) {
                 auto const& drawable = drawables[i];
                 ASSERT_TRUE(drawable.is_image());
                 auto cropY = i == 0 ? 4 : 0;
                 EXPECT_EQ(AssetPath::join(drawable.image_part().image),
-                          image_path(FIRST_POSITION, cropY));
+                          imagePath(FIRST_POSITION, cropY));
             }
             auto bounds = Drawable::bound_box_all(**metadata, drawables, true);
             ASSERT_TRUE(bounds) << bounds.error().what();
@@ -492,42 +494,63 @@ const GameTestRegistration MATERIAL_PREVIEW(
             // regression: both the tooltip and the drop can be the first caller.
             constexpr Vec2I TOOLTIP_POSITION{};
             constexpr std::array DROP_POSITIONS{FIRST_POSITION, Vec2I{-40, 17}, Vec2I{-41, 17},
-                                                 Vec2I{-42, 17}, Vec2I{-43, 17}};
+                                                Vec2I{-42, 17}, Vec2I{-43, 17}};
             auto drop = std::ranges::find_if(DROP_POSITIONS, [&](Vec2I const& seed) {
-                return crop_x(seed) != crop_x(TOOLTIP_POSITION);
+                return cropX(seed) != cropX(TOOLTIP_POSITION);
             });
             ASSERT_NE(drop, DROP_POSITIONS.end());
-            auto check_variant = [&](List<Drawable> const& preview, Vec2I const& seed) {
+            auto checkVariant = [&](List<Drawable> const& preview, Vec2I const& seed) {
                 ASSERT_EQ(preview.size(), 2);
                 ASSERT_TRUE(preview.front().is_image());
-                EXPECT_EQ(AssetPath::join(preview.front().image_part().image), image_path(seed, 4));
+                EXPECT_EQ(AssetPath::join(preview.front().image_part().image), imagePath(seed, 4));
             };
             auto droppedFirst = (*item)->generated_preview(std::ref(**drawer), *drop);
             ASSERT_TRUE(droppedFirst) << droppedFirst.error().what();
-            check_variant(droppedFirst->get(), *drop);
+            checkVariant(droppedFirst->get(), *drop);
             auto clonedItem = (*item)->clone();
             ASSERT_TRUE(clonedItem) << clonedItem.error().what();
             auto clone = as_ref<MaterialItem>(**clonedItem);
             ASSERT_TRUE(clone);
             auto cloneTooltip = clone->get().preview(std::ref(**drawer));
             ASSERT_TRUE(cloneTooltip) << cloneTooltip.error().what();
-            check_variant(*cloneTooltip, TOOLTIP_POSITION);
+            checkVariant(*cloneTooltip, TOOLTIP_POSITION);
             auto cloneDrop = clone->get().generated_preview(std::ref(**drawer), *drop);
             ASSERT_TRUE(cloneDrop) << cloneDrop.error().what();
-            check_variant(cloneDrop->get(), *drop);
+            checkVariant(cloneDrop->get(), *drop);
 
             auto tooltipAfterDrop = (*item)->preview(std::ref(**drawer));
             ASSERT_TRUE(tooltipAfterDrop) << tooltipAfterDrop.error().what();
-            check_variant(*tooltipAfterDrop, TOOLTIP_POSITION);
+            checkVariant(*tooltipAfterDrop, TOOLTIP_POSITION);
             auto tooltipFirst = MaterialItem::create(**root, *config, dirt->directory,
-                                                      JsonObject{{"materialHueShift", 90}});
+                                                     JsonObject{{"materialHueShift", 90}});
             ASSERT_TRUE(tooltipFirst) << tooltipFirst.error().what();
             auto tooltip = (*tooltipFirst)->preview(std::ref(**drawer));
             ASSERT_TRUE(tooltip) << tooltip.error().what();
-            check_variant(*tooltip, TOOLTIP_POSITION);
+            checkVariant(*tooltip, TOOLTIP_POSITION);
             auto dropAfterTooltip = (*tooltipFirst)->generated_preview(std::ref(**drawer), *drop);
             ASSERT_TRUE(dropAfterTooltip) << dropAfterTooltip.error().what();
-            check_variant(dropAfterTooltip->get(), *drop);
+            checkVariant(dropAfterTooltip->get(), *drop);
+            // A same-position hit must still validate the drawer's provider.
+            auto wrongRoot = (*tooltipFirst)->generated_preview(std::ref(**missingDrawer), *drop);
+            ASSERT_FALSE(wrongRoot);
+            EXPECT_TRUE(wrongRoot.error().is<MaterialException>());
+            if (test.id == CASES.back().id) {
+                auto const oldColor = dropAfterTooltip->get().front().color;
+                auto const newColor = Color::rgb(13, 17, 19);
+                ASSERT_NE(oldColor, newColor);
+                ASSERT_TRUE(
+                    put("rendering.config.patch", R"({"foregroundLayerColor":[13,17,19,255]})"));
+                {
+                    auto binding = (*root)->content().pin();
+                    ASSERT_TRUE((*root)->reload());
+                    auto pinned = (*tooltipFirst)->generated_preview(std::ref(**drawer), *drop);
+                    ASSERT_TRUE(pinned) << pinned.error().what();
+                    EXPECT_EQ(pinned->get().front().color, oldColor);
+                }
+                auto refreshed = (*tooltipFirst)->generated_preview(std::ref(**drawer), *drop);
+                ASSERT_TRUE(refreshed) << refreshed.error().what();
+                EXPECT_EQ(refreshed->get().front().color, newColor);
+            }
         }
     });
 

@@ -221,6 +221,24 @@ private:
         std::optional<SurfaceLiquidOptics> surfaceOptics;
     };
 
+    // A prepared frame keeps these catalogs even if a publication arrives
+    // between setup, surface sampling and the last lighting upload.
+    struct Resources {
+        std::uint64_t publication;
+        std::shared_ptr<Assets const> assets;
+        std::shared_ptr<MaterialDatabase const> materials;
+        LayerSettings layers;
+        std::chrono::milliseconds chunkTimeout;
+        std::chrono::milliseconds textureTimeout;
+        List<LiquidInfo> liquids;
+    };
+    [[nodiscard]] std::expected<Resources, StarException> load_resources_();
+    [[nodiscard]] std::expected<void, StarException> refresh_unprepared_();
+    void reset_caches_();
+    void invalidate_maps_();
+    [[nodiscard]] std::expected<void, StarException>
+    setup_chunks_(WorldCamera const& camera, WorldRenderData const& renderData);
+
     struct TerrainBuild {
         WorldRenderData const& renderData;
         Assets const& assets;
@@ -275,8 +293,8 @@ private:
     float liquid_draw_level_(float liquidLevel) const;
 
     [[nodiscard]] std::expected<bool, StarException>
-    sample_surface_tiles_(WorldRenderData const& renderData, Vec2I const& origin,
-                          Vec2I const& size, RectF const& visible, bool materials, bool water);
+    sample_surface_tiles_(WorldRenderData const& renderData, Vec2I const& origin, Vec2I const& size,
+                          RectF const& visible, bool materials, bool water);
     [[nodiscard]] RectF water_bounds_(Vec2I const& texel, std::size_t width) const;
     void prepare_water_maps_(WorldRenderData const& renderData, Vec2I const& origin,
                              Vec2I const& size, RectF const& visible);
@@ -284,7 +302,8 @@ private:
     ByteArray terrainHashBuffer_;
     ByteArray liquidHashBuffer_;
 
-    List<LiquidInfo> liquids_;
+    Resources resources_{};
+    bool framePrepared_ = false;
     struct LightEdit {
         std::size_t channel;
         Vec3F original;

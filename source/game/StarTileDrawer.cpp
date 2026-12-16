@@ -3,6 +3,7 @@ import star.asset_path;
 import star.assets;
 import star.collision_block;
 import star.color;
+import star.content_runtime;
 import star.directives;
 import star.drawable;
 import star.format;
@@ -49,32 +50,33 @@ std::expected<std::shared_ptr<TileDrawer>, StarException> TileDrawer::create(Roo
     struct ConstructedDrawer final : TileDrawer {
         explicit ConstructedDrawer(Root& root) : TileDrawer(root) {}
     };
-    auto drawer = std::make_shared<ConstructedDrawer>(root);
-    auto initialized = drawer->initialize_tile_drawer();
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
-    return drawer;
-}
-
-std::expected<void, StarException> TileDrawer::initialize_tile_drawer() {
-    auto assets = root_.assets();
+    auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto backgroundConfig = (*assets)->json("/rendering.config:backgroundLayerColor");
+    if (auto settings = layer_settings(**assets); !settings)
+        return std::unexpected(std::move(settings.error()));
+    return std::make_shared<ConstructedDrawer>(root);
+}
+
+static std::expected<Color, StarException> foreground_layer_color(Assets const& assets) {
+    auto config = assets.json("/rendering.config:foregroundLayerColor");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    return json_to_color(*config);
+}
+
+std::expected<TileDrawer::LayerSettings, StarException>
+TileDrawer::layer_settings(Assets const& assets) {
+    auto backgroundConfig = assets.json("/rendering.config:backgroundLayerColor");
     if (!backgroundConfig)
         return std::unexpected(std::move(backgroundConfig.error()));
     auto background = json_to_color(*backgroundConfig);
     if (!background)
         return std::unexpected(std::move(background.error()));
-    backgroundLayerColor_ = background->to_rgba();
-    auto foregroundConfig = (*assets)->json("/rendering.config:foregroundLayerColor");
-    if (!foregroundConfig)
-        return std::unexpected(std::move(foregroundConfig.error()));
-    auto foreground = json_to_color(*foregroundConfig);
+    auto foreground = foreground_layer_color(assets);
     if (!foreground)
         return std::unexpected(std::move(foreground.error()));
-    foregroundLayerColor_ = foreground->to_rgba();
-    auto liquidConfig = (*assets)->json("/rendering.config:liquidDrawLevels");
+    auto liquidConfig = assets.json("/rendering.config:liquidDrawLevels");
     if (!liquidConfig)
         return std::unexpected(std::move(liquidConfig.error()));
     auto liquid = json_to_vec2f(*liquidConfig);
@@ -85,8 +87,7 @@ std::expected<void, StarException> TileDrawer::initialize_tile_drawer() {
         return std::unexpected(StarException(
             "/rendering.config:liquidDrawLevels must be finite and strictly increasing "
             "with a finite positive range"));
-    liquidDrawLevels_ = *liquid;
-    return {};
+    return LayerSettings{background->to_rgba(), foreground->to_rgba(), *liquid};
 }
 
 RenderTile const& TileDrawer::get_render_tile_(WorldRenderData const& renderData,
@@ -277,8 +278,9 @@ std::expected<bool, StarException> TileDrawer::match_tile_pieces_(
             return tile;
         return get_render_tile_(renderData, basePos + offset);
     };
-    MatchEvaluator<decltype(tileAt)> evaluator{resultList, occlude, materialDatabase, profile,
-                                               tileAt, layer, isMod, {}};
+    MatchEvaluator<decltype(tileAt)> evaluator{resultList, occlude, materialDatabase,
+                                               profile,    tileAt,  layer,
+                                               isMod,      {}};
     evaluator.baseLayer =
         evaluator.select_layer_tile(tile, layer == TileLayer::Foreground ? tile.foreground
                                                                          : tile.background);
@@ -288,6 +290,7 @@ std::expected<bool, StarException> TileDrawer::match_tile_pieces_(
 std::expected<List<Drawable>, StarException>
 TileDrawer::material_preview(MaterialId material, MaterialHue hue, bool isBlock,
                              Vec2I const& position) const {
+    auto binding = root_.content().pin();
     auto database = root_.material_database();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -317,8 +320,10 @@ TileDrawer::material_preview(MaterialId material, MaterialHue hue, bool isBlock,
         return offset[0] % 3 == 0 && offset[1] == 0 ? center : DEFAULT_RENDER_TILE;
     };
     MaterialPieceResultList pieces;
-    MatchEvaluator<decltype(tileAt)> evaluator{pieces, {}, materials, profile, tileAt,
-                                               TileLayer::Foreground, false, {material, hue}};
+    MatchEvaluator<decltype(tileAt)> evaluator{pieces,    {},
+                                               materials, profile,
+                                               tileAt,    TileLayer::Foreground,
+                                               false,     {material, hue}};
     auto matched = evaluator.append_matches(profile.main_matches());
     if (!matched)
         return std::unexpected(std::move(matched.error()));
@@ -328,10 +333,17 @@ TileDrawer::material_preview(MaterialId material, MaterialHue hue, bool isBlock,
         return drawables;
     constexpr float SCALE = 1.0f / TILE_PIXELS;
     Vec2F const origin{1.0f, 1.0f};
-    auto const color = Color::rgba(foregroundLayerColor_);
+    // A preview may be requested before the painter prepares this frame.
+    auto assets = root_.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto foreground = foreground_layer_color(**assets);
+    if (!foreground)
+        return std::unexpected(std::move(foreground.error()));
+    auto const color = Color::rgba(foreground->to_rgba());
     auto const layer = isBlock ? TerrainLayer::Foreground : TerrainLayer::Midground;
-    auto const variance = static_random_u32(position[0], position[1], static_cast<int>(layer),
-                                            "main");
+    auto const variance =
+        static_random_u32(position[0], position[1], static_cast<int>(layer), "main");
     auto const selectedColor = profile.world_color_variant(DEFAULT_MATERIAL_COLOR_VARIANT);
     auto const directives = profile.color_directive(selectedColor);
     for (auto const& [piece, offset] : pieces) {
@@ -340,12 +352,11 @@ TileDrawer::material_preview(MaterialId material, MaterialHue hue, bool isBlock,
         if (!rect)
             continue;
         auto const& box = rect->get();
-        auto path = hue == 0
-                        ? Star::format("{}?crop={};{};{};{}", renderPiece.texture, box.x_min(),
-                                       box.y_min(), box.x_max(), box.y_max())
-                        : Star::format("{}?crop={};{};{};{}?hueshift={}", renderPiece.texture,
-                                       box.x_min(), box.y_min(), box.x_max(), box.y_max(),
-                                       material_hue_to_degrees(hue));
+        auto path = hue == 0 ? Star::format("{}?crop={};{};{};{}", renderPiece.texture, box.x_min(),
+                                            box.y_min(), box.x_max(), box.y_max())
+                             : Star::format("{}?crop={};{};{};{}?hueshift={}", renderPiece.texture,
+                                            box.x_min(), box.y_min(), box.x_max(), box.y_max(),
+                                            material_hue_to_degrees(hue));
         AssetPath image{std::string_view(path)};
         if (directives)
             image.directives += directives->get();

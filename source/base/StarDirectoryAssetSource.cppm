@@ -6,6 +6,7 @@ import star.byte_array;
 import star.json;
 import star.io_device;
 import star.asset_source;
+import star.memory_asset_source;
 import star.string;
 
 namespace Star {
@@ -48,6 +49,11 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_metadata(JsonObject metadata);
 private:
     friend class Assets;
+    Snapshot snapshot_() const& override {
+        return frozen_ ? frozen_->snapshot_() : Snapshot{};
+    }
+    [[nodiscard]] std::expected<void, StarException> freeze_();
+    [[nodiscard]] std::expected<ByteArray, StarException> read_disk_(String const& path) const;
     [[nodiscard]] static std::expected<std::shared_ptr<DirectoryAssetSource>, StarException>
     scan_source_(Logger& logger, String baseDirectory,
                  std::optional<std::reference_wrapper<StringList const>> ignorePatterns);
@@ -62,6 +68,7 @@ private:
     bool usesDotMetadata_ = false;
     JsonObject metadata_;
     StringList assetPaths_;
+    std::optional<MemoryAssetSource> frozen_;
 };
 
 }  // namespace Star

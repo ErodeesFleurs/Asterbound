@@ -137,6 +137,7 @@ import star.assets;
 
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.inventory_types;
 import star.ai_types;
 import star.radio_message_database;
@@ -290,10 +291,9 @@ std::expected<void, StarException> WorldClientThread::run() {
 
 std::expected<void, StarException> WorldClientThread::run_loop_(std::stop_token stopToken) {
     auto& root = worldClient_->root();
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto measureConfig = (*assets)->json("/client.config:subWorldUpdateMeasureWindow");
+    auto measureConfig = root.assets().and_then([](auto const& assets) {
+        return assets->json("/client.config:subWorldUpdateMeasureWindow");
+    });
     if (!measureConfig)
         return std::unexpected(std::move(measureConfig.error()));
     auto updateMeasureWindow = measureConfig->to_double();
@@ -336,6 +336,7 @@ std::expected<void, StarException> WorldClientThread::run_loop_(std::stop_token 
 
 std::expected<bool, StarException> WorldClientThread::update_(float dt,
                                                               std::stop_token const& stopToken) {
+    auto binding = worldClient_->root().content().pin();
     std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
     auto incomingPackets = std::exchange(incomingPacketQueue_, {});

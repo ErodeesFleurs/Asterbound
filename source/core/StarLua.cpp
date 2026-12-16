@@ -176,8 +176,8 @@ std::expected<void, StarException> LuaStackValue::set_json_metatable(Json::Type 
     return {};
 }
 
-std::expected<void, StarException>
-LuaStack::push_callback_table(LuaCallbacks const& callbacks, std::stop_token lifetime) const {
+std::expected<void, StarException> LuaStack::push_callback_table(LuaCallbacks const& callbacks,
+                                                                 std::stop_token lifetime) const {
     LuaStackRestore restore(state());
     auto const& entries = callbacks.callbacks();
     if (entries.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
@@ -195,9 +195,8 @@ LuaStack::push_callback_table(LuaCallbacks const& callbacks, std::stop_token lif
                 if (engine.promise_lifetime() == lifetime)
                     return callback(stack);
                 auto previous = engine.set_promise_lifetime(lifetime);
-                auto restoreLifetime = make_scope_exit([&] {
-                    engine.set_promise_lifetime(std::move(previous));
-                });
+                auto restoreLifetime =
+                    make_scope_exit([&] { engine.set_promise_lifetime(std::move(previous)); });
                 return callback(stack);
             };
             if (auto installed = table->set(name, std::move(guarded)); !installed)
@@ -232,6 +231,7 @@ std::expected<void, StarException> LuaStack::load(LuaStackValue environment,
         return std::unexpected(LuaException("Lua environments must belong to the loading stack"));
     if (!environment.is<LuaTable>())
         return std::unexpected(LuaConversionException("Lua script environment must be a table"));
+    auto invocation = engine_.enter_host_();
     LuaStackRestore restore(state_);
     if (!lua_checkstack(&state_, 2))
         return std::unexpected(LuaException("Exhausted the Lua stack while loading a script"));
@@ -520,9 +520,11 @@ LuaContext::set_require_function(RequireFunction requireFunction) {
     return engine().set_context_require_(handle_index(), std::move(requireFunction));
 }
 
-std::expected<void, StarException> LuaContext::set_callbacks(
-    String const& tableName, LuaCallbacks const& callbacks, std::stop_token lifetime) const {
+std::expected<void, StarException> LuaContext::set_callbacks(String const& tableName,
+                                                             LuaCallbacks const& callbacks,
+                                                             std::stop_token lifetime) const {
     auto& eng = engine();
+    auto invocation = eng.enter_host_();
     LuaStack stack(eng, *eng.state_);
     LuaStackRestore restore(stack.state());
     if (!lua_checkstack(&stack.state(), 1))
@@ -933,6 +935,7 @@ LuaEngine::~LuaEngine() {
     }
     // Lua may run host callbacks from __gc. Keep the main state observable until
     // lua_close returns (unique_ptr::reset clears its pointer before closing).
+    auto invocation = enter_host_();
     lua_close(state_.get());
     (void)state_.release();
 }
@@ -1598,6 +1601,8 @@ std::expected<void, StarException> LuaEngine::handle_source_error_(lua_State& st
 }
 
 int LuaEngine::pcall_with_traceback_(lua_State& state, int nargs, int nresults) {
+    // Standalone table operations can enter user code through metamethods.
+    auto invocation = enter_host_();
     release_handles_(state);
     begin_diagnostic_scope_();
     int msghPosition = lua_gettop(&state) - nargs;

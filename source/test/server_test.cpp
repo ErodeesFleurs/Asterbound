@@ -146,6 +146,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.game_test;
 import star.test_universe;
 import star.file;
@@ -2973,6 +2974,115 @@ const GameTestRegistration MICRO_DUNGEON_RETRY(
 
 }  // namespace
 
+const GameTestRegistration WORLD_CONTENT_TICK(
+    "WorldSnapshot", "ReloadInsideTimerPreservesTickAndQueuedWater", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        auto materials = fixture.root().material_database().value();
+        auto liquids = fixture.root().liquids_database().value();
+        auto dirt = materials->material_id("dirt").value();
+        auto stone = materials->material_id("cobblestone").value();
+        auto water = liquids->liquid_id("water").value();
+        auto dirtPatch =
+            overlay + materials->material_asset(dirt).value().value().get().path + ".patch";
+        auto waterPatch = overlay + liquids->liquid_settings(water).value().get().path + ".patch";
+        auto drainPatch = File::relative_to(overlay, "liquids.config.patch");
+        ASSERT_TRUE(File::create_directories(File::dir_name(dirtPatch)));
+        ASSERT_TRUE(File::create_directories(File::dir_name(waterPatch)));
+        ASSERT_TRUE(File::write_file(String(R"([{"op":"add","path":"/tickDelta","value":0}])"),
+                                     waterPatch));
+        ASSERT_TRUE(
+            File::write_file(String(R"([{"op":"add","path":"/backgroundDrain","value":0.125}])"),
+                             drainPatch));
+        ASSERT_TRUE(File::write_file(String(R"([
+          {"op":"add","path":"/falling","value":false},
+          {"op":"add","path":"/cascading","value":false},
+          {"op":"add","path":"/blocksLiquidFlow","value":true}
+        ])"),
+                                     dirtPatch));
+
+        auto owned = plant_test_root(fixture, *directory, overlay);
+        ASSERT_TRUE(owned) << owned.error().what();
+        auto& root = **owned;
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        world.set_spawning_enabled(false);
+        JsonObject timing{{"liquidUpdate", JsonArray{1, 0}},
+                          {"liquidEngineBackgroundProcessingLimit", 256}};
+        for (std::string_view name :
+             {"wiringUpdate", "blockDamageUpdate", "fallingBlocksUpdate", "worldStorageTick",
+              "worldStorageGenerate", "environmentUpdate"})
+            timing[name] = JsonArray{64, 0};
+        WorldServerTestAccess::set_configuration(world, JsonObject{{"high", std::move(timing)}});
+        ASSERT_TRUE(world.set_fidelity(WorldServerFidelity::High));
+        ASSERT_TRUE(world.generate_region(RectI(1016, 1016, 1032, 1032)));
+        auto blocks = FallingBlocksWorld::create(world).value();
+        auto fluid = LiquidWorld::create(world).value();
+        Vec2I const probe(1024, 1024), source(1027, 1024), target(1027, 1023);
+        auto& tile = world.modify_server_tile(probe).value().value().get();
+        tile.foreground = dirt;
+        tile.background = EMPTY_MATERIAL_ID;
+        world.modify_server_tile(probe - Vec2I(0, 1)).value().value().get().background = stone;
+        for (auto position : {source, target}) {
+            auto& cell = world.modify_server_tile(position).value().value().get();
+            cell.foreground = EMPTY_MATERIAL_ID;
+            cell.background = stone;
+        }
+        ASSERT_TRUE(world.set_liquid(source, water, 1.0f, 1.0f));
+        ASSERT_TRUE(world.activate_liquid_location(source));
+        ASSERT_TRUE(world.update(0.025f));  // Activate water, but do not advance its disabled flow.
+        auto original = root.content().capture();
+        auto checkOld = [&] {
+            EXPECT_EQ(root.assets_generation(), original.publication());
+            EXPECT_EQ(blocks->source_behavior(probe), FallingBehavior::Stationary);
+            EXPECT_TRUE(
+                std::holds_alternative<CellularLiquidCollisionCell>(fluid->cell(probe).value()));
+            EXPECT_EQ(fluid->drain_level(probe), 0.125f);
+        };
+        checkOld();
+
+        ASSERT_TRUE(File::write_file(String(R"([{"op":"add","path":"/tickDelta","value":1}])"),
+                                     waterPatch));
+        ASSERT_TRUE(
+            File::write_file(String(R"([{"op":"add","path":"/backgroundDrain","value":0.875}])"),
+                             drainPatch));
+        ASSERT_TRUE(File::write_file(String(R"([
+          {"op":"add","path":"/falling","value":true},
+          {"op":"add","path":"/cascading","value":false},
+          {"op":"add","path":"/blocksLiquidFlow","value":false}
+        ])"),
+                                     dirtPatch));
+        world.timer(0, [&](World&) -> std::expected<void, StarException> {
+            if (auto committed = root.hot_reload(); !committed)
+                return committed;
+            checkOld();
+            return {};
+        });
+        auto changed = world.update(0.025f);
+        ASSERT_TRUE(changed) << changed.error().what();
+        EXPECT_NE(root.assets_generation(), original.publication());
+        EXPECT_EQ(world.liquid_level(source).liquid, water);
+        EXPECT_EQ(world.liquid_level(target).liquid, EMPTY_LIQUID_ID);
+
+        // No second activation: the new rules must process the existing queue.
+        ASSERT_TRUE(world.update(0.025f));
+        EXPECT_EQ(world.liquid_level(target).liquid, water);
+        EXPECT_EQ(blocks->source_behavior(probe), FallingBehavior::Falling);
+        EXPECT_TRUE(
+            std::holds_alternative<CellularLiquidFlowCell<LiquidId>>(fluid->cell(probe).value()));
+        EXPECT_EQ(fluid->drain_level(probe), 0.875f);
+        {
+            auto binding = original.bind();
+            checkOld();
+        }
+        EXPECT_EQ(blocks->source_behavior(probe), FallingBehavior::Falling);
+        EXPECT_EQ(fluid->drain_level(probe), 0.875f);
+    });
+
 const GameTestRegistration FALLING_BLOCK_WORLD_EDGES(
     "FallingBlocksWorld", "UnloadedSectorEdgesAndWrappedMoves", [](GameTest& fixture) {
         auto created = create_scheduling_world(fixture.root());
@@ -3423,8 +3533,8 @@ const GameTestRegistration WORKER_ERROR_SURVIVES_CLOSE(
         ASSERT_TRUE(File::write_file(
             String(R"([{"op":"replace","path":"/mainWakeupInterval","value":"invalid interval"}])"),
             File::relative_to(overlay, "universe_server.config.patch")));
-        auto root = universe_settings_test_root(fixture, File::relative_to(*directory, "storage"),
-                                                overlay);
+        auto root =
+            universe_settings_test_root(fixture, File::relative_to(*directory, "storage"), overlay);
         ASSERT_TRUE(root) << root.error().what();
 
         {

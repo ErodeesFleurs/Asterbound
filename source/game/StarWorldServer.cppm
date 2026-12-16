@@ -123,6 +123,7 @@ class EntityFactory;
 class WorldStorage;
 class FallingBlocksAgent;
 class MaterialDatabase;
+class LiquidsDatabase;
 class DungeonDefinition;
 class TileEntity;
 class UniverseSettings;
@@ -531,6 +532,8 @@ public:
     std::optional<std::pair<String, String>> pull_new_planet_type();
 private:
     friend struct WorldServerTestAccess;
+    friend class LiquidWorld;
+    friend class FallingBlocksWorld;
 
     enum class UpdateTiming {
         Wiring,
@@ -545,6 +548,8 @@ private:
     enum class ProcessingLimit { Liquid, StorageGenerate, Count };
 
     explicit WorldServer(Root& root);
+    [[nodiscard]] std::expected<void, StarException> refresh_physics_();
+    void set_liquid_rates_();
     struct ClientInfo {
         [[nodiscard]] static std::expected<std::shared_ptr<ClientInfo>, StarException>
         create(Root& root, ConnectionId clientId, InterpolationTracker const& tracker);
@@ -733,6 +738,10 @@ private:
     GameTimer entityUpdateTimer_;
     GameTimer tileEntityBreakCheckTimer_;
 
+    // Both physics facades use this pair, including when called outside a tick.
+    std::uint64_t physicsPublication_ = 0;
+    std::shared_ptr<MaterialDatabase const> physicsMaterials_;
+    std::shared_ptr<LiquidsDatabase const> physicsLiquids_;
     std::shared_ptr<LiquidCellEngine<LiquidId>> liquidEngine_;
     std::shared_ptr<FallingBlocksAgent> fallingBlocksAgent_;
     std::shared_ptr<Spawner> spawner_;

@@ -9,6 +9,7 @@ import star.format;
 import star.json;
 import star.io_device;
 import star.asset_source;
+import star.memory_asset_source;
 import star.string;
 import star.directory_asset_source;
 import star.file;
@@ -174,6 +175,8 @@ bool DirectoryAssetSource::contains(String const& path) const {
 }
 
 std::expected<StreamOffset, StarException> DirectoryAssetSource::file_size(String const& path) {
+    if (frozen_)
+        return frozen_->file_size(path);
     if (!contains(path))
         return std::unexpected(
             AssetSourceException::
@@ -185,6 +188,8 @@ std::expected<StreamOffset, StarException> DirectoryAssetSource::file_size(Strin
 }
 
 std::optional<String> DirectoryAssetSource::missing_file_path(String const& path) const {
+    if (frozen_)
+        return {};
     auto filesystem = to_filesystem(path);
     if (!filesystem)
         return {};
@@ -204,24 +209,69 @@ DirectoryAssetSource::open(String const& path) {
     auto filesystem = to_filesystem(path);
     if (!filesystem)
         return std::unexpected(std::move(filesystem.error()));
+    if (frozen_)
+        return frozen_->open_named_(path, *filesystem);
     return File::open(*filesystem, IOMode::Read);
 }
 
 std::expected<ByteArray, StarException> DirectoryAssetSource::read(String const& path) {
+    return frozen_ ? frozen_->read(path) : read_disk_(path);
+}
+
+std::expected<void, StarException> DirectoryAssetSource::freeze_() {
+    frozen_.emplace(baseDirectory_);
+    frozen_->files_.reserve(assetPaths_.size());
+    for (auto const& path : assetPaths_) {
+        auto bytes = read_disk_(path);
+        if (!bytes)
+            return std::unexpected(
+                std::move(bytes.error())
+                    .with_context(Star::format("Freezing asset '{}' in directory '{}'", path,
+                                               baseDirectory_)));
+        frozen_->set(path, std::move(*bytes));
+    }
+    return {};
+}
+
+std::expected<ByteArray, StarException> DirectoryAssetSource::read_disk_(String const& path) const {
     auto filesystem = to_filesystem(path);
     if (!filesystem)
         return std::unexpected(std::move(filesystem.error()));
+    if (frozen_) {
+        // Opening a FIFO during eager capture could block discovery forever.
+        auto regular = File::is_regular_file(*filesystem);
+        if (!regular)
+            return std::unexpected(std::move(regular.error()));
+        if (!*regular)
+            return std::unexpected(IOException::format("Not a regular file: '{}'", *filesystem));
+    }
     File file(std::move(*filesystem));
     auto opened = file.open(IOMode::Read);
     if (!opened)
         return std::unexpected(std::move(opened.error()));
-    auto size = file.size();
+    std::optional<File::Revision> initial;
+    if (frozen_) {
+        auto revision = file.revision();
+        if (!revision)
+            return std::unexpected(std::move(revision.error()));
+        initial = *revision;
+    }
+    auto size = initial ? std::expected<StreamOffset, StarException>(initial->size) : file.size();
     if (!size)
         return std::unexpected(std::move(size.error()));
     if (*size < 0 || std::cmp_greater(*size, ByteArray::max_size()))
         return std::unexpected(
             AssetSourceException::format("Requested file '{}' is too large to read", path));
-    return file.read_bytes(static_cast<std::size_t>(*size));
+    auto bytes = file.read_bytes(static_cast<std::size_t>(*size));
+    if (bytes && initial) {
+        auto revision = file.revision();
+        if (!revision)
+            return std::unexpected(std::move(revision.error()));
+        if (*revision != *initial)
+            return std::unexpected(
+                AssetSourceException::format("File '{}' changed while freezing", file.file_name()));
+    }
+    return bytes;
 }
 
 std::expected<String, StarException> DirectoryAssetSource::to_filesystem(String const& path) const {
@@ -240,6 +290,8 @@ std::expected<String, StarException> DirectoryAssetSource::to_filesystem(String 
 }
 
 std::expected<void, StarException> DirectoryAssetSource::set_metadata(JsonObject metadata) {
+    if (frozen_)
+        return std::unexpected(AssetSourceException("Cannot edit frozen asset source metadata"));
     if (metadata.empty() && metadata_.empty())
         return {};
     auto printed = Json(metadata).print_json(2, true);

@@ -59,7 +59,7 @@ void with_catalog_assets(GameTest& test, std::initializer_list<String> paths, Bo
 const GameTestRegistration CATALOG_BOUNDS(
     "SpawnTypeDatabase", "ResourceNumericBoundsAndConcreteCandidates", [](GameTest& test) {
         with_catalog_assets(test, {"bounds.spawntypes"},
-                            [&](Assets const& assets, String const& directory) {
+                            [&](Assets& assets, String const& directory) {
                                 using namespace std::string_view_literals;
                                 std::array const
                                     rejected{std::pair{"groupSize"sv, "[-1,0]"sv},
@@ -142,7 +142,7 @@ const GameTestRegistration CATALOG_IDENTITY(
     "SpawnTypeDatabase", "CrossFileSeedOrderAndBorrowedGeneration", [](GameTest& test) {
         with_catalog_assets(
             test, {"alpha.spawntypes", "omega.spawntypes"},
-            [&](Assets const& assets, String const& directory) {
+            [&](Assets& assets, String const& directory) {
                 auto paths = assets.scan_extension("spawntypes");
                 if (!checked(test, paths, "scan fixture spawn files") ||
                     !test.check(paths->get().size() == 2, "scan exactly two files"))
@@ -427,6 +427,9 @@ const GameTestRegistration BIOME_GROUPS(
                         Star::format("used malformed group reports its asset: {}", reason)))
             return;
         auto expectCommon = [&](String const& name) {
+            biomes = (*root)->biome_database();
+            if (!checked(test, biomes, "acquire current biome catalog"))
+                return;
             auto generated = (*biomes)->create_biome("spawn-audit-common", 42, 32, 1);
             if (!checked(test, generated, "generate named group after asset reload"))
                 return;
@@ -436,7 +439,7 @@ const GameTestRegistration BIOME_GROUPS(
         };
         if (!put("spawning.config", R"({"spawnGroups":{"spawn-audit-common":[[1,"repaired"]]}})") ||
             !checked(test, (*root)->hot_reload(),
-                     "repair common pool in existing asset generation"))
+                     "repair common pool in replacement asset generation"))
             return;
         expectCommon("repaired");
         if (!put("spawning.config",

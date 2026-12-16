@@ -219,10 +219,12 @@ public:
     // indexes until a nonempty onLoad group may have changed pending sources.
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
     create_discovered(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
-                      StringList const& directories, StringList const& manual);
+                      StringList const& directories, StringList const& manual, bool freeze = false);
     ~Assets();
 
-    void hot_reload() const;
+    // Standalone services can invalidate their decoder cache in place. Root
+    // publishes const Assets and replaces the entire generation instead.
+    void hot_reload();
     // Identifies the current contents within this Assets instance without taking assetsMutex_.
     std::uint64_t reload_epoch() const noexcept {
         return loadEpoch_.load(std::memory_order_acquire);
@@ -364,14 +366,16 @@ private:
     explicit Assets(Logger& logger);
     struct PreparedSource {
         std::shared_ptr<AssetSource> provider;
-        bool pathsUnfiltered = false;
+        bool directory = false;
     };
     struct SourceSelection {
         StringList paths;
         std::vector<PreparedSource> providers;
+        bool freeze = false;
     };
     [[nodiscard]] static std::expected<SourceSelection, StarException>
-    discover_sources_(Logger& logger, StringList const& directories, StringList const& manual);
+    discover_sources_(Logger& logger, StringList const& directories, StringList const& manual,
+                      bool freeze);
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
     create_with_sources_(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
                          SourceSelection sources);

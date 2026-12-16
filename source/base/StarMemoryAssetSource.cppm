@@ -10,7 +10,8 @@ import star.image;
 
 namespace Star {
 class Assets;
-}
+class DirectoryAssetSource;
+}  // namespace Star
 
 export module star.memory_asset_source;
 
@@ -42,13 +43,18 @@ public:
     image(String const& path) override;
 private:
     friend class Assets;
-    void set(String const& path, std::shared_ptr<Image const> image) {
+    friend class DirectoryAssetSource;
+    Snapshot snapshot_() const& override {
+        return std::cref(files_);
+    }
+    [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException>
+    open_named_(String const& path, String const& name);
+    void set_(String const& path, std::shared_ptr<Image const> image) {
         files_[path] = std::move(image);
     }
     [[nodiscard]] std::expected<void, StarException>
     visit_paths_(PathVisitor const& visit) const override;
 
-    using FileEntry = std::variant<std::shared_ptr<ByteArray const>, std::shared_ptr<Image const>>;
     struct FileView {
         FileEntry const& owner;
         std::span<std::byte const> bytes;
@@ -59,7 +65,7 @@ private:
 
     String name_;
     JsonObject metadata_;
-    StringMap<FileEntry> files_;
+    Entries files_;
 };
 
 }  // namespace Star
@@ -126,6 +132,11 @@ std::expected<StreamOffset, StarException> MemoryAssetSource::file_size(String c
 
 std::expected<std::unique_ptr<IODevice>, StarException>
 MemoryAssetSource::open(String const& path) {
+    return open_named_(path, path);
+}
+
+std::expected<std::unique_ptr<IODevice>, StarException>
+MemoryAssetSource::open_named_(String const& path, String const& name) {
     using asset_source_detail::SliceReader;
     class AssetReader final : public SliceReader {
     public:
@@ -173,7 +184,7 @@ MemoryAssetSource::open(String const& path) {
     auto view = checked_view_(path);
     if (!view)
         return std::unexpected(std::move(view.error()));
-    return std::make_unique<AssetReader>(*view, path);
+    return std::make_unique<AssetReader>(*view, name);
 }
 
 bool MemoryAssetSource::empty() const {

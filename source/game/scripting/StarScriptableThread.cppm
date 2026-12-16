@@ -7,6 +7,7 @@ import star.json;
 import star.lua;
 import star.thread;
 import star.lua_root;
+import star.content_runtime;
 import star.lua_components;
 import star.game_types;
 import star.message_types;
@@ -44,7 +45,6 @@ public:
 
     //
     [[nodiscard]] std::expected<void, StarException> pass_message(Message&& message);
-
 protected:
     [[nodiscard]] std::expected<void, StarException> run() override;
 private:
@@ -59,6 +59,7 @@ private:
     std::condition_variable stopped_;
 
     std::shared_ptr<LuaRoot> luaRoot_;
+    std::optional<ContentSnapshot> startupContent_;
     StringMap<std::shared_ptr<ScriptableThread::ScriptComponent>> scriptContexts_;
 
     Json parameters_;

@@ -6,6 +6,11 @@ import star.asset_graph;
 import star.asset_changes;
 import star.asset_dependencies;
 import star.resource_graph;
+import star.resource_loader;
+import star.execution;
+import star.task;
+import star.listener;
+import star.algorithm;
 import star.set;
 import star.map;
 import star.configuration;
@@ -60,6 +65,11 @@ namespace Star {
 struct ContentRuntime::Catalogs {
     using Storage = decltype(RESOURCE_REGISTRY)::Storage<ResourceSlot>;
     Storage slots;
+    ResourceSlot<Configuration> config;
+    ResourceSlot<Assets> assets;
+    StringList directories;
+    std::unordered_map<std::string, String> provisionalIds;
+    ResourceMask loaded = 0;
     template <typename T>
     ResourceSlot<T>& slot() {
         return std::get<ResourceSlot<T>>(slots);
@@ -116,61 +126,146 @@ struct ContentRuntime::Catalogs {
         return affected_resources(changed, consumers);
     }
 
-    void forget(ResourceMask mask) {
-        if (mask == ALL_RESOURCES) {
-            readers.clear();
-            consumers = RESOURCE_CONSUMERS;
-        } else {
-            for (auto it = readers.begin(); it != readers.end();) {
-                it->second &= ~mask;
-                if (it->second)
-                    ++it;
-                else
-                    it = readers.erase(it);
+    // Caches populated by lazy Root callbacks, Lua state, and stored provider
+    // references cannot be shared between generations. Plain value catalogs can.
+    ResourceMask inherit(Catalogs const& previous, AssetChanges const& changes) {
+        using K = ResourceKey;
+        constexpr auto LOCAL =
+            resource_bit(K::ObjectDatabase) | resource_bit(K::ItemDatabase) |
+            resource_bit(K::MonsterDatabase) | resource_bit(K::NpcDatabase) |
+            resource_bit(K::EntityFactory) | resource_bit(K::VersioningDatabase) |
+            resource_bit(K::SpeciesDatabase) | resource_bit(K::ImageMetadataDatabase) |
+            resource_bit(K::TilesetDatabase) | resource_bit(K::DungeonDefinitions) |
+            resource_bit(K::CollectionDatabase) | resource_bit(K::TenantDatabase) |
+            resource_bit(K::StatisticsDatabase) | resource_bit(K::BehaviorDatabase) |
+            resource_bit(K::BiomeDatabase);
+        auto reused = previous.loaded &
+                      ~(previous.affected(changes) | affected_resources(LOCAL, previous.consumers));
+        if (!reused)
+            return 0;
+        auto copy = [&]<typename T>(ResourceSlot<T>& slot) {
+            constexpr auto KEY = RESOURCE_KEY<T>;
+            constexpr auto INDEX = resource_index(KEY);
+            if (reused & resource_bit(KEY)) {
+                slot.value = std::get<ResourceSlot<T>>(previous.slots).value;
+                records[INDEX] = previous.records[INDEX];
             }
-            for (std::size_t i = 0; i < RESOURCE_COUNT; ++i)
-                consumers[i] = (consumers[i] & ~mask) | RESOURCE_CONSUMERS[i];
-        }
-        for (; mask; mask &= mask - 1)
-            records[std::countr_zero(mask)] = {};
-    }
-
-    // Slot acquisition runs from consumers to dependencies. The indexed
-    // array releases retired owners in the same order, outside every lock.
-    using Retired = std::array<std::shared_ptr<void const>, RESOURCE_COUNT>;
-    auto lock_all(ContentRuntime& runtime) {
-        std::array<std::unique_lock<std::mutex>, RESOURCE_COUNT> locks;
-        auto defer = [&]<typename T>(ResourceSlot<T>& slot) {
-            locks[RESOURCE_PLAN.rank[resource_index(RESOURCE_KEY<T>)]] =
-                std::unique_lock(slot.mutex, std::defer_lock);
         };
-        std::apply([&](auto&... slot) { (defer(slot), ...); }, slots);
-        defer(runtime.assets_);
-        defer(runtime.root_.configuration_);
-        for (auto& lock : std::views::reverse(locks))
-            lock.lock();
-        return locks;
+        std::apply([&](auto&... slot) { (copy(slot), ...); }, slots);
+        serial = previous.serial;
+        for (auto const& [key, mask] : previous.readers)
+            if (auto inherited = mask & reused)
+                readers.emplace(key, inherited);
+        for (std::size_t i = 0; i < RESOURCE_COUNT; ++i)
+            consumers[i] |= previous.consumers[i] & reused;
+        return loaded = reused;
     }
 
-    void retire(ContentRuntime& runtime, ResourceMask mask, Retired& retired) {
+    void retire() {
+        // No slot is reachable by a producer once the generation retires.
+        std::array<std::shared_ptr<void const>, RESOURCE_COUNT> retired;
         auto detach = [&]<typename T>(ResourceSlot<T>& slot) {
             constexpr auto KEY = RESOURCE_KEY<T>;
-            slot.lastFailure.reset();
-            if (mask & resource_bit(KEY))
-                retired[RESOURCE_PLAN.rank[resource_index(KEY)]] = std::move(slot.value);
+            retired[RESOURCE_PLAN.rank[resource_index(KEY)]] = std::move(slot.value);
         };
         std::apply([&](auto&... slot) { (detach(slot), ...); }, slots);
-        detach(runtime.assets_);
-        detach(runtime.root_.configuration_);
-        forget(mask);
+    }
+    ~Catalogs() {
+        retire();
     }
 };
+
+class ContentGeneration final {
+public:
+    explicit ContentGeneration(std::uint64_t id) : publication(id), validating(id != 0) {}
+    std::uint64_t const publication;
+    std::atomic<bool> validating;
+    // Slot values memoize a fixed source set and never change once built.
+    mutable ContentRuntime::Catalogs catalogs;
+};
+
+thread_local ContentBinding::Link ContentBinding::gCurrent;
+
+ContentBinding::ContentBinding(ContentSnapshot snapshot)
+    : owned_(std::move(snapshot)),
+      view_(*owned_),
+      previous_(std::exchange(gCurrent, std::cref(*this))) {}
+
+ContentBinding::ContentBinding(std::reference_wrapper<ContentSnapshot const> inherited)
+    : view_(inherited),
+      previous_(std::exchange(gCurrent, std::cref(*this))) {}
+
+ContentBinding::~ContentBinding() {
+    gCurrent = previous_;
+}
+
+ContentBinding::Link ContentBinding::find_(ContentRuntime const& runtime) noexcept {
+    for (auto entry = gCurrent; entry; entry = entry->get().previous_)
+        if (std::addressof(entry->get().view_.get().runtime_.get()) == std::addressof(runtime))
+            return entry;
+    return {};
+}
+
+ContentBinding ContentSnapshot::bind() const {
+    return ContentBinding(*this);
+}
+
+std::uint64_t ContentSnapshot::publication() const noexcept {
+    return generation_->publication;
+}
+
+std::expected<void, StarException> ContentSnapshot::load(ResourceKey key) const {
+    auto binding = bind();
+    return runtime_.get().load(key);
+}
+
+std::shared_ptr<ContentGeneration const> ContentRuntime::current_() const noexcept {
+    std::lock_guard lock(publicationMutex_);
+    return published_;
+}
+
+ContentSnapshot ContentRuntime::capture() {
+    if (auto binding = ContentBinding::find_(*this))
+        return binding->get().view_.get();
+    return ContentSnapshot(*this, current_());
+}
+
+ContentBinding ContentRuntime::pin() {
+    if (auto binding = ContentBinding::find_(*this))
+        return ContentBinding(binding->get().view_);
+    return ContentBinding(ContentSnapshot(*this, current_()));
+}
+
+std::uint64_t ContentRuntime::publication() const noexcept {
+    if (auto binding = ContentBinding::find_(*this))
+        return binding->get().view_.get().publication();
+    return current_()->publication;
+}
+
+bool ContentRuntime::validating() const noexcept {
+    auto binding = ContentBinding::find_(*this);
+    return binding &&
+           binding->get().view_.get().generation_->validating.load(std::memory_order_acquire);
+}
+
+ContentRuntime::Catalogs& ContentRuntime::catalogs_() const {
+    return ContentBinding::find_(*this)->get().view_.get().generation_->catalogs;
+}
+
+std::unordered_map<std::string, String>& ContentRuntime::provisional_ids_() {
+    return catalogs_().provisionalIds;
+}
+
+auto ContentRuntime::configuration_slot_() -> ResourceSlot<Configuration>& {
+    return catalogs_().config;
+}
 
 thread_local std::optional<std::reference_wrapper<ContentRuntime::Observation>>
     ContentRuntime::Observation::gCurrent;
 
 ContentRuntime::Observation::Observation(ContentRuntime& runtime, ResourceKey key)
     : runtime_(runtime),
+      binding_(runtime.pin()),
       key_(key),
       previous_(std::exchange(gCurrent, std::ref(*this))) {}
 
@@ -179,7 +274,7 @@ ContentRuntime::Observation::Observation(
     std::function<bool(std::shared_ptr<void const> const&)> const& matches)
     : Observation(runtime, key) {
     building_ = false;
-    auto& catalogs = *runtime_.catalogs_;
+    auto& catalogs = runtime_.catalogs_();
     std::lock_guard lock(catalogs.indexMutex);
     auto& entry = catalogs.records[resource_index(key)];
     if (matches(entry.owner.lock())) {
@@ -192,7 +287,7 @@ ContentRuntime::Observation::~Observation() {
     gCurrent = previous_;
     if (!serial_)
         return;
-    auto& catalogs = *runtime_.catalogs_;
+    auto& catalogs = runtime_.catalogs_();
     std::lock_guard lock(catalogs.indexMutex);
     auto& entry = catalogs.records[resource_index(key_)];
     if (entry.serial == serial_) {
@@ -202,11 +297,12 @@ ContentRuntime::Observation::~Observation() {
 }
 
 void ContentRuntime::publish_(Observation& build, std::shared_ptr<void const> const& owner) {
-    std::lock_guard lock(catalogs_->indexMutex);
-    auto& entry = catalogs_->records[resource_index(build.key_)];
+    std::lock_guard lock(catalogs_().indexMutex);
+    auto& entry = catalogs_().records[resource_index(build.key_)];
     entry.owner = owner;
-    entry.serial = ++catalogs_->serial;
-    catalogs_->record(build.key_, build.reads_, build.dependencies_);
+    catalogs_().loaded |= resource_bit(build.key_);
+    entry.serial = ++catalogs_().serial;
+    catalogs_().record(build.key_, build.reads_, build.dependencies_);
 }
 
 std::expected<void, StarException> ContentRuntime::enter_(ResourceKey key) {
@@ -234,6 +330,7 @@ std::expected<void, StarException> ContentRuntime::enter_(ResourceKey key) {
 }
 
 std::expected<void, StarException> ContentRuntime::load(ResourceKey key) {
+    auto binding = pin();
     auto run = [this]<typename T>(ResourceSlot<T>&) {
         if constexpr (std::same_as<T, Configuration>)
             return root_.configuration().transform([](auto const&) {});
@@ -241,9 +338,9 @@ std::expected<void, StarException> ContentRuntime::load(ResourceKey key) {
             return get<T>().transform([](auto const&) {});
     };
     if (key == ResourceKey::Configuration)
-        return run(root_.configuration_);
+        return run(catalogs_().config);
     if (key == ResourceKey::Assets)
-        return run(assets_);
+        return run(catalogs_().assets);
     std::expected<void, StarException> loaded;
     auto visit = [&]<typename T>(ResourceSlot<T>& slot) {
         if (key != RESOURCE_KEY<T>)
@@ -251,87 +348,447 @@ std::expected<void, StarException> ContentRuntime::load(ResourceKey key) {
         loaded = run(slot);
         return true;
     };
-    if (!std::apply([&](auto&... slot) { return (visit(slot) || ...); }, catalogs_->slots))
+    if (!std::apply([&](auto&... slot) { return (visit(slot) || ...); }, catalogs_().slots))
         return std::unexpected(StarException("Unknown resource key"));
     return loaded;
+}
+
+// One background coordinator, separate from the graph workers it drains.
+// Cold tasks hold a weak queue, never a borrowed Root.
+struct ContentRuntime::ReloadQueue {
+    explicit ReloadQueue(ContentRuntime& content) : content(content) {}
+    using Clock = std::chrono::steady_clock;
+    using Receivers = std::vector<TaskReceiver<ReloadResult>>;
+    ContentRuntime& content;
+    ExecutionRuntime workers{"Content validation", 4};
+    std::optional<ExecutionScope> dispatch;
+    std::recursive_mutex builder;
+    StringList staged;
+    std::uint64_t nextId = 0;
+
+    std::mutex mutex;
+    bool closing = false;
+    bool draining = false;
+    bool asynchronous = false;
+    std::optional<std::stop_source> active;
+    std::uint64_t revision = 0;
+    std::optional<StringList> paths;
+    Receivers receivers;
+    ReloadProgress progress;
+    Clock::time_point started;
+    std::atomic<ResourceMask> completed{0};
+
+    void admit(std::optional<StringList> edits, TaskReceiver<ReloadResult> receiver);
+    void drain();
+    void stop(bool close);
+    static void deliver(Receivers batch, TaskResult<ReloadResult> const& result) {
+        for (auto& receiver : batch)
+            (void)receiver(result);
+    }
+};
+
+class ContentTransaction final {
+    using Queue = ContentRuntime::ReloadQueue;
+    using Clock = Queue::Clock;
+    using Catalogs = ContentRuntime::Catalogs;
+public:
+    explicit ContentTransaction(Queue& queue, std::optional<std::uint64_t> request = {})
+        : queue_(queue),
+          content_(queue.content),
+          root_(content_.root_),
+          request_(request),
+          original_(content_, content_.current_()),
+          next_(std::make_shared<ContentGeneration>(++queue.nextId)),
+          candidate_(content_, next_) {}
+
+    Queue::Receivers completed;
+    TaskResult<ReloadResult> run(std::optional<StringList> directories,
+                                 std::optional<StringList> const& paths, bool config) {
+        {
+            std::lock_guard lock(queue_.mutex);
+            if (queue_.closing || (request_ && *request_ != queue_.revision))
+                return std::unexpected(TaskStopped{});
+            queue_.asynchronous = request_.has_value();
+            stop_ = queue_.active.emplace().get_token();
+            queue_.started = Clock::now();
+            queue_.completed = 0;
+            queue_.progress = {};
+            queue_.progress.phase = ReloadPhase::Discovering;
+            queue_.progress.candidate = next_->publication;
+        }
+        auto current = original_.bind();
+        auto result = prepare_(std::move(directories), paths, config);
+        if (!result) {
+            // Lua destructors must also see the rejected generation.
+            auto binding = candidate_.bind();
+            next_->catalogs.retire();
+            std::lock_guard lock(queue_.mutex);
+            finish_();
+            queue_.progress.elapsed = Clock::now() - queue_.started;
+            queue_.progress.report = report_;
+            if (stop_.stop_requested() || std::holds_alternative<TaskStopped>(result.error())) {
+                queue_.progress.phase = ReloadPhase::Cancelled;
+                return std::unexpected(TaskStopped{});
+            }
+            queue_.progress.phase = ReloadPhase::Failed;
+            queue_.progress.failure = std::get<StarException>(result.error());
+            return result;
+        }
+        auto committed = candidate_.bind();
+        if (auto notified = root_.reloadListeners_.trigger(); !notified)
+            result->notificationError = std::move(notified.error());
+        return result;
+    }
+private:
+    TaskResult<ReloadResult> prepare_(std::optional<StringList> directories,
+                                      std::optional<StringList> const& paths, bool config) {
+        auto& previous = original_.generation_->catalogs;
+        auto& next = next_->catalogs;
+        next.directories = directories ? *directories : queue_.staged;
+        auto previousAssets = previous.assets.snapshot();
+        auto previousConfig = previous.config.snapshot();
+        std::optional<std::uint64_t> revision;
+        if (previousConfig) {
+            auto saved = previousConfig->snapshot();
+            revision = saved.revision;
+            if (config) {
+                std::lock_guard lock(root_.configurationMutex_);
+                if (auto written = root_.write_config_(); !written)
+                    return std::unexpected(std::move(written.error()));
+            } else {
+                next.config.value =
+                    std::make_shared<Configuration>(root_.settings_.defaultConfiguration,
+                                                    std::move(saved.value));
+            }
+        }
+        auto binding = candidate_.bind();
+        if (previousConfig) {
+            auto loaded = root_.configuration();
+            if (!loaded)
+                return std::unexpected(std::move(loaded.error()));
+        }
+        // Configuration-only roots do not require a preload.config.
+        if (previousAssets || paths || directories || !config ||
+            !root_.settings_.assetSources.empty() || !root_.settings_.assetDirectories.empty() ||
+            !next.directories.empty()) {
+            auto assets = root_.assets();
+            if (!assets)
+                return std::unexpected(std::move(assets.error()));
+            if (stop_.stop_requested())
+                return std::unexpected(TaskStopped{});
+            if (paths) {
+                auto changes = AssetChanges::between(previousAssets ? *previousAssets : **assets,
+                                                     **assets, *paths);
+                if (!changes)
+                    return std::unexpected(std::move(changes.error()));
+                if (previousAssets && !changes->permissions) {
+                    std::lock_guard index(previous.indexMutex);
+                    reused_ = next.inherit(previous, *changes);
+                }
+            }
+        }
+
+        for (;;) {
+            ResourceMask missing;
+            {
+                std::lock_guard index(previous.indexMutex);
+                missing = previous.loaded & ~next.loaded;
+            }
+            if (missing) {
+                auto built = build_(missing);
+                if (!built)
+                    return std::unexpected(std::move(built.error()));
+            }
+            if (stop_.stop_requested())
+                return std::unexpected(TaskStopped{});
+            {
+                std::lock_guard lock(queue_.mutex);
+                queue_.progress.phase = ReloadPhase::Validating;
+            }
+            if (auto checked = root_.validators_.trigger(); !checked)
+                return std::unexpected(std::move(checked.error()));
+
+            // A catalog can have finished its first lazy load while the candidate
+            // was building. Validate that catalog too before swapping the owner.
+            std::lock_guard configLock(root_.configurationMutex_);
+            std::lock_guard index(previous.indexMutex);
+            if (previous.loaded & ~next.loaded)
+                continue;
+            std::lock_guard lock(queue_.mutex);
+            if (stop_.stop_requested())
+                return std::unexpected(TaskStopped{});
+            if (revision && previousConfig->snapshot().revision != *revision)
+                return std::unexpected(
+                    StarException("Configuration changed during content reload"));
+            std::unique_lock storage(root_.modStorageMutex_, std::defer_lock);
+            if (!next.provisionalIds.empty()) {
+                storage.lock();
+                for (auto const& [path, name] : next.provisionalIds)
+                    if (root_.modStorageIds_.contains(path) ||
+                        root_.modStorageUsedIds_.contains(name.utf8()))
+                        return std::unexpected(
+                            StarException("Mod storage identities changed during reload"));
+                for (auto const& entry : next.provisionalIds)
+                    root_.modStorageUsedIds_.insert(entry.second.utf8());
+                // Node transfer preserves all outstanding name references.
+                root_.modStorageIds_.merge(next.provisionalIds);
+            }
+            if (!config && previousConfig)
+                next.config.value = previousConfig;
+            if (config)
+                root_.savedConfigRevision_.reset();
+            if (directories)
+                queue_.staged = std::move(*directories);
+            next_->validating.store(false, std::memory_order_release);
+            {
+                std::lock_guard publication(content_.publicationMutex_);
+                content_.published_ = next_;
+            }
+            finish_();
+            queue_.progress.phase = ReloadPhase::Published;
+            queue_.progress.elapsed = Clock::now() - queue_.started;
+            queue_.progress.report = report_;
+            return ReloadResult{.publication = next_->publication,
+                                .rebuilt = next.loaded & ~reused_,
+                                .reused = reused_,
+                                .elapsed = queue_.progress.elapsed,
+                                .report = report_,
+                                .notificationError = {}};
+        }
+    }
+
+    TaskResult<void> build_(ResourceMask missing) {
+        if (stop_.stop_requested())
+            return std::unexpected(TaskStopped{});
+        auto scheduler = queue_.workers.scheduler();
+        if (!scheduler)
+            return std::unexpected(std::move(scheduler.error()));
+        ExecutionScope scope(*scheduler);
+        std::stop_callback cancel(stop_, [&] { scope.request_stop(); });
+        {
+            std::lock_guard lock(queue_.mutex);
+            queue_.progress.phase = ReloadPhase::Building;
+            queue_.progress.requested |= missing;
+        }
+        auto pass = std::make_shared<ResourceLoadReport>();
+        TaskFuture result(
+            load_resources(scope, {candidate_, missing, std::ref(queue_.completed)}, *pass));
+        auto loaded = result.get();
+        auto joined = scope.join();
+        if (!report_) {
+            report_ = std::move(pass);
+        } else {
+            for (auto keys = missing; keys; keys &= keys - 1) {
+                auto i = std::countr_zero(keys);
+                report_->records[i] = std::move(pass->records[i]);
+            }
+            report_->elapsed += pass->elapsed;
+            if (pass->criticalBuild > report_->criticalBuild) {
+                report_->criticalPath = pass->criticalPath;
+                report_->criticalBuild = pass->criticalBuild;
+            }
+        }
+        if (stop_.stop_requested())
+            return std::unexpected(TaskStopped{});
+        if (!loaded)
+            return std::unexpected(std::move(loaded.error()));
+        if (!joined)
+            return std::unexpected(std::move(joined.error()));
+        return {};
+    }
+
+    // Transfer waiters at the linearization point, before running observers.
+    // A request racing notification belongs to the following transaction.
+    void finish_() {
+        queue_.active.reset();
+        if (request_ && *request_ == queue_.revision) {
+            completed.swap(queue_.receivers);
+            queue_.paths.reset();
+        }
+    }
+
+    Queue& queue_;
+    ContentRuntime& content_;
+    Root& root_;
+    std::optional<std::uint64_t> request_;
+    ContentSnapshot original_;
+    std::shared_ptr<ContentGeneration> next_;
+    ContentSnapshot candidate_;
+    std::stop_token stop_;
+    ResourceMask reused_ = 0;
+    std::shared_ptr<ResourceLoadReport> report_;
+};
+
+void ContentRuntime::ReloadQueue::admit(std::optional<StringList> edits,
+                                        TaskReceiver<ReloadResult> receiver) {
+    std::unique_lock lock(mutex);
+    if (closing) {
+        lock.unlock();
+        (void)receiver(std::unexpected(TaskStopped{}));
+        return;
+    }
+    if (!dispatch) {
+        auto scheduler = workers.scheduler(ExecutionDomain::Background);
+        if (!scheduler) {
+            lock.unlock();
+            (void)receiver(std::unexpected(std::move(scheduler.error())));
+            return;
+        }
+        dispatch.emplace(*scheduler);
+    }
+    if (receivers.empty() || !edits)
+        paths = std::move(edits);
+    else if (paths)
+        paths->append_range(std::move(*edits));
+    receivers.emplace_back(std::move(receiver));
+    ++revision;
+    if (active && asynchronous)
+        active->request_stop();
+    if (draining)
+        return;
+    draining = true;
+    if (!active)
+        progress.phase = ReloadPhase::Queued;
+    auto target = dispatch->submission();
+    lock.unlock();
+    target.submit(
+        [this](std::stop_token) -> ExecutionResult {
+            drain();
+            return ExecutionStatus::Succeeded;
+        },
+        [this](ExecutionTrace const&, ExecutionResult const& result) {
+            if (!result || *result == ExecutionStatus::Stopped)
+                stop(false);
+        });
+}
+
+void ContentRuntime::ReloadQueue::drain() {
+    for (;;) {
+        Receivers batch;
+        TaskResult<ReloadResult> result;
+        {
+            std::lock_guard gate(builder);
+            std::optional<StringList> edits;
+            std::uint64_t request;
+            {
+                std::lock_guard lock(mutex);
+                if (receivers.empty()) {
+                    draining = false;
+                    return;
+                }
+                request = revision;
+                edits = paths;
+            }
+            ContentTransaction transaction(*this, request);
+            result = transaction.run({}, edits, !edits);
+            batch.swap(transaction.completed);
+        }
+        deliver(std::move(batch), result);
+    }
+}
+
+void ContentRuntime::ReloadQueue::stop(bool close) {
+    Receivers cancelled;
+    {
+        std::lock_guard lock(mutex);
+        closing |= close;
+        if (active)
+            active->request_stop();
+        if (!receivers.empty()) {
+            ++revision;
+            cancelled.swap(receivers);
+            paths.reset();
+            progress.phase = ReloadPhase::Cancelled;
+        }
+    }
+    deliver(std::move(cancelled), std::unexpected(TaskStopped{}));
 }
 
 ContentRuntime::ContentRuntime(Root& root)
     : root_(root),
       logger_(root.logger()),
-      catalogs_(std::make_unique<Catalogs>()) {}
+      published_(std::make_shared<ContentGeneration>(0)),
+      reloads_(std::make_shared<ReloadQueue>(*this)) {}
 
 ContentRuntime::~ContentRuntime() {
-    // Root has already drained borrowers and saved its configuration.
-    Catalogs::Retired retired;
-    catalogs_->retire(*this, ALL_RESOURCES, retired);
+    auto binding = pin();
+    catalogs_().retire();
+}
+
+void ContentRuntime::shutdown_() {
+    reloads_->stop(true);
+    if (reloads_->dispatch)
+        (void)reloads_->dispatch->join();
+    (void)reloads_->workers.finish();
+}
+
+void ContentRuntime::cancel_reload() {
+    reloads_->stop(false);
+}
+
+Task<ReloadResult> ContentRuntime::reload_async_(std::optional<StringList> paths) {
+    return Task<ReloadResult>::defer([queue = std::weak_ptr(reloads_), paths = std::move(paths)](
+                                         TaskReceiver<ReloadResult> receiver) mutable {
+        if (auto owner = queue.lock())
+            owner->admit(std::move(paths), std::move(receiver));
+        else
+            (void)receiver(std::unexpected(TaskStopped{}));
+    });
+}
+
+ReloadProgress ContentRuntime::reload_progress() const {
+    std::lock_guard lock(reloads_->mutex);
+    auto progress = reloads_->progress;
+    progress.completed = reloads_->completed.load(std::memory_order_relaxed);
+    if (reloads_->active)
+        progress.elapsed = ReloadQueue::Clock::now() - reloads_->started;
+    return progress;
+}
+
+void ContentRuntime::stage_(StringList directories) {
+    std::lock_guard gate(reloads_->builder);
+    reloads_->staged = directories;
+    auto current = current_();
+    auto& catalogs = current->catalogs;
+    std::lock_guard lock(catalogs.assets.mutex);
+    if (!catalogs.assets.value)
+        catalogs.directories = std::move(directories);
+}
+
+std::expected<void, StarException> ContentRuntime::replace_(std::optional<StringList> directories,
+                                                            std::optional<StringList> paths,
+                                                            bool config) {
+    if (validating())
+        return std::unexpected(StarException("Cannot reload while validating content"));
+    std::lock_guard gate(reloads_->builder);
+    auto result = ContentTransaction(*reloads_).run(std::move(directories), paths, config);
+    if (!result) {
+        if (auto error = std::get_if<StarException>(&result.error()))
+            return std::unexpected(std::move(*error));
+        return std::unexpected(StarException("Content reload cancelled"));
+    }
+    if (result->notificationError)
+        return std::unexpected(std::move(*result->notificationError));
+    return {};
 }
 
 void ContentRuntime::cleanup_() {
+    auto binding = pin();
     auto clean = [](auto& slot) {
         if (auto value = slot.snapshot())
             value->cleanup();
     };
-    clean(catalogs_->slot<ObjectDatabase>());
-    clean(catalogs_->slot<ItemDatabase>());
-    clean(catalogs_->slot<MonsterDatabase>());
-    clean(assets_);
-    clean(catalogs_->slot<TenantDatabase>());
-    clean(catalogs_->slot<ImageMetadataDatabase>());
+    clean(catalogs_().slot<ObjectDatabase>());
+    clean(catalogs_().slot<ItemDatabase>());
+    clean(catalogs_().slot<MonsterDatabase>());
+    clean(catalogs_().assets);
+    clean(catalogs_().slot<TenantDatabase>());
+    clean(catalogs_().slot<ImageMetadataDatabase>());
 }
 
 void ContentRuntime::clear_asset_cache_() {
-    if (auto assets = assets_.snapshot())
+    if (auto assets = catalogs_().assets.snapshot())
         assets->clear_cache();
-}
-
-void ContentRuntime::stage_(StringList directories) {
-    std::lock_guard replace(replacementMutex_);
-    std::lock_guard lock(assets_.mutex);
-    modDirectories_ = std::move(directories);
-}
-
-std::expected<void, StarException> ContentRuntime::replace_(std::optional<StringList> directories) {
-    Catalogs::Retired retired;
-    std::lock_guard replace(replacementMutex_);
-    auto locks = catalogs_->lock_all(*this);
-    if (auto written = root_.write_config_(); !written)
-        return std::unexpected(std::move(written.error()));
-    if (directories)
-        modDirectories_ = std::move(*directories);
-    root_.savedConfigRevision_.reset();
-    std::lock_guard indexLock(catalogs_->indexMutex);
-    catalogs_->retire(*this, ALL_RESOURCES, retired);
-    publication_.fetch_add(1, std::memory_order_release);
-    return {};
-}
-
-std::expected<void, StarException> ContentRuntime::reload_changed_(StringList const& paths) {
-    Catalogs::Retired retired;
-    std::lock_guard replace(replacementMutex_);
-    auto previous = assets_.snapshot();
-    auto allowed = allow_remote_();
-    if (!allowed)
-        return std::unexpected(std::move(allowed.error()));
-    auto next = discover_(modDirectories_, *allowed);
-    if (!next)
-        return std::unexpected(std::move(next.error()));
-    // Discovery, load scripts and comparison never hold catalog locks.
-    auto changes = previous ? AssetChanges::between(*previous, **next, paths)
-                            : AssetChanges::between(**next, **next, paths);
-    if (!changes)
-        return std::unexpected(std::move(changes.error()));
-
-    auto locks = catalogs_->lock_all(*this);
-    std::lock_guard indexLock(catalogs_->indexMutex);
-    // A prior in-place reload has no trustworthy path delta.
-    auto mask = previous && !previous->reload_epoch() && !changes->permissions
-                    ? catalogs_->affected(*changes) | resource_bit(ResourceKey::Assets)
-                    : ALL_RESOURCES & ~resource_bit(ResourceKey::Configuration);
-    catalogs_->retire(*this, mask, retired);
-    assets_.value = std::move(*next);
-    publication_.fetch_add(1, std::memory_order_release);
-    return {};
 }
 
 std::expected<bool, StarException> ContentRuntime::allow_remote_() {
@@ -356,7 +813,7 @@ ContentRuntime::discover_(StringList const& mods, bool allowRemote) {
     settings.allowRemoteAssets = settings.allowRemoteAssets && allowRemote;
     auto loaded =
         Assets::create_discovered(logger_, root_.random(), root_.log_map(), std::move(settings),
-                                  directories, root_.settings_.assetSources);
+                                  directories, root_.settings_.assetSources, true);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
     auto logged = logger_.info("Assets digest is {}", hex_encode((*loaded)->digest()));
@@ -367,94 +824,88 @@ ContentRuntime::discover_(StringList const& mods, bool allowRemote) {
 
 std::expected<std::shared_ptr<Assets const>, StarException>
 ContentRuntime::read_(std::type_identity<Assets>) {
-    auto ticket = assets_.failures.load(std::memory_order_acquire);
-    std::unique_lock lock(assets_.mutex);
-    while (!assets_.value) {
-        auto generation = publication();
-        lock.unlock();
-        auto allowed = allow_remote_();
-        lock.lock();
-        if (assets_.value || generation != publication())
-            continue;
-        if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
-        return assets_.load_locked(logger_, ticket, [this, allowRemote = *allowed] {
-            return discover_(modDirectories_, allowRemote);
-        });
-    }
-    return assets_.value;
+    auto& catalogs = catalogs_();
+    auto& slot = catalogs.assets;
+    auto ticket = slot.failures.load(std::memory_order_acquire);
+    std::unique_lock lock(slot.mutex);
+    if (slot.value)
+        return slot.value;
+    lock.unlock();
+    auto allowed = allow_remote_();
+    if (!allowed)
+        return std::unexpected(std::move(allowed.error()));
+    lock.lock();
+    return slot.load_locked(logger_, ticket, [this, &catalogs, allowRemote = *allowed] {
+        return discover_(catalogs.directories, allowRemote);
+    });
 }
 
 std::expected<AssetGraph, StarException> ContentRuntime::asset_graph() {
-    for (;;) {
-        auto id = publication();
-        auto loaded = get<Assets>();
-        if (id != publication())
-            continue;
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
-        return AssetGraph::create(id, std::move(*loaded));
-    }
+    auto binding = pin();
+    auto loaded = get<Assets>();
+    if (!loaded)
+        return std::unexpected(std::move(loaded.error()));
+    return AssetGraph::create(publication(), std::move(*loaded));
 }
 
 std::expected<std::shared_ptr<ObjectDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<ObjectDatabase>) {
-    return load_resource_(catalogs_->slot<ObjectDatabase>());
+    return load_resource_(catalogs_().slot<ObjectDatabase>());
 }
 
 std::expected<std::shared_ptr<PlantDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<PlantDatabase>) {
-    return load_resource_(catalogs_->slot<PlantDatabase>());
+    return load_resource_(catalogs_().slot<PlantDatabase>());
 }
 
 std::expected<std::shared_ptr<ProjectileDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<ProjectileDatabase>) {
-    return load_resource_(catalogs_->slot<ProjectileDatabase>());
+    return load_resource_(catalogs_().slot<ProjectileDatabase>());
 }
 
 std::expected<std::shared_ptr<MonsterDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<MonsterDatabase>) {
-    return load_resource_(catalogs_->slot<MonsterDatabase>());
+    return load_resource_(catalogs_().slot<MonsterDatabase>());
 }
 
 std::expected<std::shared_ptr<NpcDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<NpcDatabase>) {
-    return load_resource_(catalogs_->slot<NpcDatabase>());
+    return load_resource_(catalogs_().slot<NpcDatabase>());
 }
 
 std::expected<std::shared_ptr<StagehandDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<StagehandDatabase>) {
-    return load_resource_(catalogs_->slot<StagehandDatabase>());
+    return load_resource_(catalogs_().slot<StagehandDatabase>());
 }
 
 std::expected<std::shared_ptr<VehicleDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<VehicleDatabase>) {
-    return load_resource_(catalogs_->slot<VehicleDatabase>());
+    return load_resource_(catalogs_().slot<VehicleDatabase>());
 }
 
 std::expected<std::shared_ptr<PlayerFactory const>, StarException>
 ContentRuntime::read_(std::type_identity<PlayerFactory>) {
-    return load_resource_(catalogs_->slot<PlayerFactory>());
+    return load_resource_(catalogs_().slot<PlayerFactory>());
 }
 
 std::expected<std::shared_ptr<EntityFactory const>, StarException>
 ContentRuntime::read_(std::type_identity<EntityFactory>) {
-    return load_resource_(catalogs_->slot<EntityFactory>());
+    return load_resource_(catalogs_().slot<EntityFactory>());
 }
 
 std::expected<std::shared_ptr<PatternedNameGenerator const>, StarException>
 ContentRuntime::read_(std::type_identity<PatternedNameGenerator>) {
-    return load_resource_(catalogs_->slot<PatternedNameGenerator>());
+    return load_resource_(catalogs_().slot<PatternedNameGenerator>());
 }
 
 std::expected<std::shared_ptr<ItemDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<ItemDatabase>) {
-    return load_resource_(catalogs_->slot<ItemDatabase>());
+    return load_resource_(catalogs_().slot<ItemDatabase>());
 }
 
 std::expected<std::shared_ptr<MaterialDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<MaterialDatabase>) {
-    return load_resource_(catalogs_->slot<MaterialDatabase>(),
+    return load_resource_(catalogs_().slot<MaterialDatabase>(),
                           [this]()
                               -> std::expected<std::shared_ptr<MaterialDatabase>, StarException> {
                               auto assetDatabase = get<Assets>();
@@ -473,7 +924,7 @@ ContentRuntime::read_(std::type_identity<MaterialDatabase>) {
 
 std::expected<std::shared_ptr<TerrainDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<TerrainDatabase>) {
-    return load_resource_(catalogs_->slot<TerrainDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<TerrainDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
             return TerrainDatabase::create(*source);
         });
@@ -482,12 +933,12 @@ ContentRuntime::read_(std::type_identity<TerrainDatabase>) {
 
 std::expected<std::shared_ptr<BiomeDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<BiomeDatabase>) {
-    return load_resource_(catalogs_->slot<BiomeDatabase>());
+    return load_resource_(catalogs_().slot<BiomeDatabase>());
 }
 
 std::expected<std::shared_ptr<LiquidsDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<LiquidsDatabase>) {
-    return load_resource_(catalogs_->slot<LiquidsDatabase>(),
+    return load_resource_(catalogs_().slot<LiquidsDatabase>(),
                           [this]()
                               -> std::expected<std::shared_ptr<LiquidsDatabase>, StarException> {
                               auto assetDatabase = get<Assets>();
@@ -502,7 +953,7 @@ ContentRuntime::read_(std::type_identity<LiquidsDatabase>) {
 
 std::expected<std::shared_ptr<StatusEffectDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<StatusEffectDatabase>) {
-    return load_resource_(catalogs_->slot<StatusEffectDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<StatusEffectDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
             return StatusEffectDatabase::create(*source);
         });
@@ -511,7 +962,7 @@ ContentRuntime::read_(std::type_identity<StatusEffectDatabase>) {
 
 std::expected<std::shared_ptr<DamageDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<DamageDatabase>) {
-    return load_resource_(catalogs_->slot<DamageDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<DamageDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
             return DamageDatabase::create(*source);
         });
@@ -520,17 +971,17 @@ ContentRuntime::read_(std::type_identity<DamageDatabase>) {
 
 std::expected<std::shared_ptr<ParticleDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<ParticleDatabase>) {
-    return load_resource_(catalogs_->slot<ParticleDatabase>());
+    return load_resource_(catalogs_().slot<ParticleDatabase>());
 }
 
 std::expected<std::shared_ptr<EffectSourceDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<EffectSourceDatabase>) {
-    return load_resource_(catalogs_->slot<EffectSourceDatabase>());
+    return load_resource_(catalogs_().slot<EffectSourceDatabase>());
 }
 
 std::expected<std::shared_ptr<FunctionDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<FunctionDatabase>) {
-    return load_resource_(catalogs_->slot<FunctionDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<FunctionDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
             return FunctionDatabase::create(*source);
         });
@@ -539,27 +990,27 @@ ContentRuntime::read_(std::type_identity<FunctionDatabase>) {
 
 std::expected<std::shared_ptr<TreasureDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<TreasureDatabase>) {
-    return load_resource_(catalogs_->slot<TreasureDatabase>());
+    return load_resource_(catalogs_().slot<TreasureDatabase>());
 }
 
 std::expected<std::shared_ptr<DungeonDefinitions const>, StarException>
 ContentRuntime::read_(std::type_identity<DungeonDefinitions>) {
-    return load_resource_(catalogs_->slot<DungeonDefinitions>());
+    return load_resource_(catalogs_().slot<DungeonDefinitions>());
 }
 
 std::expected<std::shared_ptr<TilesetDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<TilesetDatabase>) {
-    return load_resource_(catalogs_->slot<TilesetDatabase>());
+    return load_resource_(catalogs_().slot<TilesetDatabase>());
 }
 
 std::expected<std::shared_ptr<StatisticsDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<StatisticsDatabase>) {
-    return load_resource_(catalogs_->slot<StatisticsDatabase>());
+    return load_resource_(catalogs_().slot<StatisticsDatabase>());
 }
 
 std::expected<std::shared_ptr<EmoteProcessor const>, StarException>
 ContentRuntime::read_(std::type_identity<EmoteProcessor>) {
-    return load_resource_(catalogs_->slot<EmoteProcessor>(), [this] {
+    return load_resource_(catalogs_().slot<EmoteProcessor>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
             return EmoteProcessor::create(*source);
         });
@@ -568,12 +1019,12 @@ ContentRuntime::read_(std::type_identity<EmoteProcessor>) {
 
 std::expected<std::shared_ptr<SpeciesDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<SpeciesDatabase>) {
-    return load_resource_(catalogs_->slot<SpeciesDatabase>());
+    return load_resource_(catalogs_().slot<SpeciesDatabase>());
 }
 
 std::expected<std::shared_ptr<ImageMetadataDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<ImageMetadataDatabase>) {
-    return load_resource_(catalogs_->slot<ImageMetadataDatabase>(),
+    return load_resource_(catalogs_().slot<ImageMetadataDatabase>(),
                           [this]() -> std::expected<std::shared_ptr<ImageMetadataDatabase>,
                                                     StarException> {
                               return std::make_shared<ImageMetadataDatabase>(root_);
@@ -582,12 +1033,12 @@ ContentRuntime::read_(std::type_identity<ImageMetadataDatabase>) {
 
 std::expected<std::shared_ptr<VersioningDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<VersioningDatabase>) {
-    return load_resource_(catalogs_->slot<VersioningDatabase>());
+    return load_resource_(catalogs_().slot<VersioningDatabase>());
 }
 
 std::expected<std::shared_ptr<QuestTemplateDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<QuestTemplateDatabase>) {
-    return load_resource_(catalogs_->slot<QuestTemplateDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<QuestTemplateDatabase>(), [this] {
         return get<Assets>().and_then([this](std::shared_ptr<Assets const> const& assets) {
             return QuestTemplateDatabase::create(*assets, logger_);
         });
@@ -596,12 +1047,12 @@ ContentRuntime::read_(std::type_identity<QuestTemplateDatabase>) {
 
 std::expected<std::shared_ptr<AiDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<AiDatabase>) {
-    return load_resource_(catalogs_->slot<AiDatabase>());
+    return load_resource_(catalogs_().slot<AiDatabase>());
 }
 
 std::expected<std::shared_ptr<TechDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<TechDatabase>) {
-    return load_resource_(catalogs_->slot<TechDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<TechDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& assets) {
             return TechDatabase::create(*assets);
         });
@@ -610,7 +1061,7 @@ ContentRuntime::read_(std::type_identity<TechDatabase>) {
 
 std::expected<std::shared_ptr<CodexDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<CodexDatabase>) {
-    return load_resource_(catalogs_->slot<CodexDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<CodexDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& assets) {
             return CodexDatabase::create(*assets);
         });
@@ -619,7 +1070,7 @@ ContentRuntime::read_(std::type_identity<CodexDatabase>) {
 
 std::expected<std::shared_ptr<BehaviorDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<BehaviorDatabase>) {
-    return load_resource_(catalogs_->slot<BehaviorDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<BehaviorDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> assets) {
             return BehaviorDatabase::create(std::move(assets));
         });
@@ -628,12 +1079,12 @@ ContentRuntime::read_(std::type_identity<BehaviorDatabase>) {
 
 std::expected<std::shared_ptr<TenantDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<TenantDatabase>) {
-    return load_resource_(catalogs_->slot<TenantDatabase>());
+    return load_resource_(catalogs_().slot<TenantDatabase>());
 }
 
 std::expected<std::shared_ptr<DanceDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<DanceDatabase>) {
-    return load_resource_(catalogs_->slot<DanceDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<DanceDatabase>(), [this] {
         return get<Assets>().and_then([this](std::shared_ptr<Assets const> const& source) {
             return DanceDatabase::create(*source, logger_);
         });
@@ -642,7 +1093,7 @@ ContentRuntime::read_(std::type_identity<DanceDatabase>) {
 
 std::expected<std::shared_ptr<SpawnTypeDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<SpawnTypeDatabase>) {
-    return load_resource_(catalogs_->slot<SpawnTypeDatabase>(), [this] {
+    return load_resource_(catalogs_().slot<SpawnTypeDatabase>(), [this] {
         return get<Assets>().and_then([](std::shared_ptr<Assets const> const& source) {
             return SpawnTypeDatabase::create(*source);
         });
@@ -651,12 +1102,12 @@ ContentRuntime::read_(std::type_identity<SpawnTypeDatabase>) {
 
 std::expected<std::shared_ptr<RadioMessageDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<RadioMessageDatabase>) {
-    return load_resource_(catalogs_->slot<RadioMessageDatabase>());
+    return load_resource_(catalogs_().slot<RadioMessageDatabase>());
 }
 
 std::expected<std::shared_ptr<CollectionDatabase const>, StarException>
 ContentRuntime::read_(std::type_identity<CollectionDatabase>) {
-    return load_resource_(catalogs_->slot<CollectionDatabase>());
+    return load_resource_(catalogs_().slot<CollectionDatabase>());
 }
 
 }  // namespace Star

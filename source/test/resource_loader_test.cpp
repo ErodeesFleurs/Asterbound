@@ -3,6 +3,7 @@
 import std;
 import star.algorithm;
 import star.execution;
+import star.content_runtime;
 import star.file;
 import star.format;
 import star.game_test;
@@ -173,7 +174,7 @@ const GameTestRegistration
         ASSERT_TRUE(worker);
         ExecutionScope scope(*worker);
         ResourceLoadReport report;
-        auto load = load_resources(scope, fixture.root().content(), report);
+        auto load = load_resources(scope, {fixture.root().content().capture()}, report);
         ASSERT_TRUE(scope.join());
         TaskFuture result(std::move(load));
         ASSERT_TRUE(result.done());

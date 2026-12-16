@@ -43,7 +43,7 @@ import star.string_view;
 import star.directives;
 import star.text;
 import star.asset_path;
-import star.listener;
+import star.content_runtime;
 import star.set;
 import star.audio;
 import star.map;
@@ -388,9 +388,7 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
     }
   )JSON";
 
-ClientApplication::~ClientApplication() {
-    reloadSubscription_.disconnect();
-}
+ClientApplication::~ClientApplication() = default;
 
 std::expected<void, StarException> ClientApplication::startup(StringList const& cmdLineArgs) {
     auto assetsSettings = Json::parse_json(ADDITIONAL_ASSETS_SETTINGS);
@@ -419,7 +417,6 @@ std::expected<void, StarException> ClientApplication::startup(StringList const& 
 }
 
 std::expected<void, StarException> ClientApplication::shutdown() {
-    reloadSubscription_.disconnect();
     std::optional<StarException> failure;
     auto remember = [&](std::expected<void, StarException> result) {
         if (!result) {
@@ -653,14 +650,11 @@ std::expected<void, StarException> ClientApplication::application_init_() {
 }
 
 std::expected<void, StarException> ClientApplication::render_init_() {
+    auto binding = root_->content().pin();
     auto const& renderer = this->renderer();
     auto reloaded = render_reload_();
     if (!reloaded)
         return std::unexpected(std::move(reloaded.error()));
-    reloadSubscription_.disconnect();
-    reloadSubscription_ = root_->subscribe_reload(
-        reloadListener_ = std::make_shared<CallbackListener>(
-            [app = std::ref(*this)] { return app.get().render_reload_(); }));
     auto configResult = root_->configuration();
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
@@ -1021,7 +1015,8 @@ std::expected<void, StarException> ClientApplication::apply_render_settings_(Jso
         auto surfaceEffects = surface_effects_(settings);
         if (!surfaceEffects)
             return std::unexpected(std::move(surfaceEffects.error()));
-        if (loadedSurfaceEffects_ && *loadedSurfaceEffects_ != *surfaceEffects) {
+        if (loadedSurfaceEffects_ && (*loadedSurfaceEffects_ != *surfaceEffects ||
+                                      renderPublication_ != root_->assets_generation())) {
             if (auto reloaded = render_reload_(); !reloaded)
                 return reloaded;
         }
@@ -1040,7 +1035,14 @@ std::expected<void, StarException> ClientApplication::apply_render_settings_(Jso
 }
 
 std::expected<void, StarException> ClientApplication::render() {
+    auto binding = root_->content().pin();
     preparedCamera_.reset();
+    // A publication can arrive between ticks or during presentation. Only the
+    // application owner may replace the renderer's effects and layer references.
+    if (renderPublication_ != root_->assets_generation()) {
+        if (auto reloaded = render_reload_(); !reloaded)
+            return reloaded;
+    }
     framesSkipped_ = 0;
     auto const& preferences = guiContext_->render_preferences();
     auto& renderer = Application::renderer();
@@ -1248,6 +1250,8 @@ ClientApplication::surface_effects_(Json const& settings) {
 }
 
 std::expected<void, StarException> ClientApplication::render_reload_() {
+    auto binding = root_->content().pin();
+    renderPublication_.reset();
     presentedWorld_.reset();
     auto assetsResult = root_->assets();
     if (!assetsResult)
@@ -1455,7 +1459,6 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         if (auto surface = loadEffectConfig("water"); !surface)
             return surface;
     }
-    loadedSurfaceEffects_ = *surfaceEffects;
     auto groupsConfig = config->get(POST_PROCESS_GROUPS_ROOT);
     if (!groupsConfig)
         return std::unexpected(std::move(groupsConfig.error()));
@@ -1538,7 +1541,11 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
                                                       .group = group,
                                                       .worldEmission = *worldEmission});
     }
-    return loadEffectConfig("interface");
+    if (auto loadedInterface = loadEffectConfig("interface"); !loadedInterface)
+        return loadedInterface;
+    loadedSurfaceEffects_ = *surfaceEffects;
+    renderPublication_ = root_->assets_generation();
+    return {};
 }
 
 std::expected<void, StarException>
@@ -2594,10 +2601,14 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
         // Events and bindings are stable during this gameplay-input interval.
         // Resolve each event once, after UI focus/consumption and any rebinding,
         // and discard both snapshots before the next input/update dispatch.
-        auto const heldActions = guiContext_->actions(std::span<KeyDownEvent const>(heldKeyEvents_));
-        auto const edgeActions = guiContext_->actions(std::span<KeyDownEvent const>(edgeKeyEvents_));
+        auto const heldActions =
+            guiContext_->actions(std::span<KeyDownEvent const>(heldKeyEvents_));
+        auto const edgeActions =
+            guiContext_->actions(std::span<KeyDownEvent const>(edgeKeyEvents_));
         auto isActionTaken = [&](InterfaceAction action) { return heldActions.contains(action); };
-        auto isActionTakenEdge = [&](InterfaceAction action) { return edgeActions.contains(action); };
+        auto isActionTakenEdge = [&](InterfaceAction action) {
+            return edgeActions.contains(action);
+        };
 
         player_->set_shifting(isActionTaken(InterfaceAction::PlayerShifting));
 

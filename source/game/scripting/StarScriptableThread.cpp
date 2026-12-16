@@ -13,6 +13,7 @@ import star.message_types;
 import star.format;
 import star.scriptable_thread;
 import star.lua_root;
+import star.content_runtime;
 import star.lua_converters;
 import star.lua_components;
 import star.root;
@@ -40,8 +41,9 @@ ScriptableThread::create(Json parameters, LuaBaseComponent& parent,
     auto name = parameters.get_string("name");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto thread = std::shared_ptr<ScriptableThread>(new ScriptableThread(
-        std::move(parameters), std::move(*name), parent, std::move(callbacks)));
+    auto thread = std::shared_ptr<ScriptableThread>(new ScriptableThread(std::move(parameters),
+                                                                         std::move(*name), parent,
+                                                                         std::move(callbacks)));
     auto root = LuaRoot::create(parent.root());
     if (!root)
         return std::unexpected(std::move(root.error()));
@@ -99,7 +101,10 @@ std::expected<bool, StarException> ScriptableThread::start() {
         errorOccurred_ = false;
         shouldExpire_ = false;
     }
+    startupContent_ = luaRoot_->root().content().capture();
     auto started = Thread::start();
+    if (!started || !*started)
+        startupContent_.reset();
     if (!started) {
         request_stop_();
         errorOccurred_ = true;
@@ -171,7 +176,9 @@ std::expected<void, StarException> ScriptableThread::pass_message(Message&& mess
 
 std::expected<void, StarException> ScriptableThread::run() {
     auto stopToken = stopSource_.get_token();
-    auto result = [&]() -> std::expected<void, StarException> {
+    auto initialize = [&]() -> std::expected<void, StarException> {
+        auto binding = startupContent_->bind();
+        startupContent_.reset();
         auto scripts = parameters_.get_object("scripts");
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
@@ -203,6 +210,11 @@ std::expected<void, StarException> ScriptableThread::run() {
                     return std::unexpected(std::move(initialized.error()));
             }
         }
+        return {};
+    };
+    auto result = [&]() -> std::expected<void, StarException> {
+        if (auto initialized = initialize(); !initialized)
+            return initialized;
         auto window = parameters_.get_double("updateMeasureWindow", 0.5);
         if (!window)
             return std::unexpected(std::move(window.error()));
@@ -234,6 +246,7 @@ std::expected<void, StarException> ScriptableThread::run() {
     if (!result)
         errorOccurred_ = true;
     // Always tear down all contexts and settle messages, including failed startup.
+    auto binding = luaRoot_->root().content().pin();
     for (auto const& p : scriptContexts_) {
         if (auto uninitialized = recover_lua_script_error(p.second->uninit()); !uninitialized) {
             if (result)
@@ -299,6 +312,7 @@ MessageResponseResult ScriptableThread::receive_message_(String const& message,
 }
 
 std::expected<void, StarException> ScriptableThread::update_() {
+    auto binding = luaRoot_->root().content().pin();
     std::optional<StarException> error;
     if (timestep_ > 0.0f && !pause_) {
         for (auto const& p : scriptContexts_) {

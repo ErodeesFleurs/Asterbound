@@ -112,6 +112,7 @@ import star.assets;
 
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.plant_database;
 import star.biome_placement;
 import star.spawn_type_database;
@@ -230,6 +231,7 @@ std::expected<std::shared_ptr<WorldServer>, StarException>
 WorldServer::create(Root& root, std::shared_ptr<WorldTemplate> const& worldTemplate,
                     std::unique_ptr<IODevice> storage,
                     std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
+    auto binding = root.content().pin();
     auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
     auto spawner = Spawner::create(root);
     if (!spawner)
@@ -257,6 +259,7 @@ WorldServer::create(Root& root, std::shared_ptr<WorldTemplate> const& worldTempl
 std::expected<std::shared_ptr<WorldServer>, StarException>
 WorldServer::create(Root& root, Vec2U const& size, std::unique_ptr<IODevice> storage,
                     std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
+    auto binding = root.content().pin();
     auto worldTemplate = WorldTemplate::create(root, size);
     if (!worldTemplate)
         return std::unexpected(std::move(worldTemplate.error()));
@@ -266,6 +269,7 @@ WorldServer::create(Root& root, Vec2U const& size, std::unique_ptr<IODevice> sto
 std::expected<std::shared_ptr<WorldServer>, StarException>
 WorldServer::create(Root& root, std::unique_ptr<IODevice> storage,
                     std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
+    auto binding = root.content().pin();
     auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
     auto spawner = Spawner::create(root);
     if (!spawner)
@@ -290,6 +294,7 @@ WorldServer::create(Root& root, std::unique_ptr<IODevice> storage,
 std::expected<std::shared_ptr<WorldServer>, StarException>
 WorldServer::create(Root& root, WorldChunks const& chunks,
                     std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
+    auto binding = root.content().pin();
     auto world = std::shared_ptr<WorldServer>(new WorldServer(root));
     auto spawner = Spawner::create(root);
     if (!spawner)
@@ -323,6 +328,7 @@ WorldServer::~WorldServer() {
 std::expected<void, StarException> WorldServer::close() {
     if (std::exchange(closeAttempted_, true))
         return {};
+    auto binding = root().content().pin();
     entityMessagePromises_.clear();
 
     std::optional<StarException> error;
@@ -502,6 +508,7 @@ std::expected<void, StarException> WorldServer::init_lua(UniverseServer& univers
 
 std::expected<void, StarException>
 WorldServer::set_central_structure(WorldStructure centralStructure) {
+    auto binding = root().content().pin();
     auto spawn = centralStructure.flagged_blocks("playerSpawn").first();
     if (!spawn)
         return std::unexpected(std::move(spawn.error()));
@@ -599,6 +606,7 @@ WorldStructure const& WorldServer::central_structure() const {
 }
 
 std::expected<void, StarException> WorldServer::remove_central_structure() {
+    auto binding = root().content().pin();
     for (auto const& structureObject : centralStructure_.objects()) {
         if (!structureObject.residual) {
             auto result28 = generate_region(RectI::with_size(structureObject.position, {1, 1}));
@@ -677,6 +685,7 @@ WorldServer::spawn_target_valid(SpawnTarget const& spawnTarget) const {
 std::expected<bool, StarException>
 WorldServer::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
                         bool isAdmin, NetCompatibilityRules netRules, ClientSubWorldId subWorldId) {
+    auto binding = root().content().pin();
     // if on a subworld, assumes connection id is the subworld's connectionid
     if (clientInfo_.contains(clientId))
         return false;
@@ -827,6 +836,7 @@ WorldServer::add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, b
 
 std::expected<List<std::shared_ptr<Packet>>, StarException>
 WorldServer::remove_client(ConnectionId clientId) {
+    auto binding = root().content().pin();
     auto result63 = clientInfo_.get(clientId);
     if (!result63)
         return std::unexpected(std::move(result63.error()));
@@ -944,6 +954,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
         return std::unexpected(std::move(result66.error()));
     std::shared_ptr<ClientInfo> clientInfo = result66->get();
     auto& root = this->root();
+    auto binding = root.content().pin();
     std::shared_ptr<EntityFactory const> entityFactory;
     auto acquireEntityFactory = [&]() -> std::expected<void, StarException> {
         if (!entityFactory) {
@@ -1603,6 +1614,7 @@ bool WorldServer::send_packet(ConnectionId clientId, std::shared_ptr<Packet> con
 
 MessageResponseResult WorldServer::receive_message(ConnectionId fromConnection,
                                                    String const& message, JsonArray const& args) {
+    auto binding = root().content().pin();
     for (auto const& entry : scriptContexts_) {
         auto response = recover_lua_script_error(
             entry.second->handle_message(message, fromConnection == SERVER_CONNECTION_ID, args));
@@ -1671,7 +1683,31 @@ List<EntityId> WorldServer::entity_ids() const {
     return entityMap_->entity_ids();
 }
 
+void WorldServer::set_liquid_rates_() {
+    for (auto const& settings : physicsLiquids_->all_liquid_settings())
+        liquidEngine_->set_liquid_tick_delta(settings.id, settings.tickDelta);
+}
+
+std::expected<void, StarException> WorldServer::refresh_physics_() {
+    if (physicsMaterials_ && physicsPublication_ == root().assets_generation())
+        return {};
+    auto resources = root().content().snapshot<LiquidsDatabase, MaterialDatabase>();
+    if (!resources)
+        return std::unexpected(std::move(resources.error()));
+    physicsLiquids_ = resources->get<LiquidsDatabase>().owner();
+    physicsMaterials_ = resources->get<MaterialDatabase>().owner();
+    physicsPublication_ = resources->generation().publication;
+    if (liquidEngine_) {
+        liquidEngine_->reset_parameters(physicsLiquids_->liquid_engine_parameters());
+        set_liquid_rates_();
+    }
+    return {};
+}
+
 std::expected<void, StarException> WorldServer::update(float dt) {
+    auto binding = root().content().pin();
+    if (auto refreshed = refresh_physics_(); !refreshed)
+        return refreshed;
     currentTime_ += dt;
     worldState_.advance_step();
     for (auto const& pair : clientInfo_)
@@ -1994,6 +2030,7 @@ std::shared_ptr<Entity> WorldServer::entity(EntityId entityId) const {
 
 std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entity> const& entity,
                                                            EntityId entityId) {
+    auto binding = root().content().pin();
     if (!entity)
         return {};
     if (entity->maybe_world())
@@ -2220,6 +2257,7 @@ WorldServer::valid_tile_modifications(TileModificationList const& modificationLi
 std::expected<TileModificationList, StarException>
 WorldServer::apply_tile_modifications(TileModificationList const& modificationList,
                                       bool allowEntityOverlap) {
+    auto binding = root().content().pin();
     auto result219 = do_apply_tile_modifications_(modificationList, allowEntityOverlap);
     if (!result219)
         return std::unexpected(std::move(result219.error()));
@@ -2238,6 +2276,7 @@ WorldServer::force_modify_tile(Vec2I const& pos, TileModification const& modific
 std::expected<TileModificationList, StarException>
 WorldServer::force_apply_tile_modifications(TileModificationList const& modificationList,
                                             bool allowEntityOverlap) {
+    auto binding = root().content().pin();
     auto result221 = do_apply_tile_modifications_(modificationList, allowEntityOverlap, true);
     if (!result221)
         return std::unexpected(std::move(result221.error()));
@@ -2569,6 +2608,7 @@ std::expected<bool, StarException> WorldServer::is_player_modified(RectI const& 
 
 std::expected<ItemDescriptor, StarException>
 WorldServer::collect_liquid(List<Vec2I> const& tilePositions, LiquidId liquidId) {
+    auto binding = root().content().pin();
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -2661,6 +2701,7 @@ std::expected<bool, StarException> WorldServer::place_dungeon(String const& dung
                                                               Vec2I const& position,
                                                               std::optional<DungeonId> dungeonId,
                                                               bool forcePlacement) {
+    auto binding = root().content().pin();
     auto restoreGeneration =
         make_scope_exit([&world = *this, generating = std::exchange(generatingDungeon_, true),
                          protectedTiles = std::exchange(tileProtectionEnabled_, false)] {
@@ -2999,9 +3040,8 @@ std::expected<void, StarException> WorldServer::init_(bool firstTime) {
     if (!result302)
         return std::unexpected(std::move(result302.error()));
     auto assets = std::move(*result302);
-    auto liquidsDatabase = root.liquids_database();
-    if (!liquidsDatabase)
-        return std::unexpected(std::move(liquidsDatabase.error()));
+    if (auto refreshed = refresh_physics_(); !refreshed)
+        return refreshed;
 
     auto result304 = assets->json("/worldserver.config");
     if (!result304)
@@ -3076,10 +3116,9 @@ std::expected<void, StarException> WorldServer::init_(bool firstTime) {
         return std::unexpected(std::move(liquidWorld.error()));
     liquidEngine_ =
         std::make_shared<LiquidCellEngine<LiquidId>>(liquidSeed,
-                                                     (*liquidsDatabase)->liquid_engine_parameters(),
+                                                     physicsLiquids_->liquid_engine_parameters(),
                                                      std::move(*liquidWorld));
-    for (auto const& liquidSettings : (*liquidsDatabase)->all_liquid_settings())
-        liquidEngine_->set_liquid_tick_delta(liquidSettings.id, liquidSettings.tickDelta);
+    set_liquid_rates_();
 
     auto fallingWorld = FallingBlocksWorld::create(*this);
     if (!fallingWorld)
@@ -3670,6 +3709,7 @@ std::expected<bool, StarException> WorldServer::signal_region(RectI const& regio
 }
 
 std::expected<void, StarException> WorldServer::generate_region(RectI const& region) {
+    auto binding = root().content().pin();
     auto result365 = worldStorage_->sectors_for_region(region);
     if (!result365)
         return std::unexpected(std::move(result365.error()));
@@ -4180,6 +4220,7 @@ std::expected<void, StarException> WorldServer::update_damage_(float dt) {
 }
 
 std::expected<void, StarException> WorldServer::sync() {
+    auto binding = root().content().pin();
     auto result412 = write_metadata_();
     if (!result412)
         return std::unexpected(std::move(result412.error()));
@@ -4197,6 +4238,7 @@ std::expected<void, StarException> WorldServer::unload_all(bool force) {
 }
 
 std::expected<WorldChunks, StarException> WorldServer::read_chunks() {
+    auto binding = root().content().pin();
     auto result415 = write_metadata_();
     if (!result415)
         return std::unexpected(std::move(result415.error()));
@@ -4313,6 +4355,7 @@ void WorldServer::write_net_tile_(ServerTile const& tile, NetTile& netTile) {
 }
 
 std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId, bool andDie) {
+    auto binding = root().content().pin();
     auto entity = entityMap_->entity(entityId);
     if (!entity) {
         return {};

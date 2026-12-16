@@ -357,7 +357,8 @@ std::expected<Json, StarException> FramesSpecification::to_json() const {
 Assets::Assets(Logger& logger) : logger_(logger) {}
 
 std::expected<Assets::SourceSelection, StarException>
-Assets::discover_sources_(Logger& logger, StringList const& directories, StringList const& manual) {
+Assets::discover_sources_(Logger& logger, StringList const& directories, StringList const& manual,
+                          bool freeze) {
     enum class VisitState { Unseen, Visiting, Done };
     struct Candidate {
         String path;
@@ -403,7 +404,7 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
                 return logger.warn("Root: Unrecognized file in asset directory '{}', skipping",
                                    name);
             // Decode the complete index even if metadata will later disqualify it.
-            auto opened = PackedAssetSource::create(candidate.path);
+            auto opened = PackedAssetSource::create(candidate.path, freeze);
             if (!opened)
                 return std::unexpected(std::move(opened.error()));
             candidate.prepared.provider = std::move(*opened);
@@ -569,6 +570,7 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
     }
 
     SourceSelection sources;
+    sources.freeze = freeze;
     sources.paths.reserve(candidates.size());
     sources.providers.reserve(candidates.size());
     for (auto index : dependencyOrder) {
@@ -596,8 +598,8 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
 
 std::expected<std::shared_ptr<Assets>, StarException>
 Assets::create_discovered(Logger& logger, RandomService& random, LogMap& logMap, Settings settings,
-                          StringList const& directories, StringList const& manual) {
-    auto sources = discover_sources_(logger, directories, manual);
+                          StringList const& directories, StringList const& manual, bool freeze) {
+    auto sources = discover_sources_(logger, directories, manual, freeze);
     if (!sources)
         return std::unexpected(std::move(sources.error()));
     return create_with_sources_(logger, random, logMap, std::move(settings), std::move(*sources));
@@ -766,6 +768,8 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                                    [this](String const& sourcePath, String const& path)
                                        -> std::expected<String, StarException> {
                                        AssetReadScope::record(path);
+                                       // This may name a shadowed or erased file, not the VFS winner.
+                                       AssetReadScope::record_sources();
                                        auto source = assetSourcePaths_.find_right_ref(sourcePath);
                                        if (!source)
                                            return std::unexpected(
@@ -920,7 +924,10 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                 if (changed)
                     clear_asset_data_cache_();
             }
-            newFiles->set(path, std::forward<T>(contents));
+            if constexpr (std::same_as<T, std::shared_ptr<Image const>>)
+                newFiles->set_(path, std::move(contents));
+            else
+                newFiles->set(path, std::forward<T>(contents));
             return {};
         };
         auto registered =
@@ -1398,7 +1405,15 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                         auto provider =
                             source_diagnostic(*selected.source,
                                               assetSourcePaths_.find_left_ref(selected.source));
-                        auto script = selected.source->read(selected.path);
+                        // Metadata may explicitly load a script excluded by pathIgnore.
+                        // This is a discovery-only read; never reopen a file via a
+                        // published directory source.
+                        auto script = sources.freeze && providers[sourceIndex].directory &&
+                                              selected.source == source &&
+                                              !source->contains(selected.path)
+                                          ? static_cast<DirectoryAssetSource&>(*source).read_disk_(
+                                                selected.path)
+                                          : selected.source->read(selected.path);
                         if (!script)
                             return std::unexpected(script_source_failure(std::move(script.error()),
                                                                          selected.path, provider));
@@ -1471,6 +1486,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
             auto isDirectory = File::is_directory(sourcePath);
             if (!isDirectory)
                 return std::unexpected(std::move(isDirectory.error()));
+            prepared.directory = *isDirectory;
             if (*isDirectory) {
                 auto created =
                     DirectoryAssetSource::create(logger_, sourcePath, settings_.pathIgnore);
@@ -1478,16 +1494,21 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                     return std::unexpected(std::move(created.error()));
                 source = std::move(*created);
             } else {
-                auto created = PackedAssetSource::create(sourcePath);
+                auto created = PackedAssetSource::create(sourcePath, sources.freeze);
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 source = std::move(*created);
             }
-        } else if (prepared.pathsUnfiltered) {
+        } else if (prepared.directory) {
             auto finished =
                 static_cast<DirectoryAssetSource&>(*source).finish_paths_(settings_.pathIgnore);
             if (!finished)
                 return std::unexpected(std::move(finished.error()));
+        }
+        if (sources.freeze && prepared.directory) {
+            auto frozen = static_cast<DirectoryAssetSource&>(*source).freeze_();
+            if (!frozen)
+                return std::unexpected(std::move(frozen.error()));
         }
         auto added = addSource(sourcePath, source);
         if (!added)
@@ -1664,6 +1685,16 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         if (!asset)
             return std::unexpected(std::move(asset.error()));
     }
+    if (sources.freeze) {
+        for (auto const& prepared : providers) {
+            if (!prepared.directory) {
+                auto valid =
+                    static_cast<PackedAssetSource&>(*prepared.provider).validate_snapshot();
+                if (!valid)
+                    return std::unexpected(std::move(valid.error()));
+            }
+        }
+    }
     return {};
 }
 
@@ -1699,7 +1730,7 @@ std::expected<void, StarException> Assets::stop_workers_() {
     return {};
 }
 
-void Assets::hot_reload() const {
+void Assets::hot_reload() {
     std::lock_guard lock(assetsMutex_);
     clear_asset_data_cache_();
     queue_.clear();

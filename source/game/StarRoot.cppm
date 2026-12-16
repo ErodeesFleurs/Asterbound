@@ -138,11 +138,14 @@ public:
 
     ~Root() override;
 
-    // Clears existing Root members, allowing them to be loaded fresh from disk.
+    // Validate and atomically replace the loaded catalogs and configuration.
     [[nodiscard]] std::expected<void, StarException> reload();
     // Supply every edited virtual path. Discovery also detects additions, removals,
     // provider overrides and patch order changes without a path hint.
     [[nodiscard]] std::expected<void, StarException> reload_changed(StringList const& paths);
+    // No argument: full replacement. A path list selects incremental reload.
+    // Async requests coalesce until commit. Notifications run on the coordinator.
+    [[nodiscard]] Task<ReloadResult> reload_async(std::optional<StringList> paths = {});
 
     // Stage mod directories for the next asset build. With reload enabled, replace
     // the directories and invalidate all catalog slots at the same publication point.
@@ -174,10 +177,10 @@ public:
     // loaded.
     [[nodiscard]] std::expected<void, StarException> fully_load();
 
-    // Callbacks run synchronously on the reload/hotReload caller, not on the
-    // maintenance thread. Retain the subscription; owners of raw-this callbacks
-    // must disconnect before tearing down any state used by the callback.
+    // Successful publications only. Synchronous calls notify on the caller;
+    // async observers must marshal thread-affine work back to the consumer.
     [[nodiscard]] ListenerSubscription subscribe_reload(std::weak_ptr<Listener> reloadListener);
+    [[nodiscard]] ListenerSubscription subscribe_validation(std::weak_ptr<Listener> validator);
 
     [[nodiscard]] std::expected<void, StarException> hot_reload();
 
@@ -190,7 +193,7 @@ public:
 
     [[nodiscard]] std::expected<AssetGraph, StarException> asset_graph();
     [[nodiscard]] std::expected<std::shared_ptr<Assets const>, StarException> assets() override;
-    // Asset replacement, distinct from a hot reload of the same Assets instance.
+    // Includes transactional hot reload and honors the bound read generation.
     [[nodiscard]] std::uint64_t assets_generation() const noexcept {
         return content_.publication();
     }
@@ -321,12 +324,13 @@ public:
     [[nodiscard]] std::expected<bool, StarException> humanoid_head_rotation_enabled();
 private:
     friend class ContentRuntime;
+    friend class ContentTransaction;
     explicit Root(Settings settings);
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<void, StarException>
     reload_resources_(std::optional<StringList> directories);
 
-    // Requires configuration_.mutex.
+    // Serialize persistence against full configuration replacement.
     [[nodiscard]] std::expected<void, StarException> write_config_();
 
     // Services outlive the resource catalogs and all work borrowing them.
@@ -351,6 +355,7 @@ private:
     std::unordered_set<std::string_view> modStorageUsedIds_;
 
     ListenerGroup reloadListeners_;
+    ListenerGroup validators_;
 
     std::optional<String> lastWrittenConfigText_;
     std::weak_ptr<JsonObject const> lastSavedConfigRoot_;
@@ -362,7 +367,7 @@ private:
     std::condition_variable maintenanceStopCondition_;
     std::stop_source maintenanceStopSource_{std::nostopstate};
 
-    ContentRuntime::ResourceSlot<Configuration> configuration_;
+    std::mutex configurationMutex_;
     ContentRuntime content_;
 };
 
@@ -414,6 +419,11 @@ using ::Star::AssetGraph;
 using ::Star::EngineKernel;
 using ::Star::Root;
 using ::Star::ContentRuntime;
+using ::Star::ContentSnapshot;
+using ::Star::ContentBinding;
+using ::Star::ReloadResult;
+using ::Star::ReloadProgress;
+using ::Star::ReloadPhase;
 using ::Star::AssetGeneration;
 using ::Star::ResourceSnapshot;
 using ::Star::ResourceHandle;

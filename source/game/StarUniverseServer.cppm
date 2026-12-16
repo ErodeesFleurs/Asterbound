@@ -506,7 +506,7 @@ private:
     String storageDirectory_;
     // Outlives all storage users, including during partial initialization.
     LockFile storageDirectoryLock_;
-    ByteArray assetsDigest_;
+    std::optional<ByteArray> assetsDigestOverride_;
     StringMap<StringList> speciesShips_;
     std::shared_ptr<CelestialMasterDatabase> celestialDatabase_;
     std::shared_ptr<Clock> universeClock_;

@@ -260,8 +260,6 @@ const GameTestRegistration PLANT_GEOMETRY(
         settings.assetsSettings.missingImage = {};
         auto root = Root::create(std::move(settings));
         ASSERT_TRUE(root) << root.error().what();
-        auto assets = (*root)->assets();
-        ASSERT_TRUE(assets) << assets.error().what();
         auto storage = File::ephemeral_file((*root)->random());
         ASSERT_TRUE(storage) << storage.error().what();
         auto created = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*storage));
@@ -346,7 +344,7 @@ const GameTestRegistration PLANT_GEOMETRY(
             EXPECT_FALSE(plant.read_net_state(ByteArray{}));
 
             ASSERT_NO_FATAL_FAILURE(writePng(repairName, 1));
-            (*assets)->hot_reload();
+            ASSERT_TRUE((*root)->hot_reload());
             auto reapplied = ceiling ? plant.update(0.0f, 1) : plant.read_net_state(ByteArray{});
             ASSERT_TRUE(reapplied) << reapplied.error().what();
             expectGeometry({{0, 0}, {1, 0}, {2, 0}}, {{0, rootY}, {1, rootY}, {2, rootY}}, 2);
@@ -590,11 +588,11 @@ const GameTestRegistration REGIONAL_LIQUID_SAMPLING_REPEATS_FULL_TURNS(
         };
         for (auto const& [xMin, xMax, expected] : samples) {
             for (float shift : {0.0f, -8.0f, 8.0f}) {
-                SCOPED_TRACE(::testing::Message() << "x=[" << xMin + shift << ", "
-                                                  << xMax + shift << ")");
+                SCOPED_TRACE(::testing::Message()
+                             << "x=[" << xMin + shift << ", " << xMax + shift << ")");
                 // Both out-of-world rows contribute to the denominator.
-                auto level = world_impl::liquid_level(
-                    tiles, RectF(xMin + shift, -0.25f, xMax + shift, 1.25f));
+                auto level = world_impl::liquid_level(tiles, RectF(xMin + shift, -0.25f,
+                                                                   xMax + shift, 1.25f));
                 ASSERT_TRUE(level) << level.error().what();
                 EXPECT_EQ(level->liquid, expected.liquid);
                 EXPECT_EQ(level->level, expected.level);
@@ -777,17 +775,17 @@ void check_world_worker_message_lifecycle(Root& root, bool workerFails) {
 
     auto [pending, pendingKeeper] = RpcPromise<Json>::make_pair();
     if (workerFails) {
-        thread.set_update_action([keeper = std::move(pendingKeeper)](
-                                     WorldServerThread& thread, WorldServer&) mutable
-                                     -> std::expected<void, StarException> {
-            // update_ has already taken and handled the first batch. This one can
-            // only be observed by the worker's final drain.
-            if (auto queued = thread.pass_messages({{"worldWorkerMessageFence", {},
-                                                    std::move(keeper)}});
-                !queued)
-                return queued;
-            return std::unexpected(StarException("Injected world worker failure"));
-        });
+        thread.set_update_action(
+            [keeper = std::move(pendingKeeper)](WorldServerThread& thread, WorldServer&) mutable
+                -> std::expected<void, StarException> {
+                // update_ has already taken and handled the first batch. This one can
+                // only be observed by the worker's final drain.
+                if (auto queued =
+                        thread.pass_messages({{"worldWorkerMessageFence", {}, std::move(keeper)}});
+                    !queued)
+                    return queued;
+                return std::unexpected(StarException("Injected world worker failure"));
+            });
     }
 
     auto [dispatched, dispatchedKeeper] = RpcPromise<Json>::make_pair();
@@ -861,8 +859,7 @@ const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_STOP(
     [](GameTest& fixture) { check_world_worker_message_lifecycle(fixture.root(), false); });
 
 const GameTestRegistration WORLD_WORKER_MESSAGE_FENCE_ON_FAULT(
-    "WorldSnapshot", "WorldWorkerMessageFenceOnFault",
-    [](GameTest& fixture) {
+    "WorldSnapshot", "WorldWorkerMessageFenceOnFault", [](GameTest& fixture) {
         // This world deliberately logs an error; don't use the suite's error-failing log sink.
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
@@ -944,14 +941,13 @@ const GameTestRegistration TERRAIN_CACHE_SELECTOR(
         parameters.seed = 0x123456789abcdef0ull;
         parameters.worldWidth = 2048;
         parameters.baseHeight = 128;
-        Json const source = JsonObject{{"type", "perlin"}, {"seedBias", 29},
-                                       {"function", "perlin"}, {"octaves", 3},
-                                       {"freq", 0.03}, {"amp", 5}};
+        Json const source = JsonObject{{"type", "perlin"}, {"seedBias", 29}, {"function", "perlin"},
+                                       {"octaves", 3},     {"freq", 0.03},   {"amp", 5}};
         Json const config = JsonObject{{"source", source}, {"lruCacheSize", 2}};
         auto cached = CacheSelector::create(config, parameters, **database);
         ASSERT_TRUE(cached) << cached.error().what();
-        auto direct = (*database)->create_selector_type(
-            "perlin", source, parameters.with_seed(parameters.seed + 29));
+        auto direct = (*database)->create_selector_type("perlin", source,
+                                                        parameters.with_seed(parameters.seed + 29));
         ASSERT_TRUE(direct) << direct.error().what();
 
         auto expectSample = [&](TerrainSelector const& selector, Vec2I point) {
@@ -1008,15 +1004,15 @@ const GameTestRegistration TERRAIN_CACHE_VALIDATION_ORDER(
     });
 
 const GameTestRegistration TERRAIN_COMPOSITION_EXTREMA(
-    "TerrainDatabaseTest", "ExtremaPreserveEmptyAndBiasedNegativeSources",
-    [](GameTest& fixture) {
+    "TerrainDatabaseTest", "ExtremaPreserveEmptyAndBiasedNegativeSources", [](GameTest& fixture) {
         auto database = fixture.root().terrain_database();
         ASSERT_TRUE(database) << database.error().what();
         TerrainSelectorParameters parameters(fixture.root().random());
         parameters.seed = 0x123456789abcdef0ull;
         auto create = [&](String const& type, JsonArray sources) {
-            return (*database)->create_selector_type(
-                type, JsonObject{{"sources", std::move(sources)}}, parameters);
+            return (*database)->create_selector_type(type,
+                                                     JsonObject{{"sources", std::move(sources)}},
+                                                     parameters);
         };
         auto emptyMax = create("max", {});
         ASSERT_TRUE(emptyMax) << emptyMax.error().what();
@@ -1027,15 +1023,18 @@ const GameTestRegistration TERRAIN_COMPOSITION_EXTREMA(
 
         auto source = [](int seedBias) {
             return JsonObject{{"type", "perlin"}, {"seedBias", seedBias}, {"function", "perlin"},
-                              {"octaves", 3}, {"freq", 0.03}, {"amp", 2}, {"bias", -8}};
+                              {"octaves", 3},     {"freq", 0.03},         {"amp", 2},
+                              {"bias", -8}};
         };
         Json const a = source(29);
         Json const b = source(-13);
-        auto directA = (*database)->create_selector_type(
-            "perlin", a, parameters.with_seed(parameters.seed + 29));
+        auto directA =
+            (*database)->create_selector_type("perlin", a,
+                                              parameters.with_seed(parameters.seed + 29));
         ASSERT_TRUE(directA) << directA.error().what();
-        auto directB = (*database)->create_selector_type(
-            "perlin", b, parameters.with_seed(parameters.seed - 13));
+        auto directB =
+            (*database)->create_selector_type("perlin", b,
+                                              parameters.with_seed(parameters.seed - 13));
         ASSERT_TRUE(directB) << directB.error().what();
         auto max = create("max", {a, b});
         ASSERT_TRUE(max) << max.error().what();
@@ -1074,11 +1073,12 @@ const GameTestRegistration TERRAIN_CATALOG_TYPE_PRECEDENCE(
         settings.assetTimeToLive = 10;
         Logger logger;
         for (bool malformed : {false, true}) {
-            String const body{malformed ? std::string_view(R"({"name":"collision","type":7})")
-                                        : std::string_view(R"({"name":"collision","type":"unknown-type"})")};
+            String const body{
+                malformed ? std::string_view(R"({"name":"collision","type":7})")
+                          : std::string_view(R"({"name":"collision","type":"unknown-type"})")};
             ASSERT_TRUE(File::write_file(body, File::relative_to(*directory, "bad.terrain")));
-            auto assets = Assets::create(logger, root.random(), root.log_map(), settings,
-                                         {*directory});
+            auto assets =
+                Assets::create(logger, root.random(), root.log_map(), settings, {*directory});
             ASSERT_TRUE(assets) << assets.error().what();
             auto database = TerrainDatabase::create(**assets);
             ASSERT_FALSE(database);
@@ -1244,26 +1244,30 @@ Json weighting_selector(Vec2U const& size, String type, JsonObject config, int h
                                                 {"commonality", 1}}}};
 }
 
-const GameTestRegistration HARD_WEIGHTING_BOUNDARIES(
-    "WorldLayout", "HardWeightingOwnsBoundaries", [](GameTest& fixture) {
+const GameTestRegistration
+    HARD_WEIGHTING_BOUNDARIES("WorldLayout", "HardWeightingOwnsBoundaries", [](GameTest& fixture) {
         auto region = [](int oceanLevel) {
             WorldRegion value;
             value.regionLiquids = {};
             value.regionLiquids.oceanLiquidLevel = oceanLevel;
             return value.to_json();
         };
-        auto layout = WorldLayout::create(
-            fixture.root(), weighting_layout_store(Vec2U(16, 16), 0,
-                JsonArray{weighting_layer(0, {region(1), region(2)}, {7}),
-                          weighting_layer(8, {region(3)})}));
+        auto layout =
+            WorldLayout::create(fixture.root(),
+                                weighting_layout_store(Vec2U(16, 16), 0,
+                                                       JsonArray{weighting_layer(0,
+                                                                                 {region(1),
+                                                                                  region(2)},
+                                                                                 {7}),
+                                                                 weighting_layer(8, {region(3)})}));
         ASSERT_TRUE(layout) << layout.error().what();
         EXPECT_TRUE((*layout)->get_weighting(0, -1).empty());
 
-        constexpr std::array rows{std::array{0, 0, 0, 1}, std::array{7, 7, 7, 1},
-                                  std::array{8, 7, 8, 2}, std::array{-1, 7, 15, 2},
-                                  std::array{0, 8, 0, 3}, std::array{16, 8, 0, 3},
+        constexpr std::array ROWS{std::array{0, 0, 0, 1},  std::array{7, 7, 7, 1},
+                                  std::array{8, 7, 8, 2},  std::array{-1, 7, 15, 2},
+                                  std::array{0, 8, 0, 3},  std::array{16, 8, 0, 3},
                                   std::array{-16, 8, 0, 3}};
-        for (auto [x, y, expectedX, oceanLevel] : rows) {
+        for (auto [x, y, expectedX, oceanLevel] : ROWS) {
             SCOPED_TRACE(::testing::Message() << x << "," << y);
             auto weighting = (*layout)->get_weighting(x, y);
             ASSERT_EQ(weighting.size(), 1u);
@@ -1284,24 +1288,28 @@ const GameTestRegistration BLENDED_SEAM_REGION_IMAGES(
         auto upper = region.to_json();
         // With a quarter turn, the flat surface becomes a function of X. At the seam,
         // x=0 alone is air, but retaining the +width and -width samples makes terrain.
-        auto selector = weighting_selector(size, "rotate",
-            {{"rotation", std::numbers::pi_v<float> / 2},
-             {"source", JsonObject{{"type", "flatSurface"}, {"flip", true}}}}, -3);
-        auto layout = WorldLayout::create(
-            fixture.root(), weighting_layout_store(size, 40,
-                JsonArray{weighting_layer(0, {lower}), weighting_layer(8, {upper})},
-                {}, JsonArray{std::move(selector)}));
+        auto selector =
+            weighting_selector(size, "rotate",
+                               {{"rotation", std::numbers::pi_v<float> / 2},
+                                {"source", JsonObject{{"type", "flatSurface"}, {"flip", true}}}},
+                               -3);
+        auto layout =
+            WorldLayout::create(fixture.root(),
+                                weighting_layout_store(size, 40,
+                                                       JsonArray{weighting_layer(0, {lower}),
+                                                                 weighting_layer(8, {upper})},
+                                                       {}, JsonArray{std::move(selector)}));
         ASSERT_TRUE(layout) << layout.error().what();
         auto weighting = (*layout)->get_weighting(16, 8);
         ASSERT_EQ(weighting.size(), 6u);
-        constexpr std::array xValues{0, 16, 0, 16, -16, -16};
-        constexpr std::array oceanLevels{1, 1, 0, 0, 1, 0};
-        constexpr float outer = 0.5f - 16.0f / 40.0f;
-        constexpr float scale = 0.5f / (0.5f + 0.5f + outer);
+        constexpr std::array X_VALUES{0, 16, 0, 16, -16, -16};
+        constexpr std::array OCEAN_LEVELS{1, 1, 0, 0, 1, 0};
+        constexpr float OUTER = 0.5f - 16.0f / 40.0f;
+        constexpr float SCALE = 0.5f / (0.5f + 0.5f + OUTER);
         for (std::size_t i = 0; i < weighting.size(); ++i) {
-            EXPECT_EQ(weighting[i].xValue, xValues[i]);
-            EXPECT_EQ(weighting[i].region.get().regionLiquids.oceanLiquidLevel, oceanLevels[i]);
-            EXPECT_FLOAT_EQ(weighting[i].weight, (i < 4 ? 0.5f : outer) * scale);
+            EXPECT_EQ(weighting[i].xValue, X_VALUES[i]);
+            EXPECT_EQ(weighting[i].region.get().regionLiquids.oceanLiquidLevel, OCEAN_LEVELS[i]);
+            EXPECT_FLOAT_EQ(weighting[i].weight, (i < 4 ? 0.5f : OUTER) * SCALE);
         }
         EXPECT_EQ(std::addressof(weighting[0].region.get()),
                   std::addressof(weighting[1].region.get()));
@@ -1353,20 +1361,24 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
         region.foregroundOreSelectorIndexes.push_back(3);
         region.backgroundOreSelectorIndexes.push_back(3);
         auto right = region.to_json();
-        auto store = weighting_layout_store(size, 8, {weighting_layer(1, {left, right}, {16})},
-            {*leftStore, *rightStore},
-            {weighting_selector(size, "constant", {{"value", 1000}}),
-             weighting_selector(size, "rotate",
-                 {{"rotation", std::numbers::pi_v<float> / 2},
-                  {"source", JsonObject{{"type", "flatSurface"}}}}, 2),
-             weighting_selector(size, "flatSurface", {}, 7)});
+        auto store =
+            weighting_layout_store(size, 8, {weighting_layer(1, {left, right}, {16})},
+                                   {*leftStore, *rightStore},
+                                   {weighting_selector(size, "constant", {{"value", 1000}}),
+                                    weighting_selector(size, "rotate",
+                                                       {{"rotation", std::numbers::pi_v<float> / 2},
+                                                        {"source",
+                                                         JsonObject{{"type", "flatSurface"}}}},
+                                                       2),
+                                    weighting_selector(size, "flatSurface", {}, 7)});
         auto noise = [](float bias) -> Json {
             return JsonObject{{"type", "perlin"}, {"seed", 42}, {"amplitude", 0}, {"bias", bias}};
         };
         auto blockNoise = [&](Json horizontal, float vertical = 0) -> Json {
             return JsonObject{{"horizontalNoise", std::move(horizontal)},
                               {"verticalNoise", noise(vertical)},
-                              {"xNoise", noise(0)}, {"yNoise", noise(0)}};
+                              {"xNoise", noise(0)},
+                              {"yNoise", noise(0)}};
         };
         auto assets = root.assets();
         ASSERT_TRUE(assets) << assets.error().what();
@@ -1386,7 +1398,11 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
         };
         for (auto const& sample : std::array{
                  Case{{}, {}, 1, *dirt, 1.0f},
-                 Case{{}, noise(7), 1, *dirt, 1.0f}, // No block noise: all three positions coincide.
+                 Case{{},
+                      noise(7),
+                      1,
+                      *dirt,
+                      1.0f},  // No block noise: all three positions coincide.
                  // The ore selector remains positive at y=6 even when the block sample is at y=9.
                  Case{blockNoise(noise(7), 3), noise(0.75f), 2, *stone, 0.875f},
                  Case{blockNoise(noise(0)), noise(7), 2, *sand, 1.0f},
@@ -1398,7 +1414,8 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
             auto layout = WorldLayout::create(root, store);
             ASSERT_TRUE(layout) << layout.error().what();
             (*world)->set_world_layout(std::move(*layout));
-            for (auto const& info : {(*world)->block_info(12, 6), (*world)->block_biome_info(12, 6)}) {
+            for (auto const& info :
+                 {(*world)->block_info(12, 6), (*world)->block_biome_info(12, 6)}) {
                 ASSERT_TRUE(info) << info.error().what();
                 EXPECT_EQ(info->environmentBiomeIndex, 1);
                 EXPECT_EQ(info->blockBiomeIndex, sample.blockBiome);
@@ -1421,7 +1438,8 @@ const GameTestRegistration SHARED_WEIGHTING_SAMPLES(
             ASSERT_TRUE(layout) << layout.error().what();
             (*world)->set_world_layout(std::move(*layout));
             // Do not skip invalid noise even when flat weighting below the first layer is empty.
-            for (auto const& info : {(*world)->block_info(12, 0), (*world)->block_biome_info(12, 0)}) {
+            for (auto const& info :
+                 {(*world)->block_info(12, 0), (*world)->block_biome_info(12, 0)}) {
                 ASSERT_FALSE(info);
                 EXPECT_TRUE(info.error().is<PerlinException>());
             }
@@ -1468,25 +1486,32 @@ const GameTestRegistration BLOCK_SAMPLING_CONFIG_BRANCHES(
         auto equal = region.to_json();
         region.foregroundCaveSelectorIndex = 4;
         auto brokenCave = region.to_json();
-        auto layoutStore = weighting_layout_store(
-            size, 0, {weighting_layer(2, {air, lake, weak, equal, brokenCave}, {4, 8, 12, 16})},
-            {}, {weighting_selector(size, "constant", {{"value", -1}}),
-                 weighting_selector(size, "constant", {{"value", 1}}),
-                 weighting_selector(size, "constant", {{"value", 2}}),
-                 weighting_selector(size, "perlin",
-                                  {{"function", "uninitialized"}, {"octaves", 1},
-                                   {"freq", 1}, {"amp", 1}})});
+        auto layoutStore =
+            weighting_layout_store(size, 0,
+                                   {weighting_layer(2, {air, lake, weak, equal, brokenCave},
+                                                    {4, 8, 12, 16})},
+                                   {},
+                                   {weighting_selector(size, "constant", {{"value", -1}}),
+                                    weighting_selector(size, "constant", {{"value", 1}}),
+                                    weighting_selector(size, "constant", {{"value", 2}}),
+                                    weighting_selector(size, "perlin",
+                                                       {{"function", "uninitialized"},
+                                                        {"octaves", 1},
+                                                        {"freq", 1},
+                                                        {"amp", 1}})});
 
-        constexpr std::array fields{"/biomeTransitionThreshold", "/surfaceCaveAttenuationDist",
+        constexpr std::array FIELDS{"/biomeTransitionThreshold", "/surfaceCaveAttenuationDist",
                                     "/surfaceCaveAttenuationFactor"};
-        constexpr std::array validValues{0, 2, 1};
-        for (std::size_t invalid = 0; invalid < fields.size(); ++invalid) {
-            SCOPED_TRACE(fields[invalid]);
+        constexpr std::array VALID_VALUES{0, 2, 1};
+        for (std::size_t invalid = 0; invalid < FIELDS.size(); ++invalid) {
+            SCOPED_TRACE(FIELDS[invalid]);
             JsonArray operations;
-            for (std::size_t field = 0; field < fields.size(); ++field) {
-                operations.push_back(JsonObject{
-                    {"op", "add"}, {"path", String(std::string_view(fields[field]))},
-                    {"value", field == invalid ? Json(false) : Json(validValues[field])}});
+            for (std::size_t field = 0; field < FIELDS.size(); ++field) {
+                operations.push_back(
+                    JsonObject{{"op", "add"},
+                               {"path", String(std::string_view(FIELDS[field]))},
+                               {"value",
+                                field == invalid ? Json(false) : Json(VALID_VALUES[field])}});
             }
             auto encoded = Json(std::move(operations)).repr();
             ASSERT_TRUE(encoded) << encoded.error().what();
@@ -1497,14 +1522,16 @@ const GameTestRegistration BLOCK_SAMPLING_CONFIG_BRANCHES(
             ASSERT_TRUE(world) << world.error().what();
 
             auto const defaultInfo = WorldTemplate::BlockInfo{}.to_json();
-            for (auto const& info : {(*world)->block_info(1, 3), (*world)->block_biome_info(1, 3)}) {
+            for (auto const& info :
+                 {(*world)->block_info(1, 3), (*world)->block_biome_info(1, 3)}) {
                 ASSERT_TRUE(info) << info.error().what();
                 EXPECT_EQ(info->to_json(), defaultInfo);
             }
             auto layout = WorldLayout::create(**root, layoutStore);
             ASSERT_TRUE(layout) << layout.error().what();
             (*world)->set_world_layout(std::move(*layout));
-            for (auto const& info : {(*world)->block_info(1, 0), (*world)->block_biome_info(1, 0)}) {
+            for (auto const& info :
+                 {(*world)->block_info(1, 0), (*world)->block_biome_info(1, 0)}) {
                 ASSERT_TRUE(info) << info.error().what();
                 EXPECT_EQ(info->to_json(), defaultInfo);
             }
@@ -1584,13 +1611,20 @@ const GameTestRegistration BLOCK_SELECTOR_BRANCHES(
         region.subBlockSelectorIndexes = {2};
         auto missingSubBlockSelector = region.to_json();
 
-        auto layout = WorldLayout::create(
-            root, weighting_layout_store(
-                size, 0,
-                {weighting_layer(0, {solid, foregroundCave, bothCaves, brokenCaveMaterial,
-                                     missingSubBlockSelector}, {4, 8, 12, 16})},
-                {*storedBiome}, {weighting_selector(size, "constant", {{"value", 1000}}),
-                                 weighting_selector(size, "constant", {{"value", 0}})}));
+        auto layout =
+            WorldLayout::create(root,
+                                weighting_layout_store(size, 0,
+                                                       {weighting_layer(0,
+                                                                        {solid, foregroundCave,
+                                                                         bothCaves,
+                                                                         brokenCaveMaterial,
+                                                                         missingSubBlockSelector},
+                                                                        {4, 8, 12, 16})},
+                                                       {*storedBiome},
+                                                       {weighting_selector(size, "constant",
+                                                                           {{"value", 1000}}),
+                                                        weighting_selector(size, "constant",
+                                                                           {{"value", 0}})}));
         ASSERT_TRUE(layout) << layout.error().what();
         auto world = WorldTemplate::create(root, size);
         ASSERT_TRUE(world) << world.error().what();
@@ -1923,7 +1957,7 @@ const GameTestRegistration WORLD_WORKER_QUEUE(
         auto property = [](int value) {
             return std::make_shared<UpdateWorldPropertiesPacket>(JsonObject{{"queueOrder", value}});
         };
-        (*worker)->push_incoming_packet(FIRST, property(0)); // Before world acknowledgement.
+        (*worker)->push_incoming_packet(FIRST, property(0));  // Before world acknowledgement.
         (*worker)->push_incoming_packets(FIRST, {std::make_shared<WorldStartAcknowledgePacket>(),
                                                  property(1)});
         (*worker)->push_incoming_packet(FIRST, property(2));
@@ -2040,11 +2074,13 @@ const GameTestRegistration FACTORY_ISOLATES_FLAGS_USING_UNIVERSE_CATALOG(
         auto overlay = File::relative_to(*directory, "assets");
         ASSERT_TRUE(File::create_directory(overlay));
         auto flagsPath = File::relative_to(overlay, "universeflags.config");
-        ASSERT_TRUE(File::write_file(
-            String(R"({"factoryFlag":{"actions":[{"type":"placeDungeon",)"
-                   R"("dungeonId":"factoryDungeon","targetInstance":"factoryInstance",)"
-                   R"("targetPosition":[4,8]}]}})"),
-            flagsPath));
+        ASSERT_TRUE(
+            File::
+                write_file(String(
+                               R"({"factoryFlag":{"actions":[{"type":"placeDungeon",)"
+                               R"("dungeonId":"factoryDungeon","targetInstance":"factoryInstance",)"
+                               R"("targetPosition":[4,8]}]}})"),
+                           flagsPath));
 
         auto settings = fixture.root_settings();
         settings.assetSources.push_back(overlay);
@@ -2407,9 +2443,7 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
             return;
 
         auto database = root.projectile_database();
-        auto assets = root.assets();
-        if (!fixture.check(database && assets,
-                           "load projectile catalog and indexed fixture assets"))
+        if (!fixture.check(database.has_value(), "load projectile catalog"))
             return;
         auto motion = Json::parse(R"({
     "mass":1,"collisionEnabled":true,"gravityEnabled":false,"frictionEnabled":false,
@@ -2493,7 +2527,10 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
                                .has_value(),
                            "repair only the selected config"))
             return;
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
+        // Catalog validation is outside the action's RNG contract.
+        expected.seed(seed);
+        root.random().seed(seed);
         auto retried = projectile.update(DT, 3);
         if (!fixture.check(retried.has_value(),
                            retried ? "resume collision dispatch" : retried.error().what()) ||
@@ -2510,7 +2547,7 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
         if (!fixture.check(write_projectile_action(repairAction, repairFile).has_value(),
                            "install a direct cycle for reap"))
             return;
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         auto id = projectile.entity_id();
         auto failedReap = world.remove_entity(id, true);
         if (!fixture.check(!failedReap && world.entity(id) == *source,
@@ -2522,7 +2559,7 @@ const GameTestRegistration PROJECTILE_COLLISION_ACTION_CURSOR(
                                .has_value(),
                            "repair reap config"))
             return;
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         auto reaped = world.remove_entity(id, true);
         fixture.check(reaped.has_value(),
                       reaped ? "resume and retire master projectile" : reaped.error().what());
@@ -2658,8 +2695,7 @@ const GameTestRegistration PROJECTILE_RENDER_COMMIT(
             return;
         auto world = (*universe)->world_client();
         auto catalog = root.projectile_database();
-        auto assets = root.assets();
-        if (!fixture.check(world && catalog && assets, "load active client and projectile catalog"))
+        if (!fixture.check(world && catalog, "load active client and projectile catalog"))
             return;
         world->set_async_lighting(false);
         world->set_full_bright(true);
@@ -2773,7 +2809,7 @@ const GameTestRegistration PROJECTILE_RENDER_COMMIT(
                                .has_value(),
                            "repair client death action"))
             return;
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         auto masterReaped = world->remove_entity(masterId, true);
         if (!fixture.check(masterReaped.has_value(), masterReaped ? "finish client master removal"
                                                                   : masterReaped.error().what()) ||
@@ -3210,7 +3246,8 @@ const GameTestRegistration EMPTY_DELTA_REFRESHES_MOVING_PRESENCE_SECTORS(
         constexpr DungeonId MARKER_DUNGEON_ID = 23;
         ASSERT_TRUE(world->generate_region(originSector.padded(WORLD_SECTOR_SIZE)));
         ASSERT_TRUE(world->generate_region(destinationSector.padded(WORLD_SECTOR_SIZE)));
-        ASSERT_TRUE(world->set_dungeon_id(RectI::with_size(marker, Vec2I(1, 1)), MARKER_DUNGEON_ID));
+        ASSERT_TRUE(
+            world->set_dungeon_id(RectI::with_size(marker, Vec2I(1, 1)), MARKER_DUNGEON_ID));
 
         auto database = root.projectile_database();
         ASSERT_TRUE(database) << database.error().what();
@@ -3289,13 +3326,13 @@ const GameTestRegistration EMPTY_DELTA_REFRESHES_MOVING_PRESENCE_SECTORS(
             states[client]->set_window(window);
             states[client]->set_client_presence_entities({anchorId});
             auto added = world->add_client(MIN_CLIENT_CONNECTION_ID + client,
-                                           SpawnTargetPosition(Vec2F(window.center())), true,
-                                           false, rules[client]);
+                                           SpawnTargetPosition(Vec2F(window.center())), true, false,
+                                           rules[client]);
             ASSERT_TRUE(added) << added.error().what();
             ASSERT_TRUE(*added);
-            ASSERT_TRUE(world->handle_incoming_packets(
-                MIN_CLIENT_CONNECTION_ID + client,
-                {std::make_shared<WorldStartAcknowledgePacket>()}));
+            ASSERT_TRUE(
+                world->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID + client,
+                                               {std::make_shared<WorldStartAcknowledgePacket>()}));
             ASSERT_NO_FATAL_FAILURE(sendState(client, false));
         }
         constexpr float DT = 1.0f / 60.0f;

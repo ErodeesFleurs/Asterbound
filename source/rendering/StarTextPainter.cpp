@@ -16,7 +16,7 @@ import star.directives;
 import star.bi_map;
 import star.asset_path;
 import star.ref_ptr;
-import star.listener;
+import star.content_runtime;
 import star.string;
 import star.vector;
 import star.text;
@@ -122,9 +122,7 @@ TextPainter::TextPainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> 
                          std::shared_ptr<TextureGroup> textureGroup)
     : root_(root),
       renderer_(std::move(renderer)),
-      fontTextureGroup_(root, std::move(textureGroup)),
-      reloadTracker_(std::make_shared<TrackerListener>()),
-      reloadSubscription_(root.subscribe_reload(reloadTracker_)) {}
+      fontTextureGroup_(root, std::move(textureGroup)) {}
 
 std::expected<std::shared_ptr<TextPainter>, StarException>
 TextPainter::create(Root& root, std::shared_ptr<Renderer> renderer,
@@ -399,6 +397,7 @@ TextPainter::process_wrap_text(StringView text,
                                WrapTextCallback textFunc) {
     if (!textFunc)
         return std::unexpected(StarException("Cannot wrap text with an empty callback"));
+    auto binding = root_.content().pin();
     auto ready = refresh_fonts_();
     if (!ready)
         return std::unexpected(std::move(ready.error()));
@@ -533,7 +532,7 @@ std::expected<void, StarException> TextPainter::clear_text_style() {
 }
 
 std::expected<void, StarException> TextPainter::refresh_fonts_() {
-    if (reloadTracker_->consume() || reloadPending_) {
+    if (fontPublication_ != root_.assets_generation()) {
         auto reloaded = reload_fonts();
         if (!reloaded)
             return std::unexpected(std::move(reloaded.error()));
@@ -550,7 +549,7 @@ std::expected<std::uint64_t, StarException> TextPainter::font_revision() {
 }
 
 std::expected<void, StarException> TextPainter::reload_fonts() {
-    reloadPending_ = true;
+    auto binding = root_.content().pin();
     auto assetsResult = root_.assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
@@ -609,7 +608,7 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
         fontRevision_ = gNextFontRevision.fetch_add(1, std::memory_order_relaxed);
         fullLayout_.font.reset();
         revealLayout_.font.reset();
-        reloadPending_ = false;
+        fontPublication_ = root_.assets_generation();
     }
     return replaced;
 }

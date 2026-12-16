@@ -103,6 +103,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.tile_sector_array;
 import star.world_parameters;
 import star.celestial_parameters;
@@ -280,6 +281,7 @@ private:
         // A seed position is only meaningful when drawing a material, not its icon.
         std::optional<Vec2I> position;
         List<Drawable> drawables;
+        std::optional<std::uint64_t> publication;
     };
     mutable std::optional<GeneratedPreview> generatedPreviewCache_;
 };
@@ -842,7 +844,8 @@ MaterialItem::block_swap_(float radius, TileLayer layer,
         return 0;
 
     auto clientWorld = as_ref<WorldClient>(itemWorld->get());
-    auto rules = clientWorld ? clientWorld->get().net_compatibility_rules() : NetCompatibilityRules{};
+    auto rules =
+        clientWorld ? clientWorld->get().net_compatibility_rules() : NetCompatibilityRules{};
     bool const canReplace = rules.supports_tile_replacement();
     bool const serverAppliesDamage = rules.supports_tile_replacement_damage();
 
@@ -990,8 +993,14 @@ MaterialId MaterialItem::material_id() const {
 std::expected<std::reference_wrapper<List<Drawable> const>, StarException>
 MaterialItem::generated_preview(std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
                                 Vec2I position) const {
+    auto binding = root().content().pin();
     auto const previewPosition = tileDrawer ? std::optional(position) : std::nullopt;
-    if (!generatedPreviewCache_ || generatedPreviewCache_->position != previewPosition) {
+    // Publication numbers are local to a Root. A foreign drawer's result can
+    // still be borrowed, but the item's publication cannot validate its inputs.
+    auto const publication = root().assets_generation();
+    bool const local = !tileDrawer || tileDrawer->get().uses_root(root());
+    if (!generatedPreviewCache_ || !local || generatedPreviewCache_->publication != publication ||
+        generatedPreviewCache_->position != previewPosition) {
         if (tileDrawer) {
             auto database = root().material_database();
             if (!database)
@@ -1013,12 +1022,13 @@ MaterialItem::generated_preview(std::optional<std::reference_wrapper<TileDrawer>
             if (!boundBox->is_empty())
                 Drawable::translate_all(*drawables, -boundBox->center());
 
-            generatedPreviewCache_.emplace(previewPosition, std::move(*drawables));
+            generatedPreviewCache_.emplace(previewPosition, std::move(*drawables),
+                                           local ? std::optional(publication) : std::nullopt);
         } else {
             auto icons = icon_drawables();
             if (!icons)
                 return std::unexpected(std::move(icons.error()));
-            generatedPreviewCache_.emplace(previewPosition, std::move(*icons));
+            generatedPreviewCache_.emplace(previewPosition, std::move(*icons), publication);
         }
     }
     return std::cref(generatedPreviewCache_->drawables);

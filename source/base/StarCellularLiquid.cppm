@@ -88,6 +88,13 @@ public:
     LiquidCellEngine(std::uint64_t randomSeed, LiquidCellEngineParameters parameters,
                      std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld);
 
+    // Replace the rules between steps, retaining the simulation clock, random
+    // stream and active queues. Removed liquid IDs revert to the default rate.
+    void reset_parameters(LiquidCellEngineParameters parameters) {
+        engineParameters_ = parameters;
+        liquidTickDeltas_.clear();
+    }
+
     unsigned liquid_tick_delta(LiquidId const& liquid) const;
     void set_liquid_tick_delta(LiquidId const& liquid, unsigned tickDelta);
 

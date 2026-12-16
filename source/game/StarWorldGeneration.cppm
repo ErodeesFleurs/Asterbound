@@ -81,8 +81,6 @@ import star.falling_blocks_agent;
 namespace Star {
 class WorldServer;
 class Plant;
-class MaterialDatabase;
-class LiquidsDatabase;
 }  // namespace Star
 
 import star.micro_dungeon;
@@ -111,8 +109,6 @@ public:
 private:
     explicit LiquidWorld(WorldServer& world) : worldServer_(world) {}
     WorldServer& worldServer_;
-    std::shared_ptr<LiquidsDatabase const> liquidsDatabase_;
-    std::shared_ptr<MaterialDatabase const> materialDatabase_;
 };
 
 class FallingBlocksWorld : public FallingBlocksFacade {
@@ -128,7 +124,6 @@ public:
 private:
     explicit FallingBlocksWorld(WorldServer& world) : worldServer_(world) {}
     WorldServer& worldServer_;
-    std::shared_ptr<MaterialDatabase const> materialDatabase_;
 };
 
 class DungeonGeneratorWorld : public DungeonGeneratorWorldFacade {

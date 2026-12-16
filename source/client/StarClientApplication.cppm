@@ -14,7 +14,6 @@ import star.world_render_data;
 import star.key_bindings;
 import star.assets;
 import star.root;
-import star.listener;
 import star.logging;
 import star.format;
 import star.world_camera;
@@ -179,8 +178,6 @@ private:
 
     std::unique_ptr<Root> root_;
     std::optional<Root::Loading> rootLoader_;
-    std::shared_ptr<CallbackListener> reloadListener_;
-    ListenerSubscription reloadSubscription_;
 
     MainAppState state_ = MainAppState::Startup;
 
@@ -241,6 +238,7 @@ private:
     float appliedRenderFpsLimit_ = -1.0f;
     bool appliedVSync_ = true;
     std::optional<SurfaceEffects> loadedSurfaceEffects_;
+    std::optional<std::uint64_t> renderPublication_;
 
     unsigned framesSkipped_ = 0;
     float minInterfaceScale_ = 2;

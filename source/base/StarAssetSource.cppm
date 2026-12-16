@@ -6,6 +6,7 @@ import star.string;
 import star.format;
 import star.json;
 import star.io_device;
+import star.file;
 
 namespace Star {
 
@@ -23,8 +24,7 @@ namespace asset_source_detail {
 // Shared device operations for a bounded slice; the backend owns its bytes.
 class SliceReader : public IODevice {
 public:
-    [[nodiscard]] std::expected<std::size_t, StarException>
-    write(std::span<char const>) final {
+    [[nodiscard]] std::expected<std::size_t, StarException> write(std::span<char const>) final {
         return std::unexpected(IOException("Assets IODevices are read-only"));
     }
     [[nodiscard]] std::expected<StreamOffset, StarException> size() final {
@@ -52,7 +52,9 @@ public:
 protected:
     explicit SliceReader(StreamOffset size) : IODevice(IOMode::Read), size_(size) {}
     SliceReader(SliceReader const& source, IOMode mode)
-        : IODevice(mode), size_(source.size_), position_(source.position_) {}
+        : IODevice(mode),
+          size_(source.size_),
+          position_(source.position_) {}
 
     StreamOffset position() const noexcept {
         return position_;
@@ -111,7 +113,19 @@ public:
     virtual std::optional<String> missing_file_path(String const&) const {
         return {};
     }
-
+protected:
+    // Borrowed for comparisons between completed generations only. Live
+    // filesystem providers have no snapshot; large archives use a handle stamp.
+    using FileEntry = std::variant<std::shared_ptr<ByteArray const>, std::shared_ptr<Image const>>;
+    using Entries = StringMap<FileEntry>;
+    using Snapshot = std::variant<std::monostate, std::reference_wrapper<Entries const>,
+                                  std::reference_wrapper<File::Revision const>>;
+private:
+    friend struct AssetChanges;
+    virtual Snapshot snapshot_() const& {
+        return {};
+    }
+public:
     // Exact, case-sensitive membership in this source's enumerated asset index.
     // Does not probe the filesystem or copy the asset path collection.
     virtual bool contains(String const& path) const = 0;

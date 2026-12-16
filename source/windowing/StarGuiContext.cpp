@@ -20,7 +20,7 @@ import star.string;
 import star.vector;
 import star.text;
 import star.poly;
-import star.listener;
+import star.content_runtime;
 import star.input_event;
 import star.game_types;
 import star.set;
@@ -108,6 +108,7 @@ std::optional<std::reference_wrapper<TileDrawer>> GuiContext::tile_drawer() cons
 }
 
 std::expected<void, StarException> GuiContext::render_init(std::shared_ptr<Renderer> renderer) {
+    auto binding = root_.content().pin();
     auto textureGroup = renderer->create_texture_group();
     if (!textureGroup)
         return std::unexpected(std::move(textureGroup.error()));
@@ -495,6 +496,7 @@ std::expected<void, StarException> GuiContext::draw_interface_quad(AssetPath con
 std::expected<void, StarException>
 GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const& screenPos,
                                    GuiDirection direction, Vec4B const& color) {
+    auto binding = root_.content().pin();
     auto textures = asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
@@ -721,6 +723,7 @@ GuiContext::set_text_style(TextStyle const& textStyle) {
 }
 
 std::expected<TextStyle, StarException> GuiContext::label_style() {
+    auto binding = root_.content().pin();
     auto textures = asset_texture_group();
     if (!textures)
         return std::unexpected(std::move(textures.error()));
@@ -867,6 +870,7 @@ float GuiContext::get_display_scale() const {
 std::expected<void, StarException> GuiContext::cleanup() {
     if (!textureCollection_)
         return {};
+    auto binding = root_.content().pin();
     auto timeout = textureCollection_->texture_timeout();
     if (!timeout)
         return std::unexpected(std::move(timeout.error()));

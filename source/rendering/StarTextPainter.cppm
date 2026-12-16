@@ -9,7 +9,6 @@ import star.small_vector;
 import star.rect;
 import star.string_view;
 import star.directives;
-import star.listener;
 import star.string;
 import star.vector;
 import star.text;
@@ -57,7 +56,7 @@ class TextPainter {
 public:
     TextPainter(ConstructionKey, Root& root, std::shared_ptr<Renderer> renderer,
                 std::shared_ptr<TextureGroup> textureGroup);
-    // Root must outlive this painter and its scoped reload subscription.
+    // Root must outlive this painter.
     [[nodiscard]] static std::expected<std::shared_ptr<TextPainter>, StarException>
     create(Root& root, std::shared_ptr<Renderer> renderer,
            std::shared_ptr<TextureGroup> textureGroup);
@@ -177,9 +176,7 @@ private:
     CachedLayout fullLayout_;
     CachedLayout revealLayout_;
     std::uint64_t fontRevision_{};
-    bool reloadPending_ = false;
-    std::shared_ptr<TrackerListener> reloadTracker_;
-    ListenerSubscription reloadSubscription_;
+    std::optional<std::uint64_t> fontPublication_;
 };
 
 }  // namespace Star

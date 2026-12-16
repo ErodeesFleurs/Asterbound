@@ -161,6 +161,18 @@ public:
     File& operator=(File&&) = delete;
 
     String file_name() const;
+    // Identity and write stamp of the open regular file, not its current name.
+    // Renaming or unlinking a file does not invalidate its revision. The write
+    // stamp has native filesystem resolution; it is not a content hash.
+    struct Revision {
+        StreamOffset size;
+        std::uint64_t device;
+        std::uint64_t fileId;
+        std::uint64_t modified;
+        std::uint32_t fraction;
+        bool operator==(Revision const&) const = default;
+    };
+    [[nodiscard]] std::expected<Revision, StarException> revision() const;
     [[nodiscard]] std::expected<void, StarException> set_filename(String filename);
 
     enum class TemporaryKind { Named, Ephemeral };

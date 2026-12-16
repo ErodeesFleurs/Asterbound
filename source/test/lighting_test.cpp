@@ -8,6 +8,7 @@ import star.cellular_lighting;
 import star.client_context;
 import star.color;
 import star.configuration;
+import star.content_runtime;
 import star.entity;
 import star.entity_map;
 import star.entity_rendering;
@@ -1439,10 +1440,18 @@ public:
 const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
     "ClientLightingWorld", "OneShotAndLatestPublishWithOwnedInputsAndRetireOnWorldStop",
     [](GameTest& fixture) {
-        auto& root = fixture.root();
-        auto directory = File::temporary_directory(root.random());
+        auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory) << directory.error().what();
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = fixture.root_settings();
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        auto owned = Root::create(std::move(settings));
+        ASSERT_TRUE(owned) << owned.error().what();
+        auto& root = **owned;
         auto input = Input::create(root);
         ASSERT_TRUE(input) << input.error().what();
         auto universe = UniverseClient::create(root, {}, {}, *directory);
@@ -1496,10 +1505,6 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE(started) << started.error().what();
         auto configuration = root.configuration();
         ASSERT_TRUE(configuration) << configuration.error().what();
-        auto oldMonochrome = (*configuration)->get("monochromeLighting");
-        ASSERT_TRUE(oldMonochrome) << oldMonochrome.error().what();
-        auto restore = make_scope_exit(
-            [&] { EXPECT_TRUE((*configuration)->set("monochromeLighting", *oldMonochrome)); });
         ASSERT_TRUE((*configuration)->set("monochromeLighting", false));
 
         auto materials = root.material_database();
@@ -1684,6 +1689,18 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE(render(first));
         ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));
         ASSERT_TRUE(display.lightMapRevision);
+        auto prior = root.content().capture();
+        auto const previous = display.lightMapRevision->generation;
+        ASSERT_TRUE(render(wide));
+        ASSERT_TRUE(root.hot_reload());
+        // The old map may already be complete or still propagating. Neither
+        // it nor the last displayed revision may survive into the new frame.
+        EXPECT_EQ(take(), false);
+        EXPECT_FALSE(display.lightMapRevision);
+        ASSERT_TRUE(render(first));
+        ASSERT_NO_FATAL_FAILURE(awaitOrigin(first, false));
+        ASSERT_TRUE(display.lightMapRevision);
+        EXPECT_NE(display.lightMapRevision->generation, previous);
         auto const oldClientGeneration = display.lightMapRevision->generation;
         ASSERT_TRUE(world.close());
         auto replacement = WorldClient::create(root, *player, (*universe)->lua_root(), **universe);
@@ -1698,4 +1715,13 @@ const GameTestRegistration CLIENT_LIGHTING_FRAME_HANDOFF(
         ASSERT_TRUE(display.lightMapRevision);
         EXPECT_NE(display.lightMapRevision->generation, oldClientGeneration);
         EXPECT_EQ(display.lightMinPosition, first.padded(1).min());
+
+        // Even a completed synchronous map sampled under a retained binding
+        // cannot leak out when the caller returns to the current publication.
+        {
+            auto binding = prior.bind();
+            ASSERT_TRUE((*replacement)->render(display, 0, std::nullopt, PresentationContext()));
+        }
+        EXPECT_EQ((*replacement)->wait_for_lighting(std::ref(display)), false);
+        EXPECT_FALSE(display.lightMapRevision);
     });

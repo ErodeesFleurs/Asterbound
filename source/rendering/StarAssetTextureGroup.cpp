@@ -3,7 +3,7 @@ import star.format;
 import star.json;
 import star.string;
 import star.asset_path;
-import star.listener;
+import star.content_runtime;
 import star.map;
 import star.list;
 import star.hash;
@@ -31,8 +31,7 @@ auto texture_time() {
 AssetTextureGroup::AssetTextureGroup(Root& root, std::shared_ptr<TextureGroup> textureGroup)
     : root_(root),
       textureGroup_(std::move(textureGroup)),
-      reloadTracker_(std::make_shared<TrackerListener>()),
-      reloadSubscription_(root_.subscribe_reload(reloadTracker_)),
+      publication_(root_.assets_generation()),
       revision_(next_texture_revision()) {}
 
 std::expected<TexturePtr, StarException>
@@ -46,8 +45,11 @@ AssetTextureGroup::try_texture(AssetPath const& imagePath) {
 }
 
 bool AssetTextureGroup::refresh() {
-    if (!reloadTracker_->consume())
+    // A notification alone cannot identify which generation this frame is using.
+    auto const publication = root_.assets_generation();
+    if (publication_ == publication)
         return false;
+    publication_ = publication;
     textureMap_.clear();
     textureDeduplicationMap_.clear();
     textureTimeout_.reset();
@@ -62,6 +64,7 @@ std::uint64_t AssetTextureGroup::revision() {
 }
 
 std::expected<std::int64_t, StarException> AssetTextureGroup::texture_timeout() {
+    auto binding = root_.content().pin();
     refresh();
     if (!textureTimeout_) {
         auto assets = root_.assets();
@@ -119,6 +122,7 @@ bool AssetTextureGroup::cleanup(std::int64_t textureTimeout) {
 
 std::expected<TexturePtr, StarException>
 AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
+    auto binding = root_.content().pin();
     refresh();
     if (auto cached = textureMap_.find_ref(imagePath)) {
         auto& entry = cached->get();

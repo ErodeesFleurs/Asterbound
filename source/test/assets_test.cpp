@@ -18,6 +18,8 @@ import star.format;
 import std;
 
 import star.assets;
+import star.asset_changes;
+import star.content_runtime;
 import star.asset_source;
 import star.directory_asset_source;
 import star.memory_asset_source;
@@ -534,6 +536,134 @@ const GameTestRegistration DISCOVERY_MIXED_ORDER_AND_DIGEST(
                   (JsonObject{{"name", "Common"}, {"priority", 20}, {"version", "manual"}}));
     });
 
+const GameTestRegistration FROZEN_DIRECTORY_GENERATIONS(
+    "AssetsTest", "FrozenDirectorySurvivesFailedReloadAndUnreportedEdits", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto root =
+            effect_test_root(fixture, *directory,
+                             {{"_metadata",
+                               R"({"name":"loose","scripts":{"postLoad":["/generate.lua"]}})"},
+                              {"generate.lua",
+                               "assets.add('/made.json', assets.bytes('/input.json'))"},
+                              {"input.json", R"({"n":1})"},
+                              {"target.json", R"({"base":1})"},
+                              {"target.json.patch", R"({"patch":1})"},
+                              {"cold.txt", "old"},
+                              {"removed.txt", "still here"}});
+        ASSERT_TRUE(root) << root.error().what();
+        auto before = (*root)->assets();
+        ASSERT_TRUE(before) << before.error().what();
+        auto source = File::relative_to(*directory, "assets");
+        auto write = [&](String const& path, String const& bytes) {
+            return File::write_file(bytes, File::relative_to(source, path));
+        };
+        ASSERT_TRUE(write("input.json", R"({"n":2})"));
+        ASSERT_TRUE(write("target.json.patch", R"({"patch":2})"));
+        ASSERT_TRUE(write("cold.txt", "new"));
+        ASSERT_TRUE(File::remove(File::relative_to(source, "removed.txt")));
+        ASSERT_TRUE(write("preload.config", "{"));
+        EXPECT_FALSE((*root)->hot_reload());
+        ASSERT_EQ((*root)->assets(), *before);
+        (*before)->clear_cache();
+        EXPECT_EQ((*before)->json("/target.json:patch"), Json(1));
+        EXPECT_EQ((*before)->json("/made.json:n"), Json(1));
+        auto cold = (*before)->open_file("/cold.txt");
+        ASSERT_TRUE(cold) << cold.error().what();
+        EXPECT_EQ((*cold)->device_name(), File::relative_to(source, "cold.txt"));
+        EXPECT_EQ((*cold)->read_bytes(3), ByteArray::from_string("old"));
+        auto removed = (*before)->bytes("/removed.txt");
+        ASSERT_TRUE(removed) << removed.error().what();
+        EXPECT_EQ(**removed, ByteArray::from_string("still here"));
+
+        ASSERT_TRUE(write("preload.config", "[]"));
+        ASSERT_TRUE((*root)->reload_changed({"/input.json"}));
+        auto after = (*root)->assets();
+        ASSERT_TRUE(after) << after.error().what();
+        EXPECT_EQ((*after)->json("/target.json:patch"), Json(2));
+        EXPECT_EQ((*after)->json("/made.json:n"), Json(2));
+        EXPECT_EQ((*after)->asset_exists("/removed.txt"), false);
+        (*before)->clear_cache();
+        EXPECT_EQ((*before)->json("/target.json:patch"), Json(1));
+
+        auto delta = AssetChanges::between(**before, **after, {});
+        ASSERT_TRUE(delta) << delta.error().what();
+        auto changed = [&](String const& name) {
+            return std::ranges::any_of(delta->paths,
+                                       [&](auto const& key) { return key.string() == name; });
+        };
+        EXPECT_TRUE(changed("/cold.txt"));
+        EXPECT_TRUE(changed("/target.json"));
+        EXPECT_TRUE(changed("/target.json.patch"));
+        EXPECT_TRUE(changed("/made.json"));
+        EXPECT_FALSE(changed("/generate.lua"));
+        EXPECT_FALSE(changed("/preload.config"));
+    });
+
+const GameTestRegistration FROZEN_PACKED_GENERATIONS(
+    "AssetsTest", "FrozenPackFollowsOpenFileAndRejectsInPlaceWrites", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto input = File::relative_to(*directory, "input");
+        ASSERT_TRUE(File::create_directory(input));
+        auto packed = File::relative_to(*directory, "source.pak");
+        auto payload = File::relative_to(input, "payload");
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(input, "preload.config")));
+        ASSERT_TRUE(File::write_file(String("old"), payload));
+        auto& host = fixture.root();
+        auto loose = DirectoryAssetSource::create(host.logger(), input);
+        ASSERT_TRUE(loose);
+        ASSERT_TRUE(PackedAssetSource::build(**loose, packed));
+        auto original = File::read_file(packed);
+        ASSERT_TRUE(original);
+        // This fixture deliberately triggers a decoder error on the changed archive.
+        Logger logger;
+        auto discover = [&] {
+            return Assets::create_discovered(logger, host.random(), host.log_map(), {}, {},
+                                             {packed}, true);
+        };
+        auto before = discover();
+        ASSERT_TRUE(before) << before.error().what();
+        auto oldReader = (*before)->open_file("/payload");
+        ASSERT_TRUE(oldReader);
+        ASSERT_TRUE(File::write_file(String("new"), payload));
+        ASSERT_TRUE(PackedAssetSource::build(**loose, packed));
+        auto after = discover();
+        ASSERT_TRUE(after) << after.error().what();
+        EXPECT_EQ((*oldReader)->read_bytes(3), ByteArray::from_string("old"));
+        auto oldBytes = (*before)->bytes("/payload");
+        ASSERT_TRUE(oldBytes);
+        EXPECT_EQ(**oldBytes, ByteArray::from_string("old"));
+        auto reader = (*after)->open_file("/payload");
+        ASSERT_TRUE(reader);
+        auto clone = (*reader)->clone();
+        ASSERT_TRUE(clone);
+        EXPECT_EQ((*reader)->read_bytes(3), ByteArray::from_string("new"));
+        auto delta = AssetChanges::between(**before, **after, {});
+        ASSERT_TRUE(delta);
+        EXPECT_TRUE(std::ranges::any_of(delta->paths, [](auto const& key) {
+            return key.string() == "/payload";
+        }));
+
+        // Force distinct write times even on coarse filesystems. The two
+        // archives have identical member lengths and the same network digest.
+        ASSERT_EQ((*before)->digest(), (*after)->digest());
+        std::error_code error;
+        auto stamp = std::filesystem::last_write_time(fs_path(packed), error);
+        ASSERT_FALSE(error) << error.message();
+        ASSERT_TRUE(File::write_file(*original, packed));
+        std::filesystem::last_write_time(fs_path(packed), stamp + std::chrono::minutes(5), error);
+        ASSERT_FALSE(error) << error.message();
+        EXPECT_FALSE((*clone)->read_bytes(3));
+        EXPECT_EQ((*clone)->pos(), 0);
+        EXPECT_FALSE((*after)->open_file("/payload"));
+        auto invalid = (*after)->bytes("/payload");
+        ASSERT_FALSE(invalid);
+        EXPECT_TRUE(invalid.error().what().contains("changed in place"));
+    });
+
 const GameTestRegistration DISCOVERY_VALIDATES_SHADOWED_PACKED_INDEX(
     "AssetsTest", "DiscoveryValidatesShadowedPackedIndex", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -847,13 +977,14 @@ const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
         ASSERT_TRUE(png);
         ASSERT_TRUE(File::write_file(*png, File::relative_to(overlay, "sample.png")));
         ASSERT_TRUE(File::write_file(*png, File::relative_to(overlay, "patched.png")));
+        ASSERT_TRUE(File::write_file(*png, File::relative_to(overlay, "memory-input.png")));
         ASSERT_TRUE(
             File::write_file(String("function patch(image) return image:subImage({0,0},{1,1}) end"),
                              File::relative_to(overlay, "patched.png.patch.lua")));
         ASSERT_TRUE(File::write_file(String(R"({"scripts":{"postLoad":["/generate.lua"]}})"),
                                      File::relative_to(overlay, "_metadata")));
         ASSERT_TRUE(
-            File::write_file(String("assets.add('/memory.png', assets.image('/sample.png'))"),
+            File::write_file(String("assets.add('/memory.png', assets.image('/memory-input.png'))"),
                              File::relative_to(overlay, "generate.lua")));
         ASSERT_TRUE(File::write_file(frames, framesPath));
         ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(overlay, "preload.config")));
@@ -908,7 +1039,7 @@ const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
         // The primed original and each candidate must see the malformed frame table.
         ASSERT_EQ(metadata.image_size(original.image), Vec2U(4, 4));
         ASSERT_TRUE(File::write_file(String("{"), framesPath));
-        (*assets)->hot_reload();
+        ASSERT_TRUE((*root)->hot_reload());
         EXPECT_FALSE(metadata.image_size(original.image));
         EXPECT_FALSE(single.add_directives(metadata, border, true));
         EXPECT_FALSE(grouped.add_directives_group(metadata, group, true));
@@ -918,7 +1049,7 @@ const GameTestRegistration DRAWABLE_DIRECTIVES_RETRY(
         EXPECT_EQ(removed, original);
 
         ASSERT_TRUE(File::write_file(frames, framesPath));
-        (*assets)->hot_reload();
+        ASSERT_TRUE((*root)->hot_reload());
         ASSERT_TRUE(single.add_directives(metadata, border, true));
         ASSERT_TRUE(grouped.add_directives_group(metadata, group, true));
         ASSERT_TRUE(removed.remove_directives(metadata, true));
@@ -1715,9 +1846,9 @@ const GameTestRegistration OBJECT_CATALOG_RETRY(
       "objectName":"orientation-retry", "orientations":[{"imageLayers":[],"frames":3}]
     })"),
                                      path));
-        auto assets = root.assets();
-        ASSERT_TRUE(assets);
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
+        database = root.object_database();
+        ASSERT_TRUE(database) << database.error().what();
 
         using Config = std::expected<std::shared_ptr<ObjectConfig>, StarException>;
         std::latch start(1);
@@ -4404,12 +4535,10 @@ const GameTestRegistration EFFECT_AUDIO_REPAIR(
         (*emitter)->set_source_position("hand", {12, 13});
         (*emitter)->add_effect_sources("hand", {"BURST"});
         ASSERT_TRUE((*emitter)->tick(2, EntityMode::Master));
-        auto assets = (*root)->assets();
-        ASSERT_TRUE(assets);
         auto wave = std::bit_cast<std::array<char, PCM_TEST_WAVE.size()>>(PCM_TEST_WAVE);
         ASSERT_TRUE(File::write_file(std::span<char const>(wave),
                                      File::relative_to(*directory, "assets/broken.wav")));
-        (*assets)->hot_reload();
+        ASSERT_TRUE((*root)->hot_reload());
         auto resumed = (*emitter)->collect_render_events(sink);
         ASSERT_TRUE(resumed) << resumed.error().what();
         EXPECT_EQ(sink.accepted, "paap");
@@ -5054,13 +5183,13 @@ const GameTestRegistration METADATA_RELOAD(
         ASSERT_TRUE((*root)->hot_reload());
         check(17);
         ASSERT_NO_FATAL_FAILURE(writeSprite(9));
-        (*assets)->hot_reload();
+        ASSERT_TRUE((*root)->hot_reload());
         check(9);
 
         auto damaged = ByteArray::from_string(PNG_FAILURE_FIXTURE);
         damaged[29] ^= 1;
         ASSERT_TRUE(File::write_file(damaged, file));
-        (*assets)->hot_reload();
+        ASSERT_TRUE((*root)->hot_reload());
         auto failed = metadata.image_size(enlarged);
         ASSERT_FALSE(failed);
         EXPECT_TRUE(failed.error().is<ImageException>());
@@ -5106,24 +5235,34 @@ const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
         ASSERT_TRUE(assets) << assets.error().what();
         ImageMetadataDatabase metadata(**root);
         auto gate = std::make_shared<PatchGate>();
+        // The old patch owns the log dispatch lock until released. No sinks
+        // remain during rediscovery, so progress messages need no dispatch.
+        (*root)->logger().remove_stdout_sink();
         (*root)->logger().add_sink(gate);
         AssetPath const frame("/sprite.png:tile");
-        auto previous = std::async(std::launch::async, [&] { return metadata.image_size(frame); });
+        auto previous = std::async(std::launch::async, [&] {
+            auto binding = (*root)->content().pin();
+            return metadata.image_size(frame);
+        });
         auto release = make_scope_exit([&] { gate->resume.release(); });
         ASSERT_TRUE(gate->entered.try_acquire_for(std::chrono::seconds(30)));
         (*root)->logger().remove_sink(gate);
 
-        // The in-flight lookup holds the old 2x2 base layout. Its frame no longer fits.
+        // The bound lookup must finish against the old 2x2 base layout.
+        // Its frame no longer fits in the newly published layout.
         Buffer smaller;
         ASSERT_TRUE(Image(1, 2, PixelFormat::RGBA32).write_png(fixture.root().logger(), smaller));
         ASSERT_TRUE(File::write_file(smaller.span(), file));
-        (*assets)->hot_reload();
+        ASSERT_TRUE((*root)->reload_changed({"/sprite.png"}));
         ASSERT_EQ(metadata.image_size("/sprite.png"), Vec2U(1, 2));
         gate->resume.release();
         release.release();
-        EXPECT_FALSE(previous.get());
+        EXPECT_EQ(previous.get(), Vec2U(2, 2));
+        EXPECT_TRUE((*assets)->image(frame));
         EXPECT_FALSE(metadata.image_size(frame));
-        EXPECT_FALSE((*assets)->image(frame));
+        auto current = (*root)->assets();
+        ASSERT_TRUE(current);
+        EXPECT_FALSE((*current)->image(frame));
     });
 
 const GameTestRegistration NEGATIVE_FRAME_FILE_CACHE(
@@ -5226,8 +5365,8 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
             EXPECT_EQ(std::string_view(frames.error().what()), std::string_view(expected.what()));
         };
         checkError("/cycle.png",
-                    AssetException(Star::format("Infinite alias loop detected for alias '{}'",
-                                                firstAlias(cycle))));
+                   AssetException(Star::format("Infinite alias loop detected for alias '{}'",
+                                               firstAlias(cycle))));
         auto badType = Json(7).to_string();
         auto badContainer = Json(JsonArray{}).to_object();
         checkError("/bad.png", badType.error());
@@ -5237,10 +5376,10 @@ const GameTestRegistration FRAME_ALIAS_FAILURES(
         auto first = firstAlias(mixed);
         if (first == "missing")
             checkError("/mixed.png",
-                        AssetException("No such frame 'gone' found for alias 'missing'"));
+                       AssetException("No such frame 'gone' found for alias 'missing'"));
         else if (first == "loop")
             checkError("/mixed.png",
-                        AssetException("Infinite alias loop detected for alias 'loop'"));
+                       AssetException("Infinite alias loop detected for alias 'loop'"));
         else
             checkError("/mixed.png", badType.error());
     });

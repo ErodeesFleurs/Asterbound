@@ -139,6 +139,7 @@ import star.chat_processor;
 import star.lua_root;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.host_address;
 import star.socket;
 import star.tcp;
@@ -228,6 +229,7 @@ UniverseServer::create(Root& root, String const& storageDir, bool isLocal) {
 }
 
 std::expected<void, StarException> UniverseServer::initialize_() {
+    auto binding = root_.content().pin();
     auto assetsResult = root_.assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
@@ -243,13 +245,11 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     if (!digestOverride)
         return std::unexpected(std::move(digestOverride.error()));
     if (*digestOverride) {
-        assetsDigest_ = hex_decode((**digestOverride).utf8());
+        assetsDigestOverride_ = hex_decode((**digestOverride).utf8());
         if (auto result = root_.logger().info("UniverseServer: Overriding assets digest as '{}'",
                                               **digestOverride);
             !result)
             return std::unexpected(std::move(result.error()));
-    } else {
-        assetsDigest_ = assets->digest();
     }
     auto clearConfig = configuration->get("clearUniverseFiles");
     if (!clearConfig)
@@ -388,8 +388,8 @@ std::expected<void, StarException> UniverseServer::close() {
 
 void UniverseServer::record_lifecycle_error_(StarException error) {
     if (lifecycleError_) {
-        *lifecycleError_ = std::move(*lifecycleError_)
-                               .with_related(error, "Additional universe shutdown failure");
+        *lifecycleError_ =
+            std::move(*lifecycleError_).with_related(error, "Additional universe shutdown failure");
     } else {
         lifecycleError_ = std::move(error);
     }
@@ -407,7 +407,9 @@ std::expected<void, StarException> UniverseServer::add_client(UniverseConnection
         return std::unexpected(
             UniverseServerException("Cannot accept a connection while the universe is stopping"));
     auto thread = Thread::invoke("UniverseServer::acceptConnection",
-                                 [&universe = *this, conn = std::move(remoteConnection)]() mutable {
+                                 [&universe = *this, content = root_.content().capture(),
+                                  conn = std::move(remoteConnection)]() mutable {
+                                     auto binding = content.bind();
                                      return universe.accept_connection_(std::move(conn), {});
                                  });
     if (!thread)
@@ -597,6 +599,7 @@ std::expected<void, StarException> UniverseServer::admin_whisper(ConnectionId cl
 
 std::expected<ServerCommandResult, StarException>
 UniverseServer::admin_command(String const& command, String const& arguments) {
+    auto binding = root_.content().pin();
     return commandProcessor_->admin_command(command, arguments);
 }
 
@@ -1020,11 +1023,9 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                                           universeSettings_->uuid().hex());
         !result)
         return std::unexpected(std::move(result.error()));
-    auto assetsResult = root_.assets();
-    if (!assetsResult)
-        return std::unexpected(std::move(assetsResult.error()));
-    auto assets = *assetsResult;
-    auto intervalJson = assets->json("/universe_server.config:mainWakeupInterval");
+    auto intervalJson = root_.assets().and_then([](auto const& assets) {
+        return assets->json("/universe_server.config:mainWakeupInterval");
+    });
     if (!intervalJson)
         return std::unexpected(std::move(intervalJson.error()));
     auto interval = intervalJson->to_int();
@@ -1034,6 +1035,7 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
     while (!stopToken.stop_requested()) {
         if (tcpState_ == TcpState::Yes && !tcpServer_) {
             auto setup = [&]() -> std::expected<void, StarException> {
+                auto binding = root_.content().pin();
                 auto configuration = root_.configuration();
                 if (!configuration)
                     return std::unexpected(std::move(configuration.error()));
@@ -1056,7 +1058,10 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                     HostAddressWithPort::lookup(*bind, static_cast<std::uint16_t>(*port));
                 if (!address)
                     return std::unexpected(std::move(address.error()));
-                auto pendingJson = assets->json("/universe_server.config:maxPendingConnections");
+                auto assets = root_.assets();
+                if (!assets)
+                    return std::unexpected(std::move(assets.error()));
+                auto pendingJson = (*assets)->json("/universe_server.config:maxPendingConnections");
                 if (!pendingJson)
                     return std::unexpected(std::move(pendingJson.error()));
                 auto pending = pendingJson->to_uint();
@@ -1094,8 +1099,10 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                         auto thread =
                             Thread::invoke("UniverseServer::acceptConnection",
                                            [&universe, address = remote.address(),
+                                            content = universe.root_.content().capture(),
                                             socket = std::move(socket)]() mutable
                                                -> std::expected<void, StarException> {
+                                               auto connectionBinding = content.bind();
                                                auto packetSocket =
                                                    TcpPacketSocket::open(universe.root_.logger(),
                                                                          std::move(socket));
@@ -1153,6 +1160,7 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
 
         root_.log_map().set("universe_time", universeClock_->time());
         auto update = [&]() -> std::expected<void, StarException> {
+            auto binding = root_.content().pin();
             if (auto result = update_lua_(); !result)
                 return std::unexpected(std::move(result.error()));
             if (auto result = process_universe_flags_(); !result)
@@ -1246,6 +1254,7 @@ bool UniverseServer::shutdown_threads_joined_() const {
 }
 
 std::expected<void, StarException> UniverseServer::shutdown_() {
+    auto binding = root_.content().pin();
     stopSource_.request_stop();
     std::optional<StarException> error;
     auto record = [&](auto&& result) {
@@ -1610,71 +1619,69 @@ std::expected<void, StarException> UniverseServer::update_ships_() {
             auto seed = client->ship_upgrade_seed();
             auto species = client->ship_species();
             std::optional<ShipStructureUpdate> structureUpdate;
-            auto action = ship->execute_action(
-                [&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
-                    auto speciesJson = world.get_property("ship.species");
-                    if (!speciesJson)
-                        return std::unexpected(std::move(speciesJson.error()));
-                    if (speciesJson->is_type(Json::Type::String)) {
-                        auto parsed = speciesJson->to_string();
-                        if (!parsed)
-                            return std::unexpected(std::move(parsed.error()));
-                        species = std::move(*parsed);
-                    } else {
-                        if (auto set = world.set_property("ship.species", species); !set)
-                            return std::unexpected(std::move(set.error()));
-                    }
-                    if (!speciesShips_.contains(species))
-                        return root_.logger().warn("UniverseServer: Client {} has unknown ship "
-                                                   "species '{}', skipping ship update",
-                                                   clientId, species);
-                    auto definitions = speciesShips_.get(species);
-                    if (!definitions)
-                        return std::unexpected(std::move(definitions.error()));
-                    auto const& ships = definitions->get();
-                    auto level = world.get_property("ship.level");
-                    if (!level)
-                        return std::unexpected(std::move(level.error()));
-                    unsigned newLevel =
-                        ships.empty() ? 0u : std::min<unsigned>(ships.size() - 1, seed.shipLevel);
-                    if (level->is_type(Json::Type::Int)) {
-                        auto oldLevel = level->to_uint();
-                        if (!oldLevel)
-                            return std::unexpected(std::move(oldLevel.error()));
-                        if (*oldLevel < newLevel) {
-                            auto upgrades = seed;
-                            for (unsigned i = *oldLevel + 1; i <= newLevel; ++i) {
-                                auto structure = WorldStructure::create(root_, ships[i]);
-                                if (!structure)
-                                    return std::unexpected(std::move(structure.error()));
-                                if (auto set = world.set_central_structure(std::move(*structure));
-                                    !set)
-                                    return std::unexpected(std::move(set.error()));
-                                auto config = world.central_structure().config_value("shipUpgrades");
-                                if (!config)
-                                    return std::unexpected(std::move(config.error()));
-                                if (auto applied = upgrades.apply(*config); !applied)
-                                    return std::unexpected(std::move(applied.error()));
-                            }
-                            auto chunks = world.read_chunks();
-                            if (!chunks)
-                                return std::unexpected(std::move(chunks.error()));
-                            structureUpdate.emplace(std::move(upgrades), std::move(*chunks));
+            auto action = ship->execute_action([&](WorldServerThread&, WorldServer& world)
+                                                   -> std::expected<void, StarException> {
+                auto speciesJson = world.get_property("ship.species");
+                if (!speciesJson)
+                    return std::unexpected(std::move(speciesJson.error()));
+                if (speciesJson->is_type(Json::Type::String)) {
+                    auto parsed = speciesJson->to_string();
+                    if (!parsed)
+                        return std::unexpected(std::move(parsed.error()));
+                    species = std::move(*parsed);
+                } else {
+                    if (auto set = world.set_property("ship.species", species); !set)
+                        return std::unexpected(std::move(set.error()));
+                }
+                if (!speciesShips_.contains(species))
+                    return root_.logger().warn("UniverseServer: Client {} has unknown ship "
+                                               "species '{}', skipping ship update",
+                                               clientId, species);
+                auto definitions = speciesShips_.get(species);
+                if (!definitions)
+                    return std::unexpected(std::move(definitions.error()));
+                auto const& ships = definitions->get();
+                auto level = world.get_property("ship.level");
+                if (!level)
+                    return std::unexpected(std::move(level.error()));
+                unsigned newLevel =
+                    ships.empty() ? 0u : std::min<unsigned>(ships.size() - 1, seed.shipLevel);
+                if (level->is_type(Json::Type::Int)) {
+                    auto oldLevel = level->to_uint();
+                    if (!oldLevel)
+                        return std::unexpected(std::move(oldLevel.error()));
+                    if (*oldLevel < newLevel) {
+                        auto upgrades = seed;
+                        for (unsigned i = *oldLevel + 1; i <= newLevel; ++i) {
+                            auto structure = WorldStructure::create(root_, ships[i]);
+                            if (!structure)
+                                return std::unexpected(std::move(structure.error()));
+                            if (auto set = world.set_central_structure(std::move(*structure)); !set)
+                                return std::unexpected(std::move(set.error()));
+                            auto config = world.central_structure().config_value("shipUpgrades");
+                            if (!config)
+                                return std::unexpected(std::move(config.error()));
+                            if (auto applied = upgrades.apply(*config); !applied)
+                                return std::unexpected(std::move(applied.error()));
                         }
+                        auto chunks = world.read_chunks();
+                        if (!chunks)
+                            return std::unexpected(std::move(chunks.error()));
+                        structureUpdate.emplace(std::move(upgrades), std::move(*chunks));
                     }
-                    auto const& upgrades = structureUpdate ? structureUpdate->upgrades : seed;
-                    if (auto set = world.set_property("ship.level", upgrades.shipLevel); !set)
-                        return std::unexpected(std::move(set.error()));
-                    if (auto set = world.set_property("ship.maxFuel", upgrades.maxFuel); !set)
-                        return std::unexpected(std::move(set.error()));
-                    if (auto set = world.set_property("ship.crewSize", upgrades.crewSize); !set)
-                        return std::unexpected(std::move(set.error()));
-                    if (auto set =
-                            world.set_property("ship.fuelEfficiency", upgrades.fuelEfficiency);
-                        !set)
-                        return std::unexpected(std::move(set.error()));
-                    return {};
-                });
+                }
+                auto const& upgrades = structureUpdate ? structureUpdate->upgrades : seed;
+                if (auto set = world.set_property("ship.level", upgrades.shipLevel); !set)
+                    return std::unexpected(std::move(set.error()));
+                if (auto set = world.set_property("ship.maxFuel", upgrades.maxFuel); !set)
+                    return std::unexpected(std::move(set.error()));
+                if (auto set = world.set_property("ship.crewSize", upgrades.crewSize); !set)
+                    return std::unexpected(std::move(set.error()));
+                if (auto set = world.set_property("ship.fuelEfficiency", upgrades.fuelEfficiency);
+                    !set)
+                    return std::unexpected(std::move(set.error()));
+                return {};
+            });
             if (!action)
                 return std::unexpected(std::move(action.error()));
             client->set_ship_species(std::move(species));
@@ -2166,16 +2173,19 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                     relockAfterWorld();
                     if (!removed)
                         return std::unexpected(std::move(removed.error()));
-                    if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                    if (clients_.value(clientId) != client ||
+                        disconnectingClients_.contains(clientId))
                         return {};
                 }
                 if (!world)
                     finalPackets.push_back(std::make_shared<ClientSubWorldReject>(id));
                 else if (std::holds_alternative<std::monostate>(*world) &&
                          client->net_rules().supports_sub_world_retirement())
-                    finalPackets.push_back(std::make_shared<ClientSubWorldPackets>(
-                        id, List<std::shared_ptr<Packet>>{
-                                std::make_shared<WorldStopPacket>(String(SUB_WORLD_RETIREMENT_ACK))}));
+                    finalPackets.push_back(
+                        std::make_shared<
+                            ClientSubWorldPackets>(id, List<std::shared_ptr<Packet>>{
+                                                           std::make_shared<WorldStopPacket>(
+                                                               String(SUB_WORLD_RETIREMENT_ACK))}));
                 if (finalPackets.empty())
                     return {};
                 return connectionServer_->send_packets(clientId, std::move(finalPackets));
@@ -2183,9 +2193,10 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
             if (!detached) {
                 if (clients_.value(clientId) == client && !disconnectingClients_.contains(clientId))
                     pendingDisconnections_[clientId] = "Client subworld detach failed";
-                if (auto logged = root_.logger().error_exception(
-                        "UniverseServer: Client subworld detach failed",
-                        ExceptionDiagnostic(detached.error()));
+                if (auto logged =
+                        root_.logger()
+                            .error_exception("UniverseServer: Client subworld detach failed",
+                                             ExceptionDiagnostic(detached.error()));
                     !logged)
                     return std::unexpected(std::move(logged.error()));
                 break;
@@ -2217,16 +2228,18 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
             auto name = Star::print_world_id(world->get());
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            if (auto logged = root_.logger().info("UniverseServer: Sending player {} subworld {} to {}",
-                                                  clientId, id, *name);
+            if (auto logged =
+                    root_.logger().info("UniverseServer: Sending player {} subworld {} to {}",
+                                        clientId, id, *name);
                 !logged)
                 return std::unexpected(std::move(logged.error()));
 
             if (auto toWorld = **created) {
                 locker.unlock();
-                auto added = toWorld->add_client(main_to_sub_world_connection_id(clientId),
-                                                 SpawnTarget(), !client->remote_address(),
-                                                 client->can_become_admin(), client->net_rules(), id);
+                auto added =
+                    toWorld->add_client(main_to_sub_world_connection_id(clientId), SpawnTarget(),
+                                        !client->remote_address(), client->can_become_admin(),
+                                        client->net_rules(), id);
                 if (added && *added)
                     client->set_sub_world(id, toWorld);
                 relockAfterWorld();
@@ -2244,8 +2257,9 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                                                   clientId, id, *name);
                 !logged)
                 return std::unexpected(std::move(logged.error()));
-            if (auto sent = connectionServer_->send_packets(
-                    clientId, {std::make_shared<ClientSubWorldReject>(id)});
+            if (auto sent =
+                    connectionServer_->send_packets(clientId,
+                                                    {std::make_shared<ClientSubWorldReject>(id)});
                 !sent)
                 return std::unexpected(std::move(sent.error()));
             pendingSubWorlds_[clientId].remove(id);
@@ -3320,6 +3334,7 @@ std::expected<std::optional<CelestialCoordinate>, StarException>
 UniverseServer::next_starter_world_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
+    auto binding = root_.content().pin();
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -3348,8 +3363,9 @@ UniverseServer::next_starter_world_() {
     }
     if (!nextRandomizedStarterWorld_) {
         nextRandomizedStarterWorld_ = workerPool_.add_producer<CelestialCoordinate>(
-            [&root = root_, assets = *assets,
+            [&root = root_, assets = *assets, content = root_.content().capture(),
              database = celestialDatabase_]() -> std::expected<CelestialCoordinate, StarException> {
+                auto workerBinding = content.bind();
                 if (auto logged = root.logger().info("Searching for new randomized starter world");
                     !logged)
                     return std::unexpected(std::move(logged.error()));
@@ -3747,7 +3763,8 @@ UniverseServer::add_celestial_requests_(ConnectionId clientId, List<CelestialReq
     lock_with_diagnostics(locker);
     for (auto const& request : requests) {
         pendingCelestialRequests_[clientId].push_back(workerPool_.add_producer<CelestialResponse>(
-            [&database = *celestialDatabase_, request]() {
+            [&database = *celestialDatabase_, content = root_.content().capture(), request]() {
+                auto binding = content.bind();
                 auto response = database.respond_to_request(request);
                 if (!response)
                     response.error() =
@@ -3788,6 +3805,7 @@ UniverseServer::system_world_updated_(SystemWorldServerThread& systemWorldServer
 std::expected<void, StarException>
 UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId clientId,
                                   List<std::shared_ptr<Packet>> packets) {
+    auto binding = root_.content().pin();
     std::shared_lock clientsLocker(clientsLock_);
     if (auto clientContext = clients_.value(clientId);
         clientContext && !disconnectingClients_.contains(clientId)) {
@@ -4337,7 +4355,8 @@ UniverseServer::accept_connection_(UniverseConnection connection,
                 !logged)
                 return std::unexpected(std::move(logged.error()));
         } else {
-            if (connect->assetsDigest != assetsDigest_) {
+            if (assetsDigestOverride_ ? connect->assetsDigest != *assetsDigestOverride_
+                                      : connect->assetsDigest != assets->digest()) {
                 auto mismatchJson = configuration->get("allowAssetsMismatch");
                 if (!mismatchJson)
                     return std::unexpected(std::move(mismatchJson.error()));
@@ -4973,8 +4992,9 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
             departed = false;
         // World final packets and context always precede the disconnect packet.
         if (departed)
-            record(connectionServer_->send_packets(
-                clientId, {std::make_shared<ServerDisconnectPacket>(reason)}));
+            record(
+                connectionServer_->send_packets(clientId, {std::make_shared<ServerDisconnectPacket>(
+                                                              reason)}));
     }
     locker.unlock();
     bool persisted = record(save_client_context_(client, ClientStoragePhase::Disconnecting));
@@ -5166,143 +5186,182 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
     if (!context)
         return std::unexpected(std::move(context.error()));
     auto client = context->get();
-    return WorldServerPromise(schedule<std::shared_ptr<WorldServerThread>>(
-        *worldLoads_,
-        [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
-         &mPause = pause_, id, client = std::move(client)](
-            std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
-            std::shared_ptr<WorldServer> ship;
-            auto chunks = client->ship_chunks();
-            if (!chunks.empty()) {
-                auto loaded = [&]() -> std::expected<std::shared_ptr<WorldServer>, StarException> {
-                    if (auto logged =
-                            mRoot.logger().info("UniverseServer: Loading client ship world {}", id);
-                        !logged)
-                        return std::unexpected(std::move(logged.error()));
-                    return WorldServer::create(mRoot, chunks, std::cref(*mUniverseSettings));
-                }();
-                if (loaded)
-                    ship = std::move(*loaded);
-                else if (auto logged =
-                             mRoot.logger()
-                                 .error_exception(Star::format("UniverseServer: Could not load "
-                                                               "client ship {}, resetting ship to "
-                                                               "default state",
-                                                               id),
-                                                  ExceptionDiagnostic(loaded.error()));
-                         !logged)
-                    return std::unexpected(std::move(logged.error()));
-            }
-            if (!ship) {
-                if (auto logged =
-                        mRoot.logger().info("UniverseServer: Creating new client ship world {}",
-                                            id);
-                    !logged)
-                    return std::unexpected(std::move(logged.error()));
-                auto species = client->ship_species();
-                auto definitions = std::as_const(universe.speciesShips_).get(species);
-                if (!definitions)
-                    return std::unexpected(UniverseServerException(
-                        Star::format("UniverseServer: cannot create ship world {} for unknown ship "
-                                     "species '{}'",
-                                     id, species)));
-                auto first = definitions->get().first();
-                if (!first)
-                    return std::unexpected(std::move(first.error()));
-                auto structure = WorldStructure::create(mRoot, first->get());
-                if (!structure)
-                    return std::unexpected(std::move(structure.error()));
-                Vec2U size(2048, 2048);
-                auto configuredSize = structure->config_value("worldSize");
-                if (!configuredSize)
-                    return std::unexpected(std::move(configuredSize.error()));
-                if (*configuredSize) {
-                    auto parsed = json_to_vec2u(*configuredSize);
-                    if (!parsed)
-                        return std::unexpected(std::move(parsed.error()));
-                    size = *parsed;
-                }
-                auto storage = File::ephemeral_file(mRoot.random());
-                if (!storage)
-                    return std::unexpected(std::move(storage.error()));
-                auto created = WorldServer::create(mRoot, size, std::move(*storage),
-                                                   std::cref(*mUniverseSettings));
-                if (!created)
-                    return std::unexpected(std::move(created.error()));
-                ship = std::move(*created);
-                auto central = ship->set_central_structure(std::move(*structure));
-                if (!central)
-                    return std::unexpected(std::move(central.error()));
-                auto seed = client->ship_upgrade_seed();
-                auto upgrades = seed;
-                auto assets = mRoot.assets();
-                if (!assets)
-                    return std::unexpected(std::move(assets.error()));
-                auto base = (*assets)->json("/ships/shipupgrades.config");
-                if (!base)
-                    return std::unexpected(std::move(base.error()));
-                if (auto applied = upgrades.apply(*base); !applied)
-                    return std::unexpected(std::move(applied.error()));
-                auto configured = ship->central_structure().config_value("shipUpgrades");
-                if (!configured)
-                    return std::unexpected(std::move(configured.error()));
-                if (auto applied = upgrades.apply(*configured); !applied)
-                    return std::unexpected(std::move(applied.error()));
-                client->commit_ship_structure_upgrades(seed, upgrades);
-                ship->set_spawning_enabled(false);
-                if (auto set = ship->set_property("invinciblePlayers", true); !set)
-                    return std::unexpected(std::move(set.error()));
-                if (auto set = ship->set_property("ship.level", 0); !set)
-                    return std::unexpected(std::move(set.error()));
-                if (auto set = ship->set_property("ship.species", species); !set)
-                    return std::unexpected(std::move(set.error()));
-                if (auto set = ship->set_property("ship.fuel", 0); !set)
-                    return std::unexpected(std::move(set.error()));
-                if (auto set = ship->set_property("ship.maxFuel", upgrades.maxFuel); !set)
-                    return std::unexpected(std::move(set.error()));
-                if (auto set = ship->set_property("ship.crewSize", upgrades.crewSize); !set)
-                    return std::unexpected(std::move(set.error()));
-                if (auto set = ship->set_property("ship.fuelEfficiency", upgrades.fuelEfficiency);
-                    !set)
-                    return std::unexpected(std::move(set.error()));
-                if (auto set = ship->set_property("ship.epoch", time::time_since_epoch()); !set)
-                    return std::unexpected(std::move(set.error()));
-            }
-            auto clock = std::make_shared<Clock>();
-            auto epoch = ship->get_property("ship.epoch");
-            if (!epoch)
-                return std::unexpected(std::move(epoch.error()));
-            if (!epoch->can_convert(Json::Type::Float)) {
-                if (auto set = ship->set_property("ship.epoch", time::time_since_epoch()); !set)
-                    return std::unexpected(std::move(set.error()));
-            } else {
-                auto time = epoch->to_double();
-                if (!time)
-                    return std::unexpected(std::move(time.error()));
-                clock->set_time(time::time_since_epoch() - *time);
-            }
-            ship->set_universe_settings(mUniverseSettings);
-            ship->set_reference_clock(clock);
-            clock->start();
-            auto system = client->system_world();
-            auto sky = system ? system->client_sky_parameters(client->client_id())
-                              : universe.celestial_sky_parameters_(client->ship_coordinate());
-            if (!sky)
-                return std::unexpected(std::move(sky.error()));
-            if (auto set = ship->set_orbital_sky(*sky); !set)
-                return std::unexpected(std::move(set.error()));
-            if (auto lua = ship->init_lua(universe); !lua)
-                return std::unexpected(std::move(lua.error()));
-            auto thread = WorldServerThread::create(ship, ClientShipWorldId(id));
-            if (!thread)
-                return std::unexpected(std::move(thread.error()));
-            (*thread)->set_pause(mPause);
-            auto initial = (*thread)->read_chunks();
-            if (!initial)
-                return std::unexpected(std::move(initial.error()));
-            client->update_ship_chunks(std::move(*initial));
-            return universe.start_world_thread_(std::move(*thread), id);
-        }));
+    return WorldServerPromise(
+        schedule<std::shared_ptr<
+            WorldServerThread>>(*worldLoads_,
+                                [&universe = *this, &mRoot = root_,
+                                 &mUniverseSettings = universeSettings_, &mPause = pause_, id,
+                                 client = std::move(client),
+                                 content = root_.content().capture()](std::stop_token)
+                                    -> std::expected<std::shared_ptr<WorldServerThread>,
+                                                     StarException> {
+                                    auto binding = content.bind();
+                                    std::shared_ptr<WorldServer> ship;
+                                    auto chunks = client->ship_chunks();
+                                    if (!chunks.empty()) {
+                                        auto loaded =
+                                            [&]() -> std::expected<std::shared_ptr<WorldServer>,
+                                                                   StarException> {
+                                            if (auto logged =
+                                                    mRoot.logger().info("UniverseServer: Loading "
+                                                                        "client ship world {}",
+                                                                        id);
+                                                !logged)
+                                                return std::unexpected(std::move(logged.error()));
+                                            return WorldServer::create(mRoot, chunks,
+                                                                       std::cref(
+                                                                           *mUniverseSettings));
+                                        }();
+                                        if (loaded)
+                                            ship = std::move(*loaded);
+                                        else if (
+                                            auto logged =
+                                                mRoot.logger()
+                                                    .error_exception(Star::
+                                                                         format("UniverseServer: "
+                                                                                "Could not load "
+                                                                                "client ship {}, "
+                                                                                "resetting ship to "
+                                                                                "default state",
+                                                                                id),
+                                                                     ExceptionDiagnostic(
+                                                                         loaded.error()));
+                                            !logged)
+                                            return std::unexpected(std::move(logged.error()));
+                                    }
+                                    if (!ship) {
+                                        if (auto logged =
+                                                mRoot.logger().info("UniverseServer: Creating new "
+                                                                    "client ship world {}",
+                                                                    id);
+                                            !logged)
+                                            return std::unexpected(std::move(logged.error()));
+                                        auto species = client->ship_species();
+                                        auto definitions =
+                                            std::as_const(universe.speciesShips_).get(species);
+                                        if (!definitions)
+                                            return std::unexpected(UniverseServerException(
+                                                Star::format("UniverseServer: cannot create ship "
+                                                             "world {} for unknown ship "
+                                                             "species '{}'",
+                                                             id, species)));
+                                        auto first = definitions->get().first();
+                                        if (!first)
+                                            return std::unexpected(std::move(first.error()));
+                                        auto structure =
+                                            WorldStructure::create(mRoot, first->get());
+                                        if (!structure)
+                                            return std::unexpected(std::move(structure.error()));
+                                        Vec2U size(2048, 2048);
+                                        auto configuredSize = structure->config_value("worldSize");
+                                        if (!configuredSize)
+                                            return std::unexpected(
+                                                std::move(configuredSize.error()));
+                                        if (*configuredSize) {
+                                            auto parsed = json_to_vec2u(*configuredSize);
+                                            if (!parsed)
+                                                return std::unexpected(std::move(parsed.error()));
+                                            size = *parsed;
+                                        }
+                                        auto storage = File::ephemeral_file(mRoot.random());
+                                        if (!storage)
+                                            return std::unexpected(std::move(storage.error()));
+                                        auto created =
+                                            WorldServer::create(mRoot, size, std::move(*storage),
+                                                                std::cref(*mUniverseSettings));
+                                        if (!created)
+                                            return std::unexpected(std::move(created.error()));
+                                        ship = std::move(*created);
+                                        auto central =
+                                            ship->set_central_structure(std::move(*structure));
+                                        if (!central)
+                                            return std::unexpected(std::move(central.error()));
+                                        auto seed = client->ship_upgrade_seed();
+                                        auto upgrades = seed;
+                                        auto assets = mRoot.assets();
+                                        if (!assets)
+                                            return std::unexpected(std::move(assets.error()));
+                                        auto base = (*assets)->json("/ships/shipupgrades.config");
+                                        if (!base)
+                                            return std::unexpected(std::move(base.error()));
+                                        if (auto applied = upgrades.apply(*base); !applied)
+                                            return std::unexpected(std::move(applied.error()));
+                                        auto configured =
+                                            ship->central_structure().config_value("shipUpgrades");
+                                        if (!configured)
+                                            return std::unexpected(std::move(configured.error()));
+                                        if (auto applied = upgrades.apply(*configured); !applied)
+                                            return std::unexpected(std::move(applied.error()));
+                                        client->commit_ship_structure_upgrades(seed, upgrades);
+                                        ship->set_spawning_enabled(false);
+                                        if (auto set =
+                                                ship->set_property("invinciblePlayers", true);
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                        if (auto set = ship->set_property("ship.level", 0); !set)
+                                            return std::unexpected(std::move(set.error()));
+                                        if (auto set = ship->set_property("ship.species", species);
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                        if (auto set = ship->set_property("ship.fuel", 0); !set)
+                                            return std::unexpected(std::move(set.error()));
+                                        if (auto set = ship->set_property("ship.maxFuel",
+                                                                          upgrades.maxFuel);
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                        if (auto set = ship->set_property("ship.crewSize",
+                                                                          upgrades.crewSize);
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                        if (auto set = ship->set_property("ship.fuelEfficiency",
+                                                                          upgrades.fuelEfficiency);
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                        if (auto set = ship->set_property("ship.epoch",
+                                                                          time::time_since_epoch());
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                    }
+                                    auto clock = std::make_shared<Clock>();
+                                    auto epoch = ship->get_property("ship.epoch");
+                                    if (!epoch)
+                                        return std::unexpected(std::move(epoch.error()));
+                                    if (!epoch->can_convert(Json::Type::Float)) {
+                                        if (auto set = ship->set_property("ship.epoch",
+                                                                          time::time_since_epoch());
+                                            !set)
+                                            return std::unexpected(std::move(set.error()));
+                                    } else {
+                                        auto time = epoch->to_double();
+                                        if (!time)
+                                            return std::unexpected(std::move(time.error()));
+                                        clock->set_time(time::time_since_epoch() - *time);
+                                    }
+                                    ship->set_universe_settings(mUniverseSettings);
+                                    ship->set_reference_clock(clock);
+                                    clock->start();
+                                    auto system = client->system_world();
+                                    auto sky =
+                                        system ? system->client_sky_parameters(client->client_id())
+                                               : universe.celestial_sky_parameters_(
+                                                     client->ship_coordinate());
+                                    if (!sky)
+                                        return std::unexpected(std::move(sky.error()));
+                                    if (auto set = ship->set_orbital_sky(*sky); !set)
+                                        return std::unexpected(std::move(set.error()));
+                                    if (auto lua = ship->init_lua(universe); !lua)
+                                        return std::unexpected(std::move(lua.error()));
+                                    auto thread =
+                                        WorldServerThread::create(ship, ClientShipWorldId(id));
+                                    if (!thread)
+                                        return std::unexpected(std::move(thread.error()));
+                                    (*thread)->set_pause(mPause);
+                                    auto initial = (*thread)->read_chunks();
+                                    if (!initial)
+                                        return std::unexpected(std::move(initial.error()));
+                                    client->update_ship_chunks(std::move(*initial));
+                                    return universe.start_world_thread_(std::move(*thread), id);
+                                }));
 }
 
 std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
@@ -5313,8 +5372,9 @@ UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
         *worldLoads_,
         [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
          &mPause = pause_, id, directory = storageDirectory_, database = celestialDatabase_,
-         clock = universeClock_](
+         clock = universeClock_, content = root_.content().capture()](
             std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
+            auto binding = content.bind();
             std::shared_ptr<WorldServer> world;
             auto path = File::relative_to(directory, Star::format("{}.world", id.filename()));
             auto exists = File::is_regular_file(path);
@@ -5385,8 +5445,10 @@ std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
 UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
     auto load =
         [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
-         &mPause = pause_, id, directory = storageDirectory_, clock = universeClock_](
+         &mPause = pause_, id, directory = storageDirectory_, clock = universeClock_,
+         content = root_.content().capture()](
             std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
+        auto binding = content.bind();
         auto assets = mRoot.assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
@@ -5664,10 +5726,11 @@ UniverseServer::custom_world_promise_(CustomWorldId const& id,
                                 [&universe = *this, &mRoot = root_,
                                  &mUniverseSettings = universeSettings_, &mPause = pause_, id,
                                  worldTemplate = std::move(worldTemplate),
-                                 directory = storageDirectory_,
-                                 clock = universeClock_](std::stop_token)
+                                 directory = storageDirectory_, clock = universeClock_,
+                                 content = root_.content().capture()](std::stop_token)
                                     -> std::expected<std::shared_ptr<WorldServerThread>,
                                                      StarException> {
+                                    auto binding = content.bind();
                                     auto forward = id.contains("../");
                                     if (!forward)
                                         return std::unexpected(std::move(forward.error()));
@@ -5768,16 +5831,18 @@ UniverseServer::client_custom_world_promise_(
         return std::nullopt;
     }
     auto producer = [&universe = *this, id = id, worldTemplate = std::move(worldTemplate),
+                     content = root_.content().capture(),
                      client](WorldServerPromise::Snapshot snapshot) mutable {
         return schedule<std::shared_ptr<
             WorldServerThread>>(*universe.worldLoads_,
                                 [&universe, &root = universe.root_,
                                  &settings = universe.universeSettings_, &pause = universe.pause_,
                                  id = std::move(id), worldTemplate = std::move(worldTemplate),
-                                 client = std::move(client),
+                                 client = std::move(client), content = std::move(content),
                                  snapshot = std::move(snapshot)](std::stop_token)
                                     -> std::expected<std::shared_ptr<WorldServerThread>,
                                                      StarException> {
+                                    auto binding = content.bind();
                                     std::shared_ptr<WorldServer> world;
                                     if (!snapshot->empty()) {
                                         if (auto logged =
@@ -5961,6 +6026,7 @@ UniverseServer::create_custom_world(CustomWorldId const& customWorld,
 
 std::expected<std::shared_ptr<SystemWorldServerThread>, StarException>
 UniverseServer::create_system_world_(Vec3I const& location) {
+    auto binding = root_.content().pin();
     if (!systemWorlds_.contains(location)) {
         std::shared_ptr<SystemWorldServer> world;
         auto path =
@@ -6197,6 +6263,7 @@ UniverseServer::send_universe_message(ConnectionId const& connectionId, String c
 
 MessageResponseResult UniverseServer::receive_message(String const& message, bool const& local,
                                                       JsonArray const& args) {
+    auto binding = root_.content().pin();
     for (auto&& context : scriptContexts_) {
         auto response =
             recover_lua_script_error(context.second->handle_message(message, local, args));

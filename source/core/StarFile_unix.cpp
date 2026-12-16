@@ -371,11 +371,11 @@ std::expected<void, StarException> File::NativeFileHandle::close() {
     return {};
 }
 
-std::expected<StreamOffset, StarException> File::NativeFileHandle::size() {
-    struct stat status;
+namespace {
+std::expected<StreamOffset, StarException> regular_file_size(int descriptor, struct stat& status) {
     int result;
     do {
-        result = ::fstat(get(), &status);
+        result = ::fstat(descriptor, &status);
     } while (result < 0 && errno == EINTR);
     if (result < 0)
         return std::unexpected(IOException::format("File size error: {}", std::strerror(errno)));
@@ -384,6 +384,28 @@ std::expected<StreamOffset, StarException> File::NativeFileHandle::size() {
     if (!S_ISREG(status.st_mode))
         return std::unexpected(IOException("Cannot query size of a nonregular file device"));
     return checked_size(status.st_size);
+}
+}  // namespace
+
+std::expected<StreamOffset, StarException> File::NativeFileHandle::size() {
+    struct stat status;
+    return regular_file_size(get(), status);
+}
+
+std::expected<File::Revision, StarException> File::revision() const {
+    struct stat status;
+    auto size = regular_file_size(file_.get(), status);
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+#ifdef STAR_SYSTEM_MACOS
+    auto modified = status.st_mtimespec;
+#else
+    auto modified = status.st_mtim;
+#endif
+    return Revision{*size, static_cast<std::uint64_t>(status.st_dev),
+                    static_cast<std::uint64_t>(status.st_ino),
+                    static_cast<std::uint64_t>(modified.tv_sec),
+                    static_cast<std::uint32_t>(modified.tv_nsec)};
 }
 
 std::expected<std::size_t, StarException> File::NativeFileHandle::read_at(StreamOffset position,

@@ -12,13 +12,13 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Nanoseconds = std::chrono::nanoseconds;
 
-constexpr ResourceMask INITIAL = [] {
+ResourceMask initial(ResourceMask requested) {
     ResourceMask ready = 0;
     for (auto const& descriptor : RESOURCE_DESCRIPTORS)
-        if (!descriptor.dependencies)
+        if (!(descriptor.dependencies & requested))
             ready |= resource_bit(descriptor.key);
-    return ready;
-}();
+    return ready & requested;
+}
 
 // Only the final arrival reads other nodes' records. Select errors in plan
 // order, independent of both worker completion and dynamic submission order.
@@ -35,6 +35,8 @@ TaskResult<void> summarize(ResourceLoadReport& report) {
         auto index = resource_index(key);
         auto& record = report.records[index];
         auto dependencies = RESOURCE_DESCRIPTORS[index].dependencies;
+        if (record.status == ResourceLoadStatus::Unrequested)
+            continue;
         if (record.status == ResourceLoadStatus::Skipped) {
             record.blockedBy = dependencies & failed;
             if (record.blockedBy) {
@@ -75,17 +77,26 @@ TaskResult<void> summarize(ResourceLoadReport& report) {
 
 class Load final : public std::enable_shared_from_this<Load> {
 public:
-    Load(ExecutionScope const& scope, ContentRuntime& content, ResourceLoadReport& report)
+    Load(ExecutionScope const& scope, ContentBuildContext context, ResourceLoadReport& report)
         : target_(scope.submission()),
           stop_(scope.stop_token()),
-          content_(content),
-          report_(report) {}
+          context_(std::move(context)),
+          report_(report),
+          loaded_(ALL_RESOURCES & ~context_.requested),
+          pending_(initial(context_.requested)) {}
 
     void start(TaskReceiver<void> receiver) {
         receiver_ = std::move(receiver);
         report_ = {};
         started_ = Clock::now();
-        dispatch_(INITIAL, {});
+        for (auto key : RESOURCE_ORDER)
+            if (!(context_.requested & resource_bit(key)))
+                report_.records[resource_index(key)].status = ResourceLoadStatus::Unrequested;
+        if (!pending_) {
+            (void)receiver_(TaskResult<void>{});
+            return;
+        }
+        dispatch_(pending_, {});
     }
 private:
     Nanoseconds elapsed_() const {
@@ -103,8 +114,8 @@ private:
             record.ready = readyAt;
             record.wait = elapsed_() - readyAt;
             target_.submit(
-                [&content = content_, key](std::stop_token) -> ExecutionResult {
-                    auto loaded = content.load(key);
+                [&snapshot = context_.snapshot, key](std::stop_token) -> ExecutionResult {
+                    auto loaded = snapshot.load(key);
                     if (!loaded)
                         return std::unexpected(
                             std::move(loaded.error())
@@ -134,6 +145,8 @@ private:
             record.build = trace.elapsed;
         }
 
+        if (context_.completed)
+            context_.completed->get().fetch_or(resource_bit(key), std::memory_order_relaxed);
         ResourceMask ready = 0;
         bool last;
         {
@@ -142,7 +155,8 @@ private:
             // Failed nodes never enter loaded_; independent branches continue.
             if (record.status == ResourceLoadStatus::Loaded && !stop_.stop_requested()) {
                 loaded_ |= resource_bit(key);
-                for (auto next = RESOURCE_CONSUMERS[index]; next; next &= next - 1) {
+                for (auto next = RESOURCE_CONSUMERS[index] & context_.requested; next;
+                     next &= next - 1) {
                     auto const& consumer = RESOURCE_DESCRIPTORS[std::countr_zero(next)];
                     if (!(consumer.dependencies & ~loaded_))
                         ready |= resource_bit(consumer.key);
@@ -161,21 +175,20 @@ private:
 
     ExecutionScope::Submission target_;
     std::stop_token stop_;
-    ContentRuntime& content_;
+    ContentBuildContext context_;
     ResourceLoadReport& report_;
     TaskReceiver<void> receiver_;
     Clock::time_point started_;
     std::mutex mutex_;
-    ResourceMask loaded_ = 0;
-    ResourceMask pending_ = INITIAL;
+    ResourceMask loaded_;
+    ResourceMask pending_;
 };
 }  // namespace
 
-Task<void> load_resources(ExecutionScope const& scope, ContentRuntime& content,
+Task<void> load_resources(ExecutionScope const& scope, ContentBuildContext context,
                           ResourceLoadReport& report) {
     return Task<void>::defer(
-        [load = std::make_shared<Load>(scope, content, report)](TaskReceiver<void> receiver) {
-            load->start(std::move(receiver));
-        });
+        [load = std::make_shared<Load>(scope, std::move(context), report)](
+            TaskReceiver<void> receiver) { load->start(std::move(receiver)); });
 }
 }  // namespace Star

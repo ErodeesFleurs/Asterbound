@@ -32,6 +32,7 @@ import std;
 import star.asset_source;
 import star.assets;
 import star.asset_dependencies;
+import star.content_runtime;
 import star.root_base;
 import star.configuration;
 import star.root;
@@ -58,34 +59,30 @@ auto ImageMetadataDatabase::revision_(Assets const& assets) const -> Revision {
 
 std::expected<std::shared_ptr<Assets const>, StarException>
 ImageMetadataDatabase::cache_assets_(std::unique_lock<std::mutex>& lock) const {
-    for (;;) {
-        auto generation = root_.assets_generation();
-        auto assets = assets_.lock();
-        if (!assets || generation != cachedRevision_.generation) {
-            // Root's catalog locks must never nest under the metadata lock.
-            lock.unlock();
-            auto loaded = root_.assets();
-            lock.lock();
-            if (generation != root_.assets_generation())
-                continue;
-            if (!loaded)
-                return std::unexpected(std::move(loaded.error()));
-            assets = std::move(*loaded);
-            assets_ = assets;
-        }
+    if (root_.assets_generation() == cachedRevision_.generation)
+        if (auto cached = assets_.lock())
+            return cached;
 
-        Revision current{generation, assets->reload_epoch()};
-        if (current != cachedRevision_) {
-            sizeCache_.clear();
-            spacesCache_.clear();
-            regionCache_.clear();
-            cachedRevision_ = current;
-        }
-        return assets;
+    // The caller pins its generation while the metadata lock is released.
+    // Root's catalog locks must never nest under the metadata lock.
+    lock.unlock();
+    auto assets = root_.assets();
+    lock.lock();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    assets_ = *assets;
+    auto current = revision_(**assets);
+    if (current != cachedRevision_) {
+        sizeCache_.clear();
+        spacesCache_.clear();
+        regionCache_.clear();
+        cachedRevision_ = current;
     }
+    return assets;
 }
 
 std::expected<Vec2U, StarException> ImageMetadataDatabase::image_size(AssetPath const& path) const {
+    auto binding = root_.content().pin();
     auto layout = cached_image_layout_(path);
     if (!layout)
         return std::unexpected(std::move(layout.error()));
@@ -106,31 +103,31 @@ auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path) const
     -> std::expected<ImageLayout, StarException> {
     AssetReadScope::record(path.basePath);
     std::unique_lock locker(mutex_);
-    for (;;) {
-        auto assets = cache_assets_(locker);
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto cached = sizeCache_.find_ref(path);
-        if (!cached)
-            return std::unexpected(std::move(cached.error()));
-        if (*cached)
-            return (*cached)->get().read();
-        auto revision = cachedRevision_;
-        locker.unlock();
-        auto [size, inputs] =
-            capture_inputs(path, [&] { return calculate_image_size_(**assets, path); });
-        locker.lock();
-        if (revision != revision_(**assets))
-            continue;
-        AssetReadScope::replay(inputs);
-        if (!size)
-            return std::unexpected(std::move(size.error()));
+    auto assets = cache_assets_(locker);
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto cached = sizeCache_.find_ref(path);
+    if (!cached)
+        return std::unexpected(std::move(cached.error()));
+    if (*cached)
+        return (*cached)->get().read();
+    auto revision = cachedRevision_;
+    locker.unlock();
+    auto [size, inputs] =
+        capture_inputs(path, [&] { return calculate_image_size_(**assets, path); });
+    AssetReadScope::replay(inputs);
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    locker.lock();
+    // The result still belongs to this reader. A concurrent reader may
+    // already have switched this shared cache to a different generation.
+    if (revision == cachedRevision_) {
         auto stored =
             sizeCache_.insert_or_assign(path, Cached<ImageLayout>{*size, std::move(inputs)});
         if (!stored)
             return std::unexpected(std::move(stored.error()));
-        return *size;
     }
+    return *size;
 }
 
 namespace {
@@ -298,29 +295,28 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
     auto const& path = geometry_path(key);
     AssetReadScope::record(path.basePath);
 
+    auto binding = root_.content().pin();
     std::unique_lock lock(mutex_);
-    for (;;) {
-        auto assets = cache_assets_(lock);
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto cached = cache.find_ref(key);
-        if (!cached)
-            return std::unexpected(std::move(cached.error()));
-        if (*cached)
-            return (*cached)->get().read();
+    auto assets = cache_assets_(lock);
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto cached = cache.find_ref(key);
+    if (!cached)
+        return std::unexpected(std::move(cached.error()));
+    if (*cached)
+        return (*cached)->get().read();
 
-        auto revision = cachedRevision_;
-        lock.unlock();
-        std::optional<Key> filtered;
-        if (auto normalized = filter_processing_(path)) {
-            if constexpr (std::same_as<Key, SpacesEntry>)
-                filtered.emplace(std::move(*normalized), std::get<1>(key), std::get<2>(key),
-                                 std::get<3>(key));
-            else
-                filtered = std::move(normalized);
-            lock.lock();
-            if (revision != revision_(**assets))
-                continue;
+    auto revision = cachedRevision_;
+    lock.unlock();
+    std::optional<Key> filtered;
+    if (auto normalized = filter_processing_(path)) {
+        if constexpr (std::same_as<Key, SpacesEntry>)
+            filtered.emplace(std::move(*normalized), std::get<1>(key), std::get<2>(key),
+                             std::get<3>(key));
+        else
+            filtered = std::move(normalized);
+        lock.lock();
+        if (revision == cachedRevision_) {
             auto alias = cache.find_ref(*filtered);
             if (!alias)
                 return std::unexpected(std::move(alias.error()));
@@ -330,36 +326,35 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
                     return std::unexpected(std::move(stored.error()));
                 return value.read();
             }
-            lock.unlock();
         }
-
-        auto [image, inputs] = capture_inputs(path, [&] {
-            auto loaded = (*assets)->image(filtered ? geometry_path(*filtered) : path);
-            if (filtered && (!loaded || !byte_image(**loaded))) {
-                // Preserve the original directives and diagnostics outside the byte-format fast path.
-                filtered.reset();
-                return (*assets)->image(path);
-            }
-            return loaded;
-        });
-        bool cacheable = image && byte_image(**image);
-        auto value = std::move(image).and_then([&](auto const& pixels) { return scan(*pixels); });
-        lock.lock();
-        // Both errors and successes may have come from a retired image.
-        if (revision != revision_(**assets))
-            continue;
-        AssetReadScope::replay(inputs);
-        if (!value || !cacheable)
-            return value;
-        typename Cache::mapped_type entry{std::move(*value), std::move(inputs)};
-        if (auto stored = cache.insert_or_assign(key, entry); !stored)
-            return std::unexpected(std::move(stored.error()));
-        if (filtered) {
-            if (auto alias = cache.insert_or_assign(*filtered, entry); !alias)
-                return std::unexpected(std::move(alias.error()));
-        }
-        return std::move(entry.value);
+        lock.unlock();
     }
+
+    auto [image, inputs] = capture_inputs(path, [&] {
+        auto loaded = (*assets)->image(filtered ? geometry_path(*filtered) : path);
+        if (filtered && (!loaded || !byte_image(**loaded))) {
+            // Preserve the original directives and diagnostics outside the byte-format fast path.
+            filtered.reset();
+            return (*assets)->image(path);
+        }
+        return loaded;
+    });
+    bool cacheable = image && byte_image(**image);
+    auto value = std::move(image).and_then([&](auto const& pixels) { return scan(*pixels); });
+    AssetReadScope::replay(inputs);
+    if (!value || !cacheable)
+        return value;
+    lock.lock();
+    if (revision != cachedRevision_)
+        return value;
+    typename Cache::mapped_type entry{std::move(*value), std::move(inputs)};
+    if (auto stored = cache.insert_or_assign(key, entry); !stored)
+        return std::unexpected(std::move(stored.error()));
+    if (filtered) {
+        if (auto alias = cache.insert_or_assign(*filtered, entry); !alias)
+            return std::unexpected(std::move(alias.error()));
+    }
+    return std::move(entry.value);
 }
 
 void ImageMetadataDatabase::cleanup() const {

@@ -91,6 +91,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 
 import star.versioning_database;
 import star.tick_rate_monitor;
@@ -152,6 +153,7 @@ std::expected<void, StarException>
 SystemWorldServerThread::add_client(ConnectionId clientId, Uuid const& uuid, float shipSpeed,
                                     SystemLocation const& location) {
     std::unique_lock locker(mutex_);
+    auto binding = systemWorld_->root().content().pin();
     auto const state = runState_.load();
     if (state == RunState::Closing || state == RunState::Closed ||
         (state == RunState::Started && !is_running()))
@@ -303,6 +305,7 @@ std::expected<void, StarException> SystemWorldServerThread::update() {
 std::expected<bool, StarException> SystemWorldServerThread::update_(bool readStorageTrigger) {
     // The update callback can read queues while the world lock is held.
     std::unique_lock locker(mutex_);
+    auto binding = systemWorld_->root().content().pin();
     std::unique_lock queueLock(queueMutex_);
     for (auto const& packet : std::exchange(incomingPacketQueue_, {})) {
         auto handled = systemWorld_->handle_incoming_packet(packet.first, packet.second);
@@ -315,8 +318,8 @@ std::expected<bool, StarException> SystemWorldServerThread::update_(bool readSto
     }
     clientShipSpeeds_.clear();
     if (!pause_ || !*pause_) {
-        auto updated =
-            systemWorld_->update(SYSTEM_WORLD_TIME_STEP * systemWorld_->root().timing().time_scale());
+        auto updated = systemWorld_->update(SYSTEM_WORLD_TIME_STEP *
+                                            systemWorld_->root().timing().time_scale());
         if (!updated)
             return std::unexpected(std::move(updated.error()));
     }
@@ -453,6 +456,7 @@ SystemWorldServerThread::pull_outgoing_packets(ConnectionId clientId) {
 
 std::expected<void, StarException> SystemWorldServerThread::store_() {
     std::shared_lock locker(mutex_);
+    auto binding = systemWorld_->root().content().pin();
     auto data = systemWorld_->disk_store();
     if (!data)
         return std::unexpected(std::move(data.error()));

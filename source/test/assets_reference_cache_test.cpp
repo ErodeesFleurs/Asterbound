@@ -73,8 +73,8 @@ reference_cache_assets(GameTest& fixture, String const& directory,
                           fixture.root().log_map(), settings, {directory});
 }
 
-std::expected<std::unique_ptr<Root>, StarException>
-metadata_root(GameTest& fixture, String const& directory) {
+std::expected<std::unique_ptr<Root>, StarException> metadata_root(GameTest& fixture,
+                                                                  String const& directory) {
     if (auto written = write_reference_cache_assets(fixture, directory); !written)
         return std::unexpected(std::move(written.error()));
     auto settings = fixture.root_settings();
@@ -174,23 +174,22 @@ const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
         EXPECT_FALSE(metadata.non_empty_region(invalid));
         EXPECT_FALSE(metadata.image_spaces(invalid, {}, 1.0f / 64, false));
 
-        // Fresh color suffixes can still borrow the primed geometry after the
-        // source becomes unavailable; flattening the prefix groups loses this key.
+        // A cache clear cannot expose an edit made outside this generation.
         ASSERT_TRUE(File::write_file(String("not PNG"), File::relative_to(*directory, "base.png")));
         (*assets)->clear_cache();
         EXPECT_EQ(metadata.non_empty_region(partial), RectU::null());
         EXPECT_EQ(metadata.image_spaces(trailing, {}, 1.0f / 64, false), List<Vec2I>{});
 
         // Neither the normalized key nor its color aliases survive a content change.
-        (*assets)->hot_reload();
+        ASSERT_TRUE((*root)->hot_reload());
         EXPECT_FALSE(metadata.non_empty_region(partial));
         EXPECT_FALSE(metadata.image_spaces(trailing, {}, 1.0f / 64, false));
         EXPECT_FALSE(metadata.non_empty_region(split));
         EXPECT_FALSE(metadata.image_spaces(split, {}, 1.0f / 64, false));
     });
 
-const GameTestRegistration DRAWABLE_LOCAL_BOUNDS(
-    "DrawableTest", "LocalBoundsAndCenteredHighlight", [](GameTest& fixture) {
+const GameTestRegistration
+    DRAWABLE_LOCAL_BOUNDS("DrawableTest", "LocalBoundsAndCenteredHighlight", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
@@ -200,8 +199,8 @@ const GameTestRegistration DRAWABLE_LOCAL_BOUNDS(
 
         Drawable sprite;
         sprite.position = {16, -8};
-        sprite.part = Drawable::ImagePart{"/large.png?border=1;ffffff00",
-                                          Mat3F(-2, 0, 8, 0, 3, -7, 0, 0, 1)};
+        sprite.part =
+            Drawable::ImagePart{"/large.png?border=1;ffffff00", Mat3F(-2, 0, 8, 0, 3, -7, 0, 0, 1)};
         // A mirrored 5x4 image with an opaque 3x2 interior.
         EXPECT_EQ(sprite.local_bound_box(metadata, false), RectF(-2, -7, 8, 5));
         EXPECT_EQ(sprite.local_bound_box(metadata, true), RectF(0, -4, 6, 2));

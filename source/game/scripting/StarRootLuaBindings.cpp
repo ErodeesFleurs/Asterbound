@@ -88,6 +88,7 @@ import star.asset_source;
 import star.assets;
 import star.root_base;
 import star.configuration;
+import star.content_runtime;
 import star.root;
 import star.mod_storage;
 import star.animation;
@@ -257,10 +258,18 @@ resolve_mod_storage_id(Root& root, LuaEngine& engine, std::optional<String> cons
     return root.mod_storage_id(**assets, *sourcePath);
 }
 
-template <auto operation, typename... Args>
+enum class StorageAccess { Read, Write };
+
+template <StorageAccess access, auto operation, typename... Args>
 requires std::invocable<decltype(operation), ModStorage&, String const&, Args...>
 static auto mod_storage_callback(Root& root) {
-    return [&root](LuaEngine& engine, Args... args, std::optional<String> const& modName) {
+    return [&root](LuaEngine& engine, Args... args, std::optional<String> const& modName)
+               -> std::invoke_result_t<decltype(operation), ModStorage&, String const&, Args...> {
+        if constexpr (access == StorageAccess::Write) {
+            if (root.content().validating())
+                return std::unexpected(
+                    LuaException("Cannot write mod storage during content validation"));
+        }
         return resolve_mod_storage_id(root, engine, modName)
             .and_then([&](std::reference_wrapper<String const> id) {
                 return root.mod_storage().and_then([&](std::reference_wrapper<ModStorage> storage) {
@@ -289,27 +298,35 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
         };
     };
 
-    if (auto r = callbacks.register_callback("getModStorage",
-                                             mod_storage_callback<&ModStorage::get, String const&>(
-                                                 root));
+    if (auto r =
+            callbacks.register_callback("getModStorage",
+                                        mod_storage_callback<StorageAccess::Read, &ModStorage::get,
+                                                             String const&>(root));
         !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("setModStorage",
-                                             mod_storage_callback<&ModStorage::set, String const&,
-                                                                  Json const&>(root));
+    if (auto r =
+            callbacks.register_callback("setModStorage",
+                                        mod_storage_callback<StorageAccess::Write, &ModStorage::set,
+                                                             String const&, Json const&>(root));
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("modStorageKeys",
-                                             mod_storage_callback<&ModStorage::keys>(root));
+                                             mod_storage_callback<StorageAccess::Read,
+                                                                  &ModStorage::keys>(root));
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = callbacks.register_callback("clearModStorage",
-                                             mod_storage_callback<&ModStorage::clear>(root));
+                                             mod_storage_callback<StorageAccess::Write,
+                                                                  &ModStorage::clear>(root));
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("flushModStorage",
                                         [&root]() -> std::expected<void, StarException> {
+                                            if (root.content().validating())
+                                                return std::unexpected(
+                                                    LuaException("Cannot flush mod storage during "
+                                                                 "content validation"));
                                             return root.mod_storage().and_then(
                                                 [](std::reference_wrapper<ModStorage> storage) {
                                                     return storage.get().flush();
@@ -1199,6 +1216,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
     if (auto r = callbacks.register_callback("setConfiguration",
                                              [&root](String const& key, Json const& value)
                                                  -> std::expected<void, StarException> {
+                                                 if (root.content().validating())
+                                                     return std::unexpected(
+                                                         LuaException("Cannot write configuration "
+                                                                      "during content validation"));
                                                  if (key == "safeScripts" || key == "safe")
                                                      return std::unexpected(StarException(
                                                          Star::format("Cannot set {}", key)));
@@ -1237,6 +1258,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
             callbacks.register_callback("setConfigurationPath",
                                         [&root](String const& path, Json const& value)
                                             -> std::expected<void, StarException> {
+                                            if (root.content().validating())
+                                                return std::unexpected(
+                                                    LuaException("Cannot write configuration "
+                                                                 "during content validation"));
                                             if (path.empty())
                                                 return std::unexpected(ConfigurationException(
                                                     Star::format("cannot set {}", path)));

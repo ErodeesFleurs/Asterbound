@@ -391,6 +391,7 @@ bool WorldStorage::sector_active(Sector sector) const {
 }
 
 std::expected<void, StarException> WorldStorage::load_sector(Sector sector) {
+    auto binding = root_.content().pin();
     auto result = [&]() -> std::expected<void, StarException> {
         {
             auto operationResult1 = load_sector_to_level_(sector, SectorLoadLevel::Loaded);
@@ -411,6 +412,7 @@ std::expected<void, StarException> WorldStorage::load_sector(Sector sector) {
 }
 
 std::expected<void, StarException> WorldStorage::activate_sector(Sector sector) {
+    auto binding = root_.content().pin();
     auto result = [&]() -> std::expected<void, StarException> {
         {
             auto operationResult1 =
@@ -451,6 +453,7 @@ std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector 
 }
 
 std::expected<void, StarException> WorldStorage::trigger_terraform_sector(Sector sector) {
+    auto binding = root_.content().pin();
     auto result = [&]() -> std::expected<void, StarException> {
         {
             auto operationResult1 = load_sector_to_level_(sector, SectorLoadLevel::Loaded);
@@ -537,10 +540,10 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
     return {};
 }
 
-std::expected<void, StarException>
-WorldStorage::generate_queue(std::optional<std::size_t> sectorGenerationLevelLimit,
-                             std::function<GenerationPriorityPositions()> const&
-                                 collectPriorityPositions) {
+std::expected<void, StarException> WorldStorage::generate_queue(
+    std::optional<std::size_t> sectorGenerationLevelLimit,
+    std::function<GenerationPriorityPositions()> const& collectPriorityPositions) {
+    auto binding = root_.content().pin();
     auto result = [&]() -> std::expected<void, StarException> {
         if (generationQueue_.size() > 1 && collectPriorityPositions) {
             auto const positions = collectPriorityPositions();
@@ -591,6 +594,7 @@ WorldStorage::generate_queue(std::optional<std::size_t> sectorGenerationLevelLim
 
 std::expected<void, StarException>
 WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>> worldId) {
+    auto binding = root_.content().pin();
     auto result = [&]() -> std::expected<void, StarException> {
         // Tick down generation queue entries, and erase any that are expired.
         Star::erase_if(generationQueue_, [dt](auto& p) {
@@ -746,6 +750,7 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
 }
 
 std::expected<void, StarException> WorldStorage::unload_all(bool force) {
+    auto binding = root_.content().pin();
     auto result = [&]() -> std::expected<void, StarException> {
         auto autostorageConfigResult1 = this->get_root_().assets();
         if (!autostorageConfigResult1)
@@ -793,6 +798,7 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
 }
 
 std::expected<void, StarException> WorldStorage::sync_sectors_() {
+    auto binding = root_.content().pin();
     for (auto const& [sector, metadata] : sectorMetadata_) {
         auto synced = sync_sector_(sector);
         if (!synced)

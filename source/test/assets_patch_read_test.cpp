@@ -1,6 +1,7 @@
 import std;
 import star.algorithm;
 import star.asset_dependencies;
+import star.asset_changes;
 import star.assets;
 import star.buffer;
 import star.byte_array;
@@ -1043,6 +1044,41 @@ const GameTestRegistration ASSETS_REPLACEMENT_PATCH_PROVIDER(
         std::string_view diagnostic = loaded.error().what();
         EXPECT_NE(diagnostic.find("Actual replacement provider"), std::string_view::npos);
         EXPECT_EQ(diagnostic.find("Unexecuted replacement shadow"), std::string_view::npos);
+    });
+
+const GameTestRegistration FROZEN_SHADOWED_PATCH_DELTA(
+    "AssetsPatchReadTest", "HiddenPatchEditInvalidatesTargetButNotRawWinner",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto base = File::relative_to(*directory, "base");
+        auto overlay = File::relative_to(*directory, "overlay");
+        ASSERT_TRUE(write_patch_provider(base, {{"_metadata", R"({"name":"first"})"},
+                                                {"preload.config", "[]"},
+                                                {"target.json", "{}"},
+                                                {"target.json.patch", R"({"n":1})"}}));
+        ASSERT_TRUE(write_patch_provider(overlay, {{"_metadata", R"({"name":"last","priority":1})"},
+                                                   {"target.json.patch", R"({"other":true})"}}));
+        auto& host = fixture.root();
+        auto discover = [&] {
+            return Assets::create_discovered(host.logger(), host.random(), host.log_map(), {}, {},
+                                             {base, overlay}, true);
+        };
+        auto old = discover();
+        ASSERT_TRUE(old) << old.error().what();
+        ASSERT_TRUE(
+            File::write_file(String(R"({"n":2})"), File::relative_to(base, "target.json.patch")));
+        auto current = discover();
+        ASSERT_TRUE(current) << current.error().what();
+        EXPECT_EQ((*old)->json("/target.json"), Json(JsonObject{{"n", 1}, {"other", true}}));
+        EXPECT_EQ((*current)->json("/target.json"), Json(JsonObject{{"n", 2}, {"other", true}}));
+        EXPECT_EQ((*current)->asset_source("/target.json.patch"), overlay);
+        auto delta = AssetChanges::between(**old, **current, {});
+        ASSERT_TRUE(delta) << delta.error().what();
+        EXPECT_TRUE(delta->sources);
+        ASSERT_EQ(delta->paths.size(), 1u);
+        EXPECT_EQ(delta->paths.front().string(), "/target.json");
     });
 
 const GameTestRegistration ASSETS_SOURCE_BYTES_READ_FAILURE(

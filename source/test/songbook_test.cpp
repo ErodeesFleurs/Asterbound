@@ -88,6 +88,16 @@ struct SongbookFixture {
     std::shared_ptr<UniverseClient> universe;
     std::shared_ptr<WorldClient> world;
 
+    bool reload() {
+        if (!checked(root->hot_reload(), "publish repaired song assets"))
+            return false;
+        auto current = root->assets();
+        if (!check(bool(current), current ? "acquire current song assets" : current.error().what()))
+            return false;
+        assets = std::move(*current);
+        return true;
+    }
+
     ~SongbookFixture() {
         if (world)
             checked(world->close(), "close Songbook client world");
@@ -360,7 +370,8 @@ const GameTestRegistration STOP_AND_BAD_SCORE(
         }
         if (!fixture.write_text("songbook.config", FIXED_KEYS))
             return;
-        fixture.assets->hot_reload();
+        if (!fixture.reload())
+            return;
         if (!warm_music_assets(*fixture.assets))
             return;
         book->play(score("K:cyclea\nQ:150\nC E"), "cancel-emitted");
@@ -475,7 +486,8 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
                    "an unchanged error retries the same note, not the prefix") ||
             !fixture.write_wave("songprobe/late.wav", LATE_FRAMES))
             return;
-        fixture.assets->hot_reload();
+        if (!fixture.reload())
+            return;
         if (!checked(tick(), "reload the pre-indexed sample and retry it in place") || !collect() ||
             !check(sink.accepted.size() == 3 && is_sample(sink.accepted[1], LATE_FRAMES) &&
                        is_sample(sink.accepted[2], CLEAR_FRAMES),
@@ -509,7 +521,8 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
             !check(output.front() == SAMPLE_VALUE, "the surviving suffix actually plays") ||
             !fixture.write_wave("songprobe/never.wav", REPAIRED_FRAMES))
             return;
-        fixture.assets->hot_reload();
+        if (!fixture.reload())
+            return;
         check(checked(tick(), "tick after the expired sample becomes readable") && pullExpiry() &&
                   expirySink.attempts == 1,
               "expired notes never reappear after an asset is repaired");

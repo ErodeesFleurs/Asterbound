@@ -24,6 +24,8 @@ import star.root_base;
 import star.configuration;
 import star.root;
 import star.content_runtime;
+import star.task;
+import star.resource_loader;
 import star.resource_graph;
 import star.liquids_database;
 import star.asset_graph;
@@ -1219,8 +1221,129 @@ const GameTestRegistration CONTENT_MATERIAL_DELTA(
         EXPECT_EQ(root.configuration(), *config);
     });
 
+const GameTestRegistration CONTENT_ROLLBACK(
+    "ContentRuntime", "RejectedCandidateKeepsFrozenBytesCatalogAndNotifications",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
+        ASSERT_TRUE(settings);
+        auto source = File::relative_to(*directory, "assets");
+        settings->assetDirectories.clear();
+        settings->assetSources = {source};
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(source, "preload.config")));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created);
+        auto& root = **created;
+        auto before = root.content().snapshot<TechDatabase>();
+        ASSERT_TRUE(before);
+        auto listener = std::make_shared<TrackerListener>();
+        auto subscription = root.subscribe_reload(listener);
+        ASSERT_TRUE(write_isolation_assets(source, "broken"));
+        ASSERT_TRUE(
+            File::write_file(String("{}"), File::relative_to(source, "root-isolation.tech")));
+        TaskFuture failed(root.reload_async(StringList{}));
+        auto result = failed.get();
+        ASSERT_FALSE(result);
+        auto progress = root.content().reload_progress();
+        EXPECT_EQ(progress.phase, ReloadPhase::Failed);
+        ASSERT_TRUE(progress.failure);
+        ASSERT_TRUE(progress.report);
+        EXPECT_EQ((*progress.report)[ResourceKey::TechDatabase].status, ResourceLoadStatus::Failed);
+        EXPECT_FALSE(listener->consume());
+        EXPECT_EQ(root.assets_generation(), before->generation().publication);
+        EXPECT_EQ(root.tech_database(), before->get<TechDatabase>().owner());
+        EXPECT_EQ(before->assets().json("/root-isolation.config:owner"), Json("before"));
+        EXPECT_FALSE(root.hot_reload());
+        EXPECT_FALSE(root.reload());
+        EXPECT_FALSE(listener->consume());
+        ASSERT_TRUE(write_isolation_assets(source, "after"));
+        auto retained = root.content().capture();
+        {
+            auto pin = root.content().pin();
+            ASSERT_TRUE(root.reload_changed({}));
+            EXPECT_TRUE(listener->consume());
+            EXPECT_EQ(root.assets_generation(), retained.publication());
+        }
+        EXPECT_GT(root.assets_generation(), progress.candidate);
+        auto old =
+            std::async(std::launch::async, [retained] { return retained.get<TechDatabase>(); });
+        EXPECT_EQ(old.get(), before->get<TechDatabase>().owner());
+        auto now = root.tech_database();
+        ASSERT_TRUE(now);
+        auto tech = (*now)->require_tech("root-isolation");
+        ASSERT_TRUE(tech);
+        EXPECT_EQ(*tech->get().description, "after");
+    });
+
+const GameTestRegistration CONTENT_ASYNC(
+    "ContentRuntime", "SupersededRequestsMergeCancelAndDrainWithoutLatePublication",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
+        ASSERT_TRUE(settings);
+        auto source = File::relative_to(*directory, "assets");
+        settings->assetDirectories.clear();
+        settings->assetSources = {source};
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(source, "preload.config")));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created);
+        auto& root = **created;
+        ASSERT_TRUE(root.tech_database());
+        auto cold = root.reload_async();
+        std::binary_semaphore entered(0), release(0);
+        std::atomic<bool> block = true;
+        auto gate = std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+            if (!root.content().validating())
+                return std::unexpected(StarException("Validator observed live content"));
+            if (block.exchange(false)) {
+                entered.release();
+                release.acquire();
+            }
+            return {};
+        });
+        auto validator = root.subscribe_validation(gate);
+        unsigned notifications = 0;
+        auto listener =
+            std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+                ++notifications;
+                return {};
+            });
+        auto subscription = root.subscribe_reload(listener);
+        TaskFuture first(root.reload_async(StringList{"/root-isolation.tech"}));
+        ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
+        auto progress = root.content().reload_progress();
+        EXPECT_EQ(progress.phase, ReloadPhase::Validating);
+        EXPECT_EQ(progress.completed, resource_bit(ResourceKey::TechDatabase));
+        TaskFuture second(root.reload_async(StringList{"/root-isolation.config"}));
+        release.release();
+        auto a = first.get();
+        auto b = second.get();
+        ASSERT_TRUE(a);
+        ASSERT_TRUE(b);
+        EXPECT_EQ(a->get().publication, b->get().publication);
+        EXPECT_GT(a->get().publication, progress.candidate);
+        EXPECT_EQ(a->get().rebuilt, resource_bit(ResourceKey::TechDatabase));
+        EXPECT_EQ(notifications, 1u);
+        block = true;
+        TaskFuture cancelled(root.reload_async());
+        ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
+        root.content().cancel_reload();
+        release.release();
+        EXPECT_FALSE(cancelled.get());
+        validator.disconnect();
+        subscription.disconnect();
+        created->reset();
+        EXPECT_EQ(notifications, 1u);
+        TaskFuture orphan(std::move(cold));
+        EXPECT_FALSE(orphan.get());
+    });
+
 const GameTestRegistration CONTENT_LAZY_RETRY(
-    "ContentRuntime", "LazyFailureRetriesOnSameOwnerAndEpochTracksHotReload",
+    "ContentRuntime", "LazyFailureRetriesOnNewGenerationAndOldSourcesStayFrozen",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -1243,17 +1366,16 @@ const GameTestRegistration CONTENT_LAZY_RETRY(
         ASSERT_TRUE(root.hot_reload());
         auto fixed = root.content().snapshot<TechDatabase>();
         ASSERT_TRUE(fixed) << fixed.error().what();
-        EXPECT_EQ(before->graph().owner(), fixed->graph().owner());
-        EXPECT_EQ(before->generation().publication, fixed->generation().publication);
-        EXPECT_NE(before->generation().reloadEpoch, fixed->generation().reloadEpoch);
+        EXPECT_NE(before->graph().owner(), fixed->graph().owner());
+        EXPECT_LT(before->generation().publication, fixed->generation().publication);
+        EXPECT_EQ(before->generation().reloadEpoch, fixed->generation().reloadEpoch);
         EXPECT_FALSE(before->graph().same_contents(fixed->graph()));
         auto tech = fixed->get<TechDatabase>().get().require_tech("root-isolation");
         ASSERT_TRUE(tech);
         EXPECT_EQ(*tech->get().description, "fixed");
-        fixed->assets().hot_reload();
-        auto direct = root.asset_graph();
-        ASSERT_TRUE(direct);
-        EXPECT_FALSE(direct->same_contents(fixed->graph()));
+        auto binding = before->bind();
+        EXPECT_FALSE(root.tech_database());
+        EXPECT_EQ(root.assets_generation(), before->generation().publication);
     });
 
 const GameTestRegistration STORED_FUNCTION_DUPLICATE(
@@ -3017,7 +3139,7 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         ASSERT_TRUE(assets) << assets.error().what();
         ASSERT_TRUE(write(R"({"interactivePulseAmount":0.25,"interactivePulseRate":"invalid",
                               "inspectionFlickerAmount":0})"));
-        (*assets)->clear_cache();
+        ASSERT_TRUE(root.hot_reload());
         ASSERT_TRUE(tick());
         for (int attempt = 0; attempt < 2; ++attempt) {
             auto badRate = render();
@@ -3026,7 +3148,7 @@ const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(
         }
         ASSERT_TRUE(write(R"({"interactivePulseAmount":0.25,"interactivePulseRate":0,
                               "inspectionFlickerAmount":0})"));
-        (*assets)->clear_cache();
+        ASSERT_TRUE(root.hot_reload());
         expectPulse(0.875f);
 
         ASSERT_TRUE(write(R"({"interactivePulseAmount":0.75,"interactivePulseRate":0,
@@ -3604,13 +3726,7 @@ const GameTestRegistration MOD_PUBLICATION(
         if (!fixture.check(deferred && same && *same == *held,
                            "staging alone keeps the published assets"))
             return;
-        // Leave the first source cold again. A racing reader may get either complete generation, never a mixed one.
-        if (!fixture.check(bool(root.load_mods({*first})), "reset first source"))
-            return;
-        config = root.configuration();
-        if (!fixture.check(config && (*config)->set_path("safe.allowRemoteAssets", false),
-                           "deny cold first-generation probe"))
-            return;
+        // A racing reader may get either complete generation, never a mixed one.
         auto listener =
             std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
                 auto loaded = root.assets();
@@ -3687,7 +3803,7 @@ const GameTestRegistration MOD_STORAGE_METADATA_RELOAD(
         ASSERT_TRUE(File::write_file(String(R"({"name":"RenamedOwner"})"), metadata));
         ASSERT_TRUE((*root)->hot_reload());
         EXPECT_FALSE((*oldAssets)->asset_source_path_for_name("RenamedOwner"));
-        EXPECT_EQ(context->eval<int>("root.getModStorage('value', 'OriginalOwner')"), 42);
+        EXPECT_EQ(context->eval<int>("root.getModStorage('value', 'RenamedOwner')"), 42);
 
         auto otherSource = File::relative_to(mods, "other-source");
         ASSERT_TRUE(File::create_directory(otherSource));
@@ -5386,7 +5502,7 @@ const GameTestRegistration STATISTICS_CATALOG_SNAPSHOT(
         auto hotCatalog = (*root)->statistics_database();
         if (!check_statistics_result(hotCatalog, "retrieve catalog after hot reload"))
             return;
-        fixture.check(*hotCatalog == *original, "hot reload retains the published catalog");
+        fixture.check(*hotCatalog != *original, "hot reload replaces the active catalog");
         auto assets = (*root)->assets();
         if (!check_statistics_result(assets, "retrieve assets after hot reload"))
             return;
@@ -5396,7 +5512,8 @@ const GameTestRegistration STATISTICS_CATALOG_SNAPSHOT(
                       "live achievement asset has replacement JSON");
         expectEntry(**original, "warm", 1);
         expectEntry(**original, "cold-hot", 1);
-        expectLua(1, 2);
+        expectEntry(**hotCatalog, "cold-hot", 2);
+        expectLua(2, 2);
 
         if (!check_statistics_result((*root)->reload(), "fully reload statistics resources"))
             return;
@@ -6100,11 +6217,9 @@ const GameTestRegistration STATUS_CATALOG_DELTA(
                                                                              {{"effects/"
                                                                                "range.statuseffect",
                                                                                content}}),
-                                                     "write invalid script delta") ||
-                        !check_status_catalog_result(root.reload(),
-                                                     "reload with invalid script delta"))
+                                                     "write invalid script delta"))
                         return;
-                    auto invalid = root.status_effect_database();
+                    auto invalid = root.reload();
                     if (fixture.check(!invalid, Star::format("Reject scriptDelta {}", delta)))
                         check_status_catalog_error(fixture, invalid.error(), overlay,
                                                    "/effects/range.statuseffect", "scriptDelta");
@@ -7064,10 +7179,10 @@ const GameTestRegistration VERSIONING_VERSION_BOUNDS(
             SCOPED_TRACE(relativePath.utf8());
             auto path = File::relative_to(*directory, "assets/" + relativePath);
             ASSERT_TRUE(File::write_file(source, path));
-            ASSERT_TRUE((*root)->reload());
-            auto database = (*root)->versioning_database();
-            ASSERT_FALSE(database);
-            auto message = std::string_view(database.error().what());
+            auto rejected = (*root)->reload();
+            ASSERT_FALSE(rejected);
+            ASSERT_TRUE((*root)->versioning_database());
+            auto message = std::string_view(rejected.error().what());
             EXPECT_TRUE(message.contains(relativePath.utf8())) << message;
             EXPECT_TRUE(message.contains("4294967296")) << message;
         };
@@ -7475,11 +7590,11 @@ const GameTestRegistration QUEST_TEMPLATE_CATALOG_BOUNDARIES(
                                overlay,
                                {{"catalog-probe.questtemplate",
                                  String(Star::format(R"({{"id":"catalog-probe","updateDelta":{}}})",
-                                                     overflow))}})) &&
-                               bool((*root)->reload()),
-                           "install malformed catalog generation"))
+                                                     overflow))}})),
+                           "write malformed catalog generation"))
             return;
-        auto invalid = (*root)->quest_template_database();
+        auto invalid = (*root)->reload();
+        EXPECT_EQ((*root)->quest_template_database(), *reloaded);
         if (!fixture.check(!invalid, "reject catalog with unrepresentable update interval"))
             return;
         auto const& summary = invalid.error().diagnostic_summary();
@@ -8530,8 +8645,8 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
         EXPECT_EQ(reloaded->invoke_path<int>("afterReload"), 2);
         auto beforeRestart = (*lua)->create_context("/p5-version.lua");
         ASSERT_TRUE(beforeRestart) << beforeRestart.error().what();
-        // This asset has never been fetched: restart alone is the invalidation under
-        // test, without a hotReload that could independently make this context stale.
+        // The asset has never been fetched. Restart retires the engine but
+        // cannot make a disk edit visible in this frozen content generation.
         ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-after-restart.lua",
                                                        "function afterRestart() return 3 end"}}));
         ASSERT_TRUE((*lua)->restart());
@@ -8556,7 +8671,11 @@ const GameTestRegistration LUA_MODULES_REJECT_STALE_CONTEXTS(
             (*lua)->create_context(StringList{"/p5-version.lua", "/p5-after-restart.lua"});
         ASSERT_TRUE(restarted) << restarted.error().what();
         EXPECT_EQ(restarted->invoke_path<int>("version"), 2);
-        EXPECT_EQ(restarted->invoke_path<int>("afterRestart"), 3);
+        EXPECT_EQ(restarted->invoke_path<int>("afterRestart"), 1);
+        ASSERT_TRUE((*root)->hot_reload());
+        auto refreshed = (*lua)->create_context("/p5-after-restart.lua");
+        ASSERT_TRUE(refreshed) << refreshed.error().what();
+        EXPECT_EQ(refreshed->invoke_path<int>("afterRestart"), 3);
     });
 
 const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
@@ -8568,7 +8687,8 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
             isolation_settings(fixture.root_settings(), *directory, "module-reentrancy");
         ASSERT_TRUE(settings) << settings.error().what();
         auto overlay = File::relative_to(*directory, "assets");
-        ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-reentrant.lua", R"LUA(
+        ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-late.lua", "lateVersion = 1"},
+                                                      {"p5-reentrant.lua", R"LUA(
       moduleRuns = (moduleRuns or 0) + 1
       if invalidateDuringLoad then test.invalidate() end
       function retainedValue() return moduleRuns end
@@ -8591,14 +8711,22 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
             auto context = (*lua)->create_context(StringList{});
             ASSERT_TRUE(context) << context.error().what();
             ASSERT_TRUE(context->set_callbacks("test", callbacks));
+            if (!restart)
+                ASSERT_TRUE(write_isolation_modules(overlay, {{"p5-late.lua", "lateVersion = 2"}}));
             auto interrupted = context->eval<Json>(R"LUA(
       invalidateDuringLoad = true
       local ok, message = pcall(require, "/p5-reentrant.lua")
-      return {ok = ok, message = tostring(message), runs = moduleRuns, retained = retainedValue()}
+      local late = pcall(require, "/p5-late.lua")
+      return {ok = ok, message = tostring(message), runs = moduleRuns, retained = retainedValue(),
+              version = late and lateVersion or -1}
     )LUA");
             ASSERT_TRUE(interrupted) << interrupted.error().what();
-            EXPECT_EQ(interrupted->get_bool("ok"), false);
-            expect_isolation_module_error(*interrupted, "message", "/p5-reentrant.lua");
+            // A published replacement does not interrupt the bound call.
+            // Explicit engine retirement still invalidates the loader immediately.
+            EXPECT_EQ(interrupted->get_bool("ok"), !restart);
+            EXPECT_EQ(interrupted->get_int("version"), restart ? -1 : 1);
+            if (restart)
+                expect_isolation_module_error(*interrupted, "message", "/p5-reentrant.lua");
             EXPECT_EQ(interrupted->get_int("runs"), 1);
             EXPECT_EQ(interrupted->get_int("retained"), 1);
             EXPECT_EQ(invalidations, 1);
@@ -8608,13 +8736,15 @@ const GameTestRegistration LUA_MODULES_REJECT_REENTRANT_INVALIDATION(
       return {ok = ok, message = tostring(message), runs = moduleRuns}
     )LUA");
             ASSERT_TRUE(staleRetry) << staleRetry.error().what();
-            EXPECT_EQ(staleRetry->get_bool("ok"), false);
-            expect_isolation_module_error(*staleRetry, "message", "/p5-reentrant.lua");
+            EXPECT_EQ(staleRetry->get_bool("ok"), !restart);
+            if (restart)
+                expect_isolation_module_error(*staleRetry, "message", "/p5-reentrant.lua");
             EXPECT_EQ(staleRetry->get_int("runs"), 1);
             EXPECT_EQ(invalidations, 1);
             auto fresh = (*lua)->create_context("/p5-reentrant.lua");
             ASSERT_TRUE(fresh) << fresh.error().what();
             EXPECT_EQ(fresh->invoke_path<int>("retainedValue"), 1);
+            EXPECT_EQ(fresh->eval<int>("require('/p5-late.lua'); return lateVersion"), 2);
             EXPECT_EQ(fresh->eval<int>("select('#', require('/p5-reentrant.lua'))"), 0);
             EXPECT_EQ(fresh->eval<int>("moduleRuns"), 1);
             EXPECT_EQ(context->invoke_path<int>("retainedValue"), 1);

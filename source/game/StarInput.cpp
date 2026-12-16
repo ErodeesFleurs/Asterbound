@@ -457,6 +457,7 @@ void Input::release_source_(InputVariant source) {
 
 std::optional<std::reference_wrapper<Input::BindEntry>>
 Input::maybe_bind_entry_(String const& categoryId, String const& bindId) {
+    sync_();
     if (auto category = bindCategories_.find_ref(categoryId))
         return category->get().find_ref(bindId);
     return std::nullopt;
@@ -483,13 +484,34 @@ std::expected<std::shared_ptr<Input>, StarException> Input::create(Root& root) {
     auto result = std::make_shared<Input>(ConstructionKey{}, root);
     if (auto r = result->reload(); !r)
         return std::unexpected(std::move(r.error()));
-    result->rootReloadListener_ = std::make_shared<CallbackListener>(
-        [input = std::ref(*result)]() { return input.get().reload(); });
+    auto input = std::ref(*result);
+    result->validator_ =
+        std::make_shared<CallbackListener>([input]() -> std::expected<void, StarException> {
+            auto prepared = input.get().prepare_();
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+            input.get().staged_.emplace(std::move(*prepared));
+            return {};
+        });
+    result->validationSubscription_ = root.subscribe_validation(result->validator_);
+    result->rootReloadListener_ =
+        std::make_shared<CallbackListener>([input]() -> std::expected<void, StarException> {
+            auto& owner = input.get();
+            std::lock_guard lock(owner.publicationMutex_);
+            if (owner.staged_) {
+                owner.published_.emplace(std::move(*owner.staged_));
+                owner.staged_.reset();
+                owner.pendingGeneration_.store(owner.root_.assets_generation(),
+                                               std::memory_order_release);
+            }
+            return {};
+        });
     result->rootReloadSubscription_ = root.subscribe_reload(result->rootReloadListener_);
     return result;
 }
 
 Input::~Input() {
+    validationSubscription_.disconnect();
     rootReloadSubscription_.disconnect();
 }
 
@@ -498,6 +520,7 @@ List<std::pair<InputEvent, bool>> const& Input::input_events_this_frame() const 
 }
 
 void Input::finish_tick() {
+    sync_();
     inputEvents_.clear();
     Star::erase_if(keyStates_, [](decltype(keyStates_)::iterator::reference item) {
         auto& state = item.second;
@@ -548,6 +571,7 @@ void Input::clear_input_state() {
 }
 
 void Input::handle_input(InputEvent const& input, bool gameProcessed) {
+    sync_();
     inputEvents_.emplace_back(input, gameProcessed);
     if (std::holds_alternative<KeyDownEvent>(input)) {
         auto const& event = std::get<KeyDownEvent>(input);
@@ -636,6 +660,32 @@ Input::BindMappings Input::rebuild_mappings_(BindCategories const& categories,
 }
 
 std::expected<void, StarException> Input::reload() {
+    auto binding = root_.content().pin();
+    sync_();
+    auto prepared = prepare_();
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
+    apply_(*prepared);
+    return {};
+}
+
+bool Input::pending_() const {
+    auto generation = pendingGeneration_.load(std::memory_order_acquire);
+    return generation && generation <= root_.assets_generation();
+}
+
+void Input::sync_() {
+    if (!pending_())
+        return;
+    std::lock_guard lock(publicationMutex_);
+    if (pending_()) {
+        apply_(*published_);
+        published_.reset();
+        pendingGeneration_.store(0, std::memory_order_release);
+    }
+}
+
+std::expected<Input::Bindings, StarException> Input::prepare_() {
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -678,15 +728,18 @@ std::expected<void, StarException> Input::reload() {
         if (auto r = load_category(root_, categoryId, definition, overrides, categories[categoryId],
                                    count);
             !r)
-            return r;
+            return std::unexpected(std::move(r.error()));
     }
     auto mappings = rebuild_mappings_(categories, std::nullopt);
     if (auto r = root_.logger().info("Binds: Loaded {} bind{}", count, count == 1 ? "" : "s"); !r)
         return std::unexpected(std::move(r.error()));
+    return Bindings{std::move(categories), std::move(mappings)};
+}
+
+void Input::apply_(Bindings& bindings) {
     clear_binding_state();
-    bindCategories_.swap(categories);
-    bindMappings_.swap(mappings);
-    return {};
+    bindCategories_.swap(bindings.categories);
+    bindMappings_.swap(bindings.mappings);
 }
 
 void Input::set_text_input_active(bool active) {
@@ -711,6 +764,8 @@ std::optional<unsigned> Input::bind_up(String const& categoryId, String const& b
 }
 
 std::optional<unsigned> Input::key_down(Key key, std::optional<KeyMod> keyMod) const {
+    if (pending_())
+        return {};
     if (auto state = keyStates_.find_ref(key)) {
         unsigned matches = 0;
         auto requested = keyMod.value_or(KeyMod::NoMod);
@@ -725,28 +780,38 @@ std::optional<unsigned> Input::key_down(Key key, std::optional<KeyMod> keyMod) c
 }
 
 bool Input::key_held(Key key) const {
+    if (pending_())
+        return false;
     auto state = keyStates_.find_ref(key);
     return state && state->get().held;
 }
 
 std::optional<unsigned> Input::key_up(Key key) const {
+    if (pending_())
+        return {};
     if (auto state = keyStates_.find_ref(key); state && state->get().releases)
         return state->get().releases;
     return {};
 }
 
 std::span<Vec2F const> Input::mouse_down(MouseButton button) const {
+    if (pending_())
+        return {};
     if (auto state = mouseStates_.find_ref(button))
         return state->get().pressPositions;
     return {};
 }
 
 bool Input::mouse_held(MouseButton button) const {
+    if (pending_())
+        return false;
     auto state = mouseStates_.find_ref(button);
     return state && state->get().held;
 }
 
 std::span<Vec2F const> Input::mouse_up(MouseButton button) const {
+    if (pending_())
+        return {};
     if (auto state = mouseStates_.find_ref(button))
         return state->get().releasePositions;
     return {};
@@ -820,6 +885,8 @@ std::expected<void, StarException> Input::set_binds(String const& categoryId, St
 }
 
 unsigned Input::get_tag(String const& tagName) const {
+    if (pending_())
+        return 0;
     auto tag = activeTags_.find_ref(tagName);
     return tag ? tag->get() : 0;
 }

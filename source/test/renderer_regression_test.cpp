@@ -33,6 +33,7 @@ import star.matrix3;
 import star.color;
 import star.cellular_lighting;
 import star.configuration;
+import star.content_runtime;
 import star.directives;
 import star.drawable;
 import star.drawable_painter;
@@ -1012,7 +1013,15 @@ TEST_F(VulkanRendererRegression, AssetTextureAliasesExpireTogetherAndReloadBefor
     assets.write_asset("sprite.frames", R"({
         "frameList":{"target":[0,0,2,3]}, "aliases":{"alias":"target"}
     })");
-    checked(root->hot_reload());
+    auto const revision = group.revision();
+    {
+        auto binding = root->content().pin();
+        checked(root->hot_reload());
+        EXPECT_EQ(group.revision(), revision);
+        EXPECT_FALSE(group.cleanup(600000));
+        EXPECT_EQ(checked(group.load_texture(target)), second);
+    }
+    EXPECT_NE(group.revision(), revision);
     auto replacement = checked(group.load_texture(target));
     EXPECT_EQ(replacement->size(), Vec2U(2, 3));
     EXPECT_EQ(second->size(), Vec2U(4, 4));
@@ -1314,6 +1323,43 @@ TEST_F(VulkanRendererRegression, TerrainChunkVariantsFollowWorldWidthAcrossSeam)
     reused->cleanup();
     setWidth(128);
     EXPECT_EQ(narrow, draw(*reused));
+
+    // Keep every tile byte and chunk index unchanged. Replace the atlas and
+    // liquid definition, including the opt-in used by a later surface pass.
+    auto old = root->content().capture();
+    assets.write_png(logger, "variants.png", Image::filled({8, 8}, {255, 255, 255, 255}));
+    assets.write_asset("seam.liquid", R"({
+      "liquidId":1, "name":"seam", "tickDelta":1, "texture":"/seam.png",
+      "color":[255,0,255,255], "bottomLightMix":[255,255,255], "textureMovementFactor":0,
+      "opticalProperties":{"reflectivity":1}
+    })");
+    assets.write_asset("rendering.config", R"({
+      "backgroundLayerColor":[255,255,255,255], "foregroundLayerColor":[0,255,255,255],
+      "liquidDrawLevels":[0,1], "chunkCacheTimeout":600000, "textureTimeout":600000
+    })");
+    checked(root->hot_reload());
+    auto surface = [&] {
+        checked(reused->prepare_surface_maps(camera, data, true, true));
+        return reused->has_surface_water();
+    };
+    EXPECT_FALSE(surface());
+    tile(1, 8).foreground = 2;
+    EXPECT_FALSE(reused->setup(camera, data));
+    tile(1, 8).foreground = EMPTY_MATERIAL_ID;
+    EXPECT_FALSE(surface());
+    EXPECT_EQ(draw(*reused, false), narrow);
+    auto replaced = draw(*reused);
+    EXPECT_EQ(sample(replaced, {-1.75f, 8.5f}), (Pixel{0, 255, 255, 255}));
+    EXPECT_EQ(sample(replaced, {-1.25f, 8.5f}), (Pixel{0, 255, 255, 255}));
+    EXPECT_EQ(sample(replaced, {3.5f, 8.5f}), (Pixel{255, 0, 255, 255}));
+    EXPECT_TRUE(surface());
+    {
+        auto binding = old.bind();
+        EXPECT_EQ(draw(*reused), narrow);
+        EXPECT_FALSE(surface());
+    }
+    EXPECT_EQ(draw(*reused), replaced);
+    EXPECT_TRUE(surface());
 }
 
 TEST_F(VulkanRendererRegression, ParallaxTilesPreserveFrameZeroGeometryAndRetryTextures) {
@@ -1765,9 +1811,8 @@ class SkyFieldRegression : public VulkanRendererRegression {
         expect_(!painter->begin_frame() && !painter->begin_frame(),
                 "a failed timeout refresh must not fall back to the old value");
         writeAsset("rendering.config", R"({"textureTimeout":91})");
-        checked(root->assets())->hot_reload();
-        expect_(checked(painter->begin_frame()) == 91,
-                "retry the failed timeout without another root notification");
+        checked(root->hot_reload());
+        expect_(checked(painter->begin_frame()) == 91, "retry the failed timeout after repair");
 
         // The short view must show the center crop of a larger, equally seeded field.
         // Compensate for elapsed motion so both views have the same subpixel origin.
@@ -2097,6 +2142,7 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
             return (4.0 - 6.0 * d * d + 3.0 * d * d * d) / 6.0;
         return std::pow(std::max(2.0 - d, 0.0), 3.0) / 6.0;
     };
+    std::array cool{28.0 / 255, 100.0 / 255, 190.0 / 255};
     auto expected_pixel = [&](Vec2U pixel, Vec2I origin, std::optional<Vec2I> preview,
                               bool previewLiquid, bool lit) {
         if (!lit)
@@ -2107,7 +2153,6 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
         double y = (pixel.y() + 0.5 - HEIGHT / 2.0) / scale + 24 - origin.y() - 0.5;
         std::array<double, 3> rgb{};
         int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
-        constexpr std::array cool{28.0 / 255, 100.0 / 255, 190.0 / 255};
         constexpr std::array warm{240.0 / 255, 20.0 / 255, 45.0 / 255};
         for (int j = iy - 1; j <= iy + 2; ++j) {
             for (int i = ix - 1; i <= ix + 2; ++i) {
@@ -2179,6 +2224,16 @@ TEST_F(VulkanRendererRegression, WorldLightFollowsGenerationAndPreviewWithoutNew
     frame.lightPreviews.clear();
     tile_at(B) = air;
     draw("preview_withdrawn", false, true);
+
+    // Same tile, tint key and pristine lightmap. Only the liquid catalog changed.
+    checked(File::write_file(String(R"({
+      "liquidId":1,"name":"tint","tickDelta":1,"texture":"/tint.png","color":[255,255,255,0],
+      "bottomLightMix":[255,5,10],"textureMovementFactor":0
+    })"),
+                             File::relative_to(overlay, "tint.liquid")));
+    checked(root->hot_reload());
+    cool = {1.0, 5.0 / 255, 10.0 / 255};
+    draw("reloaded_tint", false, true);
 
     frame.isFullbright = true;
     draw("fullbright", false, false);
@@ -2504,13 +2559,28 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     Buffer replacement;
     checked(Image::filled({16, 4}, {73, 91, 127, 255}).write_png(logger, replacement));
     checked(File::write_file(replacement.take_data(), File::relative_to(overlay, "marker.png")));
-    checked(root->hot_reload());
+    auto old = root->content().capture();
+    checked(renderer->start_frame());
+    select("internal");
+    checked(painter->render(frame, [&]() -> std::expected<bool, StarException> {
+        // Publish after culling metadata and tiles have been acquired, before
+        // later layers resolve their texture paths and directive variants.
+        checked(root->hot_reload());
+        EXPECT_EQ(root->assets_generation(), old.publication());
+        return true;
+    }));
+    EXPECT_EQ(pixels(), withoutBars);
     auto reloaded = paint();
     expect_pixel(reloaded, WIDTH, 41, 33, {0, 91, 0, 255});
     expect_pixel(reloaded, WIDTH, 45, 33, {73, 0, 0, 255});
     // Anchor x = -12: the old image was culled, but the new one reaches x = 4.
     expect_pixel(reloaded, WIDTH, 3, 49, {73, 91, 127, 255});
     expect_pixel(reloaded, WIDTH, 4, 49, {0, 0, 0, 255});
+    {
+        auto binding = old.bind();
+        EXPECT_EQ(paint(), withoutBars);
+    }
+    EXPECT_EQ(paint(), reloaded);
 
     auto expectFailure = [&] {
         checked(renderer->start_frame());
@@ -2548,7 +2618,7 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     frame.overheadBars.clear();
 
     writeRendering(checked(rendering.set("textParticleFontSize", false)));
-    checked(root->assets())->hot_reload();
+    checked(root->hot_reload());
     expectFailure();
     writeRendering(rendering);
     checked(root->reload());
@@ -2558,7 +2628,7 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
     // never needed that setting.
     checked(File::write_file(String(R"({"maxHighlightLevel":false,"highlightDirectives":{}})"),
                              config));
-    checked(root->assets())->hot_reload();
+    checked(root->hot_reload());
     expectFailure();
     painter = makePainter();
     frame.entityDrawables.clear();

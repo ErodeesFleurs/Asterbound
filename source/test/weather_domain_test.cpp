@@ -100,15 +100,16 @@ weather_transition_root(GameTest& fixture, String const& directory) {
     auto overlay = File::relative_to(directory, "assets");
     if (auto made = File::create_directory(overlay); !made)
         return std::unexpected(std::move(made.error()));
-    for (auto const& [name, contents] : std::initializer_list<std::pair<String, String>>{
-             {"preload.config", "[]"},
-             {"weather.config", R"({"weatherWarmupTime":4,"weatherCooldownTime":4})"},
-             {"transition-a.weather",
-              R"({"name":"transition-a","duration":[20,20],"maximumWind":4,"statusEffects":["a"]})"},
-             {"transition-b.weather",
-              R"({"name":"transition-b","duration":[28,32],"maximumWind":8,"statusEffects":["b"]})"},
-             {"transition-invalid.weather",
-              R"({"name":"transition-invalid","duration":[20,10],"maximumWind":16,"statusEffects":["invalid"]})"}}) {
+    for (
+        auto const& [name, contents] : std::initializer_list<std::pair<String, String>>{
+            {"preload.config", "[]"},
+            {"weather.config", R"({"weatherWarmupTime":4,"weatherCooldownTime":4})"},
+            {"transition-a.weather",
+             R"({"name":"transition-a","duration":[20,20],"maximumWind":4,"statusEffects":["a"]})"},
+            {"transition-b.weather",
+             R"({"name":"transition-b","duration":[28,32],"maximumWind":8,"statusEffects":["b"]})"},
+            {"transition-invalid.weather",
+             R"({"name":"transition-invalid","duration":[20,10],"maximumWind":16,"statusEffects":["invalid"]})"}}) {
         auto written = File::write_file(contents, File::relative_to(overlay, name));
         if (!written)
             return std::unexpected(std::move(written.error()));
@@ -168,7 +169,7 @@ const GameTestRegistration WEATHER_FORCE_RESCHEDULE(
         EXPECT_FLOAT_EQ(weather.wind(), initialWind);
         ASSERT_TRUE(weather.update(18.0));
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 0.5f);
-        ASSERT_TRUE(weather.force_weather(false)); // Do not resample or extend the deadline.
+        ASSERT_TRUE(weather.force_weather(false));  // Do not resample or extend the deadline.
         ASSERT_TRUE(weather.update(2.0));
         expect_active_weather(weather, String("transition-b"));
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 0.0f);
@@ -181,7 +182,7 @@ const GameTestRegistration WEATHER_FORCE_RESCHEDULE(
         expect_active_weather(weather, {});
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 0.0f);
         ASSERT_TRUE(weather.force_weather(false));
-        ASSERT_TRUE(weather.update(0.0)); // A cleared slot has no weather to schedule.
+        ASSERT_TRUE(weather.update(0.0));  // A cleared slot has no weather to schedule.
         auto active = weather.active_weather();
         ASSERT_TRUE(active && *active);
 
@@ -215,10 +216,10 @@ const GameTestRegistration WEATHER_FAILED_TRANSITION(
         weather.setup(pool, 0, WorldGeometry(Vec2U(128, 128)), {});
         ASSERT_TRUE(weather.set_weather_index(0, true));
         auto initialWind = weather.wind();
-        EXPECT_FALSE(weather.set_weather_index(1, false)); // Failed lookup.
+        EXPECT_FALSE(weather.set_weather_index(1, false));  // Failed lookup.
         expect_active_weather(weather, String("transition-a"));
-        EXPECT_FALSE(weather.set_weather_index(2, false)); // Failed duration after lookup.
-        ASSERT_TRUE(weather.update(40.0)); // Both failures must retain forced mode.
+        EXPECT_FALSE(weather.set_weather_index(2, false));  // Failed duration after lookup.
+        ASSERT_TRUE(weather.update(40.0));  // Both failures must retain forced mode.
         expect_active_weather(weather, String("transition-a"));
         EXPECT_EQ(weather.status_effects(), StringList{"a"});
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 1.0f);
@@ -229,16 +230,16 @@ const GameTestRegistration WEATHER_FAILED_TRANSITION(
         (*root)->random().seed(SEED);
         RandomSource draws(SEED);
         ASSERT_EQ(pool.select_index(draws), 2u);
-        EXPECT_FALSE(weather.update(20.0)); // Failed automatic selection at the deadline.
+        EXPECT_FALSE(weather.update(20.0));  // Failed automatic selection at the deadline.
         expect_active_weather(weather, String("transition-a"));
         EXPECT_EQ(weather.status_effects(), StringList{"a"});
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 1.0f);
         EXPECT_FLOAT_EQ(weather.wind(), initialWind);
         EXPECT_EQ((*root)->random().next_u64(), draws.next_u64());
 
-        ASSERT_TRUE(weather.set_weather_index(2, true)); // Forcing does not sample a duration.
+        ASSERT_TRUE(weather.set_weather_index(2, true));  // Forcing does not sample a duration.
         EXPECT_FALSE(weather.force_weather(false));
-        ASSERT_TRUE(weather.update(40.0)); // A failed unforce also leaves forcing intact.
+        ASSERT_TRUE(weather.update(40.0));  // A failed unforce also leaves forcing intact.
         expect_active_weather(weather, String("transition-invalid"));
         EXPECT_EQ(weather.status_effects(), StringList{"invalid"});
     });
@@ -273,10 +274,11 @@ const GameTestRegistration WEATHER_TRANSITION_DRAW_ORDER(
         EXPECT_FLOAT_EQ(weather.wind(), manualWind);
         ASSERT_TRUE(weather.update(*manualDuration - 2.0));
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 0.5f);
-        ASSERT_TRUE(weather.update(3.0)); // Warm up from the previous deadline, not this tick.
+        ASSERT_TRUE(weather.update(3.0));  // Warm up from the previous deadline, not this tick.
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 0.25f);
         EXPECT_FLOAT_EQ(weather.wind(), autoWind * 0.25f);
-        ASSERT_TRUE(weather.update(*autoDuration - 3.0)); // Cool down from the newly scheduled time.
+        ASSERT_TRUE(
+            weather.update(*autoDuration - 3.0));  // Cool down from the newly scheduled time.
         EXPECT_FLOAT_EQ(weather.weather_intensity(), 0.75f);
         EXPECT_EQ((*root)->random().next_u64(), draws.next_u64());
     });
@@ -568,7 +570,8 @@ const GameTestRegistration TERRAFORM_RETRY(
                                patch)),
                            "invalidate the sky star frame count"))
             return;
-        (*assets)->hot_reload();
+        if (!fixture.check(bool(root.hot_reload()), "publish changed sky settings"))
+            return;
         for (int attempt = 0; attempt < 2; ++attempt) {
             auto rejected = (*world)->set_planet_type(target, target);
             if (!fixture.check(!rejected, "reject terraforming while sky settings are invalid"))
@@ -613,7 +616,8 @@ const GameTestRegistration TERRAFORM_RETRY(
         if (!fixture.check(bool(File::write_file(String("[]"), patch)),
                            "repair the sky config patch"))
             return;
-        (*assets)->hot_reload();
+        if (!fixture.check(bool(root.hot_reload()), "publish changed sky settings"))
+            return;
         auto applied = (*world)->set_planet_type(target, target);
         if (!fixture.check(bool(applied), applied ? "retry the same terraforming request"
                                                   : applied.error().what()))

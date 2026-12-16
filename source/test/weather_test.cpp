@@ -299,10 +299,7 @@ const GameTestRegistration WEATHER_CLIENT_RESOLUTION(
             File::write_file(String(R"({"name":"second","duration":"invalid"})"), secondPath));
         auto assets = root.assets();
         ASSERT_TRUE(assets);
-        (*assets)->hot_reload();
-        ASSERT_TRUE((*client)->update(0));  // Only Root reload replaces the biome catalog.
-        EXPECT_EQ((*client)->status_effects(), StringList{"second-effect"});
-        ASSERT_TRUE(root.reload());
+        ASSERT_TRUE(root.hot_reload());
         for (int attempt = 0; attempt < 2; ++attempt) {
             EXPECT_FALSE((*client)->update(0));
             EXPECT_EQ((*client)->status_effects(), StringList{"second-effect"});
@@ -389,7 +386,7 @@ const GameTestRegistration WEATHER_ANIMATED_RESOLUTION(
         sample(20, "/original.png", 7);
         sample(22, "/original.png", 7);
         ASSERT_TRUE(writeAnimation("/broken.png", 0));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         for (int attempt = 0; attempt < 2; ++attempt) {
             auto updated = (*client)->update(0);
             ASSERT_FALSE(updated);
@@ -398,7 +395,7 @@ const GameTestRegistration WEATHER_ANIMATED_RESOLUTION(
             EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
         }
         ASSERT_TRUE(writeAnimation("/repaired.png", 2));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         sample(24, "/repaired.png", 1);
     });
 
@@ -439,20 +436,20 @@ const GameTestRegistration WEATHER_SERVER_TIMING(
         auto assets = root.assets();
         ASSERT_TRUE(assets);
         ASSERT_TRUE(writeTiming(16, 12));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         ASSERT_TRUE((*server)->update(0));
         EXPECT_FLOAT_EQ((*server)->weather_intensity(), 0.375f);
         ASSERT_TRUE((*server)->update(2));
         EXPECT_FLOAT_EQ((*server)->weather_intensity(), 1.0f / 3.0f);
 
         ASSERT_TRUE(writeTiming("invalid", 16));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         for (int attempt = 0; attempt < 2; ++attempt) {
             EXPECT_FALSE((*server)->update(0));
             EXPECT_FLOAT_EQ((*server)->weather_intensity(), 1.0f / 3.0f);
         }
         ASSERT_TRUE(writeTiming(16, 16));
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
         ASSERT_TRUE((*server)->update(0));
         EXPECT_FLOAT_EQ((*server)->weather_intensity(), 0.25f);
     });

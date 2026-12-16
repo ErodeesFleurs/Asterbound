@@ -276,9 +276,7 @@ const GameTestRegistration WEATHER_RETRY_AND_TRANSITION_SNAPSHOTS(
       {"kind":"snapshot-b","parallax":1,"noRandomOffset":true}]})"));
         ASSERT_TRUE(writeAsset("snapshot-a.parallax", R"({"layers":[
       {"kind":"unexpected-a-reload","parallax":1,"noRandomOffset":true}]})"));
-        auto assets = root.assets();
-        ASSERT_TRUE(assets) << assets.error().what();
-        (*assets)->hot_reload();
+        ASSERT_TRUE(root.hot_reload());
 
         // A failed B neither consumes B's key nor discards the previously built A.
         auto backToA = changeWeather("snapshot-a", true);

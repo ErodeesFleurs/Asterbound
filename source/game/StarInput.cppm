@@ -185,6 +185,20 @@ private:
     // Publish these together: mappings borrow the stable entry nodes in the catalog.
     BindCategories bindCategories_;
     BindMappings bindMappings_;
+    struct Bindings {
+        BindCategories categories;
+        BindMappings mappings;
+    };
+    [[nodiscard]] std::expected<Bindings, StarException> prepare_();
+    void apply_(Bindings& bindings);
+    void sync_();
+    bool pending_() const;
+    std::mutex publicationMutex_;
+    std::optional<Bindings> staged_;
+    std::optional<Bindings> published_;
+    std::atomic<std::uint64_t> pendingGeneration_{0};
+    std::shared_ptr<Listener> validator_;
+    ListenerSubscription validationSubscription_;
 
     std::shared_ptr<Listener> rootReloadListener_;
     ListenerSubscription rootReloadSubscription_;

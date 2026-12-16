@@ -25,7 +25,6 @@ import star.casting;
 import star.strong_typedef;
 import star.font;
 import star.text;
-import star.listener;
 import star.set;
 
 namespace Star {
@@ -202,7 +201,6 @@ private:
     std::shared_ptr<Assets const> assets_;
     std::shared_ptr<ImageMetadataDatabase const> imageMetadata_;
     std::uint64_t assetsGeneration_ = 0;
-    std::uint64_t assetsEpoch_ = 0;
     struct ParticleSettings {
         int fontSize;
         float padding;

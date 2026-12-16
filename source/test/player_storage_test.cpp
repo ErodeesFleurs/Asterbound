@@ -139,7 +139,8 @@ const GameTestRegistration TECH_CATALOG(
         auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
         auto techDirectory = File::relative_to(*directory, "tech");
         ASSERT_TRUE(File::create_directory(techDirectory));
-        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
+        ASSERT_TRUE(
+            File::write_file(String("[]"), File::relative_to(*directory, "preload.config")));
         Logger logger;
         auto loadAssets = [&] {
             Assets::Settings settings{};
@@ -173,17 +174,19 @@ const GameTestRegistration TECH_CATALOG(
             EXPECT_TRUE(std::string_view(catalog.error().what()).contains(reason))
                 << catalog.error().what();
         };
-        for (String const& field :
-             StringList{"name", "type", "scripts", "description", "shortDescription", "rarity",
-                        "icon"}) {
+        for (String const& field : StringList{"name", "type", "scripts", "description",
+                                              "shortDescription", "rarity", "icon"}) {
             SCOPED_TRACE(field.utf8());
-            ASSERT_NO_FATAL_FAILURE(checkInvalid(
-                config.erase(field), Star::format(R"(No such key in Json::get("{}"))", field)));
-            ASSERT_NO_FATAL_FAILURE(checkInvalid(
-                config.set(field, false), field == "scripts" ? "Improper conversion to JsonArray from bool"
-                                                            : "Cannot convert from bool to string"));
+            ASSERT_NO_FATAL_FAILURE(
+                checkInvalid(config.erase(field),
+                             Star::format(R"(No such key in Json::get("{}"))", field)));
+            ASSERT_NO_FATAL_FAILURE(checkInvalid(config.set(field, false),
+                                                 field == "scripts"
+                                                     ? "Improper conversion to JsonArray from bool"
+                                                     : "Cannot convert from bool to string"));
         }
-        ASSERT_NO_FATAL_FAILURE(checkInvalid(config.set("type", "Cape"), "Unknown tech type 'Cape'"));
+        ASSERT_NO_FATAL_FAILURE(
+            checkInvalid(config.set("type", "Cape"), "Unknown tech type 'Cape'"));
         ASSERT_NO_FATAL_FAILURE(
             checkInvalid(config.set("rarity", "Impossible"), "Unknown tech rarity 'Impossible'"));
         ASSERT_NO_FATAL_FAILURE(checkInvalid(config.set("scripts", JsonArray{"good.lua", 7}),
@@ -1515,8 +1518,7 @@ const GameTestRegistration CODEX_RELOAD(
             if (!fixture.check(encoded && File::write_file(*encoded, patchPath),
                                "change species default list"))
                 return false;
-            (*assets)->hot_reload();
-            return true;
+            return fixture.check(bool((*root)->hot_reload()), "publish codex defaults");
         };
         if (!setDefaults(JsonArray{"reload-default", false}))
             return;
@@ -1730,15 +1732,21 @@ const GameTestRegistration CODEX_STATE(
         fixture.check(!(*currentReload)->first_unread(),
                       "roundtripped library has no additional unread books");
 
-        // Even a broken replacement catalog cannot invalidate pinned books or make
-        // an empty/all-known default list depend on loading that catalog.
+        // A rejected catalog cannot invalidate pinned books or turn misses into
+        // errors for a running player. A cold Root still sees the malformed file.
         ASSERT_TRUE(File::write_file(String("{}"), firstPath));
-        ASSERT_TRUE((*root)->reload());
-        EXPECT_TRUE(PlayerCodexes::create(**root, JsonObject{}));
+        ASSERT_FALSE((*root)->reload());
+        settings.storageDirectory = File::relative_to(*temp, "cold-storage");
+        auto cold = Root::create(std::move(settings));
+        ASSERT_TRUE(cold);
+        auto empty = PlayerCodexes::create(**cold, JsonObject{});
+        ASSERT_TRUE(empty);
+        EXPECT_TRUE((*empty)->learn_initial("testempty"));
+        EXPECT_FALSE((*empty)->learn("test-absent"));
         EXPECT_TRUE(domain.learn_initial("testempty"));
         EXPECT_TRUE(domain.learn_initial("testknown"));
         EXPECT_EQ(domain.learn("test-z"), CodexLearnResult::AlreadyKnown);
-        EXPECT_FALSE(domain.learn("test-absent"));
+        EXPECT_EQ(domain.learn("test-absent"), CodexLearnResult::NotFound);
         EXPECT_EQ(domain.revision(), initial + 6);
         EXPECT_EQ(domain.find("test-z"), pinned);
         EXPECT_EQ(pinned->page(0), String("original"));
@@ -1940,36 +1948,37 @@ const GameTestRegistration VALIDATE_BEFORE_PUBLISH(
                       "resurrects");
     });
 
-const GameTestRegistration SNAPSHOT_DELETE(
-    "PlayerStorageTest", "DeleteRequiresTheConfirmedSaveVersion", [](GameTest& fixture) {
-        PlayerStorageContext setup;
-        ASSERT_TRUE(setup.init(fixture.root()));
-        auto& storage = *setup.storage;
-        auto player = create_player(fixture.root(), "Original");
-        ASSERT_TRUE(player);
-        auto uuid = (*player)->uuid();
-        ASSERT_TRUE(uuid);
-        ASSERT_TRUE(storage.save_player(**player));
-        auto confirmed = storage.player_snapshot(*uuid);
-        ASSERT_TRUE(confirmed);
+const GameTestRegistration
+    SNAPSHOT_DELETE("PlayerStorageTest", "DeleteRequiresTheConfirmedSaveVersion",
+                    [](GameTest& fixture) {
+                        PlayerStorageContext setup;
+                        ASSERT_TRUE(setup.init(fixture.root()));
+                        auto& storage = *setup.storage;
+                        auto player = create_player(fixture.root(), "Original");
+                        ASSERT_TRUE(player);
+                        auto uuid = (*player)->uuid();
+                        ASSERT_TRUE(uuid);
+                        ASSERT_TRUE(storage.save_player(**player));
+                        auto confirmed = storage.player_snapshot(*uuid);
+                        ASSERT_TRUE(confirmed);
 
-        ASSERT_TRUE((*player)->set_name("Replacement"));
-        ASSERT_TRUE(storage.save_player(**player));
-        auto current = storage.player_snapshot(*uuid);
-        ASSERT_TRUE(current);
-        auto path = File::relative_to(setup.directory, uuid->hex() + ".player");
-        auto bytes = File::read_file(path);
-        ASSERT_TRUE(bytes);
-        ASSERT_TRUE(storage.delete_player(*confirmed) == false);
-        EXPECT_TRUE(storage.player_snapshot(*uuid) == current);
-        EXPECT_TRUE(File::read_file(path) == *bytes);
+                        ASSERT_TRUE((*player)->set_name("Replacement"));
+                        ASSERT_TRUE(storage.save_player(**player));
+                        auto current = storage.player_snapshot(*uuid);
+                        ASSERT_TRUE(current);
+                        auto path = File::relative_to(setup.directory, uuid->hex() + ".player");
+                        auto bytes = File::read_file(path);
+                        ASSERT_TRUE(bytes);
+                        ASSERT_TRUE(storage.delete_player(*confirmed) == false);
+                        EXPECT_TRUE(storage.player_snapshot(*uuid) == current);
+                        EXPECT_TRUE(File::read_file(path) == *bytes);
 
-        ASSERT_TRUE(storage.delete_player(*current) == true);
-        EXPECT_FALSE(storage.player_snapshot(*uuid));
-        EXPECT_TRUE(File::exists(path) == false);
-        EXPECT_TRUE(storage.delete_player(*current) == false);
-        EXPECT_FALSE(storage.delete_player(*uuid));
-    });
+                        ASSERT_TRUE(storage.delete_player(*current) == true);
+                        EXPECT_FALSE(storage.player_snapshot(*uuid));
+                        EXPECT_TRUE(File::exists(path) == false);
+                        EXPECT_TRUE(storage.delete_player(*current) == false);
+                        EXPECT_FALSE(storage.delete_player(*uuid));
+                    });
 
 class PlayerLoadFailureObserver final : public LogSink {
 public:

@@ -137,6 +137,7 @@ import star.asset_source;
 import star.assets;
 import star.root_base;
 import star.root;
+import star.content_runtime;
 import star.configuration;
 import star.animated_part_set;
 import star.networked_animator;
@@ -195,6 +196,7 @@ std::expected<std::shared_ptr<UniverseClient>, StarException>
 UniverseClient::create(Root& root, std::shared_ptr<PlayerStorage> playerStorage,
                        std::shared_ptr<Statistics> statistics,
                        String const& customWorldStorageDir) {
+    auto binding = root.content().pin();
     auto client = std::shared_ptr<UniverseClient>(new UniverseClient(root));
     client->playerStorage_ = std::move(playerStorage);
     client->statistics_ = std::move(statistics);
@@ -286,6 +288,7 @@ std::shared_ptr<Player> UniverseClient::main_player() const {
 std::expected<std::optional<String>, StarException>
 UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                         String const& account, String const& password, bool const& forceLegacy) {
+    auto binding = root_.content().pin();
     auto joined = [&]() -> std::expected<std::optional<String>, StarException> {
         auto assetsResult = root_.assets();
         if (!assetsResult)
@@ -548,6 +551,7 @@ bool UniverseClient::is_connected() const {
 std::expected<void, StarException> UniverseClient::disconnect() {
     if (retiringSession_)
         return {};
+    auto binding = root_.content().pin();
     retiringSession_ = true;
     auto retired = make_scope_exit([&] { retiringSession_ = false; });
     stop_sub_world_admission_();
@@ -630,6 +634,7 @@ std::shared_ptr<SystemWorldClient> UniverseClient::system_world_client() const {
 }
 
 std::expected<void, StarException> UniverseClient::update(float dt) {
+    auto binding = root_.content().pin();
     auto assetsResult = root_.assets();
     if (!assetsResult)
         return std::unexpected(std::move(assetsResult.error()));
@@ -2873,6 +2878,7 @@ UniverseClient::send_universe_message(ConnectionId const& connectionId, String c
 
 MessageResponseResult UniverseClient::receive_message(String const& message, bool const& local,
                                                       JsonArray const& args) {
+    auto binding = root_.content().pin();
     for (auto&& p : scriptContexts_) {
         auto response = recover_lua_script_error(p.second->handle_message(message, local, args));
         if (!response || *response)

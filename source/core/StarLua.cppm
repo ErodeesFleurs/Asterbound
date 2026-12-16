@@ -42,6 +42,11 @@ public:
     virtual std::string_view dynamic_type_name() const noexcept {
         return type_name<LuaExecutionHost>();
     }
+private:
+    friend class LuaEngine;
+    // These enclose a synchronous entry, not the lifetime of a Lua thread.
+    virtual void begin_invocation_() = 0;
+    virtual void end_invocation_() = 0;
 };
 using LuaEnginePtr = RefPtr<LuaEngine>;
 
@@ -696,6 +701,7 @@ public:
     ImageResolver const& image_resolver() const {
         return imageResolver_;
     }
+    // Install before exposing this engine to callers. Never replace an active host.
     void set_execution_host(std::unique_ptr<LuaExecutionHost> host) {
         executionHost_ = std::move(host);
     }
@@ -876,6 +882,17 @@ private:
     friend std::expected<void, StarException>
     lua_detail::insert_json_metatable(LuaEngine& engine, LuaTable const& table, Json::Type type);
 
+    // Path lookup, conversions and the body can each call Lua. Keep one host
+    // scope over the whole operation, including nested protected calls.
+    [[nodiscard]] auto enter_host_() {
+        if (invocationDepth_++ == 0 && executionHost_)
+            executionHost_->begin_invocation_();
+        return make_scope_exit([this] {
+            if (--invocationDepth_ == 0 && executionHost_)
+                executionHost_->end_invocation_();
+        });
+    }
+
     // Recover the required engine capability from Lua's native extraspace.
     static LuaEngine& lua_engine_(lua_State& state);
     static int context_loadstring_(lua_State* state);
@@ -1014,6 +1031,7 @@ private:
     std::unique_ptr<lua_State, StateCloser> state_;
     ImageResolver imageResolver_;
     std::unique_ptr<LuaExecutionHost> executionHost_;
+    unsigned invocationDepth_ = 0;
     SourceResolver sourceResolver_;
     std::stop_token promiseLifetime_;
     // Bounded, registry-pinned error-string identities; no Lua reference owns the engine.
@@ -2475,6 +2493,7 @@ StringMap<lua_detail::LuaWrappedFunction> const& LuaMethods<T>::methods() const 
 template <lua_detail::lua_readable T>
 [[nodiscard]] std::expected<T, StarException> LuaContext::get_path(std::string_view path) const {
     auto& eng = engine();
+    auto invocation = eng.enter_host_();
     lua_detail::LuaStackRestore restore(*eng.state_);
     if (auto pushed = eng.push_context_path_(handle_index(), path); !pushed)
         return std::unexpected(std::move(pushed.error()));
@@ -2485,6 +2504,7 @@ template <lua_detail::lua_pushable T>
 [[nodiscard]] std::expected<void, StarException> LuaContext::set_path(std::string_view path,
                                                                       T&& value) {
     auto& eng = engine();
+    auto invocation = eng.enter_host_();
     lua_detail::LuaStackRestore restore(*eng.state_);
     LuaStack stack(eng, *eng.state_);
     if (auto pushed = stack.push(std::forward<T>(value)); !pushed)
@@ -2497,6 +2517,7 @@ template <lua_detail::lua_pushable T>
 template <typename Ret>
 [[nodiscard]] std::expected<Ret, StarException> LuaContext::eval(String const& lua) {
     auto& eng = engine();
+    auto invocation = eng.enter_host_();
     lua_detail::LuaStackRestore restore(*eng.state_);
     auto result = eng.context_eval_(handle_index(), lua, lua_detail::LuaReturn<Ret>::COUNT);
     if (!result)
@@ -2508,6 +2529,7 @@ template <lua_detail::lua_call_result Ret, lua_detail::lua_call_argument... Args
 [[nodiscard]] std::expected<Ret, StarException> LuaContext::invoke_path(std::string_view path,
                                                                         Args const&... args) const {
     auto& eng = engine();
+    auto invocation = eng.enter_host_();
     lua_detail::LuaStackRestore restore(*eng.state_);
     if (auto pushed = eng.push_context_path_(handle_index(), path); !pushed)
         return std::unexpected(std::move(pushed.error()));
@@ -2524,6 +2546,7 @@ requires(!std::is_void_v<Ret>)
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaContext::invoke_path_if_present(std::string_view path, Args const&... args) const {
     auto& eng = engine();
+    auto invocation = eng.enter_host_();
     lua_detail::LuaStackRestore restore(*eng.state_);
     if (auto pushed = eng.push_context_path_(handle_index(), path); !pushed)
         return std::unexpected(std::move(pushed.error()));
@@ -2742,6 +2765,7 @@ LuaEngine::create_function_with_signature(Function&& func) {
 template <typename Ret, typename... Args>
 [[nodiscard]] std::expected<Ret, StarException> LuaEngine::call_function_(int handleIndex,
                                                                           Args const&... args) {
+    auto invocation = enter_host_();
     lua_detail::LuaStackRestore restore(*state_);
     if (!lua_checkstack(state_.get(), 1))
         return std::unexpected(LuaException("Lua stack overflow while calling function"));
@@ -2773,6 +2797,7 @@ template <typename Ret>
 template <typename Ret, typename... Args>
 [[nodiscard]] std::expected<std::optional<Ret>, StarException>
 LuaEngine::resume_thread_(int handleIndex, Args const&... args) {
+    auto invocation = enter_host_();
     lua_detail::LuaStackRestore restore(*state_);
     if (!lua_checkstack(state_.get(), 4))
         return std::unexpected(LuaException("Lua stack overflow while resuming thread"));

@@ -12,6 +12,8 @@ import star.behavior_lua_bindings;
 import star.list;
 import star.chat_types;
 import star.configuration;
+import star.content_runtime;
+import star.listener;
 import star.collection_database;
 import star.casting;
 import star.collision_block;
@@ -414,9 +416,8 @@ const GameTestRegistration DEFERRED_ACTOR_UPDATE(
           end
         )LUA"));
         auto tick = [&](float frameDt) {
-            return actor.update_with_deferred_arg([dt = actor.update_dt(frameDt)] {
-                return JsonObject{{"dt", dt}};
-            });
+            return actor.update_with_deferred_arg(
+                [dt = actor.update_dt(frameDt)] { return JsonObject{{"dt", dt}}; });
         };
         ASSERT_TRUE(tick(0.125f));
         // This would be a skipped frame without the queued change to period one.
@@ -1390,10 +1391,11 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
                 set_level(LogLevel::Info);
             }
             std::expected<void, StarException> log(std::string_view message,
-                                                  LogLevel level) override {
+                                                   LogLevel level) override {
                 if (level == LogLevel::Info) {
                     if (message == "vehicle probe behavior shutdown" && failBehavior)
-                        return std::unexpected(FailingLuaLog("vehicle behavior shutdown log failed"));
+                        return std::unexpected(
+                            FailingLuaLog("vehicle behavior shutdown log failed"));
                     if (message.starts_with("vehicle probe animation shutdown: "))
                         animationHooks.emplace_back(message);
                 }
@@ -1728,6 +1730,142 @@ std::expected<Root::Settings, StarException> binding_test_settings(GameTest& fix
     return settings;
 }
 
+const GameTestRegistration LUA_CONTENT_PUBLICATION(
+    "LuaComponentLifecycle", "CandidateIsolationAndNestedReloadUseOnePublication",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = binding_test_settings(fixture, *directory);
+        ASSERT_TRUE(settings);
+        auto assets = settings->assetSources[0];
+        auto put = [&](String const& path, String const& data) {
+            return File::write_file(data, File::relative_to(assets, path));
+        };
+        ASSERT_TRUE(put("_metadata", R"({"name":"LuaPublication"})"));
+        ASSERT_TRUE(put("version.config", R"({"version":1})"));
+        ASSERT_TRUE(put("lazy.lua", "lazy = 1"));
+        ASSERT_TRUE(put("probe.lua", R"LUA(
+            function version()
+              self.calls = (self.calls or 0) + 1
+              return {1, root.assetJson("/version.config").version, self.calls}
+            end
+            function publish()
+              local nested = host.reload()
+              require("/lazy.lua")
+              return {nested, version(), lazy}
+            end
+        )LUA"));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        auto lua = LuaRoot::create(root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        LuaMessageScript outer(root), inner(root);
+        auto stop = make_scope_exit([&] {
+            EXPECT_TRUE(outer.uninit());
+            EXPECT_TRUE(inner.uninit());
+        });
+        LuaCallbacks host;
+        ASSERT_TRUE(host.register_callback("reload", [&]() -> std::expected<Json, StarException> {
+            if (auto result = root.hot_reload(); !result)
+                return std::unexpected(std::move(result.error()));
+            auto nested = inner.invoke<Json>("version");
+            if (!nested)
+                return std::unexpected(std::move(nested.error()));
+            if (!*nested)
+                return std::unexpected(StarException("Nested Lua session retired during reload"));
+            return std::move(**nested);
+        }));
+        ASSERT_TRUE(outer.add_callbacks("host", std::move(host)));
+        for (auto component : {std::ref(outer), std::ref(inner)}) {
+            ASSERT_TRUE(component.get().set_lua_root(*lua));
+            ASSERT_TRUE(component.get().set_script("/probe.lua"));
+            ASSERT_TRUE(component.get().init());
+        }
+        auto expectVersion = [](LuaMessageScript& component, Json const& expected) {
+            auto result = component.invoke<Json>("version");
+            ASSERT_TRUE(result) << result.error().what();
+            ASSERT_TRUE(*result);
+            EXPECT_EQ(**result, expected);
+        };
+        expectVersion(outer, JsonArray{1, 1, 1});
+        ASSERT_TRUE(
+            outer.eval<bool>("root.setModStorage('saved', 17, 'LuaPublication'); return true"));
+        auto old = root.content().capture();
+        ASSERT_TRUE(put("version.config", R"({"version":2})"));
+        ASSERT_TRUE(put("lazy.lua", "lazy = 2"));
+        ASSERT_TRUE(put("probe.lua", R"LUA(
+            function version()
+              require("/lazy.lua")
+              return {2, root.assetJson("/version.config").version, lazy}
+            end
+        )LUA"));
+
+        // A real candidate VM can read new files and saved state but cannot
+        // mutate the live session, configuration, storage or launch workers.
+        auto validator =
+            std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+                auto staged = LuaRoot::create(root);
+                if (!staged)
+                    return std::unexpected(std::move(staged.error()));
+                LuaMessageScript candidate(root);
+                auto retire = make_scope_exit([&] { EXPECT_TRUE(candidate.uninit()); });
+                if (auto set = candidate.set_lua_root(*staged); !set)
+                    return std::unexpected(std::move(set.error()));
+                if (auto set = candidate.set_script("/probe.lua"); !set)
+                    return std::unexpected(std::move(set.error()));
+                if (auto init = candidate.init(); !init)
+                    return std::unexpected(std::move(init.error()));
+                auto probe = candidate.eval<bool>(R"LUA(
+                local v = version()
+                return v[1] == 2 and v[2] == 2 and v[3] == 2
+                  and root.getModStorage("saved", "LuaPublication") == 17
+                  and not pcall(root.setModStorage, "saved", 18, "LuaPublication")
+                  and not pcall(root.clearModStorage, "LuaPublication")
+                  and not pcall(root.flushModStorage)
+                  and not pcall(root.setConfiguration, "probe", 2)
+                  and not pcall(root.setConfigurationPath, "probe", 2)
+                  and not pcall(threads.create, {name = "probe", scripts = {}})
+            )LUA");
+                if (!probe)
+                    return std::unexpected(std::move(probe.error()));
+                if (!probe->value_or(false))
+                    return std::unexpected(StarException("Unexpected Lua validation capabilities"));
+                if ((*lua)->create_context("/probe.lua") || outer.invoke<Json>("version"))
+                    return std::unexpected(StarException("Validator entered a live session"));
+                return std::unexpected(StarException("Rejected staged Lua content"));
+            });
+        auto validation = root.subscribe_validation(validator);
+        auto failed = root.hot_reload();
+        ASSERT_FALSE(failed);
+        ASSERT_TRUE(std::string_view(failed.error().what()).contains("Rejected staged Lua content"))
+            << failed.error().what();
+        validation.disconnect();
+        EXPECT_EQ(root.assets_generation(), old.publication());
+        EXPECT_TRUE((*lua)->script_loaded("/probe.lua"));
+        EXPECT_EQ(outer.eval<int>("root.getModStorage('saved', 'LuaPublication')"), 17);
+        expectVersion(outer, JsonArray{1, 1, 2});
+
+        auto published = outer.invoke<Json>("publish");
+        ASSERT_TRUE(published) << published.error().what();
+        EXPECT_EQ(*published,
+                  std::optional<Json>(JsonArray{JsonArray{1, 1, 1}, JsonArray{1, 1, 3}, 1}));
+        EXPECT_NE(root.assets_generation(), old.publication());
+        EXPECT_FALSE((*lua)->script_loaded("/lazy.lua"));
+        expectVersion(outer, JsonArray{2, 2, 2});
+        expectVersion(inner, JsonArray{2, 2, 2});
+        {
+            auto binding = old.bind();
+            auto previous = (*lua)->create_context(StringList{"/probe.lua", "/lazy.lua"});
+            ASSERT_TRUE(previous) << previous.error().what();
+            EXPECT_EQ(previous->eval<int>("lazy"), 1);
+        }
+        auto current = (*lua)->create_context("/lazy.lua");
+        ASSERT_TRUE(current) << current.error().what();
+        EXPECT_EQ(current->eval<int>("lazy"), 2);
+    });
+
 const GameTestRegistration FAILED_BINDING_RELOAD(
     "InputBindings", "FailedAssetReloadKeepsHeldEntriesAndMappings", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -1847,7 +1985,7 @@ const GameTestRegistration LITERAL_BINDING_IDS(
     });
 
 const GameTestRegistration FAILED_BINDING_WRITE(
-    "InputBindings", "UnavailableConfigurationKeepsLastBindingAndHeldSource",
+    "InputBindings", "FailedConfigurationReloadKeepsWritableBindingsAndHeldSource",
     [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -1865,7 +2003,9 @@ const GameTestRegistration FAILED_BINDING_WRITE(
         Json keyB = JsonArray{JsonObject{{"type", "key"}, {"value", "B"}}};
         Json keyC = JsonArray{JsonObject{{"type", "key"}, {"value", "C"}}};
         ASSERT_TRUE((*input)->set_binds("test", "hold", keyB));
-        ASSERT_TRUE((*root)->reload());  // Flush and release the previous Configuration.
+        ASSERT_TRUE((*root)->reload());
+        auto published = (*root)->configuration();
+        ASSERT_TRUE(published);
         auto original = File::read_file_string(path);
         ASSERT_TRUE(original);
         (*input)->handle_input(KeyDownEvent{Key::B, KeyMod::NoMod}, false);
@@ -1875,13 +2015,20 @@ const GameTestRegistration FAILED_BINDING_WRITE(
         ASSERT_TRUE(File::create_directory(path + ".old"));
         ASSERT_TRUE(File::write_file(String("{broken"), path));
         ASSERT_FALSE((*root)->reload());
-        EXPECT_FALSE((*input)->set_binds("test", "hold", keyC));
-        EXPECT_FALSE((*input)->reset_binds("test", "hold"));
+        auto retained = (*root)->configuration();
+        ASSERT_TRUE(retained);
+        EXPECT_EQ(*retained, *published);
         EXPECT_EQ((*input)->get_binds("test", "hold"), keyB);
         EXPECT_TRUE((*input)->bind_held("test", "hold"));
         (*input)->handle_input(KeyUpEvent{Key::B}, true);
         EXPECT_EQ((*input)->bind_up("test", "hold"), 1u);
 
+        ASSERT_TRUE((*input)->set_binds("test", "hold", keyC));
+        EXPECT_EQ((*input)->get_binds("test", "hold"), keyC);
+        ASSERT_TRUE((*input)->reset_binds("test", "hold"));
+        auto defaults = (*input)->get_default_binds("test", "hold");
+        ASSERT_TRUE(defaults);
+        EXPECT_EQ((*input)->get_binds("test", "hold"), *defaults);
         ASSERT_TRUE(File::write_file(*original, path));
         ASSERT_TRUE((*input)->set_binds("test", "hold", keyC));
         EXPECT_FALSE((*input)->bind_up("test", "hold"));

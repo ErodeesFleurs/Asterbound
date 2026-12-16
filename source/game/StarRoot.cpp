@@ -121,7 +121,7 @@ std::expected<void, StarException> Root::initialize_() {
                                }
 
                                {
-                                   std::lock_guard locker(configuration_.mutex);
+                                   std::lock_guard locker(configurationMutex_);
                                    auto written = write_config_();
                                    if (!written)
                                        return std::unexpected(std::move(written.error()));
@@ -141,6 +141,7 @@ std::expected<void, StarException> Root::initialize_() {
 }
 
 Root::~Root() {
+    content_.shutdown_();
     if (auto logged = logger_.info("Root: Shutting down Root"); !logged)
         EmergencyLog::error("Root: Shutdown log failed: {}",
                             Star::output_exception(logged.error(), true));
@@ -160,9 +161,10 @@ Root::~Root() {
                             Star::output_exception(finished.error(), true));
 
     reloadListeners_.clear();
+    validators_.clear();
 
     {
-        std::lock_guard lock(configuration_.mutex);
+        std::lock_guard lock(configurationMutex_);
         if (auto written = write_config_(); !written)
             EmergencyLog::error("Root: Could not write configuration during shutdown: {}",
                                 Star::output_exception(written.error(), true));
@@ -176,10 +178,11 @@ std::expected<void, StarException> Root::reload() {
 }
 
 std::expected<void, StarException> Root::reload_changed(StringList const& paths) {
-    auto replaced = content_.reload_changed_(paths);
-    if (!replaced)
-        return replaced;
-    return reloadListeners_.trigger();
+    return content_.replace_({}, paths, false);
+}
+
+Task<ReloadResult> Root::reload_async(std::optional<StringList> paths) {
+    return content_.reload_async_(std::move(paths));
 }
 
 std::expected<void, StarException> Root::reload_resources_(std::optional<StringList> directories) {
@@ -188,14 +191,14 @@ std::expected<void, StarException> Root::reload_resources_(std::optional<StringL
     if (!logged)
         return std::unexpected(std::move(logged.error()));
 
-    if (auto replaced = content_.replace_(std::move(directories)); !replaced)
-        return replaced;
-    return reloadListeners_.trigger();
+    return content_.replace_(std::move(directories), {}, true);
 }
 
 std::expected<void, StarException> Root::load_mods(StringList directories, bool reloadNow) {
     if (reloadNow)
         return reload_resources_(std::move(directories));
+    if (content_.validating())
+        return std::unexpected(StarException("Cannot stage mods during validation"));
     content_.stage_(std::move(directories));
     return {};
 }
@@ -250,7 +253,8 @@ Task<void> Root::Loading::run_(Root& root) {
     if (!scheduler)
         co_return std::unexpected(std::move(scheduler.error()));
     auto& scope = scope_.emplace(*scheduler);
-    auto loaded = co_await load_resources(scope, root.content(), report_);
+    auto snapshot = root.content().capture();
+    auto loaded = co_await load_resources(scope, {snapshot}, report_);
     if (!loaded)
         co_return std::unexpected(std::move(loaded.error()));
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - startedAt);
@@ -258,6 +262,7 @@ Task<void> Root::Loading::run_(Root& root) {
     if (!logged)
         co_return std::unexpected(std::move(logged.error()));
 
+    auto binding = snapshot.bind();
     root.content_.clear_asset_cache_();
     co_return TaskResult<void>{};
 }
@@ -266,12 +271,12 @@ ListenerSubscription Root::subscribe_reload(std::weak_ptr<Listener> reloadListen
     return reloadListeners_.subscribe(std::move(reloadListener));
 }
 
+ListenerSubscription Root::subscribe_validation(std::weak_ptr<Listener> validator) {
+    return validators_.subscribe(std::move(validator));
+}
+
 std::expected<void, StarException> Root::hot_reload() {
-    auto loaded = assets();
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
-    (*loaded)->hot_reload();
-    return reloadListeners_.trigger();
+    return content_.replace_({}, {}, false);
 }
 
 String Root::to_storage_path(String const& path) const {
@@ -302,6 +307,16 @@ Root::mod_storage_id(Assets const& assets, String const& sourcePath) & {
     std::lock_guard lock(modStorageMutex_);
     if (auto id = modStorageIds_.find(sourcePath.utf8()); id != modStorageIds_.end())
         return std::cref(id->second);
+
+    auto validating = content_.validating();
+    auto& ids = validating ? content_.provisional_ids_() : modStorageIds_;
+    if (validating)
+        if (auto it = ids.find(sourcePath.utf8()); it != ids.end())
+            return std::cref(it->second);
+    std::unordered_set<std::string_view> provisional;
+    auto used = [&](String const& name) {
+        return modStorageUsedIds_.contains(name.utf8()) || provisional.contains(name.utf8());
+    };
 
     auto paths = assets.asset_sources();
     if (std::ranges::find(paths, sourcePath) == paths.end())
@@ -335,28 +350,28 @@ Root::mod_storage_id(Assets const& assets, String const& sourcePath) & {
         if (modStorageIds_.contains(path.utf8()))
             continue;
         String id = name;
-        if (modStorageUsedIds_.contains(id.utf8())) {
+        if (used(id)) {
             auto base = Star::format("{} ({})", name, File::base_name(path));
             id = base;
-            if (modStorageUsedIds_.contains(id.utf8()) || naturalNames.contains(id.utf8())) {
+            if (used(id) || naturalNames.contains(id.utf8())) {
                 auto digest = hex_encode(sha256(path));
                 id = Star::format("{} [{}]", base, digest);
-                for (std::size_t suffix = 1;
-                     modStorageUsedIds_.contains(id.utf8()) || naturalNames.contains(id.utf8());
-                     ++suffix)
+                for (std::size_t suffix = 1; used(id) || naturalNames.contains(id.utf8()); ++suffix)
                     id = Star::format("{} [{}:{}]", base, digest, suffix);
             }
         }
-        auto entry = modStorageIds_.emplace(path.utf8(), std::move(id)).first;
-        modStorageUsedIds_.insert(entry->second.utf8());
+        auto entry = ids.emplace(path.utf8(), std::move(id)).first;
+        (validating ? provisional : modStorageUsedIds_).insert(entry->second.utf8());
     }
-    return std::cref(modStorageIds_.at(sourcePath.utf8()));
+    return std::cref(ids.at(sourcePath.utf8()));
 }
 
 std::expected<std::shared_ptr<Configuration>, StarException> Root::configuration() {
-    auto ticket = configuration_.failures.load(std::memory_order_acquire);
-    std::lock_guard lock(configuration_.mutex);
-    return configuration_
+    auto binding = content_.pin();
+    auto& slot = content_.configuration_slot_();
+    auto ticket = slot.failures.load(std::memory_order_acquire);
+    std::lock_guard lock(slot.mutex);
+    return slot
         .load_locked(logger_, ticket,
                      [this]() -> std::expected<std::shared_ptr<Configuration>, StarException> {
                          Json currentConfig = settings_.defaultConfiguration;
@@ -599,9 +614,11 @@ Root::Settings& Root::settings() {
 }
 
 std::expected<void, StarException> Root::write_config_() {
-    if (!runtimeConfigFile_ || !configuration_.value)
+    auto binding = content_.pin();
+    auto config = content_.configuration_slot_().snapshot();
+    if (!runtimeConfigFile_ || !config)
         return {};
-    auto snapshot = configuration_.value->snapshot();
+    auto snapshot = config->snapshot();
     if (savedConfigRevision_ == snapshot.revision)
         return {};
 

@@ -658,6 +658,7 @@ private:
         ThreadFunction<void> worker_;
     };
 
+    void refresh_lighting_generation_();
     [[nodiscard]] std::expected<void, StarException> lighting_tile_gather_();
     [[nodiscard]] std::expected<void, StarException>
     prepare_lighting_(RectI const& lightRange, List<LightSource> const& lights,
@@ -755,6 +756,7 @@ private:
     double currentTime_;
     bool fullBright_ = false;
     bool asyncLighting_ = false;
+    std::uint64_t lightingContentPublication_ = 0;
     LightingFrame gatherLighting_;
     LightingPipeline lighting_;
     mutable CellularLightIntensityCalculator lightIntensityCalculator_;

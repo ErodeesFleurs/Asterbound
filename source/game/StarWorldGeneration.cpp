@@ -153,6 +153,7 @@ import star.assets;
 
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.status_effect_entity;
 import star.projectile;
 import star.entity_rendering;
@@ -286,16 +287,9 @@ std::expected<std::shared_ptr<LiquidWorld>, StarException> LiquidWorld::create(W
     struct MakeShared final : LiquidWorld {
         explicit MakeShared(WorldServer& world) : LiquidWorld(world) {}
     };
-    auto liquids = world.root().liquids_database();
-    if (!liquids)
-        return std::unexpected(std::move(liquids.error()));
-    auto materials = world.root().material_database();
-    if (!materials)
-        return std::unexpected(std::move(materials.error()));
-    auto result = std::make_shared<MakeShared>(world);
-    result->liquidsDatabase_ = std::move(*liquids);
-    result->materialDatabase_ = std::move(*materials);
-    return result;
+    if (auto ready = world.refresh_physics_(); !ready)
+        return std::unexpected(std::move(ready.error()));
+    return std::make_shared<MakeShared>(world);
 }
 
 Vec2I LiquidWorld::unique_location(Vec2I const& location) const {
@@ -309,7 +303,10 @@ std::expected<float, StarException> LiquidWorld::drain_level(Vec2I const& locati
     auto tile = worldServer_.get_server_tile(location);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
-    auto blocked = materialDatabase_->blocks_liquid_flow(tile->get().background);
+    if (auto ready = worldServer_.refresh_physics_(); !ready)
+        return std::unexpected(std::move(ready.error()));
+    auto const& materials = *worldServer_.physicsMaterials_;
+    auto blocked = materials.blocks_liquid_flow(tile->get().background);
     if (!blocked)
         return std::unexpected(std::move(blocked.error()));
     if (*blocked)
@@ -319,16 +316,17 @@ std::expected<float, StarException> LiquidWorld::drain_level(Vec2I const& locati
     if (!below)
         return std::unexpected(std::move(below.error()));
     auto const& belowTile = below->get();
-    auto backgroundBlocks = materialDatabase_->blocks_liquid_flow(belowTile.background);
+    auto backgroundBlocks = materials.blocks_liquid_flow(belowTile.background);
     if (!backgroundBlocks)
         return std::unexpected(std::move(backgroundBlocks.error()));
     if (*backgroundBlocks)
-        return liquidsDatabase_->background_drain();
-    auto foregroundBlocks = materialDatabase_->blocks_liquid_flow(belowTile.foreground);
+        return worldServer_.physicsLiquids_->background_drain();
+    auto foregroundBlocks = materials.blocks_liquid_flow(belowTile.foreground);
     if (!foregroundBlocks)
         return std::unexpected(std::move(foregroundBlocks.error()));
-    return *foregroundBlocks || belowTile.liquid.source ? liquidsDatabase_->background_drain()
-                                                        : 0.0f;
+    return *foregroundBlocks || belowTile.liquid.source
+               ? worldServer_.physicsLiquids_->background_drain()
+               : 0.0f;
 }
 
 std::expected<CellularLiquidCell<LiquidId>, StarException>
@@ -337,7 +335,9 @@ LiquidWorld::cell(Vec2I const& location) const {
     if (!result)
         return std::unexpected(std::move(result.error()));
     auto const& tile = result->get();
-    auto blocked = materialDatabase_->blocks_liquid_flow(tile.foreground);
+    if (auto ready = worldServer_.refresh_physics_(); !ready)
+        return std::unexpected(std::move(ready.error()));
+    auto blocked = worldServer_.physicsMaterials_->blocks_liquid_flow(tile.foreground);
     if (!blocked)
         return std::unexpected(std::move(blocked.error()));
     if (*blocked)
@@ -356,6 +356,9 @@ std::expected<void, StarException>
 LiquidWorld::set_flow(Vec2I const& location, CellularLiquidFlowCell<LiquidId> const& flow) {
     if (!flow.liquid)
         return worldServer_.set_liquid(location, EMPTY_LIQUID_ID, 0.0f, 0.0f);
+    if (auto ready = worldServer_.refresh_physics_(); !ready)
+        return ready;
+    auto const& materials = *worldServer_.physicsMaterials_;
     auto written = worldServer_.set_liquid(location, *flow.liquid, flow.level, flow.pressure);
     if (!written)
         return std::unexpected(std::move(written.error()));
@@ -363,8 +366,7 @@ LiquidWorld::set_flow(Vec2I const& location, CellularLiquidFlowCell<LiquidId> co
     if (!result)
         return std::unexpected(std::move(result.error()));
     auto const& tile = result->get();
-    if (auto interaction =
-            materialDatabase_->liquid_material_interaction(*flow.liquid, tile.background);
+    if (auto interaction = materials.liquid_material_interaction(*flow.liquid, tile.background);
         interaction && !interaction->topOnly && tile.liquid.level >= interaction->consumeLiquid) {
         auto modified = worldServer_.modify_server_tile(location);
         if (!modified)
@@ -378,8 +380,7 @@ LiquidWorld::set_flow(Vec2I const& location, CellularLiquidFlowCell<LiquidId> co
                 return std::unexpected(std::move(activated.error()));
         }
     }
-    if (auto interaction =
-            materialDatabase_->liquid_mod_interaction(*flow.liquid, tile.backgroundMod);
+    if (auto interaction = materials.liquid_mod_interaction(*flow.liquid, tile.backgroundMod);
         interaction && !interaction->topOnly && tile.liquid.level >= interaction->consumeLiquid) {
         auto modified = worldServer_.modify_server_tile(location);
         if (!modified)
@@ -397,9 +398,12 @@ LiquidWorld::set_flow(Vec2I const& location, CellularLiquidFlowCell<LiquidId> co
 std::expected<void, StarException> LiquidWorld::liquid_interaction(Vec2I const& a, LiquidId aLiquid,
                                                                    Vec2I const& b,
                                                                    LiquidId bLiquid) {
+    auto binding = worldServer_.root().content().pin();
+    if (auto ready = worldServer_.refresh_physics_(); !ready)
+        return ready;
     auto handleInteraction = [this](Vec2I const& target, LiquidId current,
                                     LiquidId other) -> std::expected<void, StarException> {
-        auto interaction = liquidsDatabase_->interact(current, other);
+        auto interaction = worldServer_.physicsLiquids_->interact(current, other);
         if (!interaction)
             return {};
         if (auto material = interaction->maybe_left_ref()) {
@@ -426,8 +430,10 @@ LiquidWorld::liquid_collision(Vec2I const& liquidPos, LiquidId liquidId, Vec2I c
     if (!result)
         return std::unexpected(std::move(result.error()));
     auto const& block = result->get();
-    if (auto interaction =
-            materialDatabase_->liquid_material_interaction(liquidId, block.foreground);
+    if (auto ready = worldServer_.refresh_physics_(); !ready)
+        return ready;
+    auto const& materials = *worldServer_.physicsMaterials_;
+    if (auto interaction = materials.liquid_material_interaction(liquidId, block.foreground);
         interaction && (!interaction->topOnly || liquidPos[1] > blockPos[1]) &&
         worldServer_.liquid_level(liquidPos).level >= interaction->consumeLiquid) {
         auto liquidTile = worldServer_.modify_server_tile(liquidPos);
@@ -440,7 +446,7 @@ LiquidWorld::liquid_collision(Vec2I const& liquidPos, LiquidId liquidId, Vec2I c
             (*liquidTile)->get().liquid.drain(interaction->consumeLiquid);
             auto& target = (*blockTile)->get();
             target.foreground = interaction->transformTo;
-            auto multicolor = materialDatabase_->is_multi_color(interaction->transformTo);
+            auto multicolor = materials.is_multi_color(interaction->transformTo);
             if (!multicolor)
                 return std::unexpected(std::move(multicolor.error()));
             if (!*multicolor)
@@ -450,7 +456,7 @@ LiquidWorld::liquid_collision(Vec2I const& liquidPos, LiquidId liquidId, Vec2I c
                 return std::unexpected(std::move(activated.error()));
         }
     }
-    if (auto interaction = materialDatabase_->liquid_mod_interaction(liquidId, block.foregroundMod);
+    if (auto interaction = materials.liquid_mod_interaction(liquidId, block.foregroundMod);
         interaction && (!interaction->topOnly || liquidPos[1] > blockPos[1]) &&
         worldServer_.liquid_level(liquidPos).level >= interaction->consumeLiquid) {
         auto liquidTile = worldServer_.modify_server_tile(liquidPos);
@@ -473,12 +479,9 @@ FallingBlocksWorld::create(WorldServer& world) {
     struct MakeShared final : FallingBlocksWorld {
         explicit MakeShared(WorldServer& world) : FallingBlocksWorld(world) {}
     };
-    auto materials = world.root().material_database();
-    if (!materials)
-        return std::unexpected(std::move(materials.error()));
-    auto result = std::make_shared<MakeShared>(world);
-    result->materialDatabase_ = std::move(*materials);
-    return result;
+    if (auto ready = world.refresh_physics_(); !ready)
+        return std::unexpected(std::move(ready.error()));
+    return std::make_shared<MakeShared>(world);
 }
 
 std::expected<FallingBehavior, StarException>
@@ -493,7 +496,10 @@ FallingBlocksWorld::source_behavior(Vec2I const& pos) {
         if (!tile)
             return std::unexpected(std::move(tile.error()));
         if (!tile->get().rootSource && tile->get().foreground != EMPTY_MATERIAL_ID) {
-            auto behavior = materialDatabase_->falling_behavior(tile->get().foreground);
+            if (auto ready = worldServer_.refresh_physics_(); !ready)
+                return std::unexpected(std::move(ready.error()));
+            auto behavior =
+                worldServer_.physicsMaterials_->falling_behavior(tile->get().foreground);
             if (!behavior || *behavior != FallingBehavior::Stationary)
                 return behavior;
         }
@@ -549,6 +555,7 @@ std::expected<BlockMoveResult, BlockMoveError> FallingBlocksWorld::move_block(Ve
     if (source.foreground == EMPTY_MATERIAL_ID || target.foreground != EMPTY_MATERIAL_ID)
         return BlockMoveResult::Unchanged;
 
+    auto binding = worldServer_.root().content().pin();
     if (worldServer_.is_tile_protected(targetPos)) {
         auto material = source.foreground;
         auto mod = source.foregroundMod;
@@ -572,7 +579,9 @@ std::expected<BlockMoveResult, BlockMoveError> FallingBlocksWorld::move_block(Ve
         return result;
     }
 
-    auto collision = materialDatabase_->material_collision_kind(source.foreground);
+    if (auto ready = worldServer_.refresh_physics_(); !ready)
+        return std::unexpected(BlockMoveError{std::move(ready.error())});
+    auto collision = worldServer_.physicsMaterials_->material_collision_kind(source.foreground);
     if (!collision)
         return std::unexpected(BlockMoveError{std::move(collision.error())});
     target.foreground = source.foreground;
@@ -1439,6 +1448,7 @@ WorldGenerator::WorldGenerator(WorldServer& server)
 std::expected<void, StarException>
 WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& sector,
                                       SectorGenerationLevel generationLevel) {
+    auto binding = worldServer_.root().content().pin();
     if (generationLevel == SectorGenerationLevel::BaseTiles) {
         {
             auto operationResult1 = prepare_tiles_(worldStorage, sector);
@@ -2617,12 +2627,12 @@ WorldGenerator::cave_liquid_seeds_(RectI const& sectorTiles, float const& seedDe
         return std::unexpected(StarException("Cave liquid seed spacing exceeds int range"));
 
     auto const frequency = static_cast<int>(spacing);
-    auto first_seed = [frequency](std::int64_t lower) {
+    auto firstSeed = [frequency](std::int64_t lower) {
         return ((lower + frequency - 1) / frequency) * frequency;
     };
-    auto const firstX = first_seed(sectorTiles.x_min());
+    auto const firstX = firstSeed(sectorTiles.x_min());
     Set<Vec2I> nodes;
-    for (auto y = first_seed(sectorTiles.y_min()); y < sectorTiles.y_max(); y += frequency) {
+    for (auto y = firstSeed(sectorTiles.y_min()); y < sectorTiles.y_max(); y += frequency) {
         for (auto x = firstX; x < sectorTiles.x_max(); x += frequency)
             nodes.add({static_cast<int>(x), static_cast<int>(y)});
     }

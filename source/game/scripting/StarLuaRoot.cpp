@@ -16,7 +16,7 @@ import star.asset_path;
 import star.ref_ptr;
 import star.logging;
 import star.output_proxy;
-import star.listener;
+import star.content_runtime;
 import std;
 import star.time;
 import star.string;
@@ -36,6 +36,14 @@ import star.root;
 
 namespace Star {
 
+void LuaExecutionScope::begin_invocation_() {
+    binding_.emplace(root_.content());
+}
+
+void LuaExecutionScope::end_invocation_() {
+    binding_.reset();
+}
+
 std::expected<std::reference_wrapper<Root>, StarException> lua_execution_root(LuaEngine& engine) {
     if (auto host = engine.execution_host()) {
         if (auto scope = as_ref<LuaExecutionScope>(host->get()))
@@ -45,21 +53,12 @@ std::expected<std::reference_wrapper<Root>, StarException> lua_execution_root(Lu
         LuaException("Game Lua conversion requires an explicit game execution scope"));
 }
 
-LuaRoot::LuaRoot(Root& root)
-    : root_(root),
-      scriptCache_(std::make_shared<ScriptCache>(root)),
-      storageDirectory_(root.to_storage_path("lua")) {}
+LuaRoot::LuaRoot(Root& root) : root_(root), storageDirectory_(root.to_storage_path("lua")) {}
 
 std::expected<std::shared_ptr<LuaRoot>, StarException> LuaRoot::create(Root& root) {
     auto luaRoot = std::shared_ptr<LuaRoot>(new LuaRoot(root));
     if (auto result = luaRoot->restart(); !result)
         return std::unexpected(std::move(result.error()));
-    luaRoot->rootReloadListener_ = std::make_shared<CallbackListener>(
-        [cache = luaRoot->scriptCache_]() -> std::expected<void, StarException> {
-            cache->clear();
-            return {};
-        });
-    luaRoot->rootReloadSubscription_ = root.subscribe_reload(luaRoot->rootReloadListener_);
     return luaRoot;
 }
 
@@ -79,10 +78,11 @@ Root& LuaRoot::root() const {
 }
 
 bool LuaRoot::script_loaded(String const& assetPath) const {
-    return scriptCache_->script_loaded(assetPath);
+    return scriptCache_ && scriptCache_->script_loaded(assetPath);
 }
 
 std::expected<void, StarException> LuaRoot::restart() {
+    auto binding = root_.content().pin();
     if (auto result = shutdown(); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -99,12 +99,10 @@ std::expected<void, StarException> LuaRoot::restart() {
     if (!engine)
         return std::unexpected(std::move(engine.error()));
     (*engine)->set_execution_host(std::make_unique<LuaExecutionScope>(root_));
-    auto sourceDiagnostics = std::make_shared<StringMap<String>>();
+    auto cache = std::make_shared<ScriptCache>(root_, root_.assets_generation());
     (*engine)->set_source_resolver(
-        [sourceDiagnostics](String const& source) -> std::expected<String, StarException> {
-            if (auto diagnostic = sourceDiagnostics->find_ref(source))
-                return diagnostic->get();
-            return String();
+        [cache](String const& source) -> std::expected<String, StarException> {
+            return cache->source_diagnostic(source);
         });
     (*engine)->set_image_resolver(
         [&root = root_](
@@ -144,20 +142,23 @@ std::expected<void, StarException> LuaRoot::restart() {
     (*engine)->set_profiling_enabled(*profilingEnabled);
     (*engine)->set_instruction_measure_interval(*measureInterval);
     luaEngine_ = std::move(*engine);
-    sourceDiagnostics_ = std::move(sourceDiagnostics);
-    if (generation_ != 0)
+    scriptCache_ = std::move(cache);
+    if (generation_ != 0 && !root_.content().validating())
         root_.logger().reset_exception_repeats();
     ++generation_;
     return {};
 }
 
 std::expected<void, StarException> LuaRoot::shutdown() {
-    scriptCache_->clear();
     if (!luaEngine_)
         return {};
 
     // Detach even when writing the profile fails; no half-shutdown engine remains.
     auto engine = std::move(luaEngine_);
+    scriptCache_->retire();
+    scriptCache_.reset();
+    if (root_.content().validating())
+        return {};
     auto profile = engine->get_profile();
     if (profile.empty())
         return {};
@@ -218,6 +219,12 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
                                                                  std::stop_token loadLifetime) {
     if (!luaEngine_)
         return std::unexpected(LuaException("Cannot create a context from a shut down Lua root"));
+    auto binding = root_.content().pin();
+    auto cache = scriptCache_;
+    if (!cache->available())
+        return std::unexpected(
+            LuaException("Cannot enter a live Lua root during content validation"));
+    auto publication = cache->prepare();
     LuaEnginePtr engine = luaEngine_;
     auto previousLifetime = engine->set_promise_lifetime(loadLifetime);
     auto restored =
@@ -226,11 +233,8 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto context = std::move(*created);
-    auto cache = scriptCache_;
-    auto sourceDiagnostics = sourceDiagnostics_;
     if (auto required = context.set_require_function(
-            [cache, sourceDiagnostics, revision = cache->revision(),
-             loaded = HashSet<String, ValueHash<String>, std::equal_to<>>{},
+            [cache, publication, loaded = HashSet<String, ValueHash<String>, std::equal_to<>>{},
              loading = std::vector<String>{}](LuaStackValue environment, StringView module) mutable
                 -> std::expected<void, StarException> {
                 if (loaded.contains(module))
@@ -248,8 +252,7 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
                     summary.kind = ExceptionSummaryKind::ScriptRuntime;
                     return std::unexpected(std::move(error).with_summary(std::move(summary)));
                 }
-                auto script =
-                    cache->script(environment.stack().engine(), path, revision, *sourceDiagnostics);
+                auto script = cache->script(environment.stack().engine(), path, publication);
                 if (!script)
                     return std::unexpected(std::move(script.error()));
                 loading.push_back(path);
@@ -257,7 +260,7 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
                 if (auto result = environment.stack().load(environment, (*script)->span(), path);
                     !result)
                     return std::unexpected(std::move(result.error()));
-                if (cache->revision() != revision)
+                if (!cache->current(publication))
                     return std::unexpected(
                         LuaException::format("Lua script cache changed while loading '{}'; "
                                              "recreate the context",
@@ -331,28 +334,23 @@ LuaEngine& LuaRoot::lua_engine() const {
 }
 
 std::expected<std::shared_ptr<ByteArray const>, StarException>
-LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_t revision,
-                             StringMap<String>& sourceDiagnostics) {
+LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_t publication) {
     auto stale = [&] {
         return LuaException::
             format("Lua script cache changed before loading '{}'; recreate the context", path);
     };
-    {
-        std::lock_guard locker(mutex_);
-        if (revision_ != revision)
-            return std::unexpected(stale());
-        if (auto cached = scripts_.find_ref(path)) {
-            AssetReadScope::record(path);
-            return cached->get();
-        }
+    if (!current(publication))
+        return std::unexpected(stale());
+    prepare();
+    if (auto cached = scripts_.find_ref(path)) {
+        AssetReadScope::record(path);
+        return cached->get();
     }
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     // Capture the indexed provider before reading or compiling can fail.
-    // Hot reload keeps the asset index stable; snapshots survive cache clearing
-    // and are owned separately from Root by the engine's resolver.
-    if (!sourceDiagnostics.contains(path)) {
+    if (!sourceDiagnostics_.contains(path)) {
         auto descriptor = (*assets)->asset_descriptor(path);
         if (descriptor && *descriptor) {
             auto sourcePath = (*assets)->asset_source_path((*descriptor)->source);
@@ -360,13 +358,13 @@ LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_
                 sourcePath
                     ? std::optional<std::reference_wrapper<String const>>(std::cref(*sourcePath))
                     : std::nullopt;
-            sourceDiagnostics.set(path, String(Assets::source_diagnostic(*(*descriptor)->source,
-                                                                         pathRef)));
+            sourceDiagnostics_.set(path, String(Assets::source_diagnostic(*(*descriptor)->source,
+                                                                          pathRef)));
         }
     }
     auto bytes = (*assets)->bytes(path);
     if (!bytes) {
-        if (auto diagnostic = sourceDiagnostics.find_ref(path)) {
+        if (auto diagnostic = sourceDiagnostics_.find_ref(path)) {
             auto summary = *bytes.error().diagnostic_summary();
             bool found = false;
             for (auto& location : summary.locations) {
@@ -389,34 +387,58 @@ LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_
     auto compiled = engine.compile((*bytes)->span(), path);
     if (!compiled)
         return std::unexpected(std::move(compiled.error()));
+    if (!current(publication))
+        return std::unexpected(stale());
     auto script = std::make_shared<ByteArray const>(std::move(*compiled));
-    {
-        std::lock_guard locker(mutex_);
-        if (revision_ != revision)
-            return std::unexpected(stale());
+    // A nested call may have populated the cache for a different binding.
+    if (publication_ == publication)
         scripts_.set(path, script);
-    }
     return script;
 }
 
-bool LuaRoot::ScriptCache::script_loaded(String const& path) const {
-    std::lock_guard locker(mutex_);
+String LuaRoot::ScriptCache::source_diagnostic(String const& path) const {
+    if (auto diagnostic = sourceDiagnostics_.find_ref(path))
+        return diagnostic->get();
+    return {};
+}
+
+bool LuaRoot::ScriptCache::current(std::uint64_t publication) const {
+    return !retired_ && publication == root_.assets_generation();
+}
+
+bool LuaRoot::ScriptCache::available() const {
+    return !root_.content().validating() || current(publication_);
+}
+
+std::uint64_t LuaRoot::ScriptCache::prepare() {
+    // Single-threaded like the VM. A reload thread never touches these maps;
+    // only the next reader of another publication replaces their contents.
+    auto publication = root_.assets_generation();
+    if (publication_ != publication) {
+        scripts_.clear();
+        sourceDiagnostics_.clear();
+        publication_ = publication;
+    }
+    return publication;
+}
+
+bool LuaRoot::ScriptCache::script_loaded(String const& path) {
+    if (!available())
+        return false;
+    prepare();
     return scripts_.contains(path);
 }
 
-void LuaRoot::ScriptCache::clear() {
-    std::lock_guard locker(mutex_);
-    ++revision_;
+void LuaRoot::ScriptCache::retire() {
+    retired_ = true;
     scripts_.clear();
+    // Retained functions still use this engine's source diagnostics.
 }
 
-std::uint64_t LuaRoot::ScriptCache::revision() const {
-    std::lock_guard locker(mutex_);
-    return revision_;
-}
-
-std::size_t LuaRoot::ScriptCache::memory_usage() const {
-    std::lock_guard locker(mutex_);
+std::size_t LuaRoot::ScriptCache::memory_usage() {
+    if (!available())
+        return 0;
+    prepare();
     std::size_t total = 0;
     for (auto const& p : scripts_)
         total += p.second->size();

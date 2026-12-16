@@ -4,7 +4,7 @@ import star.format;
 import star.string;
 import star.thread;
 import star.lua;
-import star.listener;
+import star.content_runtime;
 import star.byte_array;
 import star.type_identity;
 
@@ -25,13 +25,23 @@ public:
         return root_;
     }
 private:
+    // Construct the nonmovable thread binding in place. A dormant engine
+    // must not retain the generation that owns its catalog.
+    struct Binding {
+        explicit Binding(ContentRuntime& content) : lease(content.pin()) {}
+        ContentBinding lease;
+    };
+    void begin_invocation_() override;
+    void end_invocation_() override;
+
     Root& root_;
+    std::optional<Binding> binding_;
 };
 
 [[nodiscard]] std::expected<std::reference_wrapper<Root>, StarException>
 lua_execution_root(LuaEngine& engine);
 
-// Loads and caches Lua scripts from assets, clearing the cache on root reload.
+// Loads and caches Lua scripts for the publication bound to the current call.
 // The internal engine and all contexts require single-threaded access.
 // Root is borrowed and must outlive the engine and every returned context.
 class LuaRoot {
@@ -80,19 +90,24 @@ private:
     explicit LuaRoot(Root& root);
     class ScriptCache {
     public:
-        explicit ScriptCache(Root& root) : root_(root) {}
+        ScriptCache(Root& root, std::uint64_t publication)
+            : root_(root),
+              publication_(publication) {}
         [[nodiscard]] std::expected<std::shared_ptr<ByteArray const>, StarException>
-        script(LuaEngine& engine, String const& path, std::uint64_t revision,
-               StringMap<String>& sourceDiagnostics);
-        bool script_loaded(String const& path) const;
-        void clear();
-        std::uint64_t revision() const;
-        std::size_t memory_usage() const;
+        script(LuaEngine& engine, String const& path, std::uint64_t publication);
+        String source_diagnostic(String const& path) const;
+        bool current(std::uint64_t publication) const;
+        bool available() const;
+        std::uint64_t prepare();
+        bool script_loaded(String const& path);
+        void retire();
+        std::size_t memory_usage();
     private:
         Root& root_;
-        mutable std::mutex mutex_;
-        std::uint64_t revision_ = 0;
+        std::uint64_t publication_;
+        bool retired_ = false;
         StringMap<std::shared_ptr<ByteArray const>> scripts_;
+        StringMap<String> sourceDiagnostics_;
     };
 
     Root& root_;
@@ -100,10 +115,6 @@ private:
     std::uint64_t generation_ = 0;
     StringMap<LuaCallbacks> luaCallbacks_;
     std::shared_ptr<ScriptCache> scriptCache_;
-    std::shared_ptr<StringMap<String>> sourceDiagnostics_;
-
-    std::shared_ptr<Listener> rootReloadListener_;
-    ListenerSubscription rootReloadSubscription_;
 
     String storageDirectory_;
 };

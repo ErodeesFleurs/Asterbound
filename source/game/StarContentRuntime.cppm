@@ -4,6 +4,8 @@ import star.assets;
 import star.asset_graph;
 import star.asset_dependencies;
 import star.resource_graph;
+import star.resource_loader;
+import star.task;
 import star.format;
 import star.string;
 import star.logging;
@@ -50,6 +52,85 @@ class RadioMessageDatabase;
 class CollectionDatabase;
 
 class ContentRuntime;
+class ContentGeneration;
+class ContentTransaction;
+class ContentBinding;
+class Configuration;
+
+// A transferable read lease. Bind on the executing thread, never across
+// co_await. As with a catalog handle, the Root must outlive the lease.
+class ContentSnapshot final {
+public:
+    [[nodiscard]] ContentBinding bind() const;
+    std::uint64_t publication() const noexcept;
+    template <typename T>
+    [[nodiscard]] std::expected<std::shared_ptr<T const>, StarException> get() const;
+    [[nodiscard]] std::expected<void, StarException> load(ResourceKey key) const;
+private:
+    friend class ContentRuntime;
+    friend class ContentBinding;
+    friend class ContentTransaction;
+    ContentSnapshot(ContentRuntime& runtime, std::shared_ptr<ContentGeneration const> generation)
+        : runtime_(runtime),
+          generation_(std::move(generation)) {}
+    std::reference_wrapper<ContentRuntime> runtime_;
+    std::shared_ptr<ContentGeneration const> generation_;
+};
+
+class ContentBinding final {
+public:
+    ContentBinding(ContentBinding const&) = delete;
+    ContentBinding& operator=(ContentBinding const&) = delete;
+    ~ContentBinding();
+private:
+    friend class ContentRuntime;
+    friend class ContentSnapshot;
+    using Link = std::optional<std::reference_wrapper<ContentBinding const>>;
+    explicit ContentBinding(ContentSnapshot snapshot);
+    explicit ContentBinding(std::reference_wrapper<ContentSnapshot const> inherited);
+    static Link find_(ContentRuntime const& runtime) noexcept;
+    static thread_local Link gCurrent;
+    std::optional<ContentSnapshot> owned_;
+    std::reference_wrapper<ContentSnapshot const> view_;
+    Link previous_;
+};
+
+struct ContentBuildContext {
+    ContentSnapshot snapshot;
+    ResourceMask requested = ALL_RESOURCES;
+    std::optional<std::reference_wrapper<std::atomic<ResourceMask>>> completed{};
+};
+
+enum class ReloadPhase {
+    Idle,
+    Queued,
+    Discovering,
+    Building,
+    Validating,
+    Published,
+    Failed,
+    Cancelled
+};
+
+struct ReloadResult {
+    std::uint64_t publication = 0;
+    ResourceMask rebuilt = 0;
+    ResourceMask reused = 0;
+    std::chrono::nanoseconds elapsed{};
+    std::shared_ptr<ResourceLoadReport const> report;
+    // Listener failures are post-commit diagnostics, not a failed transaction.
+    std::optional<StarException> notificationError;
+};
+
+struct ReloadProgress {
+    ReloadPhase phase = ReloadPhase::Idle;
+    std::uint64_t candidate = 0;
+    ResourceMask requested = 0;
+    ResourceMask completed = 0;
+    std::chrono::nanoseconds elapsed{};
+    std::optional<StarException> failure;
+    std::shared_ptr<ResourceLoadReport const> report;
+};
 
 // Captures a particular catalog, not a key which resolves again on dereference.
 // Like the existing database owners, handles may span replacements but must
@@ -77,14 +158,15 @@ private:
     std::shared_ptr<T const> value_;
 };
 
-// Pin only the requested catalogs. Access cannot trigger new loads or silently
-// fall through to the next publication. In-place hot reload is still observable
-// on the shared Assets object; the captured epoch lets a reader detect it.
+// The snapshot can also bind nested Root calls made by a lazy consumer.
 template <typename... T>
 class ResourceSnapshot final {
 public:
     AssetGeneration generation() const noexcept {
         return graph_.generation();
+    }
+    [[nodiscard]] ContentBinding bind() const {
+        return content_.bind();
     }
     AssetGraph const& graph() const& noexcept {
         return graph_;
@@ -102,9 +184,11 @@ public:
     ResourceHandle<Database> const& get() const&& = delete;
 private:
     friend class ContentRuntime;
-    ResourceSnapshot(AssetGraph graph, std::shared_ptr<T const>... values)
-        : graph_(std::move(graph)),
+    ResourceSnapshot(ContentSnapshot content, AssetGraph graph, std::shared_ptr<T const>... values)
+        : content_(std::move(content)),
+          graph_(std::move(graph)),
           handles_(ResourceHandle<T>(graph_.generation(), std::move(values))...) {}
+    ContentSnapshot content_;
     AssetGraph graph_;
     std::tuple<ResourceHandle<T>...> handles_;
 };
@@ -115,11 +199,15 @@ public:
     ContentRuntime& operator=(ContentRuntime const&) = delete;
     ~ContentRuntime();
 
-    std::uint64_t publication() const noexcept {
-        return publication_.load(std::memory_order_acquire);
-    }
+    std::uint64_t publication() const noexcept;
+    bool validating() const noexcept;
+    [[nodiscard]] ContentSnapshot capture();
+    [[nodiscard]] ContentBinding pin();
+    [[nodiscard]] ReloadProgress reload_progress() const;
+    void cancel_reload();
     template <typename T>
     [[nodiscard]] std::expected<std::shared_ptr<T const>, StarException> get() {
+        auto binding = pin();
         return read_(std::type_identity<T>{});
     }
     [[nodiscard]] std::expected<AssetGraph, StarException> asset_graph();
@@ -143,6 +231,7 @@ public:
         bool building_ = true;
         Observation(ContentRuntime& runtime, ResourceKey key);
         ContentRuntime& runtime_;
+        ContentBinding binding_;
         ResourceKey key_;
         std::uint64_t serial_ = 0;
         AssetReads reads_;
@@ -161,44 +250,41 @@ public:
 
     template <typename... T>
     [[nodiscard]] std::expected<ResourceSnapshot<T...>, StarException> snapshot() {
-        for (;;) {
-            auto graph = asset_graph();
-            if (!graph)
-                return std::unexpected(std::move(graph.error()));
-            if constexpr (sizeof...(T) == 0) {
-                return ResourceSnapshot<>(std::move(*graph));
-            } else {
-                std::tuple<std::shared_ptr<T const>...> values;
-                std::optional<StarException> failure;
-                auto acquire = [&]<typename Database>(std::shared_ptr<Database const>& out) {
-                    auto resource = get<Database>();
-                    if (!resource) {
-                        failure.emplace(std::move(resource.error()));
-                        return false;
-                    }
-                    out = std::move(*resource);
-                    return true;
-                };
-                bool success = (acquire(std::get<std::shared_ptr<T const>>(values)) && ...);
-                // Each factory can recursively request dependencies. Do not hold
-                // a publication lock across those calls. Retry stale errors too.
-                if (graph->publication_generation() != publication() ||
-                    graph->reload_epoch() != graph->assets().reload_epoch())
-                    continue;
-                if (!success)
-                    return std::unexpected(std::move(*failure));
-                return ResourceSnapshot<T...>(std::move(*graph),
-                                              std::move(
-                                                  std::get<std::shared_ptr<T const>>(values))...);
-            }
+        auto content = capture();
+        auto binding = content.bind();
+        auto graph = asset_graph();
+        if (!graph)
+            return std::unexpected(std::move(graph.error()));
+        std::tuple<std::shared_ptr<T const>...> values;
+        if constexpr (sizeof...(T) != 0) {
+            std::optional<StarException> failure;
+            auto acquire = [&]<typename Database>(std::shared_ptr<Database const>& out) {
+                auto resource = get<Database>();
+                if (!resource) {
+                    failure.emplace(std::move(resource.error()));
+                    return false;
+                }
+                out = std::move(*resource);
+                return true;
+            };
+            if (!(acquire(std::get<std::shared_ptr<T const>>(values)) && ...))
+                return std::unexpected(std::move(*failure));
         }
+        return ResourceSnapshot<T...>(std::move(content), std::move(*graph),
+                                      std::move(std::get<std::shared_ptr<T const>>(values))...);
     }
 private:
     friend class Root;
+    friend class ContentGeneration;
+    friend class ContentTransaction;
     explicit ContentRuntime(Root& root);
+    struct Catalogs;
+    struct ReloadQueue;
+    Catalogs& catalogs_() const;
     [[nodiscard]] std::expected<void, StarException>
-    replace_(std::optional<StringList> directories);
-    [[nodiscard]] std::expected<void, StarException> reload_changed_(StringList const& paths);
+    replace_(std::optional<StringList> directories, std::optional<StringList> paths, bool config);
+    [[nodiscard]] Task<ReloadResult> reload_async_(std::optional<StringList> paths);
+    void shutdown_();
     [[nodiscard]] std::expected<std::shared_ptr<Assets>, StarException>
     discover_(StringList const& mods, bool allowRemote);
     [[nodiscard]] std::expected<bool, StarException> allow_remote_();
@@ -351,20 +437,33 @@ private:
 
     Root& root_;
     Logger& logger_;
-    std::atomic<std::uint64_t> publication_{0};
-    std::mutex replacementMutex_;
-    // Both staging and cold discovery are serialized by assets_.mutex.
-    StringList modDirectories_;
-    ResourceSlot<Assets> assets_;
-    struct Catalogs;
-    std::unique_ptr<Catalogs> catalogs_;
+    ResourceSlot<Configuration>& configuration_slot_();
+    std::unordered_map<std::string, String>& provisional_ids_();
+    // The supported libc++ versions do not all implement atomic<shared_ptr>.
+    // Only acquiring a new lease or swapping the owner takes this lock.
+    std::shared_ptr<ContentGeneration const> current_() const noexcept;
+    mutable std::mutex publicationMutex_;
+    std::shared_ptr<ContentGeneration const> published_;
+    std::shared_ptr<ReloadQueue> reloads_;
 };
+
+template <typename T>
+std::expected<std::shared_ptr<T const>, StarException> ContentSnapshot::get() const {
+    auto binding = bind();
+    return runtime_.get().get<T>();
+}
 }  // namespace Star
 
 export module star.content_runtime;
 export namespace Star {
 using ::Star::AssetGeneration;
 using ::Star::ContentRuntime;
+using ::Star::ContentBinding;
+using ::Star::ContentBuildContext;
+using ::Star::ContentSnapshot;
+using ::Star::ReloadPhase;
+using ::Star::ReloadProgress;
+using ::Star::ReloadResult;
 using ::Star::ResourceHandle;
 using ::Star::ResourceSnapshot;
 }  // namespace Star

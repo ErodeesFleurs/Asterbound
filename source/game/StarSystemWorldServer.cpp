@@ -60,6 +60,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.celestial_graphics;
 import star.collision_block;
 import star.liquid_types;
@@ -109,6 +110,7 @@ SystemWorldServer::SystemWorldServer(Root& root, std::shared_ptr<Clock const> un
 std::expected<std::shared_ptr<SystemWorldServer>, StarException>
 SystemWorldServer::create(Root& root, Vec3I location, std::shared_ptr<Clock const> universeClock,
                           std::shared_ptr<CelestialDatabase> celestialDatabase) {
+    auto binding = root.content().pin();
     auto server = std::shared_ptr<SystemWorldServer>(
         new SystemWorldServer(root, std::move(universeClock), std::move(celestialDatabase)));
     auto initialized = server->initialize();
@@ -134,6 +136,7 @@ std::expected<std::shared_ptr<SystemWorldServer>, StarException>
 SystemWorldServer::create(Root& root, Json const& diskStore,
                           std::shared_ptr<Clock const> universeClock,
                           std::shared_ptr<CelestialDatabase> celestialDatabase) {
+    auto binding = root.content().pin();
     auto server = std::shared_ptr<SystemWorldServer>(
         new SystemWorldServer(root, std::move(universeClock), std::move(celestialDatabase)));
     auto initialized = server->initialize();
@@ -218,9 +221,10 @@ SystemWorldServer::client_warp_action(ConnectionId clientId) const {
             return std::unexpected(std::move(match.error()));
         if (*match) {
             float targetX = (position.angle() / (2 * std::numbers::pi)) * (*match)->worldWidth;
-            return std::optional(std::pair<WarpAction, WarpMode>(
-                WarpToWorld(CelestialWorldId((*match)->coordinate), SpawnTargetX(targetX)),
-                WarpMode::DeployOnly));
+            return std::optional(
+                std::pair<WarpAction, WarpMode>(WarpToWorld(CelestialWorldId((*match)->coordinate),
+                                                            SpawnTargetX(targetX)),
+                                                WarpMode::DeployOnly));
         }
     }
     return std::optional<std::pair<WarpAction, WarpMode>>{};
@@ -316,7 +320,8 @@ bool SystemWorldServer::has_ship_at_location(SystemLocation const& location) con
     });
 }
 
-std::expected<List<CelestialCoordinate>, StarException> SystemWorldServer::available_planets() const {
+std::expected<List<CelestialCoordinate>, StarException>
+SystemWorldServer::available_planets() const {
     auto available = planets();
     if (!available)
         return std::unexpected(std::move(available.error()));
@@ -436,6 +441,7 @@ SystemWorldServer::add_object(std::shared_ptr<SystemObject> object, bool doRange
 }
 
 std::expected<void, StarException> SystemWorldServer::update(float dt) {
+    auto binding = root().content().pin();
     for (auto const& entry : ships_) {
         auto updated = entry.second->server_update(*this, dt);
         if (!updated)
@@ -491,8 +497,9 @@ std::shared_ptr<SystemObject> SystemWorldServer::get_object(Uuid const& uuid) co
 }
 
 std::expected<void, StarException> SystemWorldServer::queue_update_packets_() {
-    auto collectDeltas = [](auto const& entities, HashMap<Uuid, std::uint64_t>& versions,
-                            HashMap<Uuid, ByteArray>& updates) -> std::expected<void, StarException> {
+    auto collectDeltas =
+        [](auto const& entities, HashMap<Uuid, std::uint64_t>& versions,
+           HashMap<Uuid, ByteArray>& updates) -> std::expected<void, StarException> {
         for (auto const& [uuid, entity] : entities) {
             auto version = versions.find(uuid);
             bool const known = version != versions.end();
@@ -751,10 +758,11 @@ SystemWorldServer::match_asteroid_(Vec2F const& position) const {
         if (!parameters)
             return std::unexpected(std::move(parameters.error()));
         if (*parameters) {
-            if (auto asteroids = as<AsteroidsWorldParameters>((**parameters).visitable_parameters()))
+            if (auto asteroids =
+                    as<AsteroidsWorldParameters>((**parameters).visitable_parameters()))
                 return std::optional<AsteroidMatch>(std::in_place, std::move(planet),
-                                                     std::move(**parameters),
-                                                     asteroids->worldSize[0]);
+                                                    std::move(**parameters),
+                                                    asteroids->worldSize[0]);
         }
     }
     return std::nullopt;

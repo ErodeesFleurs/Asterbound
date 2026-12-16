@@ -26,7 +26,7 @@ import star.ordered_map;
 import star.lru_cache;
 import star.time;
 import star.ttl_cache;
-import star.listener;
+import star.content_runtime;
 import star.bi_map;
 import star.poly;
 import star.font;
@@ -96,6 +96,7 @@ WorldPainter::WorldPainter(ConstructionKey, Root& root) : root_(root) {
 }
 
 std::expected<std::shared_ptr<WorldPainter>, StarException> WorldPainter::create(Root& root) {
+    auto binding = root.content().pin();
     auto painter = std::make_shared<WorldPainter>(ConstructionKey{}, root);
     auto initialized = painter->refresh_resources_();
     if (!initialized)
@@ -104,31 +105,21 @@ std::expected<std::shared_ptr<WorldPainter>, StarException> WorldPainter::create
 }
 
 std::expected<void, StarException> WorldPainter::refresh_resources_() {
-    for (;;) {
-        auto const generation = root_.assets_generation();
-        if (assets_ && assetsGeneration_ == generation && assetsEpoch_ == assets_->reload_epoch())
-            return {};
-
-        auto assets = root_.assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto const epoch = (*assets)->reload_epoch();
-        auto result = initialize_(**assets);
-        // Assets can reload while loading a document. Only mark a stable, successful
-        // read as current; a failure must still be retried on the next frame.
-        if (generation != root_.assets_generation() || epoch != (*assets)->reload_epoch())
-            continue;
-        if (!result)
-            return result;
-        if (assetsGeneration_ != generation) {
-            imageMetadata_.reset();
-            invalidate_lighting_texture();
-        }
-        assets_ = std::move(*assets);
-        assetsGeneration_ = generation;
-        assetsEpoch_ = epoch;
+    auto const generation = root_.assets_generation();
+    if (assets_ && assetsGeneration_ == generation)
         return {};
-    }
+
+    auto assets = root_.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    if (auto initialized = initialize_(**assets); !initialized)
+        return initialized;
+
+    imageMetadata_.reset();
+    invalidate_lighting_texture();
+    assets_ = std::move(*assets);
+    assetsGeneration_ = generation;
+    return {};
 }
 
 std::expected<void, StarException> WorldPainter::initialize_(Assets const& assets) {
@@ -194,6 +185,7 @@ std::expected<void, StarException> WorldPainter::initialize_(Assets const& asset
 }
 
 std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Renderer> renderer) {
+    auto binding = root_.content().pin();
     if (auto result = refresh_resources_(); !result)
         return result;
     auto textureGroup = renderer->create_texture_group(TextureGroupSize::Large);
@@ -254,6 +246,7 @@ struct WorldPainter::LightingPass {
 std::expected<void, StarException>
 WorldPainter::render(WorldRenderData& renderData,
                      std::function<std::expected<bool, StarException>()> lightWaiter) {
+    auto binding = root_.content().pin();
     camera_.set_screen_size(renderer_->screen_size());
     viewport_ = RectF::with_size({}, Vec2F(camera_.screen_size()));
     worldScale_ = camera_.pixel_ratio() * TILE_PIXELS;

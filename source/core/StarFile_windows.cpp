@@ -435,6 +435,28 @@ std::expected<void, StarException> File::NativeFileHandle::close() {
     return {};
 }
 
+std::expected<File::Revision, StarException> File::revision() const {
+    auto handle = native_handle(file_.get());
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(handle, &info))
+        return std::unexpected(
+            IOException::format("Could not inspect file '{}': {}", filename_, GetLastError()));
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || GetFileType(handle) != FILE_TYPE_DISK)
+        return std::unexpected(
+            IOException::format("Cannot query regular file size for '{}'", filename_));
+    auto combine = [](DWORD high, DWORD low) {
+        return (static_cast<std::uint64_t>(high) << 32) | low;
+    };
+    auto size = checked_size(combine(info.nFileSizeHigh, info.nFileSizeLow));
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    return Revision{*size, info.dwVolumeSerialNumber,
+                    combine(info.nFileIndexHigh, info.nFileIndexLow),
+                    combine(info.ftLastWriteTime.dwHighDateTime,
+                            info.ftLastWriteTime.dwLowDateTime),
+                    0};
+}
+
 std::expected<StreamOffset, StarException> File::NativeFileHandle::size() {
     LARGE_INTEGER size;
     if (!GetFileSizeEx(native_handle(get()), &size))

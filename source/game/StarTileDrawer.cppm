@@ -15,6 +15,7 @@ import star.world_tiles;
 
 namespace Star {
 
+class Assets;
 class MaterialDatabase;
 class TilePainter;
 class Root;
@@ -36,6 +37,9 @@ public:
     // explicitly; an absent renderer does not require constructing a drawer.
     [[nodiscard]] static std::expected<std::shared_ptr<TileDrawer>, StarException>
     create(Root& root);
+    [[nodiscard]] bool uses_root(Root const& root) const noexcept {
+        return std::addressof(root_) == std::addressof(root);
+    }
 
     [[nodiscard]] std::expected<List<Drawable>, StarException>
     material_preview(MaterialId material, MaterialHue hue, bool isBlock,
@@ -57,7 +61,13 @@ public:
                          Function&& function);
 protected:
     explicit TileDrawer(Root& root) : root_(root) {}
-    [[nodiscard]] std::expected<void, StarException> initialize_tile_drawer();
+    struct LayerSettings {
+        Vec4B background;
+        Vec4B foreground;
+        Vec2F liquidDrawLevels;
+    };
+    [[nodiscard]] static std::expected<LayerSettings, StarException>
+    layer_settings(Assets const& assets);
 private:
     friend class TilePainter;
 
@@ -67,11 +77,12 @@ private:
     static RenderTile const& get_render_tile_(WorldRenderData const& renderData,
                                               Vec2I const& worldPos);
 
-    [[nodiscard]] static std::expected<bool, StarException> match_tile_pieces_(
-        MaterialPieceResultList& resultList, std::optional<std::reference_wrapper<bool>> occlude,
-        MaterialDatabase const& materialDatabase, MaterialRenderProfile const& profile,
-        WorldRenderData const& renderData, RenderTile const& tile, Vec2I const& basePos,
-        TileLayer layer, bool isMod);
+    [[nodiscard]] static std::expected<bool, StarException>
+    match_tile_pieces_(MaterialPieceResultList& resultList,
+                       std::optional<std::reference_wrapper<bool>> occlude,
+                       MaterialDatabase const& materialDatabase,
+                       MaterialRenderProfile const& profile, WorldRenderData const& renderData,
+                       RenderTile const& tile, Vec2I const& basePos, TileLayer layer, bool isMod);
 
     static QuadZLevel material_z_level_(std::uint32_t zLevel, MaterialId material, MaterialHue hue,
                                         MaterialColorVariant colorVariant);
@@ -80,9 +91,6 @@ private:
     static QuadZLevel damage_z_level_();
 
     Root& root_;
-    Vec4B backgroundLayerColor_;
-    Vec4B foregroundLayerColor_;
-    Vec2F liquidDrawLevels_;
 };
 
 template <typename Function>
@@ -90,7 +98,7 @@ requires std::same_as<std::invoke_result_t<Function&, Vec2I, RenderTile const&>,
                       std::expected<void, StarException>>
 std::expected<void, StarException>
 TileDrawer::for_each_render_tile(WorldRenderData const& renderData, RectI const& worldCoordRange,
-                                Function&& function) {
+                                 Function&& function) {
     if (worldCoordRange.is_empty())
         return {};
 

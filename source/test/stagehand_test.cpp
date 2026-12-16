@@ -466,10 +466,9 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
             }
         });
         for (auto [id, x, y] : TARGETS) {
-            auto target = Stagehand::create(test.root(),
-                                            JsonObject{{"type", "QueryTarget"},
-                                                       {"position", JsonArray{x, y}},
-                                                       {"scripts", JsonArray{}}});
+            auto target = Stagehand::create(test.root(), JsonObject{{"type", "QueryTarget"},
+                                                                    {"position", JsonArray{x, y}},
+                                                                    {"scripts", JsonArray{}}});
             if (!checked(target, "create a scripted query target") ||
                 !checked((*world)->add_entity(*target, id), "add the query target") ||
                 !checked((*target)->eval_script(R"LUA(
@@ -490,7 +489,8 @@ const GameTestRegistration WORLD_QUERY_CALL_SCRIPT(
         }
 
         LuaStoredEntityScript caller(test.root());
-        auto cleanup = make_scope_exit([&] { checked(caller.uninit(), "retire the query caller"); });
+        auto cleanup =
+            make_scope_exit([&] { checked(caller.uninit(), "retire the query caller"); });
         if (!checked(caller.init(**world), "attach the query caller"))
             return;
         auto result = caller.eval<bool>(R"LUA(
@@ -584,8 +584,8 @@ const GameTestRegistration WORLD_CALLBACK_PERMISSIONS(
             auto world = make_server(**root, {width, 128});
             if (!checked(world, "open the native worker world"))
                 return;
-            auto close =
-                make_scope_exit([&] { checked((*world)->close(), "close the native worker world"); });
+            auto close = make_scope_exit(
+                [&] { checked((*world)->close(), "close the native worker world"); });
             auto cleanup =
                 make_scope_exit([&] { checked(component.uninit(), "retire the world component"); });
             if (!checked(component.init(**world), "initialize the world component"))
@@ -628,9 +628,8 @@ const GameTestRegistration WORLD_CALLBACK_PERMISSIONS(
                 return;
             cleanup.release();
             auto expired = savedSize->invoke<Vec2U>();
-            GameTest::check(!expired &&
-                                std::string_view(expired.error().what())
-                                    .contains("Lua callback scope is retired"),
+            GameTest::check(!expired && std::string_view(expired.error().what())
+                                            .contains("Lua callback scope is retired"),
                             "a saved world callback cannot survive session retirement");
         }
     });
@@ -973,20 +972,20 @@ const GameTestRegistration STAGEHAND_CATALOG(
             !checked(put("b.stagehand", R"({"type":"RepeatedProbe"})"),
                      "replace the second definition") ||
             !checked(put("repair.stagehand", R"({"type":"RepeatedProbe"})"),
-                     "replace the repair definition") ||
-            !checked((*root)->reload(), "reload the duplicated definitions"))
+                     "replace the repair definition"))
             return;
-        auto duplicate = (*root)->stagehand_database();
+        auto duplicate = (*root)->reload();
+        GameTest::check((*root)->stagehand_database() == *catalog,
+                        "a duplicate cannot displace the live stagehand catalog");
         GameTest::
             check(!duplicate && duplicate.error().is<StagehandDatabaseException>() &&
                       Star::print_exception(duplicate.error(), false).contains("RepeatedProbe") &&
                       duplicate.error().diagnostic_summary()->asset == secondPath.utf8(),
                   "duplicate error names the type and identifies the second asset in scan order");
         if (!checked(put(secondFile, R"({"type":false})"),
-                     "replace the duplicate with invalid data") ||
-            !checked((*root)->reload(), "reload the malformed definition"))
+                     "replace the duplicate with invalid data"))
             return;
-        auto invalid = (*root)->stagehand_database();
+        auto invalid = (*root)->reload();
         GameTest::check(!invalid && invalid.error().is<StagehandDatabaseException>() &&
                             invalid.error().diagnostic_summary()->asset == secondPath.utf8(),
                         "malformed catalog type preserves source-path context");

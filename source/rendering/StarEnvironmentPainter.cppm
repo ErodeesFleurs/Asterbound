@@ -154,6 +154,7 @@ private:
         Random2dPointGenerator<DebrisPoint, double>::PointSet points{};
     };
 
+    void refresh_fields_();
     [[nodiscard]] std::expected<void, StarException> prepare_star_field_(SkyRenderData const& sky);
     [[nodiscard]] std::expected<void, StarException>
     prepare_debris_cache_(SkyRenderData const& sky);
@@ -184,6 +185,7 @@ private:
     SmallList<RayGeometry, RAY_COUNT> rays_;
     std::optional<RayStyle> rayStyle_;
 
+    std::uint64_t fieldRevision_ = 0;
     std::optional<StarField> starField_;
     std::optional<DebrisCache> debrisCache_;
     List<ParallaxPaths> parallaxPaths_;

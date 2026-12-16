@@ -142,6 +142,7 @@ import star.assets;
 
 import star.configuration;
 import star.root;
+import star.content_runtime;
 import star.inventory_types;
 import star.ai_types;
 import star.entity_rendering;
@@ -242,8 +243,8 @@ std::expected<void, StarException> WorldServerThread::close() {
         error = StarException("WorldServerThread native thread remains unjoined after stop");
     if (!drained) {
         if (error)
-            *error = std::move(*error).with_related(drained.error(),
-                                                     "World message drain also failed");
+            *error =
+                std::move(*error).with_related(drained.error(), "World message drain also failed");
         else
             error = std::move(drained.error());
     }
@@ -338,6 +339,7 @@ std::expected<List<std::shared_ptr<Packet>>, StarException>
 WorldServerThread::remove_client(ConnectionId clientId) {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
+    auto binding = worldServer_->root().content().pin();
     std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
     auto incomingPackets = take_packet_batch(incomingPacketQueue_, clientId);
@@ -470,6 +472,7 @@ std::expected<void, StarException> WorldServerThread::execute_action(WorldServer
     lock_with_diagnostics(locker);
     if (!action)
         return std::unexpected(StarException("Cannot execute an empty server world action"));
+    auto binding = worldServer_->root().content().pin();
     return action(*this, *worldServer_);
 }
 
@@ -557,8 +560,9 @@ std::expected<void, StarException> WorldServerThread::run() {
         if (result)
             result = std::move(drained);
         else
-            result = std::unexpected(std::move(result.error()).with_related(
-                drained.error(), "World message drain also failed"));
+            result = std::unexpected(
+                std::move(result.error())
+                    .with_related(drained.error(), "World message drain also failed"));
     }
     if (!result) {
         if (auto logged = record_error_(result.error()); !logged)
@@ -569,28 +573,35 @@ std::expected<void, StarException> WorldServerThread::run() {
 
 std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token stopToken) {
     auto& root = worldServer_->root();
-    auto assets = root.assets();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/universe_server.config");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto updateMeasureWindow = config->get_double("updateMeasureWindow");
+    auto startup = [&]() -> std::expected<std::pair<Json, Json>, StarException> {
+        auto binding = root.content().pin();
+        auto assets = root.assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto config = (*assets)->json("/universe_server.config");
+        if (!config)
+            return std::unexpected(std::move(config.error()));
+        auto configuration = root.configuration();
+        if (!configuration)
+            return std::unexpected(std::move(configuration.error()));
+        auto fidelity = (*configuration)->get("serverFidelity");
+        if (!fidelity)
+            return std::unexpected(std::move(fidelity.error()));
+        return std::pair(std::move(*config), std::move(*fidelity));
+    }();
+    if (!startup)
+        return std::unexpected(std::move(startup.error()));
+    auto const& [config, fidelityConfig] = *startup;
+    auto updateMeasureWindow = config.get_double("updateMeasureWindow");
     if (!updateMeasureWindow)
         return std::unexpected(std::move(updateMeasureWindow.error()));
-    auto fidelityDecrementScore = config->get_double("fidelityDecrementScore");
+    auto fidelityDecrementScore = config.get_double("fidelityDecrementScore");
     if (!fidelityDecrementScore)
         return std::unexpected(std::move(fidelityDecrementScore.error()));
-    auto fidelityIncrementScore = config->get_double("fidelityIncrementScore");
+    auto fidelityIncrementScore = config.get_double("fidelityIncrementScore");
     if (!fidelityIncrementScore)
         return std::unexpected(std::move(fidelityIncrementScore.error()));
-    auto configuration = root.configuration();
-    if (!configuration)
-        return std::unexpected(std::move(configuration.error()));
-    auto fidelityConfig = (*configuration)->get("serverFidelity");
-    if (!fidelityConfig)
-        return std::unexpected(std::move(fidelityConfig.error()));
-    auto serverFidelityMode = fidelityConfig->to_string();
+    auto serverFidelityMode = fidelityConfig.to_string();
     if (!serverFidelityMode)
         return std::unexpected(std::move(serverFidelityMode.error()));
     auto automatic = serverFidelityMode->equals_ignore_case("automatic");
@@ -605,7 +616,7 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
             return std::unexpected(std::move(fidelity.error()));
         lockedFidelity = fidelity->get();
     }
-    auto storageIntervalConfig = config->get_double("worldStorageInterval");
+    auto storageIntervalConfig = config.get_double("worldStorageInterval");
     if (!storageIntervalConfig)
         return std::unexpected(std::move(storageIntervalConfig.error()));
     double storageInterval = *storageIntervalConfig / 1000.0;
@@ -629,32 +640,37 @@ std::expected<void, StarException> WorldServerThread::run_loop_(std::stop_token 
         simulation_ = simulation.scheduler();
     }
     while (!stopToken.stop_requested() && !errorOccurred_) {
-        // Pump one batch outside world and message locks at the tick boundary.
-        if (auto drained = simulation.drain(); !drained)
-            return drained;
-        if (!lockedFidelity && fidelity != automaticFidelity) {
-            fidelity = automaticFidelity;
-            fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
-            if (!fidelityName)
-                return std::unexpected(std::move(fidelityName.error()));
+        double spareTime;
+        {
+            auto binding = root.content().pin();
+            // Pump one batch outside world and message locks at the tick boundary.
+            if (auto drained = simulation.drain(); !drained)
+                return drained;
+            if (!lockedFidelity && fidelity != automaticFidelity) {
+                fidelity = automaticFidelity;
+                fidelityName = WORLD_SERVER_FIDELITY_NAMES->get_right(fidelity);
+                if (!fidelityName)
+                    return std::unexpected(std::move(fidelityName.error()));
+            }
+            logMap.set_value(fidelityKey, fidelityName->get());
+            logMap.set_value(rateKey, Star::format("{:4.2f}Hz", tickApproacher.rate()));
+            auto updated = update_(fidelity);
+            if (!updated)
+                return std::unexpected(std::move(updated.error()));
+            double currentStep = root.timing().server_time_step();
+            if (!valid_tick_interval(currentStep))
+                return std::unexpected(
+                    StarException("Invalid tick interval or measurement window"));
+            tickApproacher.set_target_rate(1.0 / currentStep);
+            tickApproacher.tick();
+            if (storageTimer.time_up()) {
+                auto synced = sync_();
+                if (!synced)
+                    return std::unexpected(std::move(synced.error()));
+                storageTimer.restart(storageInterval);
+            }
+            spareTime = tickApproacher.spare_time();
         }
-        logMap.set_value(fidelityKey, fidelityName->get());
-        logMap.set_value(rateKey, Star::format("{:4.2f}Hz", tickApproacher.rate()));
-        auto updated = update_(fidelity);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
-        double currentStep = root.timing().server_time_step();
-        if (!valid_tick_interval(currentStep))
-            return std::unexpected(StarException("Invalid tick interval or measurement window"));
-        tickApproacher.set_target_rate(1.0 / currentStep);
-        tickApproacher.tick();
-        if (storageTimer.time_up()) {
-            auto synced = sync_();
-            if (!synced)
-                return std::unexpected(std::move(synced.error()));
-            storageTimer.restart(storageInterval);
-        }
-        double spareTime = tickApproacher.spare_time();
         fidelityScore += spareTime;
         if (fidelityScore <= *fidelityDecrementScore) {
             if (automaticFidelity > WorldServerFidelity::Minimum)
@@ -691,7 +707,8 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
     lock_with_diagnostics(locker);
     auto unerroredClientIds = worldServer_->client_ids();
     auto kept = unerroredClientIds.begin();
-    for (auto current = unerroredClientIds.begin(); current != unerroredClientIds.end(); ++current) {
+    for (auto current = unerroredClientIds.begin(); current != unerroredClientIds.end();
+         ++current) {
         auto clientId = *current;
         // Take each batch just before handling it: earlier handlers can overlap
         // arrivals for clients that this tick has not reached yet.
