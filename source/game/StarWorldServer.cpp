@@ -3708,12 +3708,14 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
     auto positions = damagedBlocks_.values();
     auto batches = root().simulation_batches();
     constexpr std::size_t GRAIN = 128;
-    struct Repair {
-        MaterialId material;
-        ModId mod;
-        std::expected<TileDamageStatus, StarException> status;
-    };
-    std::vector<Repair> repairs;
+    // Nested destruction callbacks can start another tick. Lease the capacity,
+    // never the live scratch contents, across owner commits.
+    auto repairs = std::exchange(repairScratch_, {});
+    auto recycle = make_scope_exit([&] {
+        repairs.clear();
+        if (repairs.capacity() > repairScratch_.capacity())
+            repairScratch_.swap(repairs);
+    });
     std::size_t cursor = 0;
     std::size_t nextBatch = 0;
     for (std::size_t i = 0; i < positions.size(); ++i) {

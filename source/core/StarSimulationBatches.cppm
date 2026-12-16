@@ -9,8 +9,8 @@ namespace Star {
 // Borrow the CPU domain for one fork/join at a time. A slot owns its output;
 // only the caller may publish it, in slot order, after run returns success.
 class SimulationBatches {
-    static constexpr std::size_t MAX_PARTITIONS = 8;
 public:
+    static constexpr std::size_t MAX_PARTITIONS = 8;
     SimulationBatches() = default;
     explicit SimulationBatches(ExecutionRuntime& runtime) : runtime_(runtime) {}
 
@@ -52,22 +52,47 @@ public:
         if (!pool)
             return std::unexpected(std::move(pool.error()));
         // Even a one-worker pool must be able to invoke nested batches.
-        if (!pool->get().can_parallelize())
+        if (pool->get().is_worker_thread())
             return serial();
 
-        std::array<std::optional<WorkerPoolHandle>, MAX_PARTITIONS - 1> pending;
-        for (std::size_t slot = 1; slot < slots; ++slot)
-            pending[slot - 1].emplace(
-                pool->get().add_work([&invoke, slot] { return invoke(slot); }));
+        // The queue borrows one stack frame. No per-partition promise, shared
+        // ownership or completion mutex. A lane may service several logical slots.
+        std::array<std::optional<StarException>, MAX_PARTITIONS> errors;
+        std::latch joined(static_cast<std::ptrdiff_t>(slots));
+        std::atomic<std::size_t> extraSlot{0};
+        auto assist = [&](std::size_t helpers) {
+            if (helpers + 1 == slots)
+                return;
+            for (;;) {
+                auto slot = helpers + 1 + extraSlot.fetch_add(1, std::memory_order_relaxed);
+                if (slot >= slots)
+                    break;
+                if (auto done = invoke(slot); !done)
+                    errors[slot] = std::move(done.error());
+            }
+        };
+        auto lane = [&](std::size_t index, std::size_t helpers, std::optional<StarException> error) {
+            if (error) {
+                errors[index + 1] = std::move(error);
+            } else {
+                if (auto done = invoke(index + 1); !done)
+                    errors[index + 1] = std::move(done.error());
+                assist(helpers);
+            }
+            joined.count_down();
+        };
+        auto helpers = pool->get().admit_batch_(slots - 1, lane);
+        if (!helpers)
+            return serial();
         auto result = invoke(0);
-        // Cancellation, rejection and an owner error all still owe a join on
-        // every borrowed range. Completion order must not select the error.
-        for (std::size_t slot = 1; slot < slots; ++slot) {
-            auto done = pending[slot - 1]->finish();
-            if (result && !done)
-                result = std::move(done);
-        }
-        return result;
+        assist(helpers);
+        joined.arrive_and_wait(static_cast<std::ptrdiff_t>(slots - helpers));
+        if (!result)
+            return result;
+        for (std::size_t slot = 1; slot < slots; ++slot)
+            if (errors[slot])
+                return std::unexpected(std::move(*errors[slot]));
+        return {};
     }
 private:
     std::optional<std::reference_wrapper<ExecutionRuntime>> runtime_;

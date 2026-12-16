@@ -2,6 +2,7 @@ import std;
 import stdexec;
 import star.execution;
 import star.format;
+import star.simulation_batches;
 import star.stdexec;
 import star.string;
 import star.task;
@@ -26,6 +27,9 @@ struct Receiver {
 
     auto get_env() const noexcept {
         return stdexec::prop{stdexec::get_stop_token, token};
+    }
+    void set_value() && noexcept {
+        ++result.calls;
     }
     void set_value(int value) && noexcept {
         ++result.calls;
@@ -172,5 +176,130 @@ TEST(Stdexec, QueuedStopIsLocalAndExpiredSchedulerRejectsInline) {
     EXPECT_EQ(sibling.calls, 1u);
     EXPECT_EQ(sibling.value, 1);
     EXPECT_EQ(scope.stats().stopped, 1u);
+}
+
+TEST(Stdexec, BatchSenderIsColdAndStopBeforeStartSkipsInvocation) {
+    ExecutionRuntime runtime("stdexec batch stop", 1);
+    SimulationBatches batches(runtime);
+    stdexec::inplace_stop_source stop;
+    stop.request_stop();
+    unsigned calls = 0;
+    auto sender = as_stdexec_sender(batches, 30, 10,
+                                    [&](auto, auto, auto) -> std::expected<void, StarException> {
+                                        ++calls;
+                                        return {};
+                                    });
+    static_assert(stdexec::sender_in<decltype(sender)>);
+    Observation result;
+    auto operation = stdexec::connect(std::move(sender), Receiver{result, stop.get_token()});
+    static_assert(stdexec::operation_state<decltype(operation)>);
+    EXPECT_EQ(calls, 0u);
+    stdexec::start(operation);
+    EXPECT_EQ(calls, 0u);
+    EXPECT_EQ(result.calls, 1u);
+    EXPECT_TRUE(result.stopped);
+    EXPECT_FALSE(result.error);
+    ASSERT_TRUE(runtime.finish());
+}
+
+TEST(Stdexec, BatchSenderRunsPartitionsAndLateStopPreservesCommittedValue) {
+    ExecutionRuntime runtime("stdexec batch", 2);
+    SimulationBatches batches(runtime);
+    std::array<unsigned, 4> calls{};
+    std::array<std::size_t, 4> widths{};
+    auto sender = as_stdexec_sender(
+                      batches, 40, 10,
+                      [&](auto first, auto last,
+                          auto slot) -> std::expected<void, StarException> {
+                          ++calls[slot];
+                          widths[slot] = last - first;
+                          return {};
+                      }) |
+                  stdexec::then([]() noexcept { return 7; });
+    static_assert(stdexec::sender_to<decltype(sender), Receiver>);
+    Observation result;
+    auto operation = stdexec::connect(std::move(sender), Receiver{result});
+    EXPECT_TRUE(std::ranges::all_of(calls, [](auto count) { return count == 0; }));
+    stdexec::start(operation);
+    EXPECT_EQ(result.calls, 1u);
+    EXPECT_EQ(result.value, 7);
+    EXPECT_FALSE(result.error);
+    EXPECT_FALSE(result.stopped);
+    for (auto slot = 0u; slot < calls.size(); ++slot) {
+        EXPECT_EQ(calls[slot], 1u) << slot;
+        EXPECT_EQ(widths[slot], 10u) << slot;
+    }
+    ASSERT_TRUE(runtime.finish());
+
+    SimulationBatches serial;
+    stdexec::inplace_stop_source stop;
+    unsigned invoked = 0;
+    auto committed = as_stdexec_sender(serial, 10, 10,
+                                       [&](auto, auto, auto) -> std::expected<void, StarException> {
+                                           ++invoked;
+                                           stop.request_stop();
+                                           return {};
+                                       });
+    Observation value;
+    auto kept = stdexec::connect(std::move(committed), Receiver{value, stop.get_token()});
+    stdexec::start(kept);
+    EXPECT_EQ(invoked, 1u);
+    EXPECT_EQ(value.calls, 1u);
+    EXPECT_FALSE(value.stopped);
+    EXPECT_FALSE(value.error);
+}
+
+TEST(Stdexec, BatchSenderStopsUnstartedPartitionsAndErrorsOutrankStop) {
+    ExecutionRuntime runtime("stdexec batch cancel", 1);
+    SimulationBatches batches(runtime);
+    stdexec::inplace_stop_source stop;
+    std::binary_semaphore workerStarted{0}, releaseWorker{0};
+    std::array<unsigned, 3> calls{};
+    auto sender = as_stdexec_sender(
+        batches, 30, 10,
+        [&](auto, auto, auto slot) -> std::expected<void, StarException> {
+            ++calls[slot];
+            if (slot == 1) {
+                workerStarted.release();
+                releaseWorker.acquire();
+            } else if (slot == 0) {
+                workerStarted.acquire();
+                stop.request_stop();
+                releaseWorker.release();
+            }
+            return {};
+        });
+    Observation result;
+    auto operation = stdexec::connect(std::move(sender), Receiver{result, stop.get_token()});
+    stdexec::start(operation);
+    EXPECT_EQ(result.calls, 1u);
+    EXPECT_TRUE(result.stopped);
+    EXPECT_FALSE(result.error);
+    EXPECT_EQ(calls[0], 1u);
+    EXPECT_EQ(calls[1], 1u);
+    EXPECT_EQ(calls[2], 0u);
+    ASSERT_TRUE(runtime.finish());
+
+    ExecutionRuntime failingRuntime("stdexec batch error", 2);
+    SimulationBatches failingBatches(failingRuntime);
+    stdexec::inplace_stop_source failingStop;
+    auto failing = as_stdexec_sender(
+        failingBatches, 30, 10,
+        [&](auto, auto, auto slot) -> std::expected<void, StarException> {
+            if (slot == 0) {
+                failingStop.request_stop();
+                return std::unexpected(StarException("batch failure"));
+            }
+            return {};
+        });
+    Observation failed;
+    auto failedOperation =
+        stdexec::connect(std::move(failing), Receiver{failed, failingStop.get_token()});
+    stdexec::start(failedOperation);
+    EXPECT_EQ(failed.calls, 1u);
+    ASSERT_TRUE(failed.error);
+    EXPECT_EQ(failed.error->what(), StarException("batch failure").what());
+    EXPECT_FALSE(failed.stopped);
+    ASSERT_TRUE(failingRuntime.finish());
 }
 }  // namespace

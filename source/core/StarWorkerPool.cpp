@@ -280,12 +280,17 @@ std::expected<void, StarException> WorkerPool::WorkerThread::run() {
             return {};
         {
             auto work = parent.take_work_();
+            ++parent.runningWorkers_;
             workLock.unlock();
             auto result = work({});
-            if (!result)
+            if (!result) {
+                std::lock_guard lock(parent.workMutex_);
+                --parent.runningWorkers_;
                 return std::unexpected(std::move(result.error()));
+            }
         }
         workLock.lock();
+        --parent.runningWorkers_;
     }
 }
 

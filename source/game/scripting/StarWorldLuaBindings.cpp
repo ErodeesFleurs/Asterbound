@@ -584,12 +584,14 @@ auto const ENTITY_BOUND_MODE_NAMES =
 template <typename EntityT>
 using Selector = std::function<std::expected<bool, StarException>(std::shared_ptr<EntityT> const&)>;
 
-constexpr std::size_t ENTITY_QUERY_BATCH_GRAIN = 32;
+constexpr std::size_t ENTITY_QUERY_BATCH_GRAIN = 64;
+constexpr std::size_t DISTANCE_BATCH_GRAIN = 1024;
 
 struct EntityQueryGeometrySnapshot {
     Vec2F position;
     RectF bounds;
     bool matched = false;
+    float distance = 0;
 };
 
 template <typename EntityT>
@@ -795,6 +797,15 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
         return geometryMatches(snapshotGeometry(*entity));
     };
 
+    auto nearestCenter = [&] {
+        if (lineQuery)
+            return lineQuery->min();
+        if (polyQuery)
+            return polyQuery->center();
+        if (rectQuery)
+            return rectQuery->center();
+        return radiusQuery ? radiusQuery->first : Vec2F{};
+    };
     List<std::shared_ptr<EntityT>> entities;
 
     if (globalQuery) {
@@ -845,6 +856,8 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                 ++kept;
             };
             if (batches.parallel(entities.size(), ENTITY_QUERY_BATCH_GRAIN)) {
+                bool const nearest = order && *order == "nearest";
+                auto const center = nearest ? nearestCenter() : Vec2F{};
                 List<EntityQueryGeometrySnapshot> snapshots;
                 snapshots.reserve(entities.size());
                 for (auto const& entity : entities)
@@ -856,6 +869,9 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                         if (!match)
                             return std::unexpected(std::move(match.error()));
                         snapshots[i].matched = *match;
+                        if (nearest && *match)
+                            snapshots[i].distance =
+                                geometry.diff(snapshots[i].position, center).magnitude();
                     }
                     return {};
                 };
@@ -863,10 +879,21 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                     !result)
                     return std::unexpected(std::move(result.error()));
                 auto current = entities.begin();
+                std::size_t keyCount = 0;
                 for (auto const& snapshot : snapshots) {
-                    if (snapshot.matched)
+                    if (snapshot.matched) {
+                        if (nearest)
+                            snapshots[keyCount++].distance = snapshot.distance;
                         keep(current);
+                    }
                     ++current;
+                }
+                entities.erase(kept, entities.end());
+                if (nearest) {
+                    sort_by_key(entities, [&, index = std::size_t{0}](auto const&) mutable {
+                        return snapshots[index++].distance;
+                    });
+                    order.reset();
                 }
             } else {
                 for (auto it = entities.begin(); it != entities.end(); ++it) {
@@ -876,24 +903,16 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                     if (*match)
                         keep(it);
                 }
+                entities.erase(kept, entities.end());
             }
-            entities.erase(kept, entities.end());
         }
     }
 
     if (order) {
         if (*order == "nearest") {
-            Vec2F nearestPosition;
-            if (lineQuery)
-                nearestPosition = lineQuery->min();
-            else if (polyQuery)
-                nearestPosition = polyQuery->center();
-            else if (rectQuery)
-                nearestPosition = rectQuery->center();
-            else if (radiusQuery)
-                nearestPosition = radiusQuery->first;
+            auto const nearestPosition = nearestCenter();
             auto const orderGeometry = world.geometry();
-            if (!globalQuery && batches.parallel(entities.size(), ENTITY_QUERY_BATCH_GRAIN)) {
+            if (!globalQuery && batches.parallel(entities.size(), DISTANCE_BATCH_GRAIN)) {
                 struct DistanceKey {
                     Vec2F position;
                     float distance;
@@ -909,7 +928,7 @@ entity_query_impl(World& world, LuaEngine& engine, LuaTable const& options,
                             orderGeometry.diff(keys[i].position, nearestPosition).magnitude();
                     return {};
                 };
-                if (auto result = batches.run(keys.size(), ENTITY_QUERY_BATCH_GRAIN, compute);
+                if (auto result = batches.run(keys.size(), DISTANCE_BATCH_GRAIN, compute);
                     !result)
                     return std::unexpected(std::move(result.error()));
                 // The existing key sort reads once in input order and determines tie order.

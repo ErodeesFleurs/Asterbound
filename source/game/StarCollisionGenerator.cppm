@@ -51,6 +51,11 @@ private:
     CollisionKindAccessor accessor_;
     SimulationBatches batches_;
 
+    struct PartitionBlocks {
+        List<CollisionBlock> marching;
+        List<CollisionBlock> platforms;
+    };
+    mutable std::array<PartitionBlocks, SimulationBatches::MAX_PARTITIONS> partitions_;
     mutable Vec2I bufferCorner_;
     mutable MultiArray<CollisionKind, 2> collisionBuffer_;
 };

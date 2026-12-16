@@ -17,7 +17,7 @@ void append_block(List<CollisionBlock>& output, Vec2I const& space, CollisionKin
     output.emplace_back(kind, space, std::move(poly), bounds);
 }
 
-constexpr std::size_t COLLISION_PARTITION_GRAIN = 64;
+constexpr std::size_t COLLISION_PARTITION_GRAIN = 768;
 
 std::size_t cell_count(RectI const& region) {
     return static_cast<std::size_t>(region.width()) * static_cast<std::size_t>(region.height());
@@ -64,17 +64,15 @@ CollisionGenerator::get_blocks(RectI const& region) const {
         return list;
     }
 
-    struct PartitionBlocks {
-        List<CollisionBlock> marching;
-        List<CollisionBlock> platforms;
-    };
-    auto const slotCount = SimulationBatches::partition_count(count, COLLISION_PARTITION_GRAIN);
-    List<PartitionBlocks> partitions(slotCount);
+    auto partitions = std::span(partitions_).first(
+        SimulationBatches::partition_count(count, COLLISION_PARTITION_GRAIN));
     auto ran = batches_.run(
         count, COLLISION_PARTITION_GRAIN,
         [&](std::size_t first, std::size_t last,
             std::size_t slot) -> std::expected<void, StarException> {
             auto& partition = partitions[slot];
+            partition.marching.clear();
+            partition.platforms.clear();
             append_marching_squares_(partition.marching, region, first, last);
             append_platforms_(partition.platforms, region, first, last);
             return {};

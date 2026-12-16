@@ -4,6 +4,9 @@ import std;
 import star.performance_benchmarks;
 import star.movement_controller;
 import star.collision_block;
+import star.collision_generator;
+import star.simulation_batches;
+import star.root;
 import star.physics_entity;
 import star.poly;
 import star.rect;
@@ -322,6 +325,27 @@ struct MovementCollisionBenchmarkAccess {
 
 std::expected<void, StarException>
 register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) {
+    for (bool parallel : {false, true}) {
+        benchmark::RegisterBenchmark(parallel ? "CollisionBatch/Adaptive" : "CollisionBatch/Serial",
+                                     [&session, parallel](benchmark::State& state) {
+            CollisionGenerator generator;
+            generator.init([](int x, int y) -> std::expected<CollisionKind, StarException> {
+                auto value = (x * 13 + y * 7) & 15;
+                return value < 6 ? CollisionKind::Block :
+                       value < 8 ? CollisionKind::Platform : CollisionKind::None;
+            }, parallel ? session.root.simulation_batches() : SimulationBatches{});
+            int side = static_cast<int>(state.range(0));
+            RectI region(0, 0, side, side);
+            for (auto _ : state) {
+                auto blocks = generator.get_blocks(region);
+                if (!blocks) {
+                    session.fail(state, blocks.error());
+                    break;
+                }
+                benchmark::DoNotOptimize(*blocks);
+            }
+        })->Arg(16)->Arg(32)->Arg(64)->UseRealTime();
+    }
     for (bool stop : {false, true}) {
         benchmark::RegisterBenchmark(stop ? "GridRay/FirstCellStop" : "GridRay/EmptyVisitorLong",
                                      [stop, &session](benchmark::State& state) {

@@ -760,6 +760,12 @@ private:
         processingLimits_;
 
     HashSet<Vec2I> damagedBlocks_;
+    struct Repair {
+        MaterialId material;
+        ModId mod;
+        std::expected<TileDamageStatus, StarException> status;
+    };
+    std::vector<Repair> repairScratch_;
     std::shared_ptr<DamageManager> damageManager_;
     WireProcessor wireProcessor_;
     WorldScripts scripts_;

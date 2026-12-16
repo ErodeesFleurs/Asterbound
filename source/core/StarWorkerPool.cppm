@@ -128,6 +128,7 @@ private:
 
 class WorkerPool {
     friend class WorkerScheduler;
+    friend class SimulationBatches;
 public:
     // A queue-only pool can execute accepted jobs synchronously in finish().
     WorkerPool(String name);
@@ -167,6 +168,25 @@ private:
     // the adapter itself can fail at the queue boundary.
     using QueuedWork = UniqueFunction<void(std::optional<StarException>)>;
     void queue_work_(QueuedWork work);
+    // Reserve only idle lanes. Publish all jobs under one lock, so a second
+    // world accounts for them even before the workers wake up.
+    template <typename Run>
+    std::size_t admit_batch_(std::size_t requested, Run& run) {
+        std::unique_lock lock(workMutex_);
+        auto occupied = runningWorkers_ + pendingWork_.size();
+        if (!acceptingWork_ || occupied >= workerThreads_.size())
+            return 0;
+        auto lanes = std::min(requested, workerThreads_.size() - occupied);
+        for (std::size_t i = 0; i < lanes; ++i) {
+            pendingWork_.emplace_back([&run, i, lanes](std::optional<StarException> error) {
+                run(i, lanes, std::move(error));
+            });
+        }
+        lock.unlock();
+        for (std::size_t i = 0; i < lanes; ++i)
+            workCondition_.notify_one();
+        return lanes;
+    }
     template <typename ResultType, std::derived_from<worker_pool_detail::CompletionState> State,
               worker_task_for<ResultType> Callable>
     std::shared_ptr<State> submit_(Callable&& callable);
@@ -196,6 +216,7 @@ private:
     mutable std::mutex workMutex_;
     std::condition_variable workCondition_;
     std::deque<QueuedWork> pendingWork_;
+    std::size_t runningWorkers_ = 0;
     bool acceptingWork_ = true;
 };
 

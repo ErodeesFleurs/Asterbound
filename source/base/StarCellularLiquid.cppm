@@ -15,6 +15,113 @@ import star.algorithm;
 import star.simulation_batches;
 namespace Star {
 
+namespace liquid_pressure_detail {
+
+using Float4 = float __attribute__((vector_size(16)));
+using Int4 = std::int32_t __attribute__((vector_size(16)));
+
+static_assert(sizeof(float) == sizeof(std::int32_t) && sizeof(Float4) == 16 &&
+              sizeof(Int4) == 16);
+
+inline Int4 int4(std::int32_t value) noexcept {
+    return Int4{value, value, value, value};
+}
+
+// Order by the IEEE-754 numeric value, with -0 and +0 equivalent, while keeping
+// the first operand for NaN and equal inputs like ordered std::min/std::max.
+// Integer keys keep fast-math from replacing these selects with minss/minps,
+// whose unordered operand semantics differ.
+template <bool MAX>
+inline Int4 ordered_bits(Int4 a, Int4 b) noexcept {
+    Int4 const magnitudeMask = int4(0x7fffffff);
+    Int4 const infinityMagnitude = int4(0x7f800000);
+    Int4 const zero = int4(0);
+    Int4 const magA = a & magnitudeMask;
+    Int4 const magB = b & magnitudeMask;
+    Int4 const signA = a < zero;
+    Int4 const signB = b < zero;
+    Int4 const keyA = (magA ^ signA) - signA;
+    Int4 const keyB = (magB ^ signB) - signB;
+    Int4 const unordered = (magA > infinityMagnitude) | (magB > infinityMagnitude);
+    Int4 const less = [&]() noexcept {
+        if constexpr (MAX)
+            return keyA < keyB;
+        else
+            return keyB < keyA;
+    }();
+    Int4 const second = less & ~unordered;
+    return a ^ ((a ^ b) & second);
+}
+
+template <bool MAX>
+inline std::uint32_t ordered_bits(std::uint32_t a, std::uint32_t b) noexcept {
+    constexpr std::uint32_t MAGNITUDE_MASK = 0x7fffffffu;
+    constexpr std::uint32_t INFINITY_MAGNITUDE = 0x7f800000u;
+    constexpr std::uint32_t SIGN_BIT = 0x80000000u;
+    auto const magA = a & MAGNITUDE_MASK;
+    auto const magB = b & MAGNITUDE_MASK;
+    if (magA > INFINITY_MAGNITUDE || magB > INFINITY_MAGNITUDE)
+        return a;
+    auto const key = [](std::uint32_t bits, std::uint32_t magnitude) noexcept {
+        return (bits & SIGN_BIT) ? -static_cast<std::int32_t>(magnitude)
+                                 : static_cast<std::int32_t>(magnitude);
+    };
+    auto const keyA = key(a, magA);
+    auto const keyB = key(b, magB);
+    bool second = false;
+    if constexpr (MAX)
+        second = keyA < keyB;
+    else
+        second = keyB < keyA;
+    return second ? b : a;
+}
+
+inline float ordered_min(float a, float b) noexcept {
+    return std::bit_cast<float>(ordered_bits<false>(std::bit_cast<std::uint32_t>(a),
+                                                    std::bit_cast<std::uint32_t>(b)));
+}
+
+inline float ordered_max(float a, float b) noexcept {
+    return std::bit_cast<float>(ordered_bits<true>(std::bit_cast<std::uint32_t>(a),
+                                                   std::bit_cast<std::uint32_t>(b)));
+}
+
+inline Int4 load_bits(float const* source) noexcept {
+    Int4 result;
+    std::memcpy(&result, source, sizeof(result));
+    return result;
+}
+
+inline Int4 load_bits(std::int32_t const* source) noexcept {
+    Int4 result;
+    std::memcpy(&result, source, sizeof(result));
+    return result;
+}
+
+inline void store_bits(float* destination, Int4 value) noexcept {
+    std::memcpy(destination, &value, sizeof(value));
+}
+
+inline Float4 load_floats(float const* source) noexcept {
+    Float4 result;
+    std::memcpy(&result, source, sizeof(result));
+    return result;
+}
+
+inline Float4 floats_of(Int4 bits) noexcept {
+    Float4 result;
+    std::memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+inline Int4 bits_of(Float4 floats) noexcept {
+    Int4 result;
+    std::memcpy(&result, &floats, sizeof(result));
+    return result;
+}
+
+}  // namespace liquid_pressure_detail
+
 struct CellularLiquidCollisionCell {};
 
 template <typename T>
@@ -90,7 +197,7 @@ public:
                      std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld);
     LiquidCellEngine(std::uint64_t randomSeed, LiquidCellEngineParameters parameters,
                      std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld,
-                     SimulationBatches batches);
+                     SimulationBatches batches, std::size_t pressureGrain = 16384);
 
     // Replace the rules between steps, retaining the simulation clock, random
     // stream and active queues. Removed liquid IDs revert to the default rate.
@@ -169,14 +276,38 @@ private:
     }
 
     enum class PressurePhase { Apply, Limit };
-    struct PressureSample {
-        std::size_t index;
-        float pressure;
-        float level;
-        float head;
-        bool open;
+    // Reused contiguous SoA scratch: full-vector lanes load without repacking,
+    // and the scalar tail stays autovectorizable on targets without a fast path.
+    struct PressureScratch {
+        std::vector<std::size_t> indices;
+        std::vector<float> pressures;
+        std::vector<float> levels;
+        std::vector<float> heads;
+        std::vector<std::int32_t> openMasks;
+
+        void clear() noexcept {
+            indices.clear();
+            pressures.clear();
+            levels.clear();
+            heads.clear();
+            openMasks.clear();
+        }
+
+        void reserve(std::size_t count) {
+            indices.reserve(count);
+            pressures.reserve(count);
+            levels.reserve(count);
+            heads.reserve(count);
+            openMasks.reserve(count);
+        }
     };
-    std::vector<PressureSample> pressureSamples_;
+    PressureScratch pressureScratch_;
+    template <PressurePhase phase>
+    static float compute_pressure_value_(float pressure, float level, float head,
+                                         bool open) noexcept;
+    template <PressurePhase phase>
+    static void compute_pressure_range_(PressureScratch& scratch, std::size_t first,
+                                        std::size_t last) noexcept;
     template <PressurePhase phase>
     [[nodiscard]] std::expected<void, StarException> pressure_phase_();
     [[nodiscard]] std::expected<void, StarException> spread_pressure_();
@@ -199,7 +330,9 @@ private:
     void transfer_level_(float amount, WorkingCellState& source, WorkingCellState& dest);
     void set_level_(float level, WorkingCellState& cell);
 
-    static constexpr std::size_t PARALLEL_GRAIN = 128;
+    // Gathering and publishing pressure samples costs more than the arithmetic
+    // for small basins. Keep this separate from the liquid processing budget.
+    std::size_t pressureGrain_;
 
     RandomSource random_;
     LiquidCellEngineParameters engineParameters_;
@@ -262,8 +395,10 @@ LiquidCellEngine<LiquidId>::LiquidCellEngine(
 template <liquid_id_type LiquidId>
 LiquidCellEngine<LiquidId>::LiquidCellEngine(
     std::uint64_t randomSeed, LiquidCellEngineParameters parameters,
-    std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld, SimulationBatches batches)
-    : random_(randomSeed),
+    std::shared_ptr<CellularLiquidWorld<LiquidId>> cellWorld, SimulationBatches batches,
+    std::size_t pressureGrain)
+    : pressureGrain_(pressureGrain),
+      random_(randomSeed),
       engineParameters_(parameters),
       cellWorld_(std::move(cellWorld)),
       batches_(batches) {}
@@ -436,69 +571,133 @@ template <liquid_id_type LiquidId>
 
 template <liquid_id_type LiquidId>
 template <typename LiquidCellEngine<LiquidId>::PressurePhase phase>
+float LiquidCellEngine<LiquidId>::compute_pressure_value_(float pressure, float level, float head,
+                                                          bool open) noexcept {
+    using namespace liquid_pressure_detail;
+    float const clamped = ordered_min(level, 1.0f);
+    if constexpr (phase == PressurePhase::Apply)
+        return ordered_max(pressure, head + clamped);
+    else
+        return open ? clamped : ordered_max(pressure, clamped);
+}
+
+template <liquid_id_type LiquidId>
+template <typename LiquidCellEngine<LiquidId>::PressurePhase phase>
+void LiquidCellEngine<LiquidId>::compute_pressure_range_(PressureScratch& scratch,
+                                                         std::size_t first,
+                                                         std::size_t last) noexcept {
+    using namespace liquid_pressure_detail;
+    constexpr std::size_t LANES = 4;
+    auto* pressures = scratch.pressures.data();
+    auto const* levels = scratch.levels.data();
+    Int4 const one = int4(0x3f800000);
+    std::size_t i = first;
+    if constexpr (phase == PressurePhase::Apply) {
+        auto const* heads = scratch.heads.data();
+        for (; last - i >= LANES; i += LANES) {
+            Int4 const clamped = ordered_bits<false>(load_bits(levels + i), one);
+            Float4 const raised = load_floats(heads + i) + floats_of(clamped);
+            store_bits(pressures + i,
+                       ordered_bits<true>(load_bits(pressures + i), bits_of(raised)));
+        }
+        for (; i < last; ++i)
+            pressures[i] =
+                compute_pressure_value_<phase>(pressures[i], levels[i], heads[i], false);
+    } else {
+        auto const* openMasks = scratch.openMasks.data();
+        for (; last - i >= LANES; i += LANES) {
+            Int4 const clamped = ordered_bits<false>(load_bits(levels + i), one);
+            Int4 const raised = ordered_bits<true>(load_bits(pressures + i), clamped);
+            Int4 const open = load_bits(openMasks + i);
+            store_bits(pressures + i, raised ^ ((raised ^ clamped) & open));
+        }
+        for (; i < last; ++i)
+            pressures[i] = compute_pressure_value_<phase>(pressures[i], levels[i], 0.0f,
+                                                          openMasks[i] != 0);
+    }
+}
+
+template <liquid_id_type LiquidId>
+template <typename LiquidCellEngine<LiquidId>::PressurePhase phase>
 std::expected<void, StarException> LiquidCellEngine<LiquidId>::pressure_phase_() {
     constexpr bool APPLY = phase == PressurePhase::Apply;
-    auto compute = [](PressureSample& sample) {
-        float const level = std::min(sample.level, 1.0f);
-        if constexpr (APPLY)
-            sample.pressure = std::max(sample.pressure, sample.head + level);
-        else
-            sample.pressure = sample.open ? level : std::max(sample.pressure, level);
-    };
-
-    auto& samples = pressureSamples_;
-    samples.clear();
+    auto& scratch = pressureScratch_;
+    scratch.clear();
     auto const count = currentActiveCells_.size();
-    bool const parallel = batches_.parallel(count, PARALLEL_GRAIN);
+    bool const parallel = batches_.parallel(count, pressureGrain_);
     if (parallel)
-        samples.reserve(count);
+        scratch.reserve(count);
     auto flush = [&]() -> std::expected<void, StarException> {
-        auto result = batches_.run(samples.size(), PARALLEL_GRAIN,
-                                   [&](std::size_t first, std::size_t last, std::size_t)
-                                       -> std::expected<void, StarException> {
-                                       for (auto i = first; i < last; ++i)
-                                           compute(samples[i]);
-                                       return {};
-                                   });
-        if (!result)
-            return result;
-        for (auto const& sample : samples)
-            set_pressure_(sample.pressure, currentActiveCells_[sample.index].get());
-        samples.clear();
+        if (!scratch.pressures.empty()) {
+            auto result = batches_.run(
+                scratch.pressures.size(), pressureGrain_,
+                [&](std::size_t first, std::size_t last,
+                    std::size_t) -> std::expected<void, StarException> {
+                    compute_pressure_range_<phase>(scratch, first, last);
+                    return {};
+                });
+            if (!result)
+                return result;
+            for (std::size_t sample = 0; sample < scratch.pressures.size(); ++sample)
+                set_pressure_(scratch.pressures[sample],
+                              currentActiveCells_[scratch.indices[sample]].get());
+        }
+        scratch.clear();
         return {};
     };
 
     for (std::size_t i = 0; i < count; ++i) {
         auto& cell = currentActiveCells_[i].get();
-        if (APPLY && (!cell.liquid || cell.sourceCell))
-            continue;
-        auto top = adjacent_cell_(cell, Adjacency::Top);
-        if (!top) {
-            if (auto prefix = flush(); !prefix)
-                return prefix;
-            return std::unexpected(std::move(top.error()));
-        }
-        PressureSample sample{i, cell.pressure, cell.level, 0.f, false};
         if constexpr (APPLY) {
+            if (!cell.liquid || cell.sourceCell)
+                continue;
+            auto top = adjacent_cell_(cell, Adjacency::Top);
+            if (!top) {
+                if (auto prefix = flush(); !prefix)
+                    return prefix;
+                return std::unexpected(std::move(top.error()));
+            }
             if (!*top || cell.liquid != (*top)->get().liquid)
                 continue;
             auto const& above = (*top)->get();
             // Active cells are sorted bottom-up. A custom vertical wrap can
             // point back into the prefix, whose pressure must be visible first.
-            if (above.position[1] <= cell.position[1] && !samples.empty()) {
+            if (above.position[1] <= cell.position[1] && !scratch.pressures.empty()) {
                 if (auto prefix = flush(); !prefix)
                     return prefix;
             }
-            sample.level = above.level;
-            sample.head = above.pressure;
+            if (parallel) {
+                scratch.indices.push_back(i);
+                scratch.pressures.push_back(cell.pressure);
+                scratch.levels.push_back(above.level);
+                scratch.heads.push_back(above.pressure);
+            } else {
+                set_pressure_(compute_pressure_value_<phase>(
+                                  cell.pressure, above.level, above.pressure, false),
+                              cell);
+            }
         } else {
-            sample.open = *top && !(*top)->get().liquid;
-        }
-        if (parallel) {
-            samples.push_back(sample);
-        } else {
-            compute(sample);
-            set_pressure_(sample.pressure, cell);
+            auto top = adjacent_cell_(cell, Adjacency::Top);
+            if (!top) {
+                if (auto prefix = flush(); !prefix)
+                    return prefix;
+                return std::unexpected(std::move(top.error()));
+            }
+            bool const open = *top && !(*top)->get().liquid;
+            // set_pressure_ ignores source and empty cells; retain the top read
+            // above for identical error timing without queueing a dead sample.
+            if (!cell.liquid || cell.sourceCell)
+                continue;
+            if (parallel) {
+                scratch.indices.push_back(i);
+                scratch.pressures.push_back(cell.pressure);
+                scratch.levels.push_back(cell.level);
+                scratch.openMasks.push_back(open ? -1 : 0);
+            } else {
+                set_pressure_(compute_pressure_value_<phase>(cell.pressure, cell.level, 0.0f,
+                                                              open),
+                              cell);
+            }
         }
     }
     return flush();

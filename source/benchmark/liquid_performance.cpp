@@ -9,6 +9,7 @@ import star.list;
 import star.performance_benchmarks;
 import star.rect;
 import star.root;
+import star.simulation_batches;
 import star.vector;
 
 namespace Star {
@@ -100,10 +101,13 @@ public:
 };
 
 struct LiquidRun {
+    // Empty batches select the serial engine path; production Root::simulation_batches()
+    // enables the owner/worker lanes without changing the fixture or oracle.
     LiquidRun(LiquidScenario scenario, LiquidCellEngineParameters parameters, LiquidId water,
-              LiquidId lava)
+              LiquidId lava, SimulationBatches batches = {})
         : basin(std::make_shared<PerformanceLiquidBasin>(scenario.width, scenario.height)),
-          engine(0x43bd159, parameters, basin) {
+          // Force the parallel candidate even below the production crossover.
+          engine(0x43bd159, parameters, basin, batches, 128) {
         for (int y = 0; y < scenario.height; ++y) {
             for (int x = 0; x < scenario.width; ++x) {
                 auto liquid = scenario.multipleLiquids && x >= scenario.width / 2 ? lava : water;
@@ -165,6 +169,33 @@ struct LiquidRun {
     LiquidCellEngine<LiquidId> engine;
 };
 
+struct LiquidOracle {
+    double initialMass;
+    std::size_t initialActive;
+    std::uint64_t digest;
+    std::size_t activeAfter;
+};
+
+std::expected<LiquidOracle, StarException>
+make_liquid_oracle(LiquidScenario const& scenario, LiquidCellEngineParameters const& parameters,
+                   LiquidId water, LiquidId lava) {
+    LiquidRun reference(scenario, parameters, water, lava);
+    auto prepared = reference.prepare(scenario, lava);
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
+    auto initialMass = reference.basin->mass();
+    auto initialActive = reference.engine.active_cells();
+    auto updated = reference.engine.update();
+    if (!updated)
+        return std::unexpected(std::move(updated.error()));
+    auto expectedDigest = reference.digest();
+    auto expectedActive = reference.engine.active_cells();
+    if (std::abs(reference.basin->mass() - initialMass) > initialMass * 0.000001)
+        return std::unexpected(
+            StarException("Liquid benchmark reference did not conserve mass"));
+    return LiquidOracle{initialMass, initialActive, expectedDigest, expectedActive};
+}
+
 }  // namespace
 
 std::expected<void, StarException>
@@ -181,6 +212,52 @@ register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
     auto parameters = (*database)->liquid_engine_parameters();
     // Closed-basin mass conservation includes arbitrarily small residual levels.
     parameters.minimumLiquidLevel = 0;
+    auto registerCase = [&](std::string_view name, LiquidScenario scenario, bool parallel,
+                            LiquidOracle oracle) {
+        auto batches = parallel ? session.root.simulation_batches() : SimulationBatches{};
+        benchmark::RegisterBenchmark(
+            name.data(), [&session, scenario, parameters, water = *water, lava = *lava, oracle,
+                          batches](benchmark::State& state) {
+                for (auto _ : state) {
+                    state.PauseTiming();
+                    {
+                        LiquidRun run(scenario, parameters, water, lava, batches);
+                        auto prepared = run.prepare(scenario, lava);
+                        if (!prepared) {
+                            session.fail(state, prepared.error());
+                            break;
+                        }
+                        state.ResumeTiming();
+                        auto updated = run.engine.update();
+                        benchmark::DoNotOptimize(updated.has_value());
+                        state.PauseTiming();
+                        if (!updated) {
+                            session.fail(state, updated.error());
+                            break;
+                        }
+                        if (run.digest() != oracle.digest ||
+                            run.engine.active_cells() != oracle.activeAfter ||
+                            std::abs(run.basin->mass() - oracle.initialMass) >
+                                oracle.initialMass * 0.000001) {
+                            session.fail(
+                                state, "Liquid benchmark changed selected cells, callback "
+                                       "order, output or mass");
+                            break;
+                        }
+                    }
+                    state.ResumeTiming();
+                }
+                // Exact split counters survive JSON's double representation and permit
+                // comparison of production state, active selection and callback order A/B.
+                state.counters["digest_hi"] =
+                    static_cast<std::uint32_t>(oracle.digest >> 32);
+                state.counters["digest_lo"] = static_cast<std::uint32_t>(oracle.digest);
+                state.counters["active_after"] = oracle.activeAfter;
+                state.counters["active_before"] = oracle.initialActive;
+                state.counters["mass_before"] = oracle.initialMass;
+            })->UseRealTime();
+    };
+
     for (auto scenario :
          {LiquidScenario{"Liquid/LowBudget/16384", 256, 64, 8, false, false, false},
           LiquidScenario{"Liquid/LowBudget/65536", 1024, 64, 8, false, false, false},
@@ -190,61 +267,23 @@ register_liquid_performance_benchmarks(PerformanceBenchmarkSession& session) {
           LiquidScenario{"Liquid/MultipleLiquids/32768", 512, 64, 8, true, true, false},
           LiquidScenario{"Liquid/ReadRecovery/16384", 256, 64, 8, true, false, true},
           LiquidScenario{"Liquid/FullPressure/4096", 128, 32, {}, false, false, false}}) {
-        LiquidRun reference(scenario, parameters, *water, *lava);
-        auto prepared = reference.prepare(scenario, *lava);
-        if (!prepared)
-            return std::unexpected(std::move(prepared.error()));
-        auto initialMass = reference.basin->mass();
-        auto initialActive = reference.engine.active_cells();
-        auto updated = reference.engine.update();
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
-        auto expectedDigest = reference.digest();
-        auto expectedActive = reference.engine.active_cells();
-        if (std::abs(reference.basin->mass() - initialMass) > initialMass * 0.000001)
-            return std::unexpected(
-                StarException("Liquid benchmark reference did not conserve mass"));
-
-        benchmark::RegisterBenchmark(scenario.name.data(), [&session, scenario, parameters,
-                                                            water = *water, lava = *lava,
-                                                            initialMass, initialActive,
-                                                            expectedDigest, expectedActive](
-                                                               benchmark::State& state) {
-            for (auto _ : state) {
-                state.PauseTiming();
-                {
-                    LiquidRun run(scenario, parameters, water, lava);
-                    auto prepared = run.prepare(scenario, lava);
-                    if (!prepared) {
-                        session.fail(state, prepared.error());
-                        break;
-                    }
-                    state.ResumeTiming();
-                    auto updated = run.engine.update();
-                    benchmark::DoNotOptimize(updated.has_value());
-                    state.PauseTiming();
-                    if (!updated) {
-                        session.fail(state, updated.error());
-                        break;
-                    }
-                    if (run.digest() != expectedDigest ||
-                        run.engine.active_cells() != expectedActive ||
-                        std::abs(run.basin->mass() - initialMass) > initialMass * 0.000001) {
-                        session.fail(state, "Liquid benchmark changed selected cells, callback "
-                                            "order, output or mass");
-                        break;
-                    }
-                }
-                state.ResumeTiming();
-            }
-            // Exact split counters survive JSON's double representation and permit
-            // comparison of production state, active selection and callback order A/B.
-            state.counters["digest_hi"] = static_cast<std::uint32_t>(expectedDigest >> 32);
-            state.counters["digest_lo"] = static_cast<std::uint32_t>(expectedDigest);
-            state.counters["active_after"] = expectedActive;
-            state.counters["active_before"] = initialActive;
-            state.counters["mass_before"] = initialMass;
-        });
+        auto oracle = make_liquid_oracle(scenario, parameters, *water, *lava);
+        if (!oracle)
+            return std::unexpected(std::move(oracle.error()));
+        registerCase(scenario.name, scenario, false, *oracle);
+    }
+    for (auto [scenario, serialName, parallelName] :
+         {std::tuple{LiquidScenario{"", 128, 32, {}, false, false, false},
+                     std::string_view{"Liquid/Serial/FullPressure/4096"},
+                     std::string_view{"Liquid/Parallel/FullPressure/4096"}},
+          std::tuple{LiquidScenario{"", 256, 64, {}, false, false, false},
+                     std::string_view{"Liquid/Serial/FullPressure/16384"},
+                     std::string_view{"Liquid/Parallel/FullPressure/16384"}}}) {
+        auto oracle = make_liquid_oracle(scenario, parameters, *water, *lava);
+        if (!oracle)
+            return std::unexpected(std::move(oracle.error()));
+        registerCase(serialName, scenario, false, *oracle);
+        registerCase(parallelName, scenario, true, *oracle);
     }
     return {};
 }

@@ -33,9 +33,36 @@ TEST(SimulationBatches, CoversUnevenRangesAndRunsNestedWorkOnSingleWorker) {
     ASSERT_TRUE(result) << result.error().what();
     EXPECT_EQ(threads[0], owner);
     EXPECT_NE(threads[1], owner);
-    EXPECT_EQ(threads[1], threads[2]);
+    EXPECT_TRUE(threads[2] == threads[1] || threads[2] == owner);
     for (unsigned i = 0; i < values.size(); ++i)
         EXPECT_EQ(values[i], i < 13 ? 1u : i < 25 ? 2u : 3u);
+}
+
+TEST(SimulationBatches, SaturatedPoolUsesCallerWithoutWaitingForUnrelatedWork) {
+    ExecutionRuntime runtime("busy", 1);
+    auto pool = runtime.workers();
+    ASSERT_TRUE(pool);
+    std::binary_semaphore busy{0}, release{0};
+    auto occupied = pool->get().add_work([&]() -> std::expected<void, StarException> {
+        busy.release();
+        if (!release.try_acquire_for(std::chrono::seconds(5)))
+            return std::unexpected(StarException("batch blocked behind occupied lane"));
+        return {};
+    });
+    busy.acquire();
+    auto owner = std::this_thread::get_id();
+    std::array<unsigned, 8> counts{};
+    auto done = SimulationBatches(runtime).run(1024, 128, [&](auto first, auto last, auto slot)
+                                                  -> std::expected<void, StarException> {
+        if (std::this_thread::get_id() != owner)
+            return std::unexpected(StarException("expected owner execution"));
+        counts[slot] = static_cast<unsigned>(last - first);
+        return {};
+    });
+    release.release();
+    ASSERT_TRUE(occupied.finish());
+    ASSERT_TRUE(done);
+    EXPECT_TRUE(std::ranges::all_of(counts, [](auto n) { return n == 128; }));
 }
 
 TEST(SimulationBatches, DrainsBorrowedWorkAndReturnsFirstLogicalFailure) {
