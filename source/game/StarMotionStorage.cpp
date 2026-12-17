@@ -25,16 +25,22 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
                                                         WorldGeometry const& geometry) {
     reusedPredictions_ = 0;
     acceptedPredictions_ = 0;
-    directCommits_ = 0;
+    auto const moving = std::exchange(directCommits_, 0);
     // Avoid staging a world of non-projectile controllers just to compute
     // their step counts. An empty executor explicitly selects scalar motion.
     if (!worth_staging_() || !batches.parallel(flights_.size(), 512)) {
+        trackChanges_ = false;
         predictions_.clear();
         return {};
     }
     Performance::Span planning(Performance::Metric::MotionPlan);
-    bool sameStep = !predictions_.empty() && predictionGeometry_ == geometry &&
-                    std::bit_cast<std::uint32_t>(predictionDt_) == std::bit_cast<std::uint32_t>(dt);
+    // Direct commits are already counted by the owner. Above the sparse
+    // crossover stop recording dirty bits. Re-enter through a full rebuild
+    // so changes during the untracked interval cannot look like cache hits.
+    bool const tracked = std::exchange(trackChanges_, moving <= rows_.size() / 4);
+    bool const sameStep = tracked && trackChanges_ && !predictions_.empty() &&
+                          predictionGeometry_ == geometry &&
+                          std::bit_cast<std::uint32_t>(predictionDt_) == std::bit_cast<std::uint32_t>(dt);
     predictions_.resize(rows_.size());
     predictionDt_ = dt;
     predictionGeometry_ = geometry;
@@ -42,8 +48,14 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     // callbacks and lifetime remain live on every owner's original turn.
     std::size_t active = 0;
     if (sameStep) {
-        for (auto const& word : activity_)
+        for (auto const& word : activity_) {
             active += std::popcount(word.changed | word.accelerated);
+            if (active > rows_.size() / 4) {
+                // Do not infer sustained motion from a burst of contact
+                // publication on the first update of a stationary world.
+                break;
+            }
+        }
         if (active <= rows_.size() / 4) {
             reusedPredictions_ = rows_.size() - active;
             for (std::size_t w = 0; w < activity_.size() && active; ++w) {
@@ -61,8 +73,9 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
             return {};
         }
     }
-    for (auto& word : activity_)
-        word.changed = 0;
+    if (trackChanges_)
+        for (auto& word : activity_)
+            word.changed = 0;
     // Sample a bounded number of strata, not the entire column. One unusual
     // projectile must not turn a mostly coasting world into eight jobs.
     std::size_t grain = 8192;
@@ -267,7 +280,8 @@ void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
 void MotionStorage::track_(std::uint32_t i) {
     auto& word = activity_[i / 64];
     auto bit = bit_(i);
-    word.changed |= bit;
+    if (trackChanges_)
+        word.changed |= bit;
     auto const& row = rows_[i];
     if (row.owner.get().boundsDirty_) {
         word.bounds |= bit;

@@ -92,12 +92,16 @@ bool matches_capability(std::uint8_t mask, EntityMap::Capability required) {
     return required == EntityMap::Capability::Any || (mask & std::to_underlying(required));
 }
 
+bool valid_spatial_bounds(RectF const& rect) {
+    auto finite = classify_finite(rect.x_min(), rect.x_max(), rect.y_min(), rect.y_max());
+    return std::ranges::all_of(finite, std::identity{}) && !rect.is_negative();
+}
+
 std::expected<StaticList<RectF, 2>, StarException>
 split_entity_bounds(WorldGeometry const& geometry, RectF const& rect) {
     if (rect.is_null())
         return StaticList<RectF, 2>::create({rect});
-    auto finite = classify_finite(rect.x_min(), rect.x_max(), rect.y_min(), rect.y_max());
-    if (!std::ranges::all_of(finite, std::identity{}) || rect.is_negative())
+    if (!valid_spatial_bounds(rect))
         return std::unexpected(EntityMapException("Invalid spatial bounds"));
 
     auto width = static_cast<float>(geometry.width());
@@ -690,8 +694,6 @@ std::expected<void, StarException> EntityMap::collect_region_(
     auto rects = closed_query_bounds(bounds);
     if (!rects)
         return std::unexpected(std::move(rects.error()));
-    if (bounds.is_null() || (required == Capability::Physics && !physicsSources_))
-        return {};
 
     // Moving perception windows: retain the overlap, querying only exposed strips.
     // Work in closed canonical pieces so crossing the seam never loses an endpoint.
@@ -761,6 +763,14 @@ template <typename Filter>
 std::expected<bool, StarException> EntityMap::visit_region_(RectF const& bounds,
                                                            Filter const& filter,
                                                            Capability required) const {
+    if (bounds.is_null())
+        return false;
+    if (required == Capability::Physics && !physicsSources_) {
+        // Preserve query errors even when no spatial scan is necessary.
+        if (!valid_spatial_bounds(bounds))
+            return std::unexpected(EntityMapException("Invalid spatial bounds"));
+        return false;
+    }
     // Each traversal owns its snapshot: nested selectors may replace the cache.
     RegionHits hits;
     if (auto collected = collect_region_(bounds, required, hits); !collected)

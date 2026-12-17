@@ -97,6 +97,7 @@ class MotionStorage {
         mutable std::uint64_t bounds = 0;
     };
     std::vector<Activity> activity_;
+    bool trackChanges_ = false;
     static constexpr std::uint64_t bit_(std::size_t i) {
         return std::uint64_t{1} << (i % 64);
     }
@@ -216,15 +217,15 @@ class MotionRow {
     bool boundsDirty_ = true;
 
     void changed_(MotionChange change) {
-        if (change == MotionChange::Rotation || change == MotionChange::Shape)
+        bool const geometry = change == MotionChange::Rotation || change == MotionChange::Shape;
+        if (geometry)
             boundsDirty_ = true;
         if (location_.index() == 1) {
             auto& row = std::get<Bound>(location_);
-            auto& activity = row.storage.activity_[row.index / 64];
-            auto bit = MotionStorage::bit_(row.index);
-            activity.changed |= bit;
-            if (boundsDirty_) {
-                activity.bounds |= bit;
+            if (row.storage.trackChanges_)
+                row.storage.activity_[row.index / 64].changed |= MotionStorage::bit_(row.index);
+            if (geometry) {
+                row.storage.activity_[row.index / 64].bounds |= MotionStorage::bit_(row.index);
                 row.storage.dirtyBounds_ = true;
             }
             auto& revision = row.storage.revisions_[row.index];

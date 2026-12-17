@@ -1689,7 +1689,35 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
             return std::unexpected(std::move(result174.error()));
         liquidEngine_->set_processing_limit(std::move(*result174));
         liquidEngine_->set_no_processing_limit_regions(std::move(clientMonitoringRegions));
-        auto result175 = liquidEngine_->update();
+        // update() pins content and refreshes physics before advancing the
+        // world. Read live tiles after flow callbacks, caching only material
+        // properties for this scan, never tile contents or failed lookups.
+        struct ActivationReader {
+            WorldServer& world;
+            WorldGeometry geometry;
+            std::optional<MaterialId> previous{};
+            bool blocked = false;
+
+            Vec2I unique_location(Vec2I p) const {
+                return unsigned(p[0]) < geometry.width() ? p : geometry.xwrap(p);
+            }
+
+            std::expected<std::optional<LiquidId>, StarException> liquid(Vec2I p) {
+                auto const& tile = world.worldState_.tiles->tile(p);
+                if (previous != tile.foreground) {
+                    auto result = world.physicsMaterials_->blocks_liquid_flow(tile.foreground);
+                    if (!result)
+                        return std::unexpected(std::move(result.error()));
+                    previous = tile.foreground;
+                    blocked = *result;
+                }
+                if (blocked || (!tile.liquid.source && tile.liquid.liquid == EMPTY_LIQUID_ID))
+                    return std::nullopt;
+                return tile.liquid.liquid;
+            }
+        };
+        auto result175 = liquidEngine_->update_with_activation(
+            ActivationReader{*this, worldState_.geometry()});
         if (!result175)
             return std::unexpected(std::move(result175.error()));
     }

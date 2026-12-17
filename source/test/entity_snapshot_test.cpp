@@ -536,9 +536,15 @@ const GameTestRegistration COASTING_FLIGHTS(
         }
         auto& motion = map.registry().motion();
         unsigned tick = 0;
-        for (auto dt : {0.125f, 1.0f / 60, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f}) {
+        for (auto dt : {0.125f, 1.0f / 60, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f,
+                        0.125f, 0.125f, 0.125f, 0.125f}) {
             ++tick;
-            if (tick == 5) {
+            if (tick == 8) {
+                // Stop the dense population during an untracked step.
+                for (auto const& shot : shots)
+                    shot->movement_controller().set_velocity({});
+            }
+            if (tick == 5 || tick == 10) {
                 // Wake the stationary lane, including its detached oracle.
                 for (std::size_t i = 7; i < shots.size(); i += lanes.size())
                     shots[i]->movement_controller().set_velocity({3, -1});

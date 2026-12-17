@@ -847,7 +847,10 @@ timer. Use `EntityTick` rather than these timings for whole-world throughput.
 Run `^Stress/World/(Stationary|SparseMotion|EntityTick)/10000/` to compare
 0%, 1% and 100% moving projectiles over 100 ticks. `reused` counts staged
 rows whose integration did not need rebuilding, not skipped entity updates.
-Stationary and sparse runs check final positions and require reuse. Scripts,
+Stationary and sparse runs check final positions and require reuse. Compare
+the same scenario across builds, alternating run order. `startup_max_ms`
+includes the first liquid activation even for an empty sector; use a separate
+trace to distinguish `environment` from `entities` during those ticks. Scripts,
 lifetime, liquid, force and collision queries still run at their usual turns.
 
 To isolate first activation, use `--benchmark_filter='^Stress/Liquid/Activation(Shifted)?/'`.

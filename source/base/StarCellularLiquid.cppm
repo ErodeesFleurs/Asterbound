@@ -220,7 +220,14 @@ public:
     void visit_location(Vec2I const& location);
     void visit_region(RectI const& region);
 
-    [[nodiscard]] std::expected<void, StarException> update();
+    [[nodiscard]] std::expected<void, StarException> update() {
+        return update_with_activation(nullptr);
+    }
+
+    // A pinned world can read just the liquid identity during activation.
+    // The physical phase still needs full cells and the original callbacks.
+    template <typename Reader>
+    [[nodiscard]] std::expected<void, StarException> update_with_activation(Reader reader);
 
     std::size_t active_cells() const;
     std::size_t active_cells(LiquidId const& liquid) const;
@@ -327,10 +334,11 @@ private:
     [[nodiscard]] std::expected<void, StarException> finish_physics_();
     [[nodiscard]] std::expected<void, StarException> write_flows_();
     friend struct LiquidActivationBenchmarkAccess;
-    template <typename Profile = std::nullptr_t>
-    [[nodiscard]] std::expected<void, StarException> activate_(Profile&& profile = nullptr);
-    template <typename Profile>
-    [[nodiscard]] std::expected<void, StarException> scan_pending_(Profile& profile);
+    template <typename Profile = std::nullptr_t, typename Reader = std::nullptr_t>
+    [[nodiscard]] std::expected<void, StarException> activate_(Profile&& profile = nullptr,
+                                                               Reader&& reader = nullptr);
+    template <typename Profile, typename Reader>
+    [[nodiscard]] std::expected<void, StarException> scan_pending_(Profile& profile, Reader& reader);
 
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<WorkingCell>>, StarException>
     working_cell_(Vec2I p);
@@ -475,13 +483,14 @@ void LiquidCellEngine<LiquidId>::visit_region(RectI const& region) {
 }
 
 template <liquid_id_type LiquidId>
-[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::update() {
+template <typename Reader>
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::update_with_activation(Reader reader) {
     // A failed physical step can leave a cache even after retiring its last cell.
     if (!activeCells_.empty() || workingCells_) {
         if (auto result = step_physics_(); !result)
             return result;
     }
-    if (auto result = activate_(); !result)
+    if (auto result = activate_(nullptr, reader); !result)
         return result;
     ++step_;
     return {};
@@ -1180,13 +1189,13 @@ template <liquid_id_type LiquidId>
 }
 
 template <liquid_id_type LiquidId>
-template <typename Profile>
-std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile&& profile) {
+template <typename Profile, typename Reader>
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile&& profile, Reader&& reader) {
     if (nextActiveCells_.empty()) {
         // An empty scan retires the previous halo's bucket order, including
         // after an activation that read only dry cells.
         nextWorkingBucketCount_ = 0;
-    } else if (auto result = scan_pending_(profile); !result) {
+    } else if (auto result = scan_pending_(profile, reader); !result) {
         return result;
     }
 
@@ -1197,8 +1206,8 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile
 }
 
 template <liquid_id_type LiquidId>
-template <typename Profile>
-std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Profile& profile) {
+template <typename Profile, typename Reader>
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Profile& profile, Reader& reader) {
     constexpr bool PROFILE = !std::is_same_v<Profile, std::nullptr_t>;
     // Callbacks may have replaced a cell. Read fresh ids, once per canonical
     // location, without keeping this phase's arena or physical state alive.
@@ -1280,7 +1289,12 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Pro
         return !(old & bit);
     };
     auto visit = [&](Vec2I const& p, std::size_t index) -> std::expected<void, StarException> {
-        auto position = cellWorld_->unique_location(p);
+        auto position = [&] {
+            if constexpr (std::is_same_v<Reader, std::nullptr_t>)
+                return cellWorld_->unique_location(p);
+            else
+                return reader.unique_location(p);
+        }();
         if (height && position != p) {
             auto x = std::uint32_t(position[0]) - std::uint32_t(origin[0]) + 1;
             auto y = std::uint32_t(position[1]) - std::uint32_t(origin[1]) + 1;
@@ -1295,18 +1309,29 @@ std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Pro
         }
         if constexpr (PROFILE)
             profile.begin_read();
-        auto data = cellWorld_->cell(position);
-        if constexpr (PROFILE)
-            profile.end_read();
-        if (!data) {
-            saveBuckets();
-            return std::unexpected(std::move(data.error()));
-        }
         std::optional<LiquidId> liquid;
-        if (auto flow = std::get_if<CellularLiquidFlowCell<LiquidId>>(&*data))
-            liquid = std::move(flow->liquid);
-        else if (auto source = std::get_if<CellularLiquidSourceCell<LiquidId>>(&*data))
-            liquid = std::move(source->liquid);
+        if constexpr (std::is_same_v<Reader, std::nullptr_t>) {
+            auto data = cellWorld_->cell(position);
+            if constexpr (PROFILE)
+                profile.end_read();
+            if (!data) {
+                saveBuckets();
+                return std::unexpected(std::move(data.error()));
+            }
+            if (auto flow = std::get_if<CellularLiquidFlowCell<LiquidId>>(&*data))
+                liquid = std::move(flow->liquid);
+            else if (auto source = std::get_if<CellularLiquidSourceCell<LiquidId>>(&*data))
+                liquid = std::move(source->liquid);
+        } else {
+            auto id = reader.liquid(position);
+            if constexpr (PROFILE)
+                profile.end_read();
+            if (!id) {
+                saveBuckets();
+                return std::unexpected(std::move(id.error()));
+            }
+            liquid = *id;
+        }
         if (liquid && activeCells_[*liquid].add(position)) {
             auto unlimited = unlimitedActiveCells_.find(*liquid);
             if (unlimited != unlimitedActiveCells_.end() &&

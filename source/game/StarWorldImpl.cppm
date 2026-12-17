@@ -427,6 +427,24 @@ std::expected<LiquidLevel, StarException> liquid_level(Tiles const& tiles, RectF
     if (region.is_empty())
         return LiquidLevel();
 
+    auto cells = RectI::integral(region);
+    // Small bodies normally touch only dry tiles. Probe directly, retaining
+    // the sector traversal's exact summation order for any wet footprint.
+    if (std::int64_t(cells.x_max()) - cells.x_min() <= 2 &&
+        std::int64_t(cells.y_max()) - cells.y_min() <= 2) {
+        bool dry = true;
+        for (int x = cells.x_min(); dry && x < cells.x_max(); ++x) {
+            for (int y = cells.y_min(); y < cells.y_max(); ++y) {
+                if (tiles.tile({x, y}).liquid.liquid != EMPTY_LIQUID_ID) {
+                    dry = false;
+                    break;
+                }
+            }
+        }
+        if (dry)
+            return LiquidLevel();
+    }
+
     float totalSpace = 0.0f;
     LiquidId firstId = EMPTY_LIQUID_ID;
     float firstTotal = 0.0f;
@@ -435,7 +453,7 @@ std::expected<LiquidLevel, StarException> liquid_level(Tiles const& tiles, RectF
     // The usual empty and single-liquid samples do not initialize the table.
     std::optional<std::array<float, std::numeric_limits<LiquidId>::max() + 1>> mixedTotals;
     auto sampled = tiles.tile_each(
-        RectI::integral(region),
+        cells,
         [&](Vec2I const& pos,
             typename Tiles::Tile const& tile) -> std::expected<void, StarException> {
             float incidence =
