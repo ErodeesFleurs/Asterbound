@@ -94,28 +94,22 @@ operator>>(DataStream& ds, RemoteDamageNotification& notification) {
     return std::ref(ds);
 }
 
-namespace {
-bool still_in_world(Entity const& entity, EntityId id, World const& world) {
-    if (entity.entity_id() != id)
-        return false;
-    auto binding = entity.maybe_world();
-    return binding && std::addressof(binding->get()) == std::addressof(world);
-}
-}  // namespace
-
-DamageManager::DamageManager(World& world, ConnectionId connectionId)
-    : world_(world),
-      connectionId_(connectionId) {}
+DamageManager::DamageManager(World& world, EntityMap const& entities, ConnectionId connectionId)
+    : world_(world), entities_(entities), connectionId_(connectionId) {}
 
 std::expected<void, StarException> DamageManager::update(float dt) {
-    auto& world = world_.get();
+    auto const& entities = entities_.get();
     for (auto bucket = recentEntityDamages_.begin(); bucket != recentEntityDamages_.end();) {
-        auto& events = bucket->second;
+        if (!entities.contains(bucket->second.target)) {
+            bucket = recentEntityDamages_.erase(bucket);
+            continue;
+        }
+        auto& events = bucket->second.events;
         auto kept = events.begin();
         for (auto it = events.begin(); it != events.end(); ++it) {
             it->timeout -= dt;
-            if (it->timeout <= 0.0f || (std::holds_alternative<EntityId>(it->timeoutGroup) &&
-                                        !world.entity(std::get<EntityId>(it->timeoutGroup))))
+            auto source = std::get_if<EntityHandle>(&it->timeoutGroup);
+            if (it->timeout <= 0.0f || (source && !entities.contains(*source)))
                 continue;
             if (kept != it)
                 *kept = std::move(*it);
@@ -128,24 +122,22 @@ std::expected<void, StarException> DamageManager::update(float dt) {
             ++bucket;
     }
 
-    for (auto id : world.entity_ids()) {
-        if (auto entity = world.entity(id)) {
-            auto result = update_entity_(*entity);
-            if (!result)
-                return result;
-        }
-    }
-    return {};
+    // A hit may retire a later source and reuse its numeric id. Only visit
+    // registrations that were live at the start of this damage pass.
+    return entities.for_each_live([&](EntityHandle handle, auto const& entity) {
+        return update_entity_(handle, *entity);
+    });
 }
 
-std::expected<void, StarException> DamageManager::update_entity_(Entity& causingEntity) {
+std::expected<void, StarException> DamageManager::update_entity_(EntityHandle causing,
+                                                                  Entity& causingEntity) {
     auto& world = world_.get();
-    auto const causingId = causingEntity.entity_id();
+    auto const causingId = causing.id;
     auto sources = causingEntity.damage_sources();
     if (!sources)
         return std::unexpected(std::move(sources.error()));
     for (auto& source : *sources) {
-        if (!still_in_world(causingEntity, causingId, world))
+        if (!entities_.get().contains(causing))
             return {};
         if (source.trackSourceEntity)
             source.translate(causingEntity.position());
@@ -164,46 +156,50 @@ std::expected<void, StarException> DamageManager::update_entity_(Entity& causing
         // for every target; only queued requests need their own copy.
         std::optional<DamageRequest> request;
         auto remaining = hits->size();
-        for (auto const& [target, targetId, hitType] : *hits) {
+        for (auto const& hit : *hits) {
             --remaining;
-            if (!still_in_world(causingEntity, causingId, world))
+            if (!entities_.get().contains(causing))
                 return {};
-            // An earlier hit callback may have removed a later target.
-            if (!still_in_world(*target, targetId, world) ||
-                !is_authoritative_(causingEntity, *target))
+            if (!entities_.get().contains(hit.handle) ||
+                !is_authoritative_(causingEntity, hit.target.get()))
                 continue;
 
-            auto& events = recentEntityDamages_[targetId];
+            auto& history = recentEntityDamages_[hit.handle.id];
+            if (history.target != hit.handle) {
+                history.target = hit.handle;
+                history.events.clear();
+            }
+            auto& events = history.events;
             if (std::ranges::any_of(events, [&](EntityDamageEvent const& event) {
                     if (source.damageRepeatGroup)
                         return std::holds_alternative<String>(event.timeoutGroup) &&
                                std::get<String>(event.timeoutGroup) == *source.damageRepeatGroup;
-                    return std::holds_alternative<EntityId>(event.timeoutGroup) &&
-                           std::get<EntityId>(event.timeoutGroup) == causingId;
+                    return std::holds_alternative<EntityHandle>(event.timeoutGroup) &&
+                           std::get<EntityHandle>(event.timeoutGroup) == causing;
                 }))
                 continue;
             float timeout = source.damageRepeatTimeout.value_or(1.0f);
             if (source.damageRepeatGroup)
                 events.push_back({*source.damageRepeatGroup, timeout});
             else
-                events.push_back({causingId, timeout});
+                events.push_back({causing, timeout});
 
-            auto momentum = source.knockback_momentum(world.geometry(), target->position());
+            auto momentum = source.knockback_momentum(world.geometry(), hit.target.get().position());
             if (!request)
-                request.emplace(hitType, source.damageType, source.damage, momentum,
+                request.emplace(hit.hitType, source.damageType, source.damage, momentum,
                                 source.sourceEntityId, std::move(source.damageSourceKind),
                                 std::move(source.statusEffects));
             else {
-                request->hitType = hitType;
+                request->hitType = hit.hitType;
                 request->knockbackMomentum = momentum;
             }
-            auto result = dispatch_hit_(causingEntity, *target, *request, remaining == 0);
+            auto result = dispatch_hit_(causingEntity, hit, *request, remaining == 0);
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
     }
 
-    if (!still_in_world(causingEntity, causingId, world))
+    if (!entities_.get().contains(causing))
         return {};
     auto notifications = causingEntity.self_damage_notifications();
     if (!notifications)
@@ -299,7 +295,8 @@ DamageManager::query_hit_(DamageSource const& source, EntityId causingId) const 
     auto collect =
         [&](std::shared_ptr<Entity> const& target) -> std::expected<void, StarException> {
         if (target->entity_id() != causingId)
-            hits.emplace_back(target, target->entity_id(), HitType::Hit);
+            hits.emplace_back(std::ref(*target), entities_.get().handle(target->entity_id()),
+                              HitType::Hit);
         return {};
     };
     if (polygon) {
@@ -313,22 +310,20 @@ DamageManager::query_hit_(DamageSource const& source, EntityId causingId) const 
             return std::unexpected(std::move(result.error()));
     }
 
-    // Spatial iteration borrows its index entries. Run entity callbacks only
-    // after it returns: one candidate can remove a later candidate, even if
-    // another entity is immediately assigned the same ID.
+    // The outer traversal pins storage, not membership. Even re-registering the
+    // same object with the same ID invalidates an earlier candidate.
     auto query =
         [&](PendingHit const& candidate) -> std::expected<std::optional<HitType>, StarException> {
-        auto const& target = candidate.target;
-        if (!still_in_world(*target, candidate.targetId, world) ||
-            !source.team.can_damage(target->get_team(),
-                                    candidate.targetId == source.sourceEntityId))
+        auto& target = candidate.target.get();
+        if (!entities_.get().contains(candidate.handle) ||
+            !source.team.can_damage(target.get_team(), candidate.handle.id == source.sourceEntityId))
             return {};
         if (source.rayCheck) {
             if (polygon) {
                 if (auto origin = world.entity(source.sourceEntityId)) {
                     auto overlap =
-                        world.geometry().rect_overlap(target->meta_bound_box().translated(
-                                                          target->position()),
+                        world.geometry().rect_overlap(target.meta_bound_box().translated(
+                                                          target.position()),
                                                       bounds);
                     if (!overlap.is_empty()) {
                         auto collision =
@@ -341,10 +336,10 @@ DamageManager::query_hit_(DamageSource const& source, EntityId causingId) const 
                 }
             } else {
                 auto const& line = std::get<Line2F>(source.damageArea);
-                auto hitPoly = target->hit_poly();
+                auto hitPoly = target.hit_poly();
                 if (!hitPoly)
                     return std::unexpected(std::move(hitPoly.error()));
-                if (!still_in_world(*target, candidate.targetId, world))
+                if (!entities_.get().contains(candidate.handle))
                     return {};
                 if (*hitPoly) {
                     auto intersection = world.geometry().line_intersects_poly_at(line, **hitPoly);
@@ -360,7 +355,7 @@ DamageManager::query_hit_(DamageSource const& source, EntityId causingId) const 
                 }
             }
         }
-        return target->query_hit(source);
+        return target.query_hit(source);
     };
     auto kept = hits.begin();
     for (auto it = hits.begin(); it != hits.end(); ++it) {
@@ -410,11 +405,12 @@ bool DamageManager::is_authoritative_(Entity const& causingEntity,
 }
 
 std::expected<void, StarException> DamageManager::dispatch_hit_(Entity& causingEntity,
-                                                                Entity& targetEntity,
+                                                                PendingHit const& hit,
                                                                 DamageRequest& request,
                                                                 bool lastHit) {
+    auto& targetEntity = hit.target.get();
     auto causingId = causingEntity.entity_id();
-    auto targetId = targetEntity.entity_id();
+    auto targetId = hit.handle.id;
     auto hitOwner = connection_for_entity(causingId);
     if (!hitOwner)
         return std::unexpected(StarException("Cannot route hit from an unowned entity"));
@@ -426,7 +422,7 @@ std::expected<void, StarException> DamageManager::dispatch_hit_(Entity& causingE
         auto result = causingEntity.hit_other(targetId, request);
         if (!result)
             return result;
-        if (!hitOnly && !still_in_world(targetEntity, targetId, world_.get()))
+        if (!hitOnly && !entities_.get().contains(hit.handle))
             return {};
     } else if (hitOnly && lastHit) {
         pendingRemoteHitRequests_.emplace_back(causingId, targetId, std::move(request));

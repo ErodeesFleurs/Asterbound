@@ -1090,8 +1090,10 @@ std::expected<void, StarException> WorldClient::update(float dt) {
                 }
             case P::Removal:
                 {
-                    for (auto id : toRemove) {
-                        if (auto removed = retire_entity_(id, true); !removed)
+                    for (auto handle : toRemove) {
+                        if (!worldState_.entities->contains(handle))
+                            continue;
+                        if (auto removed = retire_entity_(handle.id, true); !removed)
                             return removed;
                     }
                     if (!presentation_.detachedProjectileEffects.empty()) {
@@ -1175,12 +1177,12 @@ void WorldClient::expire_predictions_() {
 }
 
 std::expected<void, StarException>
-WorldClient::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove,
+WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove,
                               RectI& particleRegion) {
     List<EntityId> clientPresenceEntities;
     auto result160 = worldState_.entities->update_all_entities(
-        [&, &self = *this](
-            std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+        [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
+            -> std::expected<void, StarException> {
             auto updated = entity->update(dt, self.worldState_.current_step());
             if (!updated) {
                 auto const& e = updated.error();
@@ -1210,12 +1212,14 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove,
                 }
             }
 
+            if (!self.worldState_.entities->contains(handle))
+                return {};
             {
                 auto result159 = entity->should_destroy();
                 if (!result159)
                     return std::unexpected(std::move(result159.error()));
                 if ((std::move(*result159)) && entity->entity_mode() == EntityMode::Master) {
-                    toRemove.push_back(entity->entity_id());
+                    toRemove.push_back(handle);
                 }
             }
             if (entity->is_master() &&
@@ -1272,7 +1276,7 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove,
 std::expected<void, StarException>
 WorldClient::update_effects_(ContentSnapshot const& content,
                              std::shared_ptr<Assets const> const& assets, float dt,
-                             RectI const& particleRegion, std::span<EntityId const> toRemove) {
+                             RectI const& particleRegion, std::span<EntityHandle const> toRemove) {
     if (auto updated = presentation_.update_flicker(assets, services().random); !updated)
         return updated;
     double parallaxEpoch = worldState_.sky->epoch_time();
@@ -1640,7 +1644,7 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
         }
         return std::cref(self.worldState_.tiles->tile(pos));
     };
-    damageManager_ = std::make_shared<DamageManager>(*this, startPacket.clientId);
+    damageManager_ = std::make_shared<DamageManager>(*this, *worldState_.entities, startPacket.clientId);
     playerStart_ = startPacket.playerRespawn;
     respawnInWorld_ = startPacket.respawnInWorld;
     auto result259 = startPacket.worldProperties.opt_object();
@@ -1842,13 +1846,11 @@ std::expected<void, StarException> WorldClient::clear_world_() {
         remember(recover_lua_script_error(p.second->invoke("preUninit")));
     if (worldState_.entities) {
         for (auto entityId : worldState_.entities->entity_ids()) {
-            auto entity = worldState_.entities->entity(entityId);
+            auto handle = worldState_.entities->handle(entityId);
             remember(retire_entity_(entityId, false));
             // A failed final net snapshot must not leave an initialized entity attached.
-            if (worldState_.entities->entity(entityId)) {
-                worldState_.entities->remove_entity(entityId);
+            if (auto entity = worldState_.entities->remove_entity(handle))
                 remember(entity->uninit());
-            }
         }
     }
     scripts_.uninit(remember);
@@ -1859,6 +1861,7 @@ std::expected<void, StarException> WorldClient::clear_world_() {
     simulation_.clear();
     replication_.reset_stream();
 
+    damageManager_.reset();
     worldState_.entities.reset();
     worldState_.worldTemplate.reset();
     centralStructure_ = {};
@@ -1868,7 +1871,6 @@ std::expected<void, StarException> WorldClient::clear_world_() {
     predictedTiles_.clear();
     presentation_.damagedBlocks.clear();
 
-    damageManager_.reset();
     presentation_.damageNumbers.clear();
 
     presentation_.particles.reset();

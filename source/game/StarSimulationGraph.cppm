@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.game_types;
+import star.simulation_boundary;
 import star.performance;
 
 namespace Star {
@@ -103,7 +104,7 @@ class TickArena {
     } spill_;
     std::pmr::monotonic_buffer_resource arena_{buffer_.data(), buffer_.size(), &spill_};
 public:
-    std::pmr::vector<EntityId> removals{&arena_};
+    std::pmr::vector<EntityHandle> removals{&arena_};
     std::size_t peak_bytes() const noexcept {
         return buffer_.size() + spill_.bytes;
     }

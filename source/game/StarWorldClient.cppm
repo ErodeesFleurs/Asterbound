@@ -44,6 +44,7 @@ import star.wiring;
 import star.lua_components;
 import star.world;
 import star.world_simulation;
+import star.simulation_boundary;
 import star.simulation_graph;
 import star.world_scripts;
 import star.world_structure;
@@ -513,15 +514,15 @@ private:
     };
 
     struct EntityPresentation {
-        bool continues(std::shared_ptr<Entity> const& entity);
-        std::weak_ptr<Entity> instance;
+        bool continues(EntityHandle handle, Entity const& entity);
+        EntityHandle instance;
         std::uint64_t epoch = 0;
         PresentationPosition position;
         bool continuous = false;
     };
 
     struct HiddenEntityAudio {
-        std::weak_ptr<Entity> instance;
+        EntityHandle instance;
         List<std::shared_ptr<AudioInstance>> loops;
     };
 
@@ -641,8 +642,8 @@ private:
         finish_update(EntityMap& entities, WorldGeometry const& geometry, float dt);
         void forget(EntityId id);
         void reset(std::shared_ptr<Sky> const& sky);
-        EntityRenderSample sample(WorldGeometry const& geometry, Entity const& entity,
-                                  PresentationContext context) const;
+        EntityRenderSample sample(WorldGeometry const& geometry, EntityMap const& entities,
+                                  Entity const& entity, PresentationContext context) const;
         void publish_events(ClientRenderCallback& events,
                             std::optional<std::reference_wrapper<Directives const>> directive);
         [[nodiscard]] std::expected<void, StarException>
@@ -863,12 +864,12 @@ private:
     [[nodiscard]] std::expected<void, StarException> retire_entity_(EntityId id, bool andDie);
     void expire_predictions_();
     [[nodiscard]] std::expected<void, StarException>
-    update_entities_(float dt, std::pmr::vector<EntityId>& toRemove, RectI& particleRegion);
+    update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove, RectI& particleRegion);
     [[nodiscard]] std::expected<void, StarException>
     update_effects_(ContentSnapshot const& content, std::shared_ptr<Assets const> const& assets,
-                    float dt, RectI const& particleRegion, std::span<EntityId const> toRemove);
+                    float dt, RectI const& particleRegion, std::span<EntityHandle const> toRemove);
     [[nodiscard]] std::expected<void, StarException>
-    collect_entity_events_(std::span<EntityId const> toRemove,
+    collect_entity_events_(std::span<EntityHandle const> toRemove,
                            std::shared_ptr<VisitableWorldParameters const> const& directives);
     [[nodiscard]] std::expected<void, StarException> finish_sectors_();
 

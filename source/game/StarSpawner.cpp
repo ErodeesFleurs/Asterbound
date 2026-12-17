@@ -182,7 +182,15 @@ std::expected<void, StarException> Spawner::activate_empty_region(RectF region) 
 std::expected<void, StarException> Spawner::visit_region_(RectF const& region, bool empty) {
     if (!facade_ || region.is_null())
         return {};
-    auto ranges = facade_->geometry().split_rect(region);
+    auto geometry = facade_->geometry();
+    auto width = static_cast<float>(geometry.width());
+    if (!is_finite(region.x_min()) || !is_finite(region.x_max()))
+        return std::unexpected(StarException("Spawn cell range exceeds tile coordinates"));
+    // Spawn padding can span multiple laps of a small world. Visit each
+    // column once, including when a full lap starts inside a spawn cell.
+    auto ranges = geometry.split_rect(width > 0 && region.width() >= width
+                                          ? RectF(0, region.y_min(), width, region.y_max())
+                                          : region);
     if (!ranges)
         return std::unexpected(std::move(ranges.error()));
     auto const size = settings_.spawnCellSize;

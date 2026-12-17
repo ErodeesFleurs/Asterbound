@@ -1524,8 +1524,10 @@ std::expected<void, StarException> WorldServer::update(float dt) {
             case P::Removal:
                 {
                     // A dying entity remains visible through storage and its generation callbacks.
-                    for (EntityId entityId : toRemove) {
-                        if (auto removed = remove_entity(entityId, true); !removed)
+                    for (auto handle : toRemove) {
+                        if (!worldState_.entities->contains(handle))
+                            continue;
+                        if (auto removed = remove_entity(handle.id, true); !removed)
                             return removed;
                     }
                     return {};
@@ -1566,7 +1568,7 @@ std::expected<void, StarException> WorldServer::update(float dt) {
 }
 
 std::expected<void, StarException>
-WorldServer::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove) {
+WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove) {
     auto result154 = spawner_->update(dt);
     if (!result154)
         return std::unexpected(std::move(result154.error()));
@@ -1575,11 +1577,13 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove) {
         tileEntityBreakCheckTimer_.wrap_tick(dt) && std::exchange(needsGlobalBreakCheck_, false);
 
     auto result162 = worldState_.entities->update_all_entities(
-        [&, &world = *this](
-            std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+        [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
+            -> std::expected<void, StarException> {
             auto result155 = entity->update(dt, world.worldState_.current_step());
             if (!result155)
                 return std::unexpected(std::move(result155.error()));
+            if (!world.worldState_.entities->contains(handle))
+                return {};
 
             if (auto tileEntity = as<TileEntity>(entity)) {
                 // Only do break checks on objects if all sectors the object touches
@@ -1607,7 +1611,7 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityId>& toRemove) {
             if (!result161)
                 return std::unexpected(std::move(result161.error()));
             if (std::move(*result161) && entity->entity_mode() == EntityMode::Master)
-                toRemove.push_back(entity->entity_id());
+                toRemove.push_back(handle);
             return {};
         },
         [](std::shared_ptr<Entity> const& a, std::shared_ptr<Entity> const& b) {
@@ -2813,7 +2817,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
             Vec2I pos) -> std::expected<std::reference_wrapper<ServerTile const>, StarException> {
         return std::cref(world.worldState_.tiles->tile(pos));
     };
-    damageManager_ = std::make_shared<DamageManager>(*this, SERVER_CONNECTION_ID);
+    damageManager_ =
+        std::make_shared<DamageManager>(*this, *worldState_.entities, SERVER_CONNECTION_ID);
     auto result306 = LuaRoot::create(this->root());
     if (!result306)
         return std::unexpected(std::move(result306.error()));
@@ -3825,10 +3830,10 @@ std::expected<void, StarException> WorldServer::check_entity_breaks_(RectF const
 
 std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId, bool andDie) {
     auto binding = services().content.pin();
-    auto entity = worldState_.entities->entity(entityId);
-    if (!entity) {
+    auto handle = worldState_.entities->handle(entityId);
+    auto entity = worldState_.entities->resolve(handle);
+    if (!entity)
         return {};
-    }
 
     if (auto tileEntity = as<TileEntity>(entity)) {
         auto result440 = update_tile_entity_tiles(tileEntity, true, true);
@@ -3842,10 +3847,13 @@ std::expected<void, StarException> WorldServer::remove_entity(EntityId entityId,
             return std::unexpected(std::move(result441.error()));
     }
 
+    if (!worldState_.entities->contains(handle))
+        return {};
     if (auto retired = replication_.retire_entity(*entity, andDie); !retired)
         return retired;
 
-    worldState_.entities->remove_entity(entityId);
+    if (!worldState_.entities->remove_entity(handle))
+        return {};
     auto result443 = entity->uninit();
     if (!result443)
         return std::unexpected(std::move(result443.error()));

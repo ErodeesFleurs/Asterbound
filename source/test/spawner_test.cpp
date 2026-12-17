@@ -286,6 +286,26 @@ place_object(Root& root, WorldServer& world, EntityId id, Vec2I position,
     return std::move(*object);
 }
 
+const GameTestRegistration WRAPPED_SPAWN_REGION(
+    "SpawnerTest", "FullWidthAndOversizedRegionsVisitEachColumnOnce", [](GameTest& test) {
+        with_spawner_world(test, [&](Root&, Spawner& spawner,
+                                     std::shared_ptr<NativeSpawnerFacade> const& facade) {
+            spawner.init(facade);
+            spawner.set_active(false);
+            for (auto region : {RectF(3, 48, 131, 56), RectF(-192, 48, 320, 56)}) {
+                facade->signals = 0;
+                if (!check_result(test, spawner.activate_region(region), "activate wrapped row"))
+                    return;
+                test.check(facade->signals == 16, "visit all sixteen cells exactly once");
+            }
+            facade->signals = 0;
+            if (check_result(test, spawner.activate_region(RectF(120, 48, 136, 56)),
+                             "activate a short interval crossing the seam"))
+                test.check(facade->signals == 2, "keep both ends of a partial row");
+            check_result(test, spawner.uninit(), "release wrapped row");
+        });
+    });
+
 const GameTestRegistration DUNGEON_EXCLUSION(
     "SpawnerTest", "LiquidAndSolidPlacementsHonorDungeonPadding", [](GameTest& test) {
         with_spawner_world(test, [&](Root&, Spawner& spawner,

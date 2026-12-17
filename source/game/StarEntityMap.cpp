@@ -257,9 +257,28 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto rects = split_entity_bounds(geometry_, boundBox.translated(position));
     if (!rects)
         return std::unexpected(std::move(rects.error()));
-    auto indexed = spatialMap_.set(entityId, *rects, std::move(entity));
-    if (!indexed)
+    auto index = free_;
+    if (index == NO_SLOT) {
+        if (slots_.size() == NO_SLOT)
+            return std::unexpected(EntityMapException("Entity slot space exhausted"));
+        index = static_cast<std::uint32_t>(slots_.size());
+        slots_.emplace_back();
+    } else {
+        free_ = slots_[index].next;
+    }
+    auto& slot = slots_[index];
+    auto indexed = spatialMap_.set(entityId, *rects, std::ref(slot));
+    if (!indexed) {
+        recycle_(index);
         return std::unexpected(std::move(indexed.error()));
+    }
+    // Unique even across concurrent worlds, map destruction and address reuse.
+    static constinit std::atomic<std::uint64_t> nextGeneration{1};
+    auto generation = nextGeneration.fetch_add(1, std::memory_order_relaxed);
+    if (!generation)
+        std::terminate();
+    slot.handle = {entityId, index, generation};
+    slot.owner = std::move(entity);
     // Both identities were checked above. No callbacks or fallible operations
     // intervene between the two publications.
     if (uniqueId)
@@ -267,12 +286,61 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     return {};
 }
 
-std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
-    if (auto entity = spatialMap_.remove(entityId)) {
-        uniqueMap_.erase_right(entityId);
-        return std::move(*entity);
+EntityHandle EntityMap::handle(EntityId id) const {
+    auto entry = spatialMap_.find_ref(id);
+    return entry ? entry->get().get().handle : EntityHandle{};
+}
+
+bool EntityMap::contains(EntityHandle handle) const noexcept {
+    return handle.generation && handle.slot < slots_.size() && slots_[handle.slot].handle == handle;
+}
+
+bool EntityMap::matches(EntityHandle handle, Entity const& entity) const noexcept {
+    return contains(handle) && slots_[handle.slot].owner.get() == std::addressof(entity);
+}
+
+std::shared_ptr<Entity> EntityMap::resolve(EntityHandle handle) const {
+    return contains(handle) ? slots_[handle.slot].owner : std::shared_ptr<Entity>{};
+}
+
+void EntityMap::recycle_(std::uint32_t index) const {
+    auto& slot = slots_[index];
+    auto release = std::move(slot.owner);
+    slot.next = std::exchange(free_, index);
+    // Publish the free slot before destruction, which may re-enter this map.
+}
+
+void EntityMap::end_borrow_() const {
+    if (--borrowDepth_)
+        return;
+    while (retired_ != NO_SLOT) {
+        auto index = retired_;
+        retired_ = slots_[index].next;
+        recycle_(index);
     }
-    return {};
+}
+
+std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
+    auto removed = spatialMap_.remove(entityId);
+    if (!removed)
+        return {};
+    uniqueMap_.erase_right(entityId);
+    auto& slot = removed->get();
+    auto index = slot.handle.slot;
+    slot.handle = {};
+    if (borrowDepth_) {
+        slot.next = std::exchange(retired_, index);
+        return slot.owner;
+    }
+    auto owner = std::move(slot.owner);
+    recycle_(index);
+    return owner;
+}
+
+std::shared_ptr<Entity> EntityMap::remove_entity(EntityHandle handle) {
+    if (!contains(handle))
+        return {};
+    return remove_entity(handle.id);
 }
 
 std::size_t EntityMap::size() const {
@@ -284,11 +352,11 @@ List<EntityId> EntityMap::entity_ids() const {
 }
 
 std::expected<void, StarException> EntityMap::update_all_entities(
-    EntityCallback const& callback,
-    std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)> sortOrder) {
-    auto updateEntityInfo = [&](IndexedEntry const& indexed) -> std::expected<void, StarException> {
-        auto const& [entityId, entry] = indexed;
-        auto const& entity = entry.value;
+    LiveCallback const& callback, SortOrder const& sortOrder) {
+    auto updateEntityInfo = [&](UpdateEntry const& entry) -> std::expected<void, StarException> {
+        auto const& slot = entry.slot.get();
+        auto const entityId = slot.handle.id;
+        auto const& entity = slot.owner;
 
         auto position = entity->position();
         auto boundBox = entity->meta_bound_box();
@@ -311,13 +379,15 @@ std::expected<void, StarException> EntityMap::update_all_entities(
         if (!rects)
             return std::unexpected(std::move(rects.error()));
         auto uniqueId = entity->unique_id();
+        if (!slot.handle.generation)
+            return {};
         auto existing = uniqueId ? uniqueMap_.maybe_right(*uniqueId) : std::nullopt;
         if (existing && *existing != entityId)
             return std::unexpected(
                 EntityMapException::format("Duplicate entity unique id on entity ids ({}) and ({})",
                                            *existing, entityId));
 
-        if (!std::ranges::equal(*rects, entry.rects)) {
+        if (!std::ranges::equal(*rects, entry.indexed.get().rects)) {
             auto refreshed = spatialMap_.set(entityId, *rects);
             if (!refreshed)
                 return std::unexpected(std::move(refreshed.error()));
@@ -331,28 +401,36 @@ std::expected<void, StarException> EntityMap::update_all_entities(
 
     // Detach the reusable snapshot while callbacks run: even a nested update
     // must not reorder or reallocate the outer traversal's borrowed entries.
+    ++borrowDepth_;
+    auto release = make_scope_exit([&] { end_borrow_(); });
     auto entries = std::move(entrySortBuffer_);
     auto recycle = make_scope_exit([&] {
         entries.clear();
         entrySortBuffer_ = std::move(entries);
     });
     entries.reserve(spatialMap_.size());
-    for (auto const& entry : spatialMap_.entries())
-        entries.push_back(std::cref(entry));
+    for (auto const& [id, entry] : spatialMap_.entries())
+        entries.push_back({entry.value, std::cref(entry)});
 
     if (sortOrder) {
-        entries.sort([&sortOrder](IndexedEntry const& a, IndexedEntry const& b) {
-            return sortOrder(a.second.value, b.second.value);
+        entries.sort([&sortOrder](UpdateEntry const& a, UpdateEntry const& b) {
+            return sortOrder(a.slot.get().owner, b.slot.get().owner);
         });
     }
 
-    for (auto entry : entries) {
+    for (auto const& entry : entries) {
+        auto const& slot = entry.slot.get();
+        if (!slot.handle.generation)
+            continue;
         if (callback) {
-            auto result = callback(entry.get().second.value);
+            auto result = callback(slot.handle, slot.owner);
             if (!result)
                 return std::unexpected(std::move(result.error()));
+            // Removal invalidates the spatial entry but not the borrowed slot.
+            if (!slot.handle.generation)
+                continue;
         }
-        auto result = updateEntityInfo(entry.get());
+        auto result = updateEntityInfo(entry);
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
@@ -364,7 +442,10 @@ EntityId EntityMap::unique_entity_id(String const& uniqueId) const {
 }
 
 std::shared_ptr<Entity> EntityMap::entity(EntityId entityId) const {
-    auto entity = spatialMap_.value(entityId);
+    auto entry = spatialMap_.find_ref(entityId);
+    if (!entry)
+        return {};
+    auto const& entity = entry->get().get().owner;
     if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((!entity || entity->entity_id() == entityId));
     }
@@ -433,10 +514,37 @@ std::expected<void, StarException>
 EntityMap::for_each_entity(RectF const& boundBox, EntityCallback const& callback) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_entity callback"));
-    auto rects = closed_query_bounds(geometry_, boundBox);
+    auto result = visit_region_(boundBox, [&](auto const& entity) -> std::expected<bool, StarException> {
+        if (auto visited = callback(entity); !visited)
+            return std::unexpected(std::move(visited.error()));
+        return false;
+    });
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return {};
+}
+
+std::expected<bool, StarException> EntityMap::visit_region_(RectF const& bounds,
+                                                           EntityFilter const& filter) const {
+    auto rects = closed_query_bounds(geometry_, bounds);
     if (!rects)
         return std::unexpected(std::move(rects.error()));
-    return spatialMap_.for_each(*rects, callback);
+    // SpatialHash2D borrows its entries; finish gathering before user code can erase one.
+    SmallList<SlotRef, 32> hits;
+    if (auto result = spatialMap_.for_each(*rects, [&](SlotRef slot) { hits.emplace_back(slot); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+    ++borrowDepth_;
+    auto release = make_scope_exit([&] { end_borrow_(); });
+    for (auto hit : hits) {
+        auto const& slot = hit.get();
+        if (!slot.handle.generation)
+            continue;
+        auto matched = filter(slot.owner);
+        if (!matched || (*matched && slot.handle.generation))
+            return matched;
+    }
+    return false;
 }
 
 std::expected<void, StarException>
@@ -499,19 +607,7 @@ std::expected<void, StarException> EntityMap::for_all_entities(
     const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_all_entities callback"));
-    // Snapshot owner references so adding entities from a callback is safe.
-    // Removing entities during callbacks remains unsupported.
-    List<std::reference_wrapper<std::shared_ptr<Entity> const>> allEntities;
-    allEntities.reserve(spatialMap_.size());
-    for (auto const& entry : spatialMap_.entries())
-        allEntities.push_back(std::cref(entry.second.value));
-
-    if (sortOrder) {
-        allEntities.sort([&sortOrder](auto a, auto b) { return sortOrder(a.get(), b.get()); });
-    }
-
-    for (auto borrowed : allEntities) {
-        auto const& entity = borrowed.get();
+    return for_each_live([&](EntityHandle, auto const& entity) -> std::expected<void, StarException> {
         auto result = callback(entity);
         if (!result) {
             if (!ENTITY_TYPE_NAMES)
@@ -537,6 +633,32 @@ std::expected<void, StarException> EntityMap::for_all_entities(
                                                 "Logging the entity callback failure"));
             return std::unexpected(std::move(result.error()));
         }
+        return {};
+    }, sortOrder);
+}
+
+std::expected<void, StarException> EntityMap::for_each_live(
+    LiveCallback const& callback, SortOrder const& sortOrder) const {
+    if (!callback)
+        return std::unexpected(EntityMapException("Missing EntityMap::for_each_live callback"));
+    ++borrowDepth_;
+    auto entries = std::move(liveBuffer_);
+    auto release = make_scope_exit([&] {
+        entries.clear();
+        liveBuffer_ = std::move(entries);
+        end_borrow_();
+    });
+    entries.reserve(spatialMap_.size());
+    for (auto const& [id, entry] : spatialMap_.entries())
+        entries.push_back(entry.value);
+    if (sortOrder)
+        entries.sort([&](SlotRef a, SlotRef b) { return sortOrder(a.get().owner, b.get().owner); });
+    for (auto entry : entries) {
+        auto const& slot = entry.get();
+        if (slot.handle.generation) {
+            if (auto result = callback(slot.handle, slot.owner); !result)
+                return result;
+        }
     }
     return {};
 }
@@ -545,20 +667,17 @@ std::expected<std::shared_ptr<Entity>, StarException>
 EntityMap::find_entity(RectF const& boundBox, EntityFilter const& filter) const {
     if (!filter)
         return std::unexpected(EntityMapException("Missing EntityMap::find_entity filter"));
-    auto bounds = closed_query_bounds(geometry_, boundBox);
-    if (!bounds)
-        return std::unexpected(std::move(bounds.error()));
     std::shared_ptr<Entity> found;
-    auto result = spatialMap_.any_of(*bounds,
-                                     [&](std::shared_ptr<Entity> const& entity)
-                                         -> std::expected<bool, StarException> {
-                                         auto accepted = filter(entity);
-                                         if (accepted && *accepted)
-                                             found = entity;
-                                         return accepted;
-                                     });
+    auto result = visit_region_(boundBox, [&](auto const& entity) {
+        auto accepted = filter(entity);
+        if (accepted && *accepted)
+            found = entity;
+        return accepted;
+    });
     if (!result)
         return std::unexpected(std::move(result.error()));
+    if (!*result)
+        return {};
     return found;
 }
 
@@ -749,7 +868,8 @@ std::expected<bool, StarException> EntityMap::space_is_occupied(RectF const& rec
         return std::unexpected(std::move(bounds.error()));
     return spatialMap_
         .any_of(*bounds,
-                [&](std::shared_ptr<Entity> const& entity) -> std::expected<bool, StarException> {
+                [&](SlotRef slot) -> std::expected<bool, StarException> {
+                    auto const& entity = slot.get().owner;
                     if (!includeEphemeral && entity->ephemeral())
                         return false;
                     auto boxes = split_entity_bounds(geometry_, entity->collision_area().translated(

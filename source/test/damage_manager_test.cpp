@@ -11,6 +11,7 @@ import star.data_stream;
 import star.data_stream_devices;
 import star.status_types;
 import star.entity;
+import star.entity_map;
 import star.entity_rendering_types;
 import star.file;
 import star.format;
@@ -58,6 +59,11 @@ public:
     }
     RectF meta_bound_box() const override {
         return RectF(-1, -1, 1, 1);
+    }
+
+    bool dying = false;
+    std::expected<bool, StarException> should_destroy() const override {
+        return dying;
     }
 
     std::expected<List<DamageSource>, StarException> damage_sources() const override {
@@ -121,13 +127,141 @@ DamageSource damage_source(EntityId origin) {
     return source;
 }
 
+const GameTestRegistration ENTITY_REGISTRATION_LIFETIME(
+    "EntityMap", "RegistrationDoesNotSurviveReuseOrCrossWorld", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 7, 7);
+        EntityMap other({2048, 2048}, 7, 7);
+        auto entity = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE(entity->init(**world, 7, EntityMode::Master));
+        auto cleanup = make_scope_exit([&] {
+            map.remove_entity(7);
+            other.remove_entity(7);
+            EXPECT_TRUE(entity->uninit());
+        });
+        EXPECT_FALSE(map.contains({}));
+        ASSERT_TRUE(map.add_entity(entity));
+        auto first = map.handle(7);
+        EXPECT_EQ(map.resolve(first), entity);
+        EXPECT_FALSE(map.add_entity(entity));
+        EXPECT_TRUE(map.matches(first, *entity));
+        EXPECT_EQ(map.remove_entity(first), entity);
+        EXPECT_FALSE(map.resolve(first));
+        ASSERT_TRUE(other.add_entity(entity));
+        EXPECT_FALSE(other.remove_entity(first));
+        EXPECT_EQ(other.remove_entity(7), entity);
+        ASSERT_TRUE(map.add_entity(entity));
+        auto second = map.handle(7);
+        EXPECT_EQ(first.slot, second.slot);
+        EXPECT_NE(first.generation, second.generation);
+        EXPECT_FALSE(map.remove_entity(first));
+        EXPECT_EQ(map.resolve(second), entity);
+    });
+
+const GameTestRegistration ENTITY_NESTED_BORROW(
+    "EntityMap", "NestedRemovalDefersReleaseAndSkipsReplacementOnFailure", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 2);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto insert = [&](EntityId id) -> std::expected<void, StarException> {
+            auto entity = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+            if (auto init = entity->init(**world, id, EntityMode::Master); !init)
+                return init;
+            return map.add_entity(std::move(entity));
+        };
+        ASSERT_TRUE(insert(1));
+        ASSERT_TRUE(insert(2));
+        std::weak_ptr<Entity> first = map.entity(1);
+        auto second = map.handle(2);
+        int outer = 0;
+        int inner = 0;
+        auto updated = map.update_all_entities(
+            [&](EntityHandle handle, auto const& current) -> std::expected<void, StarException> {
+                ++outer;
+                EXPECT_EQ(handle.id, 1);
+                auto visited = map.for_each_entity(
+                    RectF(1020, 1020, 1028, 1028),
+                    [&](auto const& borrowed) -> std::expected<void, StarException> {
+                        ++inner;
+                        for (auto removed : {handle, second}) {
+                            auto owner = map.remove_entity(removed);
+                            if (!owner)
+                                return std::unexpected(StarException("missing registration"));
+                            if (auto result = owner->uninit(); !result)
+                                return result;
+                        }
+                        EXPECT_FALSE(first.expired());
+                        EXPECT_EQ(borrowed->entity_id(), NULL_ENTITY_ID);
+                        return insert(2);
+                    });
+                if (!visited)
+                    return visited;
+                EXPECT_FALSE(first.expired());
+                EXPECT_EQ(current->entity_id(), NULL_ENTITY_ID);
+                EXPECT_FALSE(map.contains(second));
+                EXPECT_TRUE(map.contains(map.handle(2)));
+                return {};
+            }, [](auto const& a, auto const& b) { return a->entity_id() < b->entity_id(); });
+        ASSERT_TRUE(updated) << updated.error().what();
+        EXPECT_EQ(inner, 1);
+        EXPECT_EQ(outer, 1);
+        EXPECT_TRUE(first.expired());
+        std::weak_ptr<Entity> replacement = map.entity(2);
+        auto failed = map.for_each_live(
+            [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                auto owner = map.remove_entity(handle);
+                if (auto result = owner->uninit(); !result)
+                    return result;
+                return std::unexpected(StarException("abort traversal"));
+            });
+        EXPECT_FALSE(failed);
+        EXPECT_TRUE(replacement.expired());
+        EXPECT_EQ(map.size(), 0u);
+        ASSERT_TRUE(insert(1));
+        EXPECT_TRUE(map.update_all_entities());
+    });
+
+const GameTestRegistration REPLACEMENT_SURVIVES_TICK(
+    "DamageManagerTest", "QueuedDeathCannotRetireReplacementDuringDamage", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto attacker = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        auto victim = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        auto replacement = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        victim->dying = true;
+        ASSERT_TRUE((*world)->add_entity(attacker, 101));
+        ASSERT_TRUE((*world)->add_entity(victim, 102));
+        attacker->sources.push_back(damage_source(101));
+        attacker->onHit = [&](EntityId id) -> std::expected<void, StarException> {
+            if (auto removed = (*world)->remove_entity(id, false); !removed)
+                return removed;
+            return (*world)->add_entity(replacement, id);
+        };
+        auto tick = (*world)->update(1.0f / 60.0f);
+        ASSERT_TRUE(tick) << tick.error().what();
+        EXPECT_FALSE(victim->maybe_world());
+        EXPECT_EQ((*world)->entity(102), replacement);
+        EXPECT_TRUE(replacement->maybe_world());
+    });
+
 const GameTestRegistration CALLBACK_REMOVAL(
     "DamageManagerTest", "DispatchSkipsRemovedTargetEvenWhenIdIsReused", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());
         ASSERT_TRUE(world) << world.error().what();
         Trace trace;
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        DamageManager manager(**world, SERVER_CONNECTION_ID);
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
 
         auto add = [&](EntityId id, TeamType team) {
             auto entity = std::make_shared<TickEntity>(fixture.root(), trace, team);
@@ -206,7 +340,7 @@ const GameTestRegistration COOLDOWN_IDENTITY(
         ASSERT_TRUE(world) << world.error().what();
         Trace trace;
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        DamageManager manager(**world, SERVER_CONNECTION_ID);
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
         auto target = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
         ASSERT_TRUE((*world)->add_entity(target, 102));
         auto causing = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
@@ -239,6 +373,16 @@ const GameTestRegistration COOLDOWN_IDENTITY(
         EXPECT_EQ(delivered(), (std::vector<String>{"implicit"}));
         ASSERT_TRUE(manager.update(0.5f));
         EXPECT_EQ(delivered(), (std::vector<String>{"short"}));
+
+        // There need not be a cleanup tick between removal and re-registration.
+        ASSERT_TRUE((*world)->remove_entity(101, false));
+        ASSERT_TRUE((*world)->add_entity(causing, 101));
+        ASSERT_TRUE(manager.update(0));
+        EXPECT_EQ(delivered(), (std::vector<String>{"implicit"}));
+        ASSERT_TRUE((*world)->remove_entity(102, false));
+        ASSERT_TRUE((*world)->add_entity(target, 102));
+        ASSERT_TRUE(manager.update(0));
+        EXPECT_EQ(delivered(), (std::vector<String>{"implicit", "long", "short"}));
     });
 
 const GameTestRegistration REMOTE_PAYLOADS(
@@ -247,7 +391,7 @@ const GameTestRegistration REMOTE_PAYLOADS(
         ASSERT_TRUE(world) << world.error().what();
         Trace trace;
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-        DamageManager manager(**world, SERVER_CONNECTION_ID);
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
         auto attacking = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
         auto defending = connection_entity_space(MIN_CLIENT_CONNECTION_ID + 1);
         ASSERT_TRUE(attacking);

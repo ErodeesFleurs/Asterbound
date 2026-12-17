@@ -13,6 +13,7 @@ import star.casting;
 import star.vector;
 import star.data_stream;
 import star.game_types;
+import star.simulation_boundary;
 import star.strong_typedef;
 import star.bi_map;
 
@@ -42,16 +43,30 @@ using EntityMapException = StarError<EntityMapExceptionTag, StarException>;
 // spatial hash.  Provides convenient ways of querying entities based on
 // different selection criteria.
 //
-// Several of the methods in EntityMap take callbacks or filters that will be
-// called while iterating over internal structures.  They are all designed so
-// that adding new entities is safe to do from the callback, but removing
-// entities is never safe to do from any callback function.
+// Owner-thread traversals snapshot membership. A callback may remove or add
+// entities: removed registrations disappear immediately, but borrowed owners
+// survive until the outermost traversal ends. New entries wait for a new pass.
 class EntityMap {
 public:
     static int const MAXIMUM_ENTITY_BOUND_BOX;
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
     EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId endIdSpace);
+    EntityMap(EntityMap const&) = delete;
+    EntityMap& operator=(EntityMap const&) = delete;
+
+    using LiveCallback =
+        std::function<std::expected<void, StarException>(EntityHandle, std::shared_ptr<Entity> const&)>;
+    using SortOrder =
+        std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>;
+
+    [[nodiscard]] EntityHandle handle(EntityId id) const;
+    [[nodiscard]] bool contains(EntityHandle handle) const noexcept;
+    [[nodiscard]] bool matches(EntityHandle handle, Entity const& entity) const noexcept;
+    // Acquire ownership only when the object must escape the current borrow.
+    [[nodiscard]] std::shared_ptr<Entity> resolve(EntityHandle handle) const;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_live(LiveCallback const& callback, SortOrder const& sortOrder = {}) const;
 
     // Get the next free id in the entity id space.
     [[nodiscard]] std::expected<EntityId, StarException> reserve_entity_id();
@@ -65,16 +80,15 @@ public:
     // and have a unique EntityId returned by reserve_entity_id.
     [[nodiscard]] std::expected<void, StarException> add_entity(std::shared_ptr<Entity> entity);
     std::shared_ptr<Entity> remove_entity(EntityId entityId);
+    [[nodiscard]] std::shared_ptr<Entity> remove_entity(EntityHandle handle);
 
     std::size_t size() const;
     List<EntityId> entity_ids() const;
 
     // Iterates through the entity map optionally in the given order, updating
     // the spatial information for each entity along the way.
-    [[nodiscard]] std::expected<void, StarException> update_all_entities(
-        EntityCallback const& callback = {},
-        std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>
-            sortOrder = {});
+    [[nodiscard]] std::expected<void, StarException>
+    update_all_entities(LiveCallback const& callback = {}, SortOrder const& sortOrder = {});
 
     // If the given unique entity is in this map, then return its entity id
     EntityId unique_entity_id(String const& uniqueId) const;
@@ -170,8 +184,30 @@ public:
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
     at_tile(Vec2I const& pos) const;
 private:
-    using SpatialMap = SpatialHash2D<EntityId, float, std::shared_ptr<Entity>>;
-    using IndexedEntry = SpatialMap::EntryMap::value_type;
+    static constexpr auto NO_SLOT = std::numeric_limits<std::uint32_t>::max();
+    struct Slot {
+        EntityHandle handle;
+        std::shared_ptr<Entity> owner;
+        std::uint32_t next = NO_SLOT;
+    };
+    using SlotRef = std::reference_wrapper<Slot>;
+    using SpatialMap = SpatialHash2D<EntityId, float, SlotRef>;
+    struct UpdateEntry {
+        SlotRef slot;
+        std::reference_wrapper<SpatialMap::Entry const> indexed;
+    };
+
+    void recycle_(std::uint32_t index) const;
+    void end_borrow_() const;
+    [[nodiscard]] std::expected<bool, StarException>
+    visit_region_(RectF const& bounds, EntityFilter const& filter) const;
+
+    // deque growth never moves a borrowed slot. Only the index and registration
+    // generation escape a traversal, never a slot reference.
+    mutable std::deque<Slot> slots_;
+    mutable std::uint32_t free_ = NO_SLOT;
+    mutable std::uint32_t retired_ = NO_SLOT;
+    mutable std::size_t borrowDepth_ = 0;
 
     WorldGeometry geometry_;
 
@@ -182,7 +218,8 @@ private:
     EntityId beginIdSpace_;
     EntityId endIdSpace_;
 
-    List<std::reference_wrapper<IndexedEntry const>> entrySortBuffer_;
+    List<UpdateEntry> entrySortBuffer_;
+    mutable List<SlotRef> liveBuffer_;
 };
 
 template <entity_query_target EntityT>
@@ -279,6 +316,7 @@ export module star.entity_map;
 export namespace Star {
 using ::Star::EntityMapExceptionTag;
 using ::Star::EntityMapException;
+using ::Star::EntityHandle;
 using ::Star::EntityMap;
 using ::Star::TileEntity;
 using ::Star::InteractiveEntity;

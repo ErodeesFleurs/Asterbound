@@ -7,6 +7,16 @@ import star.world_geometry;
 namespace Star {
 
 class World;
+
+// Process-local registration identity, never serialized. The same EntityId can
+// be live in multiple worlds or reused during a single tick.
+struct EntityHandle {
+    EntityId id = NULL_ENTITY_ID;
+    std::uint32_t slot = 0;
+    std::uint64_t generation = 0;
+
+    bool operator==(EntityHandle const&) const = default;
+};
 using WorldAction = std::function<std::expected<void, StarException>(World&)>;
 
 // This value never borrows mutable scene data.
@@ -152,6 +162,7 @@ private:
 export module star.simulation_boundary;
 
 export namespace Star {
+using ::Star::EntityHandle;
 using ::Star::WorldAction;
 using ::Star::WorldSnapshot;
 using ::Star::AdvanceSimulation;

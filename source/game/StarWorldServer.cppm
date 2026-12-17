@@ -732,7 +732,7 @@ private:
                         float pressure);
 
     [[nodiscard]] std::expected<void, StarException>
-    update_entities_(float dt, std::pmr::vector<EntityId>& toRemove);
+    update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove);
     [[nodiscard]] std::expected<void, StarException> update_damage_and_wiring_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_environment_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_blocks_(ContentSnapshot const& content,
