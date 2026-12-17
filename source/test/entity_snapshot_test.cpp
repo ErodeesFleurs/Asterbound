@@ -486,6 +486,79 @@ const GameTestRegistration SORTED_SNAPSHOT(
         EXPECT_NE(map.handle(retired.id), retired);
     });
 
+const GameTestRegistration COASTING_FLIGHTS(
+    "MotionStorage", "CoastingPartitionsMatchDetachedAcrossLimitsAndInvalidation",
+    [](GameTest& fixture) {
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto database = fixture.root().content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        EntityMap map({2048, 2048}, 1, 2048);
+        Json settings = JsonObject{
+            {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}},
+            {"timeToLive", 10}, {"acceleration", 0},
+            {"movementSettings", JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false},
+                                             {"frictionEnabled", false}, {"maxMovementPerStep", 0.25f}}}};
+        struct Lane {
+            Vec2F position;
+            Vec2F velocity;
+        };
+        // The first packet crosses both seams and clamps both vertical limits.
+        // The second straddles exact step boundaries and includes a stationary row.
+        std::array lanes{
+            Lane{{2047.875f, 800}, {4, 2}}, Lane{{0.125f, 900}, {-4, 2}},
+            Lane{{51, 2047.875f}, {2, 4}}, Lane{{60, 0.125f}, {2, -4}},
+            Lane{{11, 821}, {std::nextafter(2.f, 0.f), 0}}, Lane{{51, 821}, {2, 0}},
+            Lane{{31, 810}, {std::nextafter(2.f, 3.f), 0}}, Lane{{12, 811}, {}},
+            Lane{{11.125f, 400}, {1.5f, -0.75f}}, Lane{{52.375f, 610}, {-1.5f, 0.25f}},
+            Lane{{30, 910}, {-0.25f, -1.125f}}, Lane{{1020, 850}, {0.625f, 1.375f}}};
+        std::vector<std::shared_ptr<Projectile>> shots;
+        auto release = make_scope_exit([&] {
+            for (auto const& shot : shots) {
+                if (map.entity(shot->entity_id()) == shot)
+                    map.remove_entity(shot->entity_id());
+                EXPECT_TRUE(shot->uninit());
+            }
+        });
+        // An uneven local batch leaves a scalar tail. Detached references
+        // use the same world and controller but cannot consume a staged plan.
+        constexpr std::size_t COUNT = 1027;
+        for (std::size_t i = 0; i < COUNT + lanes.size(); ++i) {
+            auto const& lane = lanes[i % lanes.size()];
+            auto shot = (*database)->create_projectile("grenade", settings);
+            ASSERT_TRUE(shot);
+            (*shot)->set_initial_position(lane.position);
+            (*shot)->set_initial_velocity(lane.velocity);
+            ASSERT_TRUE((*shot)->init(*setup.world, EntityId(i + 1), EntityMode::Master));
+            shots.push_back(*shot);
+            if (i >= lanes.size())
+                ASSERT_TRUE(map.add_entity(*shot));
+        }
+        auto& motion = map.registry().motion();
+        unsigned tick = 0;
+        for (auto dt : {0.125f, 1.0f / 60, 0.0f}) {
+            ++tick;
+            ASSERT_TRUE(motion.prepare(dt, fixture.root().simulation_batches(), setup.world->geometry()));
+            if (tick == 2) {
+                for (std::size_t i = 9; i < shots.size(); i += lanes.size())
+                    shots[i]->movement_controller().set_velocity({-12.125f, 4});
+            }
+            for (std::size_t i = 0; i < shots.size(); ++i) {
+                auto const& shot = shots[i];
+                ASSERT_TRUE(shot->update(dt, tick));
+                if (i < lanes.size())
+                    continue;
+                auto const& oracle = shots[i % lanes.size()];
+                EXPECT_EQ(shot->position(), oracle->position()) << i;
+                EXPECT_EQ(shot->velocity(), oracle->velocity()) << i;
+                auto retired = shot->should_destroy();
+                auto expected = oracle->should_destroy();
+                ASSERT_TRUE(retired && expected);
+                EXPECT_EQ(*retired, *expected) << i;
+            }
+        }
+    });
+
 const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
     "ProjectileLifecycle", "BatchedFlightMatchesDetachedAcrossSeamAndSlotReuse",
     [](GameTest& fixture) {
@@ -493,7 +566,7 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
         ASSERT_TRUE(setup.init(fixture.root()));
         auto database = fixture.root().content().get<ProjectileDatabase>();
         ASSERT_TRUE(database);
-        EntityMap map({2048, 2048}, 1, 2048);
+        EntityMap map({2048, 2048}, 1, 4096);
         Json settings = JsonObject{
             {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}},
             {"timeToLive", 0.75f}, {"acceleration", 4.0f},
@@ -521,8 +594,9 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
                 return map.add_entity(*shot);
             return {};
         };
-        ASSERT_TRUE(add(2048, false));
-        for (EntityId id = 1; id <= 1025; ++id)
+        // Keep the accelerated case above the two-partition threshold.
+        ASSERT_TRUE(add(4096, false));
+        for (EntityId id = 1; id <= 2049; ++id)
             ASSERT_TRUE(add(id, true));
         auto& motion = map.registry().motion();
         auto scalar = shots.front();
@@ -530,7 +604,7 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
         batched->set_power_multiplier(3.5f);
         // A replica has motion but no authoritative flight. Removing an
         // earlier master must therefore move different owners in each pool.
-        ASSERT_TRUE(add(1026, true, EntityMode::Slave));
+        ASSERT_TRUE(add(2050, true, EntityMode::Slave));
         auto replica = shots.back();
         constexpr float DT = 0.25f;
         for (unsigned tick = 1; tick <= 3; ++tick) {
@@ -557,8 +631,8 @@ const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
             ASSERT_TRUE(dead);
             EXPECT_EQ(*dead, tick == 3);
         }
-        ASSERT_TRUE(map.remove_entity(1026));
-        ASSERT_TRUE(map.remove_entity(1025));
+        ASSERT_TRUE(map.remove_entity(2050));
+        ASSERT_TRUE(map.remove_entity(2049));
         EXPECT_FLOAT_EQ(replica->power_multiplier(), 1);
         EXPECT_FLOAT_EQ(batched->power_multiplier(), 3.5f);
         auto detached = batched->should_destroy();

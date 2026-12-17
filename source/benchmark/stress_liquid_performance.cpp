@@ -74,6 +74,61 @@ public:
     std::vector<CellularLiquidFlowCell<LiquidId>> cells_;
 };
 
+// A generated empty sector still probes the full wrapped halo. Translating
+// canonical coordinates by two periods keeps the same inputs and normalized
+// read stream, but exercises direct hash membership outside the input grid.
+class ColdLiquidBasin final : public CellularLiquidWorld<LiquidId> {
+public:
+    ColdLiquidBasin(int width, bool shifted) : mask_(width - 1), offset_(shifted ? 2 * width : 0) {}
+
+    Vec2I unique_location(Vec2I const& point) const override {
+        return {(point[0] & mask_) + offset_, point[1]};
+    }
+
+    std::expected<CellularLiquidCell<LiquidId>, StarException>
+    cell(Vec2I const& point) const override {
+        ++reads;
+        digest = (digest ^ std::uint32_t(point[0] - offset_)) * 1099511628211ULL;
+        digest = (digest ^ std::uint32_t(point[1])) * 1099511628211ULL;
+        return CellularLiquidFlowCell<LiquidId>{};
+    }
+
+    std::expected<void, StarException>
+    set_flow(Vec2I const&, CellularLiquidFlowCell<LiquidId> const&) override {
+        return std::unexpected(StarException("Cold activation wrote a flow"));
+    }
+
+    mutable std::size_t reads = 0;
+    mutable std::uint64_t digest = 1469598103934665603ULL;
+private:
+    int mask_;
+    int offset_;
+};
+
+void benchmark_cold_activation(benchmark::State& state, PerformanceBenchmarkSession& session,
+                               LiquidCellEngineParameters parameters, bool shifted) {
+    auto const width = static_cast<int>(state.range(0));
+    auto basin = std::make_shared<ColdLiquidBasin>(width, shifted);
+    LiquidCellEngine<LiquidId> engine(43, parameters, basin);
+    engine.visit_region(RectI(0, 0, width, width));
+    for (auto _ : state) {
+        (void)_;
+        auto activated = engine.update();
+        if (!activated) {
+            session.fail(state, activated.error());
+            return;
+        }
+    }
+    if (basin->reads != std::size_t(width) * (width + 2) || engine.active_cells() != 0) {
+        session.fail(state, "Cold liquid activation did not read exactly the wrapped empty basin");
+        return;
+    }
+    state.SetItemsProcessed(static_cast<std::int64_t>(basin->reads));
+    state.counters["reads"] = double(basin->reads);
+    state.counters["digest_hi"] = double(basin->digest >> 32);
+    state.counters["digest_lo"] = double(basin->digest & 0xffffffffull);
+}
+
 struct LiquidScenarioConfig {
     std::string_view name;
     int width;
@@ -126,6 +181,17 @@ register_stress_liquid_benchmarks(PerformanceBenchmarkSession& session) {
         return std::unexpected(std::move(water.error()));
     auto parameters = (*database)->liquid_engine_parameters();
     parameters.minimumLiquidLevel = 0.0f;
+    for (bool shifted : {false, true}) {
+        benchmark::RegisterBenchmark(
+            shifted ? "Stress/Liquid/ActivationShifted" : "Stress/Liquid/Activation",
+            [&session, parameters, shifted](benchmark::State& state) {
+                benchmark_cold_activation(state, session, parameters, shifted);
+            })
+            ->Arg(32)->Arg(64)->Arg(256)->Arg(512)
+            ->Iterations(1)
+            ->UseRealTime()
+            ->Unit(benchmark::kMillisecond);
+    }
     auto registerCase = [&](LiquidScenarioConfig scenario, SimulationBatches batches,
                             std::string const& name) {
         benchmark::RegisterBenchmark(

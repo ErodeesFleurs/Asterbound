@@ -66,6 +66,39 @@ struct WorldServerTestAccess {
         auto const& motion = WorldReplayAccess::entities(world).registry().motion();
         return {motion.predictions_.size(), motion.acceptedPredictions_};
     }
+    static void motion_plan(benchmark::State& state, PerformanceBenchmarkSession& session,
+                            WorldServer& world, float dt, bool packed) {
+        auto& motion = world.worldState_.entities->registry().motion();
+        auto count = motion.handles().size();
+        if (auto prepared = motion.prepare(dt, session.root.simulation_batches(), world.geometry());
+            !prepared)
+            return session.fail(state, prepared.error());
+        if (motion.predictions_.size() != count)
+            return session.fail(state, "Motion batch not prepared");
+        // Same staging storage and inputs on one thread; exclude dispatch and
+        // validation. The full EntityTick rows separately include both owners.
+        (void)motion.prepare_range_(0, count, false);
+        auto reference = motion.predictions_;
+        std::size_t lanes = 0;
+        for (auto _ : state) {
+            (void)_;
+            lanes = motion.prepare_range_(0, count, packed);
+            benchmark::ClobberMemory();
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            auto const& a = reference[i];
+            auto const& b = motion.predictions_[i];
+            if (a.handle != b.handle || a.version != b.version || a.velocity != b.velocity ||
+                a.integration.steps != b.integration.steps ||
+                a.integration.movement != b.integration.movement ||
+                a.integration.path != b.integration.path)
+                return session.fail(state, "Packed and scalar flight plans differ");
+        }
+        if (packed && !lanes)
+            return session.fail(state, "No packed flights in free-flight fixture");
+        state.counters["packed_rows"] = double(lanes);
+        state.SetItemsProcessed(state.iterations() * count);
+    }
 };
 
 struct ParticleBenchmarkAccess {
@@ -1086,9 +1119,14 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
         if (serial)
             WorldServerTestAccess::serial_motion(*fixture.world);
         std::size_t prepared = 0, accepted = 0;
+        using Clock = std::chrono::steady_clock;
+        std::vector<Clock::duration> durations;
+        durations.reserve(static_cast<std::size_t>(state.max_iterations));
         for (auto _ : state) {
             (void)_;
+            auto start = Clock::now();
             result = fixture.world->update(STRESS_DT);
+            durations.push_back(Clock::now() - start);
             if (!result) {
                 session.fail(state, result.error());
                 break;
@@ -1098,6 +1136,18 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
             accepted += used;
         }
         if (result) {
+            // Keep both startup ticks in the end-to-end trace. Sector
+            // activation follows the first entity update in this fixture.
+            if (durations.size() > 2) {
+                auto milliseconds = [](auto d) {
+                    return std::chrono::duration<double, std::milli>(d).count();
+                };
+                state.counters["startup_max_ms"] = milliseconds(std::max(durations[0], durations[1]));
+                auto warm = std::span(durations).subspan(2);
+                std::ranges::sort(warm);
+                state.counters["warm_p50_ms"] = milliseconds(warm[(warm.size() - 1) / 2]);
+                state.counters["warm_p99_ms"] = milliseconds(warm[(warm.size() * 99 - 1) / 100]);
+            }
             state.counters["planned"] = double(prepared);
             state.counters["accepted"] = double(accepted);
             state.counters["scalar"] = double(state.iterations() * config.entities - accepted);
@@ -1566,6 +1616,20 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
             if (count >= grain * 2)
                 particles.Args({count, grain});
     particles.Iterations(STRESS_TICKS)->UseRealTime()->Unit(benchmark::kMicrosecond);
+    for (bool packed : {false, true})
+        benchmark::RegisterBenchmark(packed ? "Stress/MotionPlan/Packed" : "Stress/MotionPlan/Scalar",
+            [&session, packed](benchmark::State& state) {
+                NetworkFixture fixture;
+                NetworkStressConfig config{StressNetworkMode::Entities, 0,
+                                           static_cast<unsigned>(state.range(0))};
+                if (auto result = prepare_stress_world(fixture, session.root, config); !result)
+                    session.fail(state, result.error());
+                else
+                    WorldServerTestAccess::motion_plan(state, session, *fixture.world, STRESS_DT,
+                                                       packed);
+                if (auto closed = close_network_fixture(fixture); !closed)
+                    session.fail(state, closed.error());
+            })->Arg(1027)->Arg(10000)->Iterations(128)->Unit(benchmark::kMicrosecond);
     auto& ticks = *benchmark::RegisterBenchmark(
         "Stress/World/EntityTick", [&session](benchmark::State& state) {
             benchmark_entity_tick(state, session);

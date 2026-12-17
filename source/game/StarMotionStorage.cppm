@@ -94,27 +94,31 @@ class MotionStorage {
         std::reference_wrapper<ProjectileRow> owner;
         ProjectileRow::State state;
         std::uint32_t row;
-        float originalLife = 0;
-        float nextLife = 0;
-        bool ready = false;
+        bool velocityPending = false;
     };
     std::vector<Flight> flights_;
-    struct Prediction {
-        EntityHandle handle;
-        std::uint64_t version;
+    // Only this value crosses the controller's callback boundary. Never borrow
+    // a prediction across a world query that may grow or repack the storage.
+    struct Integration {
         unsigned steps;
-        Vec2F velocity;
         Vec2F movement;
         // A free path stores the last unwrapped target; collision paths
         // store the first swept broad-phase region. Never cache world hits.
         std::variant<std::monostate, Vec2F, RectF> path;
-        bool velocityPending = false;
     };
+    struct Prediction {
+        EntityHandle handle;
+        std::uint64_t version;
+        Vec2F velocity;
+        Integration integration;
+    };
+    static_assert(sizeof(Prediction) <= 64);
     std::vector<Prediction> predictions_;
     std::size_t acceptedPredictions_ = 0;
     float predictionDt_ = 0;
     WorldGeometry predictionGeometry_;
 
+    [[nodiscard]] std::size_t prepare_range_(std::size_t first, std::size_t end, bool packed);
     void bind_(EntityHandle handle, MotionRow& row,
                std::optional<std::reference_wrapper<ProjectileRow>> projectile);
     void release_(EntityHandle handle);
@@ -229,7 +233,7 @@ class MotionRow {
         if (i >= storage.predictions_.size() || storage.predictionDt_ != dt)
             return {};
         auto& prediction = storage.predictions_[i];
-        if (!prediction.steps || prediction.handle != storage.handles_[i] ||
+        if (!prediction.integration.steps || prediction.handle != storage.handles_[i] ||
             prediction.version != storage.revisions_[i].version)
             return {};
         return prediction;
@@ -239,24 +243,29 @@ class MotionRow {
     // structural edit may intervene before accepting its new revision.
     bool apply_flight_velocity_(float dt, auto&& setVelocity) {
         auto staged = staged_(dt);
-        if (!staged || !std::exchange(staged->get().velocityPending, false))
+        if (!staged)
+            return false;
+        auto const& [storage, i] = std::get<Bound>(location_);
+        auto flight = storage.rows_[i].flight;
+        if (flight == MotionStorage::ABSENT ||
+            !std::exchange(storage.flights_[flight].velocityPending, false))
             return false;
         auto& prediction = staged->get();
         setVelocity(prediction.velocity);
-        auto const& [storage, i] = std::get<Bound>(location_);
         prediction.version = storage.revisions_[i].version;
         return true;
     }
 
-    std::optional<MotionStorage::Prediction> prediction_(float dt, WorldGeometry const& geometry) {
+    std::optional<MotionStorage::Integration> prediction_(float dt, WorldGeometry const& geometry,
+                                                           Vec2F velocity) {
         auto staged = staged_(dt);
         if (!staged || std::get<Bound>(location_).storage.predictionGeometry_ != geometry)
             return {};
         auto& prediction = staged->get();
-        if (prediction.velocity != Vec2F(scalar_(MotionScalar::Vx), scalar_(MotionScalar::Vy)))
+        if (prediction.velocity != velocity)
             return {};
         ++std::get<Bound>(location_).storage.acceptedPredictions_;
-        return prediction;
+        return prediction.integration;
     }
 public:
     MotionRow() = default;

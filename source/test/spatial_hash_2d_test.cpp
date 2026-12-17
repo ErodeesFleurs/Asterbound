@@ -297,6 +297,38 @@ TEST(SpatialHash2DTest, MoveOnlyPayloadAndLvalueVisitorSurviveOwnerTransfer) {
     EXPECT_EQ(visitor.sum, 11);
 }
 
+TEST(SpatialHash2DTest, BoundsEditsRetainTheirOwnerAndReindexAfterGrowth) {
+    PayloadGrid first(std::integral_constant<int, 2>{});
+    PayloadGrid second(std::integral_constant<int, 4>{});
+    RectF const original(0, 0, 1, 1);
+    ASSERT_TRUE(first.set(7, original, Payload(1)));
+    ASSERT_TRUE(second.set(7, original, Payload(2)));
+    std::vector<PayloadGrid::BoundsEdit> edits;
+    for (auto grid : {std::ref(first), std::ref(second)})
+        grid.get().for_each_bounds_edit([&](auto edit) { edits.push_back(edit); });
+    ASSERT_EQ(edits.size(), 2u);
+    std::swap(edits[0], edits[1]);
+    for (int i = 8; i < 128; ++i)
+        ASSERT_TRUE(first.set(i, Vec2F(i, 100), Payload(i)));
+    ASSERT_TRUE(first.set_sector_size(3));
+
+    RectF const left(-12, -1, -9, 1), right(9, -1, 12, 1);
+    ASSERT_TRUE(edits[1].set(std::array{left, right}));
+    EXPECT_FALSE(edits[1].set(std::array{original, RectF(1, 0, 0, 0)}));
+    ASSERT_TRUE(edits[0].set(Vec2F(12, 0)));
+    auto probe = [](PayloadGrid const& grid, float x) {
+        PayloadVisitor hits;
+        EXPECT_TRUE(grid.for_each(RectF(x, 0, x, 0), hits));
+        return hits.sum;
+    };
+    EXPECT_EQ(probe(first, 0), 0);
+    EXPECT_EQ(probe(first, -9), 1);
+    EXPECT_EQ(probe(first, 12), 1);
+    EXPECT_EQ(probe(second, 0), 0);
+    EXPECT_EQ(probe(second, -9), 0);
+    EXPECT_EQ(probe(second, 12), 2);
+}
+
 TEST(SpatialHash2DTest, SnapshotMembershipSurvivesNestedMutationsAndFirstVisitorError) {
     auto grid = Grid::create(2);
     ASSERT_TRUE(grid);

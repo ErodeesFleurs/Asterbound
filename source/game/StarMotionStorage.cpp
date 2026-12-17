@@ -12,15 +12,8 @@ import star.world_geometry;
 namespace Star {
 
 void ProjectileRow::advance_lifetime(float dt) {
-    if (location_.index() == 1) {
-        auto const& link = std::get<Bound>(location_);
-        auto& flight = link.storage.flights_[link.index];
-        if (std::exchange(flight.ready, false) && !link.storage.predictions_.empty() &&
-            link.storage.predictionDt_ == dt && flight.originalLife == flight.state.lifetime) {
-            flight.state.lifetime = flight.nextLife;
-            return;
-        }
-    }
+    // Lifetime can change between staging and the owner's turn. One subtract
+    // here is cheaper than staging and validating a second copy of each life.
     auto& state = get();
     state.lifetime = std::max(state.lifetime - dt, 0.0f);
 }
@@ -30,12 +23,56 @@ void ProjectileRow::advance_lifetime(float dt) {
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches,
                                                         WorldGeometry const& geometry) {
     acceptedPredictions_ = 0;
-    // At 1,000 rows dispatch still costs more than the scalar integration.
-    constexpr std::size_t GRAIN = 512;
-    if (!batches.parallel(rows_.size(), GRAIN)) {
+    // Avoid staging a world of non-projectile controllers just to compute
+    // their step counts. An empty executor explicitly selects scalar motion.
+    if (!batches.parallel(flights_.size(), 512)) {
         predictions_.clear();
         return {};
     }
+    predictions_.resize(rows_.size());
+    predictionDt_ = dt;
+    predictionGeometry_ = geometry;
+    // Cheap coasting rows only need a few vector operations. Keep those
+    // writes local unless there is enough work to amortize a handoff.
+    auto const collisions = column<MotionFlag::CollisionEnabled>();
+    auto const grain = std::ranges::any_of(flights_, [&](Flight const& flight) {
+        return flight.state.acceleration != 0 || collisions[flight.row];
+    }) ? 1024u : 8192u;
+    auto result = batches.run(rows_.size(), grain,
+        [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
+            (void)prepare_range_(first, end, true);
+            return {};
+        });
+    if (!result)
+        predictions_.clear();
+    return result;
+}
+
+namespace {
+using Float4 = float __attribute__((vector_size(16)));
+
+Float4 load4(std::span<float const> column, std::size_t i) {
+    Float4 lanes;
+    std::memcpy(&lanes, column.subspan(i, 4).data(), sizeof(lanes));
+    return lanes;
+}
+
+// Keep sqrt, division and the boundary decision scalar. An approximate
+// reciprocal in a vector division can add or remove a whole substep.
+unsigned step_count(Vec2F velocity, float dt, float limit) {
+    if (!(limit > 0))
+        return 1;
+    float count = std::floor(vmag(velocity) * dt / limit) + 1;
+    if (!is_finite(count) || count < 1 ||
+        static_cast<double>(count) > std::numeric_limits<unsigned>::max())
+        return 0;
+    return static_cast<unsigned>(count);
+}
+}  // namespace
+
+std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bool packed) {
+    auto const dt = predictionDt_;
+    auto const& geometry = predictionGeometry_;
     auto vx = column<MotionScalar::Vx>();
     auto vy = column<MotionScalar::Vy>();
     auto limit = column<MotionScalar::MaxStep>();
@@ -44,64 +81,108 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     auto collisions = column<MotionFlag::CollisionEnabled>();
     auto rotation = column<MotionScalar::Rotation>();
     auto correction = column<MotionScalar::MaxCorrection>();
-    predictions_.resize(rows_.size());
-    predictionDt_ = dt;
-    predictionGeometry_ = geometry;
-    auto result = batches.run(rows_.size(), GRAIN,
-        [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
-            for (auto i = first; i < std::min(end, flights_.size()); ++i) {
-                auto& flight = flights_[i];
-                flight.originalLife = flight.state.lifetime;
-                flight.nextLife = std::max(flight.originalLife - dt, 0.0f);
-                flight.ready = true;
-            }
-            for (auto i = first; i < end; ++i) {
-                auto const& row = rows_[i];
-                Vec2F velocity(vx[i], vy[i]);
-                if (row.flight != ABSENT) {
-                    auto acceleration = flights_[row.flight].state.acceleration;
-                    velocity += (velocity.normalized() * acceleration) * dt;
-                }
-                unsigned steps = 1;
-                if (limit[i] > 0) {
-                    auto count = std::floor(vmag(velocity) * dt / limit[i]) + 1;
-                    // Invalid inputs must fail at their original turn, not here.
-                    if (!is_finite(count) || count < 1 ||
-                        static_cast<double>(count) > std::numeric_limits<unsigned>::max()) {
-                        predictions_[i] = {};
-                        continue;
-                    }
-                    steps = static_cast<unsigned>(count);
-                }
-                auto& prediction = predictions_[i];
-                prediction = {handles_[i], revisions_[i].version, steps, velocity,
-                              velocity * (dt / steps), {}};
-                if (row.flight == ABSENT)
-                    continue;
-                prediction.velocityPending = true;
-                Vec2F position(x[i], y[i]);
-                if (collisions[i] && !row.owner.get().shape_.empty()) {
-                    // Use the same rotate-then-translate order as collision_body.
-                    RectF region = RectF::null();
-                    float angle = rotation[i];
-                    for (auto const& vertex : row.owner.get().shape_)
-                        region.combine(vertex.rotate(angle) + position);
-                    region = region.padded(correction[i]);
-                    region.combine(region.translated(prediction.movement));
-                    prediction.path = region;
-                } else if (steps <= 64) {
-                    // Limit speculative work; very long paths remain ordered.
-                    // Wrapping and clamping after every step is observable.
-                    for (unsigned j = 1; j < steps; ++j)
-                        position = geometry.limit(position + prediction.movement);
-                    prediction.path = position + prediction.movement;
+
+    // Four adjacent SoA lanes, never beyond a worker's range. Mixed groups
+    // and the tail use the same scalar path as a detached controller.
+    auto coast = [&](std::size_t i) {
+        for (auto j = i; j != i + 4; ++j) {
+            auto index = rows_[j].flight;
+            if (index == ABSENT || collisions[j] || flights_[index].state.acceleration != 0)
+                return false;
+        }
+        auto u = load4(vx, i);
+        auto v = load4(vy, i);
+        // Non-finite or overflowing magnitudes need the original normalization
+        // and validation at their own turn, not a speculative conversion.
+        using Bits = std::uint32_t __attribute__((vector_size(16)));
+        auto absU = std::bit_cast<Bits>(u) & 0x7fffffffu;
+        auto absV = std::bit_cast<Bits>(v) & 0x7fffffffu;
+        constexpr auto TOO_LARGE = std::bit_cast<std::uint32_t>(0x1p63f);
+        if (__builtin_reduce_or((absU >= TOO_LARGE) | (absV >= TOO_LARGE)))
+            return false;
+        auto steps = step_count({u[0], v[0]}, dt, limit[i]);
+        if (!steps || steps > 64)
+            return false;
+        for (unsigned j = 1; j < 4; ++j)
+            if (step_count({u[j], v[j]}, dt, limit[i + j]) != steps)
+                return false;
+
+        float stepDt = dt / steps;
+        Float4 dx = u * stepDt, dy = v * stepDt;
+        Float4 px = load4(x, i), py = load4(y, i);
+        auto width = static_cast<float>(geometry.width());
+        auto height = static_cast<float>(geometry.height());
+        // Preserve every intermediate world limit and leave the final limit
+        // to the position setter, just as for the scalar integration.
+        for (unsigned step = 1; step < steps; ++step) {
+            px += dx;
+            py += dy;
+            // Near the seam use the original floor-based modulus, including
+            // rounding at the upper edge. The interior needs no division.
+            if (__builtin_reduce_or((px < 0.f) | (px >= width - 1.f) |
+                                    (py < 0.f) | (py >= height))) {
+                for (unsigned j = 0; j < 4; ++j) {
+                    auto p = geometry.limit({px[j], py[j]});
+                    px[j] = p[0];
+                    py[j] = p[1];
                 }
             }
-            return {};
-        });
-    if (!result)
-        predictions_.clear();
-    return result;
+        }
+        px += dx;
+        py += dy;
+        for (unsigned j = 0; j < 4; ++j) {
+            auto k = i + j;
+            predictions_[k] = {handles_[k], revisions_[k].version, {u[j], v[j]},
+                               {steps, {dx[j], dy[j]}, Vec2F(px[j], py[j])}};
+        }
+        return true;
+    };
+
+    std::size_t packedRows = 0;
+    packed = packed && dt >= 0 && is_finite(dt);
+    for (auto i = first; i < end;) {
+        if (packed && end - i >= 4 && coast(i)) {
+            packedRows += 4;
+            i += 4;
+            continue;
+        }
+        auto const& row = rows_[i];
+        Vec2F velocity(vx[i], vy[i]);
+        if (row.flight != ABSENT) {
+            auto& flight = flights_[row.flight];
+            auto acceleration = flight.state.acceleration;
+            if (acceleration != 0)
+                flight.velocityPending = true;
+            velocity += (velocity.normalized() * acceleration) * dt;
+        }
+        unsigned steps = step_count(velocity, dt, limit[i]);
+        if (!steps) {
+            predictions_[i++] = {};
+            continue;
+        }
+        auto& prediction = predictions_[i];
+        prediction = {handles_[i], revisions_[i].version, velocity,
+                      {steps, velocity * (dt / steps), {}}};
+        auto& plan = prediction.integration;
+        if (row.flight != ABSENT) {
+            Vec2F position(x[i], y[i]);
+            if (collisions[i] && !row.owner.get().shape_.empty()) {
+                RectF region = RectF::null();
+                float angle = rotation[i];
+                for (auto const& vertex : row.owner.get().shape_)
+                    region.combine(vertex.rotate(angle) + position);
+                region = region.padded(correction[i]);
+                region.combine(region.translated(plan.movement));
+                plan.path = region;
+            } else if (steps <= 64) {
+                for (unsigned j = 1; j < steps; ++j)
+                    position = geometry.limit(position + plan.movement);
+                plan.path = position + plan.movement;
+            }
+        }
+        ++i;
+    }
+    return packedRows;
 }
 
 MotionStorage::~MotionStorage() {

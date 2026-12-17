@@ -743,7 +743,12 @@ void MovementController::set_velocity(Vec2F vel) {
         vel *= limit;
     }
 
-    if ((velocity() - vel).magnitude() > 0.0001)
+    // Coasting projectiles still need the current speed limit, but neither
+    // network field changes if the clamped velocity is already installed.
+    auto current = velocity();
+    if (current == vel)
+        return;
+    if ((current - vel).magnitude() > 0.0001)
         resting_ = false;
 
     xVelocity_.set(vel[0]);
@@ -781,6 +786,15 @@ void MovementController::accelerate(Vec2F const& acceleration) {
 }
 
 void MovementController::accelerate_projectile_(float acceleration) {
+    if (acceleration == 0 && is_finite(timeStep_)) {
+        auto current = velocity();
+        if (is_finite(current[0]) && is_finite(current[1])) {
+            // Even without acceleration, a newly lowered speed limit applies.
+            if (current.magnitude() > motion_.scalar_(MotionScalar::SpeedLimit))
+                set_velocity(current);
+            return;
+        }
+    }
     if (!motion_.apply_flight_velocity_(timeStep_, [this](Vec2F value) { set_velocity(value); }))
         accelerate(velocity().normalized() * acceleration);
 }
@@ -891,8 +905,9 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     // kinematics. Take the free-flight plan before this owner's own write.
     // A platform lookup can invoke entity code, so validate those rows later.
     auto previousSurfaceId = surfaceMovingCollision_.get();
+    auto const initialVelocity = velocity();
     auto predicted = !previousSurfaceId && (!resting_ || restTicks_ <= 0)
-                         ? motion_.prediction_(dt, geometry)
+                         ? motion_.prediction_(dt, geometry, initialVelocity)
                          : std::nullopt;
     zeroG_.set(zeroGravity);
 
@@ -920,12 +935,12 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     }
 
     // Skip integration and collision checks when resting.
-    Vec2F relativeVelocity = resting_ ? Vec2F() : velocity();
+    Vec2F relativeVelocity = resting_ ? Vec2F() : previousSurfaceId ? velocity() : initialVelocity;
     Vec2F originalMovement = relativeVelocity * dt;
     relativeVelocity -= carriedVelocity;
 
     if (previousSurfaceId && !*previousSurfacePos && !resting_)
-        predicted = motion_.prediction_(dt, geometry);
+        predicted = motion_.prediction_(dt, geometry, relativeVelocity);
     unsigned steps = 0;
     if (predicted) {
         steps = predicted->steps;

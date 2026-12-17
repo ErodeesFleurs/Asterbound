@@ -325,6 +325,115 @@ const GameTestRegistration ENTITY_NESTED_BORROW(
         EXPECT_TRUE(map.update_all_entities());
     });
 
+const GameTestRegistration LIVE_SCAN_ORDER(
+    "EntityMap", "LiveScansKeepMapOrderAcrossNestedReplacementAndCustomSort",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 3);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto insert = [&](EntityId id) -> std::expected<void, StarException> {
+            auto entity = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+            if (auto init = entity->init(**world, id, EntityMode::Master); !init)
+                return init;
+            return map.add_entity(std::move(entity));
+        };
+        for (auto id : {1, 2, 3})
+            ASSERT_TRUE(insert(id));
+        auto order = [&] {
+            std::vector<EntityHandle> result;
+            for (auto id : map.entity_ids())
+                result.push_back(map.handle(id));
+            return result;
+        };
+        auto record = [](auto& out) {
+            return [&out](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                out.push_back(h);
+                return {};
+            };
+        };
+        auto initial = order();
+        std::vector<EntityHandle> observed, nested;
+        ASSERT_TRUE(map.for_each_live(record(observed)));
+        ASSERT_EQ(observed, initial);
+        auto retired = initial.back();
+        observed.clear();
+        ASSERT_TRUE(map.for_each_live([&](EntityHandle h, auto const&)
+                                          -> std::expected<void, StarException> {
+            observed.push_back(h);
+            if (observed.size() != 1)
+                return {};
+            auto removed = map.remove_entity(retired);
+            if (!removed)
+                return std::unexpected(StarException("Lost pending registration"));
+            if (auto closed = removed->uninit(); !closed)
+                return closed;
+            if (auto added = insert(retired.id); !added)
+                return added;
+            return map.for_each_live(record(nested));
+        }));
+        initial.pop_back();
+        EXPECT_EQ(observed, initial);
+        auto current = order();
+        EXPECT_EQ(nested, current);
+        EXPECT_NE(map.handle(retired.id), retired);
+        observed.clear();
+        ASSERT_TRUE(map.for_each_live(record(observed)));
+        EXPECT_EQ(observed, current);
+
+        // Sort in the opposite of the map's actual iteration order.
+        observed.clear();
+        ASSERT_TRUE(map.for_each_live(record(observed), [&](auto const& a, auto const& b) {
+            return std::ranges::find(current, a->entity_id(), &EntityHandle::id) >
+                   std::ranges::find(current, b->entity_id(), &EntityHandle::id);
+        }));
+        EXPECT_TRUE(std::ranges::equal(observed, current | std::views::reverse));
+        observed.clear();
+        ASSERT_TRUE(map.for_each_live(record(observed)));
+        EXPECT_EQ(observed, current);
+    });
+
+const GameTestRegistration ORDERED_BOUNDS_REFRESH(
+    "EntityMap", "TypeRefreshUpdatesClosedSeamAndKeepsBoundsOnFailure", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 1);
+        auto mover = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        mover->center = {15, 1024};
+        ASSERT_TRUE(mover->init(**world, 1, EntityMode::Master));
+        auto cleanup = make_scope_exit([&] {
+            map.remove_entity(1);
+            EXPECT_TRUE(mover->uninit());
+        });
+        ASSERT_TRUE(map.add_entity(mover));
+        auto probe = [&](float x, bool expected) {
+            auto hits = map.entity_query(RectF(x, 1024, x, 1024));
+            ASSERT_TRUE(hits) << hits.error().what();
+            EXPECT_EQ(hits->size(), expected ? 1u : 0u);
+        };
+        ASSERT_TRUE(map.update_by_type({}));
+        probe(16, true);
+        mover->center = {0, 1024};
+        ASSERT_TRUE(map.update_by_type({}));
+        probe(16, false);
+        probe(2047, true);
+        probe(1, true);
+        mover->center[1] = 0x1p40f;  // Outside the sector coordinate range.
+        EXPECT_FALSE(map.update_by_type({}));
+        probe(2047, true);
+        mover->center = {15, 1024};
+        ASSERT_TRUE(map.update_by_type({}));
+        probe(2047, false);
+        probe(16, true);
+    });
+
 const GameTestRegistration REPLACEMENT_SURVIVES_TICK(
     "DamageManagerTest", "QueuedDeathCannotRetireReplacementDuringDamage", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());

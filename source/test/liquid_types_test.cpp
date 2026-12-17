@@ -1523,6 +1523,69 @@ struct LiquidReadbackFailureTag {
 };
 using LiquidReadbackFailure = StarError<LiquidReadbackFailureTag, StarException>;
 
+const GameTestRegistration LIQUID_DENSE_READ_ORDER(
+    "LiquidEngine", "WrappedActivationRetainsReadPrefixCheckpointAndWriteOrder", [](GameTest&) {
+        struct Basin final : CellularLiquidWorld<LiquidId> {
+            // Move only walls outside the input grid. Their canonical identities
+            // are still one-to-one, and the active queue must be byte-identical.
+            bool shifted = false;
+            std::size_t failAt = 0;
+            mutable std::vector<Vec2I> reads;
+            std::vector<Vec2I> writes;
+
+            static bool wall(Vec2I const& p) {
+                return (p[0] & 3) || (p[1] & 3);
+            }
+            Vec2I unique_location(Vec2I const& p) const override {
+                return {(p[0] & 31) + (shifted && wall(p) ? 128 : 0), p[1]};
+            }
+            std::expected<CellularLiquidCell<LiquidId>, StarException>
+            cell(Vec2I const& p) const override {
+                reads.emplace_back(p[0] & 31, p[1]);
+                if (reads.size() == failAt)
+                    return std::unexpected(LiquidReadbackFailure("Wrapped halo read"));
+                if (wall(p))
+                    return CellularLiquidCollisionCell{};
+                return CellularLiquidFlowCell<LiquidId>{LiquidId{1}, 0.5f, 0.5f};
+            }
+            std::expected<void, StarException>
+            set_flow(Vec2I const& p, CellularLiquidFlowCell<LiquidId> const&) override {
+                writes.push_back(p);
+                return {};
+            }
+        };
+        for (std::size_t failAt : {0u, 1u, 521u, 2000u}) {
+            SCOPED_TRACE(failAt);
+            auto dense = std::make_shared<Basin>();
+            auto shifted = std::make_shared<Basin>();
+            shifted->shifted = true;
+            dense->failAt = shifted->failAt = failAt;
+            LiquidCellEngine<LiquidId> a(43, {}, dense);
+            LiquidCellEngine<LiquidId> b(43, {}, shifted);
+            for (auto& engine : {std::ref(a), std::ref(b)}) {
+                engine.get().visit_region(RectI(-32, -32, 32, 32));
+                auto result = engine.get().update();
+                ASSERT_EQ(bool(result), failAt == 0);
+                if (!result)
+                    ASSERT_TRUE(result.error().is<LiquidReadbackFailure>());
+            }
+            ASSERT_EQ(dense->reads.size(), failAt ? failAt : 32u * 66u);
+            EXPECT_TRUE(dense->reads == shifted->reads);
+            auto state = a.capture_replay_state();
+            auto reference = b.capture_replay_state();
+            ASSERT_TRUE(state && reference);
+            EXPECT_TRUE(*state == *reference);
+
+            shifted->shifted = false;
+            dense->failAt = shifted->failAt = 0;
+            auto const active = a.active_cells();
+            ASSERT_TRUE(a.update());
+            ASSERT_TRUE(b.update());
+            EXPECT_EQ(dense->writes.size(), active);
+            EXPECT_TRUE(dense->writes == shifted->writes);
+        }
+    });
+
 std::expected<std::shared_ptr<Assets>, StarException>
 open_liquid_fixture_assets(GameTest& fixture, String const& directory, Logger& logger) {
     auto preload = File::write_file(String("[]"), File::relative_to(directory, "preload.config"));

@@ -21,6 +21,22 @@ namespace Star {
 
 namespace {
 
+// Two adjacent XY rows fill a register without transposing the columns.
+// Keep the exact branch order of approach(), including equality at the goal.
+using Pair = float __attribute__((vector_size(16)));
+
+Pair load_pair(std::span<Vec2F const> column, std::size_t i) {
+    return std::bit_cast<Pair>(std::array{column[i], column[i + 1]});
+}
+
+Pair approach_pair(Pair goal, Pair current, Pair rate) {
+    auto down = current - rate;
+    auto up = current + rate;
+    return goal < current ? (down < goal ? goal : down)
+         : goal > current ? (goal < up ? goal : up)
+                          : current;
+}
+
 Vec2F collision_position(Vec2F const& position, Vec2F const& velocity) {
     RectF collisionRect;
     collisionRect.set_x_max(std::ceil(position[0]));
@@ -189,22 +205,18 @@ ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
     auto windVelocity = Vec2F(wind, 0);
     auto plan = [&](std::size_t first, std::size_t end) {
         Counts total{};
-        for (auto i = first; i != end; ++i) {
+        auto visible = [&](std::size_t i) {
+            auto position = worldGeometry_.xwrap(current_.position[i]);
+            if (std::ranges::any_of(*cullRects, [&](auto const& rect) {
+                    return rect.contains(position);
+                }))
+                return true;
+            steps_[i].keep = steps_[i].trail = false;
+            return false;
+        };
+        auto finish = [&](std::size_t i) {
             auto& step = steps_[i];
-            auto worldPosition = worldGeometry_.xwrap(current_.position[i]);
-            if (std::ranges::none_of(*cullRects, [&](auto const& rect) {
-                    return rect.contains(worldPosition);
-                })) {
-                step.keep = step.trail = false;
-                continue;
-            }
             auto flags = current_.flags[i];
-            auto target = current_.finalVelocity[i];
-            if (!flags.ignoreWind)
-                target += windVelocity;
-            step.motion = Particle::next_motion_(
-                {current_.velocity[i], current_.position[i], current_.lifetime[i]}, target,
-                current_.approach[i], dt);
             step.tile = tile_interaction_(flags, step.motion.position);
             float lifetime = step.motion.timeToLive;
             float duration = current_.destruction[i].time;
@@ -222,7 +234,41 @@ ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
             step.trail = flags.trail && lifetime >= 0.0f;
             total.survivors += step.keep;
             total.trails += step.trail;
+        };
+        auto single = [&](std::size_t i) {
+            auto target = current_.finalVelocity[i];
+            if (!current_.flags[i].ignoreWind)
+                target += windVelocity;
+            steps_[i].motion = Particle::next_motion_(
+                {current_.velocity[i], current_.position[i], current_.lifetime[i]}, target,
+                current_.approach[i], dt);
+            finish(i);
+        };
+        auto i = first;
+        for (; i + 1 < end; i += 2) {
+            bool a = visible(i), b = visible(i + 1);
+            if (!a || !b) {
+                if (a)
+                    single(i);
+                if (b)
+                    single(i + 1);
+                continue;
+            }
+            auto velocity = load_pair(current_.velocity, i);
+            Pair drift{current_.flags[i].ignoreWind ? 0.f : wind, 0.f,
+                       current_.flags[i + 1].ignoreWind ? 0.f : wind, 0.f};
+            auto next = approach_pair(load_pair(current_.finalVelocity, i) + drift, velocity,
+                                      load_pair(current_.approach, i) * dt);
+            auto position = load_pair(current_.position, i) + (velocity + next) * 0.5f * dt;
+            steps_[i].motion = {{next[0], next[1]}, {position[0], position[1]},
+                                current_.lifetime[i] - dt};
+            steps_[i + 1].motion = {{next[2], next[3]}, {position[2], position[3]},
+                                    current_.lifetime[i + 1] - dt};
+            finish(i);
+            finish(i + 1);
         }
+        if (i != end && visible(i))
+            single(i);
         return total;
     };
     // Lazy inputs stay on the owner: a missing asset must not be masked by a

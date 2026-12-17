@@ -135,6 +135,34 @@ public:
         return entries_;
     }
     EntryMap const& entries() const&& = delete;
+
+    // A bounds edit always targets the index that issued it. Like a node
+    // reference it survives rehash and reindexing, but not erasure of the
+    // entry or transfer/destruction of the owner.
+    class BoundsEdit {
+    public:
+        Entry const& get() const { return entry_.get(); }
+
+        template <spatial_entry_bounds<Rect> Bounds>
+        [[nodiscard]] std::expected<void, StarException> set(Bounds&& bounds) const {
+            return owner_.get().set_bounds_(entry_.get(), std::forward<Bounds>(bounds));
+        }
+    private:
+        friend class SpatialHash2D;
+        BoundsEdit(SpatialHash2D& owner, Entry& entry) : owner_(owner), entry_(entry) {}
+        std::reference_wrapper<SpatialHash2D> owner_;
+        std::reference_wrapper<Entry> entry_;
+    };
+
+    // Enumerate in entries() order. Collect edits before changing membership.
+    template <typename Visit>
+    requires std::invocable<Visit&, BoundsEdit> &&
+             std::same_as<std::invoke_result_t<Visit&, BoundsEdit>, void>
+    void for_each_bounds_edit(Visit&& visit) & {
+        for (auto& [key, entry] : entries_)
+            std::invoke(visit, BoundsEdit(*this, entry));
+    }
+
     std::size_t size() const {
         return entries_.size();
     }
@@ -230,21 +258,7 @@ public:
         auto existing = entries_.get(key);
         if (!existing)
             return std::unexpected(std::move(existing.error()));
-        // Entity movement normally supplies a one-element world-split range.
-        // Validate directly into a closed range, without staging another list
-        // or reconstructing coverage for a move that stayed in the same cells.
-        if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Rect>)
-            return set_single_bounds_(existing->get(), bounds);
-        else if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Coord>)
-            return set_single_bounds_(existing->get(), Rect(bounds, bounds));
-        else if constexpr (std::ranges::sized_range<Bounds>)
-            if (std::ranges::size(bounds) == 1)
-                return set_single_bounds_(existing->get(), *std::ranges::begin(bounds));
-        auto next = prepare_bounds_(std::forward<Bounds>(bounds));
-        if (!next)
-            return std::unexpected(std::move(next.error()));
-        update_(existing->get(), std::move(*next));
-        return {};
+        return set_bounds_(existing->get(), std::forward<Bounds>(bounds));
     }
 
     template <spatial_entry_bounds<Rect> Bounds, typename V>
@@ -692,6 +706,25 @@ private:
             if (!covers_(old, cell))
                 addCell(cell);
         });
+    }
+
+    template <spatial_entry_bounds<Rect> Bounds>
+    std::expected<void, StarException> set_bounds_(Entry& entry, Bounds&& bounds) {
+        // Entity movement normally supplies a one-element world-split range.
+        // Validate directly into a closed range, without staging another list
+        // or reconstructing coverage for a move that stayed in the same cells.
+        if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Rect>)
+            return set_single_bounds_(entry, bounds);
+        else if constexpr (std::same_as<std::remove_cvref_t<Bounds>, Coord>)
+            return set_single_bounds_(entry, Rect(bounds, bounds));
+        else if constexpr (std::ranges::sized_range<Bounds>)
+            if (std::ranges::size(bounds) == 1)
+                return set_single_bounds_(entry, *std::ranges::begin(bounds));
+        auto next = prepare_bounds_(std::forward<Bounds>(bounds));
+        if (!next)
+            return std::unexpected(std::move(next.error()));
+        update_(entry, std::move(*next));
+        return {};
     }
 
     std::expected<void, StarException> set_single_bounds_(Entry& entry, Rect const& rect) {

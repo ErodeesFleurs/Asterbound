@@ -400,7 +400,7 @@ std::expected<void, StarException> EntityMap::update_entries_(
 
         if (!std::ranges::equal(*rects, entry.indexed.get().rects)) {
             invalidate_neighborhood_();
-            auto refreshed = spatialMap_.set(entityId, *rects);
+            auto refreshed = entry.indexed.set(*rects);
             if (!refreshed)
                 return std::unexpected(std::move(refreshed.error()));
         }
@@ -430,8 +430,9 @@ std::expected<void, StarException> EntityMap::update_entries_(
     if (!byType || cached != revision) {
         entries.clear();
         entries.reserve(spatialMap_.size());
-        for (auto const& [id, entry] : spatialMap_.entries())
-            entries.push_back({entry.value, std::cref(entry)});
+        spatialMap_.for_each_bounds_edit([&](SpatialMap::BoundsEdit indexed) {
+            entries.push_back({indexed.get().value, indexed});
+        });
 
         if (byType) {
             entries.sort([](UpdateEntry const& a, UpdateEntry const& b) {
@@ -697,15 +698,27 @@ std::expected<void, StarException> EntityMap::for_each_live(
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_live callback"));
     auto borrow = registry_.borrow_();
+    // Bounds changes do not reorder the stable entry map. Detach the stamp
+    // with the buffer so nested scans cannot read or reorder this snapshot.
     auto entries = std::move(liveBuffer_);
+    auto const revision = membershipRevision_;
+    auto const cached = std::exchange(liveRevision_, std::nullopt);
+    bool const unsorted = !sortOrder;
     auto release = make_scope_exit([&] {
-        entries.clear();
+        liveRevision_.reset();
+        if (unsorted && revision == membershipRevision_)
+            liveRevision_ = revision;
+        else
+            entries.clear();
         liveBuffer_ = std::move(entries);
     });
-    entries.reserve(spatialMap_.size());
-    for (auto const& [id, entry] : spatialMap_.entries())
-        entries.push_back(entry.value);
-    if (sortOrder)
+    if (cached != revision) {
+        entries.clear();
+        entries.reserve(spatialMap_.size());
+        for (auto const& [id, entry] : spatialMap_.entries())
+            entries.push_back(entry.value);
+    }
+    if (!unsorted)
         entries.sort([&](SlotRef a, SlotRef b) { return sortOrder(a.get().owner, b.get().owner); });
     for (auto entry : entries) {
         auto const& slot = entry.get();

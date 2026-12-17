@@ -360,12 +360,11 @@ std::expected<float, StarException> LiquidWorld::drain_level(Vec2I const& locati
 
 std::expected<CellularLiquidCell<LiquidId>, StarException>
 LiquidWorld::cell(Vec2I const& location) const {
-    auto result = worldServer_.get_server_tile(location);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    auto const& tile = result->get();
     if (auto ready = worldServer_.refresh_physics_(); !ready)
         return std::unexpected(std::move(ready.error()));
+    // Activation reads never signal sectors. Borrow only after refreshing
+    // content, so no tile reference crosses the refresh boundary.
+    auto const& tile = worldServer_.worldState_.tiles->tile(location);
     auto blocked = worldServer_.physicsMaterials_->blocks_liquid_flow(tile.foreground);
     if (!blocked)
         return std::unexpected(std::move(blocked.error()));

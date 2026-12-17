@@ -218,7 +218,7 @@ private:
     using SpatialMap = SpatialHash2D<EntityId, float, SlotRef>;
     struct UpdateEntry {
         SlotRef slot;
-        std::reference_wrapper<SpatialMap::Entry const> indexed;
+        SpatialMap::BoundsEdit indexed;
     };
 
     template <typename Filter>
@@ -254,6 +254,7 @@ private:
     std::uint64_t membershipRevision_ = 0;
     std::optional<std::uint64_t> sortedRevision_;
     List<UpdateEntry> entrySortBuffer_;
+    mutable std::optional<std::uint64_t> liveRevision_;
     mutable List<SlotRef> liveBuffer_;
 };
 

@@ -820,13 +820,30 @@ with `ASTERBOUND_TRACE=<output.json>` and a single size, for example
 The fixture uses moving projectiles without clients, scripts or terrain
 collision. Allocation counts cover the simulation thread, not worker threads.
 Use `Stress/World/EntityTickScalar` at the same size to disable only the
-motion prediction batch. Below 1,024 motion rows both paths are scalar.
+motion prediction batch. Below 1,024 authoritative flights both paths are
+scalar. Coasting batches below 16,384 rows run locally; batches with collision
+or acceleration can use workers from 2,048 rows. `startup_max_ms` covers
+the first two updates, including sector activation. `warm_p50_ms` and
+`warm_p99_ms` use nearest ranks over the remaining updates. The trace and
+overall benchmark still include startup.
 `planned`, `accepted` and `scalar` count plans, integrations using a plan and
 integrations without one across all measured ticks. A discarded plan counts
 toward `planned` but not `accepted`. Compare `environment` and `storage`
 separately from `entities`: the first liquid activation is included.
 Alternate the run order and compare multiple runs;
 a single 100-tick P99 is sensitive to individual scheduling delays.
+
+For a single-thread comparison of flight planning without worker dispatch,
+run `stress_benchmarks` with `--benchmark_filter='^Stress/MotionPlan/'`
+and `--benchmark_repetitions=5`. `Scalar` and `Packed` use the same motion
+columns. `packed_rows` excludes scalar tails; the 1,027-row case deliberately
+leaves three. Each run checks the plans against scalar results outside the
+timer. Use `EntityTick` rather than these timings for whole-world throughput.
+
+To isolate first activation, use `--benchmark_filter='^Stress/Liquid/Activation(Shifted)?/'`.
+Compare `reads`, `digest_hi` and `digest_lo` at each size before comparing
+median real times. `ActivationShifted` maps reads outside the local grid to
+exercise hash lookup; it is not a measurement of an older release.
 
 For projectile and particle stress, run `stress_benchmarks -bootconfig "$BOOT"
 --benchmark_filter='^Stress/(World/(TerrainCollision|LuaProjectile|ProjectileChurn|MixedProjectiles)|Particles/Batch)/'`

@@ -1156,12 +1156,15 @@ template <liquid_id_type LiquidId>
         }
     };
     std::pmr::unordered_set<Vec2I, GridHash> visited(&storage);
-    // A newly loaded sector queues every cell. Its interior then probes the
-    // same input five times. Elide duplicate probes before wrapping, but keep
-    // the canonical set and its exact growth: the next write order depends on it.
+    // A newly loaded sector queues every cell. Track input probes and canonical
+    // reads separately: a wrapped neighbor can be read before its own probe.
+    constexpr std::uint8_t PROBED = 1;
+    constexpr std::uint8_t READ = 2;
     auto pending = std::exchange(nextActiveCells_, {});
-    std::pmr::vector<std::uint64_t> seen(&storage);
+    std::pmr::vector<std::uint8_t> seen(&storage);
+    std::size_t gridReads = 0;
     Vec2I origin;
+    std::size_t columns = 0;
     std::size_t stride = 0;
     if (pending.size() >= 4096) {
         auto bounds = RectI::null();
@@ -1172,27 +1175,56 @@ template <liquid_id_type LiquidId>
         auto height = std::int64_t(bounds.y_max()) - origin[1] + 3;
         // One-cell halo; don't allocate a large map for distant islands.
         if (std::uint64_t(width) <= pending.size() * 4 / std::uint64_t(height)) {
+            columns = std::size_t(width);
             stride = std::size_t(height);
-            seen.resize((std::size_t(width) * stride + 63) / 64);
+            seen.resize(columns * stride);
         }
     }
+    auto saveBuckets = [&] {
+        // Only membership matters during the scan. Insert the actual in-grid
+        // keys until the current buckets can hold all distinct reads, even
+        // on failure. Insertion within max_load_factor cannot rehash; the
+        // remaining nodes would only be allocated and immediately destroyed.
+        auto const reads = visited.size() + gridReads;
+        for (std::size_t x = 0; x < columns; ++x) {
+            if (!visited.empty() && visited.bucket_count() >= reads)
+                break;
+            auto const column = x * stride;
+            for (std::size_t y = 0; y < stride; ++y) {
+                if (seen[column + y] & READ)
+                    visited.insert(Vec2I{int(std::int64_t(origin[0]) + std::int64_t(x) - 1),
+                                         int(std::int64_t(origin[1]) + std::int64_t(y) - 1)});
+            }
+        }
+        nextWorkingBucketCount_ = visited.empty() ? 0 : visited.bucket_count();
+    };
     auto visit = [&](Vec2I const& p) -> std::expected<void, StarException> {
+        std::size_t index = 0;
         if (stride) {
             auto x = std::uint32_t(p[0]) - std::uint32_t(origin[0]) + 1;
             auto y = std::uint32_t(p[1]) - std::uint32_t(origin[1]) + 1;
-            auto index = x * stride + y;
-            auto& word = seen[index / 64];
-            auto bit = std::uint64_t{1} << (index % 64);
-            if (word & bit)
+            index = x * stride + y;
+            if (seen[index] & PROBED)
                 return {};
-            word |= bit;
+            seen[index] |= PROBED;
         }
         auto position = cellWorld_->unique_location(p);
-        if (!visited.insert(position).second)
+        if (stride && position != p) {
+            auto x = std::uint32_t(position[0]) - std::uint32_t(origin[0]) + 1;
+            auto y = std::uint32_t(position[1]) - std::uint32_t(origin[1]) + 1;
+            index = x < columns && y < stride ? x * stride + y : seen.size();
+        }
+        if (index < seen.size()) {
+            if (seen[index] & READ)
+                return {};
+            seen[index] |= READ;
+            ++gridReads;
+        } else if (!visited.insert(position).second) {
             return {};
+        }
         auto data = cellWorld_->cell(position);
         if (!data) {
-            nextWorkingBucketCount_ = visited.bucket_count();
+            saveBuckets();
             return std::unexpected(std::move(data.error()));
         }
         std::optional<LiquidId> liquid;
@@ -1218,7 +1250,7 @@ template <liquid_id_type LiquidId>
                 return neighbor;
         }
     }
-    nextWorkingBucketCount_ = visited.empty() ? 0 : visited.bucket_count();
+    saveBuckets();
 
     Star::erase_if(activeCells_, [](auto const& p) { return p.second.empty(); });
     Star::erase_if(unlimitedActiveCells_,
