@@ -9,6 +9,7 @@ import star.data_stream;
 import star.data_stream_devices;
 import star.dungeon_generator;
 import star.map;
+import star.set;
 import star.either;
 import star.format;
 import star.file;
@@ -1522,6 +1523,60 @@ struct LiquidReadbackFailureTag {
     }
 };
 using LiquidReadbackFailure = StarError<LiquidReadbackFailureTag, StarException>;
+
+const GameTestRegistration LIQUID_OVERLAP(
+    "LiquidEngine", "OverlappingRegionsMatchPointQueueAcrossBlocksAndRepeatedTicks", [](GameTest&) {
+        struct Basin final : CellularLiquidWorld<LiquidId> {
+            mutable std::vector<Vec2I> reads;
+            Vec2I unique_location(Vec2I const& p) const override { return {p[0] & 63, p[1]}; }
+            std::expected<CellularLiquidCell<LiquidId>, StarException>
+            cell(Vec2I const& p) const override {
+                reads.push_back(p);
+                return CellularLiquidCollisionCell{};
+            }
+            std::expected<void, StarException>
+            set_flow(Vec2I const&, CellularLiquidFlowCell<LiquidId> const&) override {
+                return std::unexpected(StarException("Unexpected wall write"));
+            }
+        };
+        auto basin = std::make_shared<Basin>();
+        LiquidCellEngine<LiquidId> engine(43, {}, basin);
+        for (int tick = 0; tick < 2; ++tick) {
+            basin->reads.clear();
+            HashSet<Vec2I> points;
+            for (auto region : {RectI(-3, -2, 64, 63), RectI(0, 0, 32, 32),
+                                RectI(23, -5, 67, 67), RectI(-3, -2, 64, 63)}) {
+                engine.visit_region(region);
+                for (int x = region.x_min(); x < region.x_max(); ++x)
+                    for (int y = region.y_min(); y < region.y_max(); ++y)
+                        points.add({x, y});
+            }
+            std::vector<Vec2I> expected;
+            HashSet<Vec2I> seen;
+            for (auto p : points) {
+                for (auto offset : {Vec2I{}, Vec2I{-1, 0}, Vec2I{1, 0}, Vec2I{0, -1}, Vec2I{0, 1}}) {
+                    auto canonical = basin->unique_location(p + offset);
+                    if (seen.add(canonical))
+                        expected.push_back(canonical);
+                }
+            }
+            ASSERT_TRUE(engine.update());
+            EXPECT_TRUE(basin->reads == expected);
+            if (tick == 1) {
+                // Match the simulation clock, but rebuild the capacity from
+                // scratch rather than reusing the first activation's result.
+                LiquidCellEngine<LiquidId> fresh(43, {}, std::make_shared<Basin>());
+                ASSERT_TRUE(fresh.update());
+                for (auto p : points)
+                    fresh.visit_location(p);
+                ASSERT_TRUE(fresh.update());
+                auto replay = engine.capture_replay_state();
+                auto baseline = fresh.capture_replay_state();
+                ASSERT_TRUE(replay && baseline);
+                EXPECT_TRUE(*replay == *baseline);
+            }
+        }
+    });
 
 const GameTestRegistration LIQUID_DENSE_READ_ORDER(
     "LiquidEngine", "WrappedActivationRetainsReadPrefixCheckpointAndWriteOrder", [](GameTest&) {

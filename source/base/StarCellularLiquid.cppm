@@ -366,9 +366,15 @@ private:
     // Only bucket grouping survives a retired cache: it determines the next
     // physical write order, including the prefix observable on write failure.
     std::size_t nextWorkingBucketCount_ = 0;
+    // Repeated equal-sized sector activations grow the same initially empty
+    // set to the same capacity. Cache the observed capacity, not the keys.
+    std::size_t lastDenseReads_ = 0;
+    std::size_t lastDenseBuckets_ = 0;
     std::unique_ptr<WorkingCells> workingCells_;
     List<std::reference_wrapper<WorkingCell>> currentActiveCells_;
     HashSet<Vec2I> nextActiveCells_;
+    // Only a hint: all cells in this half-open rectangle are already queued.
+    RectI queuedRegion_ = RectI::null();
 };
 
 template <liquid_id_type LiquidId>
@@ -445,10 +451,24 @@ void LiquidCellEngine<LiquidId>::visit_location(Vec2I const& p) {
 
 template <liquid_id_type LiquidId>
 void LiquidCellEngine<LiquidId>::visit_region(RectI const& region) {
+    if (region.x_min() >= region.x_max() || region.y_min() >= region.y_max())
+        return;
+    auto const& previous = queuedRegion_;
+    if (previous.x_min() <= region.x_min() && previous.x_max() >= region.x_max() &&
+        previous.y_min() <= region.y_min() && previous.y_max() >= region.y_max())
+        return;
+    // Skip overlapping runs without changing the insertion order of new cells.
     for (int x = region.x_min(); x < region.x_max(); ++x) {
-        for (int y = region.y_min(); y < region.y_max(); ++y)
+        int y = region.y_min();
+        if (x >= previous.x_min() && x < previous.x_max()) {
+            for (; y < std::min(previous.y_min(), region.y_max()); ++y)
+                nextActiveCells_.add({x, y});
+            y = std::max(y, previous.y_max());
+        }
+        for (; y < region.y_max(); ++y)
             nextActiveCells_.add({x, y});
     }
+    queuedRegion_ = region;
 }
 
 template <liquid_id_type LiquidId>
@@ -688,6 +708,7 @@ LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
     unlimitedActiveCells_ = std::move(unlimitedActiveCells);
     liquidTickDeltas_ = std::move(deltas);
     nextActiveCells_ = std::move(nextActive);
+    queuedRegion_ = RectI::null();
     workingCells_.reset();
     currentActiveCells_.clear();
     return {};
@@ -1162,26 +1183,30 @@ template <typename Profile>
     std::pmr::unordered_set<Vec2I, GridHash> visited(&storage);
     // A newly loaded sector queues every cell. Track input probes and canonical
     // reads separately: a wrapped neighbor can be read before its own probe.
-    constexpr std::uint8_t PROBED = 1;
-    constexpr std::uint8_t READ = 2;
+    queuedRegion_ = RectI::null();
     auto pending = std::exchange(nextActiveCells_, {});
-    std::pmr::vector<std::uint8_t> seen(&storage);
+    struct Block {
+        std::uint64_t probes = 0;
+        std::uint64_t reads = 0;
+    };
+    std::pmr::vector<Block> seen(&storage);
     std::size_t gridReads = 0;
     Vec2I origin;
     std::size_t columns = 0;
-    std::size_t stride = 0;
+    std::size_t height = 0;
     if (pending.size() >= 4096) {
         auto bounds = RectI::null();
         for (auto const& p : pending)
             bounds.combine(p);
         origin = bounds.min();
         auto width = std::int64_t(bounds.x_max()) - origin[0] + 3;
-        auto height = std::int64_t(bounds.y_max()) - origin[1] + 3;
-        // One-cell halo; don't allocate a large map for distant islands.
-        if (std::uint64_t(width) <= pending.size() * 4 / std::uint64_t(height)) {
+        auto rows = std::int64_t(bounds.y_max()) - origin[1] + 3;
+        // Pack columns without padding, including a one-cell halo. Distant
+        // islands continue to use the sparse set, not a world-sized bitmap.
+        if (std::uint64_t(width) <= pending.size() * 4 / std::uint64_t(rows)) {
             columns = std::size_t(width);
-            stride = std::size_t(height);
-            seen.resize(columns * stride);
+            height = std::size_t(rows);
+            seen.resize((columns * height + 63) / 64);
         }
     }
     auto saveBuckets = [&] {
@@ -1192,40 +1217,46 @@ template <typename Profile>
         // on failure. Insertion within max_load_factor cannot rehash; the
         // remaining nodes would only be allocated and immediately destroyed.
         auto const reads = visited.size() + gridReads;
-        for (std::size_t x = 0; x < columns; ++x) {
+        bool const dense = gridReads >= 4096 && visited.empty();
+        if (dense && reads == lastDenseReads_) {
+            nextWorkingBucketCount_ = lastDenseBuckets_;
+            if constexpr (PROFILE)
+                profile.end_index();
+            return;
+        }
+        for (std::size_t i = 0; i < seen.size(); ++i) {
             if (!visited.empty() && visited.bucket_count() >= reads)
                 break;
-            auto const column = x * stride;
-            for (std::size_t y = 0; y < stride; ++y) {
-                if (seen[column + y] & READ)
-                    visited.insert(Vec2I{int(std::int64_t(origin[0]) + std::int64_t(x) - 1),
-                                         int(std::int64_t(origin[1]) + std::int64_t(y) - 1)});
+            for (auto bits = seen[i].reads; bits; bits &= bits - 1) {
+                auto index = i * 64 + std::countr_zero(bits);
+                visited.insert(Vec2I{int(std::int64_t(origin[0]) + std::int64_t(index / height) - 1),
+                                     int(std::int64_t(origin[1]) + std::int64_t(index % height) - 1)});
             }
         }
         nextWorkingBucketCount_ = visited.empty() ? 0 : visited.bucket_count();
+        if (dense) {
+            lastDenseReads_ = reads;
+            lastDenseBuckets_ = nextWorkingBucketCount_;
+        }
         if constexpr (PROFILE)
             profile.end_index();
     };
-    auto visit = [&](Vec2I const& p) -> std::expected<void, StarException> {
-        std::size_t index = 0;
-        if (stride) {
-            auto x = std::uint32_t(p[0]) - std::uint32_t(origin[0]) + 1;
-            auto y = std::uint32_t(p[1]) - std::uint32_t(origin[1]) + 1;
-            index = x * stride + y;
-            if (seen[index] & PROBED)
-                return {};
-            seen[index] |= PROBED;
-        }
+    auto mark = [](std::uint64_t& word, std::size_t index) {
+        auto bit = std::uint64_t{1} << (index % 64);
+        auto old = word;
+        word |= bit;
+        return !(old & bit);
+    };
+    auto visit = [&](Vec2I const& p, std::size_t index) -> std::expected<void, StarException> {
         auto position = cellWorld_->unique_location(p);
-        if (stride && position != p) {
+        if (height && position != p) {
             auto x = std::uint32_t(position[0]) - std::uint32_t(origin[0]) + 1;
             auto y = std::uint32_t(position[1]) - std::uint32_t(origin[1]) + 1;
-            index = x < columns && y < stride ? x * stride + y : seen.size();
+            index = x < columns && y < height ? x * height + y : columns * height;
         }
-        if (index < seen.size()) {
-            if (seen[index] & READ)
+        if (index < columns * height) {
+            if (!mark(seen[index / 64].reads, index))
                 return {};
-            seen[index] |= READ;
             ++gridReads;
         } else if (!visited.insert(position).second) {
             return {};
@@ -1252,14 +1283,33 @@ template <typename Profile>
         }
         return {};
     };
-    for (auto const& c : pending) {
-        auto center = visit(c);
-        if (!center)
-            return center;
-        for (auto const& offset : OFFSETS) {
-            auto neighbor = visit(c + offset);
-            if (!neighbor)
-                return neighbor;
+    if (height) {
+        // Compute the halo address once. Reject duplicate probes before
+        // constructing coordinates or invoking the world's wrap function.
+        for (auto const& c : pending) {
+            auto x = std::uint32_t(c[0]) - std::uint32_t(origin[0]) + 1;
+            auto y = std::uint32_t(c[1]) - std::uint32_t(origin[1]) + 1;
+            auto center = x * height + y;
+            if (mark(seen[center / 64].probes, center)) {
+                if (auto result = visit(c, center); !result)
+                    return result;
+            }
+            std::array neighbors{center - height, center + height, center - 1, center + 1};
+            for (std::size_t j = 0; j < neighbors.size(); ++j) {
+                auto index = neighbors[j];
+                if (mark(seen[index / 64].probes, index)) {
+                    if (auto result = visit(c + OFFSETS[j], index); !result)
+                        return result;
+                }
+            }
+        }
+    } else {
+        for (auto const& c : pending) {
+            if (auto result = visit(c, 0); !result)
+                return result;
+            for (auto const& offset : OFFSETS)
+                if (auto result = visit(c + offset, 0); !result)
+                    return result;
         }
     }
     saveBuckets();
