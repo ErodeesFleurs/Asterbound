@@ -105,6 +105,7 @@ void ServerWeather::setup(WeatherPool weatherPool, float undergroundLevel,
     undergroundLevel_ = undergroundLevel;
 
     worldGeometry_ = worldGeometry;
+    ++regionRevision_;
     weatherEffectsActiveQuery_ = std::move(weatherEffectsActiveQuery);
 
     currentWeatherIndex_ = npos;
@@ -127,7 +128,10 @@ void ServerWeather::set_reference_clock(std::shared_ptr<Clock const> referenceCl
 }
 
 void ServerWeather::set_client_visible_regions(List<RectI> regions) {
+    if (clientVisibleRegions_ == regions)
+        return;
     clientVisibleRegions_ = std::move(regions);
+    ++regionRevision_;
 }
 
 std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
@@ -331,19 +335,8 @@ void ServerWeather::sync_scalar_states_() {
     net_.wind.set(currentWind_);
 }
 
-namespace {
-
-struct ProjectileSpawnRegion {
-    int left;
-    int right;
-    int height;
-};
-
-using ProjectileSpawnRegions = SmallList<ProjectileSpawnRegion, 16>;
-
-void split_degenerate_spawn_regions(ProjectileSpawnRegions const& baseRegions,
-                                    SmallList<int, 32> const& edges,
-                                    ProjectileSpawnRegions& regions) {
+void ServerWeather::SpawnCoverage::split_degenerate(BaseRegions const& baseRegions,
+                                                    SmallList<int, 32> const& edges) {
     // A point or reversed interval still competed at its left edge, and could
     // replace a positive-width section there. Preserve the old sort's input
     // order and key when different widths can tie at both X and height.
@@ -368,12 +361,10 @@ void split_degenerate_spawn_regions(ProjectileSpawnRegions const& baseRegions,
     regions.erase(output, regions.end());
 }
 
-std::expected<void, StarException> projectile_spawn_regions(WorldGeometry const& geometry,
-                                                            List<RectI> const& clientRegions,
-                                                            int pad,
-                                                            ProjectileSpawnRegions& regions) {
+std::expected<void, StarException> ServerWeather::SpawnCoverage::gather(
+    WorldGeometry const& geometry, List<RectI> const& clientRegions, int pad) {
     regions.clear();
-    ProjectileSpawnRegions baseRegions;
+    BaseRegions baseRegions;
     bool hasDegenerateRegion = false;
     for (auto const& client : clientRegions) {
         auto pieces = geometry.split_x_region(Vec2I(client.x_min() - pad, client.x_max() + pad));
@@ -400,11 +391,11 @@ std::expected<void, StarException> projectile_spawn_regions(WorldGeometry const&
     std::sort(edges.begin(), edges.end());
     edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
     if (hasDegenerateRegion) {
-        split_degenerate_spawn_regions(baseRegions, edges, regions);
+        split_degenerate(baseRegions, edges);
         return {};
     }
 
-    std::ranges::sort(baseRegions, {}, &ProjectileSpawnRegion::left);
+    std::ranges::sort(baseRegions, {}, &Region::left);
     // Max-heap of (height, right edge). Expired intervals below the top
     // do not affect the result and are removed only when they reach it.
     SmallList<std::pair<int, int>, 16> active;
@@ -429,8 +420,6 @@ std::expected<void, StarException> projectile_spawn_regions(WorldGeometry const&
     return {};
 }
 
-}  // namespace
-
 std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(float dt) {
     if (!currentWeatherType_ || clientVisibleRegions_.empty())
         return {};
@@ -438,19 +427,24 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
     if (!projectileDatabase)
         return std::unexpected(std::move(projectileDatabase.error()));
 
-    ProjectileSpawnRegions spawnRegions;
-    std::optional<int> coveredPad;
+    if (currentWeatherType_->projectiles.empty())
+        return {};
+
+    // Keep the current sections stable across callbacks, including nested
+    // updates. A region change takes effect for the next projectile config.
+    auto coverage = std::exchange(spawnCoverage_, {});
     for (auto const& projectileConfig : currentWeatherType_->projectiles) {
-        if (coveredPad != projectileConfig.spawnHorizontalPad) {
-            auto gathered =
-                projectile_spawn_regions(worldGeometry_, clientVisibleRegions_,
-                                         projectileConfig.spawnHorizontalPad, spawnRegions);
+        if (coverage.revision != regionRevision_ ||
+            coverage.coveredPad != projectileConfig.spawnHorizontalPad) {
+            auto gathered = coverage.gather(worldGeometry_, clientVisibleRegions_,
+                                            projectileConfig.spawnHorizontalPad);
             if (!gathered)
                 return std::unexpected(std::move(gathered.error()));
-            coveredPad = projectileConfig.spawnHorizontalPad;
+            coverage.revision = regionRevision_;
+            coverage.coveredPad = projectileConfig.spawnHorizontalPad;
         }
 
-        for (auto const& spawnRegion : spawnRegions) {
+        for (auto const& spawnRegion : coverage.regions) {
             RectF spawnRect(spawnRegion.left, spawnRegion.height, spawnRegion.right,
                             spawnRegion.height + projectileConfig.spawnAboveRegion);
 
@@ -471,8 +465,6 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
 
                 if (position[1] > undergroundLevel_) {
                     if (weatherEffectsActiveQuery_) {
-                        // External code can replace the client regions before the next config.
-                        coveredPad.reset();
                         auto active = weatherEffectsActiveQuery_(Vec2I::floor(position));
                         if (!active)
                             return std::unexpected(std::move(active.error()));
@@ -507,6 +499,7 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
             }
         }
     }
+    spawnCoverage_ = std::move(coverage);
     return {};
 }
 

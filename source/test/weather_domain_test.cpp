@@ -12,6 +12,7 @@ import star.color;
 import star.bi_map;
 import star.game_types;
 import star.random;
+import star.rect;
 import star.weighted_pool;
 import star.list;
 import star.image_processing;
@@ -132,6 +133,71 @@ void expect_active_weather(ServerWeather const& weather, std::optional<String> e
 }
 
 }  // namespace
+
+const GameTestRegistration WEATHER_REGION_CHANGES(
+    "WeatherDomainTest", "ProjectileSectionsFollowCallbacksAndGeometryChanges",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        String config(R"({
+            "name":"regionChanges", "duration":[10,10],
+            "projectiles":[
+                {"projectile":"grenade","velocity":[0,-1],"ratePerX":1,
+                 "spawnAboveRegion":0,"spawnHorizontalPad":0},
+                {"projectile":"grenade","velocity":[0,-2],"ratePerX":1,
+                 "spawnAboveRegion":0,"spawnHorizontalPad":0}
+            ]
+        })");
+        ASSERT_TRUE(File::write_file(config, File::relative_to(overlay, "regionChanges.weather")));
+        auto settings = fixture.root_settings();
+        settings.assetSources.push_back(overlay);
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        settings.mixRandomEntropy = false;
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto server = ServerWeather::create(**root);
+        ASSERT_TRUE(server);
+        auto& weather = **server;
+        WeatherPool pool;
+        ASSERT_TRUE(pool.insert(1.0, "regionChanges"));
+        List<Vec2I> queries;
+        RectI const moved(32, 0, 34, 9);
+        auto query = [&](Vec2I tile) -> std::expected<bool, StarException> {
+            queries.push_back(tile);
+            if (queries.size() == 1)
+                weather.set_client_visible_regions({moved});
+            return false;
+        };
+        weather.setup(pool, 0, WorldGeometry(64, 64), query);
+        ASSERT_TRUE(weather.set_weather("regionChanges", true));
+        weather.set_client_visible_regions({RectI(4, 0, 6, 7)});
+        ASSERT_TRUE(weather.update(1.0));
+        ASSERT_EQ(queries.size(), 4u);
+        // The first callback moves the window. Finish this section at the
+        // original height and rebuild for the second config with the same pad.
+        for (std::size_t i = 0; i < queries.size(); ++i)
+            EXPECT_EQ(queries[i][1], i < 2 ? 7 : 9);
+
+        weather.set_client_visible_regions({moved});
+        ASSERT_TRUE(weather.update(1.0));
+        ASSERT_EQ(queries.size(), 8u);
+        for (std::size_t i = 4; i < 8; ++i)
+            EXPECT_GE(queries[i][0], 32);
+
+        weather.setup(pool, 0, WorldGeometry(32, 64), query);
+        ASSERT_TRUE(weather.set_weather("regionChanges", true));
+        weather.set_client_visible_regions({moved});
+        ASSERT_TRUE(weather.update(1.0));
+        ASSERT_EQ(queries.size(), 12u);
+        for (std::size_t i = 8; i < 12; ++i)
+            EXPECT_LT(queries[i][0], 3);
+    });
 
 const GameTestRegistration WEATHER_FORCE_RESCHEDULE(
     "WeatherDomainTest", "UnforceSchedulesCurrentWeather", [](GameTest& fixture) {

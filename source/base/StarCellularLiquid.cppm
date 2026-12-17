@@ -271,6 +271,7 @@ private:
         StableHashMap<LiquidId, ActiveQueue, ValueHash<LiquidId>, std::equal_to<LiquidId>,
                       BlockAllocator<std::pair<LiquidId const, ActiveQueue>, 4096>>;
 
+    [[nodiscard]] std::expected<void, StarException> step_physics_();
     [[nodiscard]] std::expected<void, StarException> setup_();
     template <typename Visitor>
     requires requires(Visitor& visit) {
@@ -328,6 +329,8 @@ private:
     friend struct LiquidActivationBenchmarkAccess;
     template <typename Profile = std::nullptr_t>
     [[nodiscard]] std::expected<void, StarException> activate_(Profile&& profile = nullptr);
+    template <typename Profile>
+    [[nodiscard]] std::expected<void, StarException> scan_pending_(Profile& profile);
 
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<WorkingCell>>, StarException>
     working_cell_(Vec2I p);
@@ -473,8 +476,25 @@ void LiquidCellEngine<LiquidId>::visit_region(RectI const& region) {
 
 template <liquid_id_type LiquidId>
 [[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::update() {
+    // A failed physical step can leave a cache even after retiring its last cell.
+    if (!activeCells_.empty() || workingCells_) {
+        if (auto result = step_physics_(); !result)
+            return result;
+    }
+    if (auto result = activate_(); !result)
+        return result;
+    ++step_;
+    return {};
+}
+
+template <liquid_id_type LiquidId>
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::step_physics_() {
     if (auto result = setup_(); !result)
         return result;
+    // A queued cell may have changed type. Its replacement still participates
+    // in ordered flow writeback even if no cell was selected for simulation.
+    if (currentActiveCells_.empty())
+        return write_flows_();
     if (auto result = pressure_phase_<PressurePhase::Apply>(); !result)
         return result;
     if (auto result = spread_pressure_(); !result)
@@ -487,12 +507,7 @@ template <liquid_id_type LiquidId>
         return result;
     if (auto result = level_move_(); !result)
         return result;
-    if (auto result = finish_physics_(); !result)
-        return result;
-    if (auto result = activate_(); !result)
-        return result;
-    ++step_;
-    return {};
+    return finish_physics_();
 }
 
 template <liquid_id_type LiquidId>
@@ -1166,7 +1181,24 @@ template <liquid_id_type LiquidId>
 
 template <liquid_id_type LiquidId>
 template <typename Profile>
-[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile&& profile) {
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile&& profile) {
+    if (nextActiveCells_.empty()) {
+        // An empty scan retires the previous halo's bucket order, including
+        // after an activation that read only dry cells.
+        nextWorkingBucketCount_ = 0;
+    } else if (auto result = scan_pending_(profile); !result) {
+        return result;
+    }
+
+    Star::erase_if(activeCells_, [](auto const& p) { return p.second.empty(); });
+    Star::erase_if(unlimitedActiveCells_,
+                   [this](auto const& p) { return !activeCells_.contains(p.first); });
+    return {};
+}
+
+template <liquid_id_type LiquidId>
+template <typename Profile>
+std::expected<void, StarException> LiquidCellEngine<LiquidId>::scan_pending_(Profile& profile) {
     constexpr bool PROFILE = !std::is_same_v<Profile, std::nullptr_t>;
     // Callbacks may have replaced a cell. Read fresh ids, once per canonical
     // location, without keeping this phase's arena or physical state alive.
@@ -1313,10 +1345,6 @@ template <typename Profile>
         }
     }
     saveBuckets();
-
-    Star::erase_if(activeCells_, [](auto const& p) { return p.second.empty(); });
-    Star::erase_if(unlimitedActiveCells_,
-                   [this](auto const& p) { return !activeCells_.contains(p.first); });
     return {};
 }
 

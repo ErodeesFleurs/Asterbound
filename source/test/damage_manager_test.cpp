@@ -63,6 +63,7 @@ public:
         return bounds;
     }
     using Entity::set_team;
+    using Entity::set_unique_id;
     Vec2F center{1024, 1024};
     RectF bounds{-1, -1, 1, 1};
 
@@ -420,6 +421,9 @@ const GameTestRegistration ORDERED_BOUNDS_REFRESH(
         };
         ASSERT_TRUE(map.update_by_type({}));
         probe(16, true);
+        mover->set_unique_id(String("stationary"));
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_EQ(map.unique_entity_id("stationary"), 1);
         mover->center = {0, 1024};
         ASSERT_TRUE(map.update_by_type({}));
         probe(16, false);
@@ -428,10 +432,155 @@ const GameTestRegistration ORDERED_BOUNDS_REFRESH(
         mover->center[1] = 0x1p40f;  // Outside the sector coordinate range.
         EXPECT_FALSE(map.update_by_type({}));
         probe(2047, true);
+        EXPECT_FALSE(map.update_by_type({})); // Failed input cannot become the cached box.
         mover->center = {15, 1024};
         ASSERT_TRUE(map.update_by_type({}));
         probe(2047, false);
         probe(16, true);
+    });
+
+const GameTestRegistration MOVING_PERCEPTION(
+    "EntityMap", "PerceptionWindowsKeepClosedSeamOrderAndLiveSelectors", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 8);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        std::vector<std::shared_ptr<TickEntity>> actors;
+        for (float x : {2045.f, 2047.f, 0.f, 1.f, 3.f, 5.f, 9.f, 40.f}) {
+            auto actor = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+            actor->center = {x, 1024};
+            actor->bounds = x == 0 ? RectF(-1, -1, 1, 1) : RectF(0, 0, 0, 0);
+            ASSERT_TRUE(actor->init(**world, EntityId(actors.size() + 1), EntityMode::Master));
+            ASSERT_TRUE(map.add_entity(actor));
+            actors.push_back(std::move(actor));
+        }
+        // Use the native spatial order, which is not necessarily registration order.
+        auto all = map.entity_query(RectF(0, 1000, 2048, 1050));
+        ASSERT_TRUE(all);
+        ASSERT_EQ(all->size(), actors.size());
+        auto check = [&](RectF bounds, std::initializer_list<EntityId> ids) {
+            std::vector<EntityId> expected, visited;
+            for (auto const& actor : *all)
+                if (std::ranges::find(ids, actor->entity_id()) != ids.end())
+                    expected.push_back(actor->entity_id());
+            auto hits = map.entity_query(bounds, [&](auto const& actor)
+                                                    -> std::expected<bool, StarException> {
+                visited.push_back(actor->entity_id());
+                return false;
+            });
+            ASSERT_TRUE(hits) << hits.error().what();
+            EXPECT_TRUE(hits->empty());
+            EXPECT_EQ(visited, expected);
+        };
+        check({2045, 1023, 2048, 1025}, {1, 2, 3});
+        check({2047, 1024, 2051, 1026}, {2, 3, 4, 5});
+        check({-1, 1024, 3, 1026}, {2, 3, 4, 5});
+        check({0, 1024, 5, 1024}, {3, 4, 5, 6});
+        RectF window(1, 1023, 5, 1025);
+        check(window, {3, 4, 5, 6});
+        actors[3]->center[0] = 15;
+        actors[6]->center[0] = 2;
+        actors[7]->center[0] = 45; // Unrelated movement.
+        actors[0]->bounds = RectF(0, 0, 4, 0); // Enter at x=1 from the opposite side.
+        ASSERT_TRUE(map.update_by_type({}));
+        check(window, {1, 3, 5, 6, 7});
+        auto nearest = map.closest_entity({3, 1024}, 2);
+        ASSERT_TRUE(nearest);
+        EXPECT_EQ(*nearest, actors[4]);
+        actors[4]->center[1] += 3; // Live narrow phase changes before the next index refresh.
+        nearest = map.closest_entity({3, 1024}, 2);
+        ASSERT_TRUE(nearest);
+        EXPECT_EQ(*nearest, actors[6]);
+        check(window, {1, 3, 5, 6, 7});
+        auto line = map.entity_line_query({1, 1024}, {5, 1024});
+        ASSERT_TRUE(line);
+        EXPECT_EQ(std::ranges::find(*line, actors[4]), line->end());
+        actors[4]->center[1] -= 3;
+        line = map.entity_line_query({1, 1024}, {5, 1024});
+        ASSERT_TRUE(line);
+        EXPECT_NE(std::ranges::find(*line, actors[4]), line->end());
+    });
+
+const GameTestRegistration NESTED_PERCEPTION(
+    "EntityMap", "PerceptionEditsKeepOuterSnapshotAndNestedErrorPrefix", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 40);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto add = [&](EntityId id) -> std::expected<void, StarException> {
+            auto actor = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+            if (auto init = actor->init(**world, id, EntityMode::Master); !init)
+                return init;
+            return map.add_entity(std::move(actor));
+        };
+        for (auto id : {1, 2, 3})
+            ASSERT_TRUE(add(id));
+        RectF region(1020, 1020, 1028, 1028);
+        auto initial = map.entity_query(region);
+        ASSERT_TRUE(initial);
+        ASSERT_EQ(initial->size(), 3u);
+        auto retired = map.handle(initial->back()->entity_id());
+        std::vector<EntityHandle> outer, nested;
+        auto result = map.for_each_live_in(region, [&](EntityHandle handle, auto const&)
+                                                       -> std::expected<void, StarException> {
+            outer.push_back(handle);
+            if (outer.size() != 1)
+                return {};
+            auto removed = map.remove_entity(retired);
+            if (!removed)
+                return std::unexpected(StarException("Missing pending target"));
+            if (auto done = removed->uninit(); !done)
+                return done;
+            if (auto added = add(retired.id); !added)
+                return added;
+            return map.for_each_live_in(region, [&](EntityHandle h, auto const&)
+                                                  -> std::expected<void, StarException> {
+                nested.push_back(h);
+                return {};
+            });
+        });
+        ASSERT_TRUE(result) << result.error().what();
+        ASSERT_EQ(outer.size(), 2u);
+        for (std::size_t i = 0; i < outer.size(); ++i)
+            EXPECT_EQ(map.resolve(outer[i]), (*initial)[i]);
+        EXPECT_NE(retired, map.handle(retired.id));
+        auto fresh = map.entity_query(RectF(0, 0, 100, 100));
+        ASSERT_TRUE(fresh && fresh->empty());
+        fresh = map.entity_query(region);
+        ASSERT_TRUE(fresh);
+        ASSERT_EQ(nested.size(), 3u);
+        ASSERT_EQ(fresh->size(), nested.size());
+        for (std::size_t i = 0; i < nested.size(); ++i)
+            EXPECT_EQ(map.resolve(nested[i]), (*fresh)[i]);
+
+        std::vector<EntityId> prefix;
+        auto failed = map.find_entity(region, [&](auto const& actor)
+                                                -> std::expected<bool, StarException> {
+            prefix.push_back(actor->entity_id());
+            if (prefix.size() == 2)
+                return std::unexpected(StarException("selector failed"));
+            return false;
+        });
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("selector failed"));
+        EXPECT_EQ(prefix, (std::vector<EntityId>{nested[0].id, nested[1].id}));
+        for (EntityId id = 4; id <= 40; ++id)
+            ASSERT_TRUE(add(id));
+        auto dense = map.entity_query(region);
+        ASSERT_TRUE(dense);
+        ASSERT_EQ(dense->size(), 40u);
+        for (auto const& actor : *dense)
+            EXPECT_EQ(map.entity(actor->entity_id()), actor);
     });
 
 const GameTestRegistration REPLACEMENT_SURVIVES_TICK(

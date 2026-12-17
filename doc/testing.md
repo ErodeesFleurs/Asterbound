@@ -844,6 +844,12 @@ columns. `packed_rows` excludes scalar tails; the 1,027-row case deliberately
 leaves three. Each run checks the plans against scalar results outside the
 timer. Use `EntityTick` rather than these timings for whole-world throughput.
 
+Run `^Stress/World/(Stationary|SparseMotion|EntityTick)/10000/` to compare
+0%, 1% and 100% moving projectiles over 100 ticks. `reused` counts staged
+rows whose integration did not need rebuilding, not skipped entity updates.
+Stationary and sparse runs check final positions and require reuse. Scripts,
+lifetime, liquid, force and collision queries still run at their usual turns.
+
 To isolate first activation, use `--benchmark_filter='^Stress/Liquid/Activation(Shifted)?/'`.
 Compare `reads`, `digest_hi` and `digest_lo` at each size before comparing
 median real times. `ActivationShifted` maps reads outside the local grid to

@@ -64,7 +64,8 @@ struct WorldServerTestAccess {
     }
     static auto motion_counts(WorldServer const& world) {
         auto const& motion = WorldReplayAccess::entities(world).registry().motion();
-        return std::tuple{motion.predictions_.size(), motion.acceptedPredictions_, motion.directCommits_};
+        return std::tuple{motion.predictions_.size(), motion.acceptedPredictions_,
+                          motion.directCommits_, motion.reusedPredictions_};
     }
     static void motion_plan(benchmark::State& state, PerformanceBenchmarkSession& session,
                             WorldServer& world, float dt, bool packed) {
@@ -129,6 +130,7 @@ struct NetworkStressConfig {
     unsigned clients = 4;
     unsigned entities = 64;
     unsigned backgroundFlights = 64;
+    unsigned movingStride = 1;
 };
 
 bool is_backpressured(StressNetworkMode mode) {
@@ -837,7 +839,8 @@ prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig co
             return std::unexpected(std::move(projectile.error()));
         (*projectile)->set_initial_position(
             stress_entity_position(config.mode, i, config.entities));
-        (*projectile)->set_initial_velocity(stress_entity_velocity(config.mode));
+        (*projectile)->set_initial_velocity(config.movingStride && i % config.movingStride == 0
+            ? stress_entity_velocity(config.mode) : Vec2F{});
         (*projectile)->set_source_entity(NULL_ENTITY_ID, false);
         auto added = fixture.world->add_entity(*projectile);
         if (!added)
@@ -1121,16 +1124,17 @@ std::expected<void, StarException> close_network_fixture(NetworkFixture& fixture
 // One invocation per scale gives ASTERBOUND_TRACE exactly the measured ticks,
 // including the first update but no client bootstrap or replication traffic.
 void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession& session,
-                           bool serial = false) {
-    NetworkStressConfig const config{StressNetworkMode::Entities, 0,
-                                     static_cast<unsigned>(state.range(0))};
+                           bool serial = false, unsigned movingStride = 1) {
+    NetworkStressConfig config{StressNetworkMode::Entities, 0,
+                               static_cast<unsigned>(state.range(0))};
+    config.movingStride = movingStride;
     NetworkFixture fixture;
     fixture.presence.reserve(config.entities);
     auto result = prepare_stress_world(fixture, session.root, config);
     if (result) {
         if (serial)
             WorldServerTestAccess::serial_motion(*fixture.world);
-        std::size_t prepared = 0, accepted = 0, direct = 0;
+        std::size_t prepared = 0, accepted = 0, direct = 0, reused = 0;
         using Clock = std::chrono::steady_clock;
         std::vector<Clock::duration> durations;
         durations.reserve(static_cast<std::size_t>(state.max_iterations));
@@ -1143,7 +1147,8 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 session.fail(state, result.error());
                 break;
             }
-            auto [plans, used, committed] = WorldServerTestAccess::motion_counts(*fixture.world);
+            auto [plans, used, committed, cached] = WorldServerTestAccess::motion_counts(*fixture.world);
+            reused += cached;
             direct += committed;
             prepared += plans;
             accepted += used;
@@ -1162,14 +1167,18 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 state.counters["warm_p99_ms"] = milliseconds(warm[(warm.size() * 99 - 1) / 100]);
             }
             state.counters["planned"] = double(prepared);
+            state.counters["reused"] = double(reused);
+            if (!serial && movingStride != 1 && !reused)
+                session.fail(state, "Stationary plans never slept");
             state.counters["accepted"] = double(accepted);
             state.counters["direct"] = double(direct);
             state.counters["scalar"] = double(state.iterations() * config.entities - accepted);
             for (unsigned i = 0; i < config.entities; ++i) {
                 auto entity = fixture.world->entity(fixture.presence[i]);
                 auto start = stress_entity_position(config.mode, i, config.entities);
-                if (!entity || !(entity->position()[0] > start[0])) {
-                    session.fail(state, "Moving projectile missing or stationary after ticks");
+                bool moving = movingStride && i % movingStride == 0;
+                if (!entity || (moving ? !(entity->position()[0] > start[0]) : entity->position() != start)) {
+                    session.fail(state, "Missing projectile or unexpected movement after ticks");
                     break;
                 }
             }
@@ -1650,6 +1659,11 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
                 if (auto closed = close_network_fixture(fixture); !closed)
                     session.fail(state, closed.error());
             })->Arg(1027)->Arg(10000)->Iterations(128)->Unit(benchmark::kMicrosecond);
+    for (auto [name, stride] : {std::pair{"Stress/World/Stationary", 0u},
+                                std::pair{"Stress/World/SparseMotion", 100u}})
+        benchmark::RegisterBenchmark(name, [&session, stride](benchmark::State& state) {
+            benchmark_entity_tick(state, session, false, stride);
+        })->Arg(10000)->Iterations(100)->UseRealTime()->Unit(benchmark::kMillisecond);
     auto& ticks = *benchmark::RegisterBenchmark(
         "Stress/World/EntityTick", [&session](benchmark::State& state) {
             benchmark_entity_tick(state, session);

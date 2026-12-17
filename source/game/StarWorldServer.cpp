@@ -1666,7 +1666,9 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
     }
 
     for (auto const& pair : weatherDomains_) {
-        pair.second->set_client_visible_regions(weatherClientWindows.value(pair.first, {}));
+        auto windows = weatherClientWindows.find(pair.first);
+        pair.second->set_client_visible_regions(
+            windows == weatherClientWindows.end() ? List<RectI>{} : std::move(windows->second));
         auto result171 = pair.second->update(dt);
         if (!result171)
             return std::unexpected(std::move(result171.error()));

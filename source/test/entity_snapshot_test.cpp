@@ -536,8 +536,13 @@ const GameTestRegistration COASTING_FLIGHTS(
         }
         auto& motion = map.registry().motion();
         unsigned tick = 0;
-        for (auto dt : {0.125f, 1.0f / 60, 0.0f}) {
+        for (auto dt : {0.125f, 1.0f / 60, 0.0f, 0.0f, 0.0f, 0.125f, 0.125f}) {
             ++tick;
+            if (tick == 5) {
+                // Wake the stationary lane, including its detached oracle.
+                for (std::size_t i = 7; i < shots.size(); i += lanes.size())
+                    shots[i]->movement_controller().set_velocity({3, -1});
+            }
             ASSERT_TRUE(motion.prepare(dt, fixture.root().simulation_batches(), setup.world->geometry()));
             if (tick == 2) {
                 for (std::size_t i = 9; i < shots.size(); i += lanes.size())
@@ -567,6 +572,19 @@ const GameTestRegistration COASTING_FLIGHTS(
                 EXPECT_EQ(*retired, *expected) << i;
             }
         }
+        // A queued shape can move across activity words when an earlier
+        // entity retires. Do not clear the adjacent word or keep a dead row.
+        (void)motion.column<MotionScalar::Right>();
+        auto first = lanes.size();
+        for (auto i : {first + 63, first + 64, shots.size() - 1}) {
+            auto& body = shots[i]->movement_controller();
+            body.set_rotation(0);
+            body.set_collision_poly(PolyF(RectF(-1, -1, float(i), 2)));
+        }
+        ASSERT_TRUE(map.remove_entity(shots[first + 63]->entity_id()));
+        auto right = motion.column<MotionScalar::Right>();
+        EXPECT_EQ(right[63], float(shots.size() - 1));
+        EXPECT_EQ(right[64], float(first + 64));
     });
 
 const GameTestRegistration PROJECTILE_FLIGHT_BATCH(

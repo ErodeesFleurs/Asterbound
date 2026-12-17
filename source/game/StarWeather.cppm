@@ -128,6 +128,24 @@ private:
     WeatherEffectsActiveQuery weatherEffectsActiveQuery_;
 
     List<RectI> clientVisibleRegions_;
+    std::uint64_t regionRevision_ = 0;
+    struct SpawnCoverage {
+        struct Region {
+            int left;
+            int right;
+            int height;
+        };
+        using BaseRegions = SmallList<Region, 16>;
+
+        [[nodiscard]] std::expected<void, StarException>
+        gather(WorldGeometry const& geometry, List<RectI> const& clientRegions, int pad);
+        void split_degenerate(BaseRegions const& baseRegions, SmallList<int, 32> const& edges);
+
+        std::uint64_t revision = 0;
+        std::optional<int> coveredPad;
+        List<Region> regions;
+    };
+    SpawnCoverage spawnCoverage_;
 
     std::size_t currentWeatherIndex_;
     std::optional<WeatherType> currentWeatherType_;

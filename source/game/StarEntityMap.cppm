@@ -231,18 +231,23 @@ private:
     template <typename Filter>
     [[nodiscard]] std::expected<bool, StarException>
     visit_region_(RectF const& bounds, Filter const& filter, Capability required) const;
-    // Owner only. Cache membership, never selector results or live entity geometry.
+    // Owner only. Cache ordered registrations, never selector results or live geometry.
+    static constexpr std::size_t NEIGHBORHOOD_LIMIT = 32;
+    using RegionHits = SmallList<SlotRef, NEIGHBORHOOD_LIMIT>;
     struct Neighborhood {
         RectF bounds;
+        StaticList<RectF, 2> pieces;
         Capability required;
-        SmallList<SlotRef, 32> hits;
+        RegionHits hits;
     };
     mutable std::optional<Neighborhood> neighborhood_;
+    SpatialMap::Entry const& indexed_entry_(SlotRef slot) const;
+    void change_neighborhood_(SlotRef slot, bool entering);
+    [[nodiscard]] std::expected<void, StarException>
+    collect_region_(RectF const& bounds, Capability required, RegionHits& hits) const;
+    // Last successfully indexed, untranslated-by-wrap box for each registry slot.
+    std::vector<RectF> rawBounds_;
     std::uint64_t spatialRevision_ = 0;
-    void invalidate_neighborhood_() {
-        neighborhood_.reset();
-        ++spatialRevision_;
-    }
     std::size_t physicsSources_ = 0;
 
     EntityRegistry registry_;

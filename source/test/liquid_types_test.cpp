@@ -2341,6 +2341,58 @@ public:
     }
 };
 
+const GameTestRegistration LIQUID_IDLE_RECOVERY(
+    "LiquidEngine", "IdleStepsKeepCadenceAndRetireDryAndFailedCaches", [](GameTest&) {
+        auto basin = std::make_shared<BudgetLiquidBasin>();
+        LiquidCellEngine<LiquidId> engine(43, {}, basin);
+        LiquidCellEngine<LiquidId> idle(43, {}, basin);
+        constexpr LiquidId WATER{1};
+        engine.set_liquid_tick_delta(WATER, 3);
+        idle.set_liquid_tick_delta(WATER, 3);
+        auto compareIdle = [&] {
+            auto actual = engine.capture_replay_state();
+            auto expected = idle.capture_replay_state();
+            ASSERT_TRUE(actual && expected);
+            EXPECT_TRUE(*actual == *expected);
+        };
+
+        ASSERT_TRUE(engine.update());
+        RectI const region(0, 0, 1, 1);
+        engine.visit_region(region);
+        ASSERT_TRUE(engine.update());  // Dry halo, but nonempty read cache.
+        ASSERT_TRUE(engine.update());
+        for (int i = 0; i < 3; ++i)
+            ASSERT_TRUE(idle.update());
+        compareIdle();
+
+        basin->cells[0] = {WATER, 0.5f, 0.5f};
+        engine.visit_region(region);
+        ASSERT_TRUE(engine.update());  // Step 3 activates, not simulates.
+        ASSERT_TRUE(engine.is_active({0, 0}));
+        basin->readsBeforeFailure = 1;
+        ASSERT_TRUE(engine.update());
+        ASSERT_TRUE(engine.update());
+        ASSERT_EQ(basin->readsBeforeFailure, 1u);
+        auto due = engine.capture_replay_state();
+        ASSERT_TRUE(due);
+        // Step 6 retires the last cell, then fails on the first neighbor.
+        ASSERT_FALSE(engine.update());
+        EXPECT_EQ(engine.active_cells(), 0u);
+        EXPECT_FALSE(engine.capture_replay_state());
+        ASSERT_TRUE(engine.update());
+        for (int i = 3; i < 7; ++i)
+            ASSERT_TRUE(idle.update());
+        compareIdle();
+
+        // Restoring the due tick must also write back a now-empty replacement.
+        ASSERT_TRUE(engine.restore_replay_state(*due));
+        basin->cells[0] = {std::nullopt, 0.5f, 1.0f};
+        ASSERT_TRUE(engine.update());
+        EXPECT_FLOAT_EQ(basin->cells[0].level, 0.0f);
+        EXPECT_FLOAT_EQ(basin->cells[0].pressure, 0.0f);
+        compareIdle();
+    });
+
 const GameTestRegistration LIQUID_BUDGET_ORDERING(
     "LiquidEngine", "UnlimitedCellsAfterBudgetAndOverlappingRegions", [](GameTest& fixture) {
         auto database = fixture.root().content().get<LiquidsDatabase>();

@@ -89,6 +89,18 @@ class MotionStorage {
     };
     std::vector<Row> rows_;
     std::vector<std::uint32_t> sparse_;
+    // Independent consumers: presentation acknowledgements must not put a
+    // pending physics update to sleep. One bit per dense row in each set.
+    struct Activity {
+        std::uint64_t changed = 0;
+        std::uint64_t accelerated = 0;
+        mutable std::uint64_t bounds = 0;
+    };
+    std::vector<Activity> activity_;
+    static constexpr std::uint64_t bit_(std::size_t i) {
+        return std::uint64_t{1} << (i % 64);
+    }
+    void track_(std::uint32_t i);
     mutable bool dirtyBounds_ = false;
     struct Flight {
         std::reference_wrapper<ProjectileRow> owner;
@@ -114,6 +126,7 @@ class MotionStorage {
     };
     static_assert(sizeof(Prediction) <= 64);
     std::vector<Prediction> predictions_;
+    std::size_t reusedPredictions_ = 0;
     std::size_t acceptedPredictions_ = 0;
     std::size_t directCommits_ = 0;
     bool worth_staging_() const {
@@ -207,8 +220,13 @@ class MotionRow {
             boundsDirty_ = true;
         if (location_.index() == 1) {
             auto& row = std::get<Bound>(location_);
-            if (change == MotionChange::Rotation || change == MotionChange::Shape)
+            auto& activity = row.storage.activity_[row.index / 64];
+            auto bit = MotionStorage::bit_(row.index);
+            activity.changed |= bit;
+            if (boundsDirty_) {
+                activity.bounds |= bit;
                 row.storage.dirtyBounds_ = true;
+            }
             auto& revision = row.storage.revisions_[row.index];
             revision.mask |= std::to_underlying(change);
             ++revision.version;

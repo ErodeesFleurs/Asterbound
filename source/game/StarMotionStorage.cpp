@@ -23,6 +23,7 @@ void ProjectileRow::advance_lifetime(float dt) {
 // scripts, hits and removals have had their chance to invalidate a result.
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches,
                                                         WorldGeometry const& geometry) {
+    reusedPredictions_ = 0;
     acceptedPredictions_ = 0;
     directCommits_ = 0;
     // Avoid staging a world of non-projectile controllers just to compute
@@ -32,11 +33,36 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
         return {};
     }
     Performance::Span planning(Performance::Metric::MotionPlan);
+    bool sameStep = !predictions_.empty() && predictionGeometry_ == geometry &&
+                    std::bit_cast<std::uint32_t>(predictionDt_) == std::bit_cast<std::uint32_t>(dt);
     predictions_.resize(rows_.size());
     predictionDt_ = dt;
     predictionGeometry_ = geometry;
-    // Cheap coasting rows only need a few vector operations. Keep those
-    // writes local unless there is enough work to amortize a handoff.
+    // Only integration inputs can sleep. World collision, liquids, forces,
+    // callbacks and lifetime remain live on every owner's original turn.
+    std::size_t active = 0;
+    if (sameStep) {
+        for (auto const& word : activity_)
+            active += std::popcount(word.changed | word.accelerated);
+        if (active <= rows_.size() / 4) {
+            reusedPredictions_ = rows_.size() - active;
+            for (std::size_t w = 0; w < activity_.size() && active; ++w) {
+                auto& word = activity_[w];
+                auto bits = std::exchange(word.changed, 0) | word.accelerated;
+                while (bits) {
+                    auto offset = std::countr_zero(bits);
+                    auto length = std::countr_one(bits >> offset);
+                    auto first = w * 64 + offset;
+                    (void)prepare_range_(first, first + length, true);
+                    active -= length;
+                    bits = length + offset == 64 ? 0 : bits & (~std::uint64_t{} << (offset + length));
+                }
+            }
+            return {};
+        }
+    }
+    for (auto& word : activity_)
+        word.changed = 0;
     // Sample a bounded number of strata, not the entire column. One unusual
     // projectile must not turn a mostly coasting world into eight jobs.
     std::size_t grain = 8192;
@@ -181,11 +207,10 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         if (row.flight != ABSENT) {
             Vec2F position(x[i], y[i]);
             if (collisions[i] && !row.owner.get().shape_.empty()) {
-                RectF region = RectF::null();
-                float angle = rotation[i];
-                for (auto const& vertex : row.owner.get().shape_)
-                    region.combine(vertex.rotate(angle) + position);
-                region = region.padded(correction[i]);
+                // The worker exclusively owns this row. Translation changes
+                // the sweep, not the shape's rotated local extents.
+                auto region = row.owner.get().local_bounds_(rotation[i])
+                                  .translated(position).padded(correction[i]);
                 region.combine(region.translated(plan.movement));
                 plan.path = region;
             } else if (steps <= 64) {
@@ -234,7 +259,24 @@ void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
     for (std::size_t j = 0; j < FLAGS; ++j)
         flags_[j].push_back(local.flags[j]);
     row.location_.emplace<MotionRow::Bound>(*this, i);
-    dirtyBounds_ |= row.boundsDirty_;
+    if (i % 64 == 0)
+        activity_.emplace_back();
+    track_(i);
+}
+
+void MotionStorage::track_(std::uint32_t i) {
+    auto& word = activity_[i / 64];
+    auto bit = bit_(i);
+    word.changed |= bit;
+    auto const& row = rows_[i];
+    if (row.owner.get().boundsDirty_) {
+        word.bounds |= bit;
+        dirtyBounds_ = true;
+    }
+    // Acceleration is fixed at projectile setup. Even an unchanged velocity
+    // requires a fresh pending impulse on the next step.
+    if (row.flight != ABSENT && flights_[row.flight].state.acceleration != 0)
+        word.accelerated |= bit;
 }
 
 void MotionStorage::release_(EntityHandle handle) {
@@ -269,11 +311,23 @@ void MotionStorage::detach_(std::uint32_t i) {
     sparse_[pop(handles_).slot] = ABSENT;
     pop(revisions_);
     pop(rows_);
+    auto forget = [&](std::size_t index) {
+        auto& word = activity_[index / 64];
+        auto keep = ~bit_(index);
+        word.changed &= keep;
+        word.bounds &= keep;
+        word.accelerated &= keep;
+    };
+    forget(rows_.size());
+    if (rows_.size() % 64 == 0)
+        activity_.pop_back();
     if (i < rows_.size()) {
         sparse_[handles_[i].slot] = i;
         std::get<MotionRow::Bound>(rows_[i].owner.get().location_).index = i;
         if (auto index = rows_[i].flight; index != ABSENT)
             flights_[index].row = i;
+        forget(i);
+        track_(i);
     }
 }
 
@@ -301,9 +355,14 @@ RectF MotionRow::local_bounds_(float angle) {
 void MotionStorage::refresh_bounds_() const {
     if (!dirtyBounds_)
         return;
-    for (auto const& row : rows_)
-        if (row.owner.get().boundsDirty_)
-            row.owner.get().local_bounds_(row.owner.get().scalar_(MotionScalar::Rotation));
+    for (std::size_t w = 0; w < activity_.size(); ++w) {
+        auto bits = std::exchange(activity_[w].bounds, 0);
+        for (; bits; bits &= bits - 1) {
+            auto& owner = rows_[w * 64 + std::countr_zero(bits)].owner.get();
+            if (owner.boundsDirty_)
+                owner.local_bounds_(owner.scalar_(MotionScalar::Rotation));
+        }
+    }
     dirtyBounds_ = false;
 }
 
