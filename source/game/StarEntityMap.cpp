@@ -268,6 +268,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         if (motion->get().bound())
             return std::unexpected(EntityMapException("Movement controller already registered"));
     }
+    auto physics = as_ref<PhysicsEntity>(*entity);
+    bool source = physics && physics->get().can_affect_motion();
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
@@ -276,6 +278,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         registry_.retire_(slot->get());
         return std::unexpected(std::move(indexed.error()));
     }
+    slot->get().physicsSource = source;
+    physicsSources_ += source;
     if (motion)
         registry_.motion_.bind_(slot->get().handle, motion->get());
     // Both identities were checked above. No callbacks or fallible operations
@@ -307,6 +311,7 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     if (!removed)
         return {};
     uniqueMap_.erase_right(entityId);
+    physicsSources_ -= removed->get().physicsSource;
     return registry_.retire_(removed->get());
 }
 
@@ -483,27 +488,34 @@ EntityMap::entities_at_tile(Vec2I const& pos, EntityFilterOf<TileEntity> const& 
 }
 
 std::expected<void, StarException>
-EntityMap::for_each_entity(RectF const& boundBox, EntityCallback const& callback) const {
+EntityMap::for_each_entity(RectF const& boundBox, EntityCallback const& callback,
+                           bool physicsOnly) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_entity callback"));
     auto result = visit_region_(boundBox, [&](auto const& entity) -> std::expected<bool, StarException> {
         if (auto visited = callback(entity); !visited)
             return std::unexpected(std::move(visited.error()));
         return false;
-    });
+    }, physicsOnly);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 
 std::expected<bool, StarException> EntityMap::visit_region_(RectF const& bounds,
-                                                           EntityFilter const& filter) const {
+                                                           EntityFilter const& filter,
+                                                           bool physicsOnly) const {
     auto rects = closed_query_bounds(geometry_, bounds);
     if (!rects)
         return std::unexpected(std::move(rects.error()));
     // SpatialHash2D borrows its entries; finish gathering before user code can erase one.
     SmallList<SlotRef, 32> hits;
-    if (auto result = spatialMap_.for_each(*rects, [&](SlotRef slot) { hits.emplace_back(slot); });
+    if (physicsOnly && !physicsSources_)
+        return false;
+    if (auto result = spatialMap_.for_each(*rects, [&](SlotRef slot) {
+            if (!physicsOnly || slot.get().physicsSource)
+                hits.emplace_back(slot);
+        });
         !result)
         return std::unexpected(std::move(result.error()));
     auto borrow = registry_.borrow_();
@@ -536,7 +548,7 @@ EntityMap::for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                                if (*intersects)
                                    return callback(entity);
                                return {};
-                           });
+                           }, false);
 }
 
 std::expected<void, StarException>
@@ -569,7 +581,7 @@ EntityMap::for_each_entity_at_tile(Vec2I const& pos,
                                        return std::unexpected(std::move(visited.error()));
                                }
                                return {};
-                           });
+                           }, false);
 }
 
 std::expected<void, StarException> EntityMap::for_all_entities(
@@ -643,7 +655,7 @@ EntityMap::find_entity(RectF const& boundBox, EntityFilter const& filter) const 
         if (accepted && *accepted)
             found = entity;
         return accepted;
-    });
+    }, false);
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (!*result)
@@ -738,7 +750,7 @@ EntityMap::closest_entity(Vec2F const& center, float radius, EntityFilter const&
                                 closest = entity;
                             }
                             return {};
-                        });
+                        }, false);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return closest;
@@ -804,7 +816,7 @@ EntityMap::interactive_entity_near(Vec2F const& pos, float maxRadius) const {
                                 }
                             }
                             return {};
-                        });
+                        }, false);
     if (!result)
         return std::unexpected(std::move(result.error()));
     if (bestDistance <= maxRadius)

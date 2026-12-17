@@ -28,6 +28,7 @@ import star.projectile_database;
 import star.rect;
 import star.root;
 import star.stress_benchmarks;
+import star.simulation_batches;
 import star.tcp;
 import star.universe_connection;
 import star.vector;
@@ -40,6 +41,11 @@ import star.world_template;
 import star.world_tiles;
 
 namespace Star {
+struct WorldServerTestAccess {
+    static void serial_motion(WorldServer& world) {
+        world.motionBatches_ = {};
+    }
+};
 namespace {
 
 constexpr float STRESS_DT = 1.0f / 60.0f;
@@ -1034,13 +1040,16 @@ std::expected<void, StarException> close_network_fixture(NetworkFixture& fixture
 
 // One invocation per scale gives ASTERBOUND_TRACE exactly the measured ticks,
 // including the first update but no client bootstrap or replication traffic.
-void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession& session) {
+void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession& session,
+                           bool serial = false) {
     NetworkStressConfig const config{StressNetworkMode::Entities, 0,
                                      static_cast<unsigned>(state.range(0))};
     NetworkFixture fixture;
     fixture.presence.reserve(config.entities);
     auto result = prepare_stress_world(fixture, session.root, config);
     if (result) {
+        if (serial)
+            WorldServerTestAccess::serial_motion(*fixture.world);
         for (auto _ : state) {
             (void)_;
             result = fixture.world->update(STRESS_DT);
@@ -1227,7 +1236,13 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
         "Stress/World/EntityTick", [&session](benchmark::State& state) {
             benchmark_entity_tick(state, session);
         });
+    auto& scalar = *benchmark::RegisterBenchmark(
+        "Stress/World/EntityTickScalar", [&session](benchmark::State& state) {
+            benchmark_entity_tick(state, session, true);
+        });
+    scalar.Iterations(100)->UseRealTime()->Unit(benchmark::kMillisecond);
     for (unsigned count : {100u, 1000u, 10000u}) {
+        scalar.Arg(static_cast<std::int64_t>(count));
         entities.Arg(static_cast<std::int64_t>(count));
         ticks.Arg(static_cast<std::int64_t>(count));
     }

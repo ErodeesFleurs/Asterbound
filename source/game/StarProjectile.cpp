@@ -847,6 +847,11 @@ std::expected<List<PhysicsForceRegion>, StarException> Projectile::force_regions
     return forces;
 }
 
+bool Projectile::can_affect_motion() const {
+    auto const& physics = *config_->physicsTemplates;
+    return !physics.forces.empty() || !physics.collisions.empty();
+}
+
 std::size_t Projectile::moving_collision_count() const {
     return config_->physicsTemplates->collisions.size();
 }

@@ -167,6 +167,7 @@ public:
 
     [[nodiscard]] std::expected<List<PhysicsForceRegion>, StarException>
     force_regions() const override;
+    bool can_affect_motion() const override;
     std::size_t moving_collision_count() const override;
     [[nodiscard]] std::expected<std::optional<PhysicsMovingCollision>, StarException>
     moving_collision(std::size_t positionIndex) const override;

@@ -142,6 +142,11 @@ public:
     // Query here is a fuzzy query based on meta_bound_box
     [[nodiscard]] virtual std::expected<void, StarException>
     for_each_entity(RectF const& boundBox, EntityCallback entityCallback) const = 0;
+    // Conservative broad phase. Callers still check capability and active state.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const {
+        return for_each_entity(bounds, std::move(callback));
+    }
     // Fuzzy meta_bound_box query for intersecting the given line.
     [[nodiscard]] virtual std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,

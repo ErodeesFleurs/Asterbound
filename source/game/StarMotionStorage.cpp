@@ -13,10 +13,12 @@ namespace Star {
 // Only predict free motion. Scripts, seat overrides, platform carry and
 // contact resolution still observe the original ordered world.
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches) {
-    constexpr std::size_t GRAIN = 256;
-    predictions_.clear();
-    if (!batches.parallel(rows_.size(), GRAIN))
+    // At 1,000 rows dispatch still costs more than the scalar integration.
+    constexpr std::size_t GRAIN = 512;
+    if (!batches.parallel(rows_.size(), GRAIN)) {
+        predictions_.clear();
         return {};
+    }
     auto vx = column<MotionScalar::Vx>();
     auto vy = column<MotionScalar::Vy>();
     auto limit = column<MotionScalar::MaxStep>();
@@ -31,8 +33,10 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
                     auto count = std::floor(vmag(velocity) * dt / limit[i]) + 1;
                     // Invalid inputs must fail at their original turn, not here.
                     if (!is_finite(count) || count < 1 ||
-                        static_cast<double>(count) > std::numeric_limits<unsigned>::max())
+                        static_cast<double>(count) > std::numeric_limits<unsigned>::max()) {
+                        predictions_[i].steps = 0;
                         continue;
+                    }
                     steps = static_cast<unsigned>(count);
                 }
                 predictions_[i] = {handles_[i], revisions_[i].version, steps, velocity * (dt / steps)};

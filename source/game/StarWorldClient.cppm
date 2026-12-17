@@ -311,6 +311,8 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     is_underground(Vec2F const& pos) const override;
     [[nodiscard]] std::expected<bool, StarException> disable_death_drops() const override;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const override;
     [[nodiscard]] std::span<PhysicsForceRegion const> force_regions() const override;
     [[nodiscard]] std::expected<Json, StarException>
     get_property(String const& propertyName, Json const& def = Json()) const override;

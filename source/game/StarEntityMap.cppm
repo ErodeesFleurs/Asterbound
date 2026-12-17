@@ -121,7 +121,8 @@ public:
 
     // Callback versions of query functions.
     [[nodiscard]] std::expected<void, StarException>
-    for_each_entity(RectF const& boundBox, EntityCallback const& callback) const;
+    for_each_entity(RectF const& boundBox, EntityCallback const& callback,
+                    bool physicsOnly = false) const;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                          EntityCallback const& callback) const;
@@ -199,7 +200,8 @@ private:
     };
 
     [[nodiscard]] std::expected<bool, StarException>
-    visit_region_(RectF const& bounds, EntityFilter const& filter) const;
+    visit_region_(RectF const& bounds, EntityFilter const& filter, bool physicsOnly = false) const;
+    std::size_t physicsSources_ = 0;
 
     EntityRegistry registry_;
 

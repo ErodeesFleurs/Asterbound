@@ -113,6 +113,8 @@ public:
     [[nodiscard]] virtual std::expected<List<PhysicsForceRegion>, StarException>
     force_regions() const;
 
+    // Registration invariant: include disabled sources that can become active.
+    virtual bool can_affect_motion() const { return true; }
     virtual std::size_t moving_collision_count() const;
     [[nodiscard]] virtual std::expected<std::optional<PhysicsMovingCollision>, StarException>
     moving_collision(std::size_t positionIndex) const;

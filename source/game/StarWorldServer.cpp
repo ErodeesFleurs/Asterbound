@@ -128,7 +128,7 @@ extern std::expected<EnumMap<WorldServerFidelity>, StarException> const
                                               {WorldServerFidelity::Medium, "medium"},
                                               {WorldServerFidelity::High, "high"}});
 
-WorldServer::WorldServer(Root& root) : World(root) {}
+WorldServer::WorldServer(Root& root) : World(root), motionBatches_(root.simulation_batches()) {}
 
 std::expected<void, StarException> WorldServer::init_universe_settings_(
     std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
@@ -1573,7 +1573,7 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     bool const doBreakChecks =
         tileEntityBreakCheckTimer_.wrap_tick(dt) && std::exchange(needsGlobalBreakCheck_, false);
 
-    if (auto prepared = worldState_.entities->registry().motion().prepare(dt, root().simulation_batches());
+    if (auto prepared = worldState_.entities->registry().motion().prepare(dt, motionBatches_);
         !prepared)
         return prepared;
     auto result162 = worldState_.entities->update_all_entities(
@@ -3984,6 +3984,11 @@ std::expected<bool, StarException> WorldServer::disable_death_drops() const {
     if (worldState_.worldTemplate->world_parameters())
         return worldState_.worldTemplate->world_parameters()->disableDeathDrops;
     return false;
+}
+
+std::expected<void, StarException>
+WorldServer::for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const {
+    return worldState_.entities->for_each_entity(bounds, callback, true);
 }
 
 std::span<PhysicsForceRegion const> WorldServer::force_regions() const {

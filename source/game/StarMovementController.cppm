@@ -329,7 +329,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> sample_liquid_(World& world, Vec2F const& pos,
                                                                     RectF const& bounds);
     [[nodiscard]] std::expected<void, StarException>
-    apply_force_regions_(World& world, Vec2F const& pos, PolyF const& body, RectF const& bounds);
+    apply_force_regions_(World& world, Vec2F const& pos, RectF const& bounds);
 
     // Projectile prototypes are immutable. A patch materializes private settings
     // once; actors already own mutable parameters and need no per-tick copy.

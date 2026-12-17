@@ -380,7 +380,7 @@ const GameTestRegistration MOTION_COLUMNS(
         sender.set_collision_poly({});
         EXPECT_EQ(sender.local_bound_box(), RectF::null());
         EXPECT_EQ(sender.collision_bound_box(), RectF::null());
-        for (EntityId id = 34; id <= 513; ++id)
+        for (EntityId id = 34; id <= 1025; ++id)
             ASSERT_TRUE(spawn(id));
         MovementParameters freeMotion;
         freeMotion.gravityEnabled = false;
@@ -413,7 +413,7 @@ const GameTestRegistration MOTION_COLUMNS(
         sender.set_position({100, 100});
         ASSERT_TRUE(map.entity(1));
         EXPECT_EQ(map.entity(1)->position(), Vec2F(1, 1024));
-        EXPECT_EQ(owners.back()->position(), Vec2F(513, 1024));
+        EXPECT_EQ(owners.back()->position(), Vec2F(1025, 1024));
     });
 
 const GameTestRegistration TRACKED_ORIGIN(

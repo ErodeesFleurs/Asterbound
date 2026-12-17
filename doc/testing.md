@@ -812,6 +812,10 @@ with `ASTERBOUND_TRACE=<output.json>` and a single size, for example
 `tick` and `tick.allocations` over 100 updates, including the first one.
 The fixture uses moving projectiles without clients, scripts or terrain
 collision. Allocation counts cover the simulation thread, not worker threads.
+Use `Stress/World/EntityTickScalar` at the same size to disable only the
+motion prediction batch. Below 1,024 motion rows both paths are scalar.
+Alternate the run order and compare multiple runs;
+a single 100-tick P99 is sensitive to individual scheduling delays.
 
 ### Chat emotes and animation timing
 

@@ -2076,6 +2076,13 @@ std::expected<bool, StarException> WorldClient::disable_death_drops() const {
     return false;
 }
 
+std::expected<void, StarException>
+WorldClient::for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const {
+    if (!in_world())
+        return {};
+    return worldState_.entities->for_each_entity(bounds, callback, true);
+}
+
 std::span<PhysicsForceRegion const> WorldClient::force_regions() const {
     return forceRegions_;
 }

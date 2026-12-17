@@ -1044,9 +1044,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     // longer use that platform as the frame of reference for ground friction.
     Vec2F newVelocity = relativeVelocity + carriedVelocity;
     auto const finalPos = position();
-    auto const finalBody = collision_body();
-    auto const finalBounds =
-        finalBody.empty() ? RectF(finalPos, finalPos) : finalBody.bounding_box();
+    auto const finalBounds = collision_poly().empty() ? RectF(finalPos, finalPos)
+                                                     : collision_bound_box();
     if (auto result = sample_liquid_(worldRef, finalPos, finalBounds); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -1132,7 +1131,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     }
 
     set_velocity(newVelocity);
-    return apply_force_regions_(worldRef, finalPos, finalBody, finalBounds);
+    return apply_force_regions_(worldRef, finalPos, finalBounds);
 }
 
 std::expected<void, StarException> MovementController::tick_slave(float dt) {
@@ -1164,11 +1163,17 @@ MovementController::for_each_moving_collision(RectF const& region,
         return std::unexpected(std::move(activeWorld.error()));
     World& worldRef = activeWorld->get();
     auto geometry = worldRef.geometry();
-    auto physicsEntities = worldRef.query<PhysicsEntity>(region);
-    if (!physicsEntities)
-        return std::unexpected(std::move(physicsEntities.error()));
+    SmallList<std::shared_ptr<PhysicsEntity>, 8> physicsEntities;
+    auto scanned = worldRef.for_each_physics_candidate(region,
+        [&](std::shared_ptr<Entity> const& candidate) -> std::expected<void, StarException> {
+            if (auto physics = as<PhysicsEntity>(candidate))
+                physicsEntities.push_back(std::move(physics));
+            return {};
+        });
+    if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
     static StringSet const emptyCategories;
-    for (auto const& entity : *physicsEntities) {
+    for (auto const& entity : physicsEntities) {
         if (ignorePhysicsEntities_.contains(entity->entity_id()))
             continue;
         for (std::size_t i = 0; i < entity->moving_collision_count(); ++i) {
@@ -1213,22 +1218,21 @@ std::expected<void, StarException> MovementController::update_force_regions() {
         return std::unexpected(std::move(activeWorld.error()));
     World& worldRef = activeWorld->get();
     auto const pos = position();
-    auto const body = collision_body();
     // An empty collision polygon still has a position for point-based radial forces.
-    auto const bounds = body.empty() ? RectF(pos, pos) : body.bounding_box();
-    return apply_force_regions_(worldRef, pos, body, bounds);
+    auto const bounds = collision_poly().empty() ? RectF(pos, pos) : collision_bound_box();
+    return apply_force_regions_(worldRef, pos, bounds);
 }
 
 std::expected<void, StarException> MovementController::apply_force_regions_(World& worldRef,
                                                                             Vec2F const& pos,
-                                                                            PolyF const& body,
                                                                             RectF const& bounds) {
     auto const geometry = worldRef.geometry();
     static StringSet const emptyCategories;
     auto const& categories = parameters().physicsEffectCategories
                                  ? *parameters().physicsEffectCategories
                                  : emptyCategories;
-    std::optional<float> bodyArea;
+    std::optional<PolyF> body;
+    float bodyArea = 0;
     appliedForceRegion_ = false;
 
     auto applyForce = [&]<physics_force_region Region>(
@@ -1263,17 +1267,19 @@ std::expected<void, StarException> MovementController::apply_force_regions_(Worl
                     region.controlForce == 0)
                     return false;
             }
-            if (!bodyArea)
-                bodyArea = body.signed_area();
-            if (*bodyArea == 0)
+            if (!body) {
+                body.emplace(collision_body());
+                bodyArea = body->signed_area();
+            }
+            if (bodyArea == 0)
                 return false;
-            auto overlap = geometry.poly_overlap_area(region.region, body);
+            auto overlap = geometry.poly_overlap_area(region.region, *body);
             if (!overlap)
                 return std::unexpected(std::move(overlap.error()));
             if (*overlap == 0)
                 return false;
             if constexpr (std::same_as<Region, DirectionalForceRegion>) {
-                float overlapFactor = *overlap / *bodyArea;
+                float overlapFactor = *overlap / bodyArea;
                 float control = region.controlForce * overlapFactor;
                 if (!(control > 0))
                     return false;
@@ -1286,7 +1292,7 @@ std::expected<void, StarException> MovementController::apply_force_regions_(Worl
                     return false;
                 float falloff =
                     gradient_falloff(region.gradient, geometry.diff(pos, region.gradient.min()));
-                float effect = (*overlap * falloff) / *bodyArea;
+                float effect = (*overlap * falloff) / bodyArea;
                 float control = region.baseControlForce * effect;
                 if (!(control > 0))
                     return false;
@@ -1310,7 +1316,7 @@ std::expected<void, StarException> MovementController::apply_force_regions_(Worl
     // Keep the snapshot alive across force callbacks, but don't allocate a
     // result vector for the common self-only or sparse query.
     SmallList<std::shared_ptr<PhysicsEntity>, 8> entities;
-    auto scanned = worldRef.for_each_entity(bounds,
+    auto scanned = worldRef.for_each_physics_candidate(bounds,
         [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
             if (!ignorePhysicsEntities_.contains(entity->entity_id()))
                 if (auto physics = as<PhysicsEntity>(entity))

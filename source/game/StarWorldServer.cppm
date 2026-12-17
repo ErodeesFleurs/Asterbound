@@ -53,6 +53,7 @@ import star.world_geometry;
 import star.world_scripts;
 import star.world_simulation;
 import star.simulation_graph;
+import star.simulation_batches;
 import star.falling_blocks_agent;
 import star.json_extra;
 import star.world_storage;
@@ -333,6 +334,8 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     is_underground(Vec2F const& pos) const override;
     [[nodiscard]] std::expected<bool, StarException> disable_death_drops() const override;
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const override;
     [[nodiscard]] std::span<PhysicsForceRegion const> force_regions() const override;
     [[nodiscard]] std::expected<Json, StarException>
     get_property(String const& propertyName, Json const& def = Json()) const override;
@@ -828,6 +831,7 @@ private:
     HashMap<EntityId, TileEntitySpaces> tileEntitySpaces_;
 
     WorldSimulation simulation_;
+    SimulationBatches motionBatches_;
     SimulationExecutor executor_;
 
     bool needsGlobalBreakCheck_ = false;
