@@ -1,11 +1,48 @@
 import std;
 import star.motion_storage;
+import star.simulation_batches;
+import star.format;
+import star.math_common;
 import star.simulation_boundary;
 import star.poly;
 import star.rect;
 import star.vector;
 
 namespace Star {
+
+// Only predict free motion. Scripts, seat overrides, platform carry and
+// contact resolution still observe the original ordered world.
+std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches) {
+    constexpr std::size_t GRAIN = 256;
+    predictions_.clear();
+    if (!batches.parallel(rows_.size(), GRAIN))
+        return {};
+    auto vx = column<MotionScalar::Vx>();
+    auto vy = column<MotionScalar::Vy>();
+    auto limit = column<MotionScalar::MaxStep>();
+    predictions_.resize(rows_.size());
+    predictionDt_ = dt;
+    auto result = batches.run(rows_.size(), GRAIN,
+        [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
+            for (auto i = first; i < end; ++i) {
+                Vec2F velocity(vx[i], vy[i]);
+                unsigned steps = 1;
+                if (limit[i] > 0) {
+                    auto count = std::floor(vmag(velocity) * dt / limit[i]) + 1;
+                    // Invalid inputs must fail at their original turn, not here.
+                    if (!is_finite(count) || count < 1 ||
+                        static_cast<double>(count) > std::numeric_limits<unsigned>::max())
+                        continue;
+                    steps = static_cast<unsigned>(count);
+                }
+                predictions_[i] = {handles_[i], revisions_[i].version, steps, velocity * (dt / steps)};
+            }
+            return {};
+        });
+    if (!result)
+        predictions_.clear();
+    return result;
+}
 
 MotionStorage::~MotionStorage() {
     // An entity can outlive its world through a script, player or effect owner.

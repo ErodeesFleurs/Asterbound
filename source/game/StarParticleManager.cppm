@@ -42,6 +42,13 @@ private:
         std::uint64_t identity;
     };
 
+    struct Step {
+        Particle::Motion motion;
+        TileInteraction tile;
+        bool visible;
+    };
+    std::vector<Step> steps_;
+
     struct PreparedParticle {
         std::size_t index;
         std::optional<Particle::Motion> motion;

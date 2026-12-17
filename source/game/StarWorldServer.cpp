@@ -48,6 +48,7 @@ import star.entity;
 import star.entity_factory;
 import star.entity_map;
 import star.entity_registry;
+import star.motion_storage;
 import star.entity_message_promise_queue;
 import star.falling_blocks_agent;
 import star.force_regions;
@@ -1572,6 +1573,9 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     bool const doBreakChecks =
         tileEntityBreakCheckTimer_.wrap_tick(dt) && std::exchange(needsGlobalBreakCheck_, false);
 
+    if (auto prepared = worldState_.entities->registry().motion().prepare(dt, root().simulation_batches());
+        !prepared)
+        return prepared;
     auto result162 = worldState_.entities->update_all_entities(
         [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {

@@ -643,6 +643,50 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
         EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
     });
 
+const GameTestRegistration PARTICLE_BULK(
+    "ParticlePresentation", "ParallelMotionAndTileContactsMatchOrderedScalarBatches",
+    [](GameTest& fixture) {
+        WorldGeometry geometry(100, 100);
+        auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
+        tiles->load_default_sector(tiles->sector_for({41, 20}));
+        auto solid = tiles->modify_tile({41, 20});
+        auto water = tiles->modify_tile({43, 20});
+        ASSERT_TRUE(solid && water);
+        solid->get().collision = CollisionKind::Block;
+        water->get().collision = CollisionKind::None;
+        water->get().liquid.level = 1;
+        ParticleManager bulk(fixture.root(), geometry, tiles);
+        ParticleManager scalar(fixture.root(), geometry, tiles);
+        RectF view(0, 0, 100, 100);
+        List<Particle> reference;
+        for (int i = 0; i < 2051; ++i) {
+            auto p = moving_particle();
+            p.position = {float(40 + i % 6) + 0.25f, 20.5f};
+            p.collidesForeground = p.collidesLiquid = true;
+            p.trail = i % 11 == 0;
+            p.finalVelocity = {6, 1};
+            p.approach = {3, 2};
+            p.angularVelocity = float(i);
+            scalar.add(p);
+            bulk.add(std::move(p));
+            if (i % 128 == 127 || i == 2050) {
+                ASSERT_TRUE(scalar.update(0.125f, view, 2));
+                for (auto const& particle : scalar.particles())
+                    reference.push_back(particle);
+                scalar.clear();
+            }
+        }
+        ASSERT_TRUE(bulk.update(0.125f, view, 2));
+        ASSERT_EQ(bulk.count(), reference.size());
+        for (std::size_t i = 0; i < reference.size(); ++i) {
+            auto const& actual = bulk.particles()[i];
+            EXPECT_EQ(actual.position, reference[i].position);
+            EXPECT_EQ(actual.velocity, reference[i].velocity);
+            EXPECT_EQ(actual.rotation, reference[i].rotation);
+            EXPECT_EQ(actual.timeToLive, reference[i].timeToLive);
+        }
+    });
+
 const GameTestRegistration PARTICLE_TICK_SKIPS_OBSOLETE_ASSETS(
     "ParticlePresentation", "CullingAndDestructionDoNotLoadUnusedAnimations",
     [](GameTest& fixture) {

@@ -11,6 +11,7 @@ import star.entity_factory;
 import star.entity_map;
 import star.entity_registry;
 import star.motion_storage;
+import star.simulation_batches;
 import star.movement_controller_lua_bindings;
 import star.net_element;
 import star.data_stream_devices;
@@ -379,11 +380,40 @@ const GameTestRegistration MOTION_COLUMNS(
         sender.set_collision_poly({});
         EXPECT_EQ(sender.local_bound_box(), RectF::null());
         EXPECT_EQ(sender.collision_bound_box(), RectF::null());
+        for (EntityId id = 34; id <= 513; ++id)
+            ASSERT_TRUE(spawn(id));
+        MovementParameters freeMotion;
+        freeMotion.gravityEnabled = false;
+        freeMotion.collisionEnabled = false;
+        freeMotion.frictionEnabled = false;
+        freeMotion.maxMovementPerStep = 0.25f;
+        auto scalar = MovementController::create(fixture.root(), sender.parameters());
+        ASSERT_TRUE(scalar);
+        (*scalar)->init(*setup.world);
+        auto release = make_scope_exit([&] { (*scalar)->uninit(); });
+        for (auto& controller : {std::ref(sender), std::ref(**scalar)}) {
+            ASSERT_TRUE(controller.get().apply_parameters(freeMotion));
+            controller.get().set_position({2047.75f, 800});
+            controller.get().set_velocity({4, 2});
+        }
+        for (int pass = 0; pass < 3; ++pass) {
+            ASSERT_TRUE(registry.motion().prepare(0.25f, fixture.root().simulation_batches()));
+            if (pass == 2) {
+                sender.set_velocity({-2, 1});
+                (*scalar)->set_velocity({-2, 1});
+            }
+            ASSERT_TRUE(sender.tick_master(0.25f));
+            ASSERT_TRUE((*scalar)->tick_master(0.25f));
+            EXPECT_EQ(sender.position(), (*scalar)->position());
+            EXPECT_EQ(sender.velocity(), (*scalar)->velocity());
+        }
         auto retired = map.remove_entity(target);
         ASSERT_TRUE(retired);
-        EXPECT_EQ(sender.position(), Vec2F(7, 803));
+        EXPECT_EQ(sender.position(), (*scalar)->position());
         sender.set_position({100, 100});
-        EXPECT_EQ(owners.back()->position(), Vec2F(1, 1024));
+        ASSERT_TRUE(map.entity(1));
+        EXPECT_EQ(map.entity(1)->position(), Vec2F(1, 1024));
+        EXPECT_EQ(owners.back()->position(), Vec2F(513, 1024));
     });
 
 const GameTestRegistration TRACKED_ORIGIN(

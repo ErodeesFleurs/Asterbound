@@ -913,8 +913,11 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     Vec2F originalMovement = relativeVelocity * dt;
     relativeVelocity -= carriedVelocity;
 
+    auto predicted = !resting_ && !*previousSurfacePos ? motion_.prediction_(dt) : std::nullopt;
     unsigned steps = 0;
-    if (!resting_) {
+    if (predicted) {
+        steps = predicted->steps;
+    } else if (!resting_) {
         steps = 1;
         float maxMovementPerStep = motion_.scalar_(MotionScalar::MaxStep);
         if (maxMovementPerStep > 0.0f) {
@@ -933,7 +936,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     float stepDt = steps ? dt / steps : 0.0f;
     bool checkCollision = motion_.flag_(MotionFlag::CollisionEnabled) && !collision_poly().empty();
     for (unsigned i = 0; i < steps; ++i) {
-        Vec2F movement = relativeVelocity * stepDt;
+        Vec2F movement = i == 0 && predicted ? predicted->movement : relativeVelocity * stepDt;
 
         if (!checkCollision) {
             set_position(position() + movement);
@@ -1304,12 +1307,19 @@ std::expected<void, StarException> MovementController::apply_force_regions_(Worl
         }
         return {};
     };
-    auto entities = worldRef.query<PhysicsEntity>(bounds);
-    if (!entities)
-        return std::unexpected(std::move(entities.error()));
-    for (auto const& entity : *entities) {
-        if (ignorePhysicsEntities_.contains(entity->entity_id()))
-            continue;
+    // Keep the snapshot alive across force callbacks, but don't allocate a
+    // result vector for the common self-only or sparse query.
+    SmallList<std::shared_ptr<PhysicsEntity>, 8> entities;
+    auto scanned = worldRef.for_each_entity(bounds,
+        [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+            if (!ignorePhysicsEntities_.contains(entity->entity_id()))
+                if (auto physics = as<PhysicsEntity>(entity))
+                    entities.push_back(std::move(physics));
+            return {};
+        });
+    if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
+    for (auto const& entity : entities) {
         auto forces = entity->force_regions();
         if (!forces)
             return std::unexpected(std::move(forces.error()));
@@ -1387,7 +1397,7 @@ MovementController::collision_move_(List<CollisionPoly>& collisionPolys, PolyF c
     float separationTolerance = 0.001f * (dt * 60.f);
     maximumPlatformCorrection *= (dt * 60.f);
 
-    if (body.empty())
+    if (body.empty() || collisionPolys.empty())
         return {movement, Vec2F(), {}, false, false, Vec2F(1, 0), CollisionKind::None};
 
     // The center and candidate positions stay fixed through all separation passes.

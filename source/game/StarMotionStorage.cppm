@@ -1,6 +1,8 @@
 module;
 import std;
 import star.simulation_boundary;
+import star.simulation_batches;
+import star.format;
 import star.poly;
 import star.rect;
 import star.vector;
@@ -50,6 +52,14 @@ class MotionStorage {
     std::vector<std::reference_wrapper<MotionRow>> rows_;
     std::vector<std::uint32_t> sparse_;
     mutable bool dirtyBounds_ = false;
+    struct Prediction {
+        EntityHandle handle;
+        std::uint64_t version;
+        unsigned steps;
+        Vec2F movement;
+    };
+    std::vector<Prediction> predictions_;
+    float predictionDt_ = 0;
 
     void bind_(EntityHandle handle, MotionRow& row);
     void release_(EntityHandle handle);
@@ -60,6 +70,8 @@ public:
     MotionStorage(MotionStorage const&) = delete;
     MotionStorage& operator=(MotionStorage const&) = delete;
     ~MotionStorage();
+    [[nodiscard]] std::expected<void, StarException>
+    prepare(float dt, SimulationBatches batches);
 
     // These read-only views are owner-thread borrows, invalidated by structural
     // edits. Pose is the physical pose, not the actor's temporary seat override.
@@ -143,6 +155,18 @@ class MotionRow {
     }
 
     RectF local_bounds_(float angle);
+    std::optional<MotionStorage::Prediction> prediction_(float dt) const {
+        if (!bound())
+            return {};
+        auto const& [storage, i] = std::get<Bound>(location_);
+        if (i >= storage.predictions_.size() || storage.predictionDt_ != dt)
+            return {};
+        auto const& prediction = storage.predictions_[i];
+        if (!prediction.steps || prediction.handle != storage.handles_[i] ||
+            prediction.version != storage.revisions_[i].version)
+            return {};
+        return prediction;
+    }
 public:
     MotionRow() = default;
     MotionRow(MotionRow const&) = delete;

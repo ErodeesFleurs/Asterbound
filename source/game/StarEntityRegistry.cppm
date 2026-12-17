@@ -109,6 +109,7 @@ public:
     EntityRegistry(EntityRegistry const&) = delete;
     EntityRegistry& operator=(EntityRegistry const&) = delete;
 
+    MotionStorage& motion() & noexcept { return motion_; }
     MotionStorage const& motion() const& noexcept { return motion_; }
     bool acknowledge_motion(EntityHandle handle, std::uint64_t version, MotionChange consumed) {
         return motion_.acknowledge(handle, version, consumed);

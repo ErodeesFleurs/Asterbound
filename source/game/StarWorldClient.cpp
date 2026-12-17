@@ -38,6 +38,8 @@ import star.game_timers;
 import star.entity;
 import star.entity_map;
 import star.entity_registry;
+import star.motion_storage;
+import star.simulation_batches;
 import star.world_parameters;
 import star.world_template;
 import star.world_structure;
@@ -1178,6 +1180,9 @@ std::expected<void, StarException>
 WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove,
                               RectI& particleRegion) {
     List<EntityId> clientPresenceEntities;
+    if (auto prepared = worldState_.entities->registry().motion().prepare(dt, root().simulation_batches());
+        !prepared)
+        return prepared;
     auto result160 = worldState_.entities->update_all_entities(
         [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {

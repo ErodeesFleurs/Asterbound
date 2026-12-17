@@ -8,6 +8,7 @@ import star.particle;
 import star.particle_manager;
 import star.rect;
 import star.root;
+import star.simulation_batches;
 import star.tile_sector_array;
 import star.vector;
 import star.world_geometry;
@@ -163,6 +164,32 @@ std::expected<void, StarException> ParticleManager::update(float dt, RectF const
         }
     }
 
+    // A lazy asset failure must precede any motion or random animation choice.
+    // Workers only read the fixed tile grid and particle inputs during this join.
+    constexpr std::size_t GRAIN = 512;
+    auto batches = root_.simulation_batches();
+    bool bulk = preparedParticles_.empty() && batches.parallel(particles_.size(), GRAIN);
+    if (bulk) {
+        steps_.resize(particles_.size());
+        auto result = batches.run(particles_.size(), GRAIN,
+            [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
+                for (auto i = first; i < end; ++i) {
+                    auto const& particle = particles_[i];
+                    auto& step = steps_[i];
+                    step.visible = isVisible(particle);
+                    if (!step.visible)
+                        continue;
+                    step.motion = particle.next_motion_(dt, windVelocity);
+                    step.tile = tile_interaction_(particle, step.motion.position);
+                }
+                return {};
+            });
+        if (!result)
+            return result;
+    }
+    nextParticles_.reserve(particles_.size());
+    nextPresentationHistory_.reserve(particles_.size());
+
     auto previousState = [&](std::size_t i) -> PresentationHistory {
         return {particles_[i].presentation_state(), dt, presentationHistory_[i].identity};
     };
@@ -170,18 +197,17 @@ std::expected<void, StarException> ParticleManager::update(float dt, RectF const
     auto advanceReady = [&](std::size_t end) {
         for (; i != end; ++i) {
             auto& particle = particles_[i];
-            if (!isVisible(particle))
+            if (bulk ? !steps_[i].visible : !isVisible(particle))
                 continue;
             auto history = previousState(i);
-            auto motion = particle.next_motion_(dt, windVelocity);
+            auto motion = bulk ? steps_[i].motion : particle.next_motion_(dt, windVelocity);
             particle.advance_(dt, motion);
             finish_particle_(particle, std::move(history),
-                             tile_interaction_(particle, motion.position));
+                             bulk ? steps_[i].tile : tile_interaction_(particle, motion.position));
         }
     };
 
     // Everything below can commit in order without another fallible asset read.
-    // Ordinary ticks go directly to advance_ready, without a staging pass.
     for (auto& prepared : preparedParticles_) {
         advanceReady(prepared.index);
         if (prepared.motion) {
