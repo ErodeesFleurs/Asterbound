@@ -28,7 +28,7 @@ class EntityRegistry {
         EntityHandle handle;
         std::shared_ptr<Entity> owner;
         std::uint32_t next = NONE;
-        bool physicsSource = false;
+        std::uint8_t capabilities = 0;
     };
 
     struct Storage {

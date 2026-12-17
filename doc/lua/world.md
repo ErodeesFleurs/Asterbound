@@ -841,6 +841,14 @@ Returns `true` if any part of the specified region overlaps any player's screen 
 
 ---
 
+#### `bool[]` world.visibleToPlayers(`RectF[]` regions)
+
+Server only. Like `world.isVisibleToPlayer` for each region in input order,
+using one snapshot of player monitoring regions. Returns an empty array for
+empty input. This does not test line of sight through terrain.
+
+---
+
 #### `bool` world.loadRegion(`RectF` region)
 
 Attempts to load all sectors overlapping the specified region and returns `true` if all sectors are fully loaded and `false` otherwise.

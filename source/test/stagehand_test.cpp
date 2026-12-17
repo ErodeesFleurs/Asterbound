@@ -671,6 +671,9 @@ const GameTestRegistration WORLD_QUERY_PARALLEL_GEOMETRY(
         if (!checked(caller.init(**world), "attach the parallel query caller"))
             return;
         auto result = caller.eval<Json>(R"LUA(
+            assert(#world.visibleToPlayers({}) == 0)
+            local seen = world.visibleToPlayers({{1,2,3,4}, {10,20,30,40}})
+            assert(#seen == 2 and seen[1] == false and seen[2] == false)
             local types = {"stagehand"}
             local circle = world.entityQuery({55, 65}, 35,
               {includedTypes = types, boundMode = "CollisionArea"})

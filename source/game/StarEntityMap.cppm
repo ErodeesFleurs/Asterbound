@@ -50,6 +50,7 @@ using EntityMapException = StarError<EntityMapExceptionTag, StarException>;
 class EntityMap {
 public:
     static int const MAXIMUM_ENTITY_BOUND_BOX;
+    enum class Capability : std::uint8_t { Any = 0, Physics = 1, Tile = 2, Interactive = 4 };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
     EntityMap(Vec2U const& worldSize, EntityId beginIdSpace, EntityId endIdSpace);
@@ -122,7 +123,7 @@ public:
     // Callback versions of query functions.
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity(RectF const& boundBox, EntityCallback const& callback,
-                    bool physicsOnly = false) const;
+                    Capability required = Capability::Any) const;
     [[nodiscard]] std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                          EntityCallback const& callback) const;
@@ -200,7 +201,14 @@ private:
     };
 
     [[nodiscard]] std::expected<bool, StarException>
-    visit_region_(RectF const& bounds, EntityFilter const& filter, bool physicsOnly = false) const;
+    visit_region_(RectF const& bounds, EntityFilter const& filter, Capability required) const;
+    // Owner only. Cache membership, never selector results or live entity geometry.
+    struct Neighborhood {
+        RectF bounds;
+        Capability required;
+        SmallList<SlotRef, 32> hits;
+    };
+    mutable std::optional<Neighborhood> neighborhood_;
     std::size_t physicsSources_ = 0;
 
     EntityRegistry registry_;

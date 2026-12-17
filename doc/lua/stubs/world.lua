@@ -804,6 +804,11 @@ function world.breakObject(entityId, smash) end
 ---@return boolean
 function world.isVisibleToPlayer(region) end
 
+--- Server only. Tests all regions against the same player monitoring windows.
+---@param regions RectF[]
+---@return boolean[]
+function world.visibleToPlayers(regions) end
+
 --- Attempts to load all sectors overlapping the specified region and returns `true` if all sectors are fully loaded and `false` otherwise. ---
 ---@param region RectF
 ---@return boolean

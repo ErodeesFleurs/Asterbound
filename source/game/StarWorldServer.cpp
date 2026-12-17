@@ -3988,7 +3988,7 @@ std::expected<bool, StarException> WorldServer::disable_death_drops() const {
 
 std::expected<void, StarException>
 WorldServer::for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const {
-    return worldState_.entities->for_each_entity(bounds, callback, true);
+    return worldState_.entities->for_each_entity(bounds, callback, EntityMap::Capability::Physics);
 }
 
 std::span<PhysicsForceRegion const> WorldServer::force_regions() const {
@@ -4288,6 +4288,38 @@ std::expected<bool, StarException> WorldServer::is_visible_to_player(RectF const
         }
     }
     return false;
+}
+
+std::expected<std::vector<std::uint8_t>, StarException>
+WorldServer::visible_to_players(std::span<RectF const> regions) const {
+    std::vector<std::uint8_t> visible(regions.size());
+    if (regions.empty())
+        return visible;
+    SmallList<RectF, 16> windows;
+    for (auto const& client : replication_.clients)
+        for (auto const& window : client.second->clientState->monitoring_regions(*worldState_.entities))
+            windows.emplace_back(window);
+    if (windows.empty())
+        return visible;
+    auto const geometry = worldState_.geometry();
+    auto compute = [&](std::size_t first, std::size_t last, std::size_t)
+        -> std::expected<void, StarException> {
+        for (auto i = first; i < last; ++i) {
+            for (auto const& window : std::as_const(windows)) {
+                auto hit = geometry.rect_intersects_rect(window, regions[i]);
+                if (!hit)
+                    return std::unexpected(std::move(hit.error()));
+                if (*hit) {
+                    visible[i] = 1;
+                    break;
+                }
+            }
+        }
+        return {};
+    };
+    if (auto result = root().simulation_batches().run(regions.size(), 64, compute); !result)
+        return std::unexpected(std::move(result.error()));
+    return visible;
 }
 
 std::expected<std::shared_ptr<InteractiveEntity>, StarException>

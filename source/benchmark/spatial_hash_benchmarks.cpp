@@ -144,9 +144,115 @@ void query(benchmark::State& state, Shape shape) {
     state.SetItemsProcessed(state.iterations() * PROBES);
 }
 
+// Compare read costs only. Insert the same mixed-size proxies in the same order.
+struct BoxTree {
+    struct Node {
+        Rect box;
+        int left = -1, right = -1, id = -1;
+    };
+    std::vector<Node> nodes;
+    int root = -1;
+
+    int insert(int parent, int leaf) {
+        if (parent < 0)
+            return leaf;
+        auto box = nodes[parent].box;
+        box.combine(nodes[leaf].box);
+        if (nodes[parent].id >= 0) {
+            nodes.push_back({box, parent, leaf});
+            return static_cast<int>(nodes.size()) - 1;
+        }
+        auto growth = [&](int child) {
+            auto expanded = nodes[child].box;
+            expanded.combine(nodes[leaf].box);
+            return expanded.width() + expanded.height() - nodes[child].box.width() -
+                   nodes[child].box.height();
+        };
+        auto [old, left, right, id] = nodes[parent];
+        nodes[parent].box = box;
+        if (growth(left) < growth(right))
+            nodes[parent].left = insert(left, leaf);
+        else
+            nodes[parent].right = insert(right, leaf);
+        return parent;
+    }
+
+    void visit(int n, Rect const& area, auto& hit) const {
+        auto const& node = nodes[n];
+        if (!node.box.intersects(area))
+            return;
+        if (node.id >= 0) {
+            hit(node.id);
+            return;
+        }
+        visit(node.left, area, hit);
+        visit(node.right, area, hit);
+    }
+};
+
+enum class Strategy { Hash, Grid, Tree };
+
+template <Strategy strategy>
+void neighborhood(benchmark::State& state) {
+    Index fine(std::integral_constant<int, 16>{});
+    Index coarse(std::integral_constant<int, 128>{});
+    BoxTree tree;
+    std::array<Rect, COUNT> boxes;
+    for (int i = 0; i < COUNT; ++i) {
+        int id = i * 73 % COUNT;
+        bool large = id % 11 == 0;
+        auto box = bounds(id, 2.5f).padded(large ? 36.0f : 0.0f);
+        boxes[id] = box;
+        if constexpr (strategy == Strategy::Tree) {
+            tree.nodes.push_back({box, -1, -1, id});
+            tree.root = tree.insert(tree.root, static_cast<int>(tree.nodes.size()) - 1);
+        } else {
+            auto& index = strategy == Strategy::Grid && large ? coarse : fine;
+            if (auto result = index.set(id, std::array{box}, id); !result)
+                return state.SkipWithError(result.error().what());
+        }
+    }
+    std::array<Rect, PROBES> probes;
+    for (int i = 0; i < PROBES; ++i)
+        probes[i] = bounds(i * 73 % COUNT, 2.5f).padded(static_cast<float>(state.range(0)));
+    auto scan = [&](Rect const& area, auto& hit) {
+        if constexpr (strategy == Strategy::Tree) {
+            tree.visit(tree.root, area, hit);
+            return true;
+        } else {
+            auto scanLevel = [&](Index const& index) {
+                return bool(index.for_each(std::array{area}, hit));
+            };
+            return scanLevel(fine) && (strategy != Strategy::Grid || scanLevel(coarse));
+        }
+    };
+    for (auto const& probe : probes) {
+        std::array<int, COUNT> seen{};
+        auto record = [&](int id) { ++seen[id]; };
+        if (!scan(probe, record))
+            return state.SkipWithError("spatial query failed");
+        for (int id = 0; id < COUNT; ++id)
+            if (seen[id] != int(boxes[id].intersects(probe)))
+                return state.SkipWithError("incorrect neighborhood membership");
+    }
+    for (auto _ : state) {
+        (void)_;
+        unsigned sum = 0;
+        auto add = [&](int id) { sum += id + 1; };
+        for (auto const& probe : probes)
+            if (!scan(probe, add))
+                return state.SkipWithError("spatial query failed");
+        benchmark::DoNotOptimize(sum);
+    }
+    state.SetItemsProcessed(state.iterations() * PROBES);
+}
+
 }  // namespace
 
 void register_spatial_hash_benchmarks() {
+    benchmark::RegisterBenchmark("Neighborhood/Hash", neighborhood<Strategy::Hash>)->Arg(8)->Arg(96);
+    benchmark::RegisterBenchmark("Neighborhood/Grid", neighborhood<Strategy::Grid>)->Arg(8)->Arg(96);
+    benchmark::RegisterBenchmark("Neighborhood/Tree", neighborhood<Strategy::Tree>)->Arg(8)->Arg(96);
     benchmark::RegisterBenchmark("SpatialHash/Move/SameSector",
                                  [](benchmark::State& s) { movement(s, 1); });
     benchmark::RegisterBenchmark("SpatialHash/Move/CrossSector",

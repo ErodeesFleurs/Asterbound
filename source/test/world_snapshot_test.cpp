@@ -3342,6 +3342,21 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
                                                    std::move(*delta))}));
         }
 
+        std::array<RectF, 257> probes;
+        for (std::size_t i = 0; i < probes.size(); ++i) {
+            float x = i % 3 == 0 ? 1000 : i % 3 == 1 ? 3448 : 400;
+            probes[i] = RectF(x, 1000, x + 1, 1001);
+        }
+        auto flags = world.visible_to_players(probes);
+        ASSERT_TRUE(flags) << flags.error().what();
+        ASSERT_EQ(flags->size(), probes.size());
+        for (std::size_t i = 0; i < probes.size(); ++i) {
+            auto single = world.is_visible_to_player(probes[i]);
+            ASSERT_TRUE(single);
+            EXPECT_EQ((*flags)[i] != 0, *single);
+            EXPECT_EQ(*single, i % 3 != 2);
+        }
+
         auto projectiles = root.content().get<ProjectileDatabase>();
         ASSERT_TRUE(projectiles) << projectiles.error().what();
         auto projectile =

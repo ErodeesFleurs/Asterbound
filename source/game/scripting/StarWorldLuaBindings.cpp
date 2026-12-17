@@ -1550,6 +1550,24 @@ make_world_callbacks(World& world, LuaCallbacks callbacks) {
                                        });
             !result)
             return std::unexpected(std::move(result.error()));
+        if (auto result = callbacks.register_callback_with_signature<LuaTable, LuaEngine&, List<RectF>>(
+                "visibleToPlayers", [serverWorld](LuaEngine& engine, List<RectF> const& regions)
+                    -> std::expected<LuaTable, StarException> {
+                    if (regions.size() > std::numeric_limits<int>::max())
+                        return std::unexpected(LuaException("Too many visibility regions"));
+                    auto flags = serverWorld->get().visible_to_players(
+                        std::span<RectF const>(regions.data(), regions.size()));
+                    if (!flags)
+                        return std::unexpected(std::move(flags.error()));
+                    auto table = engine.create_table(static_cast<int>(flags->size()), 0);
+                    if (!table)
+                        return std::unexpected(std::move(table.error()));
+                    for (std::size_t i = 0; i < flags->size(); ++i)
+                        if (auto set = table->set(static_cast<int>(i + 1), (*flags)[i] != 0); !set)
+                            return std::unexpected(std::move(set.error()));
+                    return table;
+                }); !result)
+            return std::unexpected(std::move(result.error()));
         if (auto result =
                 callbacks.register_callback_with_signature<
                     bool, RectF>("loadRegion",

@@ -423,6 +423,8 @@ public:
 
     [[nodiscard]] std::expected<bool, StarException>
     is_visible_to_player(RectF const& region) const;
+    [[nodiscard]] std::expected<std::vector<std::uint8_t>, StarException>
+    visible_to_players(std::span<RectF const> regions) const;
     [[nodiscard]] std::expected<void, StarException> activate_liquid_region(RectI const& region);
     [[nodiscard]] std::expected<void, StarException>
     activate_liquid_location(Vec2I const& location);
