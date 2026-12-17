@@ -9,9 +9,24 @@ local function fingerprint(bytes)
   return string.format("%016x", hash)
 end
 
+local function version_allowed(singular, plural, version)
+  -- Rules accept one exact version string or an explicit list of exact
+  -- versions. Both forms keep version matching strict; never compare arbitrary
+  -- mod version strings numerically or by prefix.
+  if singular == nil and plural == nil then return version == nil end
+  if singular ~= nil and version == singular then return true end
+  if type(plural) == "table" then
+    for _, allowed in ipairs(plural) do
+      if version == allowed then return true end
+    end
+  end
+  return false
+end
+
 local function matches(source, rule)
   local metadata = source and assets.sourceMetadata(source)
-  return metadata and metadata.name == rule.name and metadata.version == rule.version
+  return metadata and metadata.name == rule.name and
+      version_allowed(rule.version, rule.versions, metadata.version)
 end
 
 local function known(bytes, rule)
@@ -33,7 +48,10 @@ local function sourceFor(rule)
   -- of later sources shadowing the same virtual filename.
   if rule.kind == "patch" or rule.kind == "loadscript" or rule.kind == "recipes" then
     for source, metadata in pairs(sources) do
-      if metadata.name == rule.name and metadata.version == rule.version then return source end
+      if metadata.name == rule.name and
+          version_allowed(rule.version, rule.versions, metadata.version) then
+        return source
+      end
     end
   else
     return assets.origin(rule.path)
@@ -73,7 +91,10 @@ local function repair(rule, id)
   if rule.targetName then
     local targetSource = assets.origin(rule.target)
     local metadata = targetSource and assets.sourceMetadata(targetSource)
-    if not metadata or metadata.name ~= rule.targetName or metadata.version ~= rule.targetVersion then return end
+    if not metadata or metadata.name ~= rule.targetName or
+        not version_allowed(rule.targetVersion, rule.targetVersions, metadata.version) then
+      return
+    end
   end
   for _, guard in ipairs(rule.guards or {}) do
     if not effectiveGuard(guard) then return end
