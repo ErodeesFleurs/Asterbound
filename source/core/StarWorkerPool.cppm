@@ -172,19 +172,28 @@ private:
     // Reserve only idle lanes. Publish all jobs under one lock, so a second
     // world accounts for them even before the workers wake up.
     template <typename Run>
-    std::size_t admit_batch_(std::size_t requested, Run& run) {
+    std::size_t admit_batch_(std::size_t requested, Run& run, bool sharedWorld,
+                             Performance::Clock::time_point& published) {
         std::unique_lock lock(workMutex_);
         auto occupied = runningWorkers_ + pendingWork_.size();
         if (!acceptingWork_ || occupied >= workerThreads_.size())
             return 0;
-        auto lanes = std::min(requested, workerThreads_.size() - occupied);
+        auto idle = workerThreads_.size() - occupied;
+        // Never queue speculative work behind an existing backlog. Leave
+        // half the remaining capacity to peers; the owner takes the rest.
+        if (sharedWorld && !pendingWork_.empty())
+            return 0;
+        auto lanes = std::min(requested, sharedWorld ? (idle + 1) / 2 : idle);
         for (std::size_t i = 0; i < lanes; ++i) {
             pendingWork_.emplace_back([&run, i, lanes](std::optional<StarException> error) {
                 run(i, lanes, std::move(error));
             });
         }
-        if (Performance::enabled && lanes && lanes == pendingWork_.size())
-            published_ = Performance::Clock::now();
+        if (Performance::enabled) {
+            published = Performance::Clock::now();
+            if (lanes == pendingWork_.size())
+                published_ = published;
+        }
         lock.unlock();
         for (std::size_t i = 0; i < lanes; ++i)
             workCondition_.notify_one();

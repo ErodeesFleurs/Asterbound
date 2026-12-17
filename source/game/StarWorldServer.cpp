@@ -128,7 +128,8 @@ extern std::expected<EnumMap<WorldServerFidelity>, StarException> const
                                               {WorldServerFidelity::Medium, "medium"},
                                               {WorldServerFidelity::High, "high"}});
 
-WorldServer::WorldServer(Root& root) : World(root), motionBatches_(root.simulation_batches()) {}
+WorldServer::WorldServer(Root& root)
+    : World(root), motionBatches_(root.simulation_batches().shared_world()) {}
 
 std::expected<void, StarException> WorldServer::init_universe_settings_(
     std::optional<std::reference_wrapper<UniverseSettings const>> catalogSource) {
@@ -1474,17 +1475,9 @@ std::expected<void, StarException> WorldServer::update(float dt) {
     TickContext tick(worldState_.current_step(), binding.snapshot().publication(), dt);
     auto& toRemove = tick.scratch.removals;
     using P = TickPhase;
-    static constexpr SimulationGraph graph{{P::Timers, 0},
-                                           {P::Entities, SimulationGraph::bit(P::Timers)},
-                                           {P::Scripts, SimulationGraph::bit(P::Entities)},
-                                           {P::Damage, SimulationGraph::bit(P::Scripts)},
-                                           {P::Environment, SimulationGraph::bit(P::Damage)},
-                                           {P::Blocks, SimulationGraph::bit(P::Environment)},
-                                           {P::Storage, SimulationGraph::bit(P::Blocks)},
-                                           {P::Removal, SimulationGraph::bit(P::Storage)},
-                                           {P::Replies, SimulationGraph::bit(P::Removal)},
-                                           {P::Replication, SimulationGraph::bit(P::Replies)},
-                                           {P::Finish, SimulationGraph::bit(P::Replication)}};
+    static constexpr auto graph = world_graph({
+        P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Blocks,
+        P::Storage, P::Removal, P::Replies, P::Replication, P::Finish});
     return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
         switch (phase) {
             case P::Timers:
@@ -1573,10 +1566,6 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     bool const doBreakChecks =
         tileEntityBreakCheckTimer_.wrap_tick(dt) && std::exchange(needsGlobalBreakCheck_, false);
 
-    if (auto prepared = worldState_.entities->registry().motion().prepare(
-            dt, motionBatches_, worldState_.geometry());
-        !prepared)
-        return prepared;
     auto result162 = worldState_.entities->update_by_type(
         [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
@@ -1614,7 +1603,7 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             if (std::move(*result161) && entity->entity_mode() == EntityMode::Master)
                 toRemove.push_back(handle);
             return {};
-        });
+        }, EntityMap::MotionUpdate{dt, motionBatches_, worldState_.geometry()});
     if (!result162)
         return std::unexpected(std::move(result162.error()));
 
@@ -2845,7 +2834,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         [&world = *this](int x, int y) -> std::expected<CollisionKind, StarException> {
             return world.worldState_.tiles->tile({x, y}).get_collision();
         },
-        root.simulation_batches());
+        root.simulation_batches().shared_world());
 
     auto settings = serverConfig_.query("interpolationSettings.normal");
     if (!settings)
@@ -2867,7 +2856,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         std::make_shared<LiquidCellEngine<LiquidId>>(liquidSeed,
                                                      physicsLiquids_->liquid_engine_parameters(),
                                                      std::move(*liquidWorld),
-                                                     root.simulation_batches());
+                                                     root.simulation_batches().shared_world());
     set_liquid_rates_();
 
     auto fallingWorld = FallingBlocksWorld::create(*this);
@@ -3714,7 +3703,7 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
     // Each wrapped position occurs once. Destruction can run scripts, change other
     // tiles and spawn drops, so it is a barrier, never part of a recovery batch.
     auto positions = damagedBlocks_.values();
-    auto batches = root().simulation_batches();
+    auto batches = root().simulation_batches().shared_world();
     constexpr std::size_t GRAIN = 128;
     // Nested destruction callbacks can start another tick. Lease the capacity,
     // never the live scratch contents, across owner commits.
@@ -4315,7 +4304,7 @@ WorldServer::visible_to_players(std::span<RectF const> regions) const {
         }
         return {};
     };
-    if (auto result = root().simulation_batches().run(regions.size(), 64, compute); !result)
+    if (auto result = root().simulation_batches().shared_world().run(regions.size(), 64, compute); !result)
         return std::unexpected(std::move(result.error()));
     return visible;
 }

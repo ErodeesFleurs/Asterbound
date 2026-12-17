@@ -1032,16 +1032,9 @@ std::expected<void, StarException> WorldClient::update(float dt) {
     auto& toRemove = tick.scratch.removals;
     RectI particleRegion;
     using P = TickPhase;
-    static constexpr SimulationGraph graph{{P::Timers, 0},
-                                           {P::Entities, SimulationGraph::bit(P::Timers)},
-                                           {P::Scripts, SimulationGraph::bit(P::Entities)},
-                                           {P::Damage, SimulationGraph::bit(P::Scripts)},
-                                           {P::Environment, SimulationGraph::bit(P::Damage)},
-                                           {P::Effects, SimulationGraph::bit(P::Environment)},
-                                           {P::Removal, SimulationGraph::bit(P::Effects)},
-                                           {P::Replies, SimulationGraph::bit(P::Removal)},
-                                           {P::Replication, SimulationGraph::bit(P::Replies)},
-                                           {P::Finish, SimulationGraph::bit(P::Replication)}};
+    static constexpr auto graph = world_graph({
+        P::Timers, P::Entities, P::Scripts, P::Damage, P::Environment, P::Effects,
+        P::Removal, P::Replies, P::Replication, P::Finish});
     return executor_.execute(graph, tick, [&](P phase) -> std::expected<void, StarException> {
         switch (phase) {
             case P::Timers:

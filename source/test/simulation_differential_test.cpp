@@ -42,7 +42,122 @@ void for_each_parallel_runtime(Body&& body) {
     }
 }
 
+enum class Stage { Plan, Gather, Reduce, Publish, Count };
+using Graph = SystemGraph<Stage>;
+using Resource = TickResource;
+constexpr auto WORKER = SystemThread::Worker;
+constexpr Graph PREPARE{
+    {Stage::Plan, 0, resources<Resource::Motion>, resources<Resource::Plans>, WORKER},
+    {Stage::Gather, 0, resources<Resource::Spatial>, resources<Resource::Entries>, WORKER},
+    {Stage::Reduce, 0, resources<Resource::Plans>, resources<Resource::Entries>, WORKER},
+    {Stage::Publish, 0, resources<Resource::Entries>, resources<Resource::World>,
+     SystemThread::Owner, true}};
+static_assert(PREPARE.waves == 3 && PREPARE.offsets[1] == 2 && !PREPARE.worker_wave(2));
+static_assert(!Graph::valid({Stage::Plan, 0, 0, resources<Resource::World>, WORKER}));
+static_assert(!Graph::valid({Stage::Gather, 0, 0, resources<Resource::Entries>, WORKER, true}));
+
+TEST(SimulationDifferential, JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndStop) {
+    for_each_parallel_runtime([](unsigned, SimulationBatches pool) {
+        auto batches = pool.shared_world();
+        auto owner = std::this_thread::get_id();
+        int plans = 0, entries = 0, published = 0;
+        bool fail = true;
+        auto compute = [&](Stage stage) -> std::expected<void, StarException> {
+            switch (stage) {
+                case Stage::Plan:
+                    if (fail)
+                        return std::unexpected(StarException("first failure"));
+                    plans = 11;
+                    break;
+                case Stage::Gather:
+                    if (fail)
+                        return std::unexpected(StarException("second failure"));
+                    entries = 7;
+                    break;
+                case Stage::Reduce:
+                    entries += plans;
+                    break;
+                case Stage::Publish:
+                    EXPECT_EQ(owner, std::this_thread::get_id());
+                    published = entries;
+                    break;
+                default: std::unreachable();
+            }
+            return {};
+        };
+        auto error = PREPARE.run(batches, compute);
+        ASSERT_FALSE(error);
+        EXPECT_EQ(error.error().what(), StarException("first failure").what());
+        EXPECT_EQ(published, 0);
+        fail = false;
+        std::stop_source stop;
+        auto cancelled = PREPARE.run(batches, [&](Stage stage) {
+            if (stage == Stage::Reduce)
+                stop.request_stop();
+            return compute(stage);
+        }, stop.get_token());
+        EXPECT_FALSE(cancelled);
+        EXPECT_EQ(published, 0);
+        ASSERT_TRUE(PREPARE.run(batches, compute));
+        EXPECT_EQ(published, 18);
+    });
+}
+
+TEST(SimulationDifferential, ConcurrentWorldsDrainNestedWorkWithoutSharingResults) {
+    ExecutionRuntime runtime("shared worlds", 2);
+    auto batches = SimulationBatches(runtime).shared_world();
+    std::array<int, 3> published{};
+    std::barrier start(3);
+    auto world = [&](int id) {
+        std::array<int, 8> parts{};
+        int total = 0;
+        start.arrive_and_wait();
+        auto result = PREPARE.run(batches, [&](Stage stage) -> std::expected<void, StarException> {
+            if (stage == Stage::Gather)
+                return batches.run(parts.size(), 1, [&](auto first, auto end, auto)
+                    -> std::expected<void, StarException> {
+                    for (auto i = first; i != end; ++i)
+                        parts[i] += id + 1;
+                    return {};
+                });
+            if (stage == Stage::Plan)
+                total = 2;
+            if (stage == Stage::Reduce)
+                for (auto part : parts)
+                    total += part;
+            if (stage == Stage::Publish)
+                published[id] = total;
+            return {};
+        });
+        EXPECT_TRUE(result);
+    };
+    {
+        std::jthread a(world, 0), b(world, 1);
+        world(2);
+    }
+    EXPECT_TRUE(runtime.finish());
+    EXPECT_EQ(published, (std::array<int, 3>{10, 18, 26}));
+}
+
 // --- SimulationBatches contract -------------------------------------------------
+
+TEST(SimulationDifferential, SharedHelpersDrainSurplusPartitionsBeforeSelectingError) {
+    ExecutionRuntime runtime("shared assist", 2);
+    auto batches = SimulationBatches(runtime).shared_world();
+    // One admitted helper, six unassigned slots. Neither a failure on
+    // a claimed slot nor its completion order may lose subsequent work.
+    std::array<unsigned, 8> calls{};
+    auto result = batches.run(8, 1, [&](auto first, auto, auto) -> std::expected<void, StarException> {
+        ++calls[first];
+        if (first == 2 || first == 6)
+            return std::unexpected(StarException(first == 2 ? "earlier" : "later"));
+        return {};
+    });
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().what(), StarException("earlier").what());
+    EXPECT_EQ(calls, (std::array<unsigned, 8>{1, 1, 1, 1, 1, 1, 1, 1}));
+    EXPECT_TRUE(runtime.finish());
+}
 
 struct BatchCase {
     std::size_t count;
@@ -1419,6 +1534,31 @@ LiquidRunResult run_liquid_partition(std::size_t partition, SimulationBatches ba
         result.ticks.push_back(capture_liquid_state(engine, *basin, WATER, LAVA));
     }
     return result;
+}
+
+TEST(SimulationDifferential, ColdWaveSenderDrainsBeforeContinuationAndRespectsStop) {
+    ExecutionRuntime runtime("wave sender", 2);
+    std::array<int, 2> values{};
+    auto makeSender = [&] {
+        return as_stdexec_sender<PREPARE, 0>(SimulationBatches(runtime).shared_world(),
+            [&](Stage stage) -> std::expected<void, StarException> {
+                ++values[std::size_t(stage)];
+                return {};
+            }) | stdexec::then([&]() noexcept { return values[0] + values[1]; });
+    };
+    stdexec::inplace_stop_source stop;
+    StdexecObservation cancelled;
+    auto first = stdexec::connect(makeSender(), StdexecReceiver{cancelled, stop.get_token()});
+    stop.request_stop();
+    stdexec::start(first);
+    EXPECT_TRUE(cancelled.stopped);
+    EXPECT_EQ(values, (std::array<int, 2>{}));
+    StdexecObservation result;
+    auto second = stdexec::connect(makeSender(), StdexecReceiver{result});
+    stdexec::start(second);
+    EXPECT_EQ(result.value, 2);
+    EXPECT_EQ(result.calls, 1u);
+    EXPECT_TRUE(runtime.finish());
 }
 
 TEST(SimulationDifferential, StdexecBatchSenderMatchesSerialLiquidKernel) {

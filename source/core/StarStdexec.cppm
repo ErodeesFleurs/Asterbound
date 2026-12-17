@@ -153,6 +153,16 @@ template <typename Compute>
         batches, count, grain, std::forward<Compute>(compute)};
 }
 
+// Only cold, worker-safe waves can be composed onto another scheduler.
+// Owner barriers (including publication) belong to the originating tick.
+template <auto const& Graph, std::size_t Wave, typename Compute>
+[[nodiscard]] auto as_stdexec_sender(SimulationBatches batches, Compute&& compute) noexcept {
+    static_assert(Wave < Graph.waves && Graph.worker_wave(Wave));
+    constexpr auto count = Graph.offsets[Wave + 1] - Graph.offsets[Wave];
+    return as_stdexec_sender(batches, count, 1,
+                             Graph.partition(Wave, std::forward<Compute>(compute)));
+}
+
 // One execution resource per scope: scopes sharing a WorkerScheduler can
 // still differ in admission, cancellation and the lifetime covered by join.
 class StdexecScheduler {

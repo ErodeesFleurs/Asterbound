@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.game_types;
 import star.simulation_boundary;
+import star.simulation_batches;
 import star.performance;
 
 namespace Star {
@@ -39,38 +40,188 @@ enum class TickPhase : std::uint8_t {
     Count
 };
 
-struct SimulationGraph {
-    static constexpr auto COUNT = std::size_t(TickPhase::Count);
+// World callbacks may re-enter arbitrary systems. Only preparations over
+// disjoint borrowed inputs and private outputs may share a wave.
+enum class SystemThread : std::uint8_t { Owner, Worker };
+enum class TickResource : std::uint32_t {
+    World, Entities, Spatial, Motion, Plans, Entries, Scripts, Tiles, Damage,
+    Storage, Network, Presentation, Clock, Count
+};
+
+template <TickResource... Fields>
+inline constexpr std::uint32_t resources = (0u | ... | (1u << unsigned(Fields)));
+
+template <typename Phase>
+struct SystemGraph {
+    static constexpr auto COUNT = std::size_t(Phase::Count);
+    static_assert(COUNT <= 32);
     struct Node {
-        TickPhase phase;
-        std::uint32_t dependencies;
+        Phase phase;
+        std::uint32_t dependencies = 0;
+        std::uint32_t reads = 0;
+        std::uint32_t writes = 0;
+        SystemThread thread = SystemThread::Owner;
+        bool callbacks = false;
     };
-    static constexpr std::uint32_t bit(TickPhase phase) {
+    static constexpr std::uint32_t bit(Phase phase) {
         return 1u << unsigned(phase);
     }
-    std::array<TickPhase, COUNT> order{};
+    std::array<Phase, COUNT> order{};
+    std::array<Node, COUNT> nodes{};
+    std::array<std::size_t, COUNT + 1> offsets{};
     std::size_t size = 0;
+    std::size_t waves = 0;
 
-    // Stable Kahn order: declaration order breaks ties. Invalid graphs fail
-    // during constant evaluation, never at world startup.
-    consteval SimulationGraph(std::initializer_list<Node> nodes) {
+    static constexpr bool valid(Node const& node) {
+        constexpr auto known = (1u << unsigned(TickResource::Count)) - 1;
+        if (std::size_t(node.phase) >= COUNT || ((node.reads | node.writes) & ~known))
+            return false;
+        if (node.thread == SystemThread::Owner)
+            return true;
+        constexpr auto outputs = resources<TickResource::Plans, TickResource::Entries>;
+        return !node.callbacks && node.writes && !(node.writes & ~outputs) &&
+               !(node.reads & resources<TickResource::World, TickResource::Scripts,
+                                        TickResource::Network, TickResource::Storage>);
+    }
+
+    // Stable Kahn order for explicit edges. Add hazards in that order, then
+    // group only adjacent independent jobs; never move work across a callback.
+    consteval SystemGraph(std::initializer_list<Node> declarations)
+        : SystemGraph(std::span<Node const>(declarations.begin(), declarations.size())) {}
+
+    consteval explicit SystemGraph(std::span<Node const> declarations) {
         std::uint32_t scheduled = 0;
-        while (size < nodes.size()) {
+        std::uint32_t wave = 0;
+        while (size < declarations.size()) {
             auto before = size;
-            for (auto const& node : nodes) {
-                if (node.phase == TickPhase::Count)
+            for (auto node : declarations) {
+                if (!valid(node))
                     std::abort();
                 if ((scheduled & bit(node.phase)) || (node.dependencies & ~scheduled))
                     continue;
+                for (std::size_t i = 0; i < size; ++i) {
+                    auto const& prior = nodes[std::size_t(order[i])];
+                    if (node.thread == SystemThread::Owner || prior.thread == SystemThread::Owner ||
+                        (prior.writes & (node.reads | node.writes)) || (prior.reads & node.writes))
+                        node.dependencies |= bit(prior.phase);
+                }
+                if (!size || (node.dependencies & wave) ||
+                    size - offsets[waves - 1] == SimulationBatches::MAX_PARTITIONS) {
+                    offsets[waves++] = size;
+                    wave = 0;
+                }
+                nodes[std::size_t(node.phase)] = node;
                 order[size++] = node.phase;
+                wave |= bit(node.phase);
                 scheduled |= bit(node.phase);
                 break;
             }
             if (size == before)
-                std::abort();  // Duplicate phase, missing predecessor or cycle.
+                std::abort();
         }
+        offsets[waves] = size;
+    }
+
+    constexpr bool worker_wave(std::size_t wave) const {
+        return wave < waves &&
+            nodes[std::size_t(order[offsets[wave]])].thread == SystemThread::Worker;
+    }
+
+    // The same partition callable is accepted by SimulationBatches and the
+    // optional stdexec batch sender. The graph must outlive the joined wave.
+    auto partition(std::size_t wave, auto compute) const& {
+        auto start = offsets[wave];
+        return [this, start, compute = std::move(compute)](std::size_t first, std::size_t end,
+                std::size_t) mutable -> std::expected<void, StarException> {
+            for (auto i = first; i < end; ++i)
+                if (auto result = compute(order[start + i]); !result)
+                    return result;
+            return {};
+        };
+    }
+
+    [[nodiscard]] std::expected<void, StarException>
+    run(SimulationBatches batches, auto&& compute, std::stop_token stop = {}) const {
+        for (std::size_t w = 0; w < waves; ++w) {
+            auto count = offsets[w + 1] - offsets[w];
+            if (count == 1 || !batches.parallel(count, 1)) {
+                for (auto i = offsets[w]; i < offsets[w + 1]; ++i) {
+                    if (stop.stop_requested())
+                        return std::unexpected(StarException("Simulation wave cancelled"));
+                    if (auto result = compute(order[i]); !result)
+                        return result;
+                }
+                continue;
+            }
+            // Two jobs have no later helper to suppress on failure. Both
+            // are joined before error selection, with slot zero taking priority.
+            if (count == 2 && !stop.stop_possible()) {
+                if (auto result = batches.run(count, 1, partition(w, std::ref(compute))); !result)
+                    return result;
+                continue;
+            }
+            std::atomic<std::size_t> cutoff{count};
+            auto invoke = [&](std::size_t first, std::size_t end, std::size_t slot)
+                -> std::expected<void, StarException> {
+                if (slot > cutoff.load(std::memory_order_relaxed))
+                    return {};
+                if (stop.stop_requested())
+                    return std::unexpected(StarException("Simulation wave cancelled"));
+                auto result = partition(w, std::ref(compute))(first, end, slot);
+                if (!result) {
+                    auto limit = cutoff.load(std::memory_order_relaxed);
+                    while (slot < limit && !cutoff.compare_exchange_weak(
+                               limit, slot, std::memory_order_relaxed)) {}
+                }
+                return result;
+            };
+            if (auto result = batches.run(count, 1, invoke); !result)
+                return result;
+        }
+        return {};
     }
 };
+
+using SimulationGraph = SystemGraph<TickPhase>;
+
+consteval SimulationGraph world_graph(std::initializer_list<TickPhase> phases) {
+    using R = TickResource;
+    using P = TickPhase;
+    // All top-level phases own live state. The independent work is explicitly
+    // extracted below this boundary, not inferred from virtual callbacks.
+    auto describe = [](P phase) {
+        SimulationGraph::Node node{phase};
+        node.reads = resources<R::Clock>;
+        switch (phase) {
+            case P::Timers:
+            case P::Entities:
+            case P::Scripts:
+            case P::Damage:
+            case P::Environment:
+            case P::Blocks:
+            case P::Storage:
+            case P::Removal:
+            case P::Replies:
+            case P::Replication:
+            case P::Effects:
+                node.callbacks = true;
+                node.reads |= resources<R::World>;
+                node.writes = (1u << unsigned(R::Count)) - 1;
+                break;
+            case P::Finish:
+                node.reads |= resources<R::Entities, R::Tiles, R::Scripts>;
+                node.writes = resources<R::Clock, R::Presentation>;
+                break;
+            case P::Count: std::abort();
+        }
+        return node;
+    };
+    std::array<SimulationGraph::Node, SimulationGraph::COUNT> nodes{};
+    std::size_t count = 0;
+    for (auto phase : phases)
+        nodes.at(count++) = describe(phase);
+    return SimulationGraph(std::span(nodes).first(count));
+}
 
 struct TickTrace {
     std::uint64_t step;
@@ -176,6 +327,11 @@ export namespace Star {
 using ::Star::SimulationClock;
 using ::Star::TickPhase;
 using ::Star::SimulationGraph;
+using ::Star::SystemGraph;
+using ::Star::SystemThread;
+using ::Star::TickResource;
+using ::Star::resources;
+using ::Star::world_graph;
 using ::Star::TickTrace;
 using ::Star::TickContext;
 using ::Star::SimulationExecutor;

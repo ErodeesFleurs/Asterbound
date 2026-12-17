@@ -9,7 +9,9 @@ using Ns = std::chrono::nanoseconds;
 enum class Metric : std::uint8_t {
     Tick, Timers, Entities, Scripts, Damage, Environment, Blocks, Storage, Effects, Removal,
     Replies, Replication, Finish, Queue, Work, Join, WorkerIdle, Wake, Load, Generate, Save, Encode,
-    Compress, PendingBytes, Allocations, ScratchBytes, Count
+    Compress, BatchSubmit, BatchQueue, BatchCompute, BatchBarrier, MotionPlan, SnapshotBuild,
+    PendingBytes, Allocations, ScratchBytes, BatchHelpers, BatchAssisted, BatchUtilization,
+    SnapshotHit, Count
 };
 
 struct Event {

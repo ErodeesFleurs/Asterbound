@@ -63,6 +63,9 @@ import star.entity_registry;
 import star.mobile_entity;
 import star.movement_controller;
 import star.motion_storage;
+import star.simulation_graph;
+import star.performance;
+import star.simulation_batches;
 import star.projectile;
 
 import star.math_common;
@@ -358,12 +361,14 @@ std::expected<void, StarException> EntityMap::update_all_entities(
     return update_entries_(callback, sortOrder, false);
 }
 
-std::expected<void, StarException> EntityMap::update_by_type(LiveCallback const& callback) {
-    return update_entries_(callback, {}, true);
+std::expected<void, StarException>
+EntityMap::update_by_type(LiveCallback const& callback, std::optional<MotionUpdate> motion) {
+    return update_entries_(callback, {}, true, motion);
 }
 
 std::expected<void, StarException> EntityMap::update_entries_(
-    LiveCallback const& callback, SortOrder const& sortOrder, bool byType) {
+    LiveCallback const& callback, SortOrder const& sortOrder, bool byType,
+    std::optional<MotionUpdate> const& motion) {
     auto updateEntityInfo = [&](UpdateEntry const& entry) -> std::expected<void, StarException> {
         auto const& slot = entry.slot.get();
         auto const entityId = slot.handle.id;
@@ -417,27 +422,67 @@ std::expected<void, StarException> EntityMap::update_entries_(
     auto entries = std::move(entrySortBuffer_);
     auto const revision = membershipRevision_;
     auto const cached = std::exchange(sortedRevision_, std::nullopt);
+    bool sorted = byType && cached == revision;
+    if (byType)
+        Performance::counter(Performance::Metric::SnapshotHit, sorted);
     auto recycle = make_scope_exit([&] {
         // Nested calls may have published their own snapshot. Never pair
         // its stamp with our older entries after a removal or slot reuse.
         sortedRevision_.reset();
-        if (byType && revision == membershipRevision_)
+        if (sorted && revision == membershipRevision_)
             sortedRevision_ = revision;
         else
             entries.clear();
         entrySortBuffer_ = std::move(entries);
     });
-    if (!byType || cached != revision) {
+    auto collect = [&] {
+        Performance::Span build(Performance::Metric::SnapshotBuild);
         entries.clear();
         entries.reserve(spatialMap_.size());
         spatialMap_.for_each_bounds_edit([&](SpatialMap::BoundsEdit indexed) {
             entries.push_back({indexed.get().value, indexed});
         });
+    };
+    if (motion) {
+        auto& storage = registry_.motion();
+        auto prepare = [&] {
+            return storage.prepare(motion->dt, motion->batches, motion->geometry);
+        };
+        // A valid revision has no snapshot work. On a rebuild only fork for
+        // substantial flight populations, not just a large entity registry.
+        if (!sorted && storage.worth_staging_() &&
+            motion->batches.parallel(storage.handles().size(), 1024)) {
+            // No virtual calls on the helper. Sorting may call entity_type(),
+            // so even the first comparison waits for the joined wave.
+            enum class Job { Motion, Collect, Count };
+            using R = TickResource;
+            static constexpr SystemGraph<Job> plan{
+                {Job::Collect, 0, resources<R::Spatial>, resources<R::Entries>, SystemThread::Worker},
+                {Job::Motion, 0, resources<R::Motion>, resources<R::Plans>, SystemThread::Worker}};
+            auto result = plan.run(motion->batches, [&](Job job) -> std::expected<void, StarException> {
+                if (job == Job::Motion)
+                    return prepare();
+                collect();
+                return {};
+            });
+            if (!result)
+                return result;
+        } else {
+            if (auto result = prepare(); !result)
+                return result;
+            if (!sorted)
+                collect();
+        }
+    } else if (!sorted) {
+        collect();
+    }
 
+    if (!sorted) {
         if (byType) {
             entries.sort([](UpdateEntry const& a, UpdateEntry const& b) {
                 return a.slot.get().owner->entity_type() < b.slot.get().owner->entity_type();
             });
+            sorted = true;
         } else if (sortOrder) {
             entries.sort([&sortOrder](UpdateEntry const& a, UpdateEntry const& b) {
                 return sortOrder(a.slot.get().owner, b.slot.get().owner);

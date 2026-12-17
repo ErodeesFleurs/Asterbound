@@ -1,6 +1,7 @@
 import std;
 import star.motion_storage;
 import star.simulation_batches;
+import star.performance;
 import star.format;
 import star.math_common;
 import star.simulation_boundary;
@@ -26,19 +27,31 @@ std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBa
     directCommits_ = 0;
     // Avoid staging a world of non-projectile controllers just to compute
     // their step counts. An empty executor explicitly selects scalar motion.
-    if (!batches.parallel(flights_.size(), 512)) {
+    if (!worth_staging_() || !batches.parallel(flights_.size(), 512)) {
         predictions_.clear();
         return {};
     }
+    Performance::Span planning(Performance::Metric::MotionPlan);
     predictions_.resize(rows_.size());
     predictionDt_ = dt;
     predictionGeometry_ = geometry;
     // Cheap coasting rows only need a few vector operations. Keep those
     // writes local unless there is enough work to amortize a handoff.
-    auto const collisions = column<MotionFlag::CollisionEnabled>();
-    auto const grain = std::ranges::any_of(flights_, [&](Flight const& flight) {
-        return flight.state.acceleration != 0 || collisions[flight.row];
-    }) ? 1024u : 8192u;
+    // Sample a bounded number of strata, not the entire column. One unusual
+    // projectile must not turn a mostly coasting world into eight jobs.
+    std::size_t grain = 8192;
+    if (rows_.size() >= 2048) {
+        constexpr std::size_t SAMPLES = 32;
+        auto collisions = column<MotionFlag::CollisionEnabled>();
+        std::size_t heavy = 0;
+        for (std::size_t i = 0; i < SAMPLES; ++i) {
+            auto const& flight = flights_[((2 * i + 1) * flights_.size()) / (2 * SAMPLES)];
+            heavy += flight.state.acceleration != 0 || collisions[flight.row];
+        }
+        // Interpolate work in units of coasting rows. Round partitions to
+        // whole packets; only scheduling changes, never the integration rule.
+        grain = (8192 * SAMPLES / (SAMPLES + 7 * heavy) + 3) & ~std::size_t{3};
+    }
     auto result = batches.run(rows_.size(), grain,
         [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
             (void)prepare_range_(first, end, true);

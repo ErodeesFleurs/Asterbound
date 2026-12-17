@@ -8,7 +8,9 @@ constexpr std::array names{
     "tick", "timers", "entities", "scripts", "damage", "environment", "blocks", "storage",
     "effects", "removal", "replies", "replication", "finish", "task.queue", "task.work",
     "task.join", "worker.idle", "worker.wake", "sector.load", "sector.generate", "sector.save", "net.encode",
-    "net.compress", "net.pending_bytes", "tick.allocations", "tick.scratch_peak_bytes"};
+    "net.compress", "batch.submit", "batch.queue", "batch.compute", "batch.barrier",
+    "motion.plan", "snapshot.build", "net.pending_bytes", "tick.allocations", "tick.scratch_peak_bytes",
+    "batch.helpers", "batch.assisted", "batch.utilization", "snapshot.hit"};
 static_assert(names.size() == std::size_t(Metric::Count));
 
 // Each slot has one writer. Threads that exit leave their history for the final report.
@@ -66,7 +68,9 @@ struct Recorder {
                 out << ',';
             out << '"' << names[i] << "\":{\"count\":" << values.size()
                 << ",\"unit\":\"" << (i < std::size_t(Metric::PendingBytes) ? "ns" :
-                    i == std::size_t(Metric::Allocations) ? "allocations" : "bytes") << '"';
+                    i == std::size_t(Metric::Allocations) ? "allocations" :
+                    i == std::size_t(Metric::BatchUtilization) ? "permille" :
+                    i >= std::size_t(Metric::BatchHelpers) ? "count" : "bytes") << '"';
             for (auto p : {50u, 95u, 99u})
                 out << ",\"p" << p << "\":" << values[(values.size() * p - 1) / 100];
             out << ",\"max\":" << values.back() << '}';

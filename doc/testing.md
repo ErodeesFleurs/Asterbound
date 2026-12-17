@@ -820,9 +820,11 @@ with `ASTERBOUND_TRACE=<output.json>` and a single size, for example
 The fixture uses moving projectiles without clients, scripts or terrain
 collision. Allocation counts cover the simulation thread, not worker threads.
 Use `Stress/World/EntityTickScalar` at the same size to disable only the
-motion prediction batch. Below 1,024 authoritative flights both paths are
-scalar. Coasting batches below 16,384 rows run locally; batches with collision
-or acceleration can use workers from 2,048 rows. `startup_max_ms` covers
+motion prediction batch. Below 1,024 authoritative flights or when flights
+account for less than half of motion rows, both paths are scalar. Worker
+thresholds range from 2,048 rows for collision or acceleration to 16,384
+for coasting, based on a sample of the flight mix. A membership change can
+overlap planning with rebuilding the spatial snapshot. `startup_max_ms` covers
 the first two updates, including sector activation. `warm_p50_ms` and
 `warm_p99_ms` use nearest ranks over the remaining updates. The trace and
 overall benchmark still include startup.
@@ -1265,6 +1267,27 @@ Executable targets remain separate; `star.benchmark_runner` shares CLI/reporting
 and benchmark lifetime management, not Root/GUI ownership or workload timing.
 
 ### Simulation traces and offline replay
+
+Run `simulation_boundary_tests` and `game_tests` with `SimulationDifferential.*`
+for phase ordering, parallel preparation, failure, cancellation and shared-world
+contention. Enable `STAR_ENABLE_STDEXEC` to include the cold wave sender tests.
+For end-to-end contention, run `stress_benchmarks` with a private asset profile
+and `--benchmark_filter='^Stress/Network/CpuContention/4/'`. Compare completed
+background updates alongside packet delivery; an idle background world is not
+a valid throughput comparison.
+`^Stress/Network/WorldBatches/` uses four clients and 4,096 accelerated
+projectiles per background world to exercise shared CPU admission. Check
+`slowest_world_updates` after join as well as the aggregate.
+
+With `ASTERBOUND_TRACE`, average `snapshot.hit` over the relevant thread
+for the cache hit rate. `snapshot.build` measures collection before sorting.
+`motion.plan` includes nested work. Compare `batch.submit`, `batch.queue`
+(publication to helper entry), `worker.wake`, `batch.compute` per partition
+and `batch.barrier` (owner wait). These intervals overlap. `batch.helpers`
+counts admitted helpers; `batch.assisted` counts extra partitions shared by
+the caller and helpers. `batch.utilization` is summed partition wall time
+per thousand units of available lane time from submission through join,
+not CPU occupancy. Use separate untraced runs for throughput comparisons.
 
 Set `ASTERBOUND_TRACE` to a fresh writable JSON path for one process. On normal
 exit, open the trace in Perfetto. The `summary` object reports nearest-rank

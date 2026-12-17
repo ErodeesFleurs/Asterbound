@@ -15,6 +15,7 @@ import star.vector;
 import star.data_stream;
 import star.game_types;
 import star.simulation_boundary;
+import star.simulation_batches;
 import star.entity_registry;
 import star.strong_typedef;
 import star.bi_map;
@@ -117,7 +118,13 @@ public:
     update_all_entities(LiveCallback const& callback = {}, SortOrder const& sortOrder = {});
     // Entity types are fixed for a registration. Reuse the exact sorted
     // traversal (including equal-key order) until membership changes.
-    [[nodiscard]] std::expected<void, StarException> update_by_type(LiveCallback const& callback);
+    struct MotionUpdate {
+        float dt;
+        SimulationBatches batches;
+        WorldGeometry geometry;
+    };
+    [[nodiscard]] std::expected<void, StarException>
+    update_by_type(LiveCallback const& callback, std::optional<MotionUpdate> motion = {});
 
     // If the given unique entity is in this map, then return its entity id
     EntityId unique_entity_id(String const& uniqueId) const;
@@ -250,7 +257,8 @@ private:
     EntityId endIdSpace_;
 
     [[nodiscard]] std::expected<void, StarException>
-    update_entries_(LiveCallback const& callback, SortOrder const& sortOrder, bool byType);
+    update_entries_(LiveCallback const& callback, SortOrder const& sortOrder, bool byType,
+                    std::optional<MotionUpdate> const& motion = {});
     std::uint64_t membershipRevision_ = 0;
     std::optional<std::uint64_t> sortedRevision_;
     List<UpdateEntry> entrySortBuffer_;

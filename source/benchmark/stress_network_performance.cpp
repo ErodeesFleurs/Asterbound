@@ -128,6 +128,7 @@ struct NetworkStressConfig {
     StressNetworkMode mode = StressNetworkMode::Clients;
     unsigned clients = 4;
     unsigned entities = 64;
+    unsigned backgroundFlights = 64;
 };
 
 bool is_backpressured(StressNetworkMode mode) {
@@ -281,7 +282,7 @@ struct CpuLoad {
                 (void)world->close();
     }
 
-    std::expected<std::shared_ptr<WorldServer>, StarException> make_world(Root& root) {
+    std::expected<std::shared_ptr<WorldServer>, StarException> make_world(Root& root, unsigned flights) {
         auto file = File::ephemeral_file(root.random());
         if (!file)
             return std::unexpected(std::move(file.error()));
@@ -318,14 +319,23 @@ struct CpuLoad {
             (void)(*world)->close();
             return std::unexpected(std::move(projectileConfig.error()));
         }
-        for (unsigned i = 0; i < 64; ++i) {
+        if (flights > 64) {
+            projectileConfig = projectileConfig->set("acceleration", Json(1.0f));
+            if (!projectileConfig) {
+                (void)(*world)->close();
+                return std::unexpected(std::move(projectileConfig.error()));
+            }
+        }
+        for (unsigned i = 0; i < flights; ++i) {
             auto projectile = (*database)->create_projectile("grenade", *projectileConfig);
             if (!projectile) {
                 (void)(*world)->close();
                 return std::unexpected(std::move(projectile.error()));
             }
-            (*projectile)->set_initial_position(Vec2F(970.0f + float(i % 8) * 2.0f,
-                                                      972.0f + float(i / 8) * 2.0f));
+            auto position = flights > 64
+                ? Vec2F(961.0f + float(i % 64) * 0.875f, 961.0f + float(i / 64) * 0.875f)
+                : Vec2F(970.0f + float(i % 8) * 2.0f, 972.0f + float(i / 8) * 2.0f);
+            (*projectile)->set_initial_position(position);
             (*projectile)->set_initial_velocity(Vec2F(8.0f, 0.0f));
             (*projectile)->set_source_entity(NULL_ENTITY_ID, false);
             auto added = (*world)->add_entity(*projectile);
@@ -337,16 +347,17 @@ struct CpuLoad {
         return *world;
     }
 
-    std::expected<void, StarException> start(Root& root, unsigned count) {
+    std::expected<void, StarException> start(Root& root, unsigned count, unsigned flights) {
+        completed.resize(count);
         for (unsigned i = 0; i < count; ++i) {
-            auto world = make_world(root);
+            auto world = make_world(root, flights);
             if (!world)
                 return std::unexpected(std::move(world.error()));
             worlds.push_back(std::move(*world));
         }
         threads.reserve(worlds.size());
         for (auto const& world : worlds) {
-            threads.emplace_back([this, world] {
+            threads.emplace_back([this, world, index = threads.size()] {
                 {
                     std::unique_lock lock(gate.mutex);
                     gate.changed.wait(lock, [&] { return gate.go || gate.stop; });
@@ -371,7 +382,7 @@ struct CpuLoad {
                         gate.changed.notify_all();
                         return;
                     }
-                    updates.fetch_add(1, std::memory_order_relaxed);
+                    ++completed[index];
                 }
             });
         }
@@ -406,7 +417,8 @@ struct CpuLoad {
     std::vector<std::shared_ptr<WorldServer>> worlds;
     std::vector<std::thread> threads;
     Gate gate;
-    std::atomic<std::uint64_t> updates{0};
+    // Each world owns one counter until join. No hot shared atomic.
+    std::vector<std::uint64_t> completed;
     std::mutex errorMutex;
     std::string error;
 };
@@ -899,7 +911,7 @@ prepare_network_fixture(NetworkFixture& fixture, Root& root, NetworkStressConfig
     if (config.mode == StressNetworkMode::CpuContention) {
         fixture.cpuLoad = std::make_unique<CpuLoad>();
         unsigned const loadThreads = std::clamp(hardware / 2, 1u, 4u);
-        auto started = fixture.cpuLoad->start(root, loadThreads);
+        auto started = fixture.cpuLoad->start(root, loadThreads, config.backgroundFlights);
         if (!started)
             return std::unexpected(std::move(started.error()));
     }
@@ -1066,7 +1078,7 @@ validate_network_fixture(NetworkFixture& fixture, NetworkStressConfig const& con
         return std::unexpected(StarException(
             "Reconnection stress scenario did not reconnect once per tick"));
     if (config.mode == StressNetworkMode::CpuContention) {
-        if (!fixture.cpuLoad || fixture.cpuLoad->updates.load(std::memory_order_relaxed) == 0)
+        if (!fixture.cpuLoad || std::ranges::min(fixture.cpuLoad->completed) == 0)
             return std::unexpected(StarException(
                 "CPU contention stress scenario did not run background world updates"));
         auto loadError = fixture.cpuLoad->take_error();
@@ -1489,7 +1501,10 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
         }
         std::uint64_t const blockedWrites = blocked_write_calls(fixture);
         std::uint64_t const processedCpuUpdates =
-            fixture.cpuLoad ? fixture.cpuLoad->updates.load(std::memory_order_relaxed) : 0;
+            fixture.cpuLoad ? std::accumulate(fixture.cpuLoad->completed.begin(),
+                                               fixture.cpuLoad->completed.end(), std::uint64_t{}) : 0;
+        if (fixture.cpuLoad)
+            state.counters["slowest_world_updates"] = double(std::ranges::min(fixture.cpuLoad->completed));
         auto closed = close_network_fixture(fixture);
         if (!closed && !apiError)
             apiError = std::move(closed.error());
@@ -1586,6 +1601,9 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
                      {4, 16, 64, 128});
     registerScenario("Stress/Network/CpuContention", StressNetworkMode::CpuContention, 64,
                      {4, 16, 64, 128});
+    benchmark::RegisterBenchmark("Stress/Network/WorldBatches", [&session](benchmark::State& state) {
+        benchmark_network_stress(state, session, {StressNetworkMode::CpuContention, 4, 64, 4096});
+    })->Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
     auto& entities = *benchmark::RegisterBenchmark(
         "Stress/Network/Entities", [&session](benchmark::State& state) {
             NetworkStressConfig const config{StressNetworkMode::Entities, 4,
