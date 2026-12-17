@@ -1244,8 +1244,8 @@ ExecutorObservation run_executor_scenario(SimulationBatches batches, std::size_t
         },
         batches);
     SimulationExecutor executor;
-    auto previousObserver = SimulationExecutor::phaseObserver;
-    SimulationExecutor::phaseObserver = [&](TickTrace const& trace, P phase) {
+    auto previousObserver = SimulationExecutor::phase_observer();
+    SimulationExecutor::phase_observer() = [&](TickTrace const& trace, P phase) {
         observation.observedPhases.push_back(phase);
         observation.observedExecuted.push_back(trace.executed);
         observation.observedFailed.push_back(trace.failed);
@@ -1304,7 +1304,7 @@ ExecutorObservation run_executor_scenario(SimulationBatches batches, std::size_t
         if (last.failed && tickContext.trace.failed)
             EXPECT_EQ(*last.failed, *tickContext.trace.failed);
     }
-    SimulationExecutor::phaseObserver = std::move(previousObserver);
+    SimulationExecutor::phase_observer() = std::move(previousObserver);
     return observation;
 }
 

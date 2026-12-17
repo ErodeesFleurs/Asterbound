@@ -1853,14 +1853,11 @@ private:
 namespace replay_detail {
 
 struct PhaseObserverScope {
-    using Observer = std::function<void(TickTrace const&, TickPhase)>;
-    std::optional<Observer> previous;
-    explicit PhaseObserverScope(Observer observer) {
-        previous = std::move(SimulationExecutor::phaseObserver);
-        SimulationExecutor::phaseObserver = std::move(observer);
-    }
+    SimulationExecutor::PhaseObserver previous;
+    explicit PhaseObserverScope(SimulationExecutor::PhaseObserver observer)
+        : previous(std::exchange(SimulationExecutor::phase_observer(), std::move(observer))) {}
     ~PhaseObserverScope() {
-        SimulationExecutor::phaseObserver = std::move(*previous);
+        SimulationExecutor::phase_observer() = std::move(previous);
     }
     PhaseObserverScope(PhaseObserverScope const&) = delete;
     PhaseObserverScope& operator=(PhaseObserverScope const&) = delete;

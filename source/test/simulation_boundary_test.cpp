@@ -37,7 +37,7 @@ TEST(PerformanceTrace, InterruptionPublishesOnlyExecutedPhases) {
     SimulationExecutor executor;
     TickContext tick(73, 19, 0.125f);
     std::vector<P> observed;
-    SimulationExecutor::phaseObserver = [&](TickTrace const& trace, P phase) {
+    SimulationExecutor::phase_observer() = [&](TickTrace const& trace, P phase) {
         EXPECT_EQ(trace.step, 73u);
         EXPECT_TRUE(trace.interrupted);
         observed.push_back(phase);
@@ -46,7 +46,7 @@ TEST(PerformanceTrace, InterruptionPublishesOnlyExecutedPhases) {
         tick.interrupt();
         return {};
     });
-    SimulationExecutor::phaseObserver = {};
+    SimulationExecutor::phase_observer() = {};
     EXPECT_TRUE(result);
     EXPECT_EQ(observed, (std::vector<P>{P::Entities}));
     EXPECT_EQ(executor.last_tick().executed, SimulationGraph::bit(P::Entities));

@@ -39,20 +39,27 @@ struct FrameSlot {
     }
 };
 
-inline thread_local FrameSlot gFrameSlot;
+inline FrameSlot& frame_slot() noexcept {
+    static thread_local FrameSlot slot;
+    return slot;
+}
 
 struct FrameStorage {
     static FrameSlot::Block::pointer operator new(std::size_t size) {
-        if (size <= FrameSlot::MAX_BYTES && !FrameSlot::gRetired && gFrameSlot.size == size) {
-            gFrameSlot.size = 0;
-            return gFrameSlot.block.release();
+        if (size <= FrameSlot::MAX_BYTES && !FrameSlot::gRetired) {
+            auto& slot = frame_slot();
+            if (slot.size == size) {
+                slot.size = 0;
+                return slot.block.release();
+            }
         }
         return ::operator new(size);
     }
     static void operator delete(FrameSlot::Block::pointer address, std::size_t size) noexcept {
         if (size <= FrameSlot::MAX_BYTES && !FrameSlot::gRetired) {
-            gFrameSlot.block.reset(address);
-            gFrameSlot.size = size;
+            auto& slot = frame_slot();
+            slot.block.reset(address);
+            slot.size = size;
         } else {
             ::operator delete(address);
         }

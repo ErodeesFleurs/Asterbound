@@ -273,7 +273,11 @@ struct TickContext {
 
 class SimulationExecutor final {
 public:
-    static inline thread_local std::function<void(TickTrace const&, TickPhase)> phaseObserver;
+    using PhaseObserver = std::function<void(TickTrace const&, TickPhase)>;
+    static PhaseObserver& phase_observer() noexcept {
+        static thread_local PhaseObserver observer;
+        return observer;
+    }
     template <typename Run>
     [[nodiscard]] std::expected<void, StarException> execute(SimulationGraph const& graph,
                                                              TickContext& tick, Run&& run) {
@@ -303,13 +307,14 @@ public:
                 tick.trace.failed = phase;
             Performance::duration(M(unsigned(M::Timers) + unsigned(phase)), start, end,
                                   tick.trace.step);
-            if (phaseObserver)
-                phaseObserver(tick.trace, phase);
+            auto& observer = phase_observer();
+            if (observer)
+                observer(tick.trace, phase);
             if (!result || tick.trace.interrupted) {
                 finish(end);
                 return result;
             }
-            start = phaseObserver ? Clock::now() : end;
+            start = observer ? Clock::now() : end;
         }
         finish(start);
         return {};
