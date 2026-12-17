@@ -1,7 +1,8 @@
--- Russian translation patches hide price labels with "fontSize": 0, and
--- RPG_Growth used fractional label sizes. Asterbound requires positive integer
--- label font sizes. Repair only the exact published providers after verifying
--- their complete source bytes; leave unknown or later content untouched.
+-- Russian translation patches hide price labels with "fontSize": 0,
+-- RPG_Growth used fractional label sizes, and Compact Crafting hides its
+-- crafting row labels the same way. Asterbound requires positive integer label
+-- font sizes. Repair only the exact published providers after verifying their
+-- complete source bytes; leave unknown or later content untouched.
 
 local sources = {}
 for _, source in ipairs(assets.sourcePaths()) do
@@ -22,6 +23,22 @@ local function replaceOnce(bytes, before, after)
   if not first then return end
   if bytes:find(before, first + #before, true) then return end
   return bytes:sub(1, first - 1) .. after .. bytes:sub(first + #before)
+end
+
+local function replaceCount(bytes, before, after, expected)
+  local count = 0
+  local result = bytes
+  local start = 1
+  while true do
+    local first = result:find(before, start, true)
+    if not first then break end
+    count = count + 1
+    if count > expected then return end
+    result = result:sub(1, first - 1) .. after .. result:sub(first + #before)
+    start = first + #after
+  end
+  if count ~= expected then return end
+  return result
 end
 
 local function verified(source, path, size, expected)
@@ -173,6 +190,101 @@ local ruRpgPrice = {
   {"/professions/tamer/ivrpgtamerstation.config.patch", 2790, "48446107d66f1f67"}
 }
 repairPricePatches("RUS_RPG_Growth", "1.5.6", ruRpgPrice)
+
+-- Compact Crafting v5 hides the crafting row name and price labels with an
+-- added fontSize of 0 in 124 interface patches. Rebuild those two operations as
+-- visible=false so the labels stay hidden without an invalid font size.
+local compactCraftingPatches = {
+  {
+    size = 3136, hash = "bd815c4e2c3d74c9",
+    paths = {
+      "/interface/objectcrafting/fossilstation.config.patch", "/interface/windowconfig/cn_seedtableMFM.config.patch", "/interface/windowconfig/skathcodex.config.patch",
+      "/interface/windowconfig/clothingfabricator.config.patch", "/interface/windowconfig/fuempty.config.patch", "/interface/windowconfig/platingfood.config.patch",
+      "/interface/windowconfig/avikaninventorcrafting.config.patch", "/interface/windowconfig/elemental_crafting_1.config.patch", "/interface/windowconfig/fucorpsewagon.config.patch",
+      "/interface/windowconfig/prototyper.config.patch", "/interface/windowconfig/sb_craftingfood.config.patch", "/interface/windowconfig/fustarbucks.config.patch",
+      "/interface/windowconfig/distill.config.patch", "/interface/windowconfig/sb_crafting.config.patch", "/interface/windowconfig/xenostation.config.patch",
+      "/interface/windowconfig/fufoodstore.config.patch", "/interface/windowconfig/trinkcrafting.config.patch", "/interface/windowconfig/genesequencer.config.patch",
+      "/interface/windowconfig/fushadowstore.config.patch", "/interface/windowconfig/crystalloom.config.patch", "/interface/windowconfig/avikanfurnacecrafting.config.patch",
+      "/interface/windowconfig/fufoodshopfloran.config.patch", "/interface/windowconfig/craftingmedical.config.patch", "/interface/windowconfig/craftingmerchant.config.patch",
+      "/interface/windowconfig/chemlab.config.patch", "/interface/windowconfig/nanofabricator.config.patch", "/interface/windowconfig/crafting3dprinter.config.patch",
+      "/interface/windowconfig/skathworktablecrafting.config.patch", "/interface/windowconfig/furniturestation.config.patch", "/interface/windowconfig/craftingfarming.config.patch",
+      "/interface/windowconfig/psionicbench.config.patch", "/interface/windowconfig/sb_craftingfood2.config.patch", "/interface/windowconfig/fruitpressnew.config.patch",
+      "/interface/windowconfig/fu_shipcraftingtable.config.patch", "/interface/windowconfig/ppshop.config.patch", "/interface/windowconfig/craftingfood.config.patch",
+      "/interface/windowconfig/craftingnocategories.config.patch", "/interface/windowconfig/cn_craftingkitchen.config.patch", "/interface/windowconfig/craftingwheel.config.patch",
+      "/interface/windowconfig/beerefuge.config.patch", "/interface/windowconfig/inventorstable.config.patch", "/interface/windowconfig/craftinganvil.config.patch",
+      "/interface/windowconfig/craftingcrewshop.config.patch", "/interface/windowconfig/fruitpress.config.patch", "/interface/windowconfig/craftingold.config.patch",
+      "/interface/windowconfig/kirhosshop.config.patch", "/interface/windowconfig/fuburgerfool.config.patch", "/interface/windowconfig/craftingslimecentrifuge.config.patch",
+      "/interface/windowconfig/sb_metalworkstation.config.patch", "/interface/windowconfig/allianceinventorcrafting.config.patch", "/interface/windowconfig/sb_craftingfurnace.config.patch",
+      "/interface/windowconfig/crafting.config.patch", "/interface/windowconfig/sb_portable3dprinter.config.patch", "/interface/windowconfig/samplingarray2.config.patch",
+      "/interface/windowconfig/cn_cheatersrecipebook.config.patch", "/interface/windowconfig/avikanbonecrafting.config.patch", "/interface/windowconfig/arcana_crafting_vendor_6.config.patch",
+      "/interface/windowconfig/designlab.config.patch", "/interface/windowconfig/alliancefurnacecrafting.config.patch", "/interface/windowconfig/skathforgecrafting.config.patch",
+      "/interface/windowconfig/craftingfurnace.config.patch", "/interface/windowconfig/medievalworkstation.config.patch", "/interface/windowconfig/tomedais.config.patch",
+      "/interface/windowconfig/sb_skyrailcrafting.config.patch", "/interface/windowconfig/sb_craftingnocategories.config.patch", "/interface/windowconfig/avikanleathercrafting.config.patch",
+      "/interface/windowconfig/sb_scifianvil.config.patch", "/interface/windowconfig/kitchen.config.patch", "/interface/windowconfig/armory.config.patch",
+      "/interface/windowconfig/alliancecrafting.config.patch", "/interface/windowconfig/craftingscslab.config.patch", "/interface/windowconfig/beestation.config.patch",
+      "/interface/windowconfig/radienshopdrug.config.patch", "/interface/windowconfig/fupetshop.config.patch", "/interface/windowconfig/powerstation.config.patch",
+      "/interface/windowconfig/sb_craftingtechconsole.config.patch", "/interface/windowconfig/craftingeasel.config.patch", "/interface/windowconfig/mash.config.patch",
+      "/interface/windowconfig/craftingfurniturestore.config.patch", "/interface/windowconfig/craftingesoteric.config.patch", "/interface/windowconfig/pixelcompressor.config.patch",
+      "/interface/windowconfig/theacraftingstation.config.patch", "/interface/windowconfig/powerpress.config.patch", "/interface/windowconfig/sb_advancedanvil.config.patch",
+      "/interface/windowconfig/jumpgateuplinkstationcrafting.config.patch", "/interface/windowconfig/craftingmech.config.patch", "/interface/windowconfig/craftingfurniture.config.patch",
+      "/interface/windowconfig/extractionlab.config.patch", "/interface/windowconfig/fissionfurnace.config.patch", "/interface/windowconfig/wiringstation.config.patch",
+      "/interface/windowconfig/boozekit.config.patch", "/interface/windowconfig/radienshop.config.patch", "/interface/windowconfig/radien.config.patch",
+      "/interface/windowconfig/lavalampstation.config.patch", "/interface/windowconfig/craftingterraforge.config.patch", "/interface/windowconfig/ferment.config.patch",
+      "/interface/windowconfig/arcana_crafting_cosmicAltar_1.config.patch", "/interface/windowconfig/sb_anvil.config.patch", "/interface/windowconfig/coffee.config.patch",
+      "/interface/windowconfig/drodenframecrafting.config.patch", "/interface/windowconfig/gemstation.config.patch", "/interface/windowconfig/craftingcampfire.config.patch",
+      "/interface/windowconfig/avikanmetalcrafting.config.patch", "/interface/windowconfig/hypercompressor.config.patch", "/interface/windowconfig/fugemshop.config.patch",
+      "/interface/windowconfig/fu_anvil.config.patch", "/interface/windowconfig/cornstuff/craftinganvilcorn.config.patch",
+    }
+  },
+  {
+    size = 3136, hash = "9a100fb4597b2a87",
+    paths = {
+      "/interface/windowconfig/arcana_crafting_essenceExtractor_3.config.patch", "/interface/windowconfig/arcana_crafting_anvil_2.config.patch", "/interface/windowconfig/arcana_crafting_main_1.config.patch",
+      "/interface/windowconfig/arcana_crafting_furnace_2.config.patch", "/interface/windowconfig/arcana_crafting_main_3.config.patch", "/interface/windowconfig/arcana_crafting_workbench_2.config.patch",
+      "/interface/windowconfig/arcana_crafting_essenceExtractor_2.config.patch", "/interface/windowconfig/arcana_luye_crafting_1.config.patch", "/interface/windowconfig/arcana_crafting_anvil_1.config.patch",
+      "/interface/windowconfig/arcana_crafting_anvil_3.config.patch", "/interface/windowconfig/arcana_crafting_main_2.config.patch", "/interface/windowconfig/arcana_crafting_furnace_3.config.patch",
+      "/interface/windowconfig/arcana_crafting_workbench_3.config.patch", "/interface/windowconfig/arcana_crafting_vendor_5.config.patch", "/interface/windowconfig/arcana_crafting_essenceExtractor_1.config.patch",
+    }
+  },
+  {
+    size = 3138, hash = "4cf208dcddbb56c9",
+    paths = {
+      "/interface/windowconfig/craftingscsequipment.config.patch", "/interface/windowconfig/craftingscsprefab.config.patch",
+    }
+  },
+}
+
+local function repairCompactCraftingPatches()
+  for _, entry in ipairs(sources) do
+    local metadata = entry.metadata
+    if metadata.name == "XRC_COMPACTCRAFTING" and metadata.version == "5" then
+      local source = entry.source
+      for _, group in ipairs(compactCraftingPatches) do
+        for _, path in ipairs(group.paths) do
+          local bytes, crlf = verified(source, path, group.size, group.hash)
+          if bytes then
+            local repaired = replaceCount(bytes, '/itemName/fontSize"',
+                                          '/itemName/visible"', 2)
+            repaired = repaired and replaceCount(repaired,
+                                                 '/priceLabel/fontSize"',
+                                                 '/priceLabel/visible"', 2)
+            repaired = repaired and replaceCount(repaired,
+                                                 '"value" : 0', '"value" : false', 2)
+            if repaired and not repaired:find("fontSize", 1, true) and
+                not repaired:find('"value" : 0', 1, true) then
+              publishPatch(source, path, path:sub(1, -7), repaired, crlf)
+            else
+              sb.logWarn(
+                  "[Asterbound Compatibility] Legacy UI repair site changed; left intact: %s",
+                  path)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+repairCompactCraftingPatches()
 
 for _, entry in ipairs(sources) do
   local metadata = entry.metadata
