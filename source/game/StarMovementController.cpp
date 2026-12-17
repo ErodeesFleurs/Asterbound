@@ -911,6 +911,35 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                          : std::nullopt;
     zeroG_.set(zeroGravity);
 
+    auto commitFreePosition = [&](Vec2F target) {
+        set_position(target);
+        colliding_.set(false);
+        collisionStuck_.set(false);
+        nullColliding_.set(false);
+        stickingDirection_.set({});
+        onGround_.set(false);
+    };
+
+    // Only the owner publishes network fields. A validated free path already
+    // includes every substep. Horizontal motion excludes the rest transition;
+    // liquid and force queries must still observe the committed position.
+    if (predicted && !resting_ && zeroGravity && !*parameters().frictionEnabled &&
+        std::abs(initialVelocity[0] * dt) >= 0.0001 &&
+        std::holds_alternative<Vec2F>(predicted->path) &&
+        initialVelocity.magnitude() <= motion_.scalar_(MotionScalar::SpeedLimit)) {
+        motion_.record_direct_commit_();
+        collisionCorrection_ = {};
+        surfaceSlope_ = Vec2F(1, 0);
+        commitFreePosition(std::get<Vec2F>(predicted->path));
+        auto pos = position();
+        auto bounds = collision_poly().empty() ? RectF(pos, pos) : collision_bound_box();
+        if (auto result = sample_liquid_(worldRef, pos, bounds); !result)
+            return result;
+        surfaceMovingCollisionPosition_ = {};
+        surfaceVelocity_ = {};
+        return apply_force_regions_(worldRef, pos, bounds);
+    }
+
     auto previousSurfacePos = surface_position(worldRef, previousSurfaceId);
     if (!previousSurfacePos)
         return std::unexpected(std::move(previousSurfacePos.error()));
@@ -967,12 +996,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
 
         if (!checkCollision) {
             bool integrated = predicted && std::holds_alternative<Vec2F>(predicted->path);
-            set_position(integrated ? std::get<Vec2F>(predicted->path) : position() + movement);
-            colliding_.set(false);
-            collisionStuck_.set(false);
-            nullColliding_.set(false);
-            stickingDirection_.set({});
-            onGround_.set(false);
+            commitFreePosition(integrated ? std::get<Vec2F>(predicted->path) : position() + movement);
             if (integrated)
                 break;
         } else {

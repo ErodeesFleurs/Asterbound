@@ -325,7 +325,9 @@ private:
     [[nodiscard]] std::expected<void, StarException> level_move_();
     [[nodiscard]] std::expected<void, StarException> finish_physics_();
     [[nodiscard]] std::expected<void, StarException> write_flows_();
-    [[nodiscard]] std::expected<void, StarException> activate_();
+    friend struct LiquidActivationBenchmarkAccess;
+    template <typename Profile = std::nullptr_t>
+    [[nodiscard]] std::expected<void, StarException> activate_(Profile&& profile = nullptr);
 
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<WorkingCell>>, StarException>
     working_cell_(Vec2I p);
@@ -1142,7 +1144,9 @@ template <liquid_id_type LiquidId>
 }
 
 template <liquid_id_type LiquidId>
-[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_() {
+template <typename Profile>
+[[nodiscard]] std::expected<void, StarException> LiquidCellEngine<LiquidId>::activate_(Profile&& profile) {
+    constexpr bool PROFILE = !std::is_same_v<Profile, std::nullptr_t>;
     // Callbacks may have replaced a cell. Read fresh ids, once per canonical
     // location, without keeping this phase's arena or physical state alive.
     std::pmr::monotonic_buffer_resource storage;
@@ -1181,6 +1185,8 @@ template <liquid_id_type LiquidId>
         }
     }
     auto saveBuckets = [&] {
+        if constexpr (PROFILE)
+            profile.begin_index();
         // Only membership matters during the scan. Insert the actual in-grid
         // keys until the current buckets can hold all distinct reads, even
         // on failure. Insertion within max_load_factor cannot rehash; the
@@ -1197,6 +1203,8 @@ template <liquid_id_type LiquidId>
             }
         }
         nextWorkingBucketCount_ = visited.empty() ? 0 : visited.bucket_count();
+        if constexpr (PROFILE)
+            profile.end_index();
     };
     auto visit = [&](Vec2I const& p) -> std::expected<void, StarException> {
         std::size_t index = 0;
@@ -1222,7 +1230,11 @@ template <liquid_id_type LiquidId>
         } else if (!visited.insert(position).second) {
             return {};
         }
+        if constexpr (PROFILE)
+            profile.begin_read();
         auto data = cellWorld_->cell(position);
+        if constexpr (PROFILE)
+            profile.end_read();
         if (!data) {
             saveBuckets();
             return std::unexpected(std::move(data.error()));

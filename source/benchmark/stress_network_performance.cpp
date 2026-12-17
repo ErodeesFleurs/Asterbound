@@ -62,9 +62,9 @@ struct WorldServerTestAccess {
     static void serial_motion(WorldServer& world) {
         world.motionBatches_ = {};
     }
-    static std::pair<std::size_t, std::size_t> motion_counts(WorldServer const& world) {
+    static auto motion_counts(WorldServer const& world) {
         auto const& motion = WorldReplayAccess::entities(world).registry().motion();
-        return {motion.predictions_.size(), motion.acceptedPredictions_};
+        return std::tuple{motion.predictions_.size(), motion.acceptedPredictions_, motion.directCommits_};
     }
     static void motion_plan(benchmark::State& state, PerformanceBenchmarkSession& session,
                             WorldServer& world, float dt, bool packed) {
@@ -1118,7 +1118,7 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
     if (result) {
         if (serial)
             WorldServerTestAccess::serial_motion(*fixture.world);
-        std::size_t prepared = 0, accepted = 0;
+        std::size_t prepared = 0, accepted = 0, direct = 0;
         using Clock = std::chrono::steady_clock;
         std::vector<Clock::duration> durations;
         durations.reserve(static_cast<std::size_t>(state.max_iterations));
@@ -1131,7 +1131,8 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 session.fail(state, result.error());
                 break;
             }
-            auto [plans, used] = WorldServerTestAccess::motion_counts(*fixture.world);
+            auto [plans, used, committed] = WorldServerTestAccess::motion_counts(*fixture.world);
+            direct += committed;
             prepared += plans;
             accepted += used;
         }
@@ -1150,6 +1151,7 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
             }
             state.counters["planned"] = double(prepared);
             state.counters["accepted"] = double(accepted);
+            state.counters["direct"] = double(direct);
             state.counters["scalar"] = double(state.iterations() * config.entities - accepted);
             for (unsigned i = 0; i < config.entities; ++i) {
                 auto entity = fixture.world->entity(fixture.presence[i]);

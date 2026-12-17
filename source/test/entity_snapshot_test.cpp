@@ -551,6 +551,16 @@ const GameTestRegistration COASTING_FLIGHTS(
                 auto const& oracle = shots[i % lanes.size()];
                 EXPECT_EQ(shot->position(), oracle->position()) << i;
                 EXPECT_EQ(shot->velocity(), oracle->velocity()) << i;
+                auto& actual = shot->movement_controller();
+                auto& reference = oracle->movement_controller();
+                EXPECT_EQ(actual.on_ground(), reference.on_ground()) << i;
+                EXPECT_EQ(actual.zero_g(), reference.zero_g()) << i;
+                EXPECT_EQ(actual.is_colliding(), reference.is_colliding()) << i;
+                EXPECT_EQ(actual.is_null_colliding(), reference.is_null_colliding()) << i;
+                EXPECT_EQ(actual.is_collision_stuck(), reference.is_collision_stuck()) << i;
+                EXPECT_EQ(actual.sticking_direction(), reference.sticking_direction()) << i;
+                EXPECT_EQ(actual.liquid_percentage(), reference.liquid_percentage()) << i;
+                EXPECT_EQ(actual.liquid_id(), reference.liquid_id()) << i;
                 auto retired = shot->should_destroy();
                 auto expected = oracle->should_destroy();
                 ASSERT_TRUE(retired && expected);

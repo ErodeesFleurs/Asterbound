@@ -828,7 +828,9 @@ the first two updates, including sector activation. `warm_p50_ms` and
 overall benchmark still include startup.
 `planned`, `accepted` and `scalar` count plans, integrations using a plan and
 integrations without one across all measured ticks. A discarded plan counts
-toward `planned` but not `accepted`. Compare `environment` and `storage`
+toward `planned` but not `accepted`. `direct` is the subset of accepted
+free flights committed without running the general movement loop.
+Compare `environment` and `storage`
 separately from `entities`: the first liquid activation is included.
 Alternate the run order and compare multiple runs;
 a single 100-tick P99 is sensitive to individual scheduling delays.
@@ -844,6 +846,10 @@ To isolate first activation, use `--benchmark_filter='^Stress/Liquid/Activation(
 Compare `reads`, `digest_hi` and `digest_lo` at each size before comparing
 median real times. `ActivationShifted` maps reads outside the local grid to
 exercise hash lookup; it is not a measurement of an older release.
+Use `^Stress/Liquid/ActivationPhases/` separately to time the dense activation
+scan, cell reads and final bucket reconstruction. The scan includes deduplication
+and timing overhead. Per-read clock calls perturb these diagnostic rows; use
+the uninstrumented `Activation` rows for total time.
 
 For projectile and particle stress, run `stress_benchmarks -bootconfig "$BOOT"
 --benchmark_filter='^Stress/(World/(TerrainCollision|LuaProjectile|ProjectileChurn|MixedProjectiles)|Particles/Batch)/'`

@@ -115,6 +115,7 @@ class MotionStorage {
     static_assert(sizeof(Prediction) <= 64);
     std::vector<Prediction> predictions_;
     std::size_t acceptedPredictions_ = 0;
+    std::size_t directCommits_ = 0;
     float predictionDt_ = 0;
     WorldGeometry predictionGeometry_;
 
@@ -226,6 +227,9 @@ class MotionRow {
     }
 
     RectF local_bounds_(float angle);
+    void record_direct_commit_() {
+        ++std::get<Bound>(location_).storage.directCommits_;
+    }
     std::optional<std::reference_wrapper<MotionStorage::Prediction>> staged_(float dt) {
         if (!bound())
             return {};

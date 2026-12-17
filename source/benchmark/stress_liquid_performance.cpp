@@ -13,6 +13,25 @@ import star.stress_benchmarks;
 import star.vector;
 
 namespace Star {
+struct LiquidActivationBenchmarkAccess {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start, boundary;
+    Clock::duration reads{}, scan{}, index{};
+
+    void begin_read() { boundary = Clock::now(); }
+    void end_read() { reads += Clock::now() - boundary; }
+    void begin_index() {
+        boundary = Clock::now();
+        scan = boundary - start - reads;
+    }
+    void end_index() { index = Clock::now() - boundary; }
+
+    auto run(LiquidCellEngine<LiquidId>& engine) {
+        start = Clock::now();
+        return engine.activate_(*this);
+    }
+};
+
 namespace {
 
 class StressLiquidBasin final : public CellularLiquidWorld<LiquidId> {
@@ -106,14 +125,15 @@ private:
 };
 
 void benchmark_cold_activation(benchmark::State& state, PerformanceBenchmarkSession& session,
-                               LiquidCellEngineParameters parameters, bool shifted) {
+                               LiquidCellEngineParameters parameters, bool shifted, bool profile = false) {
     auto const width = static_cast<int>(state.range(0));
     auto basin = std::make_shared<ColdLiquidBasin>(width, shifted);
     LiquidCellEngine<LiquidId> engine(43, parameters, basin);
     engine.visit_region(RectI(0, 0, width, width));
+    LiquidActivationBenchmarkAccess phases;
     for (auto _ : state) {
         (void)_;
-        auto activated = engine.update();
+        auto activated = profile ? phases.run(engine) : engine.update();
         if (!activated) {
             session.fail(state, activated.error());
             return;
@@ -122,6 +142,12 @@ void benchmark_cold_activation(benchmark::State& state, PerformanceBenchmarkSess
     if (basin->reads != std::size_t(width) * (width + 2) || engine.active_cells() != 0) {
         session.fail(state, "Cold liquid activation did not read exactly the wrapped empty basin");
         return;
+    }
+    if (profile) {
+        using Milliseconds = std::chrono::duration<double, std::milli>;
+        state.counters["scan_ms"] = Milliseconds(phases.scan).count();
+        state.counters["read_ms"] = Milliseconds(phases.reads).count();
+        state.counters["index_ms"] = Milliseconds(phases.index).count();
     }
     state.SetItemsProcessed(static_cast<std::int64_t>(basin->reads));
     state.counters["reads"] = double(basin->reads);
@@ -192,6 +218,10 @@ register_stress_liquid_benchmarks(PerformanceBenchmarkSession& session) {
             ->UseRealTime()
             ->Unit(benchmark::kMillisecond);
     }
+    benchmark::RegisterBenchmark("Stress/Liquid/ActivationPhases",
+        [&session, parameters](benchmark::State& state) {
+            benchmark_cold_activation(state, session, parameters, false, true);
+        })->Arg(256)->Arg(512)->Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
     auto registerCase = [&](LiquidScenarioConfig scenario, SimulationBatches batches,
                             std::string const& name) {
         benchmark::RegisterBenchmark(

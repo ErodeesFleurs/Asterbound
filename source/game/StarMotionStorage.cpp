@@ -23,6 +23,7 @@ void ProjectileRow::advance_lifetime(float dt) {
 std::expected<void, StarException> MotionStorage::prepare(float dt, SimulationBatches batches,
                                                         WorldGeometry const& geometry) {
     acceptedPredictions_ = 0;
+    directCommits_ = 0;
     // Avoid staging a world of non-projectile controllers just to compute
     // their step counts. An empty executor explicitly selects scalar motion.
     if (!batches.parallel(flights_.size(), 512)) {
