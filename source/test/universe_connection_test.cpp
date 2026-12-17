@@ -3661,4 +3661,66 @@ const GameTestRegistration ENTITY_REPLY_ROUTES(
         expectResponse(REQUESTER, survivingUuid, Json("still connected"));
     });
 
+const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_PEER_RESET_ISOLATES_CLIENT(
+    "UniverseConnections", "TcpPeerResetDisconnectsOnlyAffectedClientAndKeepsWorkersHealthy",
+    [](GameTest& fixture) {
+        auto scheduler = fixture.root().kernel().execution().scheduler(ExecutionDomain::Cpu);
+        ASSERT_TRUE(scheduler) << scheduler.error().what();
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
+                -> std::expected<void, StarException> { return {}; },
+            1, UniverseConnectionServer::SendLimits{}, *scheduler);
+        ASSERT_TRUE(server) << server.error().what();
+
+        auto pair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto [clientSocket, serverSocket] = std::move(*pair);
+        auto transport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(serverSocket));
+        ASSERT_TRUE(transport) << transport.error().what();
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*transport))));
+        auto large = std::make_shared<WorldParametersUpdatePacket>(ByteArray(64 * 1024, 'r'));
+        large->set_compression_mode(PacketCompressionMode::Disabled);
+        ASSERT_TRUE((*server)->send_packets(1, {large}));
+        ASSERT_TRUE(SocketTestAccess::reset_peer(*clientSocket));
+        // Wake the shard so the reset is detected by the worker even if the first
+        // queued write had already completed before the peer closed.
+        ASSERT_TRUE(
+            (*server)->send_packets(1, {std::make_shared<ProtocolRequestPacket>(71)}));
+        ASSERT_TRUE(wait_for_test_condition(
+            [&] {
+                auto status = (*server)->connection_status(1);
+                return status && !status->open;
+            },
+            std::chrono::milliseconds(2000)));
+        auto removed = (*server)->remove_connection(1);
+        ASSERT_TRUE(removed) << removed.error().what();
+        EXPECT_FALSE(removed->is_open());
+        EXPECT_FALSE((*server)->has_connection(1));
+
+        auto healthyPair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(healthyPair) << healthyPair.error().what();
+        auto [healthyClientSocket, healthyServerSocket] = std::move(*healthyPair);
+        auto healthyServerTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(healthyServerSocket));
+        ASSERT_TRUE(healthyServerTransport) << healthyServerTransport.error().what();
+        auto healthyClientTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(healthyClientSocket));
+        ASSERT_TRUE(healthyClientTransport) << healthyClientTransport.error().what();
+        ASSERT_TRUE((*server)->add_connection(
+            2, UniverseConnection(std::move(*healthyServerTransport))));
+        UniverseConnection healthyClient(std::move(*healthyClientTransport));
+        ASSERT_TRUE(
+            (*server)->send_packets(2, {std::make_shared<ProtocolRequestPacket>(77)}));
+        ASSERT_EQ(healthyClient.receive_any(2000), true);
+        auto packet = healthyClient.pull_single();
+        ASSERT_TRUE(packet) << packet.error().what();
+        ASSERT_TRUE(*packet);
+        auto request = convert<ProtocolRequestPacket>(*packet);
+        ASSERT_TRUE(request);
+        EXPECT_EQ((*request)->requestProtocolVersion, 77u);
+        ASSERT_TRUE((*server)->close());
+    });
+
 }  // namespace

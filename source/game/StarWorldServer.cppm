@@ -38,6 +38,8 @@ import star.item_descriptor;
 import star.liquid_types;
 import star.lua_root;
 import star.material_types;
+import star.sky;
+import star.weather;
 import star.message_types;
 import star.simulation_boundary;
 import star.tile_damage;
@@ -51,6 +53,8 @@ import star.world_geometry;
 import star.world_scripts;
 import star.world_simulation;
 import star.simulation_graph;
+import star.falling_blocks_agent;
+import star.json_extra;
 import star.world_storage;
 import star.world_structure;
 import star.world_template;
@@ -492,6 +496,7 @@ public:
     // used to notify the universe server that the celestial planet type has changed
     std::optional<std::pair<String, String>> pull_new_planet_type();
 private:
+    friend struct WorldReplayAccess;
     friend struct WorldServerTestAccess;
     friend class LiquidWorld;
     friend class FallingBlocksWorld;
@@ -837,6 +842,185 @@ private:
     GameTimer expiryTimer_;
 };
 
+// Narrow inspection boundary for deterministic replay. It exposes only
+// checkpointable state and rejects a world with externally owned live work.
+struct WorldReplayAccess {
+    static ServerTileSectorArray const& tiles(WorldServer const& world) {
+        return *world.worldState_.tiles;
+    }
+    static EntityMap const& entities(WorldServer const& world) {
+        return *world.worldState_.entities;
+    }
+    static Sky const& sky(WorldServer const& world) {
+        return *world.worldState_.sky;
+    }
+    static Sky& sky(WorldServer& world) {
+        return *world.worldState_.sky;
+    }
+    static std::uint64_t step(WorldServer const& world) {
+        return world.worldState_.current_step();
+    }
+    static double elapsed(WorldServer const& world) {
+        return world.worldState_.elapsed();
+    }
+    static void restore_clock(WorldServer& world, std::uint64_t step, double elapsed) {
+        world.worldState_.reset_clock(step, elapsed);
+    }
+    static std::uint64_t publication(WorldServer const& world);
+    static bool spawning_enabled(WorldServer const& world);
+    static bool tile_protection_enabled(WorldServer const& world) {
+        return world.tileProtectionEnabled_;
+    }
+    static std::size_t client_count(WorldServer const& world) {
+        return world.replication_.clients.size();
+    }
+    static std::size_t script_context_count(WorldServer const& world) {
+        return world.scripts_.contexts.size();
+    }
+    static std::size_t script_callback_count(WorldServer const& world) {
+        return world.scripts_.callbacks.size();
+    }
+    static bool has_pending_timers(WorldServer const& world) {
+        return world.simulation_.has_pending_timers();
+    }
+    static std::vector<float> timer_remaining(WorldServer const& world) {
+        return world.simulation_.timer_remaining();
+    }
+    static std::vector<std::pair<std::uint32_t, std::uint32_t>>
+    loaded_sectors(WorldServer const& world) {
+        auto sectors = world.worldState_.tiles->loaded_sectors();
+        std::sort(sectors.begin(), sectors.end(), [](auto const& a, auto const& b) {
+            if (a[0] != b[0])
+                return a[0] < b[0];
+            return a[1] < b[1];
+        });
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> result;
+        result.reserve(sectors.size());
+        for (auto const& sector : sectors)
+            result.emplace_back(static_cast<std::uint32_t>(sector[0]),
+                                static_cast<std::uint32_t>(sector[1]));
+        return result;
+    }
+    static std::expected<ByteArray, StarException> capture_storage(WorldServer const& world) {
+        if (!world.persistence_.storage)
+            return std::unexpected(WorldServerException("World storage is unavailable"));
+        return world.persistence_.storage->capture_replay_state();
+    }
+    static std::expected<void, StarException>
+    restore_storage(WorldServer& world,
+                    std::vector<std::pair<std::uint32_t, std::uint32_t>> const& sectors,
+                    ByteArray const& state) {
+        if (!world.persistence_.storage)
+            return std::unexpected(WorldServerException("World storage is unavailable"));
+        List<Vec2S> target;
+        target.reserve(sectors.size());
+        for (auto const& [x, y] : sectors)
+            target.emplace_back(static_cast<std::size_t>(x), static_cast<std::size_t>(y));
+        return world.persistence_.storage->restore_replay_sectors(target, state);
+    }
+    static std::expected<ByteArray, StarException> capture_liquid(WorldServer const& world) {
+        if (!world.liquidEngine_)
+            return std::unexpected(WorldServerException("Liquid engine is unavailable"));
+        return world.liquidEngine_->capture_replay_state();
+    }
+    static std::expected<void, StarException> restore_liquid(WorldServer& world,
+                                                             ByteArray const& state) {
+        if (!world.liquidEngine_)
+            return std::unexpected(WorldServerException("Liquid engine is unavailable"));
+        return world.liquidEngine_->restore_replay_state(state);
+    }
+    static std::expected<ByteArray, StarException> capture_falling(WorldServer const& world) {
+        if (!world.fallingBlocksAgent_)
+            return std::unexpected(WorldServerException("Falling blocks agent is unavailable"));
+        return world.fallingBlocksAgent_->capture_replay_state();
+    }
+    static std::expected<void, StarException> restore_falling(WorldServer& world,
+                                                              ByteArray const& state) {
+        if (!world.fallingBlocksAgent_)
+            return std::unexpected(WorldServerException("Falling blocks agent is unavailable"));
+        return world.fallingBlocksAgent_->restore_replay_state(state);
+    }
+    static std::expected<Json, StarException> metadata(WorldServer const& world) {
+        auto central = world.metadata_.centralStructure.store();
+        if (!central)
+            return std::unexpected(std::move(central.error()));
+        JsonArray protectedDungeons;
+        auto protectedIds = world.metadata_.protectedDungeonIds.values();
+        std::sort(protectedIds.begin(), protectedIds.end());
+        protectedDungeons.reserve(protectedIds.size());
+        for (auto id : protectedIds)
+            protectedDungeons.push_back(Json(static_cast<unsigned>(id)));
+        auto gravityPairs = world.metadata_.dungeonIdGravity.pairs();
+        std::sort(gravityPairs.begin(), gravityPairs.end(),
+                  [](auto const& a, auto const& b) { return a.first < b.first; });
+        JsonArray gravity;
+        gravity.reserve(gravityPairs.size());
+        for (auto const& [id, value] : gravityPairs)
+            gravity.push_back(
+                JsonArray{Json(static_cast<unsigned>(id)), Json(static_cast<double>(value))});
+        auto breathablePairs = world.metadata_.dungeonIdBreathable.pairs();
+        std::sort(breathablePairs.begin(), breathablePairs.end(),
+                  [](auto const& a, auto const& b) { return a.first < b.first; });
+        JsonArray breathable;
+        breathable.reserve(breathablePairs.size());
+        for (auto const& [id, value] : breathablePairs)
+            breathable.push_back(JsonArray{Json(static_cast<unsigned>(id)), Json(value)});
+        return Json(JsonObject{
+            {"playerStart", json_from_vec2f(world.metadata_.playerStart)},
+            {"respawnInWorld", world.metadata_.respawnInWorld},
+            {"adjustPlayerStart", world.metadata_.adjustPlayerStart},
+            {"centralStructure", std::move(*central)},
+            {"protectedDungeonIds", std::move(protectedDungeons)},
+            {"worldProperties", world.metadata_.worldProperties},
+            {"spawningEnabled", spawning_enabled(world)},
+            {"tileProtectionEnabled", tile_protection_enabled(world)},
+            {"dungeonIdGravity", std::move(gravity)},
+            {"dungeonIdBreathable", std::move(breathable)},
+        });
+    }
+    static std::expected<Json, StarException> weather(WorldServer const& world) {
+        auto describe = [](ServerWeather& weather) -> std::expected<Json, StarException> {
+            auto active = weather.active_weather();
+            if (!active)
+                return std::unexpected(std::move(active.error()));
+            return Json(JsonObject{
+                {"active", *active ? Json(**active) : Json()},
+                {"intensity", Json(static_cast<double>(weather.weather_intensity()))},
+                {"wind", Json(static_cast<double>(weather.wind()))}});
+        };
+        JsonObject result;
+        for (auto const& [name, domain] : world.weatherDomains_) {
+            if (!domain)
+                continue;
+            auto described = describe(*domain);
+            if (!described)
+                return std::unexpected(std::move(described.error()));
+            result[name] = std::move(*described);
+        }
+        if (world.emptyWeather_) {
+            auto described = describe(*world.emptyWeather_);
+            if (!described)
+                return std::unexpected(std::move(described.error()));
+            result[""] = std::move(*described);
+        }
+        return Json(result);
+    }
+    static bool weather_pristine(WorldServer const& world) {
+        auto check = [](std::shared_ptr<ServerWeather> const& domain) {
+            if (!domain)
+                return true;
+            auto active = domain->active_weather();
+            return active && !*active && domain->weather_intensity() == 0.0f &&
+                   domain->wind() == 0.0f;
+        };
+        for (auto const& [name, domain] : world.weatherDomains_) {
+            if (!check(domain))
+                return false;
+        }
+        return check(world.emptyWeather_);
+    }
+};
+
 }  // namespace Star
 
 export module star.world_server;
@@ -861,4 +1045,5 @@ using ::Star::WorldServerExceptionTag;
 using ::Star::WorldServerException;
 using ::Star::WorldServerFidelity;
 using ::Star::WORLD_SERVER_FIDELITY_NAMES;
+using ::Star::WorldReplayAccess;
 }  // namespace Star

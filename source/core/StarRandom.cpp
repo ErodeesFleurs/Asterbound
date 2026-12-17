@@ -136,6 +136,16 @@ void RandomService::mix_seed(std::uint64_t value) {
     source_.mix_seed(value);
 }
 
+RandomSourceState RandomService::capture_state() {
+    std::lock_guard lock(mutex_);
+    return source_.capture_state();
+}
+
+void RandomService::restore_state(RandomSourceState const& state) {
+    std::lock_guard lock(mutex_);
+    source_.restore_state(state);
+}
+
 #define STAR_RANDOM_METHOD(Type, Name, Parameters, Arguments)                                      \
     Type RandomService::Name Parameters {                                                          \
         std::lock_guard lock(mutex_);                                                              \

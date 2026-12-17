@@ -126,6 +126,18 @@ target_link_libraries(performance_benchmarks PRIVATE
   $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
 set_target_properties(performance_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
+add_executable(stress_benchmarks stress_benchmarks.cpp stress_save_performance.cpp
+  stress_network_performance.cpp stress_liquid_performance.cpp
+  $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core> $<TARGET_OBJECTS:star_game>)
+target_sources(stress_benchmarks PRIVATE FILE_SET CXX_MODULES FILES StarStressBenchmarks.cppm)
+target_include_directories(stress_benchmarks PRIVATE
+  ${STAR_EXTERN_INCLUDES} ${STAR_CORE_INCLUDES} ${STAR_BASE_INCLUDES}
+  ${STAR_PLATFORM_INCLUDES} ${STAR_GAME_INCLUDES})
+target_link_libraries(stress_benchmarks PRIVATE
+  star_performance_benchmark_support star_build_config
+  $<LINK_ONLY:star_core_dependencies> $<LINK_ONLY:star_extern_dependencies>)
+set_target_properties(stress_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)
+
 if(STAR_BUILD_GUI)
   add_executable(frontend_benchmarks frontend_benchmarks.cpp
     $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core> $<TARGET_OBJECTS:star_game>)

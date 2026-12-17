@@ -1,5 +1,6 @@
 module;
 import std;
+import star.performance;
 import star.unique_function;
 import star.string;
 import star.format;
@@ -182,6 +183,8 @@ private:
                 run(i, lanes, std::move(error));
             });
         }
+        if (Performance::enabled && lanes && lanes == pendingWork_.size())
+            published_ = Performance::Clock::now();
         lock.unlock();
         for (std::size_t i = 0; i < lanes; ++i)
             workCondition_.notify_one();
@@ -215,6 +218,7 @@ private:
     std::vector<std::unique_ptr<WorkerThread>> workerThreads_;
     mutable std::mutex workMutex_;
     std::condition_variable workCondition_;
+    Performance::Clock::time_point published_{};
     std::deque<QueuedWork> pendingWork_;
     std::size_t runningWorkers_ = 0;
     bool acceptingWork_ = true;

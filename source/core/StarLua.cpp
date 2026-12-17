@@ -47,6 +47,9 @@ std::expected<void, StarException> validate_native_lua_value(lua_State& state, i
     if (type == LUA_TLIGHTUSERDATA)
         return std::unexpected(LuaException("Unsupported type in popLuaValue"));
     if (type == LUA_TUSERDATA) {
+        // Only the metatable probe pushes a value. Scalar conversion is read-only.
+        if (!lua_checkstack(&state, 1))
+            return std::unexpected(LuaException("Exhausted the Lua stack while reading a value"));
         if (!lua_getmetatable(&state, index))
             return std::unexpected(LuaException("Userdata in popLuaValue missing metatable"));
         lua_pop(&state, 1);
@@ -289,14 +292,14 @@ StringView LuaStackValue::string_view() const {
 }
 
 std::expected<void, StarException> LuaStackValue::validate() const {
-    if (!lua_checkstack(&stack_.state(), 1))
-        return std::unexpected(LuaException("Exhausted the Lua stack while reading a value"));
     return validate_native_lua_value(stack_.state(), index_);
 }
 
 std::expected<LuaValue, StarException> LuaStackValue::own() const {
     if (auto valid = validate(); !valid)
         return std::unexpected(std::move(valid.error()));
+    if (!lua_checkstack(&stack_.state(), 1))
+        return std::unexpected(LuaException("Exhausted the Lua stack while reading a value"));
     lua_pushvalue(&stack_.state(), index_);
     return stack_.engine().pop_lua_value_(stack_.state());
 }

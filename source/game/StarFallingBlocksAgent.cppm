@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.list;
+import star.byte_array;
 import star.material_types;
 import star.random;
 import star.rect;
@@ -45,6 +46,11 @@ public:
 
     void visit_location(Vec2I const& location);
     void visit_region(RectI const& region);
+
+    // Opaque deterministic checkpoint of the pending work and internal stream.
+    [[nodiscard]] std::expected<ByteArray, StarException> capture_replay_state() const;
+    [[nodiscard]] std::expected<void, StarException>
+    restore_replay_state(ByteArray const& state);
 private:
     void begin_wave_(HashSet<Vec2I>& candidates);
     [[nodiscard]] std::expected<std::optional<Vec2I>, StarException>

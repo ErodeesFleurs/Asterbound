@@ -102,6 +102,7 @@ import star.biome_placement;
 import star.biome;
 import star.versioning_database;
 import star.world_storage;
+import star.world_replay;
 import star.player_types;
 import star.sky_parameters;
 import star.system_world;
@@ -3748,4 +3749,162 @@ const GameTestRegistration ENTITY_UPDATE_SET_BORROWS_PACKET(
                                                return update && update->forConnection == owner;
                                            }),
                       "idle tick does not forward the previous blank update again");
+    });
+
+const GameTestRegistration WORLD_REPLAY_MATCHES_REAL_SERVER(
+    "WorldReplay", "RecordReplayMatchesRealServerWithMutationsAndPackets", [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = fixture.root_settings();
+        settings.storageDirectory = File::relative_to(*directory, "storage");
+        settings.runtimeConfigFile = {};
+        settings.logDirectory = {};
+        settings.logFile = {};
+        settings.includeUGC = false;
+        settings.mixRandomEntropy = false;
+        auto isolated = Root::create(std::move(settings));
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        root.random().seed(0x5245504c4159ull);
+        root.presentation_random().seed(0x50524553ull);
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto world = *created;
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+
+        auto sectors = WorldReplayAccess::loaded_sectors(*world);
+        ASSERT_FALSE(sectors.empty());
+        auto const& sector = sectors.front();
+        Vec2I center(
+            static_cast<int>(sector.first * WORLD_SECTOR_SIZE + WORLD_SECTOR_SIZE / 2),
+            static_cast<int>(sector.second * WORLD_SECTOR_SIZE + WORLD_SECTOR_SIZE / 2));
+        ASSERT_TRUE(world->set_property("replayMutation", Json(7)));
+
+        auto attached = WorldReplayRecorder::attach(*world);
+        ASSERT_TRUE(attached) << attached.error().what();
+        auto& recorder = *attached;
+        recorder.set_spawning_enabled(false);
+        ASSERT_TRUE(world->set_liquid(center, LiquidId(1), 0.5f, 0.25f));
+        auto external = recorder.capture_external();
+        ASSERT_TRUE(external) << external.error().what();
+        auto fidelity = recorder.set_fidelity(WorldServerFidelity::High);
+        ASSERT_TRUE(fidelity) << fidelity.error().what();
+        auto added = recorder.add_client(MIN_CLIENT_CONNECTION_ID, SpawnTargetPosition(Vec2F(center)),
+                                         true, false, NetCompatibilityRules{});
+        ASSERT_TRUE(added) << added.error().what();
+        ASSERT_TRUE(*added);
+        ASSERT_TRUE(recorder.handle_incoming_packets(
+            MIN_CLIENT_CONNECTION_ID, {std::make_shared<WorldStartAcknowledgePacket>()}));
+        for (unsigned tick = 0; tick < 4; ++tick) {
+            auto updated = recorder.update(1.0f / 60.0f);
+            ASSERT_TRUE(updated) << updated.error().what();
+            auto outgoing = recorder.get_outgoing_packets(MIN_CLIENT_CONNECTION_ID);
+            ASSERT_TRUE(outgoing) << outgoing.error().what();
+        }
+        auto removed = recorder.remove_client(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(removed) << removed.error().what();
+        auto finished = std::move(recorder).finish();
+        ASSERT_TRUE(finished) << finished.error().what();
+        ASSERT_TRUE(world->close());
+        ASSERT_EQ(finished->steps().size(), 4u);
+        ASSERT_EQ(finished->event_count(), 14u);
+
+        auto path = File::relative_to(*directory, "session.replay");
+        ASSERT_TRUE(finished->save(path));
+        auto loaded = WorldReplayRecording::load(path);
+        ASSERT_TRUE(loaded) << loaded.error().what();
+
+        root.random().seed(98273);
+        root.presentation_random().seed(87234);
+        auto gameplay = root.random().capture_state();
+        auto presentation = root.presentation_random().capture_state();
+        auto replay = WorldReplayPlayer::create(root, *loaded);
+        ASSERT_TRUE(replay) << replay.error().what();
+        auto player = std::move(*replay);
+        replay->close();
+        auto result = player.run();
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_TRUE(result->matched) << result->diagnostic.utf8();
+        EXPECT_EQ(result->stepsReplayed, 4u);
+        EXPECT_EQ(result->stepsExpected, 4u);
+        EXPECT_FALSE(result->field);
+        EXPECT_EQ(result->stepsReplayed, player.world()->current_step());
+        player.close();
+        EXPECT_EQ(root.random().capture_state(), gameplay);
+        EXPECT_EQ(root.presentation_random().capture_state(), presentation);
+    });
+
+const GameTestRegistration WORLD_REPLAY_DIVERGENCE_AND_MALFORMED(
+    "WorldReplay", "ReportsFirstDifferingFieldAndRejectsMalformedRecordings", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage) << storage.error().what();
+        auto created = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto world = *created;
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE(world->close()); });
+        auto attached = WorldReplayRecorder::attach(*world);
+        ASSERT_TRUE(attached) << attached.error().what();
+        auto& recorder = *attached;
+        recorder.set_spawning_enabled(false);
+        ASSERT_TRUE(recorder.update(1.0f / 60.0f));
+        auto finished = std::move(recorder).finish();
+        ASSERT_TRUE(finished) << finished.error().what();
+        ASSERT_TRUE(world->close());
+        auto recording = *finished;
+        ASSERT_EQ(recording.steps().size(), 1u);
+        auto& step = recording.steps().front();
+        ASSERT_FALSE(step.phases.empty());
+        auto& phase = step.phases.front();
+        auto& fields = phase.fields;
+        auto target = std::find_if(fields.begin(), fields.end(), [](auto const& field) {
+            return field.path == String("world");
+        });
+        ASSERT_NE(target, fields.end());
+        auto const originalFieldDigest = target->digest;
+        target->digest ^= 0x1234u;
+        phase.digest ^= 1u;
+
+        auto divergent = WorldReplayPlayer::create(root, recording);
+        ASSERT_TRUE(divergent) << divergent.error().what();
+        auto result = (*divergent).run();
+        ASSERT_TRUE(result) << result.error().what();
+        EXPECT_FALSE(result->matched);
+        ASSERT_TRUE(result->tick);
+        EXPECT_EQ(*result->tick, step.step);
+        ASSERT_TRUE(result->phase);
+        EXPECT_EQ(*result->phase, TickPhase::Timers);
+        ASSERT_TRUE(result->field);
+        EXPECT_EQ(*result->field, String("world"));
+        ASSERT_TRUE(result->expectedDigest);
+        ASSERT_TRUE(result->actualDigest);
+        EXPECT_EQ(*result->expectedDigest, originalFieldDigest ^ 0x1234u);
+        EXPECT_EQ(*result->actualDigest, originalFieldDigest);
+        EXPECT_NE(result->diagnostic.utf8().find("world"), std::string::npos);
+
+        auto bytes = recording.serialize();
+        auto parse = [](ByteArray const& data) {
+            return WorldReplayRecording::parse(
+                std::span<char const>(data.span().data(), data.size()));
+        };
+        EXPECT_TRUE(parse(bytes));
+        auto truncated = bytes;
+        if (!truncated.empty())
+            truncated.remove_suffix(1);
+        EXPECT_FALSE(parse(truncated));
+        auto trailing = bytes;
+        trailing.push_back('\0');
+        EXPECT_FALSE(parse(trailing));
+        auto badVersion = bytes;
+        ASSERT_GT(badVersion.size(), 8u);
+        badVersion[8] = 99;
+        EXPECT_FALSE(parse(badVersion));
+        auto badMagic = bytes;
+        ASSERT_GT(badMagic.size(), 0u);
+        badMagic[0] = '!';
+        EXPECT_FALSE(parse(badMagic));
+        EXPECT_FALSE(WorldReplayRecording::parse(std::span<char const>()));
     });

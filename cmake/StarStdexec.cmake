@@ -40,5 +40,8 @@ block()
   if(BUILD_TESTING)
     target_sources(core_tests PRIVATE "${PROJECT_SOURCE_DIR}/test/stdexec_test.cpp")
     target_link_libraries(core_tests PRIVATE star_stdexec)
+    target_link_libraries(game_tests PRIVATE star_stdexec)
+    set_property(SOURCE "${PROJECT_SOURCE_DIR}/test/simulation_differential_test.cpp"
+      TARGET_DIRECTORY game_tests APPEND PROPERTY COMPILE_DEFINITIONS STAR_ENABLE_STDEXEC=1)
   endif()
 endblock()

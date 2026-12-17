@@ -4,6 +4,7 @@ import star.io_device;
 import star.string;
 import star.thread;
 import std;
+import star.performance;
 import star.id_map;
 import star.data_stream;
 import star.list;
@@ -679,6 +680,8 @@ std::expected<void, StarException> UniverseConnectionServer::submit_packets_(
             batch->reservedBytes));
     }
     connection.preparedBytes += batch->reservedBytes;
+    Performance::counter(Performance::Metric::PendingBytes,
+                         connection.preparedBytes + socketPending, clientId);
     connection.preparedQueue.push_back(std::move(*batch));
     return {};
 }

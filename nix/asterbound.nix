@@ -222,6 +222,8 @@ let
     "game_benchmarks"
     "ownership_benchmarks"
     "performance_benchmarks"
+    "stress_benchmarks"
+    "world_replay"
     "worker_benchmarks"
     "allocator_benchmarks"
     "block_allocator_benchmarks"

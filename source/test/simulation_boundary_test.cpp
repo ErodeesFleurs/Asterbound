@@ -3,11 +3,54 @@ import star.simulation_boundary;
 import star.format;
 import star.game_types;
 import star.simulation_graph;
+import star.performance;
 import star.world_geometry;
 
 #include <gtest/gtest.h>
 
 namespace Star {
+
+TEST(PerformanceTrace, WrapRetainsRecentEventsInTimeOrder) {
+    Performance::Ring<3> ring;
+    for (int i = 0; i < 8; ++i)
+        ring.push({Performance::Metric::Tick, {}, i, 0});
+    std::vector<int> values;
+    ring.visit([&](auto const& event) { values.push_back(event.value); });
+    EXPECT_EQ(values, (std::vector<int>{5, 6, 7}));
+    EXPECT_EQ(ring.overwritten(), 5u);
+}
+
+TEST(PerformanceTrace, ScratchPeakIncludesRetainedArenaSpills) {
+    TickContext tick(1, 0, 0.125f);
+    auto initial = tick.scratch.peak_bytes();
+    tick.scratch.removals.resize(256);
+    auto first = tick.scratch.peak_bytes();
+    EXPECT_GE(first, initial + 256 * sizeof(tick.scratch.removals.front()));
+    tick.scratch.removals.resize(1024);
+    tick.scratch.removals.clear();
+    EXPECT_GE(tick.scratch.peak_bytes(), first + 1024 * sizeof(tick.scratch.removals.front()));
+}
+
+TEST(PerformanceTrace, InterruptionPublishesOnlyExecutedPhases) {
+    using P = TickPhase;
+    static constexpr SimulationGraph graph{{P::Entities, 0}, {P::Scripts, 0}};
+    SimulationExecutor executor;
+    TickContext tick(73, 19, 0.125f);
+    std::vector<P> observed;
+    SimulationExecutor::phaseObserver = [&](TickTrace const& trace, P phase) {
+        EXPECT_EQ(trace.step, 73u);
+        EXPECT_TRUE(trace.interrupted);
+        observed.push_back(phase);
+    };
+    auto result = executor.execute(graph, tick, [&](P) -> std::expected<void, StarException> {
+        tick.interrupt();
+        return {};
+    });
+    SimulationExecutor::phaseObserver = {};
+    EXPECT_TRUE(result);
+    EXPECT_EQ(observed, (std::vector<P>{P::Entities}));
+    EXPECT_EQ(executor.last_tick().executed, SimulationGraph::bit(P::Entities));
+}
 
 TEST(WorldState, AppliesCommandsAndPublishesStableSnapshots) {
     WorldState state(7, WorldGeometry(128, 64));

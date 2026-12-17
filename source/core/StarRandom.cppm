@@ -14,6 +14,14 @@ struct RandomExceptionTag {
 };
 using RandomException = StarError<RandomExceptionTag, StarException>;
 
+// Complete deterministic stream position, usable across save/replay boundaries.
+struct RandomSourceState {
+    std::array<std::uint32_t, 256> data{};
+    std::uint32_t carry = 0;
+    std::uint8_t index = 0;
+    bool operator==(RandomSourceState const&) const = default;
+};
+
 [[gnu::cold, gnu::noinline]] inline std::unexpected<StarException>
 random_parameter_error(std::string_view message) {
     return std::unexpected<StarException>(RandomException(std::string(message)));
@@ -42,6 +50,14 @@ public:
     void seed(std::uint64_t seed);
     void mix_seed(RandomSource& source);
     void mix_seed(std::uint64_t seed);
+    [[nodiscard]] RandomSourceState capture_state() const noexcept {
+        return {data_, carry_, index_};
+    }
+    void restore_state(RandomSourceState const& state) noexcept {
+        data_ = state.data;
+        carry_ = state.carry;
+        index_ = state.index;
+    }
 
     std::uint32_t next_u32() {
         return generate_u32_();
@@ -228,6 +244,8 @@ public:
     void seed(std::uint64_t seed);
     [[nodiscard]] std::expected<void, StarException> mix_seed();
     void mix_seed(std::uint64_t seed);
+    [[nodiscard]] RandomSourceState capture_state();
+    void restore_state(RandomSourceState const& state);
     std::uint32_t next_u32();
     std::uint64_t next_u64();
     std::int32_t next_i32();
@@ -368,6 +386,7 @@ export module star.random;
 export namespace Star {
 using ::Star::RandomExceptionTag;
 using ::Star::RandomException;
+using ::Star::RandomSourceState;
 using ::Star::random_borrowable_range;
 using ::Star::RandomReferenceT;
 using ::Star::random_value_range;

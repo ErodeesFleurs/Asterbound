@@ -48,6 +48,7 @@ target_sources (star_modules PUBLIC FILE_SET CXX_MODULES
           StarWorkerPool.cppm StarOptionParser.cppm StarNumericOption.cppm StarShellParser.cppm
           StarExecution.cppm StarTask.cppm StarOwnerScheduler.cppm StarEngineKernel.cppm
           StarSimulationBatches.cppm
+          StarPerformance.cppm
           StarJsonPath.cppm
           StarJsonParser.cppm StarJsonBuilder.cppm StarFormattedJson.cppm
           StarRpcPromise.cppm StarJsonRpc.cppm
@@ -112,6 +113,7 @@ target_sources (star_modules PRIVATE
     StarJson.cpp StarLogging.cpp StarLua.cpp
     StarNativeRuntime.cpp StarException.cpp
     StarWorkerPool.cpp StarExecution.cpp StarOptionParser.cpp StarShellParser.cpp StarJsonPath.cpp
+    StarPerformance.cpp
     StarJsonBuilder.cpp StarFormattedJson.cpp StarJsonRpc.cpp
     StarNetElement.cpp StarNetElementBasicFields.cpp
     StarNetElementGroup.cpp StarNetElementSyncGroup.cpp

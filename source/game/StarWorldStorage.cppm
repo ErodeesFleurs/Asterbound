@@ -286,6 +286,13 @@ public:
     // into memory.
     [[nodiscard]] std::expected<WorldChunks, StarException> read_chunks();
 
+    // Deterministic replay checkpoints for sector metadata and generation order.
+    [[nodiscard]] std::expected<ByteArray, StarException> capture_replay_state() const;
+    [[nodiscard]] std::expected<void, StarException>
+    restore_replay_state(ByteArray const& state);
+    [[nodiscard]] std::expected<void, StarException>
+    restore_replay_sectors(List<Sector> const& sectors, ByteArray const& state);
+
     // if this is set, all terrain generation is assumed to be handled by dungeon placement
     // and steps such as microdungeons, biome objects and grass mods will be skipped
     bool floating_dungeon_world() const;

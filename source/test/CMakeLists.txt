@@ -368,6 +368,7 @@ set (star_game_tests_SOURCES
       team_client_test.cpp
       world_geometry_test.cpp
       world_snapshot_test.cpp
+      simulation_differential_test.cpp
       universe_connection_test.cpp
       weather_domain_test.cpp
       wire_processor_test.cpp

@@ -32,6 +32,7 @@ import star.random;
 import star.perlin;
 import star.weighted_pool;
 import std;
+import star.performance;
 import star.worker_pool;
 
 import star.sector_array_2d;
@@ -808,6 +809,14 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
             if (metadata.timeToLive <= 0.0f || metadata.loadLevel != SectorLoadLevel::Entities)
                 candidates.emplace_back(sector, metadata);
         }
+        auto sectorLess = [](Sector const& a, Sector const& b) {
+            if (a[0] != b[0])
+                return a[0] < b[0];
+            return a[1] < b[1];
+        };
+        candidates.sort([&](auto const& a, auto const& b) {
+            return sectorLess(a.first, b.first);
+        });
         if (auto loaded = resources.load_factory(); !loaded)
             return std::unexpected(std::move(loaded.error()));
         unsigned unloaded = 0, skipped = 0;
@@ -959,6 +968,11 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
             return std::unexpected(std::move(autostorageConfigResult2.error()));
         auto storageConfig = std::move((*autostorageConfigResult2));
         auto sectors = sectorMetadata_.keys();
+        sectors.sort([](Sector const& a, Sector const& b) {
+            if (a[0] != b[0])
+                return a[0] < b[0];
+            return a[1] < b[1];
+        });
 
         // Entities can do some strange things during unload, such as repeatedly
         // creating new entities during uninit, or setting their bounding box null
@@ -1002,7 +1016,13 @@ std::expected<void, StarException> WorldStorage::sync_sectors_() {
     SectorResources resources{binding.snapshot()};
     if (auto flushed = flush_pending_saves_(); !flushed)
         return std::unexpected(std::move(flushed.error()));
-    for (auto const& [sector, metadata] : sectorMetadata_) {
+    auto sectors = sectorMetadata_.keys();
+    sectors.sort([](Sector const& a, Sector const& b) {
+        if (a[0] != b[0])
+            return a[0] < b[0];
+        return a[1] < b[1];
+    });
+    for (auto const& sector : sectors) {
         auto synced = sync_sector_(resources, sector);
         if (!synced) {
             pendingTileSaves_.clear();
@@ -1079,6 +1099,182 @@ std::expected<WorldChunks, StarException> WorldStorage::read_chunks() {
         return std::unexpected(
             invalidate_(std::move(result.error()), "WorldStorage exception during readChunks"));
     return result;
+}
+
+std::expected<ByteArray, StarException> WorldStorage::capture_replay_state() const {
+    DataStreamBuffer ds;
+    auto writeSector = [&](Sector const& sector) -> std::expected<void, StarException> {
+        if (!std::in_range<std::uint32_t>(sector[0]) ||
+            !std::in_range<std::uint32_t>(sector[1]))
+            return std::unexpected(
+                WorldStorageException("Sector coordinates exceed replay checkpoint range"));
+        if (auto written = ds.write(static_cast<std::uint32_t>(sector[0])); !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(static_cast<std::uint32_t>(sector[1])); !written)
+            return std::unexpected(std::move(written.error()));
+        return {};
+    };
+    auto metadata = sectorMetadata_.pairs();
+    std::sort(metadata.begin(), metadata.end(), [](auto const& a, auto const& b) {
+        return a.first < b.first;
+    });
+    if (auto written = ds.write_vlq_u(metadata.size()); !written)
+        return std::unexpected(std::move(written.error()));
+    for (auto const& [sector, entry] : metadata) {
+        if (auto written = writeSector(sector); !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(static_cast<std::uint8_t>(entry.loadLevel)); !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(static_cast<std::uint8_t>(entry.generationLevel)); !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(entry.timeToLive); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    auto queues = generationQueue_.pairs();
+    if (auto written = ds.write_vlq_u(queues.size()); !written)
+        return std::unexpected(std::move(written.error()));
+    for (auto const& [sector, entry] : queues) {
+        if (auto written = writeSector(sector); !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(entry.timeToLive); !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(entry.sortKey); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    if (auto written = ds.write(floatingDungeonWorld_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(sectorTimeToLive_[0]); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(sectorTimeToLive_[1]); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(generationQueueTimeToLive_); !written)
+        return std::unexpected(std::move(written.error()));
+    return ds.take_data();
+}
+
+std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray const& state) {
+    DataStreamBuffer ds(state);
+    auto remaining = [&]() -> std::size_t {
+        auto position = ds.pos();
+        if (!position || *position > ds.size())
+            return 0;
+        return ds.size() - *position;
+    };
+    auto readSector = [&]() -> std::expected<Sector, StarException> {
+        std::uint32_t x = 0, y = 0;
+        if (auto read = ds.read(x); !read)
+            return std::unexpected(std::move(read.error()));
+        if (auto read = ds.read(y); !read)
+            return std::unexpected(std::move(read.error()));
+        return Sector{static_cast<std::size_t>(x), static_cast<std::size_t>(y)};
+    };
+    std::uint64_t metadataCount = 0;
+    if (auto read = ds.read_vlq_u(metadataCount); !read)
+        return std::unexpected(std::move(read.error()));
+    if (metadataCount > remaining() / (sizeof(std::uint32_t) * 2 + 6))
+        return std::unexpected(WorldStorageException("Replay storage metadata is malformed"));
+    StableHashMap<Sector, SectorMetadata> metadata;
+    for (std::uint64_t i = 0; i < metadataCount; ++i) {
+        auto sector = readSector();
+        if (!sector)
+            return std::unexpected(std::move(sector.error()));
+        if (!tileArray_->sector_valid(*sector))
+            return std::unexpected(
+                WorldStorageException("Replay storage metadata names an invalid sector"));
+        std::uint8_t loadLevel = 0, generationLevel = 0;
+        if (auto read = ds.read(loadLevel); !read)
+            return std::unexpected(std::move(read.error()));
+        if (auto read = ds.read(generationLevel); !read)
+            return std::unexpected(std::move(read.error()));
+        if (loadLevel > static_cast<std::uint8_t>(SectorLoadLevel::Loaded) ||
+            generationLevel > static_cast<std::uint8_t>(SectorGenerationLevel::Terraform))
+            return std::unexpected(
+                WorldStorageException("Replay storage metadata has an invalid sector level"));
+        SectorMetadata entry;
+        entry.loadLevel = static_cast<SectorLoadLevel>(loadLevel);
+        entry.generationLevel = static_cast<SectorGenerationLevel>(generationLevel);
+        if (auto read = ds.read(entry.timeToLive); !read)
+            return std::unexpected(std::move(read.error()));
+        auto inserted = metadata.insert(*sector, entry);
+        if (!inserted.second)
+            return std::unexpected(
+                WorldStorageException("Replay storage metadata has a duplicate sector"));
+    }
+    std::uint64_t queueCount = 0;
+    if (auto read = ds.read_vlq_u(queueCount); !read)
+        return std::unexpected(std::move(read.error()));
+    if (queueCount > remaining() / (sizeof(std::uint32_t) * 2 + 8))
+        return std::unexpected(WorldStorageException("Replay generation queue is malformed"));
+    OrderedHashMap<Sector, GenerationQueueEntry> queue;
+    for (std::uint64_t i = 0; i < queueCount; ++i) {
+        auto sector = readSector();
+        if (!sector)
+            return std::unexpected(std::move(sector.error()));
+        if (!tileArray_->sector_valid(*sector))
+            return std::unexpected(
+                WorldStorageException("Replay generation queue names an invalid sector"));
+        GenerationQueueEntry entry;
+        if (auto read = ds.read(entry.timeToLive); !read)
+            return std::unexpected(std::move(read.error()));
+        if (auto read = ds.read(entry.sortKey); !read)
+            return std::unexpected(std::move(read.error()));
+        auto inserted = queue.insert(*sector, entry);
+        if (!inserted.second)
+            return std::unexpected(
+                WorldStorageException("Replay generation queue has a duplicate sector"));
+    }
+    bool floatingDungeon = false;
+    if (auto read = ds.read(floatingDungeon); !read)
+        return std::unexpected(std::move(read.error()));
+    Vec2F sectorTtl;
+    if (auto read = ds.read(sectorTtl[0]); !read)
+        return std::unexpected(std::move(read.error()));
+    if (auto read = ds.read(sectorTtl[1]); !read)
+        return std::unexpected(std::move(read.error()));
+    float queueTtl = 0.0f;
+    if (auto read = ds.read(queueTtl); !read)
+        return std::unexpected(std::move(read.error()));
+    auto ended = ds.at_end();
+    if (!ended)
+        return std::unexpected(std::move(ended.error()));
+    if (!*ended)
+        return std::unexpected(WorldStorageException("Replay storage state has trailing bytes"));
+    sectorMetadata_ = std::move(metadata);
+    generationQueue_ = std::move(queue);
+    floatingDungeonWorld_ = floatingDungeon;
+    sectorTimeToLive_ = sectorTtl;
+    generationQueueTimeToLive_ = queueTtl;
+    return {};
+}
+
+std::expected<void, StarException>
+WorldStorage::restore_replay_sectors(List<Sector> const& sectors, ByteArray const& state) {
+    auto current = tileArray_->loaded_sectors();
+    auto target = sectors;
+    auto less = [](Sector const& a, Sector const& b) {
+        if (a[0] != b[0])
+            return a[0] < b[0];
+        return a[1] < b[1];
+    };
+    current.sort(less);
+    target.sort(less);
+    bool same = current.size() == target.size();
+    for (std::size_t i = 0; same && i < current.size(); ++i)
+        same = current[i] == target[i];
+    if (!same) {
+        for (auto const& sector : target) {
+            if (!tileArray_->sector_valid(sector))
+                return std::unexpected(
+                    WorldStorageException("Replay loaded-sector list names an invalid sector"));
+        }
+        if (auto unloaded = unload_all(true); !unloaded)
+            return unloaded;
+        for (auto const& sector : target) {
+            if (auto loaded = load_sector(sector); !loaded)
+                return loaded;
+        }
+    }
+    return restore_replay_state(state);
 }
 
 bool WorldStorage::floating_dungeon_world() const {
@@ -1317,6 +1513,7 @@ WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& dat
 std::expected<void, StarException>
 WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel generationLevel,
                                  std::unique_ptr<TileArray> tiles) {
+    Performance::Span span(Performance::Metric::Save);
     if (!tiles)
         return std::unexpected(
             StarException(WorldStorageException("Cannot store an unloaded tile sector")));
@@ -1559,6 +1756,7 @@ std::expected<std::pair<bool, std::size_t>, StarException>
 WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const& sector,
                                         SectorGenerationLevel targetGenerationLevel,
                                         std::size_t sectorGenerationLevelLimit) {
+    Performance::Span span(Performance::Metric::Generate);
     if (!tileArray_->sector_valid(sector))
         return std::pair<bool, std::size_t>{false, 0};
 
@@ -1642,6 +1840,7 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
 std::expected<void, StarException>
 WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& sector,
                                     SectorLoadLevel targetLoadLevel) {
+    Performance::Span span(Performance::Metric::Load);
     if (!tileArray_->sector_valid(sector))
         return {};
     if (auto flushed = flush_pending_saves_(); !flushed)

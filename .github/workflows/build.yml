@@ -42,6 +42,7 @@ on:
       - '.gitattributes'
       - 'scripts/format-source.sh'
       - '.github/workflows/build.yml'
+      - '.github/workflows/performance.yml'
     branches:
       - '**'
   pull_request:
@@ -60,6 +61,7 @@ on:
       - '.clang-format'
       - 'scripts/format-source.sh'
       - '.github/workflows/build.yml'
+      - '.github/workflows/performance.yml'
     branches:
       - '**'
 
@@ -93,6 +95,8 @@ jobs:
         run: python3 scripts/ci/smoke-nix-cache.py
       - name: Smoke test build cache retention boundaries
         run: python3 scripts/ci/smoke-build-cache-retention.py
+      - name: Smoke test performance regression statistics and history
+        run: python3 scripts/ci/smoke-performance-regression.py
       - name: Smoke test release staging and publication
         run: |
           python3 scripts/ci/smoke-stage-release.py

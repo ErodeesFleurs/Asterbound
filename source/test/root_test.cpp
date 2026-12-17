@@ -1433,6 +1433,68 @@ const GameTestRegistration CONTENT_LAZY_RETRY(
         EXPECT_EQ(root.assets_generation(), before->generation().publication);
     });
 
+const GameTestRegistration CONTENT_RELOAD_CONFIGURATION_CONFLICT(
+    "ContentRuntime", "ConfigurationRevisionConflictRejectsReloadAndKeepsPublishedGeneration",
+    [](GameTest& fixture) {
+        auto directory = File::temporary_directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "before");
+        ASSERT_TRUE(settings);
+        auto source = File::relative_to(*directory, "assets");
+        settings->assetDirectories.clear();
+        settings->assetSources = {source};
+        ASSERT_TRUE(File::write_file(String("[]"), File::relative_to(source, "preload.config")));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        auto before = root.content().snapshot<TechDatabase>();
+        ASSERT_TRUE(before) << before.error().what();
+
+        std::atomic<bool> conflict{true};
+        auto gate =
+            std::make_shared<CallbackListener>([&]() -> std::expected<void, StarException> {
+                if (!conflict.exchange(false))
+                    return {};
+                // A different thread binds the published generation, then advances
+                // its configuration revision while validation is preparing the candidate.
+                auto mutated =
+                    std::async(std::launch::async, [&]() -> std::expected<void, StarException> {
+                        auto config = root.configuration();
+                        if (!config)
+                            return std::unexpected(std::move(config.error()));
+                        return (*config)->set("reloadConflictProbe", 1);
+                    });
+                return mutated.get();
+            });
+        auto validator = root.subscribe_validation(gate);
+        ASSERT_TRUE(write_isolation_assets(source, "after"));
+        TaskFuture requested(root.reload_async(StringList{}));
+        auto failed = requested.get();
+        ASSERT_FALSE(failed);
+        EXPECT_NE(std::string_view(failed.error().what())
+                      .find("Configuration changed during content reload"),
+                  std::string_view::npos);
+        auto progress = root.content().reload_progress();
+        EXPECT_EQ(progress.phase, ReloadPhase::Failed);
+        EXPECT_EQ(root.content().get<TechDatabase>(), before->get<TechDatabase>().owner());
+        EXPECT_EQ(root.assets_generation(), before->generation().publication);
+        auto mutation = root.configuration();
+        ASSERT_TRUE(mutation) << mutation.error().what();
+        EXPECT_EQ((*mutation)->get("reloadConflictProbe"), Json(1));
+
+        // The independent configuration change stays committed; a later reload
+        // with a stable revision publishes the mod changes.
+        ASSERT_TRUE(root.reload_changed({}));
+        auto after = root.content().get<TechDatabase>();
+        ASSERT_TRUE(after);
+        auto tech = (*after)->require_tech("root-isolation");
+        ASSERT_TRUE(tech);
+        EXPECT_EQ(*tech->get().description, "after");
+        EXPECT_NE(root.content().get<TechDatabase>(), before->get<TechDatabase>().owner());
+        validator.disconnect();
+    });
+
 const GameTestRegistration STORED_FUNCTION_DUPLICATE(
     "StoredFunctionCatalog", "DuplicateWinsBeforeDescriptorParsing", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());

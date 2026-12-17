@@ -2,10 +2,17 @@
 
 import std;
 import star.memory;
+import star.performance;
 
 namespace Star {
 
+static inline void count_allocation() noexcept {
+    if (Performance::enabled) [[unlikely]]
+        ++Performance::allocations;
+}
+
 static void* reallocate(void* ptr, std::size_t size) noexcept {
+    count_allocation();
     // A migrated allocation may be this thread's first allocator operation.
     auto heap = mi_theap_get_default();
     return heap ? mi_theap_realloc(heap, ptr, size) : nullptr;
@@ -24,6 +31,8 @@ bool MemoryAllocation::resize(std::size_t size) noexcept {
         return true;
     }
     auto previous = bytes_.release();
+    if (!previous)
+        count_allocation();
     auto allocated = previous ? reallocate(previous, size) : mi_malloc(size);
     if (!allocated) {
         bytes_.reset(previous);
@@ -48,6 +57,7 @@ namespace {
 // Keep the engine's fail-fast policy without relying on mi_new's exception or
 // new-handler configuration. The nothrow overloads deliberately return null.
 void* require_allocation(void* ptr) noexcept {
+    Star::count_allocation();
     if (!ptr)
         std::terminate();
     return ptr;
@@ -65,10 +75,12 @@ void* operator new[](std::size_t size) {
 }
 
 void* operator new(std::size_t size, std::nothrow_t const&) noexcept {
+    Star::count_allocation();
     return mi_malloc(size);
 }
 
 void* operator new[](std::size_t size, std::nothrow_t const&) noexcept {
+    Star::count_allocation();
     return mi_malloc(size);
 }
 
@@ -81,10 +93,12 @@ void* operator new[](std::size_t size, std::align_val_t alignment) {
 }
 
 void* operator new(std::size_t size, std::align_val_t alignment, std::nothrow_t const&) noexcept {
+    Star::count_allocation();
     return mi_malloc_aligned(size, static_cast<std::size_t>(alignment));
 }
 
 void* operator new[](std::size_t size, std::align_val_t alignment, std::nothrow_t const&) noexcept {
+    Star::count_allocation();
     return mi_malloc_aligned(size, static_cast<std::size_t>(alignment));
 }
 

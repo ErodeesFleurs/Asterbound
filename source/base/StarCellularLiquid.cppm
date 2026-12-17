@@ -1,5 +1,9 @@
 module;
 import std;
+import star.byte_array;
+import star.data_stream;
+import star.data_stream_devices;
+import star.data_stream_extra;
 import star.format;
 import star.optional;
 import star.list;
@@ -221,6 +225,11 @@ public:
     std::size_t active_cells() const;
     std::size_t active_cells(LiquidId const& liquid) const;
     bool is_active(Vec2I const& pos) const;
+
+    // Opaque checkpoint used by world replay. Mid-step caches are rejected.
+    [[nodiscard]] std::expected<ByteArray, StarException> capture_replay_state() const;
+    [[nodiscard]] std::expected<void, StarException>
+    restore_replay_state(ByteArray const& state);
 private:
     enum class Adjacency : std::uint8_t { Left, Right, Bottom, Top };
 
@@ -476,6 +485,210 @@ template <liquid_id_type LiquidId>
 std::size_t LiquidCellEngine<LiquidId>::active_cells(LiquidId const& liquid) const {
     auto entry = activeCells_.find(liquid);
     return entry == activeCells_.end() ? 0 : entry->second.size();
+}
+
+template <liquid_id_type LiquidId>
+std::expected<ByteArray, StarException>
+LiquidCellEngine<LiquidId>::capture_replay_state() const {
+    if (workingCells_ || !currentActiveCells_.empty())
+        return std::unexpected(
+            StarException("Liquid engine mid-step state cannot be captured for replay"));
+    DataStreamBuffer ds;
+    auto writeCount = [&](std::size_t count) -> std::expected<void, StarException> {
+        if (auto written = ds.write_vlq_u(count); !written)
+            return std::unexpected(std::move(written.error()));
+        return {};
+    };
+    auto writeQueues = [&](auto const& queues) -> std::expected<void, StarException> {
+        if (auto written = writeCount(queues.size()); !written)
+            return written;
+        for (auto const& [liquid, queue] : queues) {
+            if (auto written = ds.write(liquid); !written)
+                return std::unexpected(std::move(written.error()));
+            if (auto written = writeCount(queue.size()); !written)
+                return written;
+            for (auto const& position : queue) {
+                if (auto written = ds.write(position); !written)
+                    return std::unexpected(std::move(written.error()));
+            }
+        }
+        return {};
+    };
+    auto random = random_.capture_state();
+    for (auto word : random.data)
+        if (auto written = ds.write(word); !written)
+            return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(random.carry); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(random.index); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(step_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write_vlq_u(nextWorkingBucketCount_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(processingLimit_.has_value()); !written)
+        return std::unexpected(std::move(written.error()));
+    if (processingLimit_) {
+        if (auto written = ds.write(*processingLimit_); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    if (auto written = writeCount(noProcessingLimitRegions_.size()); !written)
+        return std::unexpected(std::move(written.error()));
+    for (auto const& region : noProcessingLimitRegions_) {
+        if (auto written = ds.write(region); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    if (auto written = writeQueues(activeCells_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = writeQueues(unlimitedActiveCells_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = writeCount(liquidTickDeltas_.size()); !written)
+        return std::unexpected(std::move(written.error()));
+    // Tick deltas are lookup-only; their hash iteration order is not state.
+    auto deltas = liquidTickDeltas_.pairs();
+    std::ranges::sort(deltas, {}, [](auto const& entry) { return entry.first; });
+    for (auto const& [liquid, delta] : deltas) {
+        if (auto written = ds.write(liquid); !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(delta); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    if (auto written = writeCount(nextActiveCells_.size()); !written)
+        return std::unexpected(std::move(written.error()));
+    for (auto const& position : nextActiveCells_) {
+        if (auto written = ds.write(position); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    return ds.take_data();
+}
+
+template <liquid_id_type LiquidId>
+std::expected<void, StarException>
+LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
+    DataStreamBuffer ds(state);
+    auto remaining = [&]() -> std::size_t {
+        auto position = ds.pos();
+        if (!position || *position > ds.size())
+            return 0;
+        return ds.size() - *position;
+    };
+    auto readCount = [&](std::size_t minimumBytes,
+                         std::uint64_t& count) -> std::expected<void, StarException> {
+        if (auto read = ds.read_vlq_u(count); !read)
+            return std::unexpected(std::move(read.error()));
+        if (minimumBytes && count > remaining() / minimumBytes)
+            return std::unexpected(StarException("Liquid checkpoint count exceeds its data"));
+        if (count > std::numeric_limits<std::size_t>::max())
+            return std::unexpected(StarException("Liquid checkpoint count is too large"));
+        return {};
+    };
+    RandomSourceState random;
+    for (auto& word : random.data)
+        if (auto read = ds.read(word); !read)
+            return std::unexpected(std::move(read.error()));
+    if (auto read = ds.read(random.carry); !read)
+        return std::unexpected(std::move(read.error()));
+    if (auto read = ds.read(random.index); !read)
+        return std::unexpected(std::move(read.error()));
+    std::uint64_t step = 0;
+    if (auto read = ds.read(step); !read)
+        return std::unexpected(std::move(read.error()));
+    std::uint64_t bucketCount = 0;
+    if (auto read = ds.read_vlq_u(bucketCount); !read)
+        return std::unexpected(std::move(read.error()));
+    if (bucketCount > std::numeric_limits<std::size_t>::max())
+        return std::unexpected(StarException("Liquid checkpoint bucket count is too large"));
+    bool hasLimit = false;
+    if (auto read = ds.read(hasLimit); !read)
+        return std::unexpected(std::move(read.error()));
+    std::optional<unsigned> processingLimit;
+    if (hasLimit) {
+        unsigned value = 0;
+        if (auto read = ds.read(value); !read)
+            return std::unexpected(std::move(read.error()));
+        processingLimit = value;
+    }
+    std::uint64_t regionCount = 0;
+    if (auto read = readCount(sizeof(int) * 4, regionCount); !read)
+        return read;
+    List<RectI> regions;
+    regions.reserve(static_cast<std::size_t>(regionCount));
+    for (std::uint64_t i = 0; i < regionCount; ++i) {
+        RectI region;
+        if (auto read = ds.read(region); !read)
+            return std::unexpected(std::move(read.error()));
+        regions.push_back(region);
+    }
+    ActiveQueues activeCells;
+    auto readQueues = [&](auto& queues) -> std::expected<void, StarException> {
+        std::uint64_t liquidCount = 0;
+        if (auto read = readCount(1, liquidCount); !read)
+            return read;
+        for (std::uint64_t i = 0; i < liquidCount; ++i) {
+            LiquidId liquid;
+            if (auto read = ds.read(liquid); !read)
+                return std::unexpected(std::move(read.error()));
+            std::uint64_t positionCount = 0;
+            if (auto read = readCount(sizeof(int) * 2, positionCount); !read)
+                return read;
+            auto& queue = queues[liquid];
+            for (std::uint64_t j = 0; j < positionCount; ++j) {
+                Vec2I position;
+                if (auto read = ds.read(position); !read)
+                    return std::unexpected(std::move(read.error()));
+                queue.add(position);
+            }
+        }
+        return {};
+    };
+    ActiveQueues unlimitedActiveCells;
+    if (auto read = readQueues(activeCells); !read)
+        return read;
+    if (auto read = readQueues(unlimitedActiveCells); !read)
+        return read;
+    std::uint64_t deltaCount = 0;
+    if (auto read = readCount(sizeof(LiquidId) + sizeof(unsigned), deltaCount); !read)
+        return read;
+    StableHashMap<LiquidId, unsigned, ValueHash<LiquidId>, std::equal_to<LiquidId>,
+                  BlockAllocator<std::pair<LiquidId const, unsigned>, 4096>>
+        deltas;
+    for (std::uint64_t i = 0; i < deltaCount; ++i) {
+        LiquidId liquid;
+        if (auto read = ds.read(liquid); !read)
+            return std::unexpected(std::move(read.error()));
+        unsigned delta = 0;
+        if (auto read = ds.read(delta); !read)
+            return std::unexpected(std::move(read.error()));
+        deltas[liquid] = delta;
+    }
+    std::uint64_t nextCount = 0;
+    if (auto read = readCount(sizeof(int) * 2, nextCount); !read)
+        return read;
+    HashSet<Vec2I> nextActive;
+    nextActive.reserve(static_cast<std::size_t>(nextCount));
+    for (std::uint64_t i = 0; i < nextCount; ++i) {
+        Vec2I position;
+        if (auto read = ds.read(position); !read)
+            return std::unexpected(std::move(read.error()));
+        nextActive.add(position);
+    }
+    auto ended = ds.at_end();
+    if (!ended)
+        return std::unexpected(std::move(ended.error()));
+    if (!*ended)
+        return std::unexpected(StarException("Liquid checkpoint has trailing bytes"));
+    random_.restore_state(random);
+    step_ = step;
+    nextWorkingBucketCount_ = static_cast<std::size_t>(bucketCount);
+    processingLimit_ = processingLimit;
+    noProcessingLimitRegions_ = std::move(regions);
+    activeCells_ = std::move(activeCells);
+    unlimitedActiveCells_ = std::move(unlimitedActiveCells);
+    liquidTickDeltas_ = std::move(deltas);
+    nextActiveCells_ = std::move(nextActive);
+    workingCells_.reset();
+    currentActiveCells_.clear();
+    return {};
 }
 
 template <liquid_id_type LiquidId>

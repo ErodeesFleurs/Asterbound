@@ -111,6 +111,14 @@ import star.world_tiles;
 
 namespace Star {
 
+std::uint64_t WorldReplayAccess::publication(WorldServer const& world) {
+    return world.services().content.publication();
+}
+
+bool WorldReplayAccess::spawning_enabled(WorldServer const& world) {
+    return world.spawner_ && world.spawner_->active();
+}
+
 extern std::expected<EnumMap<WorldServerFidelity>, StarException> const
     WORLD_SERVER_FIDELITY_NAMES =
         EnumMap<WorldServerFidelity>::create({{WorldServerFidelity::Minimum, "minimum"},

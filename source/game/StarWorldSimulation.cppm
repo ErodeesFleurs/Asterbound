@@ -31,6 +31,17 @@ public:
 
     void schedule(float delay, WorldAction action);
     void clear();
+    [[nodiscard]] bool has_pending_timers() const noexcept {
+        return !timers_.empty();
+    }
+    // Observations in declaration order; callbacks themselves are not serializable.
+    [[nodiscard]] std::vector<float> timer_remaining() const {
+        std::vector<float> remaining;
+        remaining.reserve(timers_.size());
+        for (auto const& timer : timers_)
+            remaining.push_back(timer.remaining);
+        return remaining;
+    }
 
     // Step and interpolation are visible to callbacks. Detach the entire
     // due batch first: reentrant scheduling is for a later tick, and changing

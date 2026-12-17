@@ -1,4 +1,5 @@
 import std;
+import star.performance;
 import star.algorithm;
 import star.byte_array;
 import star.compression;
@@ -336,6 +337,7 @@ bool TcpPacketSocket::supports_prepared_send() const noexcept {
 
 std::expected<PreparedPacketBatch, StarException>
 TcpPacketSocket::prepare_packets(PacketList packets) {
+    Performance::Span span(Performance::Metric::Encode);
     bool streaming = compression_stream_enabled();
     auto grouping = streaming ? PacketGrouping::Single : PacketGrouping::TypeAndCompression;
     return prepare_packet_batch(std::move(packets), grouping, streaming, net_rules(),
@@ -344,6 +346,7 @@ TcpPacketSocket::prepare_packets(PacketList packets) {
 
 std::expected<void, StarException>
 TcpPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool encodeStreamNow) {
+    Performance::Span span(Performance::Metric::Compress);
     if (batch.groups.empty())
         return {};
     auto firstPlain = outputBuffer_.size();
@@ -681,6 +684,7 @@ bool P2PPacketSocket::supports_prepared_send() const noexcept {
 
 std::expected<PreparedPacketBatch, StarException>
 P2PPacketSocket::prepare_packets(PacketList packets) {
+    Performance::Span span(Performance::Metric::Encode);
     bool streaming = compression_stream_enabled();
     auto grouping = streaming ? PacketGrouping::Type : PacketGrouping::TypeAndCompression;
     return prepare_packet_batch(std::move(packets), grouping, streaming, net_rules(),
@@ -689,6 +693,7 @@ P2PPacketSocket::prepare_packets(PacketList packets) {
 
 std::expected<void, StarException>
 P2PPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool) {
+    Performance::Span span(Performance::Metric::Compress);
     if (batch.groups.empty())
         return {};
     auto first = outputMessages_.size();

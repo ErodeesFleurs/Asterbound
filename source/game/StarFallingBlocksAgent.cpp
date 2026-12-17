@@ -1,5 +1,9 @@
 import std;
 import star.assets;
+import star.byte_array;
+import star.data_stream;
+import star.data_stream_devices;
+import star.data_stream_extra;
 import star.falling_blocks_agent;
 import star.format;
 import star.json;
@@ -170,6 +174,135 @@ void FallingBlocksAgent::visit_region(RectI const& region) {
     for (std::int64_t x = region.x_min() - (region.x_min() != COORD_MIN); x <= region.x_max(); ++x)
         for (std::int64_t y = region.y_min(); y <= region.y_max(); ++y)
             pending_.add({static_cast<int>(x), static_cast<int>(y)});
+}
+
+std::expected<ByteArray, StarException> FallingBlocksAgent::capture_replay_state() const {
+    DataStreamBuffer ds;
+    auto writePositions = [&](List<Vec2I> const& positions,
+                              auto const& writeElement) -> std::expected<void, StarException> {
+        if (auto count = ds.write_vlq_u(positions.size()); !count)
+            return std::unexpected(std::move(count.error()));
+        for (auto const& position : positions) {
+            if (auto written = writeElement(position); !written)
+                return std::unexpected(std::move(written.error()));
+        }
+        return {};
+    };
+    auto state = random_.capture_state();
+    for (auto word : state.data)
+        if (auto written = ds.write(word); !written)
+            return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(state.carry); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(state.index); !written)
+        return std::unexpected(std::move(written.error()));
+    auto writeSet = [&](HashSet<Vec2I> const& values) -> std::expected<void, StarException> {
+        if (auto count = ds.write_vlq_u(values.size()); !count)
+            return std::unexpected(std::move(count.error()));
+        for (auto const& position : values) {
+            if (auto written = ds.write(position); !written)
+                return std::unexpected(std::move(written.error()));
+        }
+        return {};
+    };
+    if (auto written = writeSet(pending_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = writeSet(nextWave_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = writePositions(positions_, [&](Vec2I const& position) {
+            return ds.write(position);
+        });
+        !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write_vlq_u(cursor_); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write(preferLeft_.has_value()); !written)
+        return std::unexpected(std::move(written.error()));
+    if (preferLeft_) {
+        if (auto written = ds.write(*preferLeft_); !written)
+            return std::unexpected(std::move(written.error()));
+    }
+    return ds.take_data();
+}
+
+std::expected<void, StarException>
+FallingBlocksAgent::restore_replay_state(ByteArray const& state) {
+    DataStreamBuffer ds(state);
+    RandomSourceState randomState;
+    for (auto& word : randomState.data)
+        if (auto read = ds.read(word); !read)
+            return std::unexpected(std::move(read.error()));
+    if (auto read = ds.read(randomState.carry); !read)
+        return std::unexpected(std::move(read.error()));
+    if (auto read = ds.read(randomState.index); !read)
+        return std::unexpected(std::move(read.error()));
+    auto readSet = [&](HashSet<Vec2I>& target) -> std::expected<void, StarException> {
+        std::uint64_t count = 0;
+        if (auto readCount = ds.read_vlq_u(count); !readCount)
+            return std::unexpected(std::move(readCount.error()));
+        auto position = ds.pos();
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        auto remaining = ds.size() - *position;
+        if (count > remaining / (sizeof(int) * 2))
+            return std::unexpected(StarException("Falling blocks checkpoint is malformed"));
+        HashSet<Vec2I> parsed;
+        parsed.reserve(static_cast<std::size_t>(count));
+        for (std::uint64_t i = 0; i < count; ++i) {
+            Vec2I position;
+            if (auto read = ds.read(position); !read)
+                return std::unexpected(std::move(read.error()));
+            parsed.add(position);
+        }
+        target = std::move(parsed);
+        return {};
+    };
+    HashSet<Vec2I> pending;
+    HashSet<Vec2I> nextWave;
+    if (auto read = readSet(pending); !read)
+        return read;
+    if (auto read = readSet(nextWave); !read)
+        return read;
+    std::uint64_t positionCount = 0;
+    if (auto read = ds.read_vlq_u(positionCount); !read)
+        return std::unexpected(std::move(read.error()));
+    if (positionCount > ds.size() / (sizeof(int) * 2))
+        return std::unexpected(StarException("Falling blocks checkpoint is malformed"));
+    List<Vec2I> positions;
+    positions.reserve(static_cast<std::size_t>(positionCount));
+    for (std::uint64_t i = 0; i < positionCount; ++i) {
+        Vec2I position;
+        if (auto read = ds.read(position); !read)
+            return std::unexpected(std::move(read.error()));
+        positions.push_back(position);
+    }
+    std::uint64_t cursor = 0;
+    if (auto read = ds.read_vlq_u(cursor); !read)
+        return std::unexpected(std::move(read.error()));
+    if (cursor > positions.size())
+        return std::unexpected(StarException("Falling blocks checkpoint cursor is invalid"));
+    bool hasPreference = false;
+    if (auto read = ds.read(hasPreference); !read)
+        return std::unexpected(std::move(read.error()));
+    std::optional<bool> preferLeft;
+    if (hasPreference) {
+        bool value = false;
+        if (auto read = ds.read(value); !read)
+            return std::unexpected(std::move(read.error()));
+        preferLeft = value;
+    }
+    auto ended = ds.at_end();
+    if (!ended)
+        return std::unexpected(std::move(ended.error()));
+    if (!*ended)
+        return std::unexpected(StarException("Falling blocks checkpoint has trailing bytes"));
+    random_.restore_state(randomState);
+    pending_ = std::move(pending);
+    nextWave_ = std::move(nextWave);
+    positions_ = std::move(positions);
+    cursor_ = static_cast<std::size_t>(cursor);
+    preferLeft_ = preferLeft;
+    return {};
 }
 
 }  // namespace Star

@@ -1,5 +1,6 @@
 import std;
 import star.execution;
+import star.performance;
 import star.format;
 import star.string;
 import star.unique_function;
@@ -244,6 +245,10 @@ std::uint64_t ExecutionScope::submit_(std::shared_ptr<State> state, ExecutionWor
             ExecutionTrace trace{id, std::this_thread::get_id(),
                                  std::chrono::duration_cast<Nanoseconds>(started - submitted),
                                  std::chrono::duration_cast<Nanoseconds>(Clock::now() - started)};
+            if (Performance::enabled) {
+                Performance::duration(Performance::Metric::Queue, submitted, started, id);
+                Performance::record({Performance::Metric::Work, started, trace.elapsed.count(), id});
+            }
             if (receiver)
                 (void)receiver(trace, result);
             receiver = nullptr;
@@ -260,6 +265,7 @@ void ExecutionScope::request_stop() const {
 }
 
 std::expected<void, StarException> ExecutionScope::join() const {
+    Performance::Span span(Performance::Metric::Join);
     std::unique_lock lock(state_->tree->mutex);
     if (state_->stats.pending &&
         (state_->scheduler.is_current() || StopContext::contains(state_->scheduler)))

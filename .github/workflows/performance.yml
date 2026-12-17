@@ -1,0 +1,248 @@
+name: Performance regression
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Paired asset-free performance and determinism gate. Owned game assets are
+# never downloaded, configured or uploaded. Fork PRs receive no secrets and use
+# the normal read-only pull_request token; history is only saved from the
+# default branch of this repository.
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Optional baseline commit (40 hex); defaults to HEAD^
+        required: false
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'source/**'
+      - 'assets/**'
+      - 'cmake/**'
+      - 'triplets/**'
+      - 'ports/**'
+      - 'scripts/ci/**'
+      - 'flake.lock'
+      - 'flake.nix'
+      - 'nix/**'
+      - 'version.json'
+      - '.github/workflows/performance.yml'
+  pull_request:
+    branches:
+      - '**'
+    paths:
+      - 'source/**'
+      - 'assets/**'
+      - 'cmake/**'
+      - 'triplets/**'
+      - 'ports/**'
+      - 'scripts/ci/**'
+      - 'flake.lock'
+      - 'flake.nix'
+      - 'nix/**'
+      - 'version.json'
+      - '.github/workflows/performance.yml'
+
+env:
+  PERF_OUT: ${{ github.workspace }}/build/perf
+  PERF_HISTORY_ARTIFACT: Performance-History-linux-x64
+
+jobs:
+  paired:
+    name: Paired performance and determinism gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@ba0dd844c9180cbf77aa72a116d6fbc515d0e87b
+        with:
+          install_url: https://releases.nixos.org/nix/nix-2.35.0/install
+          extra_nix_config: |
+            keep-outputs = true
+            keep-derivations = true
+
+      - name: Validate performance comparison scripts
+        run: python3 scripts/ci/smoke-performance-regression.py
+
+      - name: Resolve paired revisions
+        id: revisions
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DISPATCH_BASE: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ github.sha }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="$PR_BASE"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$DISPATCH_BASE" ]; then
+            BASE="$DISPATCH_BASE"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            BASE="$PUSH_BEFORE"
+          else
+            BASE="$(git rev-parse "$HEAD_SHA^")"
+          fi
+          if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Unsupported baseline SHA: $BASE" >&2
+            exit 2
+          fi
+          if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Unsupported candidate SHA: $HEAD_SHA" >&2
+            exit 2
+          fi
+          if ! git cat-file -e "$BASE^{commit}"; then
+            echo "Baseline commit is not available in the checkout: $BASE" >&2
+            exit 2
+          fi
+          rm -rf "${RUNNER_TEMP}/perf-base-src"
+          mkdir -p "${RUNNER_TEMP}/perf-base-src"
+          git archive --format=tar "$BASE" | tar -xf - -C "${RUNNER_TEMP}/perf-base-src"
+          echo "base_sha=$BASE" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "Paired $(echo "$BASE" | cut -c1-12) -> $(echo "$HEAD_SHA" | cut -c1-12)"
+
+      - name: Build candidate benchmarks and determinism tests
+        env:
+          HEAD_SHA: ${{ steps.revisions.outputs.head_sha }}
+        run: |
+          env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GITHUB_TOKEN -u GH_TOKEN -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_PATH \
+            nix develop .#default --command python3 scripts/ci/build-performance-revision.py \
+            --source "$GITHUB_WORKSPACE/source" \
+            --build "$PERF_OUT/build-head" \
+            --output "$PERF_OUT/bin/head" \
+            --revision "$HEAD_SHA"
+
+      - name: Build baseline benchmarks
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.base_sha }}
+          BASE_SOURCE: ${{ runner.temp }}/perf-base-src
+        run: |
+          env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GITHUB_TOKEN -u GH_TOKEN -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_PATH \
+            nix develop "path:$BASE_SOURCE#default" --command python3 \
+            "$GITHUB_WORKSPACE/scripts/ci/build-performance-revision.py" \
+            --source "$BASE_SOURCE/source" \
+            --build "$PERF_OUT/build-base" \
+            --output "$PERF_OUT/bin/base" \
+            --revision "$BASE_SHA" --targets core_benchmarks worker_benchmarks
+
+      - name: Determinism gate (simulation differential and boundary tests)
+        env:
+          GAME_TESTS: ${{ github.workspace }}/build/perf/bin/head/game_tests
+          BOUNDARY_TESTS: ${{ github.workspace }}/build/perf/bin/head/simulation_boundary_tests
+        run: |
+          env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GITHUB_TOKEN -u GH_TOKEN -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_PATH \
+            nix develop .#default --command python3 scripts/ci/run-determinism-gate.py \
+            --game-tests "$GAME_TESTS" \
+            --simulation-boundary-tests "$BOUNDARY_TESTS" \
+            --out-dir "$PERF_OUT/determinism" \
+            --seed 4807
+
+      - name: Download prior performance history artifact
+        id: history-download
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          github.event.repository.fork == false
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          HISTORY_BRANCH: ${{ github.event.repository.default_branch }}
+          HISTORY_ARTIFACT: ${{ env.PERF_HISTORY_ARTIFACT }}
+        run: |
+          python3 scripts/ci/performance-regression.py history-fetch \
+            --output "$PERF_OUT/history.json" \
+            --workflow performance.yml \
+            --branch "$HISTORY_BRANCH" \
+            --artifact-name "$HISTORY_ARTIFACT"
+
+      - name: Measure paired performance
+        id: measure
+        env:
+          BASE_SHA: ${{ steps.revisions.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.revisions.outputs.head_sha }}
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          args=(
+            run
+            --base-bin "$PERF_OUT/bin/base"
+            --head-bin "$PERF_OUT/bin/head"
+            --base-sha "$BASE_SHA"
+            --head-sha "$HEAD_SHA"
+            --out "$PERF_OUT"
+          )
+          if [ -f "$PERF_OUT/history.json" ]; then
+            args+=(--history "$PERF_OUT/history.json")
+          fi
+          env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u GITHUB_TOKEN -u GH_TOKEN -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_PATH \
+            nix develop .#default --command python3 scripts/ci/performance-regression.py "${args[@]}"
+
+      - name: Merge performance history artifact
+        id: history-merge
+        if: >-
+          !cancelled() &&
+          github.event_name != 'pull_request' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          github.event.repository.fork == false
+        run: |
+          set -euo pipefail
+          if [ ! -f "$PERF_OUT/report.json" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "No performance report was produced; history was not updated."
+            exit 0
+          fi
+          args=(history-merge --report "$PERF_OUT/report.json"
+            --output "$PERF_OUT/history-artifact/history.json")
+          if [ -f "$PERF_OUT/history.json" ]; then
+            args+=(--history "$PERF_OUT/history.json")
+          fi
+          python3 scripts/ci/performance-regression.py "${args[@]}"
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload performance history artifact
+        if: ${{ steps.history-merge.outputs.available == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ env.PERF_HISTORY_ARTIFACT }}
+          path: build/perf/history-artifact/history.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Write performance summary
+        if: always()
+        run: |
+          if [ -f "$PERF_OUT/summary.md" ]; then
+            cat "$PERF_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload performance report and diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Performance-Report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/perf/report.json
+            build/perf/summary.md
+            build/perf/manifest.json
+            build/perf/determinism/
+            build/perf/raw/*.json
+            build/perf/raw/*.log
+          if-no-files-found: ignore
+          retention-days: 14

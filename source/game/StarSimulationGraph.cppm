@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.game_types;
+import star.performance;
 
 namespace Star {
 
@@ -84,9 +85,28 @@ struct TickTrace {
 // upstream allocator and are released on every exit, including failed ticks.
 class TickArena {
     alignas(EntityId) std::array<std::byte, 64 * sizeof(EntityId)> buffer_;
-    std::pmr::monotonic_buffer_resource arena_{buffer_.data(), buffer_.size()};
+    // The monotonic arena retains every spill block until its destruction.
+    struct Spill final : std::pmr::memory_resource {
+        using Address = decltype(std::declval<std::pmr::memory_resource&>().allocate(1));
+        std::pmr::memory_resource& upstream = *std::pmr::get_default_resource();
+        std::size_t bytes = 0;
+        Address do_allocate(std::size_t size, std::size_t alignment) override {
+            bytes += size;
+            return upstream.allocate(size, alignment);
+        }
+        void do_deallocate(Address data, std::size_t size, std::size_t alignment) override {
+            upstream.deallocate(data, size, alignment);
+        }
+        bool do_is_equal(std::pmr::memory_resource const& other) const noexcept override {
+            return this == &other;
+        }
+    } spill_;
+    std::pmr::monotonic_buffer_resource arena_{buffer_.data(), buffer_.size(), &spill_};
 public:
     std::pmr::vector<EntityId> removals{&arena_};
+    std::size_t peak_bytes() const noexcept {
+        return buffer_.size() + spill_.bytes;
+    }
 };
 
 struct TickContext {
@@ -101,11 +121,25 @@ struct TickContext {
 
 class SimulationExecutor final {
 public:
+    static inline thread_local std::function<void(TickTrace const&, TickPhase)> phaseObserver;
     template <typename Run>
     [[nodiscard]] std::expected<void, StarException> execute(SimulationGraph const& graph,
                                                              TickContext& tick, Run&& run) {
         using Clock = std::chrono::steady_clock;
-        auto start = Clock::now();
+        using M = Performance::Metric;
+        static_assert(unsigned(M::Finish) - unsigned(M::Timers) + 1 == SimulationGraph::COUNT);
+        auto const allocations = Performance::enabled ? Performance::allocations : 0;
+        auto const begin = Clock::now();
+        auto start = begin;
+        auto finish = [&](Clock::time_point end) {
+            last_ = tick.trace;
+            if (Performance::enabled) {
+                auto count = Performance::allocations - allocations;
+                Performance::duration(M::Tick, begin, end, last_.step);
+                Performance::counter(M::Allocations, count, last_.step);
+                Performance::counter(M::ScratchBytes, tick.scratch.peak_bytes(), last_.step);
+            }
+        };
         for (std::size_t i = 0; i < graph.size; ++i) {
             auto phase = graph.order[i];
             auto result = run(phase);
@@ -113,16 +147,19 @@ public:
             tick.trace.elapsed[std::size_t(phase)] =
                 std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
             tick.trace.executed |= SimulationGraph::bit(phase);
-            if (!result) {
+            if (!result)
                 tick.trace.failed = phase;
-                last_ = tick.trace;
+            Performance::duration(M(unsigned(M::Timers) + unsigned(phase)), start, end,
+                                  tick.trace.step);
+            if (phaseObserver)
+                phaseObserver(tick.trace, phase);
+            if (!result || tick.trace.interrupted) {
+                finish(end);
                 return result;
             }
-            if (tick.trace.interrupted)
-                break;
-            start = end;
+            start = phaseObserver ? Clock::now() : end;
         }
-        last_ = tick.trace;
+        finish(start);
         return {};
     }
     TickTrace last_tick() const noexcept {

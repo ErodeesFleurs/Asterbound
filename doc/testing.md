@@ -1180,6 +1180,46 @@ GUI cases require a real display.
 Executable targets remain separate; `star.benchmark_runner` shares CLI/reporting
 and benchmark lifetime management, not Root/GUI ownership or workload timing.
 
+### Simulation traces and offline replay
+
+Set `ASTERBOUND_TRACE` to a fresh writable JSON path for one process. On normal
+exit, open the trace in Perfetto. The `summary` object reports nearest-rank
+P50/P95/P99 and maxima over the retained samples, not the full run. Check
+`overwritten` and `dropped_threads` before interpreting a trace: only the last
+8,192 events per thread and the first 256 threads are retained. Allocation
+counts cover the tick thread, and scratch bytes include the inline buffer and
+retained spill blocks. Leave tracing off for comparative benchmarks.
+
+Build the `world_replay` target with benchmarks enabled. Use a private boot
+configuration and trusted recordings only: replay runs world scripts. To record
+a new isolated world and verify it in another process:
+
+```sh
+world_replay -bootconfig "$BOOT" -record "$TMP/run.replay" -steps 60
+ASTERBOUND_TRACE="$TMP/run.json" world_replay -bootconfig "$BOOT" -replay "$TMP/run.replay"
+```
+
+Add `-world /path/to/offline-copy.world` when recording to start from a saved
+world instead. The input is read into memory. Use the same build, assets and
+configuration for both commands. This is an offline simulation check, not a
+capture of an already running multiplayer session.
+
+### Opt-in stress scenarios
+
+Run `stress_benchmarks -bootconfig "$BOOT" --benchmark_filter='^Stress/'`
+with an isolated profile. For a small run use
+`'^Stress/(Save/ConcurrentWorlds/1|Network/Clients/4|Liquid/Cells/4096)/'`.
+Use `'^Stress/Liquid/(Serial|Cells)/(32768|65536)/'` to compare serial and
+production scheduling at equal scale. The timed update excludes activation
+and worker startup; both modes check the final state against a serial run.
+Compare a given scenario only against the same scale and mode. `SlowPeer`
+and `Congestion` temporarily withhold writes on real loopback connections;
+the final drain verifies delivery outside the timed region. `ConcurrentWorlds`
+times concurrent sync and checks the committed files before closing the worlds.
+The `Performance regression` workflow instead runs asset-free simulation
+differentials and paired core/worker benchmarks. Full world replay needs
+owned assets and is not run on public CI.
+
 ### Catalog and filters
 
 For recorded runs, append `--benchmark_repetitions=7 --benchmark_out=<name>.json

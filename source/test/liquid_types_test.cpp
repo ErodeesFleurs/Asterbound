@@ -828,6 +828,256 @@ const GameTestRegistration TILE_SECTOR_PERSISTENCE(
         ASSERT_TRUE(restored) << restored.error().what();
         expectBytes(*restored, closed, "reopen");
     });
+
+// Real file IO with targeted one-shot faults; every read, decompression, database
+// transaction and recovery step still uses the production WorldStorage path.
+struct StorageFaultFile : File {
+    using File::File;
+
+    bool failNextRead = false;
+    bool failNextWriteAbsolute = false;
+
+    [[nodiscard]] std::expected<std::size_t, StarException>
+    read(std::span<char> data) override {
+        if (failNextRead) {
+            failNextRead = false;
+            return std::unexpected(IOException("Injected storage read failure"));
+        }
+        return File::read(data);
+    }
+
+    [[nodiscard]] std::expected<std::size_t, StarException>
+    read_absolute(StreamOffset position, std::span<char> data) override {
+        if (failNextRead) {
+            failNextRead = false;
+            return std::unexpected(IOException("Injected storage read failure"));
+        }
+        return File::read_absolute(position, data);
+    }
+
+    [[nodiscard]] std::expected<std::size_t, StarException>
+    write_absolute(StreamOffset position, std::span<char const> data) override {
+        if (failNextWriteAbsolute) {
+            failNextWriteAbsolute = false;
+            return std::unexpected(IOException("Injected storage block write failure"));
+        }
+        return File::write_absolute(position, data);
+    }
+};
+
+std::unique_ptr<StorageFaultFile> open_storage_fault_file(String const& path) {
+    auto device = std::make_unique<StorageFaultFile>(path);
+    auto opened = device->open(IOMode::ReadWrite);
+    if (!opened) {
+        ADD_FAILURE() << opened.error().what();
+        return {};
+    }
+    return device;
+}
+
+const GameTestRegistration STORAGE_FAULT_RECOVERY(
+    "WorldStoragePersistence", "ReadDecompressWriteFaultsRollbackAndReopen",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        WorldServices services(root);
+        constexpr Vec2U SIZE{500, 160};
+        WorldStorage::Sector const sector{1, 0};
+
+        auto worldFile = File::ephemeral_file(root.random());
+        ASSERT_TRUE(worldFile) << worldFile.error().what();
+        auto world = WorldServer::create(root, SIZE, std::move(*worldFile));
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto generator = std::make_shared<WorldGenerator>(**world);
+
+        auto file = File::temporary_file(root.random());
+        ASSERT_TRUE(file) << file.error().what();
+        auto path = (*file)->file_name();
+        ASSERT_TRUE((*file)->close());
+        auto removeFile = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
+
+        {
+            auto device = open_storage_fault_file(path);
+            ASSERT_TRUE(device);
+            auto created = WorldStorage::create(services, SIZE, std::move(device), generator);
+            ASSERT_TRUE(created) << created.error().what();
+            auto storage = std::move(*created);
+            auto close = make_scope_exit([&] { EXPECT_TRUE(storage->close()); });
+            ASSERT_TRUE(storage->load_sector(sector));
+            auto tiles = storage->tile_array()->sector_array(sector);
+            ASSERT_TRUE(tiles);
+            tiles->get()(0, 0).dungeonId = 11;
+            ASSERT_TRUE(storage->sync());
+        }
+
+        // A failed read during database open reports the error without damaging
+        // the already committed file.
+        {
+            auto device = open_storage_fault_file(path);
+            ASSERT_TRUE(device);
+            device->failNextRead = true;
+            auto failed = WorldStorage::create(services, std::move(device), generator);
+            ASSERT_FALSE(failed);
+            EXPECT_NE(std::string_view(failed.error().what())
+                          .find("Injected storage read failure"),
+                      std::string_view::npos);
+        }
+
+        // A write fault during sync must rollback and close the transaction; the
+        // previous committed tile remains readable after reopening.
+        {
+            auto device = open_storage_fault_file(path);
+            ASSERT_TRUE(device);
+            auto& fault = *device;
+            auto opened = WorldStorage::create(services, std::move(device), generator);
+            ASSERT_TRUE(opened) << opened.error().what();
+            auto storage = std::move(*opened);
+            ASSERT_TRUE(storage->load_sector(sector));
+            auto tiles = storage->tile_array()->sector_array(sector);
+            ASSERT_TRUE(tiles);
+            ASSERT_EQ(tiles->get()(0, 0).dungeonId, 11);
+            tiles->get()(0, 0).dungeonId = 22;
+            fault.failNextWriteAbsolute = true;
+            auto synced = storage->sync();
+            ASSERT_FALSE(synced);
+            EXPECT_NE(std::string_view(synced.error().what())
+                          .find("Injected storage block write failure"),
+                      std::string_view::npos);
+            EXPECT_TRUE(storage->close());
+        }
+        {
+            auto reopenedFile = File::open(path, IOMode::ReadWrite);
+            ASSERT_TRUE(reopenedFile) << reopenedFile.error().what();
+            auto opened = WorldStorage::create(services, std::move(*reopenedFile), generator);
+            ASSERT_TRUE(opened) << opened.error().what();
+            auto storage = std::move(*opened);
+            ASSERT_TRUE(storage->load_sector(sector));
+            auto tiles = storage->tile_array()->sector_array(sector);
+            ASSERT_TRUE(tiles);
+            EXPECT_EQ(tiles->get()(0, 0).dungeonId, 11);
+            tiles->get()(0, 0).dungeonId = 33;
+            ASSERT_TRUE(storage->sync());
+            ASSERT_TRUE(storage->close());
+        }
+
+        // Corrupt stored compressed tile data and verify demand load fails closed.
+        DataStreamBuffer keyStream;
+        ASSERT_TRUE(keyStream.cwrite<std::uint8_t>(1));
+        ASSERT_TRUE(keyStream.cwrite<std::uint16_t>(sector[0]));
+        ASSERT_TRUE(keyStream.cwrite<std::uint16_t>(sector[1]));
+        auto key = keyStream.take_data();
+        auto saved = WorldStorage::get_world_chunks_from_file(root.logger(), path);
+        ASSERT_TRUE(saved) << saved.error().what();
+        auto found = saved->find(key);
+        ASSERT_NE(found, saved->end());
+        ASSERT_TRUE(found->second);
+        auto intact = *found->second;
+        auto corruptWrite = WorldStorage::apply_world_chunks_update_to_file(
+            root.logger(), path, WorldChunks{{key, ByteArray::from_string("not compressed")}});
+        ASSERT_TRUE(corruptWrite) << corruptWrite.error().what();
+        {
+            auto corruptFile = File::open(path, IOMode::ReadWrite);
+            ASSERT_TRUE(corruptFile) << corruptFile.error().what();
+            auto corrupt = WorldStorage::create(services, std::move(*corruptFile), generator);
+            ASSERT_TRUE(corrupt) << corrupt.error().what();
+            EXPECT_FALSE((*corrupt)->load_sector(sector));
+            EXPECT_TRUE((*corrupt)->close());
+        }
+
+        // Repairing the stored chunk restores loading and the committed tile.
+        auto repair = WorldStorage::apply_world_chunks_update_to_file(
+            root.logger(), path, WorldChunks{{key, intact}});
+        ASSERT_TRUE(repair) << repair.error().what();
+        auto repairedFile = File::open(path, IOMode::ReadWrite);
+        ASSERT_TRUE(repairedFile) << repairedFile.error().what();
+        auto repaired = WorldStorage::create(services, std::move(*repairedFile), generator);
+        ASSERT_TRUE(repaired) << repaired.error().what();
+        ASSERT_TRUE((*repaired)->load_sector(sector));
+        auto restoredTiles = (*repaired)->tile_array()->sector_array(sector);
+        ASSERT_TRUE(restoredTiles);
+        EXPECT_EQ(restoredTiles->get()(0, 0).dungeonId, 33);
+        ASSERT_TRUE((*repaired)->close());
+    });
+
+const GameTestRegistration CLOSE_DRAINS_QUEUED_PREFETCH(
+    "WorldStoragePersistence", "CloseDrainsQueuedPrefetchDuringWorldShutdown",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        WorldServices services(root);
+        constexpr Vec2U SIZE{500, 160};
+        WorldStorage::Sector const active{1, 0}, pending{10, 0};
+
+        auto worldFile = File::ephemeral_file(root.random());
+        ASSERT_TRUE(worldFile) << worldFile.error().what();
+        auto world = WorldServer::create(root, SIZE, std::move(*worldFile));
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto generator = std::make_shared<WorldGenerator>(**world);
+
+        auto file = File::temporary_file(root.random());
+        ASSERT_TRUE(file) << file.error().what();
+        auto path = (*file)->file_name();
+        ASSERT_TRUE((*file)->close());
+        auto removeFile = make_scope_exit([&] { EXPECT_TRUE(File::remove(path)); });
+        auto device = open_storage_fault_file(path);
+        ASSERT_TRUE(device);
+        auto created = WorldStorage::create(services, SIZE, std::move(device), generator);
+        ASSERT_TRUE(created) << created.error().what();
+        auto storage = std::move(*created);
+        auto closeStorage = make_scope_exit([&] { EXPECT_TRUE(storage->close()); });
+
+        // Partially generate the front sector so a later prefetch loop skips it
+        // (it has a load level) while pre-reading the second queued sector.
+        ASSERT_TRUE(storage->queue_sector_activation(active));
+        ASSERT_TRUE(storage->generate_queue(1));
+        EXPECT_EQ(
+            storage->sector_generation_level(active).value_or(SectorGenerationLevel::None),
+            SectorGenerationLevel::BaseTiles);
+        ASSERT_NE(storage->sector_load_level(active), SectorLoadLevel::None);
+        EXPECT_EQ(
+            storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
+            SectorGenerationLevel::None);
+        ASSERT_TRUE(storage->queue_sector_activation(pending));
+        ASSERT_TRUE(storage->queue_sector_activation(active));
+
+        // Occupy both real IO workers so the speculative read remains queued.
+        auto io = services.execution.scheduler(ExecutionDomain::Io);
+        ASSERT_TRUE(io) << io.error().what();
+        ExecutionScope blockers(*io);
+        std::counting_semaphore<2> entered{0};
+        std::latch release{1};
+        for (unsigned i = 0; i != 2; ++i) {
+            blockers.submit([&](std::stop_token) -> ExecutionResult {
+                entered.release();
+                release.wait();
+                return ExecutionStatus::Succeeded;
+            });
+        }
+        auto unblock = make_scope_exit([&] {
+            release.count_down();
+            (void)blockers.join();
+        });
+        ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
+        ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
+
+        ASSERT_TRUE(storage->generate_queue(1));
+        EXPECT_EQ(
+            storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
+            SectorGenerationLevel::None);
+
+        std::latch started{1};
+        auto closed = std::async(std::launch::async, [&] {
+            started.count_down();
+            return storage->close();
+        });
+        started.wait();
+        EXPECT_EQ(closed.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+        unblock.release();
+        release.count_down();
+        EXPECT_TRUE(blockers.join());
+        auto result = closed.get();
+        EXPECT_TRUE(result) << result.error().what();
+    });
 }  // namespace
 
 const GameTestRegistration LIQUID_DEFAULT_VALUES(

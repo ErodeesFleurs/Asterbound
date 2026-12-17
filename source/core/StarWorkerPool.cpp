@@ -5,6 +5,7 @@ import star.format;
 import star.output_proxy;
 import star.thread;
 import star.worker_pool;
+import star.performance;
 import star.logging;
 
 namespace Star {
@@ -273,9 +274,19 @@ std::expected<void, StarException> WorkerPool::WorkerThread::run() {
     PoolCallbackScope callbacks(parent);
     std::unique_lock workLock(parent.workMutex_);
     for (;;) {
-        parent.workCondition_.wait(workLock, [&] {
-            return !parent.pendingWork_.empty() || stopToken.stop_requested();
-        });
+        if (parent.pendingWork_.empty()) {
+            auto const idle = Performance::enabled ? Performance::Clock::now()
+                                                   : Performance::Clock::time_point{};
+            parent.workCondition_.wait(workLock, [&] {
+                return !parent.pendingWork_.empty() || stopToken.stop_requested();
+            });
+            if (Performance::enabled) {
+                auto const awake = Performance::Clock::now();
+                Performance::duration(Performance::Metric::WorkerIdle, idle, awake);
+                if (!parent.pendingWork_.empty() && parent.published_ >= idle)
+                    Performance::duration(Performance::Metric::Wake, parent.published_, awake);
+            }
+        }
         if (stopToken.stop_requested())
             return {};
         {
@@ -297,8 +308,12 @@ std::expected<void, StarException> WorkerPool::WorkerThread::run() {
 void WorkerPool::queue_work_(QueuedWork work) {
     std::unique_lock workLock(workMutex_);
     if (acceptingWork_) {
+        // Running workers check the queue under this lock before sleeping.
+        // Each previously queued job already reserved a wakeup or a busy lane.
+        bool const notify = runningWorkers_ + pendingWork_.size() < workerThreads_.size();
         pendingWork_.push_back(std::move(work));
-        bool notify = !workerThreads_.empty();
+        if (notify && pendingWork_.size() == 1 && Performance::enabled) [[unlikely]]
+            published_ = Performance::Clock::now();
         workLock.unlock();
         if (notify)
             workCondition_.notify_one();

@@ -293,4 +293,48 @@ TEST(ExecutionScope, BorrowedPoolStopDeliversStoppedToQueuedReceiver) {
     EXPECT_EQ(scope.stats().stopped, 1u);
 }
 
+TEST(ExecutionScope, AncestorStopSkipsPendingDescendantsAndKeepsRunningFailure) {
+    ExecutionRuntime runtime("cancel-failure", 1);
+    auto scheduler = runtime.scheduler();
+    ASSERT_TRUE(scheduler);
+    ExecutionScope root(*scheduler);
+    auto child = root.child();
+    auto leaf = child.child();
+    std::latch running(1), release(1);
+    int skipped = 0;
+    root.submit([&](std::stop_token stop) -> ExecutionResult {
+        running.count_down();
+        release.wait();
+        EXPECT_TRUE(stop.stop_requested());
+        return std::unexpected(StarException("committed running failure"));
+    });
+    running.wait();
+    leaf.submit([&](std::stop_token) -> ExecutionResult {
+        ++skipped;
+        return ExecutionStatus::Succeeded;
+    });
+    root.request_stop();
+    release.count_down();
+    auto joined = root.join();
+    ASSERT_FALSE(joined);
+    EXPECT_EQ(joined.error().what(), StarException("committed running failure").what());
+    EXPECT_EQ(skipped, 0);
+    auto stats = root.stats();
+    EXPECT_EQ(stats.failed, 1u);
+    EXPECT_EQ(stats.stopped, 1u);
+    EXPECT_EQ(stats.pending, 0u);
+
+    bool rejected = false;
+    EXPECT_EQ(leaf.submit(
+                  [](std::stop_token) -> ExecutionResult {
+                      return ExecutionStatus::Succeeded;
+                  },
+                  [&](auto const&, auto const& outcome) {
+                      rejected = outcome == ExecutionStatus::Stopped;
+                  }),
+              0u);
+    EXPECT_TRUE(rejected);
+    ASSERT_TRUE(runtime.finish());
+}
+
 }  // namespace
