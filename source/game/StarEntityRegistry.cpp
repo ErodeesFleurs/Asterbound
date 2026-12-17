@@ -3,6 +3,7 @@ import star.entity;
 import star.entity_registry;
 import star.format;
 import star.game_types;
+import star.motion_storage;
 import star.simulation_boundary;
 
 namespace Star {
@@ -30,6 +31,7 @@ EntityRegistry::insert_(EntityId id, std::shared_ptr<Entity> owner) {
 
 std::shared_ptr<Entity> EntityRegistry::retire_(Slot& slot) {
     auto index = slot.handle.slot;
+    motion_.release_(slot.handle);
     slot.handle = {};
     if (borrowDepth_) {
         slot.next = std::exchange(retired_, index);

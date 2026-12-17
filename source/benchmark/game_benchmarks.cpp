@@ -6,6 +6,9 @@ import star.byte_array;
 import star.entity;
 import star.entity_map;
 import star.entity_registry;
+import star.motion_storage;
+import star.projectile;
+import star.movement_controller;
 import star.map;
 import star.client_context;
 import star.net_compatibility;
@@ -188,6 +191,107 @@ void benchmark_components(benchmark::State& state, BenchmarkSession& session, Co
     }
     state.SetItemsProcessed(state.iterations() * count);
     state.SetLabel(std::format("checksum={}; registration and shuffle untimed", expected));
+}
+
+// Read identical physical columns in all layouts. Only the projection is
+// timed, never entity construction, transposition or output validation.
+struct MotionFixture {
+    std::shared_ptr<WorldServer> world;
+
+    std::expected<void, StarException> prepare(Root& root, std::size_t count) {
+        if (!world) {
+            auto file = File::ephemeral_file(root.random());
+            if (!file)
+                return std::unexpected(std::move(file.error()));
+            auto created = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
+            if (!created)
+                return std::unexpected(std::move(created.error()));
+            world = std::move(*created);
+            world->set_spawning_enabled(false);
+        }
+        auto db = root.content().get<ProjectileDatabase>();
+        if (!db)
+            return std::unexpected(std::move(db.error()));
+        auto const& motion = storage();
+        for (auto i = motion.handles().size(); i < count; ++i) {
+            auto entity = (*db)->create_projectile("grenade");
+            if (!entity)
+                return std::unexpected(std::move(entity.error()));
+            (*entity)->set_initial_position({float(500 + i % 128), float(500 + i / 128)});
+            (*entity)->set_initial_velocity({float(i % 11 + 1), -float(i % 7)});
+            if (auto result = world->add_entity(*entity); !result)
+                return result;
+        }
+        return {};
+    }
+    MotionStorage const& storage() const {
+        return WorldServerTestAccess::world_storage(*world).entity_map()->registry().motion();
+    }
+};
+
+enum class Layout { AoS, SoA, AoSoA };
+
+void benchmark_motion(benchmark::State& state, BenchmarkSession& session, MotionFixture& fixture,
+                      Layout layout) {
+    auto count = static_cast<std::size_t>(state.range(0));
+    if (auto ready = fixture.prepare(session.root, count); !ready)
+        return session.fail(state, ready.error());
+    auto const& motion = fixture.storage();
+    if (motion.handles().size() < count)
+        return session.fail(state, "Missing physical rows");
+    auto x = motion.column<MotionScalar::X>();
+    auto y = motion.column<MotionScalar::Y>();
+    auto vx = motion.column<MotionScalar::Vx>();
+    auto vy = motion.column<MotionScalar::Vy>();
+    struct Body {
+        float x, y, vx, vy, angle, mass, gravity, limit, step;
+    };
+    constexpr std::size_t LANES = 16;
+    struct alignas(64) Block {
+        std::array<float, LANES> x, y, vx, vy, angle, mass, gravity, limit, step;
+    };
+    std::vector<Body> bodies(count);
+    std::vector<Block> blocks((count + LANES - 1) / LANES);
+    std::vector<float> output(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        bodies[i] = {x[i], y[i], vx[i], vy[i], 0, 0, 0, 0, 0};
+        auto& block = blocks[i / LANES];
+        block.x[i % LANES] = x[i];
+        block.y[i % LANES] = y[i];
+        block.vx[i % LANES] = vx[i];
+        block.vy[i % LANES] = vy[i];
+    }
+    constexpr auto project = [](float x, float y, float vx, float vy) {
+        return (x + vx * 0.125f) + (y + vy * 0.125f);
+    };
+    for (auto _ : state) {
+        (void)_;
+        switch (layout) {
+        case Layout::AoS:
+            for (std::size_t i = 0; i < count; ++i) {
+                auto const& b = bodies[i];
+                output[i] = project(b.x, b.y, b.vx, b.vy);
+            }
+            break;
+        case Layout::SoA:
+            for (std::size_t i = 0; i < count; ++i)
+                output[i] = project(x[i], y[i], vx[i], vy[i]);
+            break;
+        case Layout::AoSoA:
+            for (std::size_t i = 0; i < count; i += LANES) {
+                auto const& b = blocks[i / LANES];
+                for (std::size_t j = 0; j < std::min(LANES, count - i); ++j)
+                    output[i + j] = project(b.x[j], b.y[j], b.vx[j], b.vy[j]);
+            }
+            break;
+        }
+        benchmark::DoNotOptimize(output.data());
+        benchmark::ClobberMemory();
+    }
+    for (std::size_t i = 0; i < count; ++i)
+        if (output[i] != project(x[i], y[i], vx[i], vy[i]))
+            return session.fail(state, "Layout changed predicted position");
+    state.SetItemsProcessed(state.iterations() * count);
 }
 
 namespace platformer_benchmarks {
@@ -1620,6 +1724,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     BenchmarkSession session{**root};
+    MotionFixture motionFixture;
+    for (auto [name, layout] : {std::pair{"AoS", Layout::AoS}, {"SoA", Layout::SoA},
+                                {"AoSoA", Layout::AoSoA}})
+        benchmark::RegisterBenchmark(std::format("Game/Motion/{}", name),
+            [&, layout](benchmark::State& state) {
+                benchmark_motion(state, session, motionFixture, layout);
+            })->Arg(100)->Arg(1000)->Arg(10000);
     for (auto [name, access] : {std::pair{"TreeScan", ComponentAccess::TreeScan},
                                 {"DenseScan", ComponentAccess::DenseScan},
                                 {"TreeLookup", ComponentAccess::TreeLookup},
@@ -2339,5 +2450,11 @@ int main(int argc, char** argv) {
     auto result = Star::run_registered_benchmarks(true, false);
     // Remove callbacks borrowing session/Root before those owners leave scope.
     benchmark::ClearRegisteredBenchmarks();
+    if (motionFixture.world) {
+        if (auto closed = motionFixture.world->close(); !closed) {
+            (void)Star::print(*stderr, "{}\n", closed.error().what());
+            return 1;
+        }
+    }
     return session.failed || result != 0 ? 1 : 0;
 }

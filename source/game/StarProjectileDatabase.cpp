@@ -170,9 +170,10 @@ ProjectileDatabase::create(ResourceInputs<ProjectileDatabase> const& inputs, Roo
         return std::unexpected(std::move(files.error()));
     if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
+    auto defaults = MovementParameters::sensible_defaults(assets);
     for (auto const& scannedFile : files->get()) {
         String const& file = scannedFile.string();
-        auto config = read_config_(assets, file);
+        auto config = read_config_(assets, file, defaults);
         if (!config) {
             if (auto logged =
                     root.logger().error_exception(Star::format("Could not read projectile '{}'",
@@ -260,7 +261,8 @@ ProjectileDatabase::net_load_projectile(ByteArray const& netStore,
 }
 
 std::expected<std::shared_ptr<const ProjectileConfig>, StarException>
-ProjectileDatabase::read_config_(Assets const& assets, String const& path) {
+ProjectileDatabase::read_config_(Assets const& assets, String const& path,
+                                 std::expected<MovementParameters, StarException> const& defaults) {
     auto loaded = [&]() -> std::expected<std::shared_ptr<const ProjectileConfig>, StarException> {
         auto document = assets.json(path);
         if (!document)
@@ -309,6 +311,14 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path) {
                     return assets.with_asset_context(std::move(error), path,
                                                      "Loading projectile movement");
                 });
+        // Resolve once per immutable catalog entry, in the catalog's asset
+        // generation. A malformed template still permits an instance override.
+        if (config->defaultMovement) {
+            if (defaults)
+                config->defaultMovement = defaults->merge(*config->defaultMovement);
+            else
+                config->defaultMovement = std::unexpected(defaults.error());
+        }
         config->gravityMultiplier =
             config->movementSettings.get_float("gravityMultiplier", 1.0f)
                 .transform_error([&](StarException error) {

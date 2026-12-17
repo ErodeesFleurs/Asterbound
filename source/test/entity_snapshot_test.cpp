@@ -8,6 +8,14 @@ import star.casting;
 import star.encode;
 import star.entity;
 import star.entity_factory;
+import star.entity_map;
+import star.entity_registry;
+import star.motion_storage;
+import star.movement_controller_lua_bindings;
+import star.net_element;
+import star.data_stream_devices;
+import star.poly;
+import star.rect;
 import star.file;
 import star.format;
 import star.game_test;
@@ -255,6 +263,127 @@ const GameTestRegistration REPLICA_PLAYER_SNAPSHOT(
         }
         EXPECT_TRUE(unsynchronizedWarning);
         EXPECT_EQ(remote->disk_store(), *localDisk);
+    });
+
+const GameTestRegistration MOTION_COLUMNS(
+    "MotionStorage", "LuaWarpSwapAndInterpolatedWireShareTheSameRows", [](GameTest& fixture) {
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto database = fixture.root().content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        EntityMap map({2048, 2048}, 1, 64);
+        auto& registry = map.registry();
+        auto const& motion = registry.motion();
+        std::vector<std::shared_ptr<Projectile>> owners;
+        auto cleanup = make_scope_exit([&] {
+            setup.context.reset();
+            for (auto const& projectile : owners) {
+                map.remove_entity(projectile->entity_id());
+                EXPECT_TRUE(projectile->uninit());
+            }
+        });
+        auto spawn = [&](EntityId id) -> std::expected<void, StarException> {
+            auto projectile = (*database)->create_projectile("grenade");
+            if (!projectile)
+                return std::unexpected(std::move(projectile.error()));
+            (*projectile)->set_initial_position({float(id), 1024});
+            if (auto result = (*projectile)->init(*setup.world, id, EntityMode::Master); !result)
+                return result;
+            owners.push_back(*projectile);
+            return map.add_entity(*projectile);
+        };
+        for (EntityId id = 1; id <= 33; ++id)
+            ASSERT_TRUE(spawn(id));
+        auto stale = map.handle(1);
+        auto target = map.handle(33);
+        auto& sender = owners.back()->movement_controller();
+        auto& receiver = owners[1]->movement_controller();
+        auto defaults = receiver.parameters().mass;
+        ASSERT_TRUE(defaults);
+        ASSERT_TRUE(map.remove_entity(stale));
+        EXPECT_EQ(owners.front()->position(), Vec2F(1, 1024));
+        ASSERT_TRUE(owners.front()->uninit());
+        owners.erase(owners.begin());
+        ASSERT_TRUE(spawn(1));
+        EXPECT_FALSE(motion.index(stale));
+        EXPECT_FALSE(registry.acknowledge_motion(stale, 1, MotionChange::All));
+        ASSERT_EQ(motion.index(target), 0u);
+        EXPECT_EQ(motion.handles().front(), target);
+        auto initial = motion.revisions().front().version;
+        ASSERT_TRUE(registry.acknowledge_motion(target, initial, MotionChange::All));
+        auto callbacks = lua_bindings::make_movement_controller_callbacks(sender);
+        ASSERT_TRUE(callbacks);
+        ASSERT_TRUE(setup.context->set_callbacks("mcontroller", *callbacks));
+        auto moved = setup.context->eval<bool>(R"LUA(
+            mcontroller.setPosition({2047, 800})
+            mcontroller.translate({4, 1})
+            mcontroller.applyParameters({mass = 19, speedLimit = 5, gravityEnabled = false})
+            mcontroller.setVelocity({6, 8})
+            mcontroller.setRotation(0.5)
+            return mcontroller.xPosition() == 3 and mcontroller.yPosition() == 801
+        )LUA");
+        ASSERT_TRUE(moved) << moved.error().what();
+        EXPECT_TRUE(*moved);
+        EXPECT_EQ(receiver.parameters().mass, defaults);
+        EXPECT_EQ(motion.column<MotionScalar::Mass>().front(), 19);
+        EXPECT_FALSE(motion.column<MotionFlag::GravityEnabled>().front());
+        EXPECT_EQ(motion.column<MotionScalar::X>().front(), 3);
+        EXPECT_EQ(motion.column<MotionScalar::Y>().front(), 801);
+        EXPECT_FLOAT_EQ(motion.column<MotionScalar::Vx>().front(), 3);
+        EXPECT_FLOAT_EQ(motion.column<MotionScalar::Vy>().front(), 4);
+        EXPECT_EQ(motion.column<MotionScalar::Rotation>().front(), 0.5f);
+        EXPECT_EQ(owners.back()->position(), Vec2F(1, 1024));
+        EXPECT_FALSE(registry.acknowledge_motion(target, initial, MotionChange::All));
+        auto changed = motion.revisions().front();
+        EXPECT_TRUE(changed.changed(MotionChange::Position));
+        EXPECT_TRUE(changed.changed(MotionChange::Velocity));
+        EXPECT_TRUE(changed.changed(MotionChange::Physics));
+        EXPECT_TRUE(changed.changed(MotionChange::Rotation));
+        ASSERT_TRUE(registry.acknowledge_motion(target, changed.version, MotionChange::Velocity));
+        EXPECT_FALSE(motion.revisions().front().changed(MotionChange::Velocity));
+        EXPECT_TRUE(motion.revisions().front().changed(MotionChange::Position));
+        sender.set_velocity(sender.velocity());
+        EXPECT_EQ(motion.revisions().front().version, changed.version);
+
+        sender.set_collision_poly(PolyF(RectF(-2, -1, 1, 4)));
+        auto rotated = sender.collision_poly();
+        rotated.rotate(0.5f);
+        EXPECT_EQ(motion.column<MotionScalar::Left>().front(), rotated.bounding_box().x_min());
+        EXPECT_EQ(sender.collision_bound_box(), sender.collision_body().bounding_box());
+        NetElementVersion version;
+        sender.init_net_version(std::cref(version));
+        auto resetVersion = make_scope_exit([&] { sender.init_net_version(); });
+        DataStreamBuffer full;
+        ASSERT_TRUE(sender.net_store(full));
+        ASSERT_TRUE(full.seek(0));
+        ASSERT_TRUE(receiver.net_load(full, {}));
+        EXPECT_EQ(receiver.position(), sender.position());
+        EXPECT_EQ(receiver.collision_bound_box(), sender.collision_bound_box());
+        ASSERT_TRUE(receiver.enable_net_interpolation());
+        auto from = version.increment();
+        sender.set_position({7, 803});
+        sender.set_rotation(0);
+        sender.set_collision_poly(PolyF(RectF(-5, -1, 3, 2)));
+        DataStreamBuffer delta;
+        auto written = sender.write_net_delta(delta, from);
+        ASSERT_TRUE(written && *written);
+        ASSERT_TRUE(delta.seek(0));
+        ASSERT_TRUE(receiver.read_net_delta(delta, 1.0f));
+        ASSERT_TRUE(receiver.tick_net_interpolation(0.5f));
+        EXPECT_EQ(motion.column<MotionScalar::X>()[1], receiver.x_position());
+        EXPECT_NE(receiver.x_position(), 7);
+        ASSERT_TRUE(receiver.disable_net_interpolation());
+        EXPECT_EQ(motion.column<MotionScalar::X>()[1], 7);
+        EXPECT_EQ(motion.column<MotionScalar::Left>()[1], -5);
+        EXPECT_EQ(receiver.collision_bound_box(), RectF(2, 802, 10, 805));
+        sender.set_collision_poly({});
+        EXPECT_EQ(sender.local_bound_box(), RectF::null());
+        EXPECT_EQ(sender.collision_bound_box(), RectF::null());
+        auto retired = map.remove_entity(target);
+        ASSERT_TRUE(retired);
+        EXPECT_EQ(sender.position(), Vec2F(7, 803));
+        sender.set_position({100, 100});
+        EXPECT_EQ(owners.back()->position(), Vec2F(1, 1024));
     });
 
 const GameTestRegistration TRACKED_ORIGIN(

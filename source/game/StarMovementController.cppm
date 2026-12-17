@@ -28,12 +28,14 @@ import star.physics_entity;
 import star.net_element_basic_fields;
 import star.net_element_float_fields;
 import star.net_element_group;
+import star.motion_storage;
 
 import star.rect;
 namespace Star {
 
 class World;
 class Root;
+class Assets;
 
 struct MovementControllerExceptionTag {
     static constexpr std::string_view name() {
@@ -53,6 +55,8 @@ struct MovementParameters {
     // Load sensible defaults from a config file.
     [[nodiscard]] static std::expected<MovementParameters, StarException>
     sensible_defaults(Root& root);
+    [[nodiscard]] static std::expected<MovementParameters, StarException>
+    sensible_defaults(Assets const& assets);
 
     // Construct parameters from config with only those specified in the config
     // set, if any.
@@ -117,6 +121,8 @@ public:
     // defaults, and the given parameters (if any) applied on top of them.
     [[nodiscard]] static std::expected<std::shared_ptr<MovementController>, StarException>
     create(Root& root, MovementParameters const& parameters = {});
+    [[nodiscard]] static std::expected<std::shared_ptr<MovementController>, StarException>
+    from_template(Root& root, std::shared_ptr<MovementParameters const> parameters);
 
     MovementParameters const& parameters() const;
 
@@ -274,6 +280,8 @@ protected:
 private:
     // The collision benchmark invokes the production solver without a substitute world.
     friend struct MovementCollisionBenchmarkAccess;
+    friend class EntityMap;
+    [[nodiscard]] std::expected<void, StarException> initialize_net_fields_();
 
     struct CollisionResult {
         Vec2F movement;
@@ -323,27 +331,35 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     apply_force_regions_(World& world, Vec2F const& pos, PolyF const& body, RectF const& bounds);
 
-    MovementParameters parameters_;
+    // Projectile prototypes are immutable. A patch materializes private settings
+    // once; actors already own mutable parameters and need no per-tick copy.
+    std::variant<MovementParameters, std::shared_ptr<MovementParameters const>> parameters_;
     Root& root_;
 
     std::optional<std::reference_wrapper<World>> world_;
 
     Set<EntityId> ignorePhysicsEntities_;
 
-    NetElementData<PolyF> collisionPoly_;
-    NetElementFloat mass_;
-    NetElementFloat xPosition_;
-    NetElementFloat yPosition_;
-    NetElementFloat xVelocity_;
-    NetElementFloat yVelocity_;
-    NetElementFloat rotation_;
+    mutable MotionRow motion_;
+    template <MotionScalar Field>
+    using Scalar = NetElementFloating<float, MotionRow::Scalar<Field>>;
+    template <MotionFlag Field>
+    using Flag = NetElementStoredBool<MotionRow::Flag<Field>>;
 
-    NetElementBool colliding_;
-    NetElementBool collisionStuck_;
-    NetElementBool nullColliding_;
+    NetElementData<PolyF, MotionRow::Shape> collisionPoly_{MotionRow::Shape{motion_}};
+    Scalar<MotionScalar::Mass> mass_{MotionRow::Scalar<MotionScalar::Mass>{motion_}};
+    Scalar<MotionScalar::X> xPosition_{MotionRow::Scalar<MotionScalar::X>{motion_}};
+    Scalar<MotionScalar::Y> yPosition_{MotionRow::Scalar<MotionScalar::Y>{motion_}};
+    Scalar<MotionScalar::Vx> xVelocity_{MotionRow::Scalar<MotionScalar::Vx>{motion_}};
+    Scalar<MotionScalar::Vy> yVelocity_{MotionRow::Scalar<MotionScalar::Vy>{motion_}};
+    Scalar<MotionScalar::Rotation> rotation_{MotionRow::Scalar<MotionScalar::Rotation>{motion_}};
+
+    Flag<MotionFlag::Colliding> colliding_{MotionRow::Flag<MotionFlag::Colliding>{motion_}};
+    Flag<MotionFlag::Stuck> collisionStuck_{MotionRow::Flag<MotionFlag::Stuck>{motion_}};
+    Flag<MotionFlag::NullColliding> nullColliding_{MotionRow::Flag<MotionFlag::NullColliding>{motion_}};
     NetElementData<std::optional<float>> stickingDirection_;
-    NetElementBool onGround_;
-    NetElementBool zeroG_;
+    Flag<MotionFlag::Grounded> onGround_{MotionRow::Flag<MotionFlag::Grounded>{motion_}};
+    Flag<MotionFlag::ZeroG> zeroG_{MotionRow::Flag<MotionFlag::ZeroG>{motion_}};
 
     float liquidPercentage_;
     LiquidId liquidId_;

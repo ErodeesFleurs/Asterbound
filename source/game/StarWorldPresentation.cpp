@@ -68,8 +68,7 @@ import star.biome_placement;
 import star.interactive_entity;
 import star.inspectable_entity;
 import star.tool_user_entity;
-import star.mobile_entity;
-import star.movement_controller;
+import star.motion_storage;
 import star.actor_movement_controller;
 import star.ambient;
 import star.mixer;
@@ -267,9 +266,16 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
                 // Only unusually large unmarked corrections snap; high-speed entities
                 // retain an allowance derived from their actual velocity.
                 float continuityDistance = 8.0f;
-                if (auto mobile = as_ref<MobileEntity>(*entity)) {
-                    auto speed = mobile->get().movement_controller().velocity().magnitude();
-                    continuityDistance = std::max(continuityDistance, 4.0f * dt * speed);
+                auto& registry = entities.registry();
+                auto const& motion = registry.motion();
+                if (auto i = motion.index(handle)) {
+                    auto revision = motion.revisions()[*i];
+                    if (revision.changed(MotionChange::Velocity)) {
+                        state.speed = Vec2F(motion.column<MotionScalar::Vx>()[*i],
+                                            motion.column<MotionScalar::Vy>()[*i]).magnitude();
+                        registry.acknowledge_motion(handle, revision.version, MotionChange::Velocity);
+                    }
+                    continuityDistance = std::max(continuityDistance, 4.0f * dt * state.speed);
                 }
                 if (!state.position.finish(entity->position(), geometry, continuityDistance)) {
                     entity->reset_presentation();

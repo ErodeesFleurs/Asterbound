@@ -804,6 +804,15 @@ full scans separately from shuffled lookups. Each row reads the same pose
 epochs; world creation, registration and shuffling are outside the timer.
 These are storage costs, not whole-tick or rendering measurements.
 
+`game_benchmarks -bootconfig <private-config> --benchmark_filter='^Game/Motion/'`
+compares a position projection over 100, 1,000 and 10,000 bodies in AoS,
+production SoA and 16-lane AoSoA layouts. Run `stress_benchmarks` separately
+with `ASTERBOUND_TRACE=<output.json>` and a single size, for example
+`--benchmark_filter='^Stress/World/EntityTick/1000/'`. Compare `entities`,
+`tick` and `tick.allocations` over 100 updates, including the first one.
+The fixture uses moving projectiles without clients, scripts or terrain
+collision. Allocation counts cover the simulation thread, not worker threads.
+
 ### Chat emotes and animation timing
 
 Run `game_tests --gtest_filter='*Emote*'` with real assets. Matching ranks the

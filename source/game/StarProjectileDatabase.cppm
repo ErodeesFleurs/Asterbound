@@ -154,7 +154,8 @@ public:
 private:
     explicit ProjectileDatabase(Root& root) : root_(root) {}
     [[nodiscard]] static std::expected<std::shared_ptr<const ProjectileConfig>, StarException>
-    read_config_(Assets const& assets, String const& path);
+    read_config_(Assets const& assets, String const& path,
+                 std::expected<MovementParameters, StarException> const& defaults);
 
     [[nodiscard]] std::expected<
         std::reference_wrapper<std::shared_ptr<const ProjectileConfig> const>, StarException>

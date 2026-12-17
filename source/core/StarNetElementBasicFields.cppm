@@ -17,9 +17,11 @@ namespace Star {
 template <typename Mutator, typename T>
 concept net_field_mutator = requires(Mutator& mutator, T& value) { mutator(value) ? true : false; };
 
-template <typename T>
+template <typename T, typename Storage = T>
 class NetElementBasicField : public NetElement {
 public:
+    NetElementBasicField() requires std::is_default_constructible_v<Storage> = default;
+    explicit NetElementBasicField(Storage storage) : storage_(std::move(storage)) {}
     ~NetElementBasicField() override = default;
 
     T const& get() const;
@@ -34,8 +36,8 @@ public:
     // Has this field been updated since the last call to pull_updated?
     bool pull_updated();
 
-    // Update the value in place.  The mutator will be called as bool
-    // mutator(T&), return true to signal that the value was updated.
+    // The mutator edits the value even when it returns false. Its return
+    // value only controls whether the field is marked as updated.
     template <typename Mutator>
     requires net_field_mutator<Mutator, T>
     void update(Mutator&& mutator);
@@ -75,11 +77,12 @@ protected:
     bool flush_interpolated_value();
 private:
     T const& wire_value_() const&;
+    void store_value_(T&& value);
     void mark_local_update_();
 
     std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_ = std::nullopt;
     std::uint64_t latestUpdateVersion_ = 0;
-    T value_ = T();
+    Storage storage_ = Storage();
     bool updated_ = false;
     std::optional<Deque<std::pair<float, T>>> pendingInterpolatedValues_;
 };
@@ -103,14 +106,6 @@ protected:
                                                                std::size_t& v) const override;
     [[nodiscard]] std::expected<void, StarException>
     write_data(DataStream& ds, std::size_t const& v) const override;
-};
-
-class NetElementBool : public NetElementBasicField<bool> {
-protected:
-    [[nodiscard]] std::expected<void, StarException> read_data(DataStream& ds,
-                                                               bool& v) const override;
-    [[nodiscard]] std::expected<void, StarException> write_data(DataStream& ds,
-                                                                bool const& v) const override;
 };
 
 template <typename Enum>
@@ -162,9 +157,11 @@ concept net_field_value = requires(T& value) {
 };
 
 // The common case needs only the payload and field state.
-template <net_field_value T>
+template <net_field_value T, typename Storage = T>
 requires(stream_readable<T> && stream_writable<T>)
-class NetElementData : public NetElementBasicField<T> {
+class NetElementData : public NetElementBasicField<T, Storage> {
+public:
+    using NetElementBasicField<T, Storage>::NetElementBasicField;
 protected:
     [[nodiscard]] std::expected<void, StarException> read_data(DataStream& ds,
                                                                T& v) const override {
@@ -175,6 +172,14 @@ protected:
         return ds.write(v);
     }
 };
+
+template <typename Storage>
+class NetElementStoredBool : public NetElementData<bool, Storage> {
+public:
+    using NetElementData<bool, Storage>::NetElementData;
+};
+
+using NetElementBool = NetElementStoredBool<bool>;
 
 template <net_field_value T>
 class NetElementCustomData : public NetElementBasicField<T> {
@@ -205,93 +210,112 @@ private:
 using NetElementString = NetElementData<String>;
 using NetElementBytes = NetElementData<ByteArray>;
 
-template <typename T>
-T const& NetElementBasicField<T>::get() const {
-    return value_;
+template <typename T, typename Storage>
+T const& NetElementBasicField<T, Storage>::get() const {
+    if constexpr (std::same_as<Storage, T>)
+        return storage_;
+    else
+        return storage_.get();
 }
 
-template <typename T>
-T const& NetElementBasicField<T>::wire_value_() const& {
+template <typename T, typename Storage>
+T const& NetElementBasicField<T, Storage>::wire_value_() const& {
     return pendingInterpolatedValues_ && !pendingInterpolatedValues_->empty()
                ? pendingInterpolatedValues_->back().second
-               : value_;
+               : get();
 }
 
-template <typename T>
-void NetElementBasicField<T>::set(T const& value) {
-    if (!(value_ == value))
+template <typename T, typename Storage>
+void NetElementBasicField<T, Storage>::store_value_(T&& value) {
+    if constexpr (std::same_as<Storage, T>)
+        storage_ = std::move(value);
+    else
+        storage_.set(std::move(value));
+}
+
+template <typename T, typename Storage>
+void NetElementBasicField<T, Storage>::set(T const& value) {
+    if (!(get() == value))
         push(value);
 }
 
-template <typename T>
-void NetElementBasicField<T>::push(T value) {
-    value_ = std::move(value);
+template <typename T, typename Storage>
+void NetElementBasicField<T, Storage>::push(T value) {
+    store_value_(std::move(value));
     mark_local_update_();
 }
 
-template <typename T>
-void NetElementBasicField<T>::mark_local_update_() {
+template <typename T, typename Storage>
+void NetElementBasicField<T, Storage>::mark_local_update_() {
     updated();
     latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
     if (pendingInterpolatedValues_)
         pendingInterpolatedValues_->clear();
 }
 
-template <typename T>
-bool NetElementBasicField<T>::pull_updated() {
+template <typename T, typename Storage>
+bool NetElementBasicField<T, Storage>::pull_updated() {
     return std::exchange(updated_, false);
 }
 
-template <typename T>
+template <typename T, typename Storage>
 template <typename Mutator>
 requires net_field_mutator<Mutator, T>
-void NetElementBasicField<T>::update(Mutator&& mutator) {
-    if (mutator(value_))
-        mark_local_update_();
+void NetElementBasicField<T, Storage>::update(Mutator&& mutator) {
+    if constexpr (std::same_as<Storage, T>) {
+        if (mutator(storage_))
+            mark_local_update_();
+    } else {
+        T value(get());
+        bool changed = mutator(value) ? true : false;
+        store_value_(std::move(value));
+        if (changed)
+            mark_local_update_();
+    }
 }
 
-template <typename T>
-void NetElementBasicField<T>::init_net_version(
+template <typename T, typename Storage>
+void NetElementBasicField<T, Storage>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
     netVersion_ = version;
     latestUpdateVersion_ = 0;
 }
 
-template <typename T>
+template <typename T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementBasicField<T>::enable_net_interpolation(float) {
+NetElementBasicField<T, Storage>::enable_net_interpolation(float) {
     if (!pendingInterpolatedValues_)
         pendingInterpolatedValues_.emplace();
     return {};
 }
 
-template <typename T>
+template <typename T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementBasicField<T>::disable_net_interpolation() {
+NetElementBasicField<T, Storage>::disable_net_interpolation() {
     flush_interpolated_value();
     return {};
 }
 
-template <typename T>
-bool NetElementBasicField<T>::flush_interpolated_value() {
+template <typename T, typename Storage>
+bool NetElementBasicField<T, Storage>::flush_interpolated_value() {
     if (!pendingInterpolatedValues_)
         return false;
     bool hadValue = !pendingInterpolatedValues_->empty();
     if (hadValue)
-        value_ = std::move(pendingInterpolatedValues_->back().second);
+        store_value_(std::move(pendingInterpolatedValues_->back().second));
     pendingInterpolatedValues_.reset();
     return hadValue;
 }
 
-template <typename T>
+template <typename T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementBasicField<T>::tick_net_interpolation(float dt) {
+NetElementBasicField<T, Storage>::tick_net_interpolation(float dt) {
     if (pendingInterpolatedValues_) {
         for (auto& p : *pendingInterpolatedValues_)
             p.first -= dt;
         while (!pendingInterpolatedValues_->empty() &&
                pendingInterpolatedValues_->front().first <= 0.0f) {
-            value_ = std::move(pendingInterpolatedValues_->front().second);
+            store_value_(std::move(pendingInterpolatedValues_->front().second));
             pendingInterpolatedValues_->pop_front();
             updated();
         }
@@ -299,23 +323,30 @@ NetElementBasicField<T>::tick_net_interpolation(float dt) {
     return {};
 }
 
-template <typename T>
+template <typename T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementBasicField<T>::net_store(DataStream& ds, NetCompatibilityRules rules) const {
+NetElementBasicField<T, Storage>::net_store(DataStream& ds, NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return {};
     return write_data(ds, wire_value_());
 }
 
-template <typename T>
+template <typename T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementBasicField<T>::net_load(DataStream& ds, NetCompatibilityRules rules) {
+NetElementBasicField<T, Storage>::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
-    {
-        auto result = read_data(ds, value_);
+    if constexpr (std::same_as<Storage, T>) {
+        // Inline codecs may reuse the payload and leave a partial result on failure.
+        auto result = read_data(ds, storage_);
         if (!result)
             return std::unexpected(std::move(result.error()));
+    } else {
+        T value{};
+        auto result = read_data(ds, value);
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        store_value_(std::move(value));
     }
     latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
     updated();
@@ -324,10 +355,10 @@ NetElementBasicField<T>::net_load(DataStream& ds, NetCompatibilityRules rules) {
     return {};
 }
 
-template <typename T>
+template <typename T, typename Storage>
 [[nodiscard]] std::expected<bool, StarException>
-NetElementBasicField<T>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
-                                         NetCompatibilityRules rules) const {
+NetElementBasicField<T, Storage>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
+                                                  NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return false;
     if (latestUpdateVersion_ < fromVersion)
@@ -340,10 +371,10 @@ NetElementBasicField<T>::write_net_delta(DataStream& ds, std::uint64_t fromVersi
     return true;
 }
 
-template <typename T>
+template <typename T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementBasicField<T>::read_net_delta(DataStream& ds, float interpolationTime,
-                                        NetCompatibilityRules rules) {
+NetElementBasicField<T, Storage>::read_net_delta(DataStream& ds, float interpolationTime,
+                                                 NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
     T t;
@@ -360,15 +391,15 @@ NetElementBasicField<T>::read_net_delta(DataStream& ds, float interpolationTime,
         pendingInterpolatedValues_->emplace_back(interpolationTime, std::move(t));
         return {};
     }
-    value_ = std::move(t);
+    store_value_(std::move(t));
     if (pendingInterpolatedValues_)
         pendingInterpolatedValues_->clear();
     updated();
     return {};
 }
 
-template <typename T>
-void NetElementBasicField<T>::updated() {
+template <typename T, typename Storage>
+void NetElementBasicField<T, Storage>::updated() {
     updated_ = true;
 }
 
@@ -435,6 +466,7 @@ using ::Star::NetElementIntegral;
 using ::Star::NetElementInt;
 using ::Star::NetElementUInt;
 using ::Star::NetElementSize;
+using ::Star::NetElementStoredBool;
 using ::Star::NetElementBool;
 using ::Star::NetElementEnum;
 using ::Star::NetElementEvent;

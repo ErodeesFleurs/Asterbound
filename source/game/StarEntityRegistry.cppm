@@ -4,6 +4,7 @@ import star.algorithm;
 import star.entity;
 import star.format;
 import star.game_types;
+import star.motion_storage;
 import star.simulation_boundary;
 import star.type_identity;
 import star.unique_function;
@@ -102,10 +103,16 @@ class EntityRegistry {
     mutable std::size_t borrowDepth_ = 0;
     std::size_t denseDepth_ = 0;
     std::vector<std::unique_ptr<Storage>> pools_;
+    MotionStorage motion_;
 
 public:
     EntityRegistry(EntityRegistry const&) = delete;
     EntityRegistry& operator=(EntityRegistry const&) = delete;
+
+    MotionStorage const& motion() const& noexcept { return motion_; }
+    bool acknowledge_motion(EntityHandle handle, std::uint64_t version, MotionChange consumed) {
+        return motion_.acknowledge(handle, version, consumed);
+    }
 
     [[nodiscard]] bool contains(EntityHandle handle) const noexcept {
         return handle.generation && handle.slot < slots_.size() && slots_[handle.slot].handle == handle;

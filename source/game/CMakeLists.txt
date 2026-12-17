@@ -233,6 +233,7 @@ target_sources (star_game_module_interfaces PUBLIC FILE_SET CXX_MODULES FILES
     StarForceRegions.cppm
     StarCollisionGenerator.cppm
     StarFallingBlocksAgent.cppm
+    StarMotionStorage.cppm
     StarEntityRegistry.cppm
     StarEntityMap.cppm
     StarPlatformerAStar.cppm
@@ -430,6 +431,7 @@ add_library (star_game_modules STATIC
     StarForceRegions.cpp
     StarCollisionGenerator.cpp
     StarFallingBlocksAgent.cpp
+    StarMotionStorage.cpp
     StarEntityRegistry.cpp
     StarEntityMap.cpp
     StarPlatformerAStar.cpp

@@ -52,6 +52,7 @@ import star.force_regions;
 import star.world;
 import star.physics_entity;
 import star.movement_controller;
+import star.motion_storage;
 import star.asset_source;
 import star.assets;
 import star.configuration;
@@ -65,7 +66,12 @@ std::expected<MovementParameters, StarException> MovementParameters::sensible_de
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/default_movement.config");
+    return sensible_defaults(**assets);
+}
+
+std::expected<MovementParameters, StarException>
+MovementParameters::sensible_defaults(Assets const& assets) {
+    auto config = assets.json("/default_movement.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (config->type() != Json::Type::Object)
@@ -468,6 +474,27 @@ MovementController::create(Root& root, MovementParameters const& parameters) {
 
 std::expected<void, StarException>
 MovementController::initialize(MovementParameters const& parameters) {
+    if (auto result = initialize_net_fields_(); !result)
+        return result;
+    return reset_parameters(parameters);
+}
+
+std::expected<std::shared_ptr<MovementController>, StarException>
+MovementController::from_template(Root& root, std::shared_ptr<MovementParameters const> parameters) {
+    if (auto result = validate_parameters_(*parameters); !result)
+        return std::unexpected(std::move(result.error()));
+    struct MakeShared final : MovementController {
+        explicit MakeShared(Root& root) : MovementController(root) {}
+    };
+    auto controller = std::make_shared<MakeShared>(root);
+    if (auto result = controller->initialize_net_fields_(); !result)
+        return std::unexpected(std::move(result.error()));
+    controller->parameters_ = std::move(parameters);
+    controller->update_parameters_(true);
+    return controller;
+}
+
+std::expected<void, StarException> MovementController::initialize_net_fields_() {
     if (auto result = add_net_element(collisionPoly_); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = add_net_element(mass_); !result)
@@ -502,17 +529,20 @@ MovementController::initialize(MovementParameters const& parameters) {
     if (auto result = add_net_element(yRelativeSurfaceMovingCollisionPosition_); !result)
         return std::unexpected(std::move(result.error()));
 
-    return reset_parameters(parameters);
+    return {};
 }
 
 MovementParameters const& MovementController::parameters() const {
-    return parameters_;
+    if (parameters_.index() == 0)
+        return std::get<0>(parameters_);
+    return *std::get<1>(parameters_);
 }
 
 std::expected<void, StarException>
 MovementController::apply_parameters(MovementParameters const& parameters) {
     // An engaged mass marks a set that has already passed full validation.
-    if (!parameters_.mass) {
+    auto const& current = this->parameters();
+    if (!current.mass) {
         if (auto validated = validate_parameters_(parameters); !validated)
             return validated;
         auto complete = parameters;
@@ -522,8 +552,13 @@ MovementController::apply_parameters(MovementParameters const& parameters) {
     }
     bool const refreshInterpolators =
         parameters.discontinuityThreshold &&
-        parameters_.discontinuityThreshold != parameters.discontinuityThreshold;
-    merge_fields(parameters_, parameters);
+        current.discontinuityThreshold != parameters.discontinuityThreshold;
+    if (parameters_.index() == 1) {
+        auto merged = current.merge(parameters);
+        parameters_ = std::move(merged);
+    } else {
+        merge_fields(std::get<0>(parameters_), parameters);
+    }
     update_parameters_(refreshInterpolators);
     return {};
 }
@@ -536,8 +571,9 @@ MovementController::reset_parameters(MovementParameters const& parameters) {
     merge_fields(*defaults, parameters);
     if (auto validated = validate_parameters_(*defaults); !validated)
         return validated;
+    auto const& current = this->parameters();
     bool const refreshInterpolators =
-        !parameters_.mass || parameters_.discontinuityThreshold != defaults->discontinuityThreshold;
+        !current.mass || current.discontinuityThreshold != defaults->discontinuityThreshold;
     parameters_ = std::move(*defaults);
     update_parameters_(refreshInterpolators);
     return {};
@@ -623,13 +659,12 @@ PolyF MovementController::collision_body() const {
 }
 
 RectF MovementController::local_bound_box() const {
-    auto poly = collision_poly();
-    poly.rotate(rotation());
-    return poly.bounding_box();
+    return motion_.local_bounds_(rotation());
 }
 
 RectF MovementController::collision_bound_box() const {
-    return collision_body().bounding_box();
+    auto bounds = local_bound_box();
+    return collision_poly().empty() ? bounds : bounds.translated(position());
 }
 
 bool MovementController::is_colliding() const {
@@ -702,9 +737,10 @@ void MovementController::translate(Vec2F const& direction) {
 }
 
 void MovementController::set_velocity(Vec2F vel) {
-    if (parameters_.speedLimit && vel.magnitude() > (*parameters_.speedLimit)) {
+    auto limit = motion_.scalar_(MotionScalar::SpeedLimit);
+    if (vel.magnitude() > limit) {
         vel.normalize();
-        vel *= (*parameters_.speedLimit);
+        vel *= limit;
     }
 
     if ((velocity() - vel).magnitude() > 0.0001)
@@ -838,7 +874,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     set_timestep(dt);
     auto geometry = worldRef.geometry();
 
-    bool zeroGravity = !(*parameters_.gravityEnabled) || (*parameters_.gravityMultiplier) == 0;
+    bool zeroGravity = !motion_.flag_(MotionFlag::GravityEnabled) ||
+                       motion_.scalar_(MotionScalar::GravityMultiplier) == 0;
     if (!zeroGravity) {
         auto gravityValue = worldRef.gravity(position());
         if (!gravityValue)
@@ -879,7 +916,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     unsigned steps = 0;
     if (!resting_) {
         steps = 1;
-        float maxMovementPerStep = *parameters_.maxMovementPerStep;
+        float maxMovementPerStep = motion_.scalar_(MotionScalar::MaxStep);
         if (maxMovementPerStep > 0.0f) {
             float stepCount = std::floor(vmag(relativeVelocity) * dt / maxMovementPerStep) + 1;
             if (!is_finite(stepCount) || stepCount < 1 ||
@@ -894,7 +931,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     surfaceSlope_ = Vec2F(1, 0);
     std::optional<MovingCollisionId> currentSurfaceId;
     float stepDt = steps ? dt / steps : 0.0f;
-    bool checkCollision = *parameters_.collisionEnabled && !collision_poly().empty();
+    bool checkCollision = motion_.flag_(MotionFlag::CollisionEnabled) && !collision_poly().empty();
     for (unsigned i = 0; i < steps; ++i) {
         Vec2F movement = relativeVelocity * stepDt;
 
@@ -910,11 +947,11 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             auto body = collision_body();
 
             float velocityMagnitude = vmag(relativeVelocity);
-            bool ignorePlatforms = *parameters_.ignorePlatformCollision || relativeVelocity[1] > 0;
-            float maximumCorrection = *parameters_.maximumCorrection;
+            bool ignorePlatforms = *parameters().ignorePlatformCollision || relativeVelocity[1] > 0;
+            float maximumCorrection = *parameters().maximumCorrection;
             float maximumPlatformCorrection =
-                *parameters_.maximumPlatformCorrection +
-                *parameters_.maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
+                *parameters().maximumPlatformCorrection +
+                *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
             Vec2F bodyCenter = body.center();
 
             RectF queryBounds = body.bounding_box().padded(maximumCorrection);
@@ -923,7 +960,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                 return std::unexpected(std::move(query.error()));
             auto result =
                 collision_move_(workingCollisions_, body, movement, ignorePlatforms,
-                                *parameters_.enableSurfaceSlopeCorrection && !zero_g(),
+                                *parameters().enableSurfaceSlopeCorrection && !zero_g(),
                                 maximumCorrection, maximumPlatformCorrection, bodyCenter, stepDt);
 
             set_position(position() + result.movement);
@@ -946,18 +983,18 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
 
             // If we have collided, apply either sticky or normal (bouncing) collision physics
             if (correction != Vec2F()) {
-                if ((*parameters_.stickyCollision) &&
+                if ((*parameters().stickyCollision) &&
                     result.collisionKind != CollisionKind::Slippery) {
                     // When sticking, cancel all velocity and apply sticky_force in the
                     // opposite of the direction of collision correction.
                     Vec2F normCorrection = vnorm(correction);
-                    relativeVelocity = -normCorrection * *parameters_.stickyForce / mass() * stepDt;
+                    relativeVelocity = -normCorrection * *parameters().stickyForce / mass() * stepDt;
                     stickingDirection_.set(-normCorrection.angle());
                     break;
                 } else {
                     stickingDirection_.set({});
 
-                    if (*parameters_.bounceFactor != 0.0f) {
+                    if (*parameters().bounceFactor != 0.0f) {
                         if (!(velocityMagnitude > 0.0f))
                             continue;
                         Vec2F velocityDirection = relativeVelocity / velocityMagnitude;
@@ -965,8 +1002,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                         Vec2F adjustment =
                             correctionDirection *
                             (velocityMagnitude * (correctionDirection * -velocityDirection));
-                        relativeVelocity += adjustment + *parameters_.bounceFactor * adjustment;
-                        if ((*parameters_.stopOnFirstBounce)) {
+                        relativeVelocity += adjustment + *parameters().bounceFactor * adjustment;
+                        if ((*parameters().stopOnFirstBounce)) {
                             // When bouncing, stop integrating at the moment of bounce.  This
                             // prevents the frame of contact from being missed due to multiple
                             // iterations per frame.
@@ -1028,12 +1065,12 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     surfaceMovingCollision_.set(currentSurfaceId);
 
     auto calculateFinalGravity = [&]() -> std::expected<float, StarException> {
-        float buoyancy = *parameters_.liquidBuoyancy * liquidPercentage_ +
-                         *parameters_.airBuoyancy * (1.0f - liquid_percentage());
+        float buoyancy = *parameters().liquidBuoyancy * liquidPercentage_ +
+                         *parameters().airBuoyancy * (1.0f - liquid_percentage());
         auto gravityValue = worldRef.gravity(finalPos);
         if (!gravityValue)
             return std::unexpected(std::move(gravityValue.error()));
-        return *gravityValue * *parameters_.gravityMultiplier * (1.0f - buoyancy);
+        return *gravityValue * motion_.scalar_(MotionScalar::GravityMultiplier) * (1.0f - buoyancy);
     };
     std::optional<float> finalGravity;
 
@@ -1049,9 +1086,9 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         Vec2F environmentVelocity;
         environmentVelocity[1] -= *finalGravity * dt;
 
-        if (on_ground() && (*parameters_.slopeSlidingFactor) != 0 && surfaceSlope_[1] != 0)
+        if (on_ground() && (*parameters().slopeSlidingFactor) != 0 && surfaceSlope_[1] != 0)
             environmentVelocity += -surfaceSlope_ * (surfaceSlope_[0] * surfaceSlope_[1]) *
-                                   *parameters_.slopeSlidingFactor;
+                                   *parameters().slopeSlidingFactor;
 
         newVelocity += environmentVelocity;
     }
@@ -1069,16 +1106,16 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         if (originalMovement[1] * *finalGravity <= 0.0 &&
             std::abs(originalMovement[1] + collisionCorrection_[1]) < 0.0001) {
             resting_ = true;
-            restTicks_ = parameters_.restDuration.value_or(0);
+            restTicks_ = parameters().restDuration.value_or(0);
         }
     }
 
-    if ((*parameters_.frictionEnabled)) {
+    if ((*parameters().frictionEnabled)) {
         Vec2F referenceVelocity;
-        float friction = liquid_percentage() * (*parameters_.liquidFriction) +
-                         (1.0f - liquid_percentage()) * (*parameters_.airFriction);
+        float friction = liquid_percentage() * (*parameters().liquidFriction) +
+                         (1.0f - liquid_percentage()) * (*parameters().airFriction);
         if (on_ground()) {
-            friction = std::max(friction, (*parameters_.groundFriction));
+            friction = std::max(friction, (*parameters().groundFriction));
             referenceVelocity = surfaceVelocity_;
         }
 
@@ -1109,7 +1146,7 @@ std::expected<void, StarException> MovementController::tick_slave(float dt) {
         yPosition_.set(yRelativeSurfaceMovingCollisionPosition_.get() + (**surfacePos)[1]);
     }
 
-    return sample_liquid_(worldRef, position(), collision_body().bounding_box());
+    return sample_liquid_(worldRef, position(), collision_bound_box());
 }
 
 void MovementController::set_ignore_physics_entities(Set<EntityId> ignorePhysicsEntities) {
@@ -1138,7 +1175,7 @@ MovementController::for_each_moving_collision(RectF const& region,
             if (!*collision)
                 continue;
             auto& candidate = **collision;
-            auto const& categories = parameters_.physicsEffectCategories;
+            auto const& categories = parameters().physicsEffectCategories;
             if (!candidate.categoryFilter.check(categories ? *categories : emptyCategories))
                 continue;
             auto& poly = candidate.collision;
@@ -1185,8 +1222,8 @@ std::expected<void, StarException> MovementController::apply_force_regions_(Worl
                                                                             RectF const& bounds) {
     auto const geometry = worldRef.geometry();
     static StringSet const emptyCategories;
-    auto const& categories = parameters_.physicsEffectCategories
-                                 ? *parameters_.physicsEffectCategories
+    auto const& categories = parameters().physicsEffectCategories
+                                 ? *parameters().physicsEffectCategories
                                  : emptyCategories;
     std::optional<float> bodyArea;
     appliedForceRegion_ = false;
@@ -1286,7 +1323,7 @@ std::expected<void, StarException> MovementController::update_liquid_percentage(
     auto activeWorld = world();
     if (!activeWorld)
         return std::unexpected(std::move(activeWorld.error()));
-    return sample_liquid_(activeWorld->get(), position(), collision_body().bounding_box());
+    return sample_liquid_(activeWorld->get(), position(), collision_bound_box());
 }
 
 std::expected<void, StarException>
@@ -1638,8 +1675,14 @@ MovementController::validate_parameters_(MovementParameters const& parameters) {
 void MovementController::update_parameters_(bool refreshInterpolators) {
     // Live network fields can diverge from their configured values. Restore
     // them even for a patch that omits collision_poly and mass.
-    collisionPoly_.set(*parameters_.collisionPoly);
-    mass_.set(*parameters_.mass);
+    auto const& params = parameters();
+    collisionPoly_.set(*params.collisionPoly);
+    mass_.set(*params.mass);
+    MotionRow::Scalar<MotionScalar::GravityMultiplier>{motion_}.set(*params.gravityMultiplier);
+    MotionRow::Scalar<MotionScalar::MaxStep>{motion_}.set(*params.maxMovementPerStep);
+    MotionRow::Scalar<MotionScalar::SpeedLimit>{motion_}.set(*params.speedLimit);
+    MotionRow::Flag<MotionFlag::CollisionEnabled>{motion_}.set(*params.collisionEnabled);
+    MotionRow::Flag<MotionFlag::GravityEnabled>{motion_}.set(*params.gravityEnabled);
     if (refreshInterpolators)
         update_position_interpolators_();
 }
@@ -1647,14 +1690,14 @@ void MovementController::update_parameters_(bool refreshInterpolators) {
 void MovementController::update_position_interpolators_() {
     if (world_)
         xPosition_.set_interpolator(
-            world_->get().geometry().x_lerp_function(parameters_.discontinuityThreshold));
+            world_->get().geometry().x_lerp_function(parameters().discontinuityThreshold));
     else
         xPosition_.set_interpolator(
-            [limit = parameters_.discontinuityThreshold](float const& offset, float const& from,
+            [limit = parameters().discontinuityThreshold](float const& offset, float const& from,
                                                          float const& to) {
                 return lerp_with_limit<float, float>(limit, offset, from, to);
             });
-    yPosition_.set_interpolator([limit = parameters_.discontinuityThreshold](float const& offset,
+    yPosition_.set_interpolator([limit = parameters().discontinuityThreshold](float const& offset,
                                                                              float const& from,
                                                                              float const& to) {
         return lerp_with_limit<float, float>(limit, offset, from, to);

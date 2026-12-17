@@ -19,10 +19,11 @@ struct StepStreamExceptionTag {
 };
 using StepStreamException = StarError<StepStreamExceptionTag, StarException>;
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage = T>
 class NetElementFloating : public NetElement {
 public:
-    NetElementFloating() = default;
+    NetElementFloating() requires std::is_default_constructible_v<Storage> = default;
+    explicit NetElementFloating(Storage storage) : storage_(std::move(storage)) {}
     NetElementFloating(NetElementFloating const&) = default;
     NetElementFloating& operator=(NetElementFloating const&) = default;
     NetElementFloating(NetElementFloating&& other);
@@ -72,11 +73,12 @@ private:
     [[nodiscard]] std::expected<T, StarException> read_value_(DataStream& ds) const;
 
     T interpolate_() const;
+    void store_value_(T value);
 
     std::optional<T> fixedPointBase_;
     std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_ = std::nullopt;
     std::uint64_t latestUpdateVersion_ = 0;
-    T value_ = T();
+    Storage storage_ = Storage();
 
     std::function<T(T, T, T)> interpolator_;
     float extrapolation_ = 0.0f;
@@ -86,13 +88,13 @@ private:
 using NetElementFloat = NetElementFloating<float>;
 using NetElementDouble = NetElementFloating<double>;
 
-template <std::floating_point T>
-NetElementFloating<T>::NetElementFloating(NetElementFloating&& other)
+template <std::floating_point T, typename Storage>
+NetElementFloating<T, Storage>::NetElementFloating(NetElementFloating&& other)
     : NetElement(std::move(other)),
       fixedPointBase_(std::move(other.fixedPointBase_)),
       netVersion_(other.netVersion_),
       latestUpdateVersion_(other.latestUpdateVersion_),
-      value_(std::move(other.value_)),
+      storage_(std::move(other.storage_)),
       interpolator_(std::move(other.interpolator_)),
       extrapolation_(other.extrapolation_),
       interpolationDataPoints_(std::move(other.interpolationDataPoints_)) {
@@ -101,8 +103,9 @@ NetElementFloating<T>::NetElementFloating(NetElementFloating&& other)
     other.interpolationDataPoints_.reset();
 }
 
-template <std::floating_point T>
-NetElementFloating<T>& NetElementFloating<T>::operator=(NetElementFloating&& other) {
+template <std::floating_point T, typename Storage>
+NetElementFloating<T, Storage>&
+NetElementFloating<T, Storage>::operator=(NetElementFloating&& other) {
     if (this == &other)
         return *this;
     NetElement::operator=(std::move(other));
@@ -110,7 +113,7 @@ NetElementFloating<T>& NetElementFloating<T>::operator=(NetElementFloating&& oth
     other.fixedPointBase_.reset();
     netVersion_ = other.netVersion_;
     latestUpdateVersion_ = other.latestUpdateVersion_;
-    value_ = std::move(other.value_);
+    storage_ = std::move(other.storage_);
     interpolator_ = std::move(other.interpolator_);
     extrapolation_ = other.extrapolation_;
     interpolationDataPoints_ = std::move(other.interpolationDataPoints_);
@@ -118,70 +121,82 @@ NetElementFloating<T>& NetElementFloating<T>::operator=(NetElementFloating&& oth
     return *this;
 }
 
-template <std::floating_point T>
-T NetElementFloating<T>::get() const {
-    return value_;
+template <std::floating_point T, typename Storage>
+T NetElementFloating<T, Storage>::get() const {
+    if constexpr (std::same_as<Storage, T>)
+        return storage_;
+    else
+        return storage_.get();
 }
 
-template <std::floating_point T>
-void NetElementFloating<T>::set(T value) {
-    if (value_ != value) {
+template <std::floating_point T, typename Storage>
+void NetElementFloating<T, Storage>::store_value_(T value) {
+    if constexpr (std::same_as<Storage, T>)
+        storage_ = value;
+    else
+        storage_.set(std::move(value));
+}
+
+template <std::floating_point T, typename Storage>
+void NetElementFloating<T, Storage>::set(T value) {
+    T current = get();
+    if (current != value) {
         // Only mark the step as updated here if it actually would change the
         // transmitted value.
         if (!fixedPointBase_ ||
-            std::round(value_ / *fixedPointBase_) != std::round(value / *fixedPointBase_))
+            std::round(current / *fixedPointBase_) != std::round(value / *fixedPointBase_))
             latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
 
-        value_ = value;
+        store_value_(value);
 
         if (interpolationDataPoints_) {
             interpolationDataPoints_->clear();
-            interpolationDataPoints_->push_back({0.0f, value_});
+            interpolationDataPoints_->push_back({0.0f, value});
         }
     }
 }
 
-template <std::floating_point T>
-void NetElementFloating<T>::set_fixed_point_base(std::optional<T> fixedPointBase) {
+template <std::floating_point T, typename Storage>
+void NetElementFloating<T, Storage>::set_fixed_point_base(std::optional<T> fixedPointBase) {
     fixedPointBase_ = fixedPointBase;
 }
 
-template <std::floating_point T>
-void NetElementFloating<T>::set_interpolator(std::function<T(T, T, T)> interpolator) {
+template <std::floating_point T, typename Storage>
+void NetElementFloating<T, Storage>::set_interpolator(std::function<T(T, T, T)> interpolator) {
     interpolator_ = std::move(interpolator);
 }
 
-template <std::floating_point T>
-void NetElementFloating<T>::init_net_version(
+template <std::floating_point T, typename Storage>
+void NetElementFloating<T, Storage>::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
     netVersion_ = version;
     latestUpdateVersion_ = 0;
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementFloating<T>::enable_net_interpolation(float extrapolationHint) {
+NetElementFloating<T, Storage>::enable_net_interpolation(float extrapolationHint) {
     extrapolation_ = extrapolationHint;
     if (!interpolationDataPoints_) {
         interpolationDataPoints_.emplace();
-        interpolationDataPoints_->push_back({0.0f, value_});
+        interpolationDataPoints_->push_back({0.0f, get()});
     }
     return {};
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementFloating<T>::disable_net_interpolation() {
+NetElementFloating<T, Storage>::disable_net_interpolation() {
     if (interpolationDataPoints_) {
-        value_ = interpolationDataPoints_->back().second;
+        store_value_(interpolationDataPoints_->back().second);
         interpolationDataPoints_.reset();
     }
     return {};
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementFloating<T>::tick_net_interpolation(float dt) {
+NetElementFloating<T, Storage>::tick_net_interpolation(float dt) {
     if (interpolationDataPoints_) {
         for (auto& p : *interpolationDataPoints_)
             p.first -= dt;
@@ -189,43 +204,43 @@ NetElementFloating<T>::tick_net_interpolation(float dt) {
         while (interpolationDataPoints_->size() > 2 && (*interpolationDataPoints_)[1].first <= 0.0f)
             interpolationDataPoints_->pop_front();
 
-        value_ = interpolate_();
+        store_value_(interpolate_());
     }
     return {};
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementFloating<T>::net_store(DataStream& ds, NetCompatibilityRules rules) const {
+NetElementFloating<T, Storage>::net_store(DataStream& ds, NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return {};
     if (interpolationDataPoints_)
         return write_value_(ds, interpolationDataPoints_->back().second);
     else
-        return write_value_(ds, value_);
+        return write_value_(ds, get());
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementFloating<T>::net_load(DataStream& ds, NetCompatibilityRules rules) {
+NetElementFloating<T, Storage>::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
     auto result = read_value_(ds);
     if (!result)
         return std::unexpected(std::move(result.error()));
-    value_ = *result;
+    store_value_(*result);
     latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
     if (interpolationDataPoints_) {
         interpolationDataPoints_->clear();
-        interpolationDataPoints_->push_back({0.0f, value_});
+        interpolationDataPoints_->push_back({0.0f, *result});
     }
     return {};
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<bool, StarException>
-NetElementFloating<T>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
-                                       NetCompatibilityRules rules) const {
+NetElementFloating<T, Storage>::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
+                                                NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return false;
     if (latestUpdateVersion_ < fromVersion)
@@ -233,17 +248,17 @@ NetElementFloating<T>::write_net_delta(DataStream& ds, std::uint64_t fromVersion
 
     auto result = interpolationDataPoints_
                       ? write_value_(ds, interpolationDataPoints_->back().second)
-                      : write_value_(ds, value_);
+                      : write_value_(ds, get());
     if (!result)
         return std::unexpected(std::move(result.error()));
 
     return true;
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementFloating<T>::read_net_delta(DataStream& ds, float interpolationTime,
-                                      NetCompatibilityRules rules) {
+NetElementFloating<T, Storage>::read_net_delta(DataStream& ds, float interpolationTime,
+                                               NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
     auto result = read_value_(ds);
@@ -256,16 +271,16 @@ NetElementFloating<T>::read_net_delta(DataStream& ds, float interpolationTime,
         if (interpolationTime < interpolationDataPoints_->back().first)
             interpolationDataPoints_->clear();
         interpolationDataPoints_->push_back({interpolationTime, t});
-        value_ = interpolate_();
+        store_value_(interpolate_());
     } else {
-        value_ = t;
+        store_value_(t);
     }
     return {};
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<void, StarException>
-NetElementFloating<T>::blank_net_delta(float interpolationTime) {
+NetElementFloating<T, Storage>::blank_net_delta(float interpolationTime) {
     if (interpolationDataPoints_) {
         auto lastPoint = interpolationDataPoints_->back();
         float lastTime = lastPoint.first;
@@ -275,14 +290,14 @@ NetElementFloating<T>::blank_net_delta(float interpolationTime) {
         else
             interpolationDataPoints_->push_back(lastPoint);
 
-        value_ = interpolate_();
+        store_value_(interpolate_());
     }
     return {};
 }
 
-template <std::floating_point T>
-[[nodiscard]] std::expected<void, StarException> NetElementFloating<T>::write_value_(DataStream& ds,
-                                                                                     T t) const {
+template <std::floating_point T, typename Storage>
+[[nodiscard]] std::expected<void, StarException>
+NetElementFloating<T, Storage>::write_value_(DataStream& ds, T t) const {
     if (fixedPointBase_) {
         auto value = std::round(t / *fixedPointBase_);
         if (!std::isfinite(value) ||
@@ -295,9 +310,9 @@ template <std::floating_point T>
     return ds.write(t);
 }
 
-template <std::floating_point T>
+template <std::floating_point T, typename Storage>
 [[nodiscard]] std::expected<T, StarException>
-NetElementFloating<T>::read_value_(DataStream& ds) const {
+NetElementFloating<T, Storage>::read_value_(DataStream& ds) const {
     if (fixedPointBase_) {
         auto result = ds.read_vlq_i();
         if (!result)
@@ -307,8 +322,8 @@ NetElementFloating<T>::read_value_(DataStream& ds) const {
     return ds.read<T>();
 }
 
-template <std::floating_point T>
-T NetElementFloating<T>::interpolate_() const {
+template <std::floating_point T, typename Storage>
+T NetElementFloating<T, Storage>::interpolate_() const {
     auto& dataPoints = *interpolationDataPoints_;
 
     float ipos = inverse_linear_interpolate_upper(

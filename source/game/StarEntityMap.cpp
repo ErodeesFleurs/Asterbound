@@ -60,6 +60,9 @@ import star.projectile;
 
 import star.entity_map;
 import star.entity_registry;
+import star.mobile_entity;
+import star.movement_controller;
+import star.motion_storage;
 
 import star.math_common;
 import star.algorithm;
@@ -258,6 +261,13 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto rects = split_entity_bounds(geometry_, boundBox.translated(position));
     if (!rects)
         return std::unexpected(std::move(rects.error()));
+    auto mobile = as_ref<MobileEntity>(*entity);
+    std::optional<std::reference_wrapper<MotionRow>> motion;
+    if (mobile) {
+        motion = mobile->get().movement_controller().motion_;
+        if (motion->get().bound())
+            return std::unexpected(EntityMapException("Movement controller already registered"));
+    }
     auto slot = registry_.insert_(entityId, std::move(entity));
     if (!slot)
         return std::unexpected(std::move(slot.error()));
@@ -266,6 +276,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         registry_.retire_(slot->get());
         return std::unexpected(std::move(indexed.error()));
     }
+    if (motion)
+        registry_.motion_.bind_(slot->get().handle, motion->get());
     // Both identities were checked above. No callbacks or fallible operations
     // intervene between the two publications.
     if (uniqueId)

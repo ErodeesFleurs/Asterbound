@@ -516,6 +516,7 @@ private:
     struct EntityPresentation {
         bool continues(Entity const& entity);
         std::optional<std::uint64_t> epoch;
+        float speed = 0;
         PresentationPosition position;
         bool continuous = false;
     };

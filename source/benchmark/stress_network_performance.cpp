@@ -709,7 +709,7 @@ void observe_connections(NetworkFixture& fixture) {
 }
 
 std::expected<void, StarException>
-prepare_network_fixture(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
+prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -756,9 +756,16 @@ prepare_network_fixture(NetworkFixture& fixture, Root& root, NetworkStressConfig
         auto added = fixture.world->add_entity(*projectile);
         if (!added)
             return std::unexpected(std::move(added.error()));
-        if (fixture.presence.size() < 4)
+        if (!config.clients || fixture.presence.size() < 4)
             fixture.presence.push_back((*projectile)->entity_id());
     }
+    return {};
+}
+
+std::expected<void, StarException>
+prepare_network_fixture(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
+    if (auto prepared = prepare_stress_world(fixture, root, config); !prepared)
+        return prepared;
     auto factory = root.content().get<EntityFactory>();
     if (!factory)
         return std::unexpected(std::move(factory.error()));
@@ -1025,6 +1032,40 @@ std::expected<void, StarException> close_network_fixture(NetworkFixture& fixture
     return {};
 }
 
+// One invocation per scale gives ASTERBOUND_TRACE exactly the measured ticks,
+// including the first update but no client bootstrap or replication traffic.
+void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession& session) {
+    NetworkStressConfig const config{StressNetworkMode::Entities, 0,
+                                     static_cast<unsigned>(state.range(0))};
+    NetworkFixture fixture;
+    fixture.presence.reserve(config.entities);
+    auto result = prepare_stress_world(fixture, session.root, config);
+    if (result) {
+        for (auto _ : state) {
+            (void)_;
+            result = fixture.world->update(STRESS_DT);
+            if (!result) {
+                session.fail(state, result.error());
+                break;
+            }
+        }
+        if (result) {
+            for (unsigned i = 0; i < config.entities; ++i) {
+                auto entity = fixture.world->entity(fixture.presence[i]);
+                auto start = stress_entity_position(config.mode, i, config.entities);
+                if (!entity || !(entity->position()[0] > start[0])) {
+                    session.fail(state, "Moving projectile missing or stationary after ticks");
+                    break;
+                }
+            }
+        }
+    } else {
+        session.fail(state, result.error());
+    }
+    if (auto closed = close_network_fixture(fixture); !closed)
+        session.fail(state, closed.error());
+}
+
 void configure_initial_throttles(NetworkFixture& fixture, NetworkStressConfig const& config) {
     if (config.mode == StressNetworkMode::SlowPeer && !fixture.clients.empty())
         fixture.clients[0].throttle->blockWrites.store(true, std::memory_order_release);
@@ -1182,9 +1223,16 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
                                              static_cast<unsigned>(state.range(0))};
             benchmark_network_stress(state, session, config);
         });
-    for (unsigned count : {100u, 1000u, 10000u})
+    auto& ticks = *benchmark::RegisterBenchmark(
+        "Stress/World/EntityTick", [&session](benchmark::State& state) {
+            benchmark_entity_tick(state, session);
+        });
+    for (unsigned count : {100u, 1000u, 10000u}) {
         entities.Arg(static_cast<std::int64_t>(count));
+        ticks.Arg(static_cast<std::int64_t>(count));
+    }
     entities.Iterations(1)->UseRealTime()->Unit(benchmark::kMillisecond);
+    ticks.Iterations(100)->UseRealTime()->Unit(benchmark::kMillisecond);
     return {};
 }
 

@@ -2159,7 +2159,8 @@ std::expected<void, StarException> Projectile::setup_() {
         }
         if (!config_->defaultMovement)
             return std::unexpected(config_->defaultMovement.error());
-        return MovementController::create(root(), *config_->defaultMovement);
+        return MovementController::from_template(root(),
+            std::shared_ptr<MovementParameters const>(config_, std::addressof(*config_->defaultMovement)));
     }();
     if (!movement)
         return std::unexpected(std::move(movement.error()));

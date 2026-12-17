@@ -24,14 +24,6 @@ std::expected<void, StarException> NetElementSize::write_data(DataStream& ds,
         return ds.vuwrite(v + 1);
 }
 
-std::expected<void, StarException> NetElementBool::read_data(DataStream& ds, bool& v) const {
-    return ds.read(v);
-}
-
-std::expected<void, StarException> NetElementBool::write_data(DataStream& ds, bool const& v) const {
-    return ds.write(v);
-}
-
 void NetElementEvent::trigger() {
     set(get() + 1);
 }
