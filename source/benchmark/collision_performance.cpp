@@ -2,6 +2,14 @@
 
 import std;
 import star.performance_benchmarks;
+import star.algorithm;
+import star.damage_manager;
+import star.entity;
+import star.entity_map;
+import star.file;
+import star.game_types;
+import star.line;
+import star.world_server;
 import star.movement_controller;
 import star.collision_block;
 import star.collision_generator;
@@ -19,6 +27,93 @@ import star.world_impl;
 import star.world_tiles;
 
 namespace Star {
+
+// Measure the complete live-box pass, including staging and ordered collection.
+// Candidate discovery and the independent EntityMap oracle are outside timing.
+struct DamageLineBenchmarkAccess {
+    class Target final : public Entity {
+    public:
+        Target(Root& root, Vec2F position) : Entity(root), position_(position) {}
+        EntityType entity_type() const override { return EntityType::Stagehand; }
+        Vec2F position() const override { return position_; }
+        RectF meta_bound_box() const override { return {-0.25f, -0.25f, 0.25f, 0.25f}; }
+    private:
+        Vec2F position_;
+    };
+
+    static void run(benchmark::State& state, PerformanceBenchmarkSession& session, bool scheduled) {
+        auto storage = File::ephemeral_file(session.root.random());
+        if (!storage)
+            return session.fail(state, storage.error());
+        auto world = WorldServer::create(session.root, Vec2U(2048, 2048), std::move(*storage));
+        if (!world)
+            return session.fail(state, world.error());
+        auto close = make_scope_exit([&] {
+            if (auto result = (*world)->close(); !result)
+                session.fail(state, result.error());
+        });
+        auto count = static_cast<EntityId>(state.range(0));
+        EntityMap entities({2048, 2048}, 1, count);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : entities.entity_ids())
+                if (auto result = entities.remove_entity(id)->uninit(); !result)
+                    session.fail(state, result.error());
+        });
+        // A diagonal with a mixture of misses, crossings and seam contacts.
+        Line2F line({1900, 900}, {2048, 1048});
+        for (EntityId id = 1; id <= count; ++id) {
+            float x = 1908.0f + float(id * 17 % 133);
+            Vec2F position = id % 128 ? Vec2F(x, x - 1000.0f + float(id % 7) - 3.0f)
+                                      : Vec2F(0, 1048);
+            auto target = std::make_shared<Target>(session.root, position);
+            if (auto init = target->init(**world, id, EntityMode::Master); !init)
+                return session.fail(state, init.error());
+            if (auto added = entities.add_entity(target); !added)
+                return session.fail(state, added.error());
+        }
+        auto lines = entities.split_query_line(line.min(), line.max());
+        if (!lines)
+            return session.fail(state, lines.error());
+        DamageManager manager(**world, entities, SERVER_CONNECTION_ID);
+        auto& buffer = manager.queryBuffer_;
+        auto collected = entities.for_each_live_in(
+            RectF::bound_box_of(line.min(), line.max()),
+            [&](auto handle, auto const& entity) -> std::expected<void, StarException> {
+                buffer.candidates.emplace_back(std::ref(*entity), handle);
+                return {};
+            });
+        if (!collected)
+            return session.fail(state, collected.error());
+        std::vector<EntityId> expected;
+        auto reference = entities.for_each_entity_line(
+            line.min(), line.max(), [&](auto const& entity) -> std::expected<void, StarException> {
+                expected.push_back(entity->entity_id());
+                return {};
+            });
+        if (!reference)
+            return session.fail(state, reference.error());
+        if (buffer.candidates.size() != static_cast<std::size_t>(count) ||
+            expected.empty() || expected.size() == buffer.candidates.size())
+            return session.fail(state, "Expected both line crossings and misses");
+
+        auto batches = scheduled ? session.root.simulation_batches() : SimulationBatches{};
+        auto grain = scheduled ? static_cast<std::size_t>(state.range(1)) : 1u;
+        auto select = [&] { return manager.select_line_(*lines, buffer, batches, grain); };
+        if (auto warm = select(); !warm)
+            return session.fail(state, warm.error());
+        for (auto _ : state) {
+            if (auto selected = select(); !selected)
+                return session.fail(state, selected.error());
+            benchmark::DoNotOptimize(buffer.intersections);
+        }
+        if (!std::ranges::equal(buffer.intersections, expected, std::ranges::equal_to{},
+                                [&](auto index) { return buffer.candidates[index].handle.id; }))
+            return session.fail(state, "Damage line hit order differs from EntityMap");
+        state.SetItemsProcessed(state.iterations() * count);
+        state.counters["hits"] = double(expected.size());
+        state.counters["slots"] = scheduled ? SimulationBatches::partition_count(count, grain) : 1;
+    }
+};
 
 // This access seam only constructs operands and calls the production solver. It
 // deliberately does not implement SAT, contact ordering, or movement correction.
@@ -325,6 +420,23 @@ struct MovementCollisionBenchmarkAccess {
 
 std::expected<void, StarException>
 register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) {
+    for (bool scheduled : {false, true}) {
+        auto bench = benchmark::RegisterBenchmark(
+            scheduled ? "DamageLine/Scheduled" : "DamageLine/Serial",
+            [&session, scheduled](benchmark::State& state) {
+                DamageLineBenchmarkAccess::run(state, session, scheduled);
+            });
+        for (int count : {512, 1024, 2048, 4096, 8192, 16384}) {
+            if (!scheduled) {
+                bench->Arg(count);
+                continue;
+            }
+            for (int grain : {512, 1024, 2048})
+                if (SimulationBatches::partition_count(count, grain) > 1)
+                    bench->Args({count, grain});
+        }
+        bench->UseRealTime();
+    }
     for (bool parallel : {false, true}) {
         benchmark::RegisterBenchmark(parallel ? "CollisionBatch/Adaptive" : "CollisionBatch/Serial",
                                      [&session, parallel](benchmark::State& state) {

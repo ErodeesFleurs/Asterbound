@@ -3,12 +3,16 @@ import std;
 import star.string;
 import star.list;
 import star.map;
+import star.hash;
+import star.rect;
+import star.line;
 import star.json;
 import star.format;
 
 import star.data_stream;
 import star.game_types;
 import star.simulation_boundary;
+import star.simulation_batches;
 import star.damage_types;
 import star.world_geometry;
 import star.strong_typedef;
@@ -106,30 +110,63 @@ public:
     [[nodiscard]] bool has_pending_notifications() const;
     List<DamageNotification> pull_pending_notifications();
 private:
-    struct EntityDamageEvent {
-        std::variant<EntityHandle, String> timeoutGroup;
+    friend struct DamageLineBenchmarkAccess;
+
+    struct DamagePair {
+        EntityHandle target;
+        EntityHandle causing;
+        bool operator==(DamagePair const&) const = default;
+    };
+    struct DamagePairHash {
+        std::size_t operator()(DamagePair const& pair) const noexcept {
+            return ValueHash<std::pair<std::uint64_t, std::uint64_t>>{}(
+                {pair.target.generation, pair.causing.generation});
+        }
+    };
+    struct GroupCooldown {
+        String name;
         float timeout;
     };
-
-    struct DamageHistory {
+    struct GroupHistory {
         EntityHandle target;
-        List<EntityDamageEvent> events;
+        SmallList<GroupCooldown, 1> events;
     };
 
-    // Only used inside the damage pass's outer EntityMap borrow.
-    struct PendingHit {
+    // These borrows never escape for_each_live. A spatial snapshot contains
+    // at most one entry per uint32_t registry slot, even across the seam.
+    struct Candidate {
         std::reference_wrapper<Entity> target;
         EntityHandle handle;
+    };
+    struct PendingHit {
+        std::uint32_t index;
         HitType hitType;
+    };
+    struct LineTest {
+        StaticList<RectF, 2> boxes;
+        std::uint32_t index;
+        bool intersects;
+    };
+    struct QueryBuffer {
+        std::optional<RectF> bounds;
+        std::uint64_t revision = 0;
+        SmallList<Candidate, 8> candidates;
+        SmallList<PendingHit, 4> hits;
+        SmallList<std::uint32_t, 8> intersections;
+        std::vector<LineTest> tests;
     };
 
     [[nodiscard]] std::expected<void, StarException>
-    update_entity_(EntityHandle causing, Entity& causingEntity);
-    [[nodiscard]] std::expected<SmallList<PendingHit, 4>, StarException>
-    query_hit_(DamageSource const& source, EntityId causingId) const;
+    update_entity_(EntityHandle causing, Entity& causingEntity, QueryBuffer& buffer);
+    [[nodiscard]] std::expected<void, StarException>
+    query_hit_(DamageSource const& source, EntityId causingId, QueryBuffer& buffer) const;
+    [[nodiscard]] std::expected<void, StarException>
+    select_line_(StaticList<Line2F, 2> const& lines, QueryBuffer& buffer,
+                 SimulationBatches const& batches, std::size_t grain) const;
+    bool begin_cooldown_(EntityHandle target, EntityHandle causing, DamageSource const& source);
     bool is_authoritative_(Entity const& causingEntity, Entity const& targetEntity) const;
     [[nodiscard]] std::expected<void, StarException> dispatch_hit_(Entity& causingEntity,
-                                                                   PendingHit const& hit,
+                                                                   Candidate const& hit,
                                                                    DamageRequest& request,
                                                                    bool lastHit);
     [[nodiscard]] std::expected<void, StarException> apply_damage_(Entity& targetEntity,
@@ -143,9 +180,11 @@ private:
     std::reference_wrapper<EntityMap const> entities_;
     ConnectionId connectionId_;
 
-    // Maps target entity to all of the recent damage events that entity has
-    // received, to prevent rapidly repeating damage.
-    HashMap<EntityId, DamageHistory> recentEntityDamages_;
+    QueryBuffer queryBuffer_;
+    // Implicit cooldowns need both registrations. Named groups can outlive
+    // their causing entity and are shared by all sources targeting a victim.
+    HashMap<DamagePair, float, DamagePairHash> recentEntityDamages_;
+    HashMap<EntityId, GroupHistory> recentGroupDamages_;
 
     List<RemoteHitRequest> pendingRemoteHitRequests_;
     List<RemoteDamageRequest> pendingRemoteDamageRequests_;

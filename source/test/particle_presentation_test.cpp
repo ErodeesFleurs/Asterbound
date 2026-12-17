@@ -280,7 +280,7 @@ const GameTestRegistration
                           WorldGeometry geometry(100, 100);
                           auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
                           ParticleManager manager(fixture.root(), geometry, tiles);
-                          List<Particle> samples;
+                          List<ParticleSample> samples;
                           manager.add(moving_particle());
                           manager.sample_particles(0, samples);
                           ASSERT_EQ(samples.size(), 1u);
@@ -288,10 +288,7 @@ const GameTestRegistration
 
                           ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
                           ASSERT_EQ(manager.count(), 1u);
-                          auto logicalPosition = manager.particles()[0].position;
-                          auto logicalRotation = manager.particles()[0].rotation;
-                          auto logicalLifetime = manager.particles()[0].timeToLive;
-                          auto logicalLight = manager.particles()[0].light;
+                          auto logical = manager.particle(0);
                           auto* allocation = samples.data();
                           auto capacity = samples.capacity();
                           for (float alpha : {0.0f, 0.25f, 1.0f, 0.5f, 0.5f, -1.0f, 2.0f}) {
@@ -300,24 +297,26 @@ const GameTestRegistration
                               EXPECT_FLOAT_EQ(samples[0].position[0], 99.5f + clamped);
                               EXPECT_FLOAT_EQ(samples[0].rotation, 4 * clamped);
                               EXPECT_EQ(samples[0].light,
-                                        Color::PALETTE_WHITE.mix(logicalLight, clamped));
+                                        Color::PALETTE_WHITE.mix(logical.light, clamped));
                               EXPECT_EQ(samples.data(), allocation);
                               EXPECT_EQ(samples.capacity(), capacity);
-                              EXPECT_EQ(manager.particles()[0].position, logicalPosition);
-                              EXPECT_EQ(manager.particles()[0].rotation, logicalRotation);
-                              EXPECT_EQ(manager.particles()[0].timeToLive, logicalLifetime);
-                              EXPECT_EQ(manager.particles()[0].light, logicalLight);
+                              auto current = manager.particle(0);
+                              EXPECT_EQ(current.position, logical.position);
+                              EXPECT_EQ(current.rotation, logical.rotation);
+                              EXPECT_EQ(current.timeToLive, logical.timeToLive);
+                              EXPECT_EQ(current.light, logical.light);
                               EXPECT_EQ(manager.count(), 1u);
                           }
 
                           // Skip all display frames for the next tick: history must still advance.
                           ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
                           manager.sample_particles(0, samples);
-                          EXPECT_EQ(samples[0].position, logicalPosition);
+                          EXPECT_EQ(samples[0].position, logical.position);
                           manager.reset_presentation();
                           manager.sample_particles(0, samples);
-                          EXPECT_EQ(samples[0].position, manager.particles()[0].position);
-                          EXPECT_EQ(samples[0].rotation, manager.particles()[0].rotation);
+                          auto reset = manager.particle(0);
+                          EXPECT_EQ(samples[0].position, reset.position);
+                          EXPECT_EQ(samples[0].rotation, reset.rotation);
                       });
 
 const GameTestRegistration WRAPPED_PARTICLE_SAMPLING(
@@ -375,7 +374,7 @@ const GameTestRegistration PARTICLE_LIFETIME_SAMPLING(
         WorldGeometry geometry(100, 100);
         auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
         ParticleManager manager(fixture.root(), geometry, tiles);
-        List<Particle> samples;
+        List<ParticleSample> samples;
         auto particle = moving_particle();
         particle.type = Particle::Type::Text;
         particle.string = "first";
@@ -384,6 +383,11 @@ const GameTestRegistration PARTICLE_LIFETIME_SAMPLING(
         particle.string = "second";
         particle.position = Vec2F(10, 20);
         particle.timeToLive = 10;
+        particle.finalVelocity = {6, 4};
+        particle.approach = {3, 2};
+        particle.fade = 0.125f;
+        particle.destructionAction = Particle::DestructionAction::Shrink;
+        particle.destructionTime = 1.25f;
         manager.add(particle);
         manager.sample_particles(1, samples);
         ASSERT_EQ(samples.size(), 2u);
@@ -394,6 +398,20 @@ const GameTestRegistration PARTICLE_LIFETIME_SAMPLING(
             ASSERT_EQ(samples.size(), 1u);
             EXPECT_EQ(samples[0].string, String("second"));
         }
+
+        // Row one slid over the dead row. Its next step must use its own
+        // acceleration, fade and destruction settings, not the old occupant's.
+        auto survivor = particle;
+        ASSERT_TRUE(survivor.update(fixture.root(), 0.5f));
+        ASSERT_TRUE(survivor.update(fixture.root(), 0.5f));
+        ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
+        auto bytes = DataStreamBuffer::serialize(survivor);
+        ASSERT_TRUE(bytes) << bytes.error().what();
+        EXPECT_EQ(DataStreamBuffer::serialize(manager.particle(0)), *bytes);
+        manager.sample_particles(1, samples);
+        ASSERT_EQ(samples.size(), 1u);
+        EXPECT_EQ(samples[0].position, survivor.position);
+        EXPECT_EQ(samples[0].string, survivor.string);
 
         particle.string = "newborn";
         particle.position = Vec2F(30, 20);
@@ -445,14 +463,15 @@ const GameTestRegistration PARTICLE_TRAIL_SAMPLING(
         EXPECT_EQ(batch.data(), allocation);
         ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
         ASSERT_EQ(manager.count(), 2u);
-        List<Particle> samples;
+        List<ParticleSample> samples;
         for (float alpha : {0.0f, 0.25f, 0.75f, 1.0f, 0.25f}) {
             manager.sample_particles(alpha, samples);
             ASSERT_EQ(samples.size(), 2u);
             EXPECT_EQ(manager.count(), 2u);
-            EXPECT_EQ(samples[0].position, manager.particles()[0].position);
-            EXPECT_FALSE(manager.particles()[0].trail);
-            EXPECT_TRUE(manager.particles()[1].trail);
+            auto trail = manager.particle(0);
+            EXPECT_EQ(samples[0].position, trail.position);
+            EXPECT_FALSE(trail.trail);
+            EXPECT_TRUE(manager.particle(1).trail);
         }
         ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
         EXPECT_EQ(manager.count(), 2u);
@@ -576,7 +595,7 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
         EXPECT_FLOAT_EQ(standalone.timeToLive, lazy.timeToLive);
 
         manager.add(std::move(lazy));
-        List<Particle> display;
+        List<ParticleSample> display;
         manager.sample_particles(0.5f, display);
         ASSERT_EQ(display.size(), 4u);
         ASSERT_EQ(display[1].position, Vec2F(10.25f, 20));
@@ -591,7 +610,8 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
             << failed.error().what();
         EXPECT_EQ(root.random().next_u64(), RandomSource(SEED).next_u64());
         ASSERT_EQ(manager.count(), 4u);
-        auto const& unchanged = manager.particles();
+        std::array unchanged{manager.particle(0), manager.particle(1), manager.particle(2),
+                             manager.particle(3)};
         EXPECT_EQ(unchanged[0].position, Vec2F(10.5f, 20));
         EXPECT_FLOAT_EQ(unchanged[0].timeToLive, 0);
         EXPECT_EQ(unchanged[1].position, Vec2F(10.5f, 20));
@@ -617,7 +637,8 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
         auto retried = manager.update(0.5f, region, 0);
         ASSERT_TRUE(retried) << retried.error().what();
         ASSERT_EQ(manager.count(), 4u);
-        auto const& committed = manager.particles();
+        std::array committed{manager.particle(0), manager.particle(1), manager.particle(2),
+                             manager.particle(3)};
         EXPECT_FALSE(committed[0].trail);
         EXPECT_EQ(committed[0].string, String("trail source"));
         EXPECT_EQ(committed[0].position, Vec2F(11.5f, 20));
@@ -659,7 +680,8 @@ const GameTestRegistration PARTICLE_BULK(
         ParticleManager scalar(fixture.root(), geometry, tiles);
         RectF view(0, 0, 100, 100);
         List<Particle> reference;
-        for (int i = 0; i < 2051; ++i) {
+        constexpr int COUNT = 8195;
+        for (int i = 0; i < COUNT; ++i) {
             auto p = moving_particle();
             p.position = {float(40 + i % 6) + 0.25f, 20.5f};
             p.collidesForeground = p.collidesLiquid = true;
@@ -669,21 +691,102 @@ const GameTestRegistration PARTICLE_BULK(
             p.angularVelocity = float(i);
             scalar.add(p);
             bulk.add(std::move(p));
-            if (i % 128 == 127 || i == 2050) {
+            if (i % 128 == 127 || i + 1 == COUNT) {
                 ASSERT_TRUE(scalar.update(0.125f, view, 2));
-                for (auto const& particle : scalar.particles())
-                    reference.push_back(particle);
+                for (std::size_t j = 0; j != scalar.count(); ++j)
+                    reference.push_back(scalar.particle(j));
                 scalar.clear();
             }
         }
         ASSERT_TRUE(bulk.update(0.125f, view, 2));
         ASSERT_EQ(bulk.count(), reference.size());
         for (std::size_t i = 0; i < reference.size(); ++i) {
-            auto const& actual = bulk.particles()[i];
+            auto actual = bulk.particle(i);
             EXPECT_EQ(actual.position, reference[i].position);
             EXPECT_EQ(actual.velocity, reference[i].velocity);
             EXPECT_EQ(actual.rotation, reference[i].rotation);
             EXPECT_EQ(actual.timeToLive, reference[i].timeToLive);
+        }
+    });
+
+const GameTestRegistration PARTICLE_COLUMN_BOUNDARIES(
+    "ParticlePresentation", "CompactedColumnsMatchStandaloneAcrossLifetimeAndTrailBoundaries",
+    [](GameTest& fixture) {
+        WorldGeometry geometry(100, 100);
+        auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
+        ParticleManager manager(fixture.root(), geometry, tiles);
+        List<Particle> reference;
+        constexpr float DT = 0.125f;
+        constexpr float WIND = -3.0f;
+        for (int i = 0; i != 1025; ++i) {
+            auto p = moving_particle();
+            p.type = i % 2 ? Particle::Type::Text : Particle::Type::Textured;
+            p.string = String(std::to_string(i));
+            p.image = AssetPath("/before.png");
+            p.position = {i % 2 ? 99.75f : 1.25f, i % 13 ? 20.0f : -1.0f};
+            p.ignoreWind = i % 3 == 0;
+            p.finalVelocity = {1, -1};
+            p.approach = {4, 2};
+            p.angularVelocity = float(i);
+            p.size = p.baseSize = float(1 + i % 7);
+            p.timeToLive = (i % 6 - 1) * DT;
+            p.destructionTime = i % 11 == 0 ? -2 * DT : 2 * DT;
+            p.destructionAction = static_cast<Particle::DestructionAction>(i % 4);
+            p.destructionImage = AssetPath("/after.png");
+            p.trail = i % 3 == 2;
+            manager.add(p);
+            if (p.position[1] >= 0)
+                reference.push_back(std::move(p));
+        }
+        List<ParticleSample> display;
+        manager.sample_particles(1, display);
+        for (int tick = 0; tick != 3; ++tick) {
+            List<Particle> survivors;
+            List<Particle::PresentationState> history;
+            for (auto& p : reference) {
+                auto previous = p.presentation_state();
+                ASSERT_TRUE(p.update(fixture.root(), DT, Vec2F(WIND, 0)));
+                if (p.trail && p.timeToLive >= 0) {
+                    auto trail = p;
+                    trail.trail = false;
+                    trail.timeToLive = 0;
+                    trail.velocity = {};
+                    history.push_back(trail.presentation_state());
+                    survivors.push_back(std::move(trail));
+                }
+                if (!p.dead()) {
+                    history.push_back(previous);
+                    survivors.push_back(std::move(p));
+                }
+            }
+            reference.swap(survivors);
+            ASSERT_TRUE(manager.update(DT, RectF(96, 0, 104, 100), WIND));
+            ASSERT_EQ(manager.count(), reference.size());
+            manager.sample_particles(0.5f, display);
+            ASSERT_EQ(display.size(), reference.size());
+            for (std::size_t i = 0; i != reference.size(); ++i) {
+                SCOPED_TRACE(tick);
+                SCOPED_TRACE(i);
+                auto actual = manager.particle(i);
+                auto const& expected = reference[i];
+                auto bytes = DataStreamBuffer::serialize(expected);
+                ASSERT_TRUE(bytes) << bytes.error().what();
+                EXPECT_EQ(DataStreamBuffer::serialize(actual), *bytes);
+                EXPECT_EQ(actual.image, expected.image);
+                EXPECT_EQ(actual.trail, expected.trail);
+                EXPECT_EQ(actual.destructionSet, expected.destructionSet);
+                ParticleSample sample;
+                sample.sample_presentation(expected, history[i], geometry, 0.5f, DT, i + 1);
+                EXPECT_EQ(display[i].position, sample.position);
+                EXPECT_EQ(display[i].velocity, sample.velocity);
+                EXPECT_EQ(display[i].timeToLive, sample.timeToLive);
+                EXPECT_EQ(display[i].rotation, sample.rotation);
+                EXPECT_EQ(display[i].size, sample.size);
+                EXPECT_EQ(display[i].light, sample.light);
+                EXPECT_EQ(display[i].color, sample.color);
+                EXPECT_EQ(display[i].string, sample.string);
+                EXPECT_EQ(display[i].image, sample.image);
+            }
         }
     });
 
@@ -730,7 +833,7 @@ const GameTestRegistration PARTICLE_TICK_SKIPS_OBSOLETE_ASSETS(
         ASSERT_TRUE(updated) << updated.error().what();
         ASSERT_EQ(manager.count(), 3u);
 
-        auto const& particles = manager.particles();
+        std::array particles{manager.particle(0), manager.particle(1), manager.particle(2)};
         ASSERT_EQ(particles[0].type, Particle::Type::Textured);
         EXPECT_EQ(particles[0].image, AssetPath("/natural-destruction.png"));
         EXPECT_FLOAT_EQ(particles[0].timeToLive, -0.25f);
@@ -763,7 +866,7 @@ const GameTestRegistration ANIMATED_PARTICLE_SAMPLING(
         manager.add(std::move(particle));
         ASSERT_TRUE(manager.update(0.75f, RectF(0, 0, 100, 100), 0));
         ASSERT_TRUE(manager.update(0.5f, RectF(0, 0, 100, 100), 0));
-        List<Particle> samples;
+        List<ParticleSample> samples;
         for (float alpha : {0.0f, 0.25f, 0.75f, 1.0f, 0.0f}) {
             manager.sample_particles(alpha, samples);
             ASSERT_EQ(samples.size(), 1u);
@@ -772,9 +875,11 @@ const GameTestRegistration ANIMATED_PARTICLE_SAMPLING(
             EXPECT_FLOAT_EQ(samples[0].animation->playback_state().timer, phase);
             expect_frame_path(*samples[0].animation,
                               "/sheet.png:" + String(std::to_string(static_cast<int>(phase * 8))));
-            EXPECT_FLOAT_EQ(manager.particles()[0].animation->playback_state().timer, 0.25f);
-            EXPECT_FALSE(manager.particles()[0].animation->is_complete());
-            expect_frame_path(*manager.particles()[0].animation, "/sheet.png:6");
+            auto logical = manager.particle(0);
+            ASSERT_TRUE(logical.animation);
+            EXPECT_FLOAT_EQ(logical.animation->playback_state().timer, 0.25f);
+            EXPECT_FALSE(logical.animation->is_complete());
+            expect_frame_path(*logical.animation, "/sheet.png:6");
         }
         manager.reset_presentation();
         manager.sample_particles(0, samples);

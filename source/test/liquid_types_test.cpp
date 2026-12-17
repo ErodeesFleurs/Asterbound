@@ -1443,6 +1443,40 @@ static_assert(accepts_liquid_id<TestLiquidId>);
 static_assert(accepts_liquid_id<CustomLiquidId>);
 static_assert(!accepts_liquid_id<UnhashableLiquidId>);
 
+const GameTestRegistration DENSE_WRAPPED_ACTIVATION(
+    "LiquidEngine", "DenseAndDistantActivationsKeepWrappedHalo", [](GameTest&) {
+        struct Basin final : CellularLiquidWorld<TestLiquidId> {
+            mutable std::map<std::pair<int, int>, unsigned> reads;
+            Vec2I unique_location(Vec2I const& p) const override {
+                return {p[0] & 31, p[1]};
+            }
+            std::expected<CellularLiquidCell<TestLiquidId>, StarException>
+            cell(Vec2I const& p) const override {
+                ++reads[{p[0], p[1]}];
+                if (p[1] == -33 || p[1] == 32)
+                    return CellularLiquidSourceCell<TestLiquidId>{TestLiquidId::Water, 1.0f};
+                return CellularLiquidCollisionCell{};
+            }
+            std::expected<void, StarException>
+            set_flow(Vec2I const&, CellularLiquidFlowCell<TestLiquidId> const&) override {
+                return std::unexpected(StarException("Unexpected activation write"));
+            }
+        };
+        for (bool distant : {false, true}) {
+            auto basin = std::make_shared<Basin>();
+            LiquidCellEngine<TestLiquidId> engine(43, {}, basin);
+            engine.visit_region(RectI(-32, -32, 32, 32));
+            if (distant)
+                engine.visit_location({1000000, -1000000});
+            ASSERT_TRUE(engine.update());
+            EXPECT_EQ(engine.active_cells(TestLiquidId::Water), 64u);
+            EXPECT_EQ(basin->reads.size(), 32u * 66u + (distant ? 5u : 0u));
+            for (int y = -33; y <= 32; ++y)
+                for (int x = 0; x < 32; ++x)
+                    ASSERT_EQ((basin->reads[{x, y}]), 1u);
+        }
+    });
+
 const GameTestRegistration WRAPPED_WALL_COORDINATES(
     "LiquidEngine", "WrappedWallKeepsBothCollisionCoordinates", [](GameTest&) {
         struct WrappedWorld final : CellularLiquidWorld<TestLiquidId> {
@@ -2447,8 +2481,10 @@ public:
     struct Write {
         Vec2I position;
         std::optional<LiquidId> liquid;
-        float level;
-        float pressure;
+        // Ordered writes must preserve signed zero and NaN payloads, just
+        // like the final cells. Floating-point equality cannot check either.
+        std::uint32_t levelBits;
+        std::uint32_t pressureBits;
         bool operator==(Write const&) const = default;
     };
     struct Interaction {
@@ -2503,7 +2539,8 @@ public:
             ++invalidWrites;
             return std::unexpected(StarException("Parity basin wrote a non-flow cell"));
         }
-        writes.push_back(Write{point, flow.liquid, flow.level, flow.pressure});
+        writes.push_back(Write{point, flow.liquid, std::bit_cast<std::uint32_t>(flow.level),
+                               std::bit_cast<std::uint32_t>(flow.pressure)});
         target = flow;
         return {};
     }
@@ -2584,10 +2621,11 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
         parameters.minimumLiquidLevel = 0;
         constexpr std::uint64_t SEED = 43;
 
-        {
-            SCOPED_TRACE("large basin");
+        // Exercise ordered writes after both sparse and dense activation.
+        for (int height : {24, 64}) {
+            SCOPED_TRACE(height);
             constexpr int WIDTH = 64;
-            constexpr int HEIGHT = 24;
+            int const HEIGHT = height;
             auto makeBasin = [&] {
                 auto basin = std::make_shared<ParityLiquidBasin>(WIDTH, HEIGHT);
                 for (int y = 0; y < HEIGHT; ++y) {

@@ -6,6 +6,7 @@ import star.format;
 import star.poly;
 import star.rect;
 import star.vector;
+import star.world_geometry;
 
 namespace Star {
 
@@ -13,7 +14,7 @@ namespace Star {
 // unregistered controllers (construction, rejection, teardown) use inline values.
 enum class MotionScalar : std::uint8_t {
     X, Y, Rotation, Vx, Vy, Mass, GravityMultiplier, SpeedLimit, MaxStep,
-    Left, Bottom, Right, Top, Count
+    MaxCorrection, Left, Bottom, Right, Top, Count
 };
 enum class MotionFlag : std::uint8_t {
     Colliding, Stuck, NullColliding, Grounded, ZeroG, CollisionEnabled, GravityEnabled, Count
@@ -36,10 +37,41 @@ class EntityMap;
 class EntityRegistry;
 class MovementController;
 
+class MotionStorage;
+
+// Only scriptless masters enter the dense pool. Detached owners (including
+// delayed destroy actions) retain their last committed state, not a slot ID.
+class ProjectileRow {
+    friend class MotionStorage;
+public:
+    struct State {
+        float lifetime = 0;
+        float elapsed = 0;
+        float power = 0;
+        float multiplier = 1;
+        float acceleration = 0;
+    };
+
+    ProjectileRow() = default;
+    ProjectileRow(ProjectileRow const&) = delete;
+    ProjectileRow& operator=(ProjectileRow const&) = delete;
+    template <typename Self>
+    auto& get(this Self& self);
+    void advance_lifetime(float dt);
+private:
+    struct Bound {
+        MotionStorage& storage;
+        std::uint32_t index;
+    };
+    std::variant<State, Bound> location_{State{}};
+};
+
 class MotionStorage {
     friend class MotionRow;
+    friend class ProjectileRow;
     friend class EntityMap;
     friend class EntityRegistry;
+    friend struct WorldServerTestAccess;
     static constexpr auto SCALARS = std::to_underlying(MotionScalar::Count);
     static constexpr auto FLAGS = std::to_underlying(MotionFlag::Count);
     static constexpr auto ABSENT = std::numeric_limits<std::uint32_t>::max();
@@ -49,19 +81,42 @@ class MotionStorage {
     std::array<std::vector<Flag>, FLAGS> flags_;
     std::vector<MotionRevision> revisions_;
     std::vector<EntityHandle> handles_;
-    std::vector<std::reference_wrapper<MotionRow>> rows_;
+    // The two pools are packed independently. Keep both swap-removal
+    // indices here so free flight never chases a pointer into an entity.
+    struct Row {
+        std::reference_wrapper<MotionRow> owner;
+        std::uint32_t flight;
+    };
+    std::vector<Row> rows_;
     std::vector<std::uint32_t> sparse_;
     mutable bool dirtyBounds_ = false;
+    struct Flight {
+        std::reference_wrapper<ProjectileRow> owner;
+        ProjectileRow::State state;
+        std::uint32_t row;
+        float originalLife = 0;
+        float nextLife = 0;
+        bool ready = false;
+    };
+    std::vector<Flight> flights_;
     struct Prediction {
         EntityHandle handle;
         std::uint64_t version;
         unsigned steps;
+        Vec2F velocity;
         Vec2F movement;
+        // A free path stores the last unwrapped target; collision paths
+        // store the first swept broad-phase region. Never cache world hits.
+        std::variant<std::monostate, Vec2F, RectF> path;
+        bool velocityPending = false;
     };
     std::vector<Prediction> predictions_;
+    std::size_t acceptedPredictions_ = 0;
     float predictionDt_ = 0;
+    WorldGeometry predictionGeometry_;
 
-    void bind_(EntityHandle handle, MotionRow& row);
+    void bind_(EntityHandle handle, MotionRow& row,
+               std::optional<std::reference_wrapper<ProjectileRow>> projectile);
     void release_(EntityHandle handle);
     void detach_(std::uint32_t index);
     void refresh_bounds_() const;
@@ -71,7 +126,7 @@ public:
     MotionStorage& operator=(MotionStorage const&) = delete;
     ~MotionStorage();
     [[nodiscard]] std::expected<void, StarException>
-    prepare(float dt, SimulationBatches batches);
+    prepare(float dt, SimulationBatches batches, WorldGeometry const& geometry);
 
     // These read-only views are owner-thread borrows, invalidated by structural
     // edits. Pose is the physical pose, not the actor's temporary seat override.
@@ -109,6 +164,18 @@ public:
         return true;
     }
 };
+
+template <typename Self>
+auto& ProjectileRow::get(this Self& self) {
+    if (self.location_.index() == 0)
+        return std::get<State>(self.location_);
+    auto const& link = std::get<Bound>(self.location_);
+    auto& state = link.storage.flights_[link.index].state;
+    if constexpr (std::is_const_v<Self>)
+        return std::as_const(state);
+    else
+        return state;
+}
 
 class MotionRow {
     friend class MotionStorage;
@@ -155,16 +222,40 @@ class MotionRow {
     }
 
     RectF local_bounds_(float angle);
-    std::optional<MotionStorage::Prediction> prediction_(float dt) const {
+    std::optional<std::reference_wrapper<MotionStorage::Prediction>> staged_(float dt) {
         if (!bound())
             return {};
         auto const& [storage, i] = std::get<Bound>(location_);
         if (i >= storage.predictions_.size() || storage.predictionDt_ != dt)
             return {};
-        auto const& prediction = storage.predictions_[i];
+        auto& prediction = storage.predictions_[i];
         if (!prediction.steps || prediction.handle != storage.handles_[i] ||
             prediction.version != storage.revisions_[i].version)
             return {};
+        return prediction;
+    }
+
+    // The velocity setter only updates controller fields; no callback or
+    // structural edit may intervene before accepting its new revision.
+    bool apply_flight_velocity_(float dt, auto&& setVelocity) {
+        auto staged = staged_(dt);
+        if (!staged || !std::exchange(staged->get().velocityPending, false))
+            return false;
+        auto& prediction = staged->get();
+        setVelocity(prediction.velocity);
+        auto const& [storage, i] = std::get<Bound>(location_);
+        prediction.version = storage.revisions_[i].version;
+        return true;
+    }
+
+    std::optional<MotionStorage::Prediction> prediction_(float dt, WorldGeometry const& geometry) {
+        auto staged = staged_(dt);
+        if (!staged || std::get<Bound>(location_).storage.predictionGeometry_ != geometry)
+            return {};
+        auto& prediction = staged->get();
+        if (prediction.velocity != Vec2F(scalar_(MotionScalar::Vx), scalar_(MotionScalar::Vy)))
+            return {};
+        ++std::get<Bound>(location_).storage.acceptedPredictions_;
         return prediction;
     }
 public:
@@ -223,5 +314,6 @@ using ::Star::MotionFlag;
 using ::Star::MotionChange;
 using ::Star::MotionRevision;
 using ::Star::MotionRow;
+using ::Star::ProjectileRow;
 using ::Star::MotionStorage;
 }  // namespace Star

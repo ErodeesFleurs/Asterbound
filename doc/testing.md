@@ -821,8 +821,42 @@ The fixture uses moving projectiles without clients, scripts or terrain
 collision. Allocation counts cover the simulation thread, not worker threads.
 Use `Stress/World/EntityTickScalar` at the same size to disable only the
 motion prediction batch. Below 1,024 motion rows both paths are scalar.
+`planned`, `accepted` and `scalar` count plans, integrations using a plan and
+integrations without one across all measured ticks. A discarded plan counts
+toward `planned` but not `accepted`. Compare `environment` and `storage`
+separately from `entities`: the first liquid activation is included.
 Alternate the run order and compare multiple runs;
 a single 100-tick P99 is sensitive to individual scheduling delays.
+
+For projectile and particle stress, run `stress_benchmarks -bootconfig "$BOOT"
+--benchmark_filter='^Stress/(World/(TerrainCollision|LuaProjectile|ProjectileChurn|MixedProjectiles)|Particles/Batch)/'`
+with private storage and the base game assets. Each row reports real time per
+update over eight 60 Hz steps. The server rows use a fresh world without clients:
+
+- `TerrainCollision`: 1,024 projectiles must bounce off a solid wall and travel
+  back past their starting positions without sideways drift at internal seams.
+- `LuaProjectile`: 128 projectiles start at rest. Each runs its own Lua `update`
+  callback; final displacement checks the velocity changes across all eight steps.
+- `ProjectileChurn`: creating and registering 256 projectiles per tick is timed.
+  Every wave must move on its first tick and disappear on its second.
+- `MixedProjectiles`: all three loads share one world and update together.
+
+World generation, initial placement, Lua setup and result checks are untimed.
+`Particles/Batch` measures client particle updates separately, starting with
+2,048 or 16,384 particles. Contacts are staggered over the eight steps. The
+final presentation sample checks foreground stops, liquid removals and the
+order and positions of free-moving survivors. Insertion, sampling and rendering
+are not timed. These short workloads are not substitutes for `EntityTick` tail
+latencies or a multiplayer combat run.
+
+For scheduling comparisons, use `performance_benchmarks` with
+`--benchmark_filter='^DamageLine/'` and `stress_benchmarks` with
+`--benchmark_filter='^Stress/Particles/Grain/'`. Compare median real time at
+the same input size with `--benchmark_repetitions=5`. The second particle
+argument is the grain (0 forces serial); particle counts fall during the run.
+Line timings include live bounds, staging and ordered selection, not discovery
+or damage callbacks. Production schedules from 4,096 line candidates or
+2,048 particles, with a grain of 1,024 in each case.
 
 ### Chat emotes and animation timing
 

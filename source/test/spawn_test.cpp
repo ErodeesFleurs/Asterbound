@@ -974,7 +974,7 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         emitter->nextParticle = newborn;
         ASSERT_TRUE(world->update(DT));
         WorldRenderData display;
-        auto findNewborn = [&]() -> std::optional<std::reference_wrapper<Particle const>> {
+        auto findNewborn = [&]() -> std::optional<std::reference_wrapper<ParticleSample const>> {
             for (auto const& particle : display.particles)
                 if (particle.string == newborn.string)
                     return std::cref(particle);

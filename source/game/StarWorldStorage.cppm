@@ -488,6 +488,7 @@ private:
     std::deque<PendingTileSave> pendingTileSaves_;
 
     StableHashMap<Sector, SectorMetadata> sectorMetadata_;
+    List<std::pair<Sector, SectorMetadata>> tickCandidates_;
     OrderedHashMap<Sector, GenerationQueueEntry> generationQueue_;
     BTreeDatabase db_;
     std::unique_ptr<PrefetchState> prefetch_;

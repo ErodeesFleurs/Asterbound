@@ -746,13 +746,13 @@ WorldPainter::render_liquid_surface_(LightingPass const& reflection, LightingPas
     return select_effect_("world");
 }
 
-std::expected<void, StarException> WorldPainter::render_particles_(List<Particle> const& particles,
-                                                                   Particle::Layer layer,
-                                                                   ParticleDrawState const& state) {
+std::expected<void, StarException>
+WorldPainter::render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer,
+                                 ParticleDrawState const& state) {
     unsigned textSize = 0;
     Vec4B textColor;
     // Scan in submission order without moving samples or rebuilding a per-layer index.
-    for (Particle const& particle : particles) {
+    for (ParticleSample const& particle : particles) {
         if (layer != particle.layer)
             continue;
 

@@ -1156,7 +1156,37 @@ template <liquid_id_type LiquidId>
         }
     };
     std::pmr::unordered_set<Vec2I, GridHash> visited(&storage);
+    // A newly loaded sector queues every cell. Its interior then probes the
+    // same input five times. Elide duplicate probes before wrapping, but keep
+    // the canonical set and its exact growth: the next write order depends on it.
+    auto pending = std::exchange(nextActiveCells_, {});
+    std::pmr::vector<std::uint64_t> seen(&storage);
+    Vec2I origin;
+    std::size_t stride = 0;
+    if (pending.size() >= 4096) {
+        auto bounds = RectI::null();
+        for (auto const& p : pending)
+            bounds.combine(p);
+        origin = bounds.min();
+        auto width = std::int64_t(bounds.x_max()) - origin[0] + 3;
+        auto height = std::int64_t(bounds.y_max()) - origin[1] + 3;
+        // One-cell halo; don't allocate a large map for distant islands.
+        if (std::uint64_t(width) <= pending.size() * 4 / std::uint64_t(height)) {
+            stride = std::size_t(height);
+            seen.resize((std::size_t(width) * stride + 63) / 64);
+        }
+    }
     auto visit = [&](Vec2I const& p) -> std::expected<void, StarException> {
+        if (stride) {
+            auto x = std::uint32_t(p[0]) - std::uint32_t(origin[0]) + 1;
+            auto y = std::uint32_t(p[1]) - std::uint32_t(origin[1]) + 1;
+            auto index = x * stride + y;
+            auto& word = seen[index / 64];
+            auto bit = std::uint64_t{1} << (index % 64);
+            if (word & bit)
+                return {};
+            word |= bit;
+        }
         auto position = cellWorld_->unique_location(p);
         if (!visited.insert(position).second)
             return {};
@@ -1178,7 +1208,7 @@ template <liquid_id_type LiquidId>
         }
         return {};
     };
-    for (auto const& c : std::exchange(nextActiveCells_, {})) {
+    for (auto const& c : pending) {
         auto center = visit(c);
         if (!center)
             return center;

@@ -53,6 +53,7 @@ import star.mobile_entity;
 import star.scripted_entity;
 import star.status_effect_entity;
 import star.movement_controller;
+import star.motion_storage;
 import star.animation;
 import star.particle;
 import star.lua_components;
@@ -122,9 +123,7 @@ import star.math_common;
 namespace Star {
 
 Projectile::Projectile(ConstructionKey, Root& root, std::shared_ptr<ProjectileConfig const> config)
-    : Entity(root),
-      config_(std::move(config)),
-      scriptComponent_(root) {}
+    : Entity(root), config_(std::move(config)) {}
 
 std::expected<std::shared_ptr<Projectile>, StarException>
 Projectile::create(Root& root, std::shared_ptr<ProjectileConfig const> const& config,
@@ -154,7 +153,7 @@ Projectile::create(Root& root, std::shared_ptr<ProjectileConfig const> const& co
     (*entity)->set_source_entity(*source, *trackSource);
     if (auto result = data.read((*entity)->initialSpeed_); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = data.read((*entity)->powerMultiplier_); !result)
+    if (auto result = data.read((*entity)->flight_.get().multiplier); !result)
         return std::unexpected(std::move(result.error()));
     auto team = data.read<EntityDamageTeam>();
     if (!team)
@@ -177,7 +176,7 @@ std::expected<ByteArray, StarException> Projectile::net_store(NetCompatibilityRu
         return std::unexpected(std::move(result.error()));
     if (auto result = ds.write(initialSpeed_); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(powerMultiplier_); !result)
+    if (auto result = ds.write(flight_.get().multiplier); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = ds.write(get_team()); !result)
         return std::unexpected(std::move(result.error()));
@@ -206,17 +205,14 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     destroyProgress_.reset();
     periodicRetry_.reset();
     destroyPhase_ = DestroyPhase::Live;
-    renderRetry_ = false;
-    pendingRenderables_.clear();
-    hiddenOneShots_.reset();
-    renderLights_.clear();
+    presentation_.reset();
     movementController_->init(world);
     movementController_->set_ignore_physics_entities({entityId});
 
     auto result949 = parameters_.get_float("timeToLive", config_->timeToLive);
     if (!result949)
         return std::unexpected(std::move(result949.error()));
-    timeToLive_ = std::move(*result949);
+    flight_.get().lifetime = std::move(*result949);
     set_source_entity(sourceEntity_, trackSourceEntity_);
 
     periodicActions_.clear();
@@ -250,8 +246,10 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
         if (!overrides)
             return std::unexpected(std::move(overrides.error()));
         if (*overrides ? !(**overrides).empty() : !config_->scripts.empty()) {
-            if (auto result = scriptComponent_.set_scripts(*overrides ? std::move(**overrides)
-                                                                      : config_->scripts);
+            if (!scriptComponent_)
+                scriptComponent_ = std::make_unique<LuaEntityScript>(root());
+            if (auto result = scriptComponent_->set_scripts(*overrides ? std::move(**overrides)
+                                                                       : config_->scripts);
                 !result)
                 return result;
             auto delta =
@@ -260,13 +258,13 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
                 });
             if (!delta)
                 return std::unexpected(std::move(delta.error()));
-            scriptComponent_.set_update_delta(*delta);
+            scriptComponent_->set_update_delta(*delta);
 
             auto bind = [&](String group, std::expected<LuaCallbacks, StarException> callbacks)
                 -> std::expected<void, StarException> {
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
-                return scriptComponent_.add_callbacks(std::move(group), std::move(*callbacks));
+                return scriptComponent_->add_callbacks(std::move(group), std::move(*callbacks));
             };
             if (auto result = bind("projectile", make_projectile_callbacks_()); !result)
                 return result;
@@ -282,7 +280,7 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
                                                       *movementController_));
                 !result)
                 return result;
-            if (auto result = recover_lua_script_error(scriptComponent_.init(world)); !result)
+            if (auto result = recover_lua_script_error(scriptComponent_->init(world)); !result)
                 return result;
         }
     }
@@ -309,23 +307,24 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
         auto result1276 = AudioInstance::create(*std::move(*result974));
         if (!result1276)
             return std::unexpected(std::move(result1276.error()));
-        persistentAudio_ = std::move(*result1276);
-        persistentAudio_->set_loops(-1);
-        persistentAudio_->set_position(position());
-        pendingRenderables_.push_back(persistentAudio_);
+        auto& state = presentation_state_();
+        state.audio = std::move(*result1276);
+        state.audio->set_loops(-1);
+        state.audio->set_position(position());
+        state.pending.push_back(state.audio);
     }
     return {};
 }
 
 std::expected<void, StarException> Projectile::uninit() {
-    if (persistentAudio_)
-        persistentAudio_->stop();
+    if (presentation_ && presentation_->audio)
+        presentation_->audio->stop();
     movementController_->uninit();
-    if (is_master() && !scriptComponent_.scripts().empty()) {
-        if (auto result = recover_lua_script_error(scriptComponent_.uninit()); !result)
+    if (is_master() && scriptComponent_ && !scriptComponent_->scripts().empty()) {
+        if (auto result = recover_lua_script_error(scriptComponent_->uninit()); !result)
             return result;
         for (std::string_view group : {"projectile", "config", "entity", "mcontroller"}) {
-            if (auto result = scriptComponent_.remove_callbacks(String(group)); !result)
+            if (auto result = scriptComponent_->remove_callbacks(String(group)); !result)
                 return std::unexpected(std::move(result.error()));
         }
     }
@@ -379,10 +378,14 @@ std::expected<void, StarException> Projectile::disable_interpolation() {
 std::expected<bool, StarException> Projectile::should_destroy() const {
     if (destroyPhase_ != DestroyPhase::Live)
         return true;
-    auto decision = recover_lua_script_error(scriptComponent_.invoke<bool>("shouldDestroy"));
-    if (!decision)
-        return std::unexpected(std::move(decision.error()));
-    return decision->value_or(timeToLive_ <= 0.0f);
+    if (scriptComponent_) {
+        auto decision = recover_lua_script_error(scriptComponent_->invoke<bool>("shouldDestroy"));
+        if (!decision)
+            return std::unexpected(std::move(decision.error()));
+        if (*decision)
+            return **decision;
+    }
+    return flight_.get().lifetime <= 0.0f;
 }
 
 std::expected<void, StarException>
@@ -435,9 +438,11 @@ Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> render
     if (destroyPhase_ == DestroyPhase::Script) {
         // Lua can perform side effects before failing. Do not replay its destroy hook.
         destroyPhase_ = DestroyPhase::Complete;
-        auto result = recover_lua_script_error(scriptComponent_.invoke("destroy"));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (scriptComponent_) {
+            auto result = recover_lua_script_error(scriptComponent_->invoke("destroy"));
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+        }
     }
     return {};
 }
@@ -446,8 +451,8 @@ std::expected<List<DamageSource>, StarException> Projectile::damage_sources() co
     if (onlyHitTerrain_)
         return {};
 
-    if ((config_->intangibleWindup && animationTime_ < windupDuration_) ||
-        (config_->intangibleWinddown && timeToLive_ < winddownDuration_))
+    if ((config_->intangibleWindup && flight_.get().elapsed < windupDuration_) ||
+        (config_->intangibleWinddown && flight_.get().lifetime < winddownDuration_))
         return {};
 
     if (!damageParameters_)
@@ -466,7 +471,7 @@ std::expected<List<DamageSource>, StarException> Projectile::damage_sources() co
         knockback = Vec2F::with_angle(rotation) * damageParameters.knockback;
 
     auto sourceTeam = get_team();
-    float power = power_ * powerMultiplier_;
+    float power = flight_.get().power * flight_.get().multiplier;
     constexpr float MINIMUM_DAMAGE_LINE_DELTA = 0.1f;
     Vec2F positionDelta = worldResult->get().geometry().diff(travelLine_.min(), travelLine_.max());
     bool useDamageLine = positionDelta.magnitude_squared() >= square(MINIMUM_DAMAGE_LINE_DELTA);
@@ -529,12 +534,14 @@ std::expected<void, StarException> Projectile::hit_other(EntityId entity, Damage
             }
             movementController_->set_velocity({0, 0});
             collision_ = true;
-            timeToLive_ = 0.0f;
+            flight_.get().lifetime = 0.0f;
         }
     }
-    auto result920 = recover_lua_script_error(scriptComponent_.invoke("hit", entity));
-    if (!result920)
-        return std::unexpected(std::move(result920.error()));
+    if (scriptComponent_) {
+        auto result = recover_lua_script_error(scriptComponent_->invoke("hit", entity));
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+    }
     return {};
 }
 
@@ -542,31 +549,31 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
     if (destroyPhase_ != DestroyPhase::Live)
         return {};
     capture_presentation_rotation(movementController_->rotation());
-    previousAnimationTime_ = animationTime_;
-    previousTimeToLive_ = timeToLive_;
+    previousAnimationTime_ = flight_.get().elapsed;
+    previousTimeToLive_ = flight_.get().lifetime;
     movementController_->set_timestep(dt);
 
     if (is_master()) {
-        timeToLive_ -= dt;
-        if (timeToLive_ < 0)
-            timeToLive_ = 0;
-
-        effectEmitter_->add_effect_sources("normal", config_->emitters);
+        flight_.advance_lifetime(dt);
+        if (!config_->emitters.empty())
+            effectEmitter_->add_effect_sources("normal", config_->emitters);
 
         if (referenceVelocity_)
             movementController_->set_velocity(movementController_->velocity() -
                                               *referenceVelocity_);
 
-        if (auto result =
-                recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
-            !result)
-            return std::unexpected(std::move(result.error()));
-        movementController_->accelerate(movementController_->velocity().normalized() *
-                                        acceleration_);
-
-        if (referenceVelocity_)
-            movementController_->set_velocity(movementController_->velocity() +
-                                              *referenceVelocity_);
+        if (scriptComponent_) {
+            auto result = recover_lua_script_error(scriptComponent_->update(scriptComponent_->update_dt(dt)));
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+        }
+        float acceleration = flight_.get().acceleration;
+        if (referenceVelocity_) {
+            movementController_->accelerate(movementController_->velocity().normalized() * acceleration);
+            movementController_->set_velocity(movementController_->velocity() + *referenceVelocity_);
+        } else {
+            movementController_->accelerate_projectile_(acceleration);
+        }
 
         if (auto result = movementController_->tick_master(dt); !result)
             return result;
@@ -593,7 +600,7 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
         }
 
         if (movementController_->at_world_limit())
-            timeToLive_ = 0.0f;
+            flight_.get().lifetime = 0.0f;
 
         bool colliding = movementController_->is_colliding();
         bool sticking = movementController_->sticking_direction().has_value();
@@ -606,17 +613,19 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
             if (movementController_->is_null_colliding()) {
                 // Don't trigger collision action, just silently die if we collide with a
                 // null block.
-                timeToLive_ = 0.0f;
+                flight_.get().lifetime = 0.0f;
             } else if (bounces_ != 0) {
-                if (auto result = recover_lua_script_error(scriptComponent_.invoke("bounce"));
-                    !result)
-                    return std::unexpected(std::move(result.error()));
+                if (scriptComponent_) {
+                    auto result = recover_lua_script_error(scriptComponent_->invoke("bounce"));
+                    if (!result)
+                        return std::unexpected(std::move(result.error()));
+                }
                 if (bounces_ > 0)
                     --bounces_;
             } else if (!sticking && (!falldown_ || movementController_->on_ground() ||
                                      movementController_->is_collision_stuck())) {
                 collision_ = true;
-                timeToLive_ = 0.0f;
+                flight_.get().lifetime = 0.0f;
                 // Move slightly less than one tile unit in the direction that the projectile
                 // has most recently moved to find the collision tile.  This is *not* perfect by any means.
                 auto contact = position();
@@ -644,7 +653,7 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
             auto tile = Vec2I::floor(position());
             if (currentWorld->get().liquid_level(tile).level > 0.5f) {
                 collision_ = true;
-                timeToLive_ = 0.0f;
+                flight_.get().lifetime = 0.0f;
                 collisionTile_ = tile;
                 lastNonCollidingTile_ = tile;
             }
@@ -657,7 +666,7 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
         travelLine_.min() = travelLine_.max();
         travelLine_.max() = movementController_->position();
 
-        timeToLive_ -= dt;
+        flight_.get().lifetime -= dt;
 
         if (auto result = tick_shared_(dt); !result)
             return result;
@@ -677,15 +686,22 @@ std::uint64_t Projectile::presentation_epoch() const {
     return Entity::presentation_epoch() + movementController_->presentation_epoch();
 }
 
+Projectile::Presentation& Projectile::presentation_state_() {
+    if (!presentation_)
+        presentation_ = std::make_unique<Presentation>();
+    return *presentation_;
+}
+
 void Projectile::set_startup_hidden(bool hidden) {
     if (hidden) {
-        hiddenOneShots_.emplace();
-    } else if (hiddenOneShots_) {
-        if (!hiddenOneShots_->empty()) {
-            hiddenOneShots_->append_range(std::move(pendingRenderables_));
-            pendingRenderables_ = std::move(*hiddenOneShots_);
+        presentation_state_().hidden.emplace();
+    } else if (presentation_ && presentation_->hidden) {
+        auto& state = *presentation_;
+        if (!state.hidden->empty()) {
+            state.hidden->append_range(std::move(state.pending));
+            state.pending = std::move(*state.hidden);
         }
-        hiddenOneShots_.reset();
+        state.hidden.reset();
     }
 }
 
@@ -694,8 +710,8 @@ Projectile::collect_render_events(RenderCallback& renderCallback) {
     if (auto result = collect_pending_render_events_(renderCallback); !result)
         return result;
 
-    if (persistentAudio_)
-        persistentAudio_->set_position(position());
+    if (presentation_ && presentation_->audio)
+        presentation_->audio->set_position(position());
 
     return effectEmitter_->collect_render_events(renderCallback);
 }
@@ -705,9 +721,9 @@ std::expected<void, StarException> Projectile::render(RenderCallback& renderCall
     float rotation = sample_presentation_rotation(movementController_->rotation(), alpha);
     int frame = frame_;
     // A stored frame different from the current time sample takes precedence.
-    if (alpha != 1.0f && frame == frame_at_(animationTime_, timeToLive_))
-        frame = frame_at_(std::lerp(previousAnimationTime_, animationTime_, alpha),
-                          std::lerp(previousTimeToLive_, timeToLive_, alpha));
+    if (alpha != 1.0f && frame == frame_at_(flight_.get().elapsed, flight_.get().lifetime))
+        frame = frame_at_(std::lerp(previousAnimationTime_, flight_.get().elapsed, alpha),
+                          std::lerp(previousTimeToLive_, flight_.get().lifetime, alpha));
 
     auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
@@ -731,8 +747,10 @@ std::expected<void, StarException> Projectile::render(RenderCallback& renderCall
 
 std::expected<void, StarException>
 Projectile::render_light_sources(RenderCallback& renderCallback) {
-    if (auto added = renderCallback.add_light_sources(renderLights_); !added)
-        return std::unexpected(std::move(added.error()));
+    if (presentation_) {
+        if (auto added = renderCallback.add_light_sources(presentation_->lights); !added)
+            return std::unexpected(std::move(added.error()));
+    }
     return renderCallback.add_light_source(
         {position(), config_->lightColor.to_rgb_f(), config_->lightType});
 }
@@ -742,19 +760,25 @@ MessageResponseResult Projectile::receive_message(ConnectionId sendingConnection
     auto currentWorld = world();
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
+    if (!scriptComponent_)
+        return {};
     return recover_lua_script_error(
-        scriptComponent_.handle_message(message,
+        scriptComponent_->handle_message(message,
                                         sendingConnection == currentWorld->get().connection(),
                                         args));
 }
 
 std::expected<std::optional<LuaValue>, StarException>
 Projectile::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
-    return recover_lua_script_error(scriptComponent_.invoke(func, args));
+    if (!scriptComponent_)
+        return {};
+    return recover_lua_script_error(scriptComponent_->invoke(func, args));
 }
 
 std::expected<std::optional<LuaValue>, StarException> Projectile::eval_script(String const& code) {
-    return recover_lua_script_error(scriptComponent_.eval(code));
+    if (!scriptComponent_)
+        return {};
+    return recover_lua_script_error(scriptComponent_->eval(code));
 }
 
 void Projectile::set_reference_velocity(std::optional<Vec2F> const& velocity) {
@@ -808,11 +832,11 @@ void Projectile::set_source_entity(EntityId source, bool trackSource) {
 }
 
 float Projectile::power_multiplier() const {
-    return powerMultiplier_;
+    return flight_.get().multiplier;
 }
 
 void Projectile::set_power_multiplier(float powerMultiplier) {
-    powerMultiplier_ = powerMultiplier;
+    flight_.get().multiplier = powerMultiplier;
 }
 
 void Projectile::set_damage_team(EntityDamageTeam team) {
@@ -973,13 +997,14 @@ int Projectile::frame_at_(float animationTime, float timeToLive) const {
 }
 
 AssetPath const& Projectile::drawable_frame_path_(int frame) {
-    if (drawableFrame_ != frame) {
-        drawableFramePath_ = AssetPath(
+    auto& state = presentation_state_();
+    if (state.frame != frame) {
+        state.framePath = AssetPath(
             std::string_view(Star::format("{}:{}{}", config_->image, frame, imageSuffix_)));
-        drawableFramePath_.directives += imageDirectives_;
-        drawableFrame_ = frame;
+        state.framePath.directives += imageDirectives_;
+        state.frame = frame;
     }
-    return drawableFramePath_;
+    return state.framePath;
 }
 
 bool Projectile::ephemeral() const {
@@ -996,13 +1021,13 @@ bool Projectile::master_only() const {
 
 std::expected<void, StarException> Projectile::process_action_(Json const& action) {
     ActionProgress progress;
-    std::vector<ActionReference> active;
+    ActionStack active;
     return process_action_(action, progress, active);
 }
 
 std::expected<void, StarException>
 Projectile::process_child_action_(Json const& action, ActionProgress& progress,
-                                  std::vector<ActionReference>& active) {
+                                  ActionStack& active) {
     ActionProgress fresh;
     auto result = process_action_(action, progress.child ? *progress.child : fresh, active);
     if (result)
@@ -1014,7 +1039,7 @@ Projectile::process_child_action_(Json const& action, ActionProgress& progress,
 
 std::expected<void, StarException>
 Projectile::process_action_list_(JsonArray const& actions, ActionProgress& progress,
-                                 std::vector<ActionReference>& active) {
+                                 ActionStack& active) {
     for (; progress.index < actions.size(); ++progress.index) {
         if (auto result = process_child_action_(actions[progress.index], progress, active); !result)
             return result;
@@ -1036,7 +1061,7 @@ Projectile::process_action_parameter_(String const& name, JsonArray const& defau
         overrideActions = std::move(*actions);
     }
     ActionProgress fresh;
-    std::vector<ActionReference> active;
+    ActionStack active;
     auto result = process_action_list_(overrideActions ? *overrideActions : defaults,
                                        pending ? *pending : fresh, active);
     if (result)
@@ -1074,7 +1099,7 @@ void queue_projectile_world_action(World& world, float delay, WorldAction action
 
 std::expected<void, StarException>
 Projectile::process_action_(Json const& action, ActionProgress& progress,
-                            std::vector<ActionReference>& active) {
+                            ActionStack& active) {
     // Prepared world operations own their inputs and any partial progress.
     if (progress.worldAction) {
         auto currentWorld = world();
@@ -1414,7 +1439,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
                 auto damageFactor = parameters.get_float("inheritDamageFactor");
                 if (!damageFactor)
                     return std::unexpected(std::move(damageFactor.error()));
-                auto updated = setParameter("power", power_ * *damageFactor);
+                auto updated = setParameter("power", flight_.get().power * *damageFactor);
                 if (!updated)
                     return std::unexpected(std::move(updated.error()));
             }
@@ -1559,7 +1584,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
             projectile->set_initial_direction(Vec2F::with_angle(angle, 1.0f));
         }
         projectile->set_source_entity(sourceEntity_, false);
-        projectile->set_power_multiplier(powerMultiplier_);
+        projectile->set_power_multiplier(flight_.get().multiplier);
 
         // if the entity no longer exists and no explicit damage team is set, inherit damage team
         bool condition818 = static_cast<bool>(!projectile->damageTeam_);
@@ -1611,7 +1636,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
                                                    -20.0f + this->root().random().uniform_float()));
             particle.trail = true;
 
-            pendingRenderables_.push_back(std::move(particle));
+            presentation_state_().pending.push_back(std::move(particle));
         }
 
     } else if (command == "particle") {
@@ -1641,7 +1666,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         }
         particle.translate(position());
         particle.velocity += referenceVelocity_.value_or(Vec2F{});
-        pendingRenderables_.push_back(std::move(particle));
+        presentation_state_().pending.push_back(std::move(particle));
 
     } else if (command == "explosion") {
         if (is_slave())
@@ -1772,7 +1797,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
             auto particle = std::move(*result854);
             particle.translate(position());
             particle.velocity += referenceVelocity_.value_or(Vec2F{});
-            pendingRenderables_.push_back(std::move(particle));
+            presentation_state_().pending.push_back(std::move(particle));
         }
 
     } else if (command == "item") {
@@ -1843,7 +1868,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         if (!result868)
             return std::unexpected(std::move(result868.error()));
         sound->set_pitch_multiplier(std::move(*result868));
-        pendingRenderables_.push_back(std::move(sound));
+        presentation_state_().pending.push_back(std::move(sound));
 
     } else if (command == "light") {
         auto currentWorld = world();
@@ -1859,7 +1884,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         auto point = parameters.get_bool("pointLight", true);
         if (!point)
             return std::unexpected(std::move(point.error()));
-        pendingRenderables_.push_back(LightSource{position(), color->to_rgb_f(),
+        presentation_state_().pending.push_back(LightSource{position(), color->to_rgb_f(),
                                                   *point ? LightType::Point : LightType::Spread});
 
     } else if (command == "option") {
@@ -1961,11 +1986,13 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
             movementController_->set_rotation(apparentVelocity.angle());
     }
 
-    animationTime_ += dt;
-    frame_ = frame_at_(animationTime_, timeToLive_);
+    flight_.get().elapsed += dt;
+    frame_ = frame_at_(flight_.get().elapsed, flight_.get().lifetime);
 
-    effectEmitter_->set_source_position("normal", position());
-    effectEmitter_->set_direction(get_angle_side(movementController_->rotation(), true).second);
+    if (!config_->emitters.empty() || !is_master()) {
+        effectEmitter_->set_source_position("normal", position());
+        effectEmitter_->set_direction(get_angle_side(movementController_->rotation(), true).second);
+    }
     auto result719 = effectEmitter_->tick(dt, *entity_mode());
     if (!result719)
         return std::unexpected(std::move(result719.error()));
@@ -1977,13 +2004,14 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
         return result;
 
     auto dispatch = [&](Json const& action, bool repeat, ActionProgress& progress) {
-        std::vector<ActionReference> active;
-        if (repeat || !hiddenOneShots_)
+        ActionStack active;
+        if (repeat || !presentation_ || !presentation_->hidden)
             return process_action_(action, progress, active);
         // Keep only this one-shot's presentation output, including any successful
         // prefix before a retry. Gameplay and repeating actions stay on their clocks.
-        pendingRenderables_.swap(*hiddenOneShots_);
-        auto restore = make_scope_exit([&] { pendingRenderables_.swap(*hiddenOneShots_); });
+        auto& state = *presentation_;
+        state.pending.swap(*state.hidden);
+        auto restore = make_scope_exit([&] { state.pending.swap(*state.hidden); });
         return process_action_(action, progress, active);
     };
 
@@ -2033,15 +2061,15 @@ std::expected<void, StarException> Projectile::setup_() {
     auto result682 = parameters_.get_float("acceleration", config_->acceleration);
     if (!result682)
         return std::unexpected(std::move(result682.error()));
-    acceleration_ = std::move(*result682);
+    flight_.get().acceleration = std::move(*result682);
     auto result683 = parameters_.get_float("power", config_->power);
     if (!result683)
         return std::unexpected(std::move(result683.error()));
-    power_ = std::move(*result683);
+    flight_.get().power = std::move(*result683);
     auto result684 = parameters_.get_float("powerMultiplier", 1.0f);
     if (!result684)
         return std::unexpected(std::move(result684.error()));
-    powerMultiplier_ = std::move(*result684);
+    flight_.get().multiplier = std::move(*result684);
     // A processing string may start with a suffix for the numeric frame name.
     auto processing = parameters_.get_string("processing", "");
     if (!processing)
@@ -2237,7 +2265,7 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     if (!result670)
         return std::unexpected(std::move(result670.error()));
     auto result671 =
-        callbacks.register_callback("die", [&self = *this]() { self.timeToLive_ = 0.0f; });
+        callbacks.register_callback("die", [&self = *this]() { self.flight_.get().lifetime = 0.0f; });
     if (!result671)
         return std::unexpected(std::move(result671.error()));
     auto result672 =
@@ -2255,12 +2283,12 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     if (!result673)
         return std::unexpected(std::move(result673.error()));
     auto result674 =
-        callbacks.register_callback("timeToLive", [&self = *this]() { return self.timeToLive_; });
+        callbacks.register_callback("timeToLive", [&self = *this]() { return self.flight_.get().lifetime; });
     if (!result674)
         return std::unexpected(std::move(result674.error()));
     auto result675 =
         callbacks.register_callback("setTimeToLive", [&self = *this](float const& timeToLive) {
-            return self.timeToLive_ = timeToLive;
+            return self.flight_.get().lifetime = timeToLive;
         });
     if (!result675)
         return std::unexpected(std::move(result675.error()));
@@ -2275,11 +2303,11 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     if (!result677)
         return std::unexpected(std::move(result677.error()));
     auto result678 =
-        callbacks.register_callback("power", [&self = *this]() { return self.power_; });
+        callbacks.register_callback("power", [&self = *this]() { return self.flight_.get().power; });
     if (!result678)
         return std::unexpected(std::move(result678.error()));
     auto result679 = callbacks.register_callback("setPower", [&self = *this](float const& power) {
-        self.power_ = power;
+        self.flight_.get().power = power;
     });
     if (!result679)
         return std::unexpected(std::move(result679.error()));
@@ -2295,25 +2323,28 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
 
 std::expected<void, StarException>
 Projectile::collect_pending_render_events_(RenderCallback& renderCallback) {
-    if (!renderRetry_)
-        renderLights_.clear();
-    auto current = pendingRenderables_.begin();
-    for (; current != pendingRenderables_.end(); ++current) {
+    if (!presentation_)
+        return {};
+    auto& state = *presentation_;
+    if (!state.retry)
+        state.lights.clear();
+    auto current = state.pending.begin();
+    for (; current != state.pending.end(); ++current) {
         std::expected<void, StarException> submitted;
         if (auto audio = std::get_if<std::shared_ptr<AudioInstance>>(&*current))
             submitted = renderCallback.add_audio(*audio);
         else if (auto particle = std::get_if<Particle>(&*current))
             submitted = renderCallback.add_particle(std::move(*particle));
         else
-            renderLights_.push_back(std::get<LightSource>(*current));
+            state.lights.push_back(std::get<LightSource>(*current));
         if (!submitted) {
-            pendingRenderables_.erase(pendingRenderables_.begin(), current);
-            renderRetry_ = true;
+            state.pending.erase(state.pending.begin(), current);
+            state.retry = true;
             return submitted;
         }
     }
-    pendingRenderables_.clear();
-    renderRetry_ = false;
+    state.pending.clear();
+    state.retry = false;
     return {};
 }
 

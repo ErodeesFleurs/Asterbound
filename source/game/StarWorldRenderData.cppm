@@ -251,7 +251,7 @@ struct WorldRenderData {
     std::size_t surfaceLightEmitterCount = 0;
 
     List<EntityDrawables> entityDrawables;
-    List<Particle> particles;
+    List<ParticleSample> particles;
 
     List<OverheadBar> overheadBars;
 

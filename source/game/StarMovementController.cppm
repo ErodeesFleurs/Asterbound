@@ -280,6 +280,8 @@ protected:
 private:
     // The collision benchmark invokes the production solver without a substitute world.
     friend struct MovementCollisionBenchmarkAccess;
+    friend class Projectile;
+    void accelerate_projectile_(float acceleration);
     friend class EntityMap;
     [[nodiscard]] std::expected<void, StarException> initialize_net_fields_();
 

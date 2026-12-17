@@ -1,5 +1,8 @@
 import std;
+import star.animation;
+import star.asset_path;
 import star.collision_block;
+import star.color;
 import star.format;
 import star.line;
 import star.liquid_types;
@@ -16,21 +19,108 @@ import star.world_tiles;
 
 namespace Star {
 
+namespace {
+
+Vec2F collision_position(Vec2F const& position, Vec2F const& velocity) {
+    RectF collisionRect;
+    collisionRect.set_x_max(std::ceil(position[0]));
+    collisionRect.set_x_min(std::floor(position[0]));
+    collisionRect.set_y_max(std::ceil(position[1]));
+    collisionRect.set_y_min(std::floor(position[1]));
+    Line2F collisionLine(position, position - velocity);
+    auto collisionPosition = collisionRect.edge_intersection(collisionLine).point;
+    auto center = collisionRect.center();
+    for (unsigned axis = 0; axis != 2; ++axis) {
+        if (position[axis] > center[axis])
+            collisionPosition[axis] += 0.1f;
+        else if (position[axis] < center[axis])
+            collisionPosition[axis] -= 0.1f;
+    }
+    return collisionPosition;
+}
+
+}  // namespace
+
 ParticleManager::ParticleManager(Root& root, WorldGeometry const& worldGeometry,
                                  std::shared_ptr<ClientTileSectorArray> const& tileSectorArray)
     : root_(root),
       worldGeometry_(worldGeometry),
       tileSectorArray_(tileSectorArray) {}
 
+void ParticleManager::Columns::ensure(std::size_t count) {
+    if (count <= position.size())
+        return;
+    position.resize(count);
+    velocity.resize(count);
+    finalVelocity.resize(count);
+    approach.resize(count);
+    lifetime.resize(count);
+    rotation.resize(count);
+    angularVelocity.resize(count);
+    size.resize(count);
+    fade.resize(count);
+    color.resize(count);
+    light.resize(count);
+    destruction.resize(count);
+    flags.resize(count);
+    payload.resize(count);
+    history.resize(count);
+}
+
+Particle::PresentationState ParticleManager::Columns::state(std::size_t i) const {
+    return {position[i], velocity[i], rotation[i], size[i], color[i], light[i], lifetime[i],
+            flags[i].type, flags[i].destructionSet, std::nullopt};
+}
+
+Particle::PresentationState ParticleManager::previous_state_(std::size_t i) const {
+    auto state = current_.state(i);
+    if (state.type == Particle::Type::Animated) {
+        auto const& animation = payloads_[current_.payload[i]]->display.animation;
+        if (animation)
+            state.animation = animation->playback_state();
+    }
+    return state;
+}
+
+std::size_t ParticleManager::acquire_payload_() {
+    if (freePayloads_.empty()) {
+        payloads_.emplace_back();
+        return payloads_.size() - 1;
+    }
+    auto slot = freePayloads_.back();
+    freePayloads_.pop_back();
+    return slot;
+}
+
 void ParticleManager::append_particle_(Particle&& particle, std::uint64_t identity) {
+    auto i = count_++;
     if (!firstUninitializedAnimation_ && particle.type == Particle::Type::Animated &&
         !particle.animation)
-        firstUninitializedAnimation_ = particles_.size();
-    presentationHistory_.push_back({particle.presentation_state(), 0.0f, identity});
-    particles_.emplace_back(std::move(particle));
+        firstUninitializedAnimation_ = i;
+    current_.position[i] = particle.position;
+    current_.velocity[i] = particle.velocity;
+    current_.finalVelocity[i] = particle.finalVelocity;
+    current_.approach[i] = particle.approach;
+    current_.lifetime[i] = particle.timeToLive;
+    current_.rotation[i] = particle.rotation;
+    current_.angularVelocity[i] = particle.angularVelocity;
+    current_.size[i] = particle.size;
+    current_.fade[i] = particle.fade;
+    current_.color[i] = particle.color;
+    current_.light[i] = particle.light;
+    current_.destruction[i] = {particle.destructionAction, particle.destructionTime,
+                               particle.baseSize};
+    current_.flags[i] = {particle.type, particle.destructionSet, particle.collidesForeground,
+                         particle.collidesLiquid, particle.underwaterOnly, particle.ignoreWind,
+                         particle.trail};
+    current_.history[i] = {particle.presentation_state(), 0.0f, identity};
+    auto slot = acquire_payload_();
+    current_.payload[i] = slot;
+    payloads_[slot].emplace(std::move(particle), std::move(particle.destructionImage));
 }
 
 void ParticleManager::add(Particle particle) {
+    current_.ensure(count_ + 1);
     append_particle_(std::move(particle),
                      gNextPresentationIdentity.fetch_add(1, std::memory_order_relaxed));
 }
@@ -38,216 +128,306 @@ void ParticleManager::add(Particle particle) {
 void ParticleManager::add_particles(List<Particle>&& particles) {
     if (particles.empty())
         return;
-    auto identity =
-        gNextPresentationIdentity.fetch_add(particles.size(), std::memory_order_relaxed);
+    current_.ensure(count_ + particles.size());
+    if (count_ + particles.size() > payloads_.capacity())
+        payloads_.reserve(std::max(count_ + particles.size(), payloads_.capacity() * 2));
+    auto identity = gNextPresentationIdentity.fetch_add(particles.size(), std::memory_order_relaxed);
     for (auto& particle : particles)
         append_particle_(std::move(particle), identity++);
     particles.clear();
 }
 
 std::size_t ParticleManager::count() const {
-    return particles_.size();
+    return count_;
 }
 
 void ParticleManager::clear() {
-    particles_.clear();
-    nextParticles_.clear();
-    presentationHistory_.clear();
-    nextPresentationHistory_.clear();
+    count_ = 0;
+    payloads_.clear();
+    freePayloads_.clear();
     firstUninitializedAnimation_.reset();
     preparedParticles_.clear();
 }
 
-ParticleManager::TileInteraction ParticleManager::tile_interaction_(Particle const& particle,
+ParticleManager::TileInteraction ParticleManager::tile_interaction_(Flags flags,
                                                                     Vec2F const& position) const {
-    if (!particle.collidesForeground && !particle.collidesLiquid && !particle.underwaterOnly)
+    if (!flags.collidesForeground && !flags.collidesLiquid && !flags.underwaterOnly)
         return TileInteraction::None;
 
     auto const& tile = tileSectorArray_->tile(Vec2I(position.floor()));
     if (is_solid_colliding(tile.get_collision()))
-        return particle.collidesForeground ? TileInteraction::Foreground : TileInteraction::None;
+        return flags.collidesForeground ? TileInteraction::Foreground : TileInteraction::None;
     if (tile.liquid.level > 0.5f)
-        return particle.collidesLiquid ? TileInteraction::Kill : TileInteraction::None;
-    return particle.underwaterOnly ? TileInteraction::Kill : TileInteraction::None;
-}
-
-void ParticleManager::finish_particle_(Particle& particle, PresentationHistory&& history,
-                                       TileInteraction tile) {
-    if (tile == TileInteraction::Foreground) {
-        RectF collisionRect;
-        collisionRect.set_x_max(std::ceil(particle.position[0]));
-        collisionRect.set_x_min(std::floor(particle.position[0]));
-        collisionRect.set_y_max(std::ceil(particle.position[1]));
-        collisionRect.set_y_min(std::floor(particle.position[1]));
-        Line2F collisionLine(particle.position, particle.position - particle.velocity);
-        auto collisionPosition = collisionRect.edge_intersection(collisionLine).point;
-        auto center = collisionRect.center();
-        for (unsigned axis = 0; axis != 2; ++axis) {
-            if (particle.position[axis] > center[axis])
-                collisionPosition[axis] += 0.1f;
-            else if (particle.position[axis] < center[axis])
-                collisionPosition[axis] -= 0.1f;
-        }
-        particle.collide(collisionPosition);
-    } else if (tile == TileInteraction::Kill) {
-        particle.destroy(false);
-    }
-
-    if (particle.trail && particle.timeToLive >= 0.0f) {
-        auto trail = particle;
-        trail.trail = false;
-        trail.timeToLive = 0;
-        trail.velocity = {};
-        nextPresentationHistory_.push_back(
-            {trail.presentation_state(), 0.0f,
-             gNextPresentationIdentity.fetch_add(1, std::memory_order_relaxed)});
-        nextParticles_.emplace_back(std::move(trail));
-    }
-
-    if (!particle.dead()) {
-        nextPresentationHistory_.emplace_back(std::move(history));
-        nextParticles_.emplace_back(std::move(particle));
-    }
+        return flags.collidesLiquid ? TileInteraction::Kill : TileInteraction::None;
+    return flags.underwaterOnly ? TileInteraction::Kill : TileInteraction::None;
 }
 
 std::expected<void, StarException> ParticleManager::update(float dt, RectF const& cullRegion,
                                                            float wind) {
+    constexpr std::size_t GRAIN = 1024;
+    return update_(dt, cullRegion, wind, root_.simulation_batches(), GRAIN);
+}
+
+std::expected<void, StarException>
+ParticleManager::update_(float dt, RectF const& cullRegion, float wind,
+                         SimulationBatches const& batches, std::size_t grain) {
     if (!tileSectorArray_)
         return {};
-
     auto cullRects = worldGeometry_.split_rect(cullRegion);
     if (!cullRects)
         return std::unexpected(std::move(cullRects.error()));
+    if (!count_)
+        return {};
 
-    auto isVisible = [&](Particle const& particle) {
-        auto worldPosition = worldGeometry_.xwrap(particle.position);
-        for (auto const& rect : *cullRects)
-            if (rect.contains(worldPosition))
-                return true;
-        return false;
+    // Only numeric columns and fixed tiles are read during the join. No asset
+    // requests, animation state, identity allocation or RNG on worker threads.
+    struct Counts {
+        std::size_t survivors;
+        std::size_t trails;
     };
+    steps_.resize(count_);
     auto windVelocity = Vec2F(wind, 0);
-
-    // Only added particles can need lazy assets. Decide what would happen to
-    // them without moving live particles or drawing animation variants.
+    auto plan = [&](std::size_t first, std::size_t end) {
+        Counts total{};
+        for (auto i = first; i != end; ++i) {
+            auto& step = steps_[i];
+            auto worldPosition = worldGeometry_.xwrap(current_.position[i]);
+            if (std::ranges::none_of(*cullRects, [&](auto const& rect) {
+                    return rect.contains(worldPosition);
+                })) {
+                step.keep = step.trail = false;
+                continue;
+            }
+            auto flags = current_.flags[i];
+            auto target = current_.finalVelocity[i];
+            if (!flags.ignoreWind)
+                target += windVelocity;
+            step.motion = Particle::next_motion_(
+                {current_.velocity[i], current_.position[i], current_.lifetime[i]}, target,
+                current_.approach[i], dt);
+            step.tile = tile_interaction_(flags, step.motion.position);
+            float lifetime = step.motion.timeToLive;
+            float duration = current_.destruction[i].time;
+            if (step.tile == TileInteraction::Foreground) {
+                step.motion.position = collision_position(step.motion.position, step.motion.velocity);
+                step.motion.velocity = {};
+                if (lifetime >= 0.0f)
+                    lifetime = 0.0f;
+            } else if (step.tile == TileInteraction::Kill) {
+                lifetime = -duration - 1.0f;
+            }
+            // Destruction lasts through the exact endpoint. A trail is emitted
+            // before testing its parent's death, including at lifetime zero.
+            step.keep = !(lifetime < -duration);
+            step.trail = flags.trail && lifetime >= 0.0f;
+            total.survivors += step.keep;
+            total.trails += step.trail;
+        }
+        return total;
+    };
+    // Lazy inputs stay on the owner: a missing asset must not be masked by a
+    // scheduler error or consume a variant before the whole tick is ready.
+    Counts total{};
+    if (firstUninitializedAnimation_ || !batches.parallel(count_, grain)) {
+        total = plan(0, count_);
+    } else {
+        std::array<Counts, SimulationBatches::MAX_PARTITIONS> counts;
+        auto planned = batches.run(count_, grain, [&](std::size_t first, std::size_t end,
+                                                      std::size_t slot)
+                                       -> std::expected<void, StarException> {
+            counts[slot] = plan(first, end);
+            return {};
+        });
+        if (!planned)
+            return planned;
+        auto const slots = SimulationBatches::partition_count(count_, grain);
+        for (std::size_t slot = 0; slot != slots; ++slot) {
+            total.survivors += counts[slot].survivors;
+            total.trails += counts[slot].trails;
+        }
+    }
     if (firstUninitializedAnimation_) {
-        for (auto i = *firstUninitializedAnimation_; i != particles_.size(); ++i) {
-            auto const& particle = particles_[i];
-            if (particle.type != Particle::Type::Animated || particle.animation)
+        for (auto i = *firstUninitializedAnimation_; i != count_; ++i) {
+            auto const& step = steps_[i];
+            auto flags = current_.flags[i];
+            if ((!step.keep && !step.trail) || flags.type != Particle::Type::Animated)
                 continue;
-
-            auto& prepared = preparedParticles_.emplace_back(i);
-            if (!isVisible(particle))
+            auto const& payload = payloads_[current_.payload[i]]->display;
+            if (payload.animation ||
+                Particle::will_use_destruction_image_(current_.destruction[i], flags.destructionSet,
+                                                      step.motion.timeToLive,
+                                                      step.tile == TileInteraction::Foreground))
                 continue;
-
-            auto& motion = prepared.motion.emplace(particle.next_motion_(dt, windVelocity));
-            prepared.interaction = tile_interaction_(particle, motion.position);
-            bool foregroundCollision = prepared.interaction == TileInteraction::Foreground;
-            if (particle.will_use_destruction_image_(motion.timeToLive, foregroundCollision))
-                continue;
-
-            float finalLifetime = motion.timeToLive;
-            if (prepared.interaction == TileInteraction::Kill)
-                finalLifetime = -particle.destructionTime - 1.0f;
-            else if (foregroundCollision && finalLifetime >= 0.0f)
-                finalLifetime = 0.0f;
-            if (finalLifetime < -particle.destructionTime &&
-                !(particle.trail && finalLifetime >= 0.0f))
-                continue;
-
-            auto animation = particle.prepare_animation_(root_);
+            auto animation = Particle::prepare_animation_(root_, payload);
             if (!animation) {
                 preparedParticles_.clear();
                 return std::unexpected(std::move(animation.error()));
             }
-            prepared.animation.emplace(std::move(*animation));
+            preparedParticles_.emplace_back(i, std::move(*animation));
         }
     }
 
-    // A lazy asset failure must precede any motion or random animation choice.
-    // Workers only read the fixed tile grid and particle inputs during this join.
-    constexpr std::size_t GRAIN = 512;
-    auto batches = root_.simulation_batches();
-    bool bulk = preparedParticles_.empty() && batches.parallel(particles_.size(), GRAIN);
-    if (bulk) {
-        steps_.resize(particles_.size());
-        auto result = batches.run(particles_.size(), GRAIN,
-            [&](std::size_t first, std::size_t end, std::size_t) -> std::expected<void, StarException> {
-                for (auto i = first; i < end; ++i) {
-                    auto const& particle = particles_[i];
-                    auto& step = steps_[i];
-                    step.visible = isVisible(particle);
-                    if (!step.visible)
-                        continue;
-                    step.motion = particle.next_motion_(dt, windVelocity);
-                    step.tile = tile_interaction_(particle, step.motion.position);
-                }
-                return {};
-            });
-        if (!result)
-            return result;
-    }
-    nextParticles_.reserve(particles_.size());
-    nextPresentationHistory_.reserve(particles_.size());
-
-    auto previousState = [&](std::size_t i) -> PresentationHistory {
-        return {particles_[i].presentation_state(), dt, presentationHistory_[i].identity};
-    };
-    std::size_t i = 0;
-    auto advanceReady = [&](std::size_t end) {
-        for (; i != end; ++i) {
-            auto& particle = particles_[i];
-            if (bulk ? !steps_[i].visible : !isVisible(particle))
-                continue;
-            auto history = previousState(i);
-            auto motion = bulk ? steps_[i].motion : particle.next_motion_(dt, windVelocity);
-            particle.advance_(dt, motion);
-            finish_particle_(particle, std::move(history),
-                             bulk ? steps_[i].tile : tile_interaction_(particle, motion.position));
-        }
-    };
-
-    // Everything below can commit in order without another fallible asset read.
-    for (auto& prepared : preparedParticles_) {
-        advanceReady(prepared.index);
-        if (prepared.motion) {
-            auto& particle = particles_[i];
-            auto history = previousState(i);
-            if (prepared.animation)
-                particle.activate_animation_(std::move(*prepared.animation));
-            particle.advance_(dt, *prepared.motion);
-            finish_particle_(particle, std::move(history), prepared.interaction);
-        }
-        ++i;
-    }
-    advanceReady(particles_.size());
-
-    preparedParticles_.clear();
-    firstUninitializedAnimation_.reset();
-    particles_.clear();
-    particles_.swap(nextParticles_);
-    presentationHistory_.clear();
-    presentationHistory_.swap(nextPresentationHistory_);
+    commit_(dt, total.survivors + total.trails, total.trails);
     return {};
 }
 
-List<Particle> const& ParticleManager::particles() const {
-    return particles_;
+void ParticleManager::commit_(float dt, std::size_t outputCount, std::size_t trailCount) {
+    if (!outputCount) {
+        clear();
+        return;
+    }
+    // Without births the output cursor cannot overtake unread rows. Compact
+    // in place, leaving stable columns untouched until the first removal.
+    auto& output = trailCount ? next_ : current_;
+    if (trailCount)
+        output.ensure(outputCount);
+    auto identity =
+        trailCount ? gNextPresentationIdentity.fetch_add(trailCount, std::memory_order_relaxed) : 0;
+    std::size_t out = 0;
+    auto prepared = preparedParticles_.begin();
+    for (std::size_t i = 0; i != count_; ++i) {
+        auto const& step = steps_[i];
+        auto slot = current_.payload[i];
+        if (!step.keep && !step.trail) {
+            payloads_[slot].reset();
+            freePayloads_.push_back(slot);
+            continue;
+        }
+
+        auto previous = previous_state_(i);
+        auto state = previous;
+        auto flags = current_.flags[i];
+        auto angularVelocity = current_.angularVelocity[i];
+        auto destruction = current_.destruction[i];
+        state.position = step.motion.position;
+        state.velocity = step.motion.velocity;
+        state.timeToLive = step.motion.timeToLive;
+        state.rotation += angularVelocity * dt;
+        if (state.light != Color::PALETTE_CLEAR)
+            state.light.fade(current_.fade[i] * dt);
+        bool collision = step.tile == TileInteraction::Foreground;
+        // Live non-animated rows do not fetch the cold payload. Natural
+        // destruction precedes playback, whereas a tile impact follows it.
+        if (state.type == Particle::Type::Animated || state.timeToLive < 0.0f || collision) {
+            auto& payload = *payloads_[slot];
+            if (prepared != preparedParticles_.end() && prepared->index == i) {
+                Particle::activate_animation_(payload.display, std::move(prepared->animation));
+                ++prepared;
+            }
+            Particle::Visual visual{state.size, state.color, state.type, angularVelocity,
+                                    state.rotation, state.destructionSet, payload.display};
+            if (state.timeToLive < 0.0f)
+                visual.destroy(destruction, state.timeToLive, payload.destructionImage);
+            if (state.type == Particle::Type::Animated && payload.display.animation)
+                payload.display.animation->update(dt);
+            if (collision && state.timeToLive >= 0.0f) {
+                state.timeToLive = 0.0f;
+                visual.destroy(destruction, state.timeToLive, payload.destructionImage);
+            }
+            flags.type = state.type;
+            flags.destructionSet = state.destructionSet;
+        }
+        if (step.tile == TileInteraction::Kill)
+            state.timeToLive = -destruction.time - 1.0f;
+
+        // Compact in submission order, writing each output row once.
+        auto emit = [&](std::size_t owner, bool trail) {
+            auto j = out++;
+            if (trailCount || j != i) {
+                output.payload[j] = owner;
+                output.fade[j] = current_.fade[i];
+                output.destruction[j] = destruction;
+            }
+            if (collision || trailCount || j != i) {
+                output.finalVelocity[j] = collision ? Vec2F() : current_.finalVelocity[i];
+                output.approach[j] = collision ? Vec2F() : current_.approach[i];
+            }
+            output.position[j] = state.position;
+            output.velocity[j] = trail ? Vec2F() : state.velocity;
+            output.lifetime[j] = trail ? 0.0f : state.timeToLive;
+            output.rotation[j] = state.rotation;
+            output.angularVelocity[j] = angularVelocity;
+            output.size[j] = state.size;
+            output.color[j] = state.color;
+            output.light[j] = state.light;
+            output.flags[j] = flags;
+            if (trail) {
+                output.flags[j].trail = false;
+                auto birth = output.state(j);
+                if (birth.type == Particle::Type::Animated) {
+                    auto const& animation = payloads_[owner]->display.animation;
+                    if (animation)
+                        birth.animation = animation->playback_state();
+                }
+                output.history[j] = {birth, 0.0f, identity++};
+            } else {
+                output.history[j] = {previous, dt, current_.history[i].identity};
+            }
+        };
+        if (step.trail) {
+            auto owner = slot;
+            if (step.keep) {
+                owner = acquire_payload_();
+                // Reacquire by index after growing the cold store.
+                payloads_[owner].emplace(*payloads_[slot]);
+            }
+            emit(owner, true);
+        }
+        if (step.keep)
+            emit(slot, false);
+    }
+    preparedParticles_.clear();
+    firstUninitializedAnimation_.reset();
+    count_ = out;
+    if (trailCount)
+        std::swap(current_, next_);
 }
 
-void ParticleManager::sample_particles(float interpolation, List<Particle>& samples) const {
-    samples.resize(particles_.size());
-    for (std::size_t i = 0; i != particles_.size(); ++i) {
-        auto const& history = presentationHistory_[i];
-        samples[i].sample_presentation(particles_[i], history.previous, worldGeometry_,
-                                       interpolation, history.timestep, history.identity);
+Particle ParticleManager::particle(std::size_t index) const {
+    auto const& payload = *payloads_[current_.payload[index]];
+    auto flags = current_.flags[index];
+    Particle result;
+    static_cast<Particle::Payload&>(result) = payload.display;
+    result.type = flags.type;
+    result.position = current_.position[index];
+    result.velocity = current_.velocity[index];
+    result.finalVelocity = current_.finalVelocity[index];
+    result.approach = current_.approach[index];
+    result.timeToLive = current_.lifetime[index];
+    result.rotation = current_.rotation[index];
+    result.angularVelocity = current_.angularVelocity[index];
+    result.size = current_.size[index];
+    result.fade = current_.fade[index];
+    result.color = current_.color[index];
+    result.light = current_.light[index];
+    result.baseSize = current_.destruction[index].baseSize;
+    result.destructionAction = current_.destruction[index].action;
+    result.destructionTime = current_.destruction[index].time;
+    result.destructionImage = payload.destructionImage;
+    result.destructionSet = flags.destructionSet;
+    result.collidesForeground = flags.collidesForeground;
+    result.collidesLiquid = flags.collidesLiquid;
+    result.underwaterOnly = flags.underwaterOnly;
+    result.ignoreWind = flags.ignoreWind;
+    result.trail = flags.trail;
+    return result;
+}
+
+void ParticleManager::sample_particles(float interpolation, List<ParticleSample>& samples) const {
+    samples.resize(count_);
+    auto alpha = std::clamp(interpolation, 0.0f, 1.0f);
+    for (std::size_t i = 0; i != count_; ++i) {
+        auto const& history = current_.history[i];
+        samples[i].sample_(payloads_[current_.payload[i]]->display, current_.state(i),
+                           history.previous, current_.destruction[i], worldGeometry_, alpha,
+                           history.timestep, history.identity);
     }
 }
 
 void ParticleManager::reset_presentation() {
-    for (std::size_t i = 0; i != particles_.size(); ++i) {
-        presentationHistory_[i].previous = particles_[i].presentation_state();
-        presentationHistory_[i].timestep = 0.0f;
+    for (std::size_t i = 0; i != count_; ++i) {
+        current_.history[i].previous = previous_state_(i);
+        current_.history[i].timestep = 0.0f;
     }
 }
 

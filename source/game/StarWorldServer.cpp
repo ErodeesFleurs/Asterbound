@@ -1573,10 +1573,11 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
     bool const doBreakChecks =
         tileEntityBreakCheckTimer_.wrap_tick(dt) && std::exchange(needsGlobalBreakCheck_, false);
 
-    if (auto prepared = worldState_.entities->registry().motion().prepare(dt, motionBatches_);
+    if (auto prepared = worldState_.entities->registry().motion().prepare(
+            dt, motionBatches_, worldState_.geometry());
         !prepared)
         return prepared;
-    auto result162 = worldState_.entities->update_all_entities(
+    auto result162 = worldState_.entities->update_by_type(
         [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
             auto result155 = entity->update(dt, world.worldState_.current_step());
@@ -1613,9 +1614,6 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             if (std::move(*result161) && entity->entity_mode() == EntityMode::Master)
                 toRemove.push_back(handle);
             return {};
-        },
-        [](std::shared_ptr<Entity> const& a, std::shared_ptr<Entity> const& b) {
-            return a->entity_type() < b->entity_type();
         });
     if (!result162)
         return std::unexpected(std::move(result162.error()));

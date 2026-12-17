@@ -31,6 +31,7 @@ import star.mobile_entity;
 import star.scripted_entity;
 import star.status_effect_entity;
 import star.movement_controller;
+import star.motion_storage;
 import star.particle;
 import star.lua_components;
 import star.effect_emitter;
@@ -51,6 +52,7 @@ class Projectile : public virtual MobileEntity,
                    public virtual ScriptedEntity,
                    public virtual PhysicsEntity,
                    public virtual StatusEffectEntity {
+    friend class EntityMap;
     struct ConstructionKey {
         explicit ConstructionKey() = default;
     };
@@ -204,10 +206,8 @@ private:
 
     // Individual projectile parameters.  Defaults come from config_, but can be
     // overridden by parameters.
-    float acceleration_;
+    ProjectileRow flight_;
     float initialSpeed_;
-    float power_;
-    float powerMultiplier_;
     Json damageTeam_;
     String damageKind_;
     DamageType damageType_;
@@ -223,14 +223,12 @@ private:
     bool onlyHitTerrain_;
 
     String persistentAudioFile_;
-    std::shared_ptr<AudioInstance> persistentAudio_;
 
     List<std::tuple<GameTimer, bool, Json>> periodicActions_;
 
     NetElementTopGroup netGroup_;
     std::shared_ptr<MovementController> movementController_;
     std::shared_ptr<EffectEmitter> effectEmitter_;
-    float timeToLive_ = 0.0f;
 
     Line2F travelLine_;
     EntityId sourceEntity_;
@@ -241,7 +239,6 @@ private:
     int bounces_;
 
     int frame_ = 0;
-    float animationTime_ = 0.0f;
     float animationCycle_;
     float timePerFrame_;
     float windupDuration_;
@@ -251,9 +248,6 @@ private:
 
     Directives imageDirectives_;
     String imageSuffix_;
-    // Asset spelling is immutable after setup; its geometry is Root-local.
-    int drawableFrame_ = -1;
-    AssetPath drawableFramePath_;
 
     // not quite the same thing as collision_, used for triggering actionOnCollide
     bool wasColliding_ = false;
@@ -263,15 +257,25 @@ private:
     Vec2I collisionTile_;
     Vec2I lastNonCollidingTile_;
 
-    mutable LuaEntityScript scriptComponent_;
+    std::unique_ptr<LuaEntityScript> scriptComponent_;
 
     // Native elements stay at fixed addresses after registration: sorted forces, then sorted collisions.
     std::vector<NetElementBool> physicsEnabled_;
 
     using Renderables = List<std::variant<std::shared_ptr<AudioInstance>, Particle, LightSource>>;
-    Renderables pendingRenderables_;
-    std::optional<Renderables> hiddenOneShots_;
-    List<LightSource> renderLights_;
+    // Presentation events can survive hiding and retries, so their buffers
+    // belong to the client projectile rather than a tick arena.
+    struct Presentation {
+        std::shared_ptr<AudioInstance> audio;
+        Renderables pending;
+        std::optional<Renderables> hidden;
+        List<LightSource> lights;
+        bool retry = false;
+        int frame = -1;
+        AssetPath framePath;
+    };
+    std::unique_ptr<Presentation> presentation_;
+    Presentation& presentation_state_();
 
     struct ActionProgress {
         std::size_t index = 0;
@@ -288,6 +292,8 @@ private:
         std::shared_ptr<JsonObject const> const& object;
     };
 
+    using ActionStack = SmallList<ActionReference, 4>;
+
     struct PeriodicActionRetry {
         std::size_t index;
         ActionProgress progress;
@@ -298,13 +304,13 @@ private:
     [[nodiscard]] std::expected<void, StarException> process_action_(Json const& action);
     [[nodiscard]] std::expected<void, StarException>
     process_action_(Json const& action, ActionProgress& progress,
-                    std::vector<ActionReference>& active);
+                    ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
     process_child_action_(Json const& action, ActionProgress& progress,
-                          std::vector<ActionReference>& active);
+                          ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
     process_action_list_(JsonArray const& actions, ActionProgress& progress,
-                         std::vector<ActionReference>& active);
+                         ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
     process_action_parameter_(String const& name, JsonArray const& defaults,
                               std::unique_ptr<ActionProgress>& pending);
@@ -316,7 +322,6 @@ private:
     std::unique_ptr<PeriodicActionRetry> periodicRetry_;
     DestroyPhase destroyPhase_ = DestroyPhase::Live;
     bool destroyOnHit_ = false;
-    bool renderRetry_ = false;
 };
 
 }  // namespace Star

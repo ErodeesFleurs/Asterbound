@@ -15,6 +15,9 @@ import star.simulation_batches;
 import star.movement_controller_lua_bindings;
 import star.net_element;
 import star.data_stream_devices;
+import star.damage;
+import star.damage_manager;
+import star.damage_types;
 import star.poly;
 import star.rect;
 import star.file;
@@ -46,6 +49,7 @@ import star.vector;
 import star.versioning_database;
 import star.world_lua_bindings;
 import star.world_server;
+import star.world_geometry;
 import star.warping;
 
 using namespace Star;
@@ -397,7 +401,8 @@ const GameTestRegistration MOTION_COLUMNS(
             controller.get().set_velocity({4, 2});
         }
         for (int pass = 0; pass < 3; ++pass) {
-            ASSERT_TRUE(registry.motion().prepare(0.25f, fixture.root().simulation_batches()));
+            ASSERT_TRUE(registry.motion().prepare(0.25f, fixture.root().simulation_batches(),
+                                                   setup.world->geometry()));
             if (pass == 2) {
                 sender.set_velocity({-2, 1});
                 (*scalar)->set_velocity({-2, 1});
@@ -414,6 +419,152 @@ const GameTestRegistration MOTION_COLUMNS(
         ASSERT_TRUE(map.entity(1));
         EXPECT_EQ(map.entity(1)->position(), Vec2F(1, 1024));
         EXPECT_EQ(owners.back()->position(), Vec2F(1025, 1024));
+    });
+
+const GameTestRegistration SORTED_SNAPSHOT(
+    "EntityMap", "NestedTypeUpdateDoesNotPublishRetiredEntries", [](GameTest& fixture) {
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto database = fixture.root().content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        EntityMap map({2048, 2048}, 1, 64);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto insert = [&](EntityId id) -> std::expected<void, StarException> {
+            auto shot = (*database)->create_projectile("grenade");
+            if (!shot)
+                return std::unexpected(std::move(shot.error()));
+            (*shot)->set_initial_position({float(id), 1024});
+            if (auto init = (*shot)->init(*setup.world, id, EntityMode::Master); !init)
+                return init;
+            return map.add_entity(*shot);
+        };
+        for (EntityId id = 1; id <= 40; ++id)
+            ASSERT_TRUE(insert(id));
+        std::vector<EntityHandle> expected, observed;
+        auto record = [](auto& out) {
+            return [&out](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                out.push_back(h);
+                return {};
+            };
+        };
+        auto fresh = [&] {
+            expected.clear();
+            return map.update_all_entities(record(expected), [](auto const& a, auto const& b) {
+                return a->entity_type() < b->entity_type();
+            });
+        };
+        ASSERT_TRUE(fresh());
+        ASSERT_TRUE(map.update_by_type(record(observed)));
+        ASSERT_EQ(observed, expected);
+        auto retired = expected.back();
+        observed.clear();
+        std::vector<EntityHandle> nested;
+        ASSERT_TRUE(map.update_by_type([&](EntityHandle h, auto const&)
+                                          -> std::expected<void, StarException> {
+            observed.push_back(h);
+            if (observed.size() != 1)
+                return {};
+            auto removed = map.remove_entity(retired);
+            if (!removed)
+                return std::unexpected(StarException("Lost pending registration"));
+            if (auto closed = removed->uninit(); !closed)
+                return closed;
+            if (auto added = insert(retired.id); !added)
+                return added;
+            return map.update_by_type(record(nested));
+        }));
+        expected.pop_back();
+        EXPECT_EQ(observed, expected);
+        observed.clear();
+        ASSERT_TRUE(map.update_by_type(record(observed)));
+        ASSERT_TRUE(fresh());
+        EXPECT_EQ(nested, expected);
+        EXPECT_EQ(observed, expected);
+        EXPECT_NE(map.handle(retired.id), retired);
+    });
+
+const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
+    "ProjectileLifecycle", "BatchedFlightMatchesDetachedAcrossSeamAndSlotReuse",
+    [](GameTest& fixture) {
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto database = fixture.root().content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        EntityMap map({2048, 2048}, 1, 2048);
+        Json settings = JsonObject{
+            {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}},
+            {"timeToLive", 0.75f}, {"acceleration", 4.0f},
+            {"movementSettings", JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false},
+                                             {"frictionEnabled", false}, {"maxMovementPerStep", 0.25f}}}};
+        std::vector<std::shared_ptr<Projectile>> shots;
+        auto cleanup = make_scope_exit([&] {
+            for (auto const& shot : shots) {
+                if (map.entity(shot->entity_id()) == shot)
+                    map.remove_entity(shot->entity_id());
+                EXPECT_TRUE(shot->uninit());
+            }
+        });
+        auto add = [&](EntityId id, bool indexed, EntityMode mode = EntityMode::Master)
+            -> std::expected<void, StarException> {
+            auto shot = (*database)->create_projectile("grenade", settings);
+            if (!shot)
+                return std::unexpected(std::move(shot.error()));
+            (*shot)->set_initial_position({2047.75f, 800});
+            (*shot)->set_initial_velocity({4, 2});
+            if (auto result = (*shot)->init(*setup.world, id, mode); !result)
+                return result;
+            shots.push_back(*shot);
+            if (indexed)
+                return map.add_entity(*shot);
+            return {};
+        };
+        ASSERT_TRUE(add(2048, false));
+        for (EntityId id = 1; id <= 1025; ++id)
+            ASSERT_TRUE(add(id, true));
+        auto& motion = map.registry().motion();
+        auto scalar = shots.front();
+        auto batched = shots.back();
+        batched->set_power_multiplier(3.5f);
+        // A replica has motion but no authoritative flight. Removing an
+        // earlier master must therefore move different owners in each pool.
+        ASSERT_TRUE(add(1026, true, EntityMode::Slave));
+        auto replica = shots.back();
+        constexpr float DT = 0.25f;
+        for (unsigned tick = 1; tick <= 3; ++tick) {
+            ASSERT_TRUE(motion.prepare(DT, fixture.root().simulation_batches(), setup.world->geometry()));
+            if (tick == 2) {
+                for (auto const& shot : {batched, scalar})
+                    shot->movement_controller().set_velocity({-5, 1});
+            }
+            if (tick == 3) {
+                auto retired = map.remove_entity(1);
+                ASSERT_EQ(retired, shots[1]);
+                ASSERT_TRUE(add(1, true));
+                shots[1]->set_power_multiplier(9);
+                EXPECT_FLOAT_EQ(batched->power_multiplier(), 3.5f);
+                EXPECT_FLOAT_EQ(shots.back()->power_multiplier(), 1);
+            }
+            ASSERT_TRUE(scalar->update(DT, tick));
+            ASSERT_TRUE(batched->update(DT, tick));
+            EXPECT_EQ(batched->position(), scalar->position());
+            EXPECT_EQ(batched->velocity(), scalar->velocity());
+            if (tick == 1)
+                EXPECT_LT(batched->position()[0], 2);
+            auto dead = batched->should_destroy();
+            ASSERT_TRUE(dead);
+            EXPECT_EQ(*dead, tick == 3);
+        }
+        ASSERT_TRUE(map.remove_entity(1026));
+        ASSERT_TRUE(map.remove_entity(1025));
+        EXPECT_FLOAT_EQ(replica->power_multiplier(), 1);
+        EXPECT_FLOAT_EQ(batched->power_multiplier(), 3.5f);
+        auto detached = batched->should_destroy();
+        ASSERT_TRUE(detached && *detached);
+        auto replacement = shots.back()->should_destroy();
+        ASSERT_TRUE(replacement && !*replacement);
     });
 
 const GameTestRegistration TRACKED_ORIGIN(
@@ -464,6 +615,84 @@ const GameTestRegistration TRACKED_ORIGIN(
         fixture.check((*follower)->update(1.0f / 60, 3) &&
                           (*follower)->position() == Vec2F(21.5f, 1024),
                       "explicitly selecting the replacement starts tracking its motion");
+    });
+
+const GameTestRegistration PROJECTILE_REMOTE_COMBAT(
+    "ProjectileLifecycle", "RemoteShotRoutesOneHitAndOneDamageToDistinctOwners",
+    [](GameTest& fixture) {
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto& server = *setup.world;
+        constexpr ConnectionId SHOOTER = MIN_CLIENT_CONNECTION_ID, VICTIM = SHOOTER + 1;
+        Vec2F const center(1024, 1024);
+        NetCompatibilityRules rules;
+        auto disconnect = make_scope_exit([&] {
+            for (auto id : server.client_ids())
+                EXPECT_TRUE(server.remove_client(id));
+        });
+        for (auto client : {SHOOTER, VICTIM}) {
+            auto joined = server.add_client(client, SpawnTargetPosition(center), true, false, rules);
+            ASSERT_TRUE(joined && *joined);
+            ASSERT_TRUE(server.handle_incoming_packets(
+                client, {std::make_shared<WorldStartAcknowledgePacket>()}));
+        }
+        auto publish = [&](ConnectionId owner, Entity& entity, ByteArray store)
+            -> std::expected<void, StarException> {
+            auto state = entity.write_net_state(0, rules);
+            if (!state)
+                return std::unexpected(std::move(state.error()));
+            auto space = connection_entity_space(owner);
+            if (!space)
+                return std::unexpected(std::move(space.error()));
+            return server.handle_incoming_packets(owner, {std::make_shared<EntityCreatePacket>(
+                entity.entity_type(), std::move(store), std::move(state->first), space->first)});
+        };
+        auto factory = fixture.root().content().get<PlayerFactory>();
+        ASSERT_TRUE(factory);
+        auto player = (*factory)->create();
+        ASSERT_TRUE(player);
+        ASSERT_TRUE((*player)->set_name("Remote target"));
+        ASSERT_TRUE((*player)->finalize_creation());
+        (*player)->movement_controller().set_position(center);
+        auto playerStore = (*player)->net_store(rules);
+        ASSERT_TRUE(playerStore);
+        ASSERT_TRUE(publish(VICTIM, **player, std::move(*playerStore)));
+        auto database = fixture.root().content().get<ProjectileDatabase>();
+        ASSERT_TRUE(database);
+        auto shot = (*database)->create_projectile("grenade", JsonObject{
+            {"onlyHitTerrain", false}, {"rayCheckToSource", false},
+            {"damageType", "Damage"}, {"power", 7}, {"powerMultiplier", 3},
+            {"scripts", JsonArray{}}, {"periodicActions", JsonArray{}}, {"timeToLive", 10}});
+        ASSERT_TRUE(shot) << shot.error().what();
+        (*shot)->set_initial_position(center);
+        (*shot)->set_initial_velocity({});
+        (*shot)->set_damage_team(EntityDamageTeam(TeamType::Indiscriminate));
+        auto store = (*shot)->net_store(rules);
+        ASSERT_TRUE(store);
+        ASSERT_TRUE(publish(SHOOTER, **shot, std::move(*store)));
+        auto tick = server.update(1.0f / 60);
+        ASSERT_TRUE(tick) << tick.error().what();
+        for (auto owner : {SHOOTER, VICTIM}) {
+            auto packets = server.get_outgoing_packets(owner);
+            ASSERT_TRUE(packets);
+            unsigned routed = 0;
+            auto check = [&](auto const& event) {
+                EXPECT_EQ(event.causingEntityId, connection_entity_space(SHOOTER)->first);
+                EXPECT_EQ(event.targetEntityId, connection_entity_space(VICTIM)->first);
+                EXPECT_EQ(event.damageRequest.damage, 21.0f);
+                ++routed;
+            };
+            for (auto const& packet : *packets) {
+                if (auto hit = as<HitRequestPacket>(packet)) {
+                    EXPECT_EQ(owner, SHOOTER);
+                    check(hit->remoteHitRequest);
+                } else if (auto damage = as<DamageRequestPacket>(packet)) {
+                    EXPECT_EQ(owner, VICTIM);
+                    check(damage->remoteDamageRequest);
+                }
+            }
+            EXPECT_EQ(routed, 1u);
+        }
     });
 
 const GameTestRegistration TRANSIENT_SNAPSHOTS(

@@ -6,6 +6,7 @@ import star.format;
 import star.json;
 import star.id_map;
 import star.rect;
+import star.line;
 import star.map;
 import star.set;
 import star.spatial_hash_2d;
@@ -76,6 +77,23 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     for_each_live(LiveCallback const& callback, SortOrder const& sortOrder = {}) const;
 
+    // Membership only. Cached registrations must be discarded after a revision
+    // change; neither this stamp nor a live handle validates current geometry.
+    std::uint64_t spatial_revision() const noexcept {
+        return spatialRevision_;
+    }
+    [[nodiscard]] std::expected<void, StarException>
+    for_each_live_in(RectF const& bounds, LiveCallback const& callback) const;
+
+    // Prepare the same closed, wrapped pieces used by entity_line_query before
+    // submitting independent intersection tests. Only the last step is pure.
+    [[nodiscard]] std::expected<StaticList<Line2F, 2>, StarException>
+    split_query_line(Vec2F const& begin, Vec2F const& end) const;
+    [[nodiscard]] std::expected<StaticList<RectF, 2>, StarException>
+    closed_query_bounds(RectF const& bounds) const;
+    static bool line_hits_bounds(StaticList<Line2F, 2> const& lines,
+                                 StaticList<RectF, 2> const& boxes);
+
     // Get the next free id in the entity id space.
     [[nodiscard]] std::expected<EntityId, StarException> reserve_entity_id();
     // Or a specific one, can fail.
@@ -97,6 +115,9 @@ public:
     // the spatial information for each entity along the way.
     [[nodiscard]] std::expected<void, StarException>
     update_all_entities(LiveCallback const& callback = {}, SortOrder const& sortOrder = {});
+    // Entity types are fixed for a registration. Reuse the exact sorted
+    // traversal (including equal-key order) until membership changes.
+    [[nodiscard]] std::expected<void, StarException> update_by_type(LiveCallback const& callback);
 
     // If the given unique entity is in this map, then return its entity id
     EntityId unique_entity_id(String const& uniqueId) const;
@@ -200,8 +221,9 @@ private:
         std::reference_wrapper<SpatialMap::Entry const> indexed;
     };
 
+    template <typename Filter>
     [[nodiscard]] std::expected<bool, StarException>
-    visit_region_(RectF const& bounds, EntityFilter const& filter, Capability required) const;
+    visit_region_(RectF const& bounds, Filter const& filter, Capability required) const;
     // Owner only. Cache membership, never selector results or live entity geometry.
     struct Neighborhood {
         RectF bounds;
@@ -209,6 +231,11 @@ private:
         SmallList<SlotRef, 32> hits;
     };
     mutable std::optional<Neighborhood> neighborhood_;
+    std::uint64_t spatialRevision_ = 0;
+    void invalidate_neighborhood_() {
+        neighborhood_.reset();
+        ++spatialRevision_;
+    }
     std::size_t physicsSources_ = 0;
 
     EntityRegistry registry_;
@@ -222,6 +249,10 @@ private:
     EntityId beginIdSpace_;
     EntityId endIdSpace_;
 
+    [[nodiscard]] std::expected<void, StarException>
+    update_entries_(LiveCallback const& callback, SortOrder const& sortOrder, bool byType);
+    std::uint64_t membershipRevision_ = 0;
+    std::optional<std::uint64_t> sortedRevision_;
     List<UpdateEntry> entrySortBuffer_;
     mutable List<SlotRef> liveBuffer_;
 };

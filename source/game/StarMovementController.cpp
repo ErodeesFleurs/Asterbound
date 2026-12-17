@@ -780,6 +780,11 @@ void MovementController::accelerate(Vec2F const& acceleration) {
     set_velocity(velocity() + acceleration * timeStep_);
 }
 
+void MovementController::accelerate_projectile_(float acceleration) {
+    if (!motion_.apply_flight_velocity_(timeStep_, [this](Vec2F value) { set_velocity(value); }))
+        accelerate(velocity().normalized() * acceleration);
+}
+
 void MovementController::force(Vec2F const& force) {
     set_velocity(velocity() + force / mass() * timeStep_);
 }
@@ -882,9 +887,15 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             return std::unexpected(std::move(gravityValue.error()));
         zeroGravity = *gravityValue == 0;
     }
+    // Publishing a contact flag advances the revision, but does not change
+    // kinematics. Take the free-flight plan before this owner's own write.
+    // A platform lookup can invoke entity code, so validate those rows later.
+    auto previousSurfaceId = surfaceMovingCollision_.get();
+    auto predicted = !previousSurfaceId && (!resting_ || restTicks_ <= 0)
+                         ? motion_.prediction_(dt, geometry)
+                         : std::nullopt;
     zeroG_.set(zeroGravity);
 
-    auto previousSurfaceId = surfaceMovingCollision_.get();
     auto previousSurfacePos = surface_position(worldRef, previousSurfaceId);
     if (!previousSurfacePos)
         return std::unexpected(std::move(previousSurfacePos.error()));
@@ -913,7 +924,8 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     Vec2F originalMovement = relativeVelocity * dt;
     relativeVelocity -= carriedVelocity;
 
-    auto predicted = !resting_ && !*previousSurfacePos ? motion_.prediction_(dt) : std::nullopt;
+    if (previousSurfaceId && !*previousSurfacePos && !resting_)
+        predicted = motion_.prediction_(dt, geometry);
     unsigned steps = 0;
     if (predicted) {
         steps = predicted->steps;
@@ -939,32 +951,42 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         Vec2F movement = i == 0 && predicted ? predicted->movement : relativeVelocity * stepDt;
 
         if (!checkCollision) {
-            set_position(position() + movement);
+            bool integrated = predicted && std::holds_alternative<Vec2F>(predicted->path);
+            set_position(integrated ? std::get<Vec2F>(predicted->path) : position() + movement);
             colliding_.set(false);
             collisionStuck_.set(false);
             nullColliding_.set(false);
             stickingDirection_.set({});
             onGround_.set(false);
-
+            if (integrated)
+                break;
         } else {
-            auto body = collision_body();
-
-            float velocityMagnitude = vmag(relativeVelocity);
-            bool ignorePlatforms = *parameters().ignorePlatformCollision || relativeVelocity[1] > 0;
             float maximumCorrection = *parameters().maximumCorrection;
-            float maximumPlatformCorrection =
-                *parameters().maximumPlatformCorrection +
-                *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
-            Vec2F bodyCenter = body.center();
-
-            RectF queryBounds = body.bounding_box().padded(maximumCorrection);
-            queryBounds.combine(queryBounds.translated(movement));
+            RectF queryBounds;
+            if (i == 0 && predicted && std::holds_alternative<RectF>(predicted->path)) {
+                queryBounds = std::get<RectF>(predicted->path);
+            } else {
+                queryBounds = collision_bound_box().padded(maximumCorrection);
+                queryBounds.combine(queryBounds.translated(movement));
+            }
             if (auto query = query_collisions_(queryBounds); !query)
                 return std::unexpected(std::move(query.error()));
-            auto result =
-                collision_move_(workingCollisions_, body, movement, ignorePlatforms,
-                                *parameters().enableSurfaceSlopeCorrection && !zero_g(),
-                                maximumCorrection, maximumPlatformCorrection, bodyCenter, stepDt);
+            CollisionResult result{movement, Vec2F(), {}, false, false, Vec2F(1, 0),
+                                   CollisionKind::None};
+            float velocityMagnitude = 0;
+            if (!workingCollisions_.empty()) {
+                auto body = collision_body();
+                velocityMagnitude = vmag(relativeVelocity);
+                bool ignorePlatforms =
+                    *parameters().ignorePlatformCollision || relativeVelocity[1] > 0;
+                float maximumPlatformCorrection =
+                    *parameters().maximumPlatformCorrection +
+                    *parameters().maximumPlatformCorrectionVelocityFactor * velocityMagnitude;
+                result = collision_move_(workingCollisions_, body, movement, ignorePlatforms,
+                                         *parameters().enableSurfaceSlopeCorrection && !zero_g(),
+                                         maximumCorrection, maximumPlatformCorrection,
+                                         body.center(), stepDt);
+            }
 
             set_position(position() + result.movement);
 
@@ -1562,6 +1584,54 @@ MovementController::CollisionSeparation MovementController::collision_separate_(
 
     bool corrected = false;
     RectF correctedBounds = poly.bounding_box();
+
+    // A marching-squares boundary between two rectangles is not a surface.
+    // If SAT would push across that boundary, solve against their exact union
+    // at the same point in contact order. Keep genuine ends and slopes intact.
+    auto isRectangle = [](CollisionPoly const& cp) {
+        if (cp.poly.sides() != 4)
+            return false;
+        auto const& bounds = cp.polyBounds;
+        for (auto const& point : cp.poly)
+            for (unsigned i = 0; i < 2; ++i)
+                if (point[i] != bounds.min()[i] && point[i] != bounds.max()[i])
+                    return false;
+        return true;
+    };
+    auto resolveSeam = [&](CollisionPoly const& cp, PolyF const& current, Vec2F& overlap) {
+        unsigned axis = overlap[0] != 0 ? 0 : 1;
+        unsigned across = 1 - axis;
+        if (overlap[across] != 0 || cp.movingCollisionId ||
+            cp.collisionKind < CollisionKind::Dynamic)
+            return;
+
+        auto const& bounds = cp.polyBounds;
+        bool positive = overlap[axis] > 0;
+        float edge = positive ? bounds.max()[axis] : bounds.min()[axis];
+        if (correctedBounds.min()[axis] >= edge || correctedBounds.max()[axis] <= edge ||
+            !isRectangle(cp))
+            return;
+
+        for (auto const& other : collisionPolys) {
+            auto const& adjacent = other.polyBounds;
+            if ((positive ? adjacent.min()[axis] : adjacent.max()[axis]) != edge ||
+                adjacent.min()[across] != bounds.min()[across] ||
+                adjacent.max()[across] != bounds.max()[across] ||
+                other.collisionKind != cp.collisionKind || other.movingCollisionId ||
+                !isRectangle(other))
+                continue;
+
+            // Before the first correction scratch does not yet hold the body.
+            PolyF temporary;
+            auto& joined = corrected ? temporary : scratch;
+            joined = cp.poly;
+            for (auto& point : joined)
+                if (point[axis] == edge)
+                    point[axis] = positive ? adjacent.max()[axis] : adjacent.min()[axis];
+            overlap = current.sat_intersection(joined).overlap;
+            return;
+        }
+    };
     for (auto const& cp : collisionPolys) {
         if ((ignorePlatforms && cp.collisionKind == CollisionKind::Platform) ||
             !correctedBounds.intersects(cp.polyBounds, false))
@@ -1580,6 +1650,9 @@ MovementController::CollisionSeparation MovementController::collision_separate_(
             (cp.collisionKind == CollisionKind::Platform &&
              (hit.overlap[1] <= 0 || hit.overlap[1] > maximumPlatformCorrection)))
             continue;
+
+        if (!upward && collisionPolys.size() > 1)
+            resolveSeam(cp, current, hit.overlap);
 
         // Copy only at the first accepted correction, reusing capacity from any
         // previous pass. The caller moves its body once by the accumulated vector;
@@ -1696,6 +1769,7 @@ void MovementController::update_parameters_(bool refreshInterpolators) {
     mass_.set(*params.mass);
     MotionRow::Scalar<MotionScalar::GravityMultiplier>{motion_}.set(*params.gravityMultiplier);
     MotionRow::Scalar<MotionScalar::MaxStep>{motion_}.set(*params.maxMovementPerStep);
+    MotionRow::Scalar<MotionScalar::MaxCorrection>{motion_}.set(*params.maximumCorrection);
     MotionRow::Scalar<MotionScalar::SpeedLimit>{motion_}.set(*params.speedLimit);
     MotionRow::Flag<MotionFlag::CollisionEnabled>{motion_}.set(*params.collisionEnabled);
     MotionRow::Flag<MotionFlag::GravityEnabled>{motion_}.set(*params.gravityEnabled);

@@ -1180,10 +1180,11 @@ std::expected<void, StarException>
 WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove,
                               RectI& particleRegion) {
     List<EntityId> clientPresenceEntities;
-    if (auto prepared = worldState_.entities->registry().motion().prepare(dt, root().simulation_batches());
+    if (auto prepared = worldState_.entities->registry().motion().prepare(
+            dt, root().simulation_batches(), worldState_.geometry());
         !prepared)
         return prepared;
-    auto result160 = worldState_.entities->update_all_entities(
+    auto result160 = worldState_.entities->update_by_type(
         [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
             auto updated = entity->update(dt, self.worldState_.current_step());
@@ -1230,9 +1231,6 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                 clientPresenceEntities.push_back(entity->entity_id());
             }
             return {};
-        },
-        [](std::shared_ptr<Entity> const& a, std::shared_ptr<Entity> const& b) {
-            return a->entity_type() < b->entity_type();
         });
     if (!result160)
         return std::unexpected(std::move(result160.error()));

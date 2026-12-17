@@ -205,6 +205,43 @@ const GameTestRegistration MOVEMENT_TERRAIN_CONTACT_PRESERVES_POSITION_AND_VELOC
             EXPECT_FALSE(controller->is_null_colliding());
         }
 
+        // At the fifth substep penetration exceeds the half-extent. SAT on
+        // either terrain piece alone can choose the joint instead of the face.
+        auto projectile = parameters;
+        projectile.collisionPoly = PolyF(RectF(-0.125f, -0.125f, 0.125f, 0.125f));
+        projectile.maxMovementPerStep = 0.25f;
+        projectile.gravityEnabled = false;
+        projectile.stopOnFirstBounce = true;
+        projectile.bounceFactor = 1.0f;
+        projectile.ignorePlatformCollision = false;
+        for (auto normal : {Vec2F(-1, 0), Vec2F(0, 1)}) {
+            bool wall = normal[0] != 0;
+            auto face = Vec2F(origin) + (wall ? Vec2F(8, 4.5f) : Vec2F(4.5f, 1));
+            for (float offset : {0.0f, -0.03125f}) {
+                auto target = face;
+                target[wall ? 1 : 0] += offset;
+                auto made = MovementController::create(root, projectile);
+                ASSERT_TRUE(made) << made.error().what();
+                auto body = *made;
+                body->init(*world);
+                auto uninit = make_scope_exit([&] { body->uninit(); });
+                body->set_position(target + normal * 0.825f);
+                body->set_velocity(normal * -30.0f);
+                for (int tick = 1; tick <= 8; ++tick) {
+                    ASSERT_TRUE(body->tick_master(1.0f / 60.0f));
+                    EXPECT_FALSE(body->is_collision_stuck());
+                    EXPECT_FALSE(body->is_null_colliding());
+                    if (tick < 2)
+                        continue;
+                    auto expected = target + normal * (0.125f + (tick - 2) * 0.5f);
+                    for (unsigned axis = 0; axis < 2; ++axis) {
+                        EXPECT_NEAR(body->position()[axis], expected[axis], 0.001f);
+                        EXPECT_NEAR(body->velocity()[axis], normal[axis] * 30.0f, 0.001f);
+                    }
+                }
+            }
+        }
+
         // Real high-speed movement must keep its substeps; a benchmark win must not
         // come from skipping collision work and tunnelling through the same floor.
         parameters.ignorePlatformCollision = false;

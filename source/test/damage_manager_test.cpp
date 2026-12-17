@@ -19,6 +19,7 @@ import star.format;
 import star.game_test;
 import star.game_types;
 import star.json;
+import star.line;
 import star.list;
 import star.logging;
 import star.mixer;
@@ -56,11 +57,14 @@ public:
         return EntityType::Stagehand;
     }
     Vec2F position() const override {
-        return {1024, 1024};
+        return center;
     }
     RectF meta_bound_box() const override {
-        return RectF(-1, -1, 1, 1);
+        return bounds;
     }
+    using Entity::set_team;
+    Vec2F center{1024, 1024};
+    RectF bounds{-1, -1, 1, 1};
 
     bool dying = false;
     std::expected<bool, StarException> should_destroy() const override {
@@ -74,6 +78,10 @@ public:
     std::expected<std::optional<HitType>, StarException>
     query_hit(DamageSource const& source) const override {
         trace_.emplace_back(Phase::Query, entity_id(), source.sourceEntityId);
+        if (onQuery) {
+            if (auto result = onQuery(entity_id()); !result)
+                return std::unexpected(std::move(result.error()));
+        }
         return HitType::StrongHit;
     }
 
@@ -101,6 +109,7 @@ public:
     }
 
     List<DamageSource> sources;
+    std::function<std::expected<void, StarException>(EntityId)> onQuery;
     std::function<std::expected<void, StarException>(EntityId)> onHit;
 private:
     Trace& trace_;
@@ -418,6 +427,148 @@ const GameTestRegistration CALLBACK_REMOVAL(
         EXPECT_EQ(trace, (Trace{{Phase::Query, target, 100}, {Phase::Hit, 101, target}}));
         EXPECT_TRUE(manager.pull_pending_notifications().empty());
         EXPECT_TRUE(manager.pull_remote_damage_notifications().empty());
+    });
+
+const GameTestRegistration NESTED_DAMAGE_QUERY(
+    "DamageManagerTest", "NestedQuerySeesLiveTeamsAndNextSourceSeesReplacement",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        DamageManager manager(**world, WorldReplayAccess::entities(**world), SERVER_CONNECTION_ID);
+        auto causing = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        auto a = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        auto b = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        auto distant = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        auto replacement = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        distant->center = {1034, 1024};
+        ASSERT_TRUE((*world)->add_entity(causing, 101));
+        ASSERT_TRUE((*world)->add_entity(a, 102));
+        ASSERT_TRUE((*world)->add_entity(b, 103));
+        ASSERT_TRUE((*world)->add_entity(distant, 104));
+        auto source = damage_source(101);
+        source.damageType = NoDamage;
+        causing->sources = {source, source};
+
+        EntityId first = NULL_ENTITY_ID;
+        a->onQuery = b->onQuery = [&](EntityId id) -> std::expected<void, StarException> {
+            if (first != NULL_ENTITY_ID)
+                return {};
+            first = id;
+            auto& later = id == 102 ? *b : *a;
+            later.set_team(EntityDamageTeam(TeamType::Friendly));
+            // Re-enter with a different spatial snapshot while the first
+            // outer query still has another candidate to examine.
+            auto nested = source;
+            nested.damageArea = PolyF(RectF(9, -1, 11, 1));
+            causing->sources = {nested};
+            return manager.update(0);
+        };
+        causing->onHit = [&](EntityId id) -> std::expected<void, StarException> {
+            if (id != first || replacement->in_world())
+                return {};
+            if (auto result = (*world)->remove_entity(id, false); !result)
+                return result;
+            return (*world)->add_entity(replacement, id);
+        };
+        auto result = manager.update(0);
+        ASSERT_TRUE(result) << result.error().what();
+        ASSERT_TRUE(first == 102 || first == 103);
+        EXPECT_EQ((*world)->entity(first), replacement);
+        EXPECT_EQ(trace, (Trace{{Phase::Query, first, 101}, {Phase::Query, 104, 101},
+                                {Phase::Hit, 101, 104}, {Phase::Hit, 101, first},
+                                {Phase::Query, first, 101}, {Phase::Hit, 101, first}}));
+    });
+
+const GameTestRegistration LINE_CANDIDATES(
+    "DamageManagerTest", "DenseLinePreservesSeamOrderLiveBoundsAndValidation",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        Trace trace;
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto const& entities = WorldReplayAccess::entities(**world);
+        DamageManager manager(**world, entities, SERVER_CONNECTION_ID);
+        auto causing = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE((*world)->add_entity(causing, 101));
+        std::shared_ptr<TickEntity> moving;
+        constexpr int TARGETS = 8192;
+        constexpr EntityId SEAM_ID = 200 + TARGETS;
+        for (int i = 0; i < TARGETS; ++i) {
+            auto target = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+            target->center = {2046, i % 128 == 0 ? 1022.f : 1023.f};
+            target->bounds = RectF(-0.25f, -0.25f, 0.25f, 0.25f);
+            ASSERT_TRUE((*world)->add_entity(target, 200 + i));
+            if (!i)
+                moving = target;
+        }
+        auto seam = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Enemy);
+        seam->center = {0, 1024};
+        seam->bounds = RectF(0, 0, 0, 0);
+        ASSERT_TRUE((*world)->add_entity(seam, SEAM_ID));
+
+        Line2F line({2044, 1020}, {2048, 1024});
+        auto source = damage_source(101);
+        source.trackSourceEntity = false;
+        source.damageArea = line;
+        source.damageType = NoDamage;
+        causing->sources.push_back(source);
+        source.damageArea = line.reversed();
+        source.damageRepeatGroup = "return";
+        causing->sources.push_back(source);
+        causing->onHit = [&](EntityId id) -> std::expected<void, StarException> {
+            if (id == 200)
+                moving->center = {2046, 1023}; // Live position changed without reindexing.
+            return {};
+        };
+
+        Trace expected;
+        auto appendScalar = [&]() -> std::expected<void, StarException> {
+            auto begin = expected.size();
+            auto result = entities.for_each_entity_line(line.min(), line.max(), [&](auto const& e)
+                                                            -> std::expected<void, StarException> {
+                expected.emplace_back(Phase::Query, e->entity_id(), 101);
+                return {};
+            });
+            auto end = expected.size();
+            for (auto i = begin; i < end; ++i) {
+                auto id = std::get<1>(expected[i]);
+                expected.emplace_back(Phase::Hit, 101, id);
+            }
+            return result;
+        };
+        ASSERT_TRUE(appendScalar());
+        auto result = manager.update(0);
+        ASSERT_TRUE(result) << result.error().what();
+        ASSERT_TRUE(appendScalar());
+        EXPECT_EQ(trace, expected);
+        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Hit, 101, 200}), 1);
+        EXPECT_EQ(std::ranges::count(trace, Event{Phase::Hit, 101, SEAM_ID}), 2);
+
+        // A bad live box must fail before any queries, including when its
+        // indexed box is valid and it would not intersect the diagonal.
+        trace.clear();
+        moving->bounds = RectF(1, 0, -1, 1);
+        auto bad = manager.update(1);
+        ASSERT_FALSE(bad);
+        EXPECT_TRUE(std::string_view(bad.error().what()).contains("Invalid spatial bounds"));
+        EXPECT_TRUE(trace.empty());
+        moving->bounds = RectF(-0.25f, -0.25f, 0.25f, 0.25f);
+        expected.clear();
+        ASSERT_TRUE(appendScalar());
+        ASSERT_TRUE(appendScalar());
+        ASSERT_TRUE(manager.update(0));
+        EXPECT_EQ(trace, expected);
+
+        // A short subsequent query uses the direct path and must not replay
+        // the previous batch's intersections or skip closed seam contacts.
+        trace.clear();
+        source.damageArea = Line2F({2047.5f, 1023.5f}, {2048, 1024});
+        source.damageRepeatGroup = "seam";
+        causing->sources = {source};
+        ASSERT_TRUE(manager.update(0));
+        EXPECT_EQ(trace, (Trace{{Phase::Query, SEAM_ID, 101}, {Phase::Hit, 101, SEAM_ID}}));
     });
 
 const GameTestRegistration COOLDOWN_IDENTITY(

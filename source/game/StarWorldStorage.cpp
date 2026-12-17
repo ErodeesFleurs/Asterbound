@@ -803,7 +803,11 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
 
         // Unloads and entity callbacks may change later sectors. Keep this tick's
         // post-decrement metadata, but only for sectors that need inspection.
-        List<std::pair<Sector, SectorMetadata>> candidates;
+        auto candidates = std::move(tickCandidates_);
+        auto recycle = make_scope_exit([&] {
+            candidates.clear();
+            tickCandidates_ = std::move(candidates);
+        });
         for (auto& [sector, metadata] : sectorMetadata_) {
             metadata.timeToLive -= dt;
             if (metadata.timeToLive <= 0.0f || metadata.loadLevel != SectorLoadLevel::Entities)
@@ -825,29 +829,27 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
 
             bool keepAlive = false;
             List<std::shared_ptr<Entity>> zombieEntities;
-            auto scanned =
-                entityMap_
-                    ->for_each_entity(RectF(tileArray_->sector_region(sector)),
-                                      [&](std::shared_ptr<Entity> const& entity)
-                                          -> std::expected<void, StarException> {
-                                          if (belongs_in_sector_(sector, entity->position())) {
-                                              if (!keepAlive) {
-                                                  auto active =
-                                                      generatorFacade_->entity_keep_alive(*this,
-                                                                                          entity);
-                                                  if (!active)
-                                                      return std::unexpected(
-                                                          std::move(active.error()));
-                                                  if (*active) {
-                                                      keepAlive = true;
-                                                      return {};
-                                                  }
-                                              }
-                                              if (metadata.loadLevel < SectorLoadLevel::Entities)
-                                                  zombieEntities.push_back(entity);
-                                          }
-                                          return {};
-                                      });
+            auto inspect = [&](std::shared_ptr<Entity> const& entity)
+                -> std::expected<void, StarException> {
+                if (!belongs_in_sector_(sector, entity->position()))
+                    return {};
+                if (!keepAlive) {
+                    auto active = generatorFacade_->entity_keep_alive(*this, entity);
+                    if (!active)
+                        return std::unexpected(std::move(active.error()));
+                    if (*active) {
+                        keepAlive = true;
+                        return {};
+                    }
+                }
+                if (metadata.loadLevel < SectorLoadLevel::Entities)
+                    zombieEntities.push_back(entity);
+                return {};
+            };
+            // The synchronous scan borrows the closure, including for empty
+            // sectors. Owning its captures allocates once per candidate.
+            auto scanned = entityMap_->for_each_entity(RectF(tileArray_->sector_region(sector)),
+                                                       std::ref(inspect));
             if (!scanned)
                 return std::unexpected(std::move(scanned.error()));
 

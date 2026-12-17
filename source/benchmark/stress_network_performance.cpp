@@ -5,23 +5,33 @@ import star.algorithm;
 import star.assets;
 import star.byte_array;
 import star.casting;
+import star.collision_block;
 import star.data_stream;
 import star.data_stream_devices;
 import star.engine_kernel;
 import star.entity;
 import star.entity_factory;
+import star.entity_map;
+import star.entity_registry;
 import star.execution;
 import star.file;
 import star.format;
 import star.game_types;
 import star.host_address;
 import star.json;
+import star.liquid_types;
 import star.list;
 import star.logging;
+import star.lua;
 import star.map;
+import star.material_database;
+import star.material_types;
+import star.motion_storage;
 import star.net_compatibility;
 import star.net_packets;
 import star.net_packet_socket;
+import star.particle;
+import star.particle_manager;
 import star.performance_benchmarks;
 import star.projectile;
 import star.projectile_database;
@@ -29,12 +39,16 @@ import star.rect;
 import star.root;
 import star.stress_benchmarks;
 import star.simulation_batches;
+import star.string;
 import star.tcp;
+import star.tile_modification;
+import star.tile_sector_array;
 import star.universe_connection;
 import star.vector;
 import star.warping;
 import star.world_client_state;
 import star.world_generation;
+import star.world_geometry;
 import star.world_server;
 import star.world_simulation;
 import star.world_template;
@@ -47,6 +61,18 @@ namespace Star {
 struct WorldServerTestAccess {
     static void serial_motion(WorldServer& world) {
         world.motionBatches_ = {};
+    }
+    static std::pair<std::size_t, std::size_t> motion_counts(WorldServer const& world) {
+        auto const& motion = WorldReplayAccess::entities(world).registry().motion();
+        return {motion.predictions_.size(), motion.acceptedPredictions_};
+    }
+};
+
+struct ParticleBenchmarkAccess {
+    static std::expected<void, StarException> update(ParticleManager& manager, float dt,
+                                                     RectF const& view, SimulationBatches batches,
+                                                     std::size_t grain) {
+        return manager.update_(dt, view, 0, batches, grain);
     }
 };
 namespace {
@@ -718,7 +744,7 @@ void observe_connections(NetworkFixture& fixture) {
 }
 
 std::expected<void, StarException>
-prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
+prepare_empty_stress_world(NetworkFixture& fixture, Root& root, StressNetworkMode mode) {
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -743,10 +769,16 @@ prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig co
     auto fidelity = fixture.world->set_fidelity(WorldServerFidelity::High);
     if (!fidelity)
         return std::unexpected(std::move(fidelity.error()));
-    auto generated = fixture.world->generate_region(stress_region(config.mode));
+    auto generated = fixture.world->generate_region(stress_region(mode));
     if (!generated)
         return std::unexpected(std::move(generated.error()));
+    return {};
+}
 
+std::expected<void, StarException>
+prepare_stress_world(NetworkFixture& fixture, Root& root, NetworkStressConfig const& config) {
+    if (auto prepared = prepare_empty_stress_world(fixture, root, config.mode); !prepared)
+        return prepared;
     auto projectiles = root.content().get<ProjectileDatabase>();
     if (!projectiles)
         return std::unexpected(std::move(projectiles.error()));
@@ -1053,6 +1085,7 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
     if (result) {
         if (serial)
             WorldServerTestAccess::serial_motion(*fixture.world);
+        std::size_t prepared = 0, accepted = 0;
         for (auto _ : state) {
             (void)_;
             result = fixture.world->update(STRESS_DT);
@@ -1060,8 +1093,14 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
                 session.fail(state, result.error());
                 break;
             }
+            auto [plans, used] = WorldServerTestAccess::motion_counts(*fixture.world);
+            prepared += plans;
+            accepted += used;
         }
         if (result) {
+            state.counters["planned"] = double(prepared);
+            state.counters["accepted"] = double(accepted);
+            state.counters["scalar"] = double(state.iterations() * config.entities - accepted);
             for (unsigned i = 0; i < config.entities; ++i) {
                 auto entity = fixture.world->entity(fixture.presence[i]);
                 auto start = stress_entity_position(config.mode, i, config.entities);
@@ -1076,6 +1115,241 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
     }
     if (auto closed = close_network_fixture(fixture); !closed)
         session.fail(state, closed.error());
+}
+
+struct ProjectileLoad {
+    unsigned terrain;
+    unsigned scripted;
+    unsigned spawnedPerTick;
+};
+
+std::expected<void, StarException> place_projectile_wall(Root& root, WorldServer& world) {
+    auto materials = root.content().get<MaterialDatabase>();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
+    auto dirt = (*materials)->material_id("dirt");
+    if (!dirt)
+        return std::unexpected(std::move(dirt.error()));
+    // Extend beyond every firing lane: the exposed ends of a one-tile
+    // wall generate sloped collision edges, not a vertical reflector.
+    for (int y = 956; y < 996; ++y) {
+        Vec2I position(1000, y);
+        auto tile = world.modify_server_tile(position, true);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!*tile)
+            return std::unexpected(StarException("Projectile wall tile unavailable"));
+        (*tile)->get().background = STRUCTURE_MATERIAL_ID;
+        auto placed = world.force_modify_tile(
+            position, PlaceMaterial{TileLayer::Foreground, *dirt, MaterialHue(0),
+                                    TileCollisionOverride::Block}, true);
+        if (!placed)
+            return std::unexpected(std::move(placed.error()));
+        if (!*placed)
+            return std::unexpected(StarException("Projectile wall placement rejected"));
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+run_projectile_load(benchmark::State& state, Root& root, WorldServer& world, ProjectileLoad load) {
+    auto database = root.content().get<ProjectileDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto parameters = [](float lifetime, bool scripted, Json movement) -> Json {
+        return JsonObject{{"timeToLive", lifetime}, {"power", 0}, {"onlyHitTerrain", true},
+                          {"acceleration", 0}, {"bounces", -1}, {"scriptDelta", 1},
+                          {"scripts", scripted ? JsonArray{"/scripts/util.lua"} : JsonArray{}},
+                          {"periodicActions", JsonArray{}}, {"actionOnCollide", JsonArray{}},
+                          {"actionOnReap", JsonArray{}}, {"actionOnHit", JsonArray{}},
+                          {"actionOnTimeout", JsonArray{}}, {"movementSettings", std::move(movement)}};
+    };
+    auto spawn = [&](Json const& config, Vec2F position, float speed, std::vector<EntityId>& ids,
+                     bool scripted = false) -> std::expected<void, StarException> {
+        auto projectile = (*database)->create_projectile("grenade", config);
+        if (!projectile)
+            return std::unexpected(std::move(projectile.error()));
+        (*projectile)->set_initial_position(position);
+        (*projectile)->set_initial_velocity({speed, 0});
+        (*projectile)->set_source_entity(NULL_ENTITY_ID, false);
+        if (auto added = world.add_entity(*projectile); !added)
+            return std::unexpected(std::move(added.error()));
+        if (scripted) {
+            // Install once in the projectile's own Lua context. Only normal entity
+            // updates may advance the closure or change the initially zero speed.
+            auto installed = (*projectile)->eval_script(R"LUA(
+                local step = 0
+                function update(dt)
+                  step = step + 1
+                  mcontroller.setXVelocity(3.75 * step)
+                end
+                return true
+            )LUA");
+            if (!installed)
+                return std::unexpected(std::move(installed.error()));
+            if (!*installed)
+                return std::unexpected(StarException("Projectile Lua context unavailable"));
+        }
+        ids.push_back((*projectile)->entity_id());
+        return {};
+    };
+
+    std::vector<EntityId> terrain, scripted, current, previous;
+    terrain.reserve(load.terrain);
+    scripted.reserve(load.scripted);
+    current.reserve(load.spawnedPerTick);
+    previous.reserve(load.spawnedPerTick);
+    auto wallStart = [](unsigned i) {
+        return Vec2F(999.625f - float(i / 32) * 0.05f, 960.5f + float(i % 32));
+    };
+    if (load.terrain) {
+        if (auto placed = place_projectile_wall(root, world); !placed)
+            return placed;
+        // Steps can penetrate farther than the half-width at an internal
+        // seam. The wall must still reflect horizontally, not along the seam.
+        auto movement = Json::parse(R"({
+            "collisionEnabled":true, "gravityEnabled":false, "frictionEnabled":false,
+            "stickyCollision":false, "bounceFactor":1, "stopOnFirstBounce":true,
+            "maxMovementPerStep":0.25, "maximumCorrection":1,
+            "collisionPoly":[[-0.125,-0.125],[0.125,-0.125],[0.125,0.125],[-0.125,0.125]]
+        })");
+        if (!movement)
+            return std::unexpected(std::move(movement.error()));
+        auto config = parameters(10, false, std::move(*movement));
+        for (unsigned i = 0; i < load.terrain; ++i)
+            if (auto added = spawn(config, wallStart(i), 30, terrain); !added)
+                return added;
+    }
+    Json freeFlight = JsonObject{{"collisionEnabled", false}, {"gravityEnabled", false},
+                                 {"frictionEnabled", false}, {"maxMovementPerStep", 0}};
+    auto lane = [](unsigned i, float y) {
+        return Vec2F(928.0f + float(i % 32), y + float(i / 32));
+    };
+    if (load.scripted) {
+        auto config = parameters(10, true, freeFlight);
+        for (unsigned i = 0; i < load.scripted; ++i)
+            if (auto added = spawn(config, lane(i, 928), 0, scripted, true); !added)
+                return added;
+    }
+
+    // A wave must move on its first tick and be reaped on its second. Keep IDs,
+    // not owning references that would defer destruction beyond the measured tick.
+    auto shortLived = parameters(1.5f * STRESS_DT, false, std::move(freeFlight));
+    for (auto _ : state) {
+        (void)_;
+        for (unsigned i = 0; i < load.spawnedPerTick; ++i)
+            if (auto added = spawn(shortLived, lane(i, 944), 15, current); !added)
+                return added;
+        if (auto updated = world.update(STRESS_DT); !updated)
+            return std::unexpected(std::move(updated.error()));
+        if (load.spawnedPerTick) {
+            state.PauseTiming();
+            bool valid = std::ranges::none_of(previous, [&](auto id) { return bool(world.entity(id)); });
+            for (unsigned i = 0; valid && i < current.size(); ++i) {
+                auto shot = world.entity(current[i]);
+                valid = shot && shot->position() == lane(i, 944) + Vec2F(0.25f, 0);
+            }
+            previous.swap(current);
+            current.clear();
+            state.ResumeTiming();
+            if (!valid)
+                return std::unexpected(StarException("Projectile wave moved or expired off schedule"));
+        }
+    }
+    for (unsigned i = 0; i < terrain.size(); ++i) {
+        auto shot = world.get<Projectile>(terrain[i]);
+        if (!shot)
+            return std::unexpected(StarException::format("Wall projectile {} was removed", i));
+        auto velocity = shot->velocity();
+        if (!(shot->position()[0] < wallStart(i)[0]) ||
+            shot->position()[1] != wallStart(i)[1] || velocity[1] != 0 ||
+            !(std::abs(velocity[0] + 30) <= 0.001f))
+            return std::unexpected(StarException::format(
+                "Wall projectile {} failed to rebound: start {}, end {}, velocity {}",
+                i, wallStart(i), shot->position(), velocity));
+    }
+    // Each Lua update contributes step/16 tiles at 60 Hz.
+    float const travel = float(STRESS_TICKS * (STRESS_TICKS + 1)) / 32.0f;
+    for (unsigned i = 0; i < scripted.size(); ++i) {
+        auto shot = world.entity(scripted[i]);
+        if (!shot || shot->position() != lane(i, 928) + Vec2F(travel, 0))
+            return std::unexpected(StarException("Scripted projectile missed a Lua velocity update"));
+    }
+    state.counters["terrain"] = load.terrain;
+    state.counters["scripted"] = load.scripted;
+    state.counters["spawned_per_tick"] = load.spawnedPerTick;
+    return {};
+}
+
+void benchmark_projectile_load(benchmark::State& state, PerformanceBenchmarkSession& session,
+                               ProjectileLoad load) {
+    NetworkFixture fixture;
+    auto result = prepare_empty_stress_world(fixture, session.root, StressNetworkMode::Entities);
+    if (result)
+        result = run_projectile_load(state, session.root, *fixture.world, load);
+    if (!result)
+        session.fail(state, result.error());
+    if (auto closed = close_network_fixture(fixture); !closed)
+        session.fail(state, closed.error());
+}
+
+void benchmark_particle_batch(benchmark::State& state, PerformanceBenchmarkSession& session,
+                              std::optional<std::size_t> grain = {}) {
+    auto const count = static_cast<std::size_t>(state.range(0));
+    WorldGeometry geometry(128, 128);
+    auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
+    tiles->load_default_sector(tiles->sector_for({41, 20}));
+    for (int x = 36; x <= 60; ++x) {
+        auto tile = tiles->modify_tile({x, 20});
+        if (!tile)
+            return session.fail(state, "Particle test lane unavailable");
+        tile->get().collision = x == 41 ? CollisionKind::Block : CollisionKind::None;
+        tile->get().liquid.level = x == 49 ? 1.0f : 0.0f;
+    }
+    ParticleManager manager(session.root, geometry, tiles);
+    List<Particle> batch;
+    batch.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        auto& p = batch.emplace_back();
+        p.type = Particle::Type::Ember;
+        p.size = p.baseSize = 1;
+        p.timeToLive = 2;
+        p.destructionTime = 1;
+        p.collidesForeground = p.collidesLiquid = true;
+        p.velocity = p.finalVelocity = {30, 0};
+        // Stagger solid and water contacts across all ticks. Two unobstructed
+        // lanes between contacts make compaction order observable.
+        float delay = 0.5f * float(i / 4 % STRESS_TICKS);
+        float x = i % 4 == 0 ? 40.75f - delay : i % 4 == 1 ? 48.75f - delay : 52.25f + float(i % 4);
+        p.position = {x, 20.5f};
+    }
+    manager.add_particles(std::move(batch));
+    RectF const view(0, 0, 128, 128);
+    auto batches = grain && *grain ? session.root.simulation_batches() : SimulationBatches{};
+    for (auto _ : state) {
+        (void)_;
+        auto updated = grain ? ParticleBenchmarkAccess::update(manager, STRESS_DT, view, batches,
+                                                               *grain ? *grain : count)
+                             : manager.update(STRESS_DT, view, 0);
+        if (!updated)
+            return session.fail(state, updated.error());
+    }
+    List<ParticleSample> samples;
+    manager.sample_particles(1, samples);
+    if (samples.size() != 3 * count / 4)
+        return session.fail(state, "Water did not remove exactly one particle per group");
+    for (std::size_t i = 0; i < samples.size(); i += 3) {
+        auto const& stopped = samples[i];
+        if (stopped.velocity != Vec2F() || stopped.timeToLive > 0 ||
+            !(stopped.position[0] > 40 && stopped.position[0] < 41))
+            return session.fail(state, "Particle did not stop at foreground contact");
+        for (unsigned j = 1; j <= 2; ++j) {
+            float x = 53.25f + float(j) + 0.5f * STRESS_TICKS;
+            if (samples[i + j].position != Vec2F(x, 20.5f))
+                return session.fail(state, "Surviving particles moved out of order");
+        }
+    }
+    state.counters["survivors"] = double(samples.size());
 }
 
 // Capture actual post-step bounds outside timing. Both indexes replay the same
@@ -1271,6 +1545,27 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
             [&session, hybrid](benchmark::State& state) {
                 benchmark_spatial_motion(state, session, hybrid);
             })->Arg(0)->Arg(1)->Arg(8)->Iterations(8)->Unit(benchmark::kMicrosecond);
+    auto registerLoad = [&session](auto name, ProjectileLoad load) {
+        benchmark::RegisterBenchmark(name, [&session, load](benchmark::State& state) {
+            benchmark_projectile_load(state, session, load);
+        })->Iterations(STRESS_TICKS)->UseRealTime()->Unit(benchmark::kMillisecond);
+    };
+    registerLoad("Stress/World/TerrainCollision", {1024, 0, 0});
+    registerLoad("Stress/World/LuaProjectile", {0, 128, 0});
+    registerLoad("Stress/World/ProjectileChurn", {0, 0, 256});
+    registerLoad("Stress/World/MixedProjectiles", {1024, 128, 256});
+    benchmark::RegisterBenchmark("Stress/Particles/Batch", [&session](benchmark::State& state) {
+        benchmark_particle_batch(state, session);
+    })->Arg(2048)->Arg(16384)->Iterations(STRESS_TICKS)->UseRealTime()->Unit(benchmark::kMillisecond);
+    auto& particles = *benchmark::RegisterBenchmark(
+        "Stress/Particles/Grain", [&session](benchmark::State& state) {
+            benchmark_particle_batch(state, session, static_cast<std::size_t>(state.range(1)));
+        });
+    for (int count : {512, 1024, 2048, 4096, 8192, 16384, 32768})
+        for (int grain : {0, 512, 1024, 2048, 4096})
+            if (count >= grain * 2)
+                particles.Args({count, grain});
+    particles.Iterations(STRESS_TICKS)->UseRealTime()->Unit(benchmark::kMicrosecond);
     auto& ticks = *benchmark::RegisterBenchmark(
         "Stress/World/EntityTick", [&session](benchmark::State& state) {
             benchmark_entity_tick(state, session);

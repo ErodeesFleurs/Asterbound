@@ -211,16 +211,17 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
     return particle;
 }
 
-Particle::Particle(Particle&& other) noexcept(std::is_nothrow_move_constructible_v<ParticleFields>)
-    : ParticleFields(std::move(other)),
+ParticleSample::ParticleSample(ParticleSample&& other) noexcept(
+    std::is_nothrow_move_constructible_v<ParticleDisplayFields>)
+    : ParticleDisplayFields(std::move(other)),
       presentationIdentity_(std::exchange(other.presentationIdentity_, 0)) {
     other.animation.reset();
 }
 
-Particle&
-Particle::operator=(Particle&& other) noexcept(std::is_nothrow_move_assignable_v<ParticleFields>) {
+ParticleSample& ParticleSample::operator=(ParticleSample&& other) noexcept(
+    std::is_nothrow_move_assignable_v<ParticleDisplayFields>) {
     if (this != std::addressof(other)) {
-        ParticleFields::operator=(std::move(other));
+        ParticleDisplayFields::operator=(std::move(other));
         presentationIdentity_ = std::exchange(other.presentationIdentity_, 0);
         other.animation.reset();
     }
@@ -276,25 +277,15 @@ void Particle::translate(Vec2F const& pos) {
 }
 
 std::expected<void, StarException> Particle::update(Root& root, float dt, Vec2F const& wind) {
-    auto motion = next_motion_(dt, wind);
+    auto motion = next_motion_({velocity, position, timeToLive},
+                               ignoreWind ? finalVelocity : finalVelocity + wind, approach, dt);
     if (type == Type::Animated && !animation && !(motion.timeToLive < -destructionTime) &&
-        !will_use_destruction_image_(motion.timeToLive, false)) {
+        !will_use_destruction_image_({destructionAction, destructionTime, baseSize},
+                                     destructionSet, motion.timeToLive, false)) {
         auto initialized = initialize_animation_(root);
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
     }
-    advance_(dt, motion);
-    return {};
-}
-
-Particle::Motion Particle::next_motion_(float dt, Vec2F const& wind) const {
-    auto target = ignoreWind ? finalVelocity : finalVelocity + wind;
-    Vec2F nextVelocity(Star::approach<float>(target[0], velocity[0], approach[0] * dt),
-                       Star::approach<float>(target[1], velocity[1], approach[1] * dt));
-    return {nextVelocity, position + (velocity + nextVelocity) * 0.5f * dt, timeToLive - dt};
-}
-
-void Particle::advance_(float dt, Motion const& motion) {
     velocity = motion.velocity;
     position = motion.position;
     rotation += angularVelocity * dt;
@@ -308,19 +299,29 @@ void Particle::advance_(float dt, Motion const& motion) {
 
     if (type == Type::Animated && animation)
         animation->update(dt);
+    return {};
 }
 
-bool Particle::will_use_destruction_image_(float lifetime, bool foregroundCollision) const {
+Particle::Motion Particle::next_motion_(Motion const& current, Vec2F const& target,
+                                         Vec2F const& approach, float dt) {
+    Vec2F nextVelocity(Star::approach<float>(target[0], current.velocity[0], approach[0] * dt),
+                       Star::approach<float>(target[1], current.velocity[1], approach[1] * dt));
+    return {nextVelocity, current.position + (current.velocity + nextVelocity) * 0.5f * dt,
+            current.timeToLive - dt};
+}
+
+bool Particle::will_use_destruction_image_(Destruction destruction, bool alreadySet,
+                                            float lifetime, bool foregroundCollision) {
     return (lifetime < 0.0f || (foregroundCollision && lifetime >= 0.0f)) &&
-           destructionTime > 0.0f && destructionAction == DestructionAction::Image &&
-           !destructionSet;
+           destruction.time > 0.0f && destruction.action == DestructionAction::Image &&
+           !alreadySet;
 }
 
 bool Particle::dead() const {
     return timeToLive < -destructionTime;
 }
 
-Particle::PresentationState Particle::presentation_state() const {
+ParticleSample::PresentationState ParticleSample::presentation_state() const {
     return {position,       velocity,
             rotation,       size,
             color,          light,
@@ -328,25 +329,33 @@ Particle::PresentationState Particle::presentation_state() const {
             destructionSet, animation ? std::optional(animation->playback_state()) : std::nullopt};
 }
 
-void Particle::sample_presentation(Particle const& current, PresentationState const& previous,
-                                   WorldGeometry const& geometry, float interpolation,
-                                   float timestep, std::uint64_t identity) {
-    float alpha = std::clamp(interpolation, 0.0f, 1.0f);
+void ParticleSample::sample_presentation(Particle const& current, PresentationState const& previous,
+                                         WorldGeometry const& geometry, float interpolation,
+                                         float timestep, std::uint64_t identity) {
+    sample_(current, current.presentation_state(), previous,
+            {current.destructionAction, current.destructionTime, current.baseSize}, geometry,
+            std::clamp(interpolation, 0.0f, 1.0f), timestep, identity);
+}
+
+void ParticleSample::sample_(ParticlePayload const& payload, PresentationState const& current,
+                             PresentationState const& previous, Destruction destruction,
+                             WorldGeometry const& geometry, float alpha, float timestep,
+                             std::uint64_t identity) {
     bool sameState =
         previous.type == current.type && previous.destructionSet == current.destructionSet;
     if (presentationIdentity_ != identity || type != current.type ||
         destructionSet != current.destructionSet ||
-        (type == Type::Animated && animation.has_value() != current.animation.has_value())) {
+        (type == Type::Animated && animation.has_value() != payload.animation.has_value())) {
         type = current.type;
-        string = type == Type::Text ? current.string : String();
-        image = type == Type::Textured ? current.image : AssetPath();
-        directives = type == Type::Textured ? current.directives : DirectivesGroup();
-        animation = type == Type::Animated ? current.animation : std::nullopt;
-        fullbright = current.fullbright;
-        flip = current.flip;
-        flippable = current.flippable;
-        layer = current.layer;
-        length = current.length;
+        string = type == Type::Text ? payload.string : String();
+        image = type == Type::Textured ? payload.image : AssetPath();
+        directives = type == Type::Textured ? payload.directives : DirectivesGroup();
+        animation = type == Type::Animated ? payload.animation : std::nullopt;
+        fullbright = payload.fullbright;
+        flip = payload.flip;
+        flippable = payload.flippable;
+        layer = payload.layer;
+        length = payload.length;
         presentationIdentity_ = identity;
         destructionSet = current.destructionSet;
     }
@@ -364,11 +373,11 @@ void Particle::sample_presentation(Particle const& current, PresentationState co
 
     // Destruction begins at the sampled lifetime boundary, not at the beginning
     // of the tick that crosses it. Image changes remain discrete tick events.
-    if (sameState && current.destructionTime > 0) {
-        float factor = (timeToLive + current.destructionTime) / current.destructionTime;
-        if (current.destructionAction == DestructionAction::Shrink)
-            size = timeToLive < 0 ? current.baseSize * factor : previous.size;
-        else if (current.destructionAction == DestructionAction::Fade) {
+    if (sameState && destruction.time > 0) {
+        float factor = (timeToLive + destruction.time) / destruction.time;
+        if (destruction.action == DestructionAction::Shrink)
+            size = timeToLive < 0 ? destruction.baseSize * factor : previous.size;
+        else if (destruction.action == DestructionAction::Fade) {
             color = previous.color;
             if (timeToLive < 0)
                 color.set_alpha_f(factor);
@@ -413,46 +422,48 @@ void Particle::destroy(bool withDestruction) {
 }
 
 void Particle::destruction_update_() {
-    if (destructionTime > 0) {
-        float destructionFactor = (timeToLive + destructionTime) / destructionTime;
-        if (destructionAction == DestructionAction::Shrink) {
-            size = baseSize * destructionFactor;
-        } else if (destructionAction == DestructionAction::Fade) {
-            color.set_alpha_f(destructionFactor);
-        } else if (destructionAction == DestructionAction::Image) {
-            if (!destructionSet) {
-                size = 1.0f;
-                color = Color::PALETTE_WHITE;
-                type = Particle::Type::Textured;
-                image = destructionImage;
-                angularVelocity = 0.0f;
-                length = 0.0f;
-                rotation = 0.0f;
-                destructionSet = true;
-            }
-        }
+    Visual{size, color, type, angularVelocity, rotation, destructionSet, *this}
+        .destroy({destructionAction, destructionTime, baseSize}, timeToLive, destructionImage);
+}
+
+void Particle::Visual::destroy(Destruction destruction, float lifetime, AssetPath const& image) {
+    if (!(destruction.time > 0))
+        return;
+    if (destruction.action == DestructionAction::Shrink)
+        size = destruction.baseSize * ((lifetime + destruction.time) / destruction.time);
+    else if (destruction.action == DestructionAction::Fade)
+        color.set_alpha_f((lifetime + destruction.time) / destruction.time);
+    else if (destruction.action == DestructionAction::Image && !destructionSet) {
+        size = 1.0f;
+        color = Color::PALETTE_WHITE;
+        type = Type::Textured;
+        payload.image = image;
+        angularVelocity = 0.0f;
+        payload.length = 0.0f;
+        rotation = 0.0f;
+        destructionSet = true;
     }
 }
 
 std::expected<void, StarException> Particle::initialize_animation_(Root& root) {
     if (animation)
         return {};
-    auto prepared = prepare_animation_(root);
+    auto prepared = prepare_animation_(root, *this);
     if (!prepared)
         return std::unexpected(std::move(prepared.error()));
-    activate_animation_(std::move(*prepared));
+    activate_animation_(*this, std::move(*prepared));
     return {};
 }
 
 std::expected<Particle::PreparedAnimation, StarException>
-Particle::prepare_animation_(Root& root) const {
-    return Animation::prepare_(root, AssetPath::remove_directives(string));
+Particle::prepare_animation_(Root& root, ParticlePayload const& payload) {
+    return Animation::prepare_(root, AssetPath::remove_directives(payload.string));
 }
 
-void Particle::activate_animation_(PreparedAnimation&& prepared) {
+void Particle::activate_animation_(ParticlePayload& payload, PreparedAnimation&& prepared) {
     prepared.initialize_variant();
-    prepared.animation.set_processing(directives);
-    animation.emplace(std::move(prepared.animation));
+    prepared.animation.set_processing(payload.directives);
+    payload.animation.emplace(std::move(prepared.animation));
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>

@@ -161,7 +161,7 @@ private:
     };
 
     [[nodiscard]] std::expected<void, StarException>
-    render_particles_(List<Particle> const& particles, Particle::Layer layer,
+    render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer,
                       ParticleDrawState const& state);
     [[nodiscard]] std::expected<void, StarException>
     render_bars_(std::span<OverheadBar const> bars);
