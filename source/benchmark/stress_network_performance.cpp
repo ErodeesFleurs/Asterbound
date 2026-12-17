@@ -40,6 +40,9 @@ import star.world_simulation;
 import star.world_template;
 import star.world_tiles;
 
+void benchmark_spatial_trace(benchmark::State& state, std::span<Star::RectF const> trace,
+                             int count, bool hybrid);
+
 namespace Star {
 struct WorldServerTestAccess {
     static void serial_motion(WorldServer& world) {
@@ -1075,6 +1078,37 @@ void benchmark_entity_tick(benchmark::State& state, PerformanceBenchmarkSession&
         session.fail(state, closed.error());
 }
 
+// Capture actual post-step bounds outside timing. Both indexes replay the same
+// deterministic movement, without charging either one for world simulation.
+void benchmark_spatial_motion(benchmark::State& state, PerformanceBenchmarkSession& session,
+                              bool hybrid) {
+    constexpr int COUNT = 1024;
+    NetworkFixture fixture;
+    NetworkStressConfig config{StressNetworkMode::Entities, 0, COUNT};
+    auto result = prepare_stress_world(fixture, session.root, config);
+    std::vector<RectF> trace;
+    trace.reserve(COUNT * (STRESS_TICKS + 1));
+    for (unsigned frame = 0; result && frame <= STRESS_TICKS; ++frame) {
+        if (frame && !(result = fixture.world->update(STRESS_DT)))
+            break;
+        for (auto id : fixture.presence) {
+            auto entity = fixture.world->entity(id);
+            if (!entity) {
+                result = std::unexpected(StarException("Lost spatial trace projectile"));
+                break;
+            }
+            trace.push_back(entity->meta_bound_box().translated(entity->position()));
+        }
+    }
+    if (auto closed = close_network_fixture(fixture); !closed)
+        return session.fail(state, closed.error());
+    if (!result)
+        return session.fail(state, result.error());
+    if (trace.size() != COUNT * (STRESS_TICKS + 1) || trace.front() == trace[COUNT])
+        return session.fail(state, "Incomplete or stationary spatial trace");
+    benchmark_spatial_trace(state, trace, COUNT, hybrid);
+}
+
 void configure_initial_throttles(NetworkFixture& fixture, NetworkStressConfig const& config) {
     if (config.mode == StressNetworkMode::SlowPeer && !fixture.clients.empty())
         fixture.clients[0].throttle->blockWrites.store(true, std::memory_order_release);
@@ -1232,6 +1266,11 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
                                              static_cast<unsigned>(state.range(0))};
             benchmark_network_stress(state, session, config);
         });
+    for (bool hybrid : {false, true})
+        benchmark::RegisterBenchmark(hybrid ? "Stress/Spatial/Hybrid" : "Stress/Spatial/Hash",
+            [&session, hybrid](benchmark::State& state) {
+                benchmark_spatial_motion(state, session, hybrid);
+            })->Arg(0)->Arg(1)->Arg(8)->Iterations(8)->Unit(benchmark::kMicrosecond);
     auto& ticks = *benchmark::RegisterBenchmark(
         "Stress/World/EntityTick", [&session](benchmark::State& state) {
             benchmark_entity_tick(state, session);

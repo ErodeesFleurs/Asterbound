@@ -144,23 +144,33 @@ void query(benchmark::State& state, Shape shape) {
     state.SetItemsProcessed(state.iterations() * PROBES);
 }
 
-// Compare read costs only. Insert the same mixed-size proxies in the same order.
+// Stable leaf indices. A move within the padded proxy changes only the exact
+// box. On escape, detach and recycle the old parent during reinsertion.
 struct BoxTree {
     struct Node {
         Rect box;
         int left = -1, right = -1, id = -1;
+        int parent = -1;
     };
     std::vector<Node> nodes;
     int root = -1;
 
-    int insert(int parent, int leaf) {
+    std::vector<int> leaves;
+    std::vector<Rect> exact;
+
+    int insert(int parent, int leaf, int reuse = -1) {
         if (parent < 0)
             return leaf;
         auto box = nodes[parent].box;
         box.combine(nodes[leaf].box);
         if (nodes[parent].id >= 0) {
-            nodes.push_back({box, parent, leaf});
-            return static_cast<int>(nodes.size()) - 1;
+            if (reuse < 0) {
+                reuse = static_cast<int>(nodes.size());
+                nodes.emplace_back();
+            }
+            nodes[reuse] = {box, parent, leaf, -1, nodes[parent].parent};
+            nodes[parent].parent = nodes[leaf].parent = reuse;
+            return reuse;
         }
         auto growth = [&](int child) {
             auto expanded = nodes[child].box;
@@ -168,13 +178,55 @@ struct BoxTree {
             return expanded.width() + expanded.height() - nodes[child].box.width() -
                    nodes[child].box.height();
         };
-        auto [old, left, right, id] = nodes[parent];
+        int left = nodes[parent].left, right = nodes[parent].right;
         nodes[parent].box = box;
         if (growth(left) < growth(right))
-            nodes[parent].left = insert(left, leaf);
+            nodes[parent].left = insert(left, leaf, reuse);
         else
-            nodes[parent].right = insert(right, leaf);
+            nodes[parent].right = insert(right, leaf, reuse);
         return parent;
+    }
+
+    void add(int id, Rect box, float margin) {
+        if (std::size_t(id) >= leaves.size()) {
+            leaves.resize(id + 1);
+            exact.resize(id + 1);
+        }
+        int leaf = static_cast<int>(nodes.size());
+        leaves[id] = leaf;
+        exact[id] = box;
+        nodes.push_back({box.padded(margin), -1, -1, id});
+        root = insert(root, leaf);
+    }
+
+    bool move(int id, Rect box) {
+        exact[id] = box;
+        int leaf = leaves[id];
+        if (nodes[leaf].box.contains(box))
+            return false;
+        nodes[leaf].box = box.padded(2.0f);
+        int parent = nodes[leaf].parent;
+        if (parent < 0)
+            return true;
+        int sibling = nodes[parent].left == leaf ? nodes[parent].right : nodes[parent].left;
+        int grand = nodes[parent].parent;
+        nodes[sibling].parent = grand;
+        if (grand < 0)
+            root = sibling;
+        else {
+            auto& g = nodes[grand];
+            (g.left == parent ? g.left : g.right) = sibling;
+        }
+        for (int n = grand; n >= 0; n = nodes[n].parent) {
+            auto& node = nodes[n];
+            auto updated = nodes[node.left].box;
+            updated.combine(nodes[node.right].box);
+            if (node.box == updated)
+                break;
+            node.box = updated;
+        }
+        root = insert(root, leaf, parent);
+        return true;
     }
 
     void visit(int n, Rect const& area, auto& hit) const {
@@ -182,7 +234,8 @@ struct BoxTree {
         if (!node.box.intersects(area))
             return;
         if (node.id >= 0) {
-            hit(node.id);
+            if (exact[node.id].intersects(area))
+                hit(node.id);
             return;
         }
         visit(node.left, area, hit);
@@ -204,8 +257,7 @@ void neighborhood(benchmark::State& state) {
         auto box = bounds(id, 2.5f).padded(large ? 36.0f : 0.0f);
         boxes[id] = box;
         if constexpr (strategy == Strategy::Tree) {
-            tree.nodes.push_back({box, -1, -1, id});
-            tree.root = tree.insert(tree.root, static_cast<int>(tree.nodes.size()) - 1);
+            tree.add(id, box, 0);
         } else {
             auto& index = strategy == Strategy::Grid && large ? coarse : fine;
             if (auto result = index.set(id, std::array{box}, id); !result)
@@ -248,6 +300,83 @@ void neighborhood(benchmark::State& state) {
 }
 
 }  // namespace
+
+void benchmark_spatial_trace(benchmark::State& state, std::span<Rect const> trace,
+                             int count, bool hybrid) {
+    Index hash(std::integral_constant<int, 16>{});
+    BoxTree tree;
+    std::vector<std::reference_wrapper<Index::Entry const>> entries;
+    entries.reserve(count);
+    for (int id = 0; id < count; ++id) {
+        if (auto added = hash.set(id, std::array{trace[id]}, id); !added)
+            return state.SkipWithError(added.error().what());
+        entries.emplace_back(hash.entries().find(id)->second);
+        if (hybrid)
+            tree.add(id, trace[id], 2);
+    }
+    auto before = [&](int a, int b) {
+        return std::less<>{}(std::addressof(entries[a].get()), std::addressof(entries[b].get()));
+    };
+    std::vector<int> hits, expected;
+    hits.reserve(count);
+    expected.reserve(count);
+    auto collect = [&](int id) { hits.push_back(id); };
+    int frames = static_cast<int>(trace.size() / count) - 1;
+    auto queries = state.range(0) * PROBES;
+    std::int64_t reinserts = 0, wide = 0;
+    auto replay = [&](bool validate) {
+        // Return along the recorded path; no artificial teleport between samples.
+        for (int step = 1; step <= frames * 2; ++step) {
+            int frame = step <= frames ? step : frames * 2 - step;
+            auto boxes = trace.subspan(frame * count, count);
+            for (int id = 0; id < count; ++id) {
+                if (!hash.set(id, std::array{boxes[id]}))
+                    return false;
+                if (hybrid)
+                    reinserts += tree.move(id, boxes[id]);
+            }
+            for (int q = 0; q < queries; ++q) {
+                auto area = boxes[(q * 73 + step) % count].padded(q % 8 ? 2.0f : 48.0f);
+                // Include partial intersections, not just whole-population scans.
+                if (q % 16 == 0)
+                    area = area.translated({48.0f, 0.0f});
+                hits.clear();
+                // Keep local probes on the hash; broad probes avoid duplicated
+                // bucket hits, but must restore the hash's observable order.
+                if (hybrid && (area.width() >= 64 || area.height() >= 64)) {
+                    ++wide;
+                    tree.visit(tree.root, area, collect);
+                    std::sort(hits.begin(), hits.end(), before);
+                } else if (!hash.for_each(std::array{area}, collect))
+                    return false;
+                if (validate) {
+                    expected.clear();
+                    for (int id = 0; id < count; ++id)
+                        if (boxes[id].intersects(area))
+                            expected.push_back(id);
+                    std::sort(expected.begin(), expected.end(), before);
+                    if (hits != expected)
+                        return false;
+                }
+                benchmark::DoNotOptimize(hits.data());
+                benchmark::ClobberMemory();
+            }
+        }
+        return true;
+    };
+    if (!replay(true) || (hybrid && (!reinserts || (queries && (!wide || wide == queries * frames * 2)))))
+        return state.SkipWithError("Invalid motion, dispatch or ordered spatial membership");
+    reinserts = wide = 0;
+    for (auto _ : state) {
+        (void)_;
+        if (!replay(false))
+            return state.SkipWithError("Spatial replay failed");
+    }
+    double ticks = static_cast<double>(state.iterations() * frames * 2);
+    state.counters["reinserts/tick"] = reinserts / ticks;
+    state.counters["treeQueries/tick"] = wide / ticks;
+    state.SetItemsProcessed(state.iterations() * frames * 2);
+}
 
 void register_spatial_hash_benchmarks() {
     benchmark::RegisterBenchmark("Neighborhood/Hash", neighborhood<Strategy::Hash>)->Arg(8)->Arg(96);

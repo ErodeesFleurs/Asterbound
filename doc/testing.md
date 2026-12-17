@@ -376,6 +376,13 @@ rejection of infinities and NaNs must leave both the exact bounds and the
 secondary index unchanged. For the game path, also run
 `PhysicsObject.LocalBoundsAndWorldForcesAtLargeCoordinates` with real assets.
 
+Run `stress_benchmarks --benchmark_filter='^Stress/Spatial/'` with a private
+asset profile. Compare Hash and Hybrid at the same argument (0, 1 or 8 batches
+of 64 queries per tick). Each iteration replays eight recorded projectile
+steps forward and backward, including index maintenance. One probe in eight
+is broad. The untimed pass checks exact membership and callback order against
+brute force. This measures index cost, not simulation or rendering time.
+
 ### Tile damage and brush order
 
 `TileAreaBrush.*` checks world-origin distance order, including large coordinates

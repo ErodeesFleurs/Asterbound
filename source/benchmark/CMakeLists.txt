@@ -127,7 +127,7 @@ target_link_libraries(performance_benchmarks PRIVATE
 set_target_properties(performance_benchmarks PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
 add_executable(stress_benchmarks stress_benchmarks.cpp stress_save_performance.cpp
-  stress_network_performance.cpp stress_liquid_performance.cpp
+  stress_network_performance.cpp stress_liquid_performance.cpp spatial_hash_benchmarks.cpp
   $<TARGET_OBJECTS:star_extern> $<TARGET_OBJECTS:star_core> $<TARGET_OBJECTS:star_game>)
 target_sources(stress_benchmarks PRIVATE FILE_SET CXX_MODULES FILES StarStressBenchmarks.cppm)
 target_include_directories(stress_benchmarks PRIVATE
