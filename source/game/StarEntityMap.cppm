@@ -14,6 +14,7 @@ import star.vector;
 import star.data_stream;
 import star.game_types;
 import star.simulation_boundary;
+import star.entity_registry;
 import star.strong_typedef;
 import star.bi_map;
 
@@ -60,6 +61,12 @@ public:
     using SortOrder =
         std::function<bool(std::shared_ptr<Entity> const&, std::shared_ptr<Entity> const&)>;
 
+    EntityRegistry& registry() noexcept {
+        return registry_;
+    }
+    EntityRegistry const& registry() const noexcept {
+        return registry_;
+    }
     [[nodiscard]] EntityHandle handle(EntityId id) const;
     [[nodiscard]] bool contains(EntityHandle handle) const noexcept;
     [[nodiscard]] bool matches(EntityHandle handle, Entity const& entity) const noexcept;
@@ -184,30 +191,17 @@ public:
     [[nodiscard]] std::expected<List<std::shared_ptr<EntityT>>, StarException>
     at_tile(Vec2I const& pos) const;
 private:
-    static constexpr auto NO_SLOT = std::numeric_limits<std::uint32_t>::max();
-    struct Slot {
-        EntityHandle handle;
-        std::shared_ptr<Entity> owner;
-        std::uint32_t next = NO_SLOT;
-    };
-    using SlotRef = std::reference_wrapper<Slot>;
+    using SlotRef = std::reference_wrapper<EntityRegistry::Slot>;
     using SpatialMap = SpatialHash2D<EntityId, float, SlotRef>;
     struct UpdateEntry {
         SlotRef slot;
         std::reference_wrapper<SpatialMap::Entry const> indexed;
     };
 
-    void recycle_(std::uint32_t index) const;
-    void end_borrow_() const;
     [[nodiscard]] std::expected<bool, StarException>
     visit_region_(RectF const& bounds, EntityFilter const& filter) const;
 
-    // deque growth never moves a borrowed slot. Only the index and registration
-    // generation escape a traversal, never a slot reference.
-    mutable std::deque<Slot> slots_;
-    mutable std::uint32_t free_ = NO_SLOT;
-    mutable std::uint32_t retired_ = NO_SLOT;
-    mutable std::size_t borrowDepth_ = 0;
+    EntityRegistry registry_;
 
     WorldGeometry geometry_;
 

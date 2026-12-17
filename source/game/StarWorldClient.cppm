@@ -514,15 +514,13 @@ private:
     };
 
     struct EntityPresentation {
-        bool continues(EntityHandle handle, Entity const& entity);
-        EntityHandle instance;
-        std::uint64_t epoch = 0;
+        bool continues(Entity const& entity);
+        std::optional<std::uint64_t> epoch;
         PresentationPosition position;
         bool continuous = false;
     };
 
     struct HiddenEntityAudio {
-        EntityHandle instance;
         List<std::shared_ptr<AudioInstance>> loops;
     };
 
@@ -640,7 +638,6 @@ private:
                                                                       float dt);
         [[nodiscard]] std::expected<void, StarException>
         finish_update(EntityMap& entities, WorldGeometry const& geometry, float dt);
-        void forget(EntityId id);
         void reset(std::shared_ptr<Sky> const& sky);
         EntityRenderSample sample(WorldGeometry const& geometry, EntityMap const& entities,
                                   Entity const& entity, PresentationContext context) const;
@@ -675,7 +672,6 @@ private:
                          std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
                          PresentationContext presentation, WorldRenderData& renderData);
 
-        Map<EntityId, HiddenEntityAudio> hiddenEntityAudio;
         std::vector<DetachedPlantEffects> detachedPlantEffects;
         std::vector<DetachedProjectileEffects> detachedProjectileEffects;
         float inspectionFlickerMultiplier = 1.0f;
@@ -719,7 +715,6 @@ private:
         gather_tiles_(Root& root, LogMap& log, ContentSnapshot const& content,
                       ClientScene const& scene);
 
-        Map<EntityId, EntityPresentation> entityPresentation_;
         std::uint64_t lightingContentPublication_ = 0;
         List<LightSource> gatherLights_;
         HighlightSettings<1> inspectionFlickerSettings_;

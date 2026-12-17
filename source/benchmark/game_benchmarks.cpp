@@ -3,6 +3,10 @@
 
 import std;
 import star.byte_array;
+import star.entity;
+import star.entity_map;
+import star.entity_registry;
+import star.map;
 import star.client_context;
 import star.net_compatibility;
 import star.net_packets;
@@ -101,6 +105,90 @@ struct BenchmarkSession {
         fail(state, error.what());
     }
 };
+
+class ComponentEntity final : public Entity {
+public:
+    explicit ComponentEntity(Root& root) : Entity(root) {}
+    EntityType entity_type() const override { return EntityType::Stagehand; }
+    Vec2F position() const override { return {1024, 1024}; }
+    RectF meta_bound_box() const override { return {-1, -1, 1, 1}; }
+};
+
+enum class ComponentAccess { TreeScan, DenseScan, TreeLookup, SparseLookup };
+
+void benchmark_components(benchmark::State& state, BenchmarkSession& session, ComponentAccess access) {
+    auto storage = File::ephemeral_file(session.root.random());
+    if (!storage)
+        return session.fail(state, storage.error());
+    auto world = WorldServer::create(session.root, Vec2U(2048, 2048), std::move(*storage));
+    if (!world)
+        return session.fail(state, world.error());
+    auto close = make_scope_exit([&] {
+        if (auto result = (*world)->close(); !result)
+            session.fail(state, result.error());
+    });
+    auto count = static_cast<EntityId>(state.range(0));
+    EntityMap map({2048, 2048}, 1, count);
+    auto& registry = map.registry();
+    std::vector<EntityHandle> handles;
+    auto cleanup = make_scope_exit([&] {
+        for (auto handle : handles)
+            if (auto result = map.remove_entity(handle)->uninit(); !result)
+                session.fail(state, result.error());
+    });
+    struct Pose {
+        std::uint64_t epoch;
+        Vec2F previous;
+        Vec2F current;
+    };
+    Map<EntityId, Pose> tree;
+    std::uint64_t expected = 0;
+    for (EntityId id = 1; id <= count; ++id) {
+        auto entity = std::make_shared<ComponentEntity>(session.root);
+        if (auto init = entity->init(**world, id, EntityMode::Master); !init)
+            return session.fail(state, init.error());
+        if (auto added = map.add_entity(entity); !added)
+            return session.fail(state, added.error());
+        handles.push_back(map.handle(id));
+        Pose pose{static_cast<std::uint64_t>(id), {}, {}};
+        tree[id] = pose;
+        if (auto row = registry.ensure<Pose>(handles.back(), pose); !row)
+            return session.fail(state, row.error());
+        expected += pose.epoch;
+    }
+    std::mt19937 random(42);
+    std::shuffle(handles.begin(), handles.end(), random);
+    auto sum = [&] {
+        std::uint64_t total = 0;
+        switch (access) {
+        case ComponentAccess::TreeScan:
+            for (auto const& entry : tree)
+                total += entry.second.epoch;
+            break;
+        case ComponentAccess::DenseScan:
+            registry.each<Pose>([&](EntityHandle, Pose const& pose) { total += pose.epoch; });
+            break;
+        case ComponentAccess::TreeLookup:
+            for (auto handle : handles)
+                total += tree.find_ref(handle.id)->get().epoch;
+            break;
+        case ComponentAccess::SparseLookup:
+            for (auto handle : handles)
+                total += registry.get<Pose>(handle)->get().epoch;
+            break;
+        }
+        return total;
+    };
+    if (sum() != expected)
+        return session.fail(state, "Component checksum mismatch");
+    for (auto _ : state) {
+        benchmark::ClobberMemory();
+        auto total = sum();
+        benchmark::DoNotOptimize(total);
+    }
+    state.SetItemsProcessed(state.iterations() * count);
+    state.SetLabel(std::format("checksum={}; registration and shuffle untimed", expected));
+}
 
 namespace platformer_benchmarks {
 
@@ -1532,6 +1620,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     BenchmarkSession session{**root};
+    for (auto [name, access] : {std::pair{"TreeScan", ComponentAccess::TreeScan},
+                                {"DenseScan", ComponentAccess::DenseScan},
+                                {"TreeLookup", ComponentAccess::TreeLookup},
+                                {"SparseLookup", ComponentAccess::SparseLookup}})
+        benchmark::RegisterBenchmark(std::format("Game/Components/{}", name),
+            [&, access](benchmark::State& state) { benchmark_components(state, session, access); })
+            ->Arg(256)->Arg(4096);
     for (auto [name, probe] :
          {std::pair<std::string_view, CollectionProbe>{"GenericBulk128", CollectionProbe::Generic},
           {"ItemBulk128", CollectionProbe::Item},

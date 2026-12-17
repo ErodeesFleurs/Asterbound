@@ -797,6 +797,13 @@ on the first match or error. For performance comparisons distinguish the
 `SpatialHash/Query/*` index benchmarks from EntityMap tests with real entities,
 capability casts, tile spaces and world wrapping.
 
+Run `game_tests --gtest_filter='EntityMap.*:EntityRegistry.*'` for nested
+removal, slot reuse and deferred component edits. Use `game_benchmarks
+-bootconfig <private-config> --benchmark_filter='^Game/Components/'` to compare
+full scans separately from shuffled lookups. Each row reads the same pose
+epochs; world creation, registration and shuffling are outside the timer.
+These are storage costs, not whole-tick or rendering measurements.
+
 ### Chat emotes and animation timing
 
 Run `game_tests --gtest_filter='*Emote*'` with real assets. Matching ranks the

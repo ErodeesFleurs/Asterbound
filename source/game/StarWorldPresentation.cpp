@@ -36,6 +36,7 @@ import star.tile_drawer;
 import star.game_timers;
 import star.entity;
 import star.entity_map;
+import star.entity_registry;
 import star.world_parameters;
 import star.world_template;
 import star.world_structure;
@@ -219,11 +220,10 @@ WorldClient::WorldPresentation::configure_effects(Root& root, Assets const& asse
     return {};
 }
 
-bool WorldClient::EntityPresentation::continues(EntityHandle handle, Entity const& entity) {
+bool WorldClient::EntityPresentation::continues(Entity const& entity) {
     auto const currentEpoch = entity.presentation_epoch();
-    if (instance == handle && epoch == currentEpoch)
+    if (epoch == currentEpoch)
         return true;
-    instance = handle;
     epoch = currentEpoch;
     position.reset(entity.position());
     continuous = false;
@@ -240,8 +240,11 @@ std::expected<void, StarException> WorldClient::WorldPresentation::begin_update(
     return entities.for_each_live(
         [&](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
-            auto& state = entityPresentation_[handle.id];
-            if (state.continues(handle, *entity)) {
+            auto entry = entities.registry().ensure<EntityPresentation>(handle);
+            if (!entry)
+                return std::unexpected(std::move(entry.error()));
+            auto& state = entry->get();
+            if (state.continues(*entity)) {
                 state.position.advance(entity->position());
                 state.continuous = true;
             }
@@ -255,8 +258,11 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
     return entities.for_each_live(
         [&](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
-            auto& state = entityPresentation_[handle.id];
-            if (state.continues(handle, *entity)) {
+            auto entry = entities.registry().ensure<EntityPresentation>(handle);
+            if (!entry)
+                return std::unexpected(std::move(entry.error()));
+            auto& state = entry->get();
+            if (state.continues(*entity)) {
                 // Script-authored setPosition/translate may be continuous movement.
                 // Only unusually large unmarked corrections snap; high-speed entities
                 // retain an allowance derived from their actual velocity.
@@ -275,18 +281,13 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
         });
 }
 
-void WorldClient::WorldPresentation::forget(EntityId id) {
-    entityPresentation_.remove(id);
-    hiddenEntityAudio.remove(id);
-    hidden.remove(id);
-}
-
 WorldClient::EntityRenderSample
 WorldClient::WorldPresentation::sample(WorldGeometry const& geometry, EntityMap const& entities,
                                        Entity const& entity, PresentationContext presentation) const {
-    if (auto entry = entityPresentation_.find_ref(entity.entity_id())) {
+    auto handle = entities.handle(entity.entity_id());
+    if (auto entry = entities.registry().get<EntityPresentation>(handle)) {
         auto const& state = entry->get();
-        if (state.continuous && entities.matches(state.instance, entity) &&
+        if (state.continuous && entities.matches(handle, entity) &&
             state.epoch == entity.presentation_epoch())
             return {presentation,
                     geometry.diff(state.position.sample(geometry, presentation.interpolation()),
@@ -297,7 +298,6 @@ WorldClient::WorldPresentation::sample(WorldGeometry const& geometry, EntityMap 
 }
 
 void WorldClient::WorldPresentation::reset(std::shared_ptr<Sky> const& sky) {
-    entityPresentation_.clear();
     windTime.reset_presentation();
     if (particles)
         particles->reset_presentation();
@@ -313,6 +313,12 @@ WorldClient::EntityRenderSample WorldClient::sample_entity(Entity const& entity,
 }
 
 void WorldClient::reset_presentation() {
+    if (worldState_.entities)
+        worldState_.entities->registry().each<EntityPresentation>(
+            [](EntityHandle, EntityPresentation& state) {
+                state.epoch.reset();
+                state.continuous = false;
+            });
     presentation_.reset(worldState_.sky);
 }
 
@@ -393,7 +399,7 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
 
     if (!worldState_.entities->remove_entity(handle))
         return {};
-    presentation_.forget(entityId);
+    presentation_.hidden.remove(entityId);
     if (detachedProjectile) {
         presentation_.detachedProjectileEffects.push_back(std::move(*detachedProjectile));
         return report_projectile_effect_failure_(entityId, *projectileFailure);
@@ -499,35 +505,42 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
         // Offscreen entities still emit once per tick. Startup-hidden entities
         // consume their queues without exposing effects before their spawn.
         bool hidden = presentation_.hidden.contains(entity->entity_id());
-        std::optional<std::reference_wrapper<List<std::shared_ptr<AudioInstance>>>> deferredLoops;
-        if (hidden) {
-            auto& pending = presentation_.hiddenEntityAudio[entity->entity_id()];
-            if (pending.instance != handle) {
-                pending.instance = handle;
-                pending.loops.clear();
-            }
-            deferredLoops = pending.loops;
-        }
-        NullRenderCallback hiddenEvents(deferredLoops);
+        // Collection can re-enter the world. Never lend a movable dense row to a callback.
+        List<std::shared_ptr<AudioInstance>> loops;
+        NullRenderCallback hiddenEvents(std::ref(loops));
         presentation_.eventSink.clear();
         auto collected = entity->collect_render_events(
             hidden ? static_cast<RenderCallback&>(hiddenEvents)
                    : static_cast<RenderCallback&>(presentation_.eventSink));
-        auto publish = [&] {
+        auto& registry = worldState_.entities->registry();
+        if (hidden && !loops.empty() && registry.contains(handle)) {
+            auto pending = registry.ensure<HiddenEntityAudio>(handle);
+            if (!pending)
+                return std::unexpected(std::move(pending.error()));
+            auto& stored = pending->get().loops;
+            if (stored.empty())
+                stored = std::move(loops);
+            else
+                stored.append_range(std::move(loops));
+        }
+        auto publish = [&]() -> std::expected<void, StarException> {
             if (hidden)
-                return;
-            if (auto pending =
-                    presentation_.hiddenEntityAudio.try_extract_value(entity->entity_id())) {
-                if (pending->instance == handle)
-                    for (auto& audio : pending->loops)
-                        if (!audio->finished())
-                            presentation_.samples.push_back(std::move(audio));
+                return {};
+            if (auto pending = registry.get<HiddenEntityAudio>(handle)) {
+                loops = std::move(pending->get().loops);
+                if (auto erased = registry.erase<HiddenEntityAudio>(handle); !erased)
+                    return erased;
             }
+            for (auto& audio : loops)
+                if (!audio->finished())
+                    presentation_.samples.push_back(std::move(audio));
             presentation_.publish_events(presentation_.eventSink,
                                          select_directive(directives, entity->entity_id()));
+            return {};
         };
         if (!collected && entity->entity_type() == EntityType::Projectile) {
-            publish();
+            if (auto published = publish(); !published)
+                return published;
             if (entity->is_master())
                 return std::unexpected(std::move(collected.error()));
             return report_projectile_effect_failure_(entity->entity_id(), collected.error());
@@ -544,8 +557,7 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
             if (!logged)
                 return std::unexpected(std::move(logged.error()));
         }
-        publish();
-        return {};
+        return publish();
     });
 }
 

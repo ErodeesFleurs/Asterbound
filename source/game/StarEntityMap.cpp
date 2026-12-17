@@ -59,6 +59,7 @@ import star.effect_emitter;
 import star.projectile;
 
 import star.entity_map;
+import star.entity_registry;
 
 import star.math_common;
 import star.algorithm;
@@ -257,28 +258,14 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     auto rects = split_entity_bounds(geometry_, boundBox.translated(position));
     if (!rects)
         return std::unexpected(std::move(rects.error()));
-    auto index = free_;
-    if (index == NO_SLOT) {
-        if (slots_.size() == NO_SLOT)
-            return std::unexpected(EntityMapException("Entity slot space exhausted"));
-        index = static_cast<std::uint32_t>(slots_.size());
-        slots_.emplace_back();
-    } else {
-        free_ = slots_[index].next;
-    }
-    auto& slot = slots_[index];
-    auto indexed = spatialMap_.set(entityId, *rects, std::ref(slot));
+    auto slot = registry_.insert_(entityId, std::move(entity));
+    if (!slot)
+        return std::unexpected(std::move(slot.error()));
+    auto indexed = spatialMap_.set(entityId, *rects, *slot);
     if (!indexed) {
-        recycle_(index);
+        registry_.retire_(slot->get());
         return std::unexpected(std::move(indexed.error()));
     }
-    // Unique even across concurrent worlds, map destruction and address reuse.
-    static constinit std::atomic<std::uint64_t> nextGeneration{1};
-    auto generation = nextGeneration.fetch_add(1, std::memory_order_relaxed);
-    if (!generation)
-        std::terminate();
-    slot.handle = {entityId, index, generation};
-    slot.owner = std::move(entity);
     // Both identities were checked above. No callbacks or fallible operations
     // intervene between the two publications.
     if (uniqueId)
@@ -292,32 +279,15 @@ EntityHandle EntityMap::handle(EntityId id) const {
 }
 
 bool EntityMap::contains(EntityHandle handle) const noexcept {
-    return handle.generation && handle.slot < slots_.size() && slots_[handle.slot].handle == handle;
+    return registry_.contains(handle);
 }
 
 bool EntityMap::matches(EntityHandle handle, Entity const& entity) const noexcept {
-    return contains(handle) && slots_[handle.slot].owner.get() == std::addressof(entity);
+    return contains(handle) && registry_.slots_[handle.slot].owner.get() == std::addressof(entity);
 }
 
 std::shared_ptr<Entity> EntityMap::resolve(EntityHandle handle) const {
-    return contains(handle) ? slots_[handle.slot].owner : std::shared_ptr<Entity>{};
-}
-
-void EntityMap::recycle_(std::uint32_t index) const {
-    auto& slot = slots_[index];
-    auto release = std::move(slot.owner);
-    slot.next = std::exchange(free_, index);
-    // Publish the free slot before destruction, which may re-enter this map.
-}
-
-void EntityMap::end_borrow_() const {
-    if (--borrowDepth_)
-        return;
-    while (retired_ != NO_SLOT) {
-        auto index = retired_;
-        retired_ = slots_[index].next;
-        recycle_(index);
-    }
+    return contains(handle) ? registry_.slots_[handle.slot].owner : std::shared_ptr<Entity>{};
 }
 
 std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
@@ -325,16 +295,7 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
     if (!removed)
         return {};
     uniqueMap_.erase_right(entityId);
-    auto& slot = removed->get();
-    auto index = slot.handle.slot;
-    slot.handle = {};
-    if (borrowDepth_) {
-        slot.next = std::exchange(retired_, index);
-        return slot.owner;
-    }
-    auto owner = std::move(slot.owner);
-    recycle_(index);
-    return owner;
+    return registry_.retire_(removed->get());
 }
 
 std::shared_ptr<Entity> EntityMap::remove_entity(EntityHandle handle) {
@@ -401,8 +362,7 @@ std::expected<void, StarException> EntityMap::update_all_entities(
 
     // Detach the reusable snapshot while callbacks run: even a nested update
     // must not reorder or reallocate the outer traversal's borrowed entries.
-    ++borrowDepth_;
-    auto release = make_scope_exit([&] { end_borrow_(); });
+    auto borrow = registry_.borrow_();
     auto entries = std::move(entrySortBuffer_);
     auto recycle = make_scope_exit([&] {
         entries.clear();
@@ -534,8 +494,7 @@ std::expected<bool, StarException> EntityMap::visit_region_(RectF const& bounds,
     if (auto result = spatialMap_.for_each(*rects, [&](SlotRef slot) { hits.emplace_back(slot); });
         !result)
         return std::unexpected(std::move(result.error()));
-    ++borrowDepth_;
-    auto release = make_scope_exit([&] { end_borrow_(); });
+    auto borrow = registry_.borrow_();
     for (auto hit : hits) {
         auto const& slot = hit.get();
         if (!slot.handle.generation)
@@ -641,12 +600,11 @@ std::expected<void, StarException> EntityMap::for_each_live(
     LiveCallback const& callback, SortOrder const& sortOrder) const {
     if (!callback)
         return std::unexpected(EntityMapException("Missing EntityMap::for_each_live callback"));
-    ++borrowDepth_;
+    auto borrow = registry_.borrow_();
     auto entries = std::move(liveBuffer_);
     auto release = make_scope_exit([&] {
         entries.clear();
         liveBuffer_ = std::move(entries);
-        end_borrow_();
     });
     entries.reserve(spatialMap_.size());
     for (auto const& [id, entry] : spatialMap_.entries())

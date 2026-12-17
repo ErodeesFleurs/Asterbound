@@ -12,6 +12,7 @@ import star.data_stream_devices;
 import star.status_types;
 import star.entity;
 import star.entity_map;
+import star.entity_registry;
 import star.entity_rendering_types;
 import star.file;
 import star.format;
@@ -159,6 +160,91 @@ const GameTestRegistration ENTITY_REGISTRATION_LIFETIME(
         EXPECT_NE(first.generation, second.generation);
         EXPECT_FALSE(map.remove_entity(first));
         EXPECT_EQ(map.resolve(second), entity);
+    });
+
+const GameTestRegistration COMPONENT_BATCH(
+    "EntityRegistry", "DenseBorrowSwapRemovalAndOrderedPlayback", [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 4);
+        auto& registry = map.registry();
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto create = [&](std::shared_ptr<Entity> const& entity) { return map.add_entity(entity); };
+        auto remove = [&](EntityId id) { return map.remove_entity(id)->uninit(); };
+        std::vector<std::shared_ptr<Entity>> entities;
+        for (auto id : {1, 2, 3}) {
+            auto entity = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+            ASSERT_TRUE(entity->init(**world, id, EntityMode::Master));
+            entities.push_back(std::move(entity));
+        }
+        ASSERT_TRUE(EntityCommands::create_batch(entities, create));
+        auto a = map.handle(1);
+        auto b = map.handle(2);
+        auto c = map.handle(3);
+        for (auto handle : {a, b, c})
+            ASSERT_TRUE(registry.ensure<int>(handle, handle.id * 10));
+        ASSERT_TRUE(registry.erase<int>(b));
+        ASSERT_TRUE(registry.get<int>(c));
+        EXPECT_EQ(registry.get<int>(c)->get(), 30);
+        ASSERT_TRUE(registry.ensure<int>(b, 20));
+        auto replacement = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        ASSERT_TRUE(replacement->init(**world, 2, EntityMode::Master));
+        EntityCommands pending(registry);
+        std::vector<EntityId> visited;
+        registry.each<int>([&](EntityHandle handle, int& value) {
+            visited.push_back(handle.id);
+            if (handle != a)
+                return;
+            pending.destroy(b, remove);
+            pending.create(replacement, create);
+            pending.attach(b, 77);
+            pending.destroy(b, remove);
+            pending.erase<int>(a);
+            pending.attach(a, std::make_unique<int>(42));
+            EXPECT_FALSE(pending.flush());
+            EXPECT_FALSE(registry.erase<int>(c));
+            EXPECT_FALSE(registry.ensure<double>(a, 2.0));
+            EXPECT_TRUE(remove(3));
+            EXPECT_FALSE(registry.get<int>(c));
+            EXPECT_EQ(value, 10);
+        });
+        EXPECT_EQ(visited, (std::vector<EntityId>{1, 2}));
+        ASSERT_TRUE(pending.flush());
+        EXPECT_EQ(map.entity(2), replacement);
+        EXPECT_FALSE(registry.ensure<int>(b, 11));
+        EXPECT_FALSE(registry.get<int>(map.handle(2)));
+        EXPECT_FALSE(registry.get<int>(a));
+        auto current = std::as_const(registry).get<std::unique_ptr<int>>(a);
+        ASSERT_TRUE(current);
+        EXPECT_EQ(*current->get(), 42);
+        auto failed = registry.each<std::unique_ptr<int>>(
+            [&](EntityHandle handle, auto&) -> std::expected<void, StarException> {
+                pending.destroy(handle, [&](EntityId id) {
+                    pending.attach(map.handle(2), 51);
+                    EXPECT_FALSE(pending.flush());
+                    return remove(id);
+                });
+                pending.create(replacement, create); // duplicate registration
+                pending.destroy(map.handle(2), remove);
+                return std::unexpected(StarException("end visit"));
+            });
+        EXPECT_FALSE(failed);
+        EXPECT_FALSE(pending.flush());
+        EXPECT_FALSE(map.contains(a));
+        EXPECT_EQ(map.entity(2), replacement);
+        EXPECT_FALSE(registry.get<int>(map.handle(2)));
+        ASSERT_TRUE(pending.flush());
+        ASSERT_TRUE(registry.get<int>(map.handle(2)));
+        EXPECT_EQ(registry.get<int>(map.handle(2))->get(), 51);
+        auto deaths = std::array{b, map.handle(2), map.handle(2)};
+        ASSERT_TRUE(EntityCommands::destroy_batch(registry, deaths, remove));
+        EXPECT_EQ(map.size(), 0u);
+        registry.each<int>([](EntityHandle, int&) { ADD_FAILURE() << "retired component"; });
     });
 
 const GameTestRegistration ENTITY_NESTED_BORROW(

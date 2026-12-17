@@ -47,6 +47,7 @@ import star.dungeon_generator;
 import star.entity;
 import star.entity_factory;
 import star.entity_map;
+import star.entity_registry;
 import star.entity_message_promise_queue;
 import star.falling_blocks_agent;
 import star.force_regions;
@@ -1524,13 +1525,8 @@ std::expected<void, StarException> WorldServer::update(float dt) {
             case P::Removal:
                 {
                     // A dying entity remains visible through storage and its generation callbacks.
-                    for (auto handle : toRemove) {
-                        if (!worldState_.entities->contains(handle))
-                            continue;
-                        if (auto removed = remove_entity(handle.id, true); !removed)
-                            return removed;
-                    }
-                    return {};
+                    return EntityCommands::destroy_batch(worldState_.entities->registry(), toRemove,
+                        [&](EntityId id) { return remove_entity(id, true); });
                 }
             case P::Replies:
                 {
@@ -1683,11 +1679,9 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
         auto result171 = pair.second->update(dt);
         if (!result171)
             return std::unexpected(std::move(result171.error()));
-        for (auto projectile : pair.second->pull_new_projectiles()) {
-            auto result172 = add_entity(std::move(projectile));
-            if (!result172)
-                return std::unexpected(std::move(result172.error()));
-        }
+        if (auto added = EntityCommands::create_batch(pair.second->pull_new_projectiles(),
+                [&](auto const& projectile) { return add_entity(projectile); }); !added)
+            return added;
     }
 
     if (!liquidTimingCached) {
@@ -2154,10 +2148,9 @@ WorldServer::replace_tile_(ContentSnapshot const& content, Vec2I pos,
     fallingBlocksAgent_->visit_location(pos);
     if (auto checked = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1))); !checked)
         return std::unexpected(std::move(checked.error()));
-    for (auto const& drop : drops) {
-        if (auto added = add_entity(drop, NULL_ENTITY_ID); !added)
-            return std::unexpected(std::move(added.error()));
-    }
+    if (auto added = EntityCommands::create_batch(drops,
+            [&](auto const& drop) { return add_entity(drop, NULL_ENTITY_ID); }); !added)
+        return std::unexpected(std::move(added.error()));
     return Replaced;
 }
 

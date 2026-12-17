@@ -37,6 +37,7 @@ import star.tile_damage;
 import star.game_timers;
 import star.entity;
 import star.entity_map;
+import star.entity_registry;
 import star.world_parameters;
 import star.world_template;
 import star.world_structure;
@@ -1090,12 +1091,9 @@ std::expected<void, StarException> WorldClient::update(float dt) {
                 }
             case P::Removal:
                 {
-                    for (auto handle : toRemove) {
-                        if (!worldState_.entities->contains(handle))
-                            continue;
-                        if (auto removed = retire_entity_(handle.id, true); !removed)
-                            return removed;
-                    }
+                    if (auto removed = EntityCommands::destroy_batch(worldState_.entities->registry(),
+                            toRemove, [&](EntityId id) { return retire_entity_(id, true); }); !removed)
+                        return removed;
                     if (!presentation_.detachedProjectileEffects.empty()) {
                         if (auto detached = collect_detached_projectile_effects_(); !detached)
                             return detached;
@@ -1824,7 +1822,6 @@ std::expected<void, StarException> WorldClient::init_world_(ContentSnapshot cons
 std::expected<void, StarException> WorldClient::clear_world_() {
     presentation_.lighting.reset();
     reset_presentation();
-    presentation_.hiddenEntityAudio.clear();
     presentation_.hidden.clear();
     presentation_.detachedPlantEffects.clear();
     replication_.broadcastVerifiers.clear();
