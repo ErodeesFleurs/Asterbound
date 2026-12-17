@@ -24,6 +24,7 @@ namespace Star {
 class Logger;
 struct Packet;
 enum class PacketType : std::uint8_t;
+enum class PacketCompressionMode : std::uint8_t;
 
 struct PacketStats {
     float bytesPerSecond;
@@ -55,6 +56,25 @@ private:
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> lastMixTime_;
 };
 
+// Serialized packet groups spanning one outgoing batch. prepare_packets writes
+// each group's payload on the caller thread so the sender can budget its bytes
+// before accepting it; send_prepared only compresses and frames the payloads.
+struct PreparedPacketBatch {
+    struct Group {
+        PacketType type{};
+        PacketCompressionMode compressionMode{};
+        DataStreamBuffer payload;
+    };
+    List<Group> groups;
+    bool streamCompression = false;
+    // Conservative upper bound on the wire bytes this batch can add.
+    std::size_t reservedBytes = 0;
+
+    bool empty() const noexcept {
+        return groups.empty();
+    }
+};
+
 // Interface for bidirectional communication using NetPackets, based around a
 // simple non-blocking polling interface.  Communication is assumed to be done
 // via write_data() and read_data(), and any delay in calling write_data or
@@ -76,6 +96,22 @@ public:
     // Takes all packets from the given list and queues them for sending.
     [[nodiscard]] virtual std::expected<void, StarException>
     send_packets(List<std::shared_ptr<Packet>> packets) = 0;
+    // Optional split path for asynchronous connection senders. Sockets that
+    // return true serialize payloads before acceptance and complete framing and
+    // compression in send_prepared on their worker thread. Other sockets keep
+    // the synchronous send_packets path.
+    virtual bool supports_prepared_send() const noexcept;
+    [[nodiscard]] virtual std::expected<PreparedPacketBatch, StarException>
+    prepare_packets(List<std::shared_ptr<Packet>> packets);
+    // encodeStreamNow compresses a pending plain tail through the stateful
+    // stream codec immediately instead of leaving it for the I/O poller.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    send_prepared(PreparedPacketBatch const& batch, bool encodeStreamNow = false);
+
+    // Approximate wire bytes buffered inside the socket and not yet written.
+    virtual std::size_t pending_send_bytes() const {
+        return 0;
+    }
     // Receives any packets from the incoming queue, if available
     [[nodiscard]] virtual std::expected<List<std::shared_ptr<Packet>>, StarException>
     receive_packets() = 0;
@@ -128,9 +164,7 @@ protected:
     std::optional<CompressionStream> compressionStream;
     std::optional<DecompressionStream> decompressionStream;
 
-    DataStreamBuffer packetPayload;
     ByteArray codecScratch;
-    HashMap<PacketType, std::size_t> encodedPacketSizes;
 };
 
 // PacketSocket for local communication.
@@ -204,6 +238,12 @@ public:
 
     [[nodiscard]] std::expected<void, StarException>
     send_packets(List<std::shared_ptr<Packet>> packets) override;
+    bool supports_prepared_send() const noexcept override;
+    [[nodiscard]] std::expected<PreparedPacketBatch, StarException>
+    prepare_packets(List<std::shared_ptr<Packet>> packets) override;
+    [[nodiscard]] std::expected<void, StarException>
+    send_prepared(PreparedPacketBatch const& batch, bool encodeStreamNow = false) override;
+    std::size_t pending_send_bytes() const override;
     [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
     receive_packets() override;
 
@@ -287,6 +327,12 @@ public:
 
     [[nodiscard]] std::expected<void, StarException>
     send_packets(List<std::shared_ptr<Packet>> packets) override;
+    bool supports_prepared_send() const noexcept override;
+    [[nodiscard]] std::expected<PreparedPacketBatch, StarException>
+    prepare_packets(List<std::shared_ptr<Packet>> packets) override;
+    [[nodiscard]] std::expected<void, StarException>
+    send_prepared(PreparedPacketBatch const& batch, bool encodeStreamNow = false) override;
+    std::size_t pending_send_bytes() const override;
     [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
     receive_packets() override;
 
@@ -310,6 +356,7 @@ private:
     PacketStatCollector outgoingStats_;
     Deque<ByteArray> outputMessages_;
     Deque<ByteArray> inputMessages_;
+    std::size_t outputMessageBytes_ = 0;
 };
 
 }  // namespace Star
@@ -317,6 +364,7 @@ private:
 export module star.net_packet_socket;
 
 export namespace Star {
+using ::Star::PreparedPacketBatch;
 using ::Star::PacketStats;
 using ::Star::PacketStatCollector;
 using ::Star::CompressedPacketSocket;

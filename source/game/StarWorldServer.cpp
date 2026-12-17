@@ -780,8 +780,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             clientInfo->interpolationTracker.receive_time_update(heartbeat->remoteTime);
         } else if (auto wcsPacket = as<WorldClientStateUpdatePacket>(packet)) {
             if (auto updated =
-                    clientInfo->update_interest(wcsPacket->worldClientStateDelta,
-                                                *worldState_.entities, *worldState_.tiles);
+                    replication_.update_interest(*clientInfo, wcsPacket->worldClientStateDelta,
+                                                 *worldState_.entities, *worldState_.tiles);
                 !updated)
                 return updated;
         } else if (auto mtpacket = as<ModifyTileListPacket>(packet)) {

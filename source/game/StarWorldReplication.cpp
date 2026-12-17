@@ -120,16 +120,39 @@ bool WorldServer::WorldReplication::ClientInfo::needs_damage_notification(
     return false;
 }
 
-std::expected<void, StarException> WorldServer::WorldReplication::ClientInfo::update_interest(
-    ByteArray const& delta, EntityMap const& entities, ServerTileSectorArray const& tiles) {
-    if (auto read = clientState->read_delta(delta); !read)
+void WorldServer::WorldReplication::unsubscribe_(ConnectionId client, Sector sector) {
+    auto it = subscriptions.find(sector);
+    if (it == subscriptions.end())
+        return;
+    it->second.observers.remove(client);
+    if (it->second.observers.empty())
+        subscriptions.erase(it);
+    else
+        it->second.open.reset();
+}
+
+std::expected<void, StarException> WorldServer::WorldReplication::update_interest(
+    ClientInfo& client, ByteArray const& delta, EntityMap const& entities,
+    ServerTileSectorArray const& tiles) {
+    if (auto read = client.clientState->read_delta(delta); !read)
         return read;
-    auto oldSectors = std::exchange(activeSectors, {});
-    for (auto const& region : clientState->monitoring_regions(entities)) {
-        if (auto added = tiles.append_valid_sectors(region, activeSectors); !added)
+    HashSet<Sector> next;
+    for (auto const& region : client.clientState->monitoring_regions(entities)) {
+        if (auto added = tiles.append_valid_sectors(region, next); !added)
             return added;
     }
-    pendingSectors.insert_range(activeSectors.difference(oldSectors));
+    for (auto sector : client.activeSectors)
+        if (!next.contains(sector))
+            unsubscribe_(client.clientId, sector);
+    for (auto sector : next) {
+        if (client.activeSectors.contains(sector))
+            continue;
+        auto& subscription = subscriptions[sector];
+        subscription.open.reset();
+        subscription.observers.add(client.clientId);
+        client.pendingSectors.add(sector);
+    }
+    client.activeSectors = std::move(next);
     return {};
 }
 
@@ -230,6 +253,8 @@ WorldServer::WorldReplication::admit(WorldServer& world, ConnectionId clientId,
             // side effects and could act on a replacement that the script installed.
             auto current = clients.find(clientId);
             if (current != clients.end() && current->second == clientInfo) {
+                for (auto sector : clientInfo->activeSectors)
+                    unsubscribe_(clientId, sector);
                 clientInfo->detached = true;
                 clients.erase(current);
                 ++membershipRevision;
@@ -272,6 +297,8 @@ WorldServer::WorldReplication::disconnect(ConnectionId clientId, ClientInfo& inf
 
     auto packets = std::move(info.outgoingPackets);
     auto subWorldId = info.subWorldId;
+    for (auto sector : info.activeSectors)
+        unsubscribe_(clientId, sector);
     info.detached = true;
     clients.remove(clientId);
     ++membershipRevision;
@@ -363,37 +390,43 @@ WorldServer::WorldReplication::queue_damage(DamageManager& damage) {
     return {};
 }
 
+std::optional<std::reference_wrapper<WorldServer::WorldReplication::Changes>>
+WorldServer::WorldReplication::changes_(Sector sector) {
+    auto it = subscriptions.find(sector);
+    if (it == subscriptions.end())
+        return {};
+    auto& subscription = it->second;
+    // Fan out once on the first edit. A change in membership or the first
+    // reader closes this epoch; lagging readers retain their own reference.
+    auto open = subscription.open.lock();
+    if (!open || open->sealed) {
+        open = std::make_shared<Changes>();
+        subscription.open = open;
+        for (auto id : subscription.observers)
+            clients.get(id).value().get()->pendingChanges.push_back(open);
+    }
+    return std::ref(*open);
+}
+
 void WorldServer::WorldReplication::queue_tile(ServerTileSectorArray const& tiles,
                                                Vec2I const& pos) {
-    if (clients.empty())
-        return;
-    auto const sector = tiles.sector_for(pos);
-    for (auto const& [_, client] : clients) {
-        if (client->activeSectors.contains(sector))
-            client->pendingTileUpdates.add(pos);
-    }
+    if (!subscriptions.empty())
+        if (auto changes = changes_(tiles.sector_for(pos)))
+            changes->get().tiles.add(pos);
 }
 
 void WorldServer::WorldReplication::queue_tile_damage(ServerTileSectorArray const& tiles,
                                                       Vec2I const& pos, TileLayer layer) {
-    if (clients.empty())
-        return;
-    auto const sector = tiles.sector_for(pos);
-    for (auto const& [_, client] : clients) {
-        if (client->activeSectors.contains(sector))
-            client->pendingTileDamageUpdates.add({pos, layer});
-    }
+    if (!subscriptions.empty())
+        if (auto changes = changes_(tiles.sector_for(pos)))
+            changes->get().damage.add({pos, layer});
 }
 
 void WorldServer::WorldReplication::queue_liquid(ServerTileSectorArray const& tiles,
                                                  Vec2I const& pos) {
-    if (clients.empty())
-        return;
-    auto const sector = tiles.sector_for(pos);
-    for (auto const& [_, client] : clients) {
-        if (client->activeSectors.contains(sector))
-            client->pendingLiquidUpdates.add(pos);
-    }
+    if (!subscriptions.empty())
+        if (auto changes = changes_(tiles.sector_for(pos)))
+            changes->get().liquids.add(pos);
 }
 
 std::expected<void, StarException>
@@ -420,7 +453,7 @@ WorldServer::WorldReplication::flush(WorldServer& world, ContentSnapshot const& 
         // Dungeon activation can synchronously load tiles; ordinary activation
         // only queues future generation and refreshes sector TTLs.
         if (world.generatingDungeon_)
-            batch.sectors.clear();
+            batch = Batch{};
         if (auto queued = queue_update(world, content, id, sendRemoteUpdates, regions, batch);
             !queued)
             return queued;
@@ -440,8 +473,13 @@ WorldServer::WorldReplication::queue_update(WorldServer& world, ContentSnapshot 
     if (!result394)
         return std::unexpected(std::move(result394.error()));
     auto const& clientInfo = result394->get();
-    clientInfo->outgoingPackets.push_back(
-        std::make_shared<StepUpdatePacket>(world.worldState_.elapsed()));
+    if (!batch.step) {
+        batch.step = std::make_shared<StepUpdatePacket>(world.worldState_.elapsed());
+        for (auto const& [id, sender] : clients)
+            if (sender->pendingForward)
+                batch.forwarding.push_back(id);
+    }
+    clientInfo->outgoingPackets.push_back(batch.step);
 
     std::optional<String> weatherDomain;
     auto clientWindow = clientInfo->clientState->window();
@@ -531,30 +569,42 @@ WorldServer::WorldReplication::queue_tiles_(ClientInfo& client, WorldStorage con
         client.pendingSectors.remove(sector);
     }
 
-    for (auto pos : client.pendingTileUpdates) {
-        auto tileUpdate = std::make_shared<TileUpdatePacket>();
-        tileUpdate->position = pos;
-        write_net_tile(tiles.tile(pos), tileUpdate->tile);
-
-        client.outgoingPackets.push_back(tileUpdate);
+    // Read live values only once per batch, never retain a packet across
+    // ticks. An observer can span multiple subscription epochs for one tile.
+    auto publish = [&](Batch::Delta& delta, auto make) {
+        if (!delta.packet)
+            delta.packet = make();
+        if (delta.lastObserver != client.clientId) {
+            client.outgoingPackets.push_back(delta.packet);
+            delta.lastObserver = client.clientId;
+        }
+    };
+    for (auto const& changes : client.pendingChanges) {
+        changes->sealed = true;
+        for (auto pos : changes->tiles)
+            publish(batch.tiles[pos], [&] {
+                auto packet = std::make_shared<TileUpdatePacket>();
+                packet->position = pos;
+                write_net_tile(tiles.tile(pos), packet->tile);
+                return packet;
+            });
     }
-    client.pendingTileUpdates.clear();
-
-    for (auto const& [pos, layer] : client.pendingTileDamageUpdates) {
-        auto const& tile = tiles.tile(pos);
-        auto const& damage =
-            layer == TileLayer::Foreground ? tile.foregroundDamage : tile.backgroundDamage;
-        client.outgoingPackets.push_back(
-            std::make_shared<TileDamageUpdatePacket>(pos, layer, damage));
+    for (auto const& changes : client.pendingChanges) {
+        for (auto const& key : changes->damage)
+            publish(batch.damage[key], [&] {
+                auto const& [pos, layer] = key;
+                auto const& tile = tiles.tile(pos);
+                auto const& damage = layer == TileLayer::Foreground ? tile.foregroundDamage
+                                                                   : tile.backgroundDamage;
+                return std::make_shared<TileDamageUpdatePacket>(pos, layer, damage);
+            });
     }
-    client.pendingTileDamageUpdates.clear();
-
-    for (auto pos : client.pendingLiquidUpdates) {
-        auto const& tile = tiles.tile(pos);
-        client.outgoingPackets.push_back(
-            std::make_shared<TileLiquidUpdatePacket>(pos, tile.liquid.net_update()));
-    }
-    client.pendingLiquidUpdates.clear();
+    for (auto const& changes : client.pendingChanges)
+        for (auto pos : changes->liquids)
+            publish(batch.liquids[pos], [&] {
+                return std::make_shared<TileLiquidUpdatePacket>(pos, tiles.tile(pos).liquid.net_update());
+            });
+    client.pendingChanges.clear();
 
     return {};
 }
@@ -563,17 +613,29 @@ std::expected<void, StarException>
 WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapshot const& content,
                                                EntityMap& entities, bool sendRemoteUpdates,
                                                List<RectI> const& monitoringRegions, Batch& batch) {
-    HashSet<std::shared_ptr<Entity>> monitoredEntities;
+    HashSet<std::shared_ptr<Entity>> combined;
+    auto visible = std::cref(combined);
     for (auto const& monitoredRegion : monitoringRegions) {
-        auto collected = entities.for_each_entity(RectF(monitoredRegion),
-                                                  [&](std::shared_ptr<Entity> const& entity)
-                                                      -> std::expected<void, StarException> {
-                                                      monitoredEntities.add(entity);
-                                                      return {};
-                                                  });
-        if (!collected)
-            return std::unexpected(std::move(collected.error()));
+        auto key = std::pair{monitoredRegion.min(), monitoredRegion.max()};
+        auto found = batch.candidates.find(key);
+        if (found == batch.candidates.end()) {
+            HashSet<std::shared_ptr<Entity>> candidates;
+            auto collected = entities.for_each_entity(
+                RectF(monitoredRegion), [&](std::shared_ptr<Entity> const& entity)
+                    -> std::expected<void, StarException> {
+                    candidates.add(entity);
+                    return {};
+                });
+            if (!collected)
+                return std::unexpected(std::move(collected.error()));
+            found = batch.candidates.insert(key, std::move(candidates)).first;
+        }
+        if (monitoringRegions.size() == 1)
+            visible = std::cref(found->second);
+        else
+            combined.insert_range(found->second);
     }
+    auto const& monitoredEntities = visible.get();
 
     auto outOfMonitoredRegionsEntities =
         HashSet<EntityId>::from(client.clientSlavesNetVersion.keys());
@@ -585,22 +647,13 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
         client.clientSlavesNetVersion.remove(entityId);
     }
 
-    HashMap<ConnectionId, std::shared_ptr<EntityUpdateSetPacket>> updateSetPackets;
-    if (sendRemoteUpdates || client.local) {
-        auto result405 =
-            updateSetPackets.add(SERVER_CONNECTION_ID,
-                                 std::make_shared<EntityUpdateSetPacket>(SERVER_CONNECTION_ID));
-        if (!result405)
-            return std::unexpected(std::move(result405.error()));
-    }
-    for (auto const& p : clients) {
-        if (p.first != client.clientId && p.second->pendingForward) {
-            auto result406 =
-                updateSetPackets.add(p.first, std::make_shared<EntityUpdateSetPacket>(p.first));
-            if (!result406)
-                return std::unexpected(std::move(result406.error()));
-        }
-    }
+    // An empty set is a heartbeat, not a missing update.
+    HashMap<ConnectionId, List<Batch::Cursor>> updates;
+    if (sendRemoteUpdates || client.local)
+        updates[SERVER_CONNECTION_ID];
+    for (auto id : batch.forwarding)
+        if (id != client.clientId)
+            updates[id];
 
     // Retirement is negotiated at the universe layer; it does not change entity bytes.
     auto netRules = client.clientState->net_compatibility_rules().with_sub_world_retirement(false);
@@ -609,7 +662,7 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
         auto owner = connection_for_entity(entityId);
         if (owner && *owner != client.clientId) {
             if (auto version = client.clientSlavesNetVersion.find_ref(entityId)) {
-                if (auto updateSetPacket = updateSetPackets.value(*owner)) {
+                if (auto cursors = updates.find_ref(*owner)) {
                     auto pair = std::make_pair(entityId, version->get());
                     auto& cache = batch.netStates[netRules];
                     auto i = cache.find(pair);
@@ -621,7 +674,7 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     }
                     const auto& netState = i->second;
                     if (!netState.first.empty())
-                        updateSetPacket->deltas[entityId] = netState.first;
+                        cursors->get().push_back(pair);
                     version->get() = netState.second;
                 }
             } else if (!monitoredEntity->master_only()) {
@@ -632,31 +685,44 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     batch.entityFactory = std::move(*loaded);
                 }
 
-                // Keep the historical full-state write before the create-store write.
-                // Neither may mark the entity known until its create packet is ready.
-                auto firstState = monitoredEntity->write_net_state(0, netRules);
-                if (!firstState)
-                    return std::unexpected(std::move(firstState.error()));
-                auto store = batch.entityFactory->net_store_entity(monitoredEntity, netRules);
-                if (!store)
-                    return std::unexpected(std::move(store.error()));
-                auto create =
-                    std::make_shared<EntityCreatePacket>(monitoredEntity->entity_type(),
-                                                         std::move(*store),
-                                                         std::move(firstState->first), entityId);
-                auto registered = client.clientSlavesNetVersion.add(entityId, firstState->second);
+                auto& creates = batch.creates[netRules];
+                auto created = creates.find(entityId);
+                if (created == creates.end()) {
+                    // A failed store must neither publish a partial create nor
+                    // advance the observer's version. Preserve full-write order.
+                    auto initial = monitoredEntity->write_net_state(0, netRules);
+                    if (!initial)
+                        return std::unexpected(std::move(initial.error()));
+                    auto store = batch.entityFactory->net_store_entity(monitoredEntity, netRules);
+                    if (!store)
+                        return std::unexpected(std::move(store.error()));
+                    auto packet = std::make_shared<EntityCreatePacket>(
+                        monitoredEntity->entity_type(), std::move(*store),
+                        std::move(initial->first), entityId);
+                    created = creates.insert(entityId, std::make_pair(
+                        std::move(packet), initial->second)).first;
+                }
+                auto registered = client.clientSlavesNetVersion.add(entityId, created->second.second);
                 if (!registered)
                     return std::unexpected(std::move(registered.error()));
-                auto rollback =
-                    make_scope_exit([&] { client.clientSlavesNetVersion.remove(entityId); });
-                client.outgoingPackets.push_back(std::move(create));
-                rollback.release();
+                client.outgoingPackets.push_back(created->second.first);
             }
         }
     }
 
-    for (auto&& p : updateSetPackets)
-        client.outgoingPackets.push_back(std::move(p.second));
+    for (auto&& [owner, cursors] : updates) {
+        // Equal owner, protocol and ordered nonempty baselines imply identical
+        // bytes. Never share mutable packet assembly with another observer.
+        auto& groups = batch.updates[netRules][owner];
+        auto group = groups.find(cursors);
+        if (group == groups.end()) {
+            auto packet = std::make_shared<EntityUpdateSetPacket>(owner);
+            for (auto const& cursor : cursors)
+                packet->deltas[cursor.first] = batch.netStates[netRules].find(cursor)->second.first;
+            group = groups.insert(std::move(cursors), std::move(packet)).first;
+        }
+        client.outgoingPackets.push_back(group->second);
+    }
     return {};
 }
 

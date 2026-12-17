@@ -26,6 +26,7 @@ import star.casting;
 import star.strong_typedef;
 import star.set;
 import star.worker_pool;
+import star.execution;
 
 import star.sector_array_2d;
 import star.perlin;
@@ -118,10 +119,12 @@ private:
     friend class UniverseConnectionServer;
 
     UniverseConnection() = default;
+    [[nodiscard]] std::expected<void, StarException> flush_prepared_(PacketSocket& socket);
 
     mutable std::mutex mutex_;
     std::unique_ptr<PacketSocket> packetSocket_;
     List<std::shared_ptr<Packet>> sendQueue_;
+    Deque<PreparedPacketBatch> preparedSendQueue_;
     Deque<std::shared_ptr<Packet>> receiveQueue_;
 };
 
@@ -138,8 +141,21 @@ public:
         std::function<std::expected<void, StarException>(UniverseConnectionServer&, ConnectionId,
                                                          List<std::shared_ptr<Packet>>)>;
 
+    // High and low watermarks bound the socket's unsent wire tail feeding from
+    // prepared batches; the hard limit closes a slow client before accepting
+    // another batch. Reserved prepared bytes are conservative upper bounds and
+    // are replaced by actual socket bytes when compression commits them.
+    struct SendLimits {
+        constexpr SendLimits() : lowWatermarkBytes(1u << 20), highWatermarkBytes(4u << 20),
+                                 hardLimitBytes(16u << 20) {}
+        std::size_t lowWatermarkBytes;
+        std::size_t highWatermarkBytes;
+        std::size_t hardLimitBytes;
+    };
+
     [[nodiscard]] static std::expected<std::shared_ptr<UniverseConnectionServer>, StarException>
-    create(Logger& logger, PacketReceiveCallback packetReceiver, std::size_t numWorkerThreads = 0);
+    create(Logger& logger, PacketReceiveCallback packetReceiver, std::size_t numWorkerThreads = 0,
+           SendLimits limits = {}, std::optional<WorkerScheduler> encodeScheduler = {});
     ~UniverseConnectionServer();
 
     // Serialized owner-side drain; never call while holding locks needed by the
@@ -154,6 +170,8 @@ public:
         bool open;
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
             lastActivityTime;
+        std::size_t pendingSendBytes;
+        bool sendPaused;
     };
 
     // A missing entry has no status; a registered, closed socket still has activity history.
@@ -173,18 +191,30 @@ public:
                                                                     std::shared_ptr<Packet> packet);
 private:
     UniverseConnectionServer(Logger& logger, PacketReceiveCallback packetReceiver,
-                             std::size_t numWorkerThreads);
+                             std::size_t numWorkerThreads, SendLimits limits,
+                             std::optional<WorkerScheduler> encodeScheduler);
     [[nodiscard]] std::expected<void, StarException> initialize_();
     [[nodiscard]] std::expected<void, StarException>
     process_connections_(std::size_t shard, std::stop_token stopToken);
+    void notify_shard_(std::size_t shard);
     struct Connection {
         std::mutex mutex;
         std::unique_ptr<PacketSocket> packetSocket;
         List<std::shared_ptr<Packet>> sendQueue;
         Deque<std::shared_ptr<Packet>> receiveQueue;
+        Deque<PreparedPacketBatch> preparedQueue;
+        std::size_t preparedBytes = 0;
+        bool compressionInFlight = false;
+        bool active = true;
+        bool sendOverflowed = false;
+        bool pausedForWatermark = false;
+        std::optional<StarException> sendError;
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
             lastActivityTime;
     };
+    [[nodiscard]] std::expected<void, StarException>
+    submit_packets_(ConnectionId clientId, Connection& connection,
+                    List<std::shared_ptr<Packet>> packets, bool transmitNow, bool requireOpen);
 
     struct Shard {
         HashMap<ConnectionId, std::shared_ptr<Connection>> members;
@@ -207,6 +237,8 @@ private:
     Logger& logger_;
 
     PacketReceiveCallback const packetReceiver_;
+    SendLimits const sendLimits_;
+    std::optional<ExecutionScope> encodeScope_;
 
     mutable std::mutex connectionsMutex_;
     std::vector<Shard> shards_;  // Fixed at construction; one waiter per shard.

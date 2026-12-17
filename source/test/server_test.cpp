@@ -1490,6 +1490,7 @@ const GameTestRegistration TILE_DELTA_RECIPIENTS(
                       TileDamageResult::Normal);
         }
         ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, {WEST, EAST}, {0, 1024}));
+        HashMap<Vec2I, std::shared_ptr<TileUpdatePacket>> sharedEdits;
         for (auto observer : {WEST, EAST}) {
             auto packets = world.get_outgoing_packets(observer);
             ASSERT_TRUE(packets) << packets.error().what();
@@ -1500,6 +1501,10 @@ const GameTestRegistration TILE_DELTA_RECIPIENTS(
                     ASSERT_NE(it, sites.end());
                     ++updates[it - sites.begin()];
                     EXPECT_EQ(edit->tile.foreground, dirt);
+                    auto& first = sharedEdits[edit->position];
+                    if (!first)
+                        first = edit;
+                    EXPECT_EQ(first, edit);
                 } else if (auto damage = as<TileDamageUpdatePacket>(packet)) {
                     auto it = std::ranges::find(sites, damage->position);
                     ASSERT_NE(it, sites.end());
@@ -1513,6 +1518,31 @@ const GameTestRegistration TILE_DELTA_RECIPIENTS(
             EXPECT_EQ(updates, expected);
             EXPECT_EQ(foreground, expected);
             EXPECT_EQ(background, expected);
+        }
+
+        // WEST consumes the first epoch. EAST lags across a second edit to
+        // the same tile, and must see the final value exactly once.
+        auto const pos = sites[1];
+        world.modify_server_tile(pos, false).value().value().get().foregroundHueShift = 21;
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, WEST, {0, 1024}));
+        auto earlier = world.get_outgoing_packets(WEST);
+        ASSERT_TRUE(earlier);
+        world.modify_server_tile(pos, false).value().value().get().foregroundHueShift = 42;
+        ASSERT_TRUE(WorldServerTestAccess::snapshot_region(world, {WEST, EAST}, {0, 1024}));
+        auto expectEdit = [&](auto const& packets, unsigned hue) {
+            unsigned count = 0;
+            for (auto const& packet : packets)
+                if (auto edit = as<TileUpdatePacket>(packet); edit && edit->position == pos) {
+                    ++count;
+                    EXPECT_EQ(edit->tile.foregroundHueShift, hue);
+                }
+            EXPECT_EQ(count, 1u);
+        };
+        expectEdit(*earlier, 21);
+        for (auto observer : {WEST, EAST}) {
+            auto packets = world.get_outgoing_packets(observer);
+            ASSERT_TRUE(packets);
+            expectEdit(*packets, 42);
         }
     });
 

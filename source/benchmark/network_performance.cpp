@@ -92,6 +92,64 @@ constexpr unsigned NETWORK_TICKS = 8;
 constexpr unsigned NETWORK_ENTITIES = 64;
 constexpr float NETWORK_DT = 1.0f / 60.0f;
 
+enum class SnapshotScenario : unsigned { Mixed, Concentrated, Dispersed, FastMoving };
+
+char const* snapshot_scenario_label(SnapshotScenario scenario) {
+    switch (scenario) {
+    case SnapshotScenario::Mixed:
+        return "64 production grenades; 4 presence regions/client; alternating "
+               "overlapping/distant windows; mixed "
+               "legacy/current; High; 60Hz; 8 ticks; TCP consumers untimed";
+    case SnapshotScenario::Concentrated:
+        return "64 production grenades; 4 presence regions/client; all clients share one "
+               "identical alternating near/far window; mixed legacy/current; High; 60Hz; 8 "
+               "ticks; TCP consumers untimed";
+    case SnapshotScenario::Dispersed:
+        return "64 production grenades; 4-8 dispersed sites with per-site entity clusters and 4 "
+               "presence entities/client; per-site alternating near/far windows; mixed "
+               "legacy/current; High; 60Hz; 8 ticks; TCP consumers untimed";
+    case SnapshotScenario::FastMoving:
+        return "64 production grenades at 600 tiles/s; clients sweep 192 tiles/tick across 4 windows; "
+               "4 presence regions/client; mixed legacy/current; High; 60Hz; 8 ticks; TCP "
+               "consumers untimed";
+    }
+    return "";
+}
+
+unsigned snapshot_site_count(unsigned clientCount) {
+    return std::min(clientCount, 8u);
+}
+
+Vec2I dispersed_site_center(unsigned site) {
+    return Vec2I(224 + static_cast<int>(site % 4) * 512,
+                 512 + static_cast<int>(site / 4) * 1024);
+}
+
+Vec2F dispersed_entity_position(Vec2I center, unsigned local, unsigned siteEntities) {
+    if (local < 4) {
+        int dx = static_cast<int>(local % 2) * 12 - 6;
+        int dy = static_cast<int>(local / 2) * 12 - 6;
+        return Vec2F(static_cast<float>(center.x() + dx), static_cast<float>(center.y() + dy));
+    }
+    unsigned const k = local - 4;
+    int dx = 0;
+    int dy = 0;
+    if (siteEntities <= 8) {
+        dx = k % 2 == 0 ? -52 : 52;
+        dy = k / 2 == 0 ? -36 : 36;
+    } else if (k < 8) {
+        int col = static_cast<int>(k % 4);
+        dx = col == 0 ? -52 : col == 1 ? -17 : col == 2 ? 17 : 52;
+        dy = k < 4 ? -36 : 36;
+    } else {
+        unsigned side = (k - 8) % 2;
+        unsigned row = ((k - 8) / 2) % 2;
+        dx = side == 0 ? -52 : 52;
+        dy = row == 0 ? -12 : 12;
+    }
+    return Vec2F(static_cast<float>(center.x() + dx), static_cast<float>(center.y() + dy));
+}
+
 struct SnapshotClient {
     ConnectionId id;
     NetCompatibilityRules rules;
@@ -99,6 +157,8 @@ struct SnapshotClient {
     std::unique_ptr<UniverseConnection> sender;
     std::unique_ptr<UniverseConnection> receiver;
     std::unordered_map<EntityId, std::shared_ptr<Entity>> entities;
+    unsigned index = 0;
+    unsigned site = 0;
 };
 
 struct SnapshotFixture {
@@ -112,6 +172,17 @@ struct SnapshotFixture {
     std::uint64_t deltas = 0;
     std::uint64_t sectors = 0;
     std::uint64_t liquids = 0;
+    std::uint64_t stepPackets = 0;
+    std::uint64_t entityUpdatePackets = 0;
+    std::uint64_t tileUpdatePackets = 0;
+    std::uint64_t otherPackets = 0;
+    // Retain source identities through the last consumer of each tick so
+    // allocator address reuse cannot be mistaken for packet sharing.
+    std::unordered_set<std::shared_ptr<Packet>> sourcePackets;
+    std::uint64_t wireEncodeCalls = 0;
+    std::uint64_t wireEncodedBytes = 0;
+    std::uint64_t clientStateEncodes = 0;
+    std::uint64_t clientStateBytes = 0;
     std::uint64_t sourceWireDigest = 14695981039346656037ull;
 };
 
@@ -252,9 +323,15 @@ std::expected<void, StarException> consume_snapshot(Root& root, SnapshotFixture&
         auto before = snapshot_packet_bytes(*(*outgoing)[index], client.rules);
         if (!before)
             return std::unexpected(std::move(before.error()));
+        // These are the actual source and delivered serializations performed to
+        // verify byte equality and feed the wire digest.
+        ++fixture.wireEncodeCalls;
+        fixture.wireEncodedBytes += before->size();
         auto after = snapshot_packet_bytes(*packet, client.rules);
         if (!after)
             return std::unexpected(std::move(after.error()));
+        ++fixture.wireEncodeCalls;
+        fixture.wireEncodedBytes += after->size();
         if (!snapshot_fields_equal((*outgoing)[index], packet, *before == *after))
             return std::unexpected(
                 StarException::format("Snapshot TCP payload changed: type={} rules={} index={}",
@@ -262,6 +339,7 @@ std::expected<void, StarException> consume_snapshot(Root& root, SnapshotFixture&
                                       index));
         digest_snapshot_source(fixture, client, *(*outgoing)[index], *before);
         ++fixture.packets;
+        fixture.sourcePackets.insert((*outgoing)[index]);
         fixture.payloadBytes += before->size();
         if (auto create = as<EntityCreatePacket>(packet)) {
             if (updateSetSeen || client.entities.contains(create->entityId))
@@ -278,6 +356,7 @@ std::expected<void, StarException> consume_snapshot(Root& root, SnapshotFixture&
             ++fixture.creates;
         } else if (auto update = as<EntityUpdateSetPacket>(packet)) {
             updateSetSeen = true;
+            ++fixture.entityUpdatePackets;
             for (auto const& [id, delta] : update->deltas) {
                 auto entity = client.entities.find(id);
                 if (entity == client.entities.end())
@@ -296,28 +375,108 @@ std::expected<void, StarException> consume_snapshot(Root& root, SnapshotFixture&
             ++fixture.sectors;
         } else if (packet->type() == PacketType::TileLiquidUpdate) {
             ++fixture.liquids;
+        } else if (packet->type() == PacketType::TileUpdate) {
+            ++fixture.tileUpdatePackets;
+        } else if (packet->type() == PacketType::StepUpdate) {
+            ++fixture.stepPackets;
+        } else {
+            ++fixture.otherPackets;
         }
     }
     return {};
 }
 
 std::expected<void, StarException> move_snapshot_window(SnapshotFixture& fixture,
-                                                        SnapshotClient& client, unsigned phase) {
-    // Four heavily overlapping groups. The distant window forces real visibility
-    // exits/re-entry; presence entities remain monitored outside the camera.
-    int offset = phase % 2 ? 512 : 0;
-    client.state->set_window(
-        RectI::with_size(Vec2I(960 + offset + int(client.id % 4) * 8, 960), Vec2I(128, 96)));
+                                                        SnapshotClient& client,
+                                                        SnapshotScenario scenario,
+                                                        unsigned phase) {
+    RectI window;
+    switch (scenario) {
+    case SnapshotScenario::Mixed: {
+        // Original baseline: four heavily overlapping groups alternating between
+        // overlapping and distant windows.
+        int offset = phase % 2 ? 512 : 0;
+        window = RectI::with_size(
+            Vec2I(960 + offset + int(client.id % 4) * 8, 960), Vec2I(128, 96));
+        break;
+    }
+    case SnapshotScenario::Concentrated: {
+        // Every client shares the same window, so all share sector/entity work on
+        // each tick while still alternating near/far visibility.
+        int offset = phase % 2 ? 512 : 0;
+        window = RectI::with_size(Vec2I(960 + offset, 960), Vec2I(128, 96));
+        break;
+    }
+    case SnapshotScenario::Dispersed: {
+        Vec2I center = dispersed_site_center(client.site);
+        int offset = phase % 2 ? 160 : 0;
+        window = RectI::with_size(Vec2I(center.x() + offset - 64, center.y() - 48),
+                                  Vec2I(128, 96));
+        break;
+    }
+    case SnapshotScenario::FastMoving: {
+        unsigned pathPhase = (phase + client.index % 4) % 4;
+        window = RectI::with_size(Vec2I(960 + static_cast<int>(pathPhase) * 192, 960),
+                                  Vec2I(128, 96));
+        break;
+    }
+    }
+    client.state->set_window(window);
     auto delta = client.state->write_delta();
     if (!delta)
         return std::unexpected(std::move(delta.error()));
+    ++fixture.clientStateEncodes;
+    fixture.clientStateBytes += delta->size();
     return fixture.world->handle_incoming_packets(client.id,
                                                   {std::make_shared<WorldClientStateUpdatePacket>(
                                                       std::move(*delta))});
 }
 
-std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& root,
-                                                                       unsigned clientCount) {
+std::expected<void, StarException>
+apply_snapshot_liquids(WorldServer& world, SnapshotScenario scenario, unsigned clientCount,
+                       unsigned tick) {
+    auto set = [&](Vec2I position) -> std::expected<void, StarException> {
+        return world.set_liquid(position, LiquidId(1), 0.5f, 0.5f);
+    };
+    switch (scenario) {
+    case SnapshotScenario::Mixed:
+        return set(Vec2I(1024 + static_cast<int>(tick), 1024));
+    case SnapshotScenario::Concentrated: {
+        auto localNear = set(Vec2I(1024 + static_cast<int>(tick), 1024));
+        if (!localNear)
+            return localNear;
+        return set(Vec2I(1536 + static_cast<int>(tick), 1000));
+    }
+    case SnapshotScenario::Dispersed: {
+        unsigned sites = snapshot_site_count(clientCount);
+        for (unsigned site = 0; site < sites; ++site) {
+            Vec2I center = dispersed_site_center(site);
+            auto localNear =
+                set(Vec2I(center.x() - 20 + static_cast<int>(tick), center.y()));
+            if (!localNear)
+                return localNear;
+            auto localFar =
+                set(Vec2I(center.x() + 140 + static_cast<int>(tick), center.y()));
+            if (!localFar)
+                return localFar;
+        }
+        return {};
+    }
+    case SnapshotScenario::FastMoving:
+        for (unsigned phase = 0; phase < 4; ++phase) {
+            auto liquid = set(Vec2I(960 + static_cast<int>(phase) * 192 + 48 +
+                                        static_cast<int>(tick),
+                                    960 + 48));
+            if (!liquid)
+                return liquid;
+        }
+        return {};
+    }
+    return {};
+}
+
+std::expected<SnapshotFixture, StarException>
+prepare_snapshot_fixture(Root& root, unsigned clientCount, SnapshotScenario scenario) {
     SnapshotFixture fixture;
     auto storage = File::ephemeral_file(root.random());
     if (!storage)
@@ -351,9 +510,24 @@ std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& roo
     auto fidelity = fixture.world->set_fidelity(WorldServerFidelity::High);
     if (!fidelity)
         return std::unexpected(std::move(fidelity.error()));
-    auto generated = fixture.world->generate_region(RectI(896, 896, 1664, 1152));
-    if (!generated)
-        return std::unexpected(std::move(generated.error()));
+    unsigned const siteCount =
+        scenario == SnapshotScenario::Dispersed ? snapshot_site_count(clientCount) : 0;
+    if (scenario == SnapshotScenario::Dispersed) {
+        for (unsigned site = 0; site < siteCount; ++site) {
+            Vec2I center = dispersed_site_center(site);
+            auto generated = fixture.world->generate_region(
+                RectI(center.x() - 96, center.y() - 80, center.x() + 256, center.y() + 80));
+            if (!generated)
+                return std::unexpected(std::move(generated.error()));
+        }
+    } else {
+        RectI region = scenario == SnapshotScenario::FastMoving
+                           ? RectI(896, 896, 1728, 1152)
+                           : RectI(896, 896, 1664, 1152);
+        auto generated = fixture.world->generate_region(region);
+        if (!generated)
+            return std::unexpected(std::move(generated.error()));
+    }
     auto database = root.content().get<ProjectileDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -365,18 +539,36 @@ std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& roo
   })");
     if (!config)
         return std::unexpected(std::move(config.error()));
+    unsigned const entitiesPerSite = siteCount ? NETWORK_ENTITIES / siteCount : NETWORK_ENTITIES;
+    std::vector<std::vector<EntityId>> sitePresence(siteCount);
     for (unsigned i = 0; i < NETWORK_ENTITIES; ++i) {
         auto projectile = (*database)->create_projectile("grenade", *config);
         if (!projectile)
             return std::unexpected(std::move(projectile.error()));
-        (*projectile)->set_initial_position(Vec2F(964 + int(i % 16) * 10, 972 + int(i / 16) * 16));
-        (*projectile)->set_initial_velocity(Vec2F(1, 0));
+        Vec2F position;
+        Vec2F velocity(1, 0);
+        if (scenario == SnapshotScenario::Dispersed) {
+            unsigned site = i % siteCount;
+            position = dispersed_entity_position(dispersed_site_center(site), i / siteCount,
+                                                 entitiesPerSite);
+        } else {
+            position = Vec2F(964 + int(i % 16) * 10, 972 + int(i / 16) * 16);
+            if (scenario == SnapshotScenario::FastMoving)
+                velocity = Vec2F(600, 0);
+        }
+        (*projectile)->set_initial_position(position);
+        (*projectile)->set_initial_velocity(velocity);
         (*projectile)->set_source_entity(NULL_ENTITY_ID, false);
         auto added = fixture.world->add_entity(*projectile);
         if (!added)
             return std::unexpected(std::move(added.error()));
-        if (i < 4)
+        if (scenario == SnapshotScenario::Dispersed) {
+            unsigned site = i % siteCount;
+            if (sitePresence[site].size() < 4)
+                sitePresence[site].push_back((*projectile)->entity_id());
+        } else if (i < 4) {
             fixture.presence.push_back((*projectile)->entity_id());
+        }
     }
     fixture.clients.reserve(clientCount);
     for (unsigned i = 0; i < clientCount; ++i) {
@@ -392,8 +584,15 @@ std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& roo
         if (!state)
             return std::unexpected(std::move(state.error()));
         (*state)->set_net_compatibility_rules(rules);
-        (*state)->set_player(fixture.presence[0]);
-        (*state)->set_client_presence_entities(List<EntityId>::from(fixture.presence));
+        unsigned site = 0;
+        if (scenario == SnapshotScenario::Dispersed) {
+            site = i % siteCount;
+            (*state)->set_player(NULL_ENTITY_ID);
+            (*state)->set_client_presence_entities(List<EntityId>::from(sitePresence[site]));
+        } else {
+            (*state)->set_player(fixture.presence[0]);
+            (*state)->set_client_presence_entities(List<EntityId>::from(fixture.presence));
+        }
         auto transport = open_snapshot_transport(root, rules);
         if (!transport)
             return std::unexpected(std::move(transport.error()));
@@ -402,13 +601,15 @@ std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& roo
                                    std::move(*state),
                                    std::move(transport->first),
                                    std::move(transport->second),
-                                   {}});
+                                   {},
+                                   i,
+                                   site});
         auto acknowledged =
             fixture.world
                 ->handle_incoming_packets(id, {std::make_shared<WorldStartAcknowledgePacket>()});
         if (!acknowledged)
             return std::unexpected(std::move(acknowledged.error()));
-        auto moved = move_snapshot_window(fixture, fixture.clients.back(), 0);
+        auto moved = move_snapshot_window(fixture, fixture.clients.back(), scenario, 0);
         if (!moved)
             return std::unexpected(std::move(moved.error()));
     }
@@ -426,19 +627,24 @@ std::expected<SnapshotFixture, StarException> prepare_snapshot_fixture(Root& roo
     return result;
 }
 
-void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession& session) {
+void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession& session,
+                           SnapshotScenario scenario) {
     auto clientCount = static_cast<unsigned>(state.range(0));
     std::uint64_t packets = 0, payloadBytes = 0, creates = 0, destroys = 0, deltas = 0, sectors = 0,
                   liquids = 0;
+    std::uint64_t stepPackets = 0, entityUpdatePackets = 0, tileUpdatePackets = 0,
+                  otherPackets = 0;
+    std::uint64_t wireEncodeCalls = 0, wireEncodedBytes = 0;
+    std::uint64_t clientStateEncodes = 0, clientStateBytes = 0;
+    std::uint64_t updateNs = 0, consumeNs = 0;
+    std::uint64_t uniquePackets = 0;
     std::optional<std::uint64_t> previousWireDigest;
     std::uint64_t wireDigestChanges = 0;
-    state.SetLabel("64 production grenades; 4 presence regions/client; alternating "
-                   "overlapping/distant windows; mixed "
-                   "legacy/current; High; 60Hz; 8 ticks; TCP consumers untimed");
+    state.SetLabel(snapshot_scenario_label(scenario));
     for (auto _ : state) {
         (void)_;
         state.PauseTiming();
-        auto prepared = prepare_snapshot_fixture(session.root, clientCount);
+        auto prepared = prepare_snapshot_fixture(session.root, clientCount, scenario);
         if (!prepared) {
             session.fail(state, prepared.error());
             break;
@@ -453,11 +659,15 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
         // Initial world/sector/create delivery is setup. Each measured tick has
         // identical work inputs after reconstructing the complete fixture.
         fixture.packets = fixture.payloadBytes = fixture.creates = fixture.destroys =
-            fixture.deltas = fixture.sectors = fixture.liquids = 0;
+            fixture.deltas = fixture.sectors = fixture.liquids = fixture.stepPackets =
+                fixture.entityUpdatePackets = fixture.tileUpdatePackets = fixture.otherPackets =
+                    fixture.wireEncodeCalls = fixture.wireEncodedBytes =
+                        fixture.clientStateEncodes = fixture.clientStateBytes = 0;
         fixture.sourceWireDigest = 14695981039346656037ull;
+        fixture.sourcePackets.clear();
         for (unsigned tick = 0; tick < NETWORK_TICKS; ++tick) {
             for (auto& client : fixture.clients) {
-                auto moved = move_snapshot_window(fixture, client, tick);
+                auto moved = move_snapshot_window(fixture, client, scenario, tick);
                 if (!moved) {
                     session.fail(state, moved.error());
                     success = false;
@@ -466,22 +676,27 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
             }
             if (!success)
                 break;
-            auto liquid =
-                fixture.world->set_liquid(Vec2I(1024 + int(tick), 1024), LiquidId(1), 0.5f, 0.5f);
+            auto liquid = apply_snapshot_liquids(*fixture.world, scenario, clientCount, tick);
             if (!liquid) {
                 session.fail(state, liquid.error());
                 success = false;
                 break;
             }
             state.ResumeTiming();
+            auto updateStart = std::chrono::steady_clock::now();
             auto updated = fixture.world->update(NETWORK_DT);
             benchmark::ClobberMemory();
+            auto updateEnd = std::chrono::steady_clock::now();
             state.PauseTiming();
+            updateNs += static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(updateEnd - updateStart)
+                    .count());
             if (!updated) {
                 session.fail(state, updated.error());
                 success = false;
                 break;
             }
+            auto consumeStart = std::chrono::steady_clock::now();
             for (auto& client : fixture.clients) {
                 auto consumed = consume_snapshot(session.root, fixture, client);
                 if (!consumed) {
@@ -490,6 +705,12 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
                     break;
                 }
             }
+            auto consumeEnd = std::chrono::steady_clock::now();
+            uniquePackets += fixture.sourcePackets.size();
+            fixture.sourcePackets.clear();
+            consumeNs += static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(consumeEnd - consumeStart)
+                    .count());
             if (!success)
                 break;
         }
@@ -499,6 +720,21 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
                          "Snapshot fixture omitted visibility, delta, sector, or liquid work");
             success = false;
         }
+        if (success && fixture.clientStateEncodes !=
+                           std::uint64_t(NETWORK_TICKS) * std::uint64_t(clientCount)) {
+            session.fail(state, "Snapshot benchmark did not encode every client state update");
+            success = false;
+        }
+        if (success && fixture.wireEncodeCalls != fixture.packets * 2) {
+            session.fail(state, "Snapshot benchmark wire encode count disagrees with packet count");
+            success = false;
+        }
+        if (success && (fixture.wireEncodedBytes < fixture.payloadBytes ||
+                        fixture.clientStateBytes == 0)) {
+            session.fail(state,
+                         "Snapshot benchmark metrics omitted wire or client-state payload bytes");
+            success = false;
+        }
         packets += fixture.packets;
         payloadBytes += fixture.payloadBytes;
         creates += fixture.creates;
@@ -506,6 +742,14 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
         deltas += fixture.deltas;
         sectors += fixture.sectors;
         liquids += fixture.liquids;
+        stepPackets += fixture.stepPackets;
+        entityUpdatePackets += fixture.entityUpdatePackets;
+        tileUpdatePackets += fixture.tileUpdatePackets;
+        otherPackets += fixture.otherPackets;
+        wireEncodeCalls += fixture.wireEncodeCalls;
+        wireEncodedBytes += fixture.wireEncodedBytes;
+        clientStateEncodes += fixture.clientStateEncodes;
+        clientStateBytes += fixture.clientStateBytes;
         if (previousWireDigest && *previousWireDigest != fixture.sourceWireDigest)
             ++wireDigestChanges;
         previousWireDigest = fixture.sourceWireDigest;
@@ -526,6 +770,17 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
         benchmark::Counter(double(packets), benchmark::Counter::kAvgIterations);
     state.counters["payload_bytes"] =
         benchmark::Counter(double(payloadBytes), benchmark::Counter::kAvgIterations);
+    state.counters["packets_per_client_tick"] = benchmark::Counter(
+        double(packets) / (double(clientCount) * NETWORK_TICKS),
+        benchmark::Counter::kAvgIterations);
+    state.counters["payload_bytes_per_tick"] =
+        benchmark::Counter(double(payloadBytes) / NETWORK_TICKS,
+                           benchmark::Counter::kAvgIterations);
+    state.counters["payload_bytes_per_client_tick"] = benchmark::Counter(
+        double(payloadBytes) / (double(clientCount) * NETWORK_TICKS),
+        benchmark::Counter::kAvgIterations);
+    if (packets != 0)
+        state.counters["bytes_per_packet"] = double(payloadBytes) / double(packets);
     state.counters["entity_creates"] =
         benchmark::Counter(double(creates), benchmark::Counter::kAvgIterations);
     state.counters["entity_destroys"] =
@@ -536,6 +791,33 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
         benchmark::Counter(double(sectors), benchmark::Counter::kAvgIterations);
     state.counters["liquid_packets"] =
         benchmark::Counter(double(liquids), benchmark::Counter::kAvgIterations);
+    state.counters["step_packets"] =
+        benchmark::Counter(double(stepPackets), benchmark::Counter::kAvgIterations);
+    state.counters["entity_update_set_packets"] =
+        benchmark::Counter(double(entityUpdatePackets), benchmark::Counter::kAvgIterations);
+    state.counters["tile_update_packets"] =
+        benchmark::Counter(double(tileUpdatePackets), benchmark::Counter::kAvgIterations);
+    state.counters["other_packets"] =
+        benchmark::Counter(double(otherPackets), benchmark::Counter::kAvgIterations);
+    state.counters["unique_source_packets"] =
+        benchmark::Counter(double(uniquePackets), benchmark::Counter::kAvgIterations);
+    state.counters["verification_encode_calls"] =
+        benchmark::Counter(double(wireEncodeCalls), benchmark::Counter::kAvgIterations);
+    state.counters["verification_encoded_bytes"] =
+        benchmark::Counter(double(wireEncodedBytes), benchmark::Counter::kAvgIterations);
+    state.counters["client_state_encodes"] =
+        benchmark::Counter(double(clientStateEncodes), benchmark::Counter::kAvgIterations);
+    state.counters["client_state_bytes"] =
+        benchmark::Counter(double(clientStateBytes), benchmark::Counter::kAvgIterations);
+    state.counters["update_ns_per_tick"] =
+        benchmark::Counter(double(updateNs) / NETWORK_TICKS,
+                           benchmark::Counter::kAvgIterations);
+    state.counters["consume_ns_per_tick"] =
+        benchmark::Counter(double(consumeNs) / NETWORK_TICKS,
+                           benchmark::Counter::kAvgIterations);
+    state.counters["observed_tick_ns"] =
+        benchmark::Counter(double(updateNs + consumeNs) / NETWORK_TICKS,
+                           benchmark::Counter::kAvgIterations);
     if (previousWireDigest) {
         // Split into exactly representable JSON numbers; no canonicalization of
         // source packet bytes or entity/create ordering is performed.
@@ -549,14 +831,21 @@ void snapshot_many_clients(benchmark::State& state, PerformanceBenchmarkSession&
 
 std::expected<void, StarException>
 register_network_performance_benchmarks(PerformanceBenchmarkSession& session) {
-    benchmark::RegisterBenchmark("Network/SnapshotManyClients",
-                                 [&session](benchmark::State& state) {
-                                     snapshot_many_clients(state, session);
-                                 })
-        ->Arg(4)
-        ->Arg(16)
-        ->Arg(64)
-        ->Unit(benchmark::kMillisecond);
+    auto registerScenario = [sessionPtr = &session](char const* name,
+                                                    SnapshotScenario scenario) {
+        benchmark::RegisterBenchmark(name, [sessionPtr, scenario](benchmark::State& state) {
+            snapshot_many_clients(state, *sessionPtr, scenario);
+        })
+            ->Arg(4)
+            ->Arg(16)
+            ->Arg(64)
+            ->Unit(benchmark::kMillisecond);
+    };
+    registerScenario("Network/SnapshotManyClients", SnapshotScenario::Mixed);
+    registerScenario("Network/SnapshotManyClients/Concentrated",
+                     SnapshotScenario::Concentrated);
+    registerScenario("Network/SnapshotManyClients/Dispersed", SnapshotScenario::Dispersed);
+    registerScenario("Network/SnapshotManyClients/FastMoving", SnapshotScenario::FastMoving);
     return {};
 }
 

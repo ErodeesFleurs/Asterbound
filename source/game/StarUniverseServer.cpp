@@ -319,13 +319,16 @@ std::expected<void, StarException> UniverseServer::initialize_() {
     auto networkThreads = universeConfig->opt_uint("networkWorkerThreads");
     if (!networkThreads)
         return std::unexpected(std::move(networkThreads.error()));
+    auto networkScheduler = root_.kernel().execution().scheduler(ExecutionDomain::Cpu);
+    if (!networkScheduler)
+        return std::unexpected(std::move(networkScheduler.error()));
     auto connections = UniverseConnectionServer::create(
         root_.logger(),
         [this](UniverseConnectionServer& connectionServer, ConnectionId clientId,
                List<std::shared_ptr<Packet>> packets) {
             return packets_received_(connectionServer, clientId, std::move(packets));
         },
-        networkThreads->value_or(0));
+        networkThreads->value_or(0), UniverseConnectionServer::SendLimits{}, *networkScheduler);
     if (!connections)
         return std::unexpected(std::move(connections.error()));
     connectionServer_ = std::move(*connections);
@@ -1747,22 +1750,36 @@ std::expected<void, StarException> UniverseServer::send_client_context_updates_(
         if (!isLocal_ && debugUpdate)
             logMap.restore_missing(debugUpdate->map);
     });
+    bool debugDelivered = false;
     for (auto const& [id, client] : clients_) {
         if (disconnectingClients_.contains(id))
             continue;
+        bool connectionClosed = false;
         if (client->server_debug() && client->net_rules().version() >= 17) {
             // The send paths serialize const packets or forward them to the local reader.
             if (!debugUpdate) {
                 debugUpdate = std::make_shared<LogMapUpdate>();
                 debugUpdate->map = isLocal_ ? logMap.snapshot() : logMap.drain();
             }
-            if (auto sent = connectionServer_->enqueue_packet(id, debugUpdate); !sent)
-                return std::unexpected(std::move(sent.error()));
+            if (auto sent = connectionServer_->enqueue_packet(id, debugUpdate); sent) {
+                debugDelivered = true;
+            } else {
+                auto status = connectionServer_->connection_status(id);
+                if (status && status->open)
+                    return std::unexpected(std::move(sent.error()));
+                connectionClosed = true;
+            }
         }
-        if (auto sent = send_client_context_update_(*client); !sent)
-            return sent;
+        if (!connectionClosed) {
+            if (auto sent = send_client_context_update_(*client); !sent) {
+                auto status = connectionServer_->connection_status(id);
+                if (status && status->open)
+                    return sent;
+            }
+        }
     }
-    restore.release();
+    if (isLocal_ || !debugUpdate || debugDelivered)
+        restore.release();
     if (!isLocal_ && !debugUpdate)
         logMap.clear();
     return {};
@@ -2070,8 +2087,14 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
 
                     // having stale world ids in the client context is bad,
                     // make sure it's at least null until the next client context update
-                    if (auto sent = send_client_context_update_(*clientContext); !sent)
-                        return std::unexpected(std::move(sent.error()));
+                    if (auto sent = send_client_context_update_(*clientContext); !sent) {
+                        auto status = connectionServer_->connection_status(clientId);
+                        if (status && status->open)
+                            return std::unexpected(std::move(sent.error()));
+                        lock_with_diagnostics(locker);
+                        pendingPlayerWarps_.remove(clientId);
+                        continue;
+                    }
 
                     // Checking the spawn target validity then adding the client is not
                     // perfect, it can still become invalid in between, if we fail at
@@ -5006,8 +5029,13 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
         if (!record(refresh_client_world_chunks_(client, ClientStoragePhase::Disconnecting)))
             departed = false;
         lock_with_diagnostics(locker);
-        if (!record(send_client_context_update_(*client)))
-            departed = false;
+        if (auto contextUpdate = send_client_context_update_(*client); !contextUpdate) {
+            auto currentStatus = connectionServer_->connection_status(clientId);
+            if (currentStatus && currentStatus->open) {
+                if (!record(std::move(contextUpdate)))
+                    departed = false;
+            }
+        }
         // World final packets and context always precede the disconnect packet.
         if (departed)
             record(

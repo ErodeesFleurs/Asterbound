@@ -23,6 +23,7 @@ import star.casting;
 import star.strong_typedef;
 import star.set;
 import star.worker_pool;
+import star.execution;
 
 import star.sector_array_2d;
 import star.perlin;
@@ -128,6 +129,8 @@ UniverseConnection::~UniverseConnection() {
 UniverseConnection& UniverseConnection::operator=(UniverseConnection&& rhs) {
     std::lock_guard locker(mutex_);
     sendQueue_ = std::exchange(rhs.sendQueue_, {});
+    preparedSendQueue_ = std::move(rhs.preparedSendQueue_);
+    rhs.preparedSendQueue_.clear();
     receiveQueue_ = std::exchange(rhs.receiveQueue_, {});
     packetSocket_ = std::exchange(rhs.packetSocket_, {});
     return *this;
@@ -205,10 +208,26 @@ std::expected<std::shared_ptr<Packet>, StarException> UniverseConnection::pull_s
     return receiveQueue_.take_front();
 }
 
+std::expected<void, StarException> UniverseConnection::flush_prepared_(PacketSocket& socket) {
+    while (!preparedSendQueue_.empty()) {
+        auto batch = std::move(preparedSendQueue_.front());
+        preparedSendQueue_.pop_front();
+        auto queued = socket.send_prepared(batch, true);
+        if (!queued) {
+            preparedSendQueue_.push_front(std::move(batch));
+            return std::unexpected(std::move(queued.error()));
+        }
+    }
+    return {};
+}
+
 std::expected<bool, StarException> UniverseConnection::send() {
     std::lock_guard locker(mutex_);
     if (!packetSocket_)
         return std::unexpected(UniverseConnectionException("Cannot send on an empty connection"));
+    auto prepared = flush_prepared_(*packetSocket_);
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
     auto queued = packetSocket_->send_packets(std::exchange(sendQueue_, {}));
     if (!queued)
         return std::unexpected(std::move(queued.error()));
@@ -220,6 +239,9 @@ std::expected<bool, StarException> UniverseConnection::send_all(unsigned timeout
     std::unique_lock locker(mutex_);
     if (!packetSocket_)
         return std::unexpected(UniverseConnectionException("Cannot send on an empty connection"));
+    auto prepared = flush_prepared_(*packetSocket_);
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
     auto queued = packetSocket_->send_packets(std::exchange(sendQueue_, {}));
     if (!queued)
         return std::unexpected(std::move(queued.error()));
@@ -292,22 +314,33 @@ std::optional<PacketStats> UniverseConnection::outgoing_stats() const {
     return packetSocket_->outgoing_stats();
 }
 
-UniverseConnectionServer::UniverseConnectionServer(Logger& logger,
-                                                   PacketReceiveCallback packetReceiver,
-                                                   std::size_t numWorkerThreads)
+UniverseConnectionServer::UniverseConnectionServer(
+    Logger& logger, PacketReceiveCallback packetReceiver, std::size_t numWorkerThreads,
+    SendLimits limits, std::optional<WorkerScheduler> encodeScheduler)
     : logger_(logger),
       packetReceiver_(std::move(packetReceiver)),
+      sendLimits_(limits),
       shards_(numWorkerThreads ? numWorkerThreads
-                               : std::max<std::size_t>(2, std::thread::hardware_concurrency() / 4)) {}
+                               : std::max<std::size_t>(2, std::thread::hardware_concurrency() / 4)) {
+    if (encodeScheduler)
+        encodeScope_.emplace(*encodeScheduler);
+}
 
 std::expected<std::shared_ptr<UniverseConnectionServer>, StarException>
 UniverseConnectionServer::create(Logger& logger, PacketReceiveCallback packetReceiver,
-                                 std::size_t numWorkerThreads) {
+                                 std::size_t numWorkerThreads, SendLimits limits,
+                                 std::optional<WorkerScheduler> encodeScheduler) {
     if (!packetReceiver)
         return std::unexpected(
             UniverseConnectionException("Universe connection server requires a packet receiver"));
-    auto server = std::shared_ptr<UniverseConnectionServer>(
-        new UniverseConnectionServer(logger, std::move(packetReceiver), numWorkerThreads));
+    if (limits.highWatermarkBytes == 0 ||
+        limits.lowWatermarkBytes > limits.highWatermarkBytes ||
+        limits.highWatermarkBytes > limits.hardLimitBytes)
+        return std::unexpected(UniverseConnectionException::format(
+            "Invalid send limits: low {} high {} hard {}", limits.lowWatermarkBytes,
+            limits.highWatermarkBytes, limits.hardLimitBytes));
+    auto server = std::shared_ptr<UniverseConnectionServer>(new UniverseConnectionServer(
+        logger, std::move(packetReceiver), numWorkerThreads, limits, std::move(encodeScheduler)));
     auto initialized = server->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
@@ -378,35 +411,79 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
         connectionsLocker.unlock();
         dataTransmitted = false;
         for (auto& p : connections) {
-            std::unique_lock connectionLocker(p.second->mutex);
-            if (!p.second->packetSocket || !p.second->packetSocket->is_open())
+            std::unique_lock connectionLocker(p.second->mutex, std::try_to_lock);
+            if (!connectionLocker.owns_lock())
                 continue;
+            auto& connection = *p.second;
+            if (!connection.packetSocket || !connection.packetSocket->is_open())
+                continue;
+            bool scheduleCompression = false;
             auto transmit = [&]() -> std::expected<PacketBatch, StarException> {
-                auto queued =
-                    p.second->packetSocket->send_packets(std::exchange(p.second->sendQueue, {}));
-                if (!queued)
-                    return std::unexpected(std::move(queued.error()));
-                auto written = p.second->packetSocket->write_data();
-                if (!written)
-                    return std::unexpected(std::move(written.error()));
-                dataTransmitted |= *written;
-                auto read = p.second->packetSocket->read_data();
+                if (connection.sendError) {
+                    auto error = std::move(*connection.sendError);
+                    connection.sendError.reset();
+                    return std::unexpected(std::move(error));
+                }
+                auto& socket = *connection.packetSocket;
+                bool prepared = socket.supports_prepared_send();
+                if (prepared) {
+                    auto written = socket.write_data();
+                    if (!written)
+                        return std::unexpected(std::move(written.error()));
+                    dataTransmitted |= *written;
+                    auto pending = socket.pending_send_bytes();
+                    if (connection.pausedForWatermark) {
+                        if (pending <= sendLimits_.lowWatermarkBytes)
+                            connection.pausedForWatermark = false;
+                    } else if (pending >= sendLimits_.highWatermarkBytes) {
+                        connection.pausedForWatermark = true;
+                    }
+                } else {
+                    auto queued =
+                        socket.send_packets(std::exchange(connection.sendQueue, {}));
+                    if (!queued)
+                        return std::unexpected(std::move(queued.error()));
+                    auto written = socket.write_data();
+                    if (!written)
+                        return std::unexpected(std::move(written.error()));
+                    dataTransmitted |= *written;
+                }
+                auto read = socket.read_data();
                 if (!read)
                     return std::unexpected(std::move(read.error()));
                 dataTransmitted |= *read;
-                auto packets = p.second->packetSocket->receive_packets();
+                auto packets = socket.receive_packets();
                 if (!packets)
                     return std::unexpected(std::move(packets.error()));
                 if (!packets->empty()) {
-                    p.second->lastActivityTime =
+                    connection.lastActivityTime =
                         std::chrono::time_point_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+                    connection.receiveQueue.append_range(std::move(*packets));
                 }
-                return take_received_packets(p.second->receiveQueue, std::move(*packets));
+                if (prepared && !connection.pausedForWatermark &&
+                    !connection.compressionInFlight && !connection.preparedQueue.empty()) {
+                    if (encodeScope_) {
+                        connection.compressionInFlight = true;
+                        scheduleCompression = true;
+                    } else {
+                        auto const& batch = connection.preparedQueue.front();
+                        if (auto sent = socket.send_prepared(batch, true); !sent)
+                            return std::unexpected(std::move(sent.error()));
+                        connection.preparedBytes -= batch.reservedBytes;
+                        connection.preparedQueue.pop_front();
+                        dataTransmitted = true;
+                        auto flushed = socket.write_data();
+                        if (!flushed)
+                            return std::unexpected(std::move(flushed.error()));
+                        dataTransmitted |= *flushed;
+                    }
+                }
+                return take_received_packets(connection.receiveQueue);
             };
             auto transmitted = transmit();
             if (!transmitted) {
-                p.second->packetSocket->close();
+                connection.packetSocket->close();
                 connectionLocker.unlock();
                 auto logged =
                     logger_.error_exception(Star::format("Error receiving incoming server "
@@ -417,13 +494,39 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                     return std::unexpected(std::move(logged.error()));
                 continue;
             }
+            connectionLocker.unlock();
+            if (scheduleCompression) {
+                // Leave the head in place until commit. Removal can hand off
+                // the entire queue even when this task has not started yet.
+                (void)encodeScope_->submit(
+                    [conn = p.second](std::stop_token stop) -> ExecutionResult {
+                        std::lock_guard lock(conn->mutex);
+                        if (stop.stop_requested() || !conn->active || !conn->packetSocket ||
+                            !conn->packetSocket->is_open())
+                            return ExecutionStatus::Stopped;
+                        auto const& batch = conn->preparedQueue.front();
+                        if (auto sent = conn->packetSocket->send_prepared(batch, true); !sent) {
+                            conn->sendError = std::move(sent.error());
+                        } else {
+                            conn->preparedBytes -= batch.reservedBytes;
+                            conn->preparedQueue.pop_front();
+                        }
+                        return ExecutionStatus::Succeeded;
+                    },
+                    [this, conn = p.second, i](ExecutionTrace const&, ExecutionResult const&) {
+                        {
+                            std::lock_guard lock(conn->mutex);
+                            conn->compressionInFlight = false;
+                        }
+                        notify_shard_(i);
+                    });
+            }
             if (!transmitted->empty()) {
-                connectionLocker.unlock();
                 auto received = packetReceiver_(*this, p.first, std::move(*transmitted));
                 if (!received) {
                     connectionLocker.lock();
-                    if (p.second->packetSocket)
-                        p.second->packetSocket->close();
+                    if (connection.packetSocket)
+                        connection.packetSocket->close();
                     connectionLocker.unlock();
                     auto logged =
                         logger_.error_exception(Star::format("Error handling incoming server "
@@ -460,6 +563,8 @@ std::expected<void, StarException> UniverseConnectionServer::close() {
         std::unique_lock connectionsLocker(connectionsMutex_, std::defer_lock);
         lock_with_diagnostics(connectionsLocker);
         stopSource_.request_stop();
+        if (encodeScope_)
+            encodeScope_->request_stop();
     }
     for (auto& shard : shards_)
         shard.ready.notify_one();
@@ -476,7 +581,21 @@ std::expected<void, StarException> UniverseConnectionServer::close() {
         }
         joined = thread.is_finished() && joined;
     }
-    if (!joined) {
+    bool encodeJoined = true;
+    if (encodeScope_) {
+        auto drained = encodeScope_->join();
+        if (!drained) {
+            if (failure)
+                failure = failure->with_related(drained.error(),
+                                                "Additional encode worker shutdown failure");
+            else
+                failure = std::move(drained.error());
+            encodeJoined = false;
+        } else {
+            encodeScope_.reset();
+        }
+    }
+    if (!joined || !encodeJoined) {
         if (failure)
             return std::unexpected(std::move(*failure));
         return std::unexpected(
@@ -502,6 +621,68 @@ bool UniverseConnectionServer::is_closed() const {
     return closed_;
 }
 
+void UniverseConnectionServer::notify_shard_(std::size_t shard) {
+    std::unique_lock connectionsLocker(connectionsMutex_, std::defer_lock);
+    lock_with_diagnostics(connectionsLocker);
+    shards_[shard].request_poll();
+}
+
+std::expected<void, StarException> UniverseConnectionServer::submit_packets_(
+    ConnectionId clientId, Connection& connection, List<std::shared_ptr<Packet>> packets,
+    bool transmitNow, bool requireOpen) {
+    if (connection.sendOverflowed) {
+        if (!requireOpen)
+            return {};
+        return std::unexpected(UniverseConnectionException::format(
+            "Client '{}' already exceeded send byte hard limit {}", clientId,
+            sendLimits_.hardLimitBytes));
+    }
+    auto& socket = connection.packetSocket;
+    if (!socket || !socket->is_open()) {
+        if (requireOpen)
+            return std::unexpected(
+                UniverseConnectionException::
+                    format("Cannot enqueue a packet for closed client '{}'", clientId));
+        append_packet_batch(connection.sendQueue, std::move(packets));
+        return {};
+    }
+    if (!socket->supports_prepared_send()) {
+        append_packet_batch(connection.sendQueue, std::move(packets));
+        if (!transmitNow)
+            return {};
+        auto queued = socket->send_packets(std::exchange(connection.sendQueue, {}));
+        if (!queued)
+            return std::unexpected(std::move(queued.error()));
+        auto written = socket->write_data();
+        if (!written)
+            return std::unexpected(std::move(written.error()));
+        return {};
+    }
+    if (packets.empty())
+        return {};
+    auto batch = socket->prepare_packets(std::move(packets));
+    if (!batch)
+        return std::unexpected(std::move(batch.error()));
+    auto socketPending = socket->pending_send_bytes();
+    bool exceeds = socketPending > sendLimits_.hardLimitBytes ||
+                   connection.preparedBytes > sendLimits_.hardLimitBytes - socketPending ||
+                   batch->reservedBytes >
+                       sendLimits_.hardLimitBytes - socketPending - connection.preparedBytes;
+    if (exceeds) {
+        connection.sendOverflowed = true;
+        socket->close();
+        if (!requireOpen)
+            return {};
+        return std::unexpected(UniverseConnectionException::format(
+            "Client '{}' exceeded send byte hard limit {} (pending {} + batch {})", clientId,
+            sendLimits_.hardLimitBytes, socketPending + connection.preparedBytes,
+            batch->reservedBytes));
+    }
+    connection.preparedBytes += batch->reservedBytes;
+    connection.preparedQueue.push_back(std::move(*batch));
+    return {};
+}
+
 bool UniverseConnectionServer::has_connection(ConnectionId clientId) const {
     std::unique_lock connectionsLocker(connectionsMutex_, std::defer_lock);
     lock_with_diagnostics(connectionsLocker);
@@ -525,8 +706,12 @@ UniverseConnectionServer::connection_status(ConnectionId clientId) const {
     if (auto conn = shards_[clientId % shards_.size()].members.value(clientId)) {
         std::lock_guard connectionLocker(conn->mutex);
         connectionsLocker.unlock();
+        auto socketPending =
+            conn->packetSocket ? conn->packetSocket->pending_send_bytes() : std::size_t{};
         return ConnectionStatus{conn->packetSocket && conn->packetSocket->is_open(),
-                                conn->lastActivityTime};
+                                conn->lastActivityTime,
+                                conn->preparedBytes + socketPending,
+                                conn->pausedForWatermark};
     }
     return std::nullopt;
 }
@@ -547,7 +732,16 @@ std::expected<void, StarException> UniverseConnectionServer::add_connection(Conn
 
     auto connection = std::make_shared<Connection>();
     connection->packetSocket = std::move(uc.packetSocket_);
-    connection->sendQueue = std::move(uc.sendQueue_);
+    connection->preparedQueue = std::move(uc.preparedSendQueue_);
+    for (auto const& batch : connection->preparedQueue)
+        connection->preparedBytes += batch.reservedBytes;
+    // Packets queued before handoff follow any already prepared batches,
+    // but must precede the first send through the server.
+    if (!uc.sendQueue_.empty()) {
+        if (auto queued = submit_packets_(clientId, *connection, std::move(uc.sendQueue_),
+                                          false, true); !queued)
+            return queued;
+    }
     connection->receiveQueue = std::move(uc.receiveQueue_);
     connection->lastActivityTime = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
@@ -574,33 +768,42 @@ UniverseConnectionServer::remove_connection(ConnectionId clientId) {
         return std::unexpected(std::move(taken.error()));
     shard.membership_changed();
     auto conn = std::move(*taken);
-    std::lock_guard connectionLocker(conn->mutex);
     connectionsLocker.unlock();
+    std::unique_lock connectionLocker(conn->mutex);
+    conn->active = false;
 
     UniverseConnection uc;
     uc.packetSocket_ = std::exchange(conn->packetSocket, {});
     uc.sendQueue_ = std::move(conn->sendQueue);
+    uc.preparedSendQueue_ = std::move(conn->preparedQueue);
     uc.receiveQueue_ = std::move(conn->receiveQueue);
     return uc;
 }
 
 List<UniverseConnection> UniverseConnectionServer::remove_all_connections() {
-    List<UniverseConnection> removedConnections;
+    List<std::shared_ptr<Connection>> removed;
     std::unique_lock connectionsLocker(connectionsMutex_, std::defer_lock);
     lock_with_diagnostics(connectionsLocker);
     for (auto& shard : shards_) {
         if (shard.members.empty())
             continue;
-        for (auto&& p : shard.members) {
-            std::lock_guard connectionLocker(p.second->mutex);
-            UniverseConnection uc;
-            uc.packetSocket_ = std::exchange(p.second->packetSocket, {});
-            uc.sendQueue_ = std::move(p.second->sendQueue);
-            uc.receiveQueue_ = std::move(p.second->receiveQueue);
-            removedConnections.push_back(std::move(uc));
-        }
+        for (auto&& p : shard.members)
+            removed.push_back(p.second);
         shard.members.clear();
         shard.membership_changed();
+    }
+    connectionsLocker.unlock();
+    List<UniverseConnection> removedConnections;
+    removedConnections.reserve(removed.size());
+    for (auto const& connection : removed) {
+        std::unique_lock connectionLocker(connection->mutex);
+        connection->active = false;
+        UniverseConnection uc;
+        uc.packetSocket_ = std::exchange(connection->packetSocket, {});
+        uc.sendQueue_ = std::move(connection->sendQueue);
+        uc.preparedSendQueue_ = std::move(connection->preparedQueue);
+        uc.receiveQueue_ = std::move(connection->receiveQueue);
+        removedConnections.push_back(std::move(uc));
     }
     return removedConnections;
 }
@@ -609,54 +812,68 @@ std::expected<void, StarException>
 UniverseConnectionServer::enqueue_packet(ConnectionId clientId, std::shared_ptr<Packet> packet) {
     if (!packet)
         return std::unexpected(UniverseConnectionException("Cannot enqueue a null packet"));
-    std::unique_lock connectionsLock(connectionsMutex_);
-    if (stopSource_.stop_requested())
-        return std::unexpected(
-            UniverseConnectionException("Cannot enqueue a packet after network shutdown begins"));
-    auto& shard = shards_[clientId % shards_.size()];
-    auto connection = shard.members.value(clientId);
-    if (!connection)
-        return std::unexpected(
-            UniverseConnectionException::
-                format("No such client '{}' in UniverseConnectionServer::enqueue_packet",
-                       clientId));
-    std::lock_guard lock(connection->mutex);
-    shard.request_poll();
-    connectionsLock.unlock();
-    if (!connection->packetSocket || !connection->packetSocket->is_open())
-        return std::unexpected(
-            UniverseConnectionException::
-                format("Cannot enqueue a packet for closed client '{}'", clientId));
-    connection->sendQueue.push_back(std::move(packet));
+    std::shared_ptr<Connection> connection;
+    {
+        std::unique_lock connectionsLock(connectionsMutex_, std::defer_lock);
+        lock_with_diagnostics(connectionsLock);
+        if (stopSource_.stop_requested())
+            return std::unexpected(UniverseConnectionException(
+                "Cannot enqueue a packet after network shutdown begins"));
+        auto& shard = shards_[clientId % shards_.size()];
+        connection = shard.members.value(clientId);
+        if (!connection)
+            return std::unexpected(
+                UniverseConnectionException::
+                    format("No such client '{}' in UniverseConnectionServer::enqueue_packet",
+                           clientId));
+    }
+    {
+        std::lock_guard lock(connection->mutex);
+        if (!connection->active)
+            return std::unexpected(
+                UniverseConnectionException::
+                    format("No such client '{}' in UniverseConnectionServer::enqueue_packet",
+                           clientId));
+        List<std::shared_ptr<Packet>> packets;
+        packets.push_back(std::move(packet));
+        auto submitted =
+            submit_packets_(clientId, *connection, std::move(packets), false, true);
+        if (!submitted)
+            return std::unexpected(std::move(submitted.error()));
+    }
+    notify_shard_(clientId % shards_.size());
     return {};
 }
 
 std::expected<void, StarException>
 UniverseConnectionServer::send_packets(ConnectionId clientId,
                                        List<std::shared_ptr<Packet>> packets) {
-    std::unique_lock connectionsLocker(connectionsMutex_, std::defer_lock);
-    lock_with_diagnostics(connectionsLocker);
-    auto& shard = shards_[clientId % shards_.size()];
-    if (auto conn = shard.members.value(clientId)) {
-        std::lock_guard connectionLocker(conn->mutex);
-        shard.request_poll();
-        connectionsLocker.unlock();
-        append_packet_batch(conn->sendQueue, std::move(packets));
-
-        if (conn->packetSocket && conn->packetSocket->is_open()) {
-            auto queued = conn->packetSocket->send_packets(std::exchange(conn->sendQueue, {}));
-            if (!queued)
-                return std::unexpected(std::move(queued.error()));
-            auto written = conn->packetSocket->write_data();
-            if (!written)
-                return std::unexpected(std::move(written.error()));
-        }
-        return {};
-    } else {
-        return std::unexpected(
-            UniverseConnectionException::
-                format("No such client '{}' in UniverseConnectionServer::sendPackets", clientId));
+    std::shared_ptr<Connection> connection;
+    {
+        std::unique_lock connectionsLocker(connectionsMutex_, std::defer_lock);
+        lock_with_diagnostics(connectionsLocker);
+        auto& shard = shards_[clientId % shards_.size()];
+        connection = shard.members.value(clientId);
+        if (!connection)
+            return std::unexpected(
+                UniverseConnectionException::
+                    format("No such client '{}' in UniverseConnectionServer::sendPackets",
+                           clientId));
     }
+    {
+        std::lock_guard connectionLocker(connection->mutex);
+        if (!connection->active)
+            return std::unexpected(
+                UniverseConnectionException::
+                    format("No such client '{}' in UniverseConnectionServer::sendPackets",
+                           clientId));
+        auto submitted =
+            submit_packets_(clientId, *connection, std::move(packets), true, false);
+        if (!submitted)
+            return std::unexpected(std::move(submitted.error()));
+    }
+    notify_shard_(clientId % shards_.size());
+    return {};
 }
 
 }  // namespace Star

@@ -560,14 +560,22 @@ private:
     };
 
     struct WorldReplication {
+        using Sector = ServerTileSectorArray::Sector;
+        struct Changes {
+            HashSet<Vec2I> tiles;
+            HashSet<Vec2I> liquids;
+            HashSet<std::pair<Vec2I, TileLayer>> damage;
+            bool sealed = false;
+        };
+        struct Subscription {
+            HashSet<ConnectionId> observers;
+            std::weak_ptr<Changes> open;
+        };
         struct ClientInfo {
             [[nodiscard]] static std::expected<std::shared_ptr<ClientInfo>, StarException>
             create(Root& root, ConnectionId clientId, InterpolationTracker const& tracker);
             ClientInfo(ConnectionId clientId, InterpolationTracker const& tracker);
 
-            [[nodiscard]] std::expected<void, StarException>
-            update_interest(ByteArray const& delta, EntityMap const& entities,
-                            ServerTileSectorArray const& tiles);
             bool needs_damage_notification(RemoteDamageNotification const& rdn) const;
 
             ConnectionId clientId;
@@ -587,10 +595,8 @@ private:
             // All slave entities for which the player should be knowledgable about.
             HashMap<EntityId, std::uint64_t> clientSlavesNetVersion;
 
-            // Batch send tile updates
-            HashSet<Vec2I> pendingTileUpdates;
-            HashSet<Vec2I> pendingLiquidUpdates;
-            HashSet<std::pair<Vec2I, TileLayer>> pendingTileDamageUpdates;
+            // One reference per dirty sector and subscription epoch, not per edit.
+            List<std::shared_ptr<Changes>> pendingChanges;
             HashSet<ServerTileSectorArray::Sector> pendingSectors;
             HashSet<ServerTileSectorArray::Sector> activeSectors;
 
@@ -608,6 +614,21 @@ private:
 
         // One completed simulation step, shared by all observers. Never retained on error.
         struct Batch {
+            struct Delta {
+                std::shared_ptr<Packet> packet;
+                std::optional<ConnectionId> lastObserver;
+            };
+            HashMap<Vec2I, Delta> tiles;
+            HashMap<Vec2I, Delta> liquids;
+            HashMap<std::pair<Vec2I, TileLayer>, Delta> damage;
+            HashMap<std::pair<Vec2I, Vec2I>, HashSet<std::shared_ptr<Entity>>> candidates;
+            HashMap<NetCompatibilityRules, HashMap<EntityId,
+                std::pair<std::shared_ptr<Packet>, std::uint64_t>>> creates;
+            using Cursor = std::pair<EntityId, std::uint64_t>;
+            HashMap<NetCompatibilityRules, HashMap<ConnectionId,
+                HashMap<List<Cursor>, std::shared_ptr<Packet>>>> updates;
+            List<ConnectionId> forwarding;
+            std::shared_ptr<Packet> step;
             HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>> sectors;
             HashMap<NetCompatibilityRules, HashMap<std::pair<EntityId, std::uint64_t>,
                                                    std::pair<ByteArray, std::uint64_t>>>
@@ -616,6 +637,10 @@ private:
         };
 
         OrderedHashMap<ConnectionId, std::shared_ptr<ClientInfo>> clients;
+        HashMap<Sector, Subscription> subscriptions;
+        [[nodiscard]] std::expected<void, StarException>
+        update_interest(ClientInfo& client, ByteArray const& delta, EntityMap const& entities,
+                        ServerTileSectorArray const& tiles);
         std::uint64_t membershipRevision = 0;
         GameTimer entityUpdateTimer;
         HashMap<Uuid, PendingEntityReply> replies;
@@ -642,6 +667,8 @@ private:
         queue_update(WorldServer& world, ContentSnapshot const& content, ConnectionId clientId,
                      bool sendRemoteUpdates, List<RectI> const& monitoringRegions, Batch& batch);
     private:
+        void unsubscribe_(ConnectionId client, Sector sector);
+        std::optional<std::reference_wrapper<Changes>> changes_(Sector sector);
         [[nodiscard]] static std::expected<void, StarException>
         queue_tiles_(ClientInfo& client, WorldStorage const& storage,
                      ServerTileSectorArray const& tiles, Batch& batch);

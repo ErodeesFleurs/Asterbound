@@ -39,6 +39,8 @@ import star.casting;
 import star.strong_typedef;
 import star.set;
 import star.worker_pool;
+import star.execution;
+import star.engine_kernel;
 
 import star.sector_array_2d;
 import star.perlin;
@@ -687,6 +689,18 @@ connection_test_tcp_pair(Logger& logger) {
     if (!*server)
         return std::unexpected(StarException("Loopback connection was not accepted"));
     return std::pair{std::move(*client), std::move(*server)};
+}
+
+template <typename Predicate>
+bool wait_for_test_condition(Predicate&& predicate, std::chrono::milliseconds timeout) {
+    auto deadline = std::chrono::steady_clock::now() + timeout;
+    for (;;) {
+        if (predicate())
+            return true;
+        if (std::chrono::steady_clock::now() >= deadline)
+            return predicate();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 }
 
 // Independent wire oracle: length excludes itself, integers are little-endian,
@@ -2865,6 +2879,230 @@ const GameTestRegistration
             EXPECT_EQ(received.get(), true);
             EXPECT_FALSE(sendTransport.sent_packets_pending());
         });
+
+const GameTestRegistration PREPARED_TCP_STREAM_COMPRESSION_PRESERVES_ORDER(
+    "UniverseConnections", "PreparedTcpStreamCompressionPreservesOrder", [](GameTest& fixture) {
+        auto scheduler = fixture.root().kernel().execution().scheduler(ExecutionDomain::Cpu);
+        ASSERT_TRUE(scheduler) << scheduler.error().what();
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
+                -> std::expected<void, StarException> { return {}; },
+            1, UniverseConnectionServer::SendLimits{}, *scheduler);
+        ASSERT_TRUE(server) << server.error().what();
+        auto pair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto [clientSocket, serverSocket] = std::move(*pair);
+        auto serverTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(serverSocket));
+        ASSERT_TRUE(serverTransport) << serverTransport.error().what();
+        auto clientTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(clientSocket));
+        ASSERT_TRUE(clientTransport) << clientTransport.error().what();
+        (*serverTransport)->set_compression_stream_enabled(true);
+        (*clientTransport)->set_compression_stream_enabled(true);
+        ASSERT_TRUE(
+            (*server)->add_connection(1, UniverseConnection(std::move(*serverTransport))));
+        UniverseConnection client(std::move(*clientTransport));
+        List<ByteArray> payloads{ByteArray(2048, 'a'), ByteArray(3072, 'b'),
+                                 ByteArray(4096, 'c')};
+        for (auto const& payload : payloads) {
+            ASSERT_TRUE((*server)->send_packets(
+                1, {std::make_shared<ClientContextUpdatePacket>(payload)}));
+        }
+        for (auto const& payload : payloads) {
+            ASSERT_EQ(client.receive_any(2000), true);
+            auto packet = client.pull_single();
+            ASSERT_TRUE(packet);
+            auto update = convert<ClientContextUpdatePacket>(*packet);
+            ASSERT_TRUE(update);
+            EXPECT_EQ((*update)->updateData, payload);
+        }
+        EXPECT_TRUE(wait_for_test_condition(
+            [&] {
+                auto status = (*server)->connection_status(1);
+                return status && status->open && status->pendingSendBytes == 0;
+            },
+            std::chrono::milliseconds(2000)));
+        ASSERT_TRUE((*server)->close());
+    });
+
+const GameTestRegistration PREPARED_SEND_WATERMARKS_AND_HARD_LIMIT(
+    "UniverseConnections", "PreparedSendWatermarksAndHardLimit", [](GameTest& fixture) {
+        auto scheduler = fixture.root().kernel().execution().scheduler(ExecutionDomain::Cpu);
+        ASSERT_TRUE(scheduler) << scheduler.error().what();
+        UniverseConnectionServer::SendLimits limits;
+        limits.lowWatermarkBytes = 4 * 1024;
+        limits.highWatermarkBytes = 20 * 1024;
+        limits.hardLimitBytes = 128 * 1024;
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
+                -> std::expected<void, StarException> { return {}; },
+            1, limits, *scheduler);
+        ASSERT_TRUE(server) << server.error().what();
+        auto makePacket = [](std::size_t size, char fill) {
+            auto packet = std::make_shared<WorldParametersUpdatePacket>(ByteArray(size, fill));
+            packet->set_compression_mode(PacketCompressionMode::Disabled);
+            return packet;
+        };
+        constexpr std::size_t CHUNK = 32 * 1024;
+        auto pair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto [clientSocket, serverSocket] = std::move(*pair);
+        ASSERT_TRUE(SocketTestAccess::set_buffer_size(*serverSocket, SO_SNDBUF, 4096));
+        ASSERT_TRUE(SocketTestAccess::set_buffer_size(*clientSocket, SO_RCVBUF, 4096));
+        auto serverTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(serverSocket));
+        ASSERT_TRUE(serverTransport) << serverTransport.error().what();
+        auto clientTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(clientSocket));
+        ASSERT_TRUE(clientTransport) << clientTransport.error().what();
+        ASSERT_TRUE(
+            (*server)->add_connection(1, UniverseConnection(std::move(*serverTransport))));
+        UniverseConnection client(std::move(*clientTransport));
+
+        List<ByteArray> sentPayloads;
+        bool paused = false;
+        for (unsigned i = 0; i < 6 && !paused; ++i) {
+            auto sent = (*server)->send_packets(1, {makePacket(CHUNK, 'a' + i)});
+            ASSERT_TRUE(sent) << sent.error().what();
+            sentPayloads.push_back(ByteArray(CHUNK, 'a' + i));
+            paused = wait_for_test_condition(
+                [&] {
+                    auto status = (*server)->connection_status(1);
+                    return status && status->sendPaused;
+                },
+                std::chrono::milliseconds(200));
+        }
+        ASSERT_TRUE(paused) << "accepted=" << sentPayloads.size();
+
+        List<ByteArray> received;
+        bool resumed = false;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
+            auto ready = client.receive_any(20);
+            ASSERT_TRUE(ready) << ready.error().what();
+            if (*ready) {
+                auto packets = client.pull();
+                ASSERT_TRUE(packets) << packets.error().what();
+                for (auto const& packet : *packets) {
+                    auto update = convert<WorldParametersUpdatePacket>(packet);
+                    ASSERT_TRUE(update);
+                    received.push_back((*update)->parametersData);
+                }
+            }
+            auto status = (*server)->connection_status(1);
+            if (status && !status->sendPaused && status->pendingSendBytes == 0 &&
+                received.size() == sentPayloads.size()) {
+                resumed = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(resumed) << "received=" << received.size()
+                             << " sent=" << sentPayloads.size();
+        ASSERT_EQ(received.size(), sentPayloads.size());
+        for (std::size_t i = 0; i < sentPayloads.size(); ++i)
+            EXPECT_EQ(received[i], sentPayloads[i]);
+        ASSERT_TRUE((*server)->send_packets(1, {makePacket(1024, 'z')}));
+        ASSERT_EQ(client.receive_any(2000), true);
+        auto last = client.pull_single();
+        ASSERT_TRUE(last);
+        auto lastUpdate = convert<WorldParametersUpdatePacket>(*last);
+        ASSERT_TRUE(lastUpdate);
+        EXPECT_EQ((*lastUpdate)->parametersData, ByteArray(1024, 'z'));
+
+        auto hardPair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(hardPair) << hardPair.error().what();
+        auto [hardClientSocket, hardServerSocket] = std::move(*hardPair);
+        ASSERT_TRUE(SocketTestAccess::set_buffer_size(*hardServerSocket, SO_SNDBUF, 4096));
+        ASSERT_TRUE(SocketTestAccess::set_buffer_size(*hardClientSocket, SO_RCVBUF, 4096));
+        auto hardServerTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(hardServerSocket));
+        ASSERT_TRUE(hardServerTransport) << hardServerTransport.error().what();
+        ASSERT_TRUE((*server)->add_connection(
+            2, UniverseConnection(std::move(*hardServerTransport))));
+        bool overflowed = false;
+        std::size_t acceptedHard = 0;
+        for (unsigned i = 0; i < 16; ++i) {
+            auto sent = (*server)->enqueue_packet(2, makePacket(CHUNK, '0' + i));
+            if (!sent) {
+                EXPECT_TRUE(sent.error().is<UniverseConnectionException>());
+                EXPECT_NE(std::string_view(sent.error().what()).find("hard limit"),
+                          std::string_view::npos);
+                overflowed = true;
+                break;
+            }
+            ++acceptedHard;
+        }
+        ASSERT_TRUE(overflowed);
+        EXPECT_GE(acceptedHard, 1u);
+        auto hardStatus = (*server)->connection_status(2);
+        ASSERT_TRUE(hardStatus);
+        EXPECT_FALSE(hardStatus->open);
+        EXPECT_GT(hardStatus->pendingSendBytes, 0u);
+        auto retry = (*server)->enqueue_packet(2, makePacket(16, 'x'));
+        EXPECT_FALSE(retry);
+        if (!retry)
+            EXPECT_NE(std::string_view(retry.error().what()).find("hard limit"),
+                      std::string_view::npos);
+        // Fire-and-forget send_packets isolates the already closing client.
+        EXPECT_TRUE((*server)->send_packets(2, {makePacket(16, 'y')}));
+        ASSERT_TRUE((*server)->send_packets(1, {makePacket(128, 'q')}));
+        ASSERT_EQ(client.receive_any(2000), true);
+        auto healthy = client.pull_single();
+        ASSERT_TRUE(healthy);
+        auto delivered = as<WorldParametersUpdatePacket>(*healthy);
+        ASSERT_TRUE(delivered);
+        EXPECT_EQ(delivered->parametersData, ByteArray(128, 'q'));
+        auto removed = (*server)->remove_connection(2);
+        ASSERT_TRUE(removed) << removed.error().what();
+        EXPECT_FALSE(removed->is_open());
+        ASSERT_TRUE((*server)->close());
+    });
+
+const GameTestRegistration PREPARED_SEND_REMOVAL_DRAINS_IN_ORDER(
+    "UniverseConnections", "PreparedSendRemovalDrainsInOrder", [](GameTest& fixture) {
+        auto scheduler = fixture.root().kernel().execution().scheduler(ExecutionDomain::Cpu);
+        ASSERT_TRUE(scheduler) << scheduler.error().what();
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
+                -> std::expected<void, StarException> { return {}; },
+            1, UniverseConnectionServer::SendLimits{}, *scheduler);
+        ASSERT_TRUE(server) << server.error().what();
+        auto pair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto [clientSocket, serverSocket] = std::move(*pair);
+        auto serverTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(serverSocket));
+        ASSERT_TRUE(serverTransport) << serverTransport.error().what();
+        auto clientTransport =
+            TcpPacketSocket::open(fixture.root().logger(), std::move(clientSocket));
+        ASSERT_TRUE(clientTransport) << clientTransport.error().what();
+        UniverseConnection pending(std::move(*serverTransport));
+        ASSERT_TRUE(pending.push_single(std::make_shared<ProtocolRequestPacket>(1)));
+        ASSERT_TRUE((*server)->add_connection(1, std::move(pending)));
+        UniverseConnection client(std::move(*clientTransport));
+        for (VersionNumber version = 2; version <= 8; ++version) {
+            ASSERT_TRUE((*server)->send_packets(
+                1, {std::make_shared<ProtocolRequestPacket>(version)}));
+        }
+        auto removed = (*server)->remove_connection(1);
+        ASSERT_TRUE(removed) << removed.error().what();
+        auto sent = removed->send_all(5000);
+        ASSERT_TRUE(sent) << sent.error().what();
+        EXPECT_TRUE(*sent);
+        for (VersionNumber version = 1; version <= 8; ++version) {
+            ASSERT_EQ(client.receive_any(2000), true);
+            auto packet = client.pull_single();
+            ASSERT_TRUE(packet);
+            auto request = convert<ProtocolRequestPacket>(*packet);
+            ASSERT_TRUE(request);
+            EXPECT_EQ((*request)->requestProtocolVersion, version);
+        }
+        ASSERT_TRUE((*server)->close());
+    });
 
 const GameTestRegistration CONNECTION_STATUS_TRACKS_ACTIVITY_AND_LIFETIME(
     "UniverseConnections", "ConnectionStatusTracksActivityAndLifetime", [](GameTest& fixture) {

@@ -3362,6 +3362,7 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
         constexpr float DT = 1.0f / 60.0f;
         ASSERT_TRUE(world.update(DT));
         std::array<std::shared_ptr<Entity>, OBSERVERS.size()> replicas;
+        std::shared_ptr<EntityCreatePacket> sharedCreate;
         for (std::size_t i = 0; i < OBSERVERS.size(); ++i) {
             auto packets = world.get_outgoing_packets(OBSERVERS[i]);
             ASSERT_TRUE(packets) << packets.error().what();
@@ -3370,6 +3371,9 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
                 if (auto create = as<EntityCreatePacket>(packet);
                     create && create->entityId == projectileId) {
                     ASSERT_FALSE(replicas[i]);
+                    if (!sharedCreate)
+                        sharedCreate = create;
+                    EXPECT_EQ(create, sharedCreate);
                     auto replica =
                         (*factory)->net_load_entity(create->entityType, create->storeData, rules);
                     ASSERT_TRUE(replica) << replica.error().what();
@@ -3403,8 +3407,7 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
             }
             EXPECT_EQ(updates, 1u);
         };
-        // Full creates advance serialization independently. This quiet update
-        // brings all three observer cursors to the same version.
+        // A shared create must leave all three observers on the same baseline.
         ASSERT_TRUE(world.update(DT));
         for (std::size_t i = 0; i < OBSERVERS.size(); ++i)
             ASSERT_NO_FATAL_FAILURE(consume(i, std::nullopt));
