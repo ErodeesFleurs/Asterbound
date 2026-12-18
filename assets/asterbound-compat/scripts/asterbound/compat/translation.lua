@@ -3,6 +3,7 @@
 -- Replacing the registered slot preserves both earlier and later overlays.
 local installed = 0
 local provider = AsterCompat.provider
+local Patch = AsterCompat.patchOps
 
 local function repair(name, version, path, length, hash, change)
   local sources = AsterCompat.sources[name]
@@ -33,7 +34,7 @@ end
 -- the intended Unicode-capable 32-character constraint when a UI omits regex.
 -- https://github.com/sffxzzp/Starbound-Chinese/releases/tag/UTC-241105-1953
 repair("SChinese", "V108_241106_09", "/interface/windowconfig/charcreation.config.patch", 1714, 3687157494, function(patch)
-  patch[17].op = "add"
+  if not Patch.optional(patch[17]) then return end
   return patch
 end)
 
@@ -43,9 +44,7 @@ end)
 -- Workshop 2431875552 + 2957520130, items/buildscripts/starforge-builduniqueweapon.lua:151.
 local function starforgeTooltip(patch)
   for _, operation in ipairs(patch) do
-    if operation.path == "/tooltipFields/subtitle" then
-      operation.path = "/tooltipFieldsOverride/subtitle"
-    end
+    Patch.rename(operation, "/tooltipFields/subtitle", "/tooltipFieldsOverride/subtitle")
   end
   return patch
 end
@@ -150,12 +149,9 @@ end)
 -- Voided 0.7.2 adds this action by identity, not by a stable array index. '-'
 -- can append an action but cannot address the last action's label.
 repair("voidedCN", "1.0.8", "/interface/windowconfig/keybindingsmenu.config.patch", 102, 520175514, function(patch)
-  return {{
-    op = "merge",
-    path = "/keyActions/player",
-    search = {action = "PlayerTechAction2"},
-    value = {label = patch[1].value}
-  }}
+  if Patch.mergeBy(patch[1], "/keyActions/player", {action = "PlayerTechAction2"}) then
+    return patch
+  end
 end)
 
 -- bk3k inventory 1.26 has no inventory heading. Deepwell's final operation only

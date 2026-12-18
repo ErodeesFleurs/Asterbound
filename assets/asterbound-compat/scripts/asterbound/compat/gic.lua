@@ -12,38 +12,39 @@ local function repair(path, size, expected, before, after, requiredAsset)
   end
   if requiredAsset and assets.origin(requiredAsset) ~= source then return end
 
-  local _, bytes = AsterCompat.verified(source, path, size, expected)
+  local normalized, bytes = AsterCompat.verified(source, path, size, expected)
   if not bytes then return end
-  local newline = bytes:find("\r\n", 1, true) and "\r\n" or "\n"
-  before = before:gsub("\n", newline)
-  after = after:gsub("\n", newline)
-  local first, last = bytes:find(before, 1, true)
+  if normalized ~= bytes then
+    before = before:gsub("\n", "\r\n")
+    after = after:gsub("\n", "\r\n")
+  end
   -- Exactly one original fragment and no already-repaired fragment are allowed.
-  if not first or bytes:find(before, last + 1, true) or bytes:find(after, 1, true) then
+  local migrated = not bytes:find(after, 1, true) and AsterCompat.replaceExact(bytes, before, after, 1)
+  if not migrated then
     sb.logWarn("[Asterbound Compatibility] GIC %s has an unrecognized repair site; left unchanged", path)
     return
   end
-  assets.add(path, bytes:sub(1, first - 1) .. after .. bytes:sub(last + 1))
+  assets.add(path, migrated)
   sb.logInfo("[Asterbound Compatibility] Repaired GIC asset %s", path)
 end
 
 -- Normalized SHA-256: ca2012f06136a5e90ae22423102adce6532f412f7196f98ad09ba5337e1ad98c.
 -- Keep the integral iteration range and clamp its local working value, including
 -- fractional min/max endpoints, exactly as the original Lua 5.3 code did.
-repair("/stagehands/coordinator/gic_npccombat.lua", 9221, 0xe6a08c3faaf2230d,
-  "  for range = math.floor(minRange), math.ceil(maxRange) do\n"
-    .. "    range = math.max(minRange, math.min(maxRange, range))",
-  "  for originalRange = math.floor(minRange), math.ceil(maxRange) do\n"
-    .. "    local range = math.max(minRange, math.min(maxRange, originalRange))")
+repair("/stagehands/coordinator/gic_npccombat.lua", 9221, 0xe6a08c3faaf2230d, AsterCompat.lua55Edit{
+  lua55 = "loop", iterator = "originalRange",
+  before = "  for range = math.floor(minRange), math.ceil(maxRange) do",
+  init = "math.max(minRange, math.min(maxRange, range))"
+})
 
 -- Normalized SHA-256: 30b046a95a03cf34e29665b36574c413a489b768ccf0537f12d255bc4f63da9a.
 -- The iterator remains one-based; drawing and damage indexing use its local
 -- zero-based working index without assigning to Lua 5.5's read-only variable.
-repair("/interface/games/gic_bombdefusalgame/tileset.lua", 7167, 0x843c2874f21549c2,
-  "  for i,value in ipairs(self.tiles) do\n"
-    .. "    i = i - 1 -- Lua is 1-indexed but we want to start at 0",
-  "  for originalIndex,value in ipairs(self.tiles) do\n"
-    .. "    local i = originalIndex - 1 -- Lua is 1-indexed but we want to start at 0")
+repair("/interface/games/gic_bombdefusalgame/tileset.lua", 7167, 0x843c2874f21549c2, AsterCompat.lua55Edit{
+  lua55 = "loop", iterator = "originalIndex",
+  before = "  for i,value in ipairs(self.tiles) do",
+  init = "i - 1 -- Lua is 1-indexed but we want to start at 0"
+})
 
 -- Normalized SHA-256: 72b637011dde95090c6a2742426a9f000bf9b2563f6bb8516697cfb25a6e17b9.
 -- Separate the malformed numeric token from the keyword; no missile logic changes.

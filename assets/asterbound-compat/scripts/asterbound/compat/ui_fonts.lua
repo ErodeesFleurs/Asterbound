@@ -7,11 +7,13 @@ for _, extension in ipairs({"tooltip", "itemdescription"}) do
   end
 end
 
--- Scripted panes can live in a mod's own subdirectory or alongside quests.
+-- Include standalone station/shop configs, not the .object assets themselves.
+-- The patch restricts these mixed-use directories to explicit UI subtrees.
 for _, path in ipairs(assets.byExtension("config")) do
   local lower = path:lower()
   if lower:find("/interface/", 1, true) or lower:find("/ui/", 1, true)
-      or lower:find("/gui/", 1, true) or lower:find("/quests/", 1, true) then
+      or lower:find("/gui/", 1, true) or lower:find("/quests/", 1, true)
+      or lower:find("/objects/", 1, true) or lower:find("/professions/", 1, true) then
     assets.patch(path, script)
   end
 end

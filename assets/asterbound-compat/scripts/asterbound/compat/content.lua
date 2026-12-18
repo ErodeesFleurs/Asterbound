@@ -12,21 +12,6 @@ local function replace(path, name, version, before, after, expected)
   end
 end
 
--- Neia's four splash projectiles already ship the intended sprites, but name
--- the projectile image field "frames" instead of "image".
-local aqua = "/projectiles/staves/racialstaves/aqua/"
-for _, entry in ipairs({
-  {"splashspawner1.projectile", "splashspawner1.png"},
-  {"splashspawner2.projectile", "splashspawner1.png"},
-  {"splashdrop1/splashdrop1.projectile", "splashdrop1.png"},
-  {"splashdrop2/splashdrop2.projectile", "splashdrop2.png"}
-}) do
-  replace(aqua .. entry[1], "Neia Race", "1.1.1",
-    '"frames" : "' .. entry[2] .. '"',
-    '"image" : "' .. entry[2] .. '"', 1)
-end
-
-
 if provider("/items/active/weapons/melee/abilities/spear/spearthrow/spearthrow.weaponability",
     "Neia Race", "1.1.1") then
   assets.patch("/items/buildscripts/weaponabilities.config", "/scripts/asterbound/compat/neia-abilities.patch.lua")
@@ -131,34 +116,25 @@ end
 
 -- The cauldron animates default.0..7; the docking bay has default.1..3.
 -- Supply only their missing preview aliases, retaining the real animation grid.
+local function addPreviewAlias(path, source, alias, first)
+  local data = sb.parseJson(assets.sourceBytes(source, path))
+  local names = data.frameGrid and data.frameGrid.names
+  if not names or not names[1] or names[1][1] ~= first then return end
+  if data.aliases and data.aliases[alias] ~= nil then return end
+  for _, row in pairs(names) do
+    for _, name in pairs(row) do
+      if name == alias then return end
+    end
+  end
+  data.aliases = data.aliases or {}
+  data.aliases[alias] = first
+  assets.add(path, data)
+end
+
 for _, entry in ipairs({
   {"/objects/misc/brewology_wizardryCauldron/cauldronDeco.frames", "mwh_brewology", "1.0.0.1", "default.default", "default.0"},
   {"/objects/landableships/landableships_dockingbay/default.frames", "landableships", "1.1", "default", "default.1"}
 }) do
   local source = provider(entry[1], entry[2], entry[3])
-  if source then
-    local data = sb.parseJson(assets.sourceBytes(source, entry[1]))
-    ---@cast data JsonObject
-    local names = data.frameGrid and data.frameGrid.names
-    if names and names[1] and names[1][1] == entry[5] and not data.aliases then
-      data.aliases = {[entry[4]] = entry[5]}
-      assets.add(entry[1], data)
-    end
-  end
-end
-
--- Official Titancorp 2.4.4 and 2.4.5 ship the same byte-identical pair.
--- Remove only the redundant filename, after checking the complete known source
--- and raw equality of both effective providers. Callers use the projectile type;
--- every attack/explosion action in the canonical definition stays unchanged.
-local primary = "/projectiles/loitering_munition_projectile/loitering_munition_projectile.projectile"
-local duplicate = "/projectiles/explosions/loitering_munition_projectile/loitering_munition_projectile.projectile"
-local source = provider(primary, titancorp, "2.4.4")
-  or provider(primary, titancorp, "2.4.5")
-if source and assets.origin(duplicate) == source then
-  -- Normalized SHA-256 651313c2738c270583d5ecf493dad57384d9e011e6d60cc9084bbf4bfa1d3529.
-  local _, bytes = AsterCompat.verified(source, primary, 16519, 0x6763e6e661be3bb2)
-  if bytes and bytes == assets.sourceBytes(source, duplicate) then
-    assets.erase(duplicate)
-  end
+  if source then addPreviewAlias(entry[1], source, entry[4], entry[5]) end
 end

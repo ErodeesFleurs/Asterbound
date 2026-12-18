@@ -21,18 +21,41 @@ local function repairSize(widget, limit)
   return true
 end
 
-local function repair(node)
+-- Native crafting and merchant panes both populate this pair of labels in
+-- itemList. A zero here historically hid the text; an explicit visibility
+-- still wins. The normal size pass below removes the invalid fontSize.
+local function hideRowLabels(schema)
+  local row = type(schema) == "table" and schema.listTemplate
+  if type(row) ~= "table" then return end
+  local price, name = row.priceLabel, row.itemName
+  if type(price) ~= "table" or price.type ~= "label"
+      or type(name) ~= "table" or name.type ~= "label" then return end
+  if price.visible == nil and tonumber(price.fontSize) == 0 then price.visible = false end
+  if name.visible == nil and tonumber(name.fontSize) == 0 then name.visible = false end
+end
+
+local function repair(node, key)
+  if key == "itemList" and node.type == "list" then hideRowLabels(node.schema) end
   local limit = maximum[node.type]
   local changed = limit and repairSize(node, limit)
-  for key, child in pairs(node) do
+  for name, child in pairs(node) do
     -- Widget data is an opaque payload for scripts, not part of the layout.
-    if type(child) == "table" and key ~= "data" and repair(child) then changed = true end
+    if type(child) == "table" and name ~= "data" and repair(child, name) then changed = true end
   end
   return changed
 end
 
 function patch(data, path)
-  if type(data) ~= "table" or not repair(data) then return end
+  if type(data) ~= "table" then return end
+  local lower = path:lower()
+  -- Outside dedicated UI directories only descend into actual pane roots.
+  if not (lower:find("/interface/", 1, true) or lower:find("/ui/", 1, true)
+          or lower:find("/gui/", 1, true) or lower:find("/quests/", 1, true))
+      and lower:sub(-7) == ".config" then
+    local changed = type(data.paneLayout) == "table" and repair(data.paneLayout)
+    if type(data.gui) == "table" and repair(data.gui) then changed = true end
+    if not changed then return end
+  elseif not repair(data) then return end
   sb.logInfo("[Asterbound Compatibility] Normalized widget fontSize in %s", path)
   return data
 end

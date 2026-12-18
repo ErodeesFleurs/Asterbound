@@ -62,6 +62,11 @@
   "scripts" : {
     "onLoad" : [
       "/scripts/asterbound/compat/common.lua",
+      "/scripts/asterbound/compat/patch_ops.lua",
+      "/scripts/asterbound/compat/inline_recipes.lua",
+      "/scripts/asterbound/compat/lua55.lua",
+      "/scripts/asterbound/compat/effect_edits.lua",
+      "/scripts/asterbound/compat/duplicates.lua",
       "/scripts/asterbound/compat/content.lua",
       "/scripts/asterbound/compat/translation.lua",
       "/scripts/asterbound/compat/gic.lua",
@@ -72,6 +77,10 @@
     ],
     "postLoad" : [
       "/scripts/asterbound/compat/common.lua",
+      "/scripts/asterbound/compat/postload.lua",
+      "/scripts/asterbound/compat/lua55.lua",
+      "/scripts/asterbound/compat/duplicates.lua",
+      "/scripts/asterbound/compat/collection.lua",
       "/scripts/asterbound/compat/arcana.lua",
       "/scripts/asterbound/compat/futara.lua",
       "/scripts/asterbound/compat/gic_materials.lua",

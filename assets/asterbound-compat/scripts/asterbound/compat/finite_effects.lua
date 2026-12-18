@@ -2,11 +2,13 @@
 -- Repair only the requested effect, on its first renewal in this context.
 local checked = {}
 
+local function nonfinite(value)
+  return value and (value ~= value or value == math.huge or value == -math.huge)
+end
+
 function asterboundRemoveNonfiniteEffect(name)
   for _, entry in ipairs(status.activeUniqueStatusEffectSummary()) do
-    local fraction = entry[2]
-    if entry[1] == name and fraction and
-        (fraction ~= fraction or fraction == math.huge or fraction == -math.huge) then
+    if entry[1] == name and nonfinite(entry[2]) then
       status.removeEphemeralEffect(name)
       return true
     end
@@ -25,8 +27,7 @@ end
 -- Used by the guarded effect's init. A replacement has a finite duration,
 -- so its own init takes the normal path instead of replacing itself again.
 function asterboundResumeOwnEffect()
-  local duration = effect.duration()
-  if duration and (duration ~= duration or duration == math.huge or duration == -math.huge) then
+  if nonfinite(effect.duration()) then
     local name = effect.name()
     status.removeEphemeralEffect(name)
     status.addEphemeralEffect(name)
