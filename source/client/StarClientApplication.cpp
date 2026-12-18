@@ -218,6 +218,7 @@ import star.anchor_types;
 import star.text_painter;
 import star.drawable;
 import star.asset_texture_group;
+import star.effect_loader;
 import star.drawable_painter;
 import star.gui_types;
 import star.key_bindings;
@@ -300,6 +301,7 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
       "hdrPeakLuminance" : 1000,
       "enhancedLighting" : false,
       "waterEffects" : false,
+      "strictShaderCompatibility" : false,
       "waterReflectionStrength" : 1.0,
       "waterRefractionStrength" : 1.0,
       "waterShadowStrength" : 0.45,
@@ -1079,7 +1081,8 @@ std::expected<void, StarException> ClientApplication::render() {
 
     } else if (state_ == MainAppState::Title) {
         auto title = titleScreen_->render(
-            root_->timing().time_scale() == 0.0f ? 1.0f : app_controller()->render_interpolation());
+            root_->timing().time_scale() == 0.0f ? 1.0f : app_controller()->render_interpolation(),
+            shaderFallback_);
         if (!title)
             return std::unexpected(std::move(title.error()));
         auto cinematic = cinematicOverlay_->render();
@@ -1115,7 +1118,7 @@ std::expected<void, StarException> ClientApplication::render() {
             if (!worldEffect)
                 return std::unexpected(std::move(worldEffect.error()));
             bool worldEmission = std::ranges::any_of(postProcessLayers_, [](auto const& layer) {
-                return layer.worldEmission && layer.passes > 0 &&
+                return layer.worldEmission && !layer.effects.empty() && layer.passes > 0 &&
                        (!layer.group || layer.group->get().enabled);
             });
             if (worldEmission != worldEmissionRequested_) {
@@ -1174,7 +1177,7 @@ std::expected<void, StarException> ClientApplication::render() {
             auto size = Vec2F(renderer->screen_size());
             auto quad = render_flat_rect(RectF::with_size(size / -2, size), Vec4B::filled(0), 0.0f);
             for (auto& layer : postProcessLayers_) {
-                if (!layer.group || layer.group->get().enabled) {
+                if (!layer.effects.empty() && (!layer.group || layer.group->get().enabled)) {
                     for (unsigned i = 0; i < layer.passes; i++) {
                         for (auto& effect : layer.effects) {
                             auto switched = renderer->switch_effect_config(effect);
@@ -1271,155 +1274,6 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         return std::unexpected(std::move(assetsResult.error()));
     auto assets = *assetsResult;
     auto renderer = Application::renderer();
-    auto loadEffectConfig = [&](String const& name, String const& sourceName = "",
-                                String const& target = "",
-                                bool bindSpriteMask = false) -> std::expected<void, StarException> {
-        String path =
-            Star::format("/rendering/effects/{}.config", sourceName.empty() ? name : sourceName);
-        auto exists = assets->asset_exists(path);
-        if (!exists)
-            return std::unexpected(std::move(exists.error()));
-        if (!*exists)
-            return std::unexpected(
-                RendererException::format("Missing Vulkan effect configuration '{}'", path));
-        auto config = assets->json(path);
-        if (!config)
-            return std::unexpected(std::move(config.error()));
-        if (!target.empty()) {
-            config = config->set("frameBuffer", target);
-            if (!config)
-                return std::unexpected(std::move(config.error()));
-        }
-        if (bindSpriteMask) {
-            auto textures = config->get_object("effectTextures", {});
-            if (!textures)
-                return std::unexpected(std::move(textures.error()));
-            // Existing independent world shaders may not use this input.
-            if (textures->find_ref("spriteOcclusionMap")) {
-                auto inputs = config->get_array("frameBufferTextures", {});
-                if (!inputs)
-                    return std::unexpected(std::move(inputs.error()));
-                bool present = false;
-                for (auto const& input : *inputs) {
-                    auto texture = input.opt_string("texture");
-                    if (!texture)
-                        return std::unexpected(std::move(texture.error()));
-                    if (*texture && **texture == "spriteOcclusionMap") {
-                        present = true;
-                        break;
-                    }
-                }
-                if (!present) {
-                    inputs->push_back(JsonObject{{"framebuffer", "waterSpriteOcclusion"},
-                                                 {"texture", "spriteOcclusionMap"}});
-                    config = config->set("frameBufferTextures", std::move(*inputs));
-                    if (!config)
-                        return std::unexpected(std::move(config.error()));
-                }
-            }
-        }
-        auto sourceFor = [&](Json const& value) -> std::expected<String, StarException> {
-            auto shader = value.to_string();
-            if (!shader)
-                return std::unexpected(std::move(shader.error()));
-            auto multiline = shader->contains('\n');
-            if (!multiline)
-                return std::unexpected(std::move(multiline.error()));
-            if (*multiline)
-                return std::move(*shader);
-            auto shaderPath = AssetPath::relative_to(path, *shader);
-            auto bytes = assets->bytes(shaderPath);
-            if (!bytes)
-                return std::unexpected(std::move(bytes.error()));
-            std::string source{std::string_view((*bytes)->span())};
-            // Asset-backed GLSL stages may splice quoted, relative source libraries.
-            // Do not scan included text again; shader libraries are not stages.
-            constexpr std::string_view INCLUDE = "\n#include \"";
-            for (std::size_t cursor = 0;;) {
-                auto const include = source.find(INCLUDE, cursor);
-                if (include == std::string::npos)
-                    break;
-                auto const start = include + INCLUDE.size();
-                auto const end = source.find_first_of("\"\n", start);
-                if (end == std::string::npos || source[end] != '"')
-                    break;  // Let the shader compiler diagnose a malformed directive.
-                auto const name = std::string_view(source).substr(start, end - start);
-                auto library = assets->bytes(AssetPath::relative_to(shaderPath, String(name)));
-                if (!library)
-                    return std::unexpected(std::move(library.error()));
-                auto const code = std::string_view((*library)->span());
-                source.replace(include + 1, end - include, code);
-                cursor = include + 1 + code.size();
-            }
-            return String(std::move(source));
-        };
-        auto shaderConfig = config->get_object("effectShadersVulkan");
-        if (!shaderConfig)
-            return std::unexpected(
-                RendererException::format("Effect '{}' requires effectShadersVulkan with explicit "
-                                          "Vulkan vertex and fragment shaders",
-                                          name));
-
-        // Older mods can override just a bundled stage path. Diagnose a stale
-        // Vulkan variant without shipping or compiling the retired shaders.
-        auto guards = config->get_object("vulkanLegacySourceGuard", {});
-        if (!guards)
-            return std::unexpected(std::move(guards.error()));
-        if (!guards->empty()) {
-            auto legacy = config->get_object("effectShaders");
-            if (!legacy)
-                return std::unexpected(std::move(legacy.error()));
-            for (auto const& [stage, expectedValue] : *guards) {
-                auto entry = legacy->find_ref(stage);
-                if (!entry)
-                    return std::unexpected(
-                        RendererException::
-                            format("Effect '{}' is missing its guarded legacy stage '{}'", name,
-                                   stage));
-                auto source = entry->get().string_ref();
-                if (!source)
-                    return std::unexpected(std::move(source.error()));
-                auto multiline = source->get().contains('\n');
-                if (!multiline)
-                    return std::unexpected(std::move(multiline.error()));
-                std::uint64_t fingerprint;
-                if (*multiline) {
-                    fingerprint = legacy_shader_source_fingerprint(source->get().utf8());
-                } else {
-                    auto legacyPath = AssetPath::relative_to(path, source->get());
-                    auto supplied = assets->asset_exists(legacyPath);
-                    if (!supplied)
-                        return std::unexpected(std::move(supplied.error()));
-                    if (!*supplied)
-                        continue;
-                    auto bytes = assets->bytes(legacyPath);
-                    if (!bytes)
-                        return std::unexpected(std::move(bytes.error()));
-                    fingerprint =
-                        legacy_shader_source_fingerprint(std::string_view((*bytes)->span()));
-                }
-                auto expected = expectedValue.string_ref();
-                if (!expected)
-                    return std::unexpected(std::move(expected.error()));
-                if (expected->get() != Star::format("{:016x}", fingerprint))
-                    return std::unexpected(
-                        RendererException::
-                            format("Effect '{}' overrides legacy stage '{}'; port it to "
-                                   "effectShadersVulkan and update vulkanLegacySourceGuard",
-                                   name, stage));
-            }
-        }
-        StringMap<String> shaders;
-        for (auto const& [stage, value] : *shaderConfig) {
-            if (!value.is_type(Json::Type::String))
-                continue;
-            auto shader = sourceFor(value);
-            if (!shader)
-                return std::unexpected(std::move(shader.error()));
-            shaders[stage] = std::move(*shader);
-        }
-        return renderer->load_effect_config(name, *config, shaders);
-    };
     auto renderConfig = assets->json("/rendering/vulkan.config");
     if (!renderConfig)
         return std::unexpected(std::move(renderConfig.error()));
@@ -1427,7 +1281,11 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto config = *configResult;
-    auto surfaceEffects = surface_effects_(config->current_configuration());
+    auto settings = config->current_configuration();
+    auto strict = settings.get_bool("strictShaderCompatibility", false);
+    if (!strict)
+        return std::unexpected(std::move(strict.error()));
+    auto surfaceEffects = surface_effects_(settings);
     if (!surfaceEffects)
         return std::unexpected(std::move(surfaceEffects.error()));
     if (surfaceEffects->spriteMask) {
@@ -1454,22 +1312,26 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     auto loaded = renderer->load_config(*renderConfig);
     if (!loaded)
         return std::unexpected(std::move(loaded.error()));
-    if (auto world = loadEffectConfig("world", "", "", surfaceEffects->spriteMask); !world)
+    auto targets = renderConfig->get("frameBuffers");
+    if (!targets)
+        return std::unexpected(std::move(targets.error()));
+    EffectLoader loader(*assets, *renderer, logger(), *targets, *strict);
+    if (auto world = loader.load_core("world", "", "", surfaceEffects->spriteMask); !world)
         return world;
     if (surfaceEffects->spriteMask) {
-        if (auto mask = loadEffectConfig("waterSpriteMask"); !mask)
+        if (auto mask = loader.load_core("waterSpriteMask"); !mask)
             return mask;
     }
     if (surfaceEffects->water) {
-        if (auto reflection = loadEffectConfig("worldReflection", "world", "waterReflection", true);
+        if (auto reflection = loader.load_core("worldReflection", "world", "waterReflection", true);
             !reflection)
             return reflection;
         for (auto const& target :
              std::array<String, 3>{"waterScene", "waterSurface", "waterReflection"}) {
-            if (auto copy = loadEffectConfig(target + "Copy", "surface_copy", target); !copy)
+            if (auto copy = loader.load_core(target + "Copy", "surface_copy", target); !copy)
                 return copy;
         }
-        if (auto surface = loadEffectConfig("water"); !surface)
+        if (auto surface = loader.load_core("water"); !surface)
             return surface;
     }
     auto groupsConfig = config->get(POST_PROCESS_GROUPS_ROOT);
@@ -1520,11 +1382,6 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         auto effects = layer.get("effects").and_then(json_to_string_list);
         if (!effects)
             return std::unexpected(std::move(effects.error()));
-        for (auto& effect : *effects) {
-            auto loadedEffect = loadEffectConfig(effect);
-            if (!loadedEffect)
-                return std::unexpected(std::move(loadedEffect.error()));
-        }
         std::optional<std::reference_wrapper<PostProcessGroup>> group;
         auto groupName = layer.opt_string("group");
         if (!groupName)
@@ -1543,6 +1400,11 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
             if (!added)
                 return std::unexpected(std::move(added.error()));
         }
+        auto available = loader.load_layer(*effects, *label ? **label : String("<unnamed>"));
+        if (!available)
+            return std::unexpected(std::move(available.error()));
+        if (!*available)
+            effects->clear();
         auto passes = layer.get_uint("passes", 1);
         if (!passes)
             return std::unexpected(std::move(passes.error()));
@@ -1554,8 +1416,9 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
                                                       .group = group,
                                                       .worldEmission = *worldEmission});
     }
-    if (auto loadedInterface = loadEffectConfig("interface"); !loadedInterface)
+    if (auto loadedInterface = loader.load_core("interface"); !loadedInterface)
         return loadedInterface;
+    shaderFallback_ = loader.degraded();
     loadedSurfaceEffects_ = *surfaceEffects;
     renderPublication_ = root_->assets_generation();
     return {};

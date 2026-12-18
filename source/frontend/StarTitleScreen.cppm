@@ -98,7 +98,7 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     render_init(std::shared_ptr<Renderer> renderer);
 
-    [[nodiscard]] std::expected<void, StarException> render(float interpolation);
+    [[nodiscard]] std::expected<void, StarException> render(float interpolation, bool shaderFallback);
 
     [[nodiscard]] std::expected<bool, StarException> handle_input_event(InputEvent const& event);
     [[nodiscard]] std::expected<void, StarException> update(float dt);

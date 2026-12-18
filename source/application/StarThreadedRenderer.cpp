@@ -746,9 +746,12 @@ std::expected<void, StarException> ThreadedRenderer::load_config(Json const& con
     auto result = state_->barrier();
     // Config reload is an ordered, quiescent boundary for stale effect-upload
     // caches. Do not shrink streaming storage during ordinary frames.
-    if (result)
+    if (result) {
+        state_->knownEffects.clear();
+        state_->knownEffects["internal"] = true;
         for (auto& slot : state_->slots)
             slot.effectImages.clear();
+    }
     return result;
 }
 std::expected<void, StarException>

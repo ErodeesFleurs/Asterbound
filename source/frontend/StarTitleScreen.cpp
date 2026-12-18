@@ -403,7 +403,7 @@ std::expected<void, StarException> TitleScreen::render_init(std::shared_ptr<Rend
     return {};
 }
 
-std::expected<void, StarException> TitleScreen::render(float interpolation) {
+std::expected<void, StarException> TitleScreen::render(float interpolation, bool shaderFallback) {
     float pixelRatio = guiContext_.interface_scale();
     auto windowSize = guiContext_.window_size();
     if (!windowSize)
@@ -436,7 +436,10 @@ std::expected<void, StarException> TitleScreen::render(float interpolation) {
         (*canvas)->set_size(Vec2I(*interfaceSize));
     }
     if (auto r = recover_lua_script_error(
-            scriptComponent_->invoke("render", JsonObject{{"interfaceScale", interface_scale_()}}));
+            scriptComponent_->invoke("render", JsonObject{{"interfaceScale", interface_scale_()},
+                                                          {"shaderFallback",
+                                                           shaderFallback &&
+                                                               titleState_ == TitleState::Main}}));
         !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = renderer_->flush(); !r)

@@ -876,48 +876,10 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         if (!registered)
             return std::unexpected(std::move(registered.error()));
 
-        registered =
-            callbacks
-                .register_callback("sourceBytes",
-                                   [this](String const& sourcePath, String const& path)
-                                       -> std::expected<String, StarException> {
-                                       AssetReadScope::record(path);
-                                       // This may name a shadowed or erased file, not the VFS winner.
-                                       AssetReadScope::record_sources();
-                                       auto source = assetSourcePaths_.find_right_ref(sourcePath);
-                                       if (!source)
-                                           return std::unexpected(
-                                               AssetException::format("Cannot read asset '{}' from "
-                                                                      "unknown asset source '{}'",
-                                                                      path, sourcePath));
-                                       // DirectoryAssetSource::read also accepts unindexed filesystem-relative paths.
-                                       // Only expose paths actually enumerated by this provider, including shadowed assets.
-                                       if (!source->get()->contains(path))
-                                           return std::unexpected(
-                                               AssetException::
-                                                   format("Asset '{}' is not indexed in {}", path,
-                                                          source_diagnostic(*source->get(),
-                                                                            std::cref(
-                                                                                sourcePath))));
-                                       auto data = source->get()->read(path);
-                                       if (!data) {
-                                           auto provider = source_diagnostic(*source->get(),
-                                                                             std::cref(sourcePath));
-                                           auto error =
-                                               std::move(data.error())
-                                                   .with_context(
-                                                       Star::format("Reading asset '{}' from {}",
-                                                                    path, provider));
-                                           auto summary = *error.diagnostic_summary();
-                                           summary.kind = ExceptionSummaryKind::Resource;
-                                           summary.asset = path.utf8();
-                                           summary.assetProvider = std::move(provider);
-                                           summary.operation = "Reading source asset bytes";
-                                           return std::unexpected(
-                                               std::move(error).with_summary(std::move(summary)));
-                                       }
-                                       return String(std::string_view(data->begin(), data->end()));
-                                   });
+        registered = callbacks.register_callback("sourceBytes", [this](String const& sourcePath,
+                                                                       String const& path) {
+            return source_bytes(sourcePath, path);
+        });
         if (!registered)
             return std::unexpected(std::move(registered.error()));
 
@@ -2050,6 +2012,35 @@ Assets::asset_source_path_for_name(String const& name) const& {
     if (source != assetSourcePathsByName_.end())
         return source->second;
     return {};
+}
+
+std::expected<String, StarException> Assets::source_bytes(String const& sourcePath,
+                                                          String const& path) const {
+    AssetReadScope::record(path);
+    AssetReadScope::record_sources();
+    auto source = assetSourcePaths_.find_right_ref(sourcePath);
+    if (!source)
+        return std::unexpected(
+            AssetException::format("Cannot read asset '{}' from unknown asset source '{}'", path,
+                                   sourcePath));
+    // DirectoryAssetSource::read also accepts unindexed filesystem-relative paths.
+    if (!source->get()->contains(path))
+        return std::unexpected(
+            AssetException::format("Asset '{}' is not indexed in {}", path,
+                                   source_diagnostic(*source->get(), std::cref(sourcePath))));
+    auto data = source->get()->read(path);
+    if (!data) {
+        auto provider = source_diagnostic(*source->get(), std::cref(sourcePath));
+        auto error = std::move(data.error())
+                         .with_context(Star::format("Reading asset '{}' from {}", path, provider));
+        auto summary = *error.diagnostic_summary();
+        summary.kind = ExceptionSummaryKind::Resource;
+        summary.asset = path.utf8();
+        summary.assetProvider = std::move(provider);
+        summary.operation = "Reading source asset bytes";
+        return std::unexpected(std::move(error).with_summary(std::move(summary)));
+    }
+    return String(std::string_view(data->begin(), data->end()));
 }
 
 ByteArray Assets::digest() const {

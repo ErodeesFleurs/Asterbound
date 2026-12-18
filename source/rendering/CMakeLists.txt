@@ -5,6 +5,7 @@ target_sources (star_rendering_module_interfaces PUBLIC FILE_SET CXX_MODULES FIL
     StarFontTextureGroup.cppm
     StarDrawablePainter.cppm
     StarTextPainter.cppm
+    StarEffectLoader.cppm
     StarEnvironmentPainter.cppm
     StarTilePainter.cppm
     StarWorldPainter.cppm
@@ -25,6 +26,7 @@ add_library (star_rendering_modules STATIC
     StarFontTextureGroup.cpp
     StarDrawablePainter.cpp
     StarTextPainter.cpp
+    StarEffectLoader.cpp
     StarEnvironmentPainter.cpp
     StarTilePainter.cpp
     StarWorldPainter.cpp

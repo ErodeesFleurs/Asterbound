@@ -29,6 +29,7 @@ import star.string;
 import star.image;
 import star.texture_atlas;
 import star.vector;
+import star.version;
 import star.rect;
 import star.matrix3;
 import star.color;
@@ -40,6 +41,7 @@ import star.drawable;
 import star.drawable_painter;
 import star.entity_rendering_types;
 import star.environment_painter;
+import star.effect_loader;
 import star.game_types;
 import star.line;
 import star.list;
@@ -961,6 +963,16 @@ public:
         checked(File::write_file(String(text), File::relative_to(overlay_, name)));
     }
 
+    void write_effect(std::string_view name, std::string_view text) const {
+        auto path = File::relative_to(overlay_, "rendering/effects/" + std::string(name));
+        checked(File::create_directories(File::dir_name(path)));
+        checked(File::write_file(String(text), path));
+    }
+
+    String const& directory() const {
+        return overlay_;
+    }
+
     void write_png(Logger& logger, std::string_view name, Image const& image) const {
         Buffer png;
         checked(image.write_png(logger, png));
@@ -974,9 +986,11 @@ public:
                            File::relative_to(overlay_, "mono.woff2")));
     }
 
-    auto open_root(ResourceBudget budget = {}) const {
+    auto open_root(ResourceBudget budget = {}, String const& base = {}) const {
         Root::Settings settings{};
-        settings.assetSources = {overlay_};
+        if (!base.empty())
+            settings.assetSources.push_back(base);
+        settings.assetSources.push_back(overlay_);
         settings.assetsSettings.budget = budget;
         settings.assetsSettings.assetTimeToLive = 600;
         settings.assetsSettings.allowRemoteAssets = false;
@@ -989,6 +1003,102 @@ private:
     String directory_;
     String overlay_;
 };
+
+TEST_F(VulkanRendererRegression, ShaderFallbackUsesUnshadowedStagesAndLibraries) {
+    TileTestAssets base, mod;
+    base.write_asset("_metadata", std::format(R"({{"name":"asterbound_base","version":"{}"}})",
+                                              BUNDLED_ASSETS_VERSION));
+    mod.write_asset("_metadata", R"({"name":"legacy_fx"})");
+    for (auto file :
+         {"world.config", "vulkan/world.vert", "vulkan/world.frag", "vulkan/surface_receiver.glsl"})
+        base.write_effect(file, bundled_shader(String(std::string_view(file))).utf8());
+    mod.write_effect("world.frag", "#version 140\nvoid main(){}");
+    mod.write_effect("vulkan/world.vert", "shadowed vertex");
+    mod.write_effect("vulkan/surface_receiver.glsl", "shadowed library");
+    auto root = mod.open_root({}, base.directory());
+    auto assets = checked(root->assets());
+    auto config =
+        json(R"({"frameBuffers":{"main":{},"waterReflection":{},"waterSpriteOcclusion":{}}})");
+    checked(renderer->load_config(config));
+    auto buffers = checked(config.get("frameBuffers"));
+    EffectLoader strict(*assets, *renderer, logger, buffers, true);
+    auto failure = strict.load_core("world");
+    ASSERT_FALSE(failure);
+    EXPECT_TRUE(failure.error().is<ShaderIncompatible>());
+    EXPECT_NE(failure.error().what().find("legacy_fx"), std::string::npos);
+    EXPECT_NE(failure.error().what().find("world.frag"), std::string::npos);
+    EffectLoader loader(*assets, *renderer, logger, buffers, false);
+    checked(loader.load_core("world", "", "", true));
+    checked(loader.load_core("worldReflection", "world", "waterReflection", true));
+    EXPECT_TRUE(loader.degraded());
+    EXPECT_TRUE(renderer->can_cull_surface_passes(false));
+    EXPECT_TRUE(checked(renderer->switch_effect_config("worldReflection")));
+    EXPECT_TRUE(checked(renderer->switch_effect_config("world")));
+
+    mod.write_effect("world.config", R"({"effectShaders":{"fragment":"world.frag"},
+        "effectParameters":{"invalid":{"uniform":"data[3]"}}})");
+    checked(root->hot_reload());
+    auto replaced = checked(root->assets());
+    EffectLoader overrideLoader(*replaced, *renderer, logger, buffers, false);
+    checked(overrideLoader.load_core("world"));
+    EXPECT_TRUE(overrideLoader.degraded());
+    base.write_effect("vulkan/world.vert", "damaged bundled vertex");
+    checked(root->hot_reload());
+    auto damaged = checked(root->assets());
+    EffectLoader broken(*damaged, *renderer, logger, buffers, false);
+    EXPECT_FALSE(broken.load_core("world"));
+}
+
+TEST_F(VulkanRendererRegression, ShaderFallbackIsolatesDependentLayersAndRetriesOnReload) {
+    TileTestAssets mod;
+    mod.write_effect("pass.vert", gVkVertex);
+    mod.write_effect("pass.frag",
+                     "#version 450\nlayout(location=0) out vec4 c;void main(){c=vec4(1);}");
+    constexpr auto VALID = R"({"frameBuffer":"first",
+        "effectParameters":{"amount":{"uniform":"amount","type":"float","scriptable":true,"default":1.0}},
+        "effectShadersVulkan":{"vertex":"pass.vert","fragment":"pass.frag"}})";
+    mod.write_effect("source.config",
+                     R"({"frameBuffer":"first","effectShaders":{"vertex":"legacy.vert"}})");
+    mod.write_effect("middle.config", R"({"frameBuffer":"next","blitFrameBuffer":"first",
+        "effectShadersVulkan":{"vertex":"pass.vert","fragment":"pass.frag"}})");
+    mod.write_effect("final.config", R"({"frameBuffer":"main",
+        "frameBufferTextures":[{"framebuffer":"next","texture":"scene"}],
+        "effectTextures":{"scene":{"textureUniform":"scene"}},
+        "effectShadersVulkan":{"vertex":"pass.vert","fragment":"pass.frag"}})");
+    mod.write_effect("independent.config", R"({"frameBuffer":"main","blitFrameBuffer":"main",
+        "effectShadersVulkan":{"vertex":"pass.vert","fragment":"pass.frag"}})");
+    mod.write_effect("bad.config", R"({"effectShadersVulkan":{"vertex":"pass.vert",
+        "fragment":"#version 450\nnot valid GLSL"}})");
+    auto root = mod.open_root();
+    auto config = json(R"({"frameBuffers":{"main":{},"first":{},"next":{}}})");
+    auto buffers = checked(config.get("frameBuffers"));
+    MainThreadDispatcher dispatcher;
+    ThreadedRenderer frontend(renderer, dispatcher);
+    auto reload = [&](bool expected) {
+        auto assets = checked(root->assets());
+        checked(frontend.load_config(config));
+        EffectLoader loader(*assets, frontend, logger, buffers, false);
+        EXPECT_EQ(checked(loader.load_layer({"source"}, "producer")), expected);
+        EXPECT_EQ(checked(loader.load_layer({"middle"}, "blit")), expected);
+        EXPECT_EQ(checked(loader.load_layer({"final"}, "composite")), expected);
+        EXPECT_TRUE(checked(loader.load_layer({"independent"}, "unrelated")));
+        EXPECT_EQ(loader.degraded(), !expected);
+        EXPECT_EQ(checked(frontend.switch_effect_config("final")), expected);
+        EXPECT_EQ(frontend.get_effect_scriptable_parameter("source", "amount").has_value(),
+                  expected);
+        EXPECT_TRUE(checked(frontend.switch_effect_config("independent")));
+        EXPECT_FALSE(checked(loader.load_layer({"bad", "source"}, "broken chain")));
+        EXPECT_FALSE(checked(loader.load_layer({"middle"}, "lost producer")));
+        EXPECT_TRUE(checked(loader.load_layer({"independent"}, "still available")));
+    };
+    reload(false);
+    mod.write_effect("source.config", VALID);
+    checked(root->hot_reload());
+    reload(true);
+    mod.write_effect("source.config", R"({"frameBuffer":"first","effectShaders":{}})");
+    checked(root->hot_reload());
+    reload(false);
+}
 
 TEST_F(VulkanRendererRegression, AssetTextureAliasesExpireTogetherAndReloadBeforeCleanup) {
     TileTestAssets assets;

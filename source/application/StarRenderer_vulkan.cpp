@@ -1645,7 +1645,7 @@ compile_shader(std::shared_ptr<Device> const& device, String const& name, String
     auto lineEnd = text.find('\n');
     if (!text.starts_with("#version 450") || lineEnd == std::string_view::npos)
         return std::unexpected(
-            RendererException::format("Vulkan shader '{}' must start with #version 450", name));
+            ShaderIncompatible::format("Vulkan shader '{}' must start with #version 450", name));
     auto insertion = lineEnd + 1;
     unsigned originalLine = 2;
     bool inComment = false;
@@ -1713,8 +1713,12 @@ compile_shader(std::shared_ptr<Device> const& device, String const& name, String
     if (!compiler.result)
         return std::unexpected(
             RendererException::format("shaderc returned no result for '{}'", name));
-    if (shaderc_result_get_compilation_status(compiler.result) !=
-        shaderc_compilation_status_success)
+    auto status = shaderc_result_get_compilation_status(compiler.result);
+    if (status == shaderc_compilation_status_compilation_error)
+        return std::unexpected(
+            ShaderIncompatible::format("Vulkan shader '{}': {}", name,
+                                       shaderc_result_get_error_message(compiler.result)));
+    if (status != shaderc_compilation_status_success)
         return std::unexpected(
             RendererException::format("Vulkan shader '{}': {}", name,
                                       shaderc_result_get_error_message(compiler.result)));
@@ -1744,9 +1748,9 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
     auto vertexSource = shaders.find_ref("vertex"), fragmentSource = shaders.find_ref("fragment");
     if (!vertexSource || !fragmentSource)
         return std::unexpected(
-            RendererException::format("Vulkan effect '{}' requires explicit vertex and fragment "
-                                      "shaders in effectShadersVulkan",
-                                      name));
+            ShaderIncompatible::format("Vulkan effect '{}' requires explicit vertex and fragment "
+                                       "shaders in effectShadersVulkan",
+                                       name));
     auto effect = std::make_shared<Effect>();
     effect->device = device;
     effect->config = definition;
@@ -1797,7 +1801,7 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         JSON_REQUIRE(scriptable, value.get_bool("scriptable", false));
         if (!shader_identifier(*uniform) || !uniformNames.insert(*uniform).second)
             return std::unexpected(
-                RendererException::format("Invalid or duplicate Vulkan uniform '{}'", *uniform));
+                ShaderIncompatible::format("Invalid or duplicate Vulkan uniform '{}'", *uniform));
         parameter.uniform = *uniform;
         parameter.scriptable = *scriptable;
         parameter.offset = effect->uniformSize;
@@ -1815,7 +1819,7 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             parameter.type = 2;
         else
             return std::unexpected(
-                RendererException::format("Unrecognized Vulkan effect parameter type '{}'", *type));
+                ShaderIncompatible::format("Unrecognized Vulkan effect parameter type '{}'", *type));
         declarations += std::format("layout(offset={}) {} {};\n", effect->uniformSize, type->utf8(),
                                     uniform->utf8());
         effect->uniformSize += 16;
@@ -1841,8 +1845,8 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(*filteringName));
         if (!shader_identifier(*uniform) || !uniformNames.insert(*uniform).second)
             return std::unexpected(
-                RendererException::format("Invalid or duplicate Vulkan texture uniform '{}'",
-                                          *uniform));
+                ShaderIncompatible::format("Invalid or duplicate Vulkan texture uniform '{}'",
+                                           *uniform));
         texture.uniform = *uniform;
         texture.binding = binding++;
         texture.addressing = *addressing;
@@ -1850,7 +1854,7 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         if (*sizeUniform) {
             if (!shader_identifier(**sizeUniform) || !uniformNames.insert(**sizeUniform).second)
                 return std::unexpected(
-                    RendererException::
+                    ShaderIncompatible::
                         format("Invalid or duplicate Vulkan texture size uniform '{}'",
                                **sizeUniform));
             texture.sizeUniform = **sizeUniform;
@@ -1898,7 +1902,7 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
     for (auto const& [texture, framebuffer] : effect->inputs)
         if (!effect->textures.contains(texture))
             return std::unexpected(
-                RendererException::
+                ShaderIncompatible::
                     format("Vulkan effect '{}' framebuffer input '{}' has no effectTextures entry",
                            name, texture));
     auto vertex = compile_shader(device, name + ".vertex", vertexSource->get(), declarations,
@@ -2704,7 +2708,13 @@ Result<void> VulkanRenderer::set_resource_budget(ResourceBudget const& budget,
 }
 Result<void> VulkanRenderer::load_config(Json const& config) {
     RENDER_REQUIRE(state_->flush());
-    return state_->rebuild_targets(config);
+    RENDER_REQUIRE(state_->rebuild_targets(config));
+    // Unlike a resize, an asset reload replaces the entire set of effects.
+    std::erase_if(state_->effects, [](auto const& entry) {
+        return entry.first != "internal" && entry.first != "internalCopy" &&
+               entry.first != "internalOutput";
+    });
+    return {};
 }
 Result<void> VulkanRenderer::load_effect_config(String const& name, Json const& config,
                                                 StringMap<String> const& shaders) {

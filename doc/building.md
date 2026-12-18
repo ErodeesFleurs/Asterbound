@@ -299,14 +299,24 @@ require floating-point scene storage regardless of that legacy checkbox.
 `effectShadersVulkan` is the only executable shader map. The client compiles
 its vertex and fragment sources to SPIR-V through shaderc at startup and on
 asset reload. Existing Vulkan variants keep their names, paths and bindings.
-OpenGL-only effects must be ported; there is no automatic translation.
+There is no automatic OpenGL translation. If an effect is incompatible, the
+client restores essential effects from `asterbound_base` (including their
+configuration, stages and included libraries). It skips an incompatible
+post-process layer and subsequent layers that need its missing framebuffer
+outputs. Independent layers still run. Layer names and saved group preferences
+are retained; reloading assets retries the effects. The title screen indicates
+compatibility mode and the log identifies the affected assets and providers.
+
+Set `"strictShaderCompatibility": true` in `starbound.config` before starting
+the client to fail on the first incompatible effect instead. Device errors,
+allocation failures and failures loading the bundled fallback are always fatal.
 
 The bundled world and interface effects retain `effectShaders` paths **only
 as migration metadata**. The files at those retired paths are not shipped.
 If a mod supplies one of them (or inline source), `vulkanLegacySourceGuard`
 checks its final source against the recorded FNV-1a-64 fingerprint, treating
-CRLF as LF. A mismatch identifies the effect and stage instead of silently
-using a stale Vulkan shader. A dual-format mod that changes a guarded stage
+CRLF as LF. A mismatch triggers the same compatibility policy as a missing
+Vulkan variant. A dual-format mod that changes a guarded stage
 must supply its matching Vulkan variant and update the guard.
 
 Vulkan variant sources use GLSL 450. The engine supplies uniform and sampler

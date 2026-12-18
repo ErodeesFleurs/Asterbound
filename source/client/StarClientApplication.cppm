@@ -208,6 +208,7 @@ private:
     StringMap<PostProcessGroup> postProcessGroups_;
     List<PostProcessLayer> postProcessLayers_;
     bool worldEmissionRequested_ = false;
+    bool shaderFallback_ = false;
     StringMap<std::size_t> labelledPostProcessLayers_;
 
     // Valid if main app state == SinglePlayer

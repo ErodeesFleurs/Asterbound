@@ -23,6 +23,15 @@ struct RendererExceptionTag {
 };
 using RendererException = StarError<RendererExceptionTag, StarException>;
 
+// Only authored effect incompatibilities are recoverable. Never tag device,
+// allocation, synchronization or compiler infrastructure failures this way.
+struct ShaderIncompatibleTag {
+    static constexpr std::string_view name() {
+        return "ShaderIncompatible";
+    }
+};
+using ShaderIncompatible = StarError<ShaderIncompatibleTag, RendererException>;
+
 // The backend guarantees that the previously selected output is still usable.
 struct OutputPreferenceRejectedTag {
     static constexpr std::string_view name() {
@@ -286,6 +295,7 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException>
     set_resource_budget(ResourceBudget const& budget, std::shared_ptr<ResourceLedger> ledger) = 0;
 
+    // Begin a new effect generation. A failed reload must not expose old script parameters.
     [[nodiscard]] virtual std::expected<void, StarException> load_config(Json const& config) = 0;
 
     // Replaces this effect's shader configuration. Loading recompiles the
@@ -375,6 +385,7 @@ export module star.renderer;
 export namespace Star {
 using ::Star::RendererExceptionTag;
 using ::Star::RendererException;
+using ::Star::ShaderIncompatible;
 using ::Star::OutputPreferenceRejected;
 using ::Star::legacy_shader_source_fingerprint;
 using ::Star::Texture;
