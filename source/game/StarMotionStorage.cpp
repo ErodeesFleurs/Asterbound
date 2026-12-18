@@ -237,7 +237,7 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         }
         auto const& row = rows_[i];
         Vec2F velocity(vx[i], vy[i]);
-        auto acceleration = flights_[row.flight].state.acceleration;
+        auto acceleration = flightStates_[row.flight].acceleration;
         velocity += (velocity.normalized() * acceleration) * dt;
         unsigned steps = step_count(velocity, dt, limit[i]);
         if (!steps) {
@@ -325,7 +325,8 @@ void MotionStorage::bind_(EntityHandle handle, MotionRow& row,
     if (projectile) {
         auto& location = projectile->get().location_;
         index = static_cast<std::uint32_t>(flights_.size());
-        flights_.push_back({*projectile, std::get<ProjectileRow::State>(location), i});
+        flightStates_.push_back(std::get<ProjectileRow::State>(location));
+        flights_.push_back({*projectile, i});
         location.emplace<ProjectileRow::Bound>(ProjectileRow::Bound{*this, index});
     }
     auto const& local = std::get<MotionRow::Local>(row.location_);
@@ -363,6 +364,8 @@ void MotionStorage::track_(std::uint32_t i) {
     if (trackChanges_)
         word.changed |= bit;
     classify_(i);
+    if (revisions_[i].changed(MotionChange::Velocity))
+        word.velocity |= bit;
     auto const& row = rows_[i];
     if (row.owner.get().boundsDirty_) {
         word.bounds |= bit;
@@ -370,7 +373,7 @@ void MotionStorage::track_(std::uint32_t i) {
     }
     // Acceleration is fixed at projectile setup. Even an unchanged velocity
     // requires a fresh pending impulse on the next step.
-    if (row.flight != ABSENT && flights_[row.flight].state.acceleration != 0)
+    if (row.flight != ABSENT && flightStates_[row.flight].acceleration != 0)
         word.accelerated |= bit;
 }
 
@@ -383,14 +386,16 @@ void MotionStorage::detach_(std::uint32_t i) {
     auto& row = rows_[i].owner.get();
     if (auto index = rows_[i].flight; index != ABSENT) {
         auto& location = flights_[index].owner.get().location_;
-        location.emplace<ProjectileRow::State>(flights_[index].state);
+        location.emplace<ProjectileRow::State>(flightStates_[index]);
         if (index + 1 != flights_.size()) {
+            flightStates_[index] = flightStates_.back();
             flights_[index] = flights_.back();
             rows_[flights_[index].row].flight = index;
             auto& moved = flights_[index].owner.get().location_;
             std::get<ProjectileRow::Bound>(moved).index = index;
         }
         flights_.pop_back();
+        flightStates_.pop_back();
     }
     auto& local = row.location_.emplace<MotionRow::Local>();
     auto pop = [i](auto& column) {
@@ -411,6 +416,7 @@ void MotionStorage::detach_(std::uint32_t i) {
         auto keep = ~bit_(index);
         word.changed &= keep;
         word.bounds &= keep;
+        word.velocity &= keep;
         word.accelerated &= keep;
         word.flights &= keep;
         word.collision &= keep;

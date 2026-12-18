@@ -141,6 +141,7 @@ private:
         std::uint64_t collision = 0;
         std::uint64_t passive = 0;
         mutable std::uint64_t bounds = 0;
+        std::uint64_t velocity = 0;
     };
     std::vector<Activity> activity_;
     bool trackChanges_ = false;
@@ -152,11 +153,13 @@ private:
     mutable bool dirtyBounds_ = false;
     struct Flight {
         std::reference_wrapper<ProjectileRow> owner;
-        ProjectileRow::State state;
         std::uint32_t row;
         std::uint64_t consumedEpoch = 0;
     };
     std::vector<Flight> flights_;
+    // Indexed by dense flight, not motion row. Registration metadata is cold
+    // during lifetime, elapsed time and damage reads.
+    std::vector<ProjectileRow::State> flightStates_;
     std::uint64_t planEpoch_ = 0;
     // Only this value crosses the controller's callback boundary. Never borrow
     // a prediction across a world query that may grow or repack the storage.
@@ -245,6 +248,8 @@ public:
         if (!i || revisions_[*i].version != version)
             return false;
         revisions_[*i].mask &= ~std::to_underlying(consumed);
+        if (std::to_underlying(consumed) & std::to_underlying(MotionChange::Velocity))
+            activity_[*i / 64].velocity &= ~bit_(*i);
         return true;
     }
 };
@@ -254,7 +259,7 @@ auto& ProjectileRow::get(this Self& self) {
     if (self.location_.index() == 0)
         return std::get<State>(self.location_);
     auto const& link = std::get<Bound>(self.location_);
-    auto& state = link.storage.flights_[link.index].state;
+    auto& state = link.storage.flightStates_[link.index];
     if constexpr (std::is_const_v<Self>)
         return std::as_const(state);
     else
@@ -289,6 +294,8 @@ class MotionRow {
                 row.storage.activity_[row.index / 64].bounds |= MotionStorage::bit_(row.index);
                 row.storage.dirtyBounds_ = true;
             }
+            if (change == MotionChange::Velocity)
+                row.storage.activity_[row.index / 64].velocity |= MotionStorage::bit_(row.index);
             if (change == MotionChange::Physics)
                 row.storage.classify_(row.index);
             auto& revision = row.storage.revisions_[row.index];
@@ -349,7 +356,8 @@ class MotionRow {
         if (flight == MotionStorage::ABSENT)
             return false;
         auto& impulse = storage.flights_[flight];
-        if (impulse.state.acceleration == 0 || impulse.consumedEpoch == storage.planEpoch_)
+        if (storage.flightStates_[flight].acceleration == 0 ||
+            impulse.consumedEpoch == storage.planEpoch_)
             return false;
         impulse.consumedEpoch = storage.planEpoch_;
         auto& prediction = staged->get();

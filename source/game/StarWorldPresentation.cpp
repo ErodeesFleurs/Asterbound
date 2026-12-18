@@ -237,8 +237,8 @@ std::expected<void, StarException> WorldClient::WorldPresentation::begin_update(
     if (parallaxFadeTimer.ready() && nextParallax_)
         currentParallax_ = std::move(nextParallax_);
     return entities.for_each_live(
-        [&](EntityHandle handle, std::shared_ptr<Entity> const& entity)
-            -> std::expected<void, StarException> {
+        [&](EntityHandle handle,
+            std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
             auto entry = entities.registry().ensure<EntityPresentation>(handle);
             if (!entry)
                 return std::unexpected(std::move(entry.error()));
@@ -254,9 +254,11 @@ std::expected<void, StarException> WorldClient::WorldPresentation::begin_update(
 std::expected<void, StarException>
 WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry const& geometry,
                                               float dt) {
+    auto& registry = entities.registry();
+    registry.refresh_speeds<EntityPresentation, &EntityPresentation::speed>();
     return entities.for_each_live(
-        [&](EntityHandle handle, std::shared_ptr<Entity> const& entity)
-            -> std::expected<void, StarException> {
+        [&](EntityHandle handle,
+            std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
             auto entry = entities.registry().ensure<EntityPresentation>(handle);
             if (!entry)
                 return std::unexpected(std::move(entry.error()));
@@ -265,18 +267,8 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
                 // Script-authored setPosition/translate may be continuous movement.
                 // Only unusually large unmarked corrections snap; high-speed entities
                 // retain an allowance derived from their actual velocity.
-                float continuityDistance = 8.0f;
-                auto& registry = entities.registry();
-                auto const& motion = registry.motion();
-                if (auto i = motion.index(handle)) {
-                    auto revision = motion.revisions()[*i];
-                    if (revision.changed(MotionChange::Velocity)) {
-                        state.speed = Vec2F(motion.column<MotionScalar::Vx>()[*i],
-                                            motion.column<MotionScalar::Vy>()[*i]).magnitude();
-                        registry.acknowledge_motion(handle, revision.version, MotionChange::Velocity);
-                    }
-                    continuityDistance = std::max(continuityDistance, 4.0f * dt * state.speed);
-                }
+                // Non-mobile registrations retain the default zero speed.
+                float continuityDistance = std::max(8.0f, 4.0f * dt * state.speed);
                 if (!state.position.finish(entity->position(), geometry, continuityDistance)) {
                     entity->reset_presentation();
                     state.epoch = entity->presentation_epoch();
@@ -289,7 +281,8 @@ WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry
 
 WorldClient::EntityRenderSample
 WorldClient::WorldPresentation::sample(WorldGeometry const& geometry, EntityMap const& entities,
-                                       Entity const& entity, PresentationContext presentation) const {
+                                       Entity const& entity,
+                                       PresentationContext presentation) const {
     auto handle = entities.handle(entity.entity_id());
     if (auto entry = entities.registry().get<EntityPresentation>(handle)) {
         auto const& state = entry->get();
@@ -315,7 +308,8 @@ WorldClient::EntityRenderSample WorldClient::sample_entity(Entity const& entity,
                                                            PresentationContext presentation) const {
     if (!worldState_.entities)
         return {presentation.current(), {}};
-    return presentation_.sample(worldState_.geometry(), *worldState_.entities, entity, presentation);
+    return presentation_.sample(worldState_.geometry(), *worldState_.entities, entity,
+                                presentation);
 }
 
 void WorldClient::reset_presentation() {
@@ -502,69 +496,69 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
     std::shared_ptr<VisitableWorldParameters const> const& directives) {
     // Entity events are born at this completed tick's state. Unlike weather,
     // they must not integrate/age for the timestep that produced their birth.
-    return worldState_.entities->for_each_live([&](EntityHandle handle, auto const& entity)
-                                                   -> std::expected<void, StarException> {
-        // The removal path performs the final live-event drain before destroy().
-        // Collectors may synthesize effects, so a queued death must not run both.
-        if (std::ranges::contains(toRemove, handle))
-            return {};
-        // Offscreen entities still emit once per tick. Startup-hidden entities
-        // consume their queues without exposing effects before their spawn.
-        bool hidden = presentation_.hidden.contains(entity->entity_id());
-        // Collection can re-enter the world. Never lend a movable dense row to a callback.
-        List<std::shared_ptr<AudioInstance>> loops;
-        NullRenderCallback hiddenEvents(std::ref(loops));
-        presentation_.eventSink.clear();
-        auto collected = entity->collect_render_events(
-            hidden ? static_cast<RenderCallback&>(hiddenEvents)
-                   : static_cast<RenderCallback&>(presentation_.eventSink));
-        auto& registry = worldState_.entities->registry();
-        if (hidden && !loops.empty() && registry.contains(handle)) {
-            auto pending = registry.ensure<HiddenEntityAudio>(handle);
-            if (!pending)
-                return std::unexpected(std::move(pending.error()));
-            auto& stored = pending->get().loops;
-            if (stored.empty())
-                stored = std::move(loops);
-            else
-                stored.append_range(std::move(loops));
-        }
-        auto publish = [&]() -> std::expected<void, StarException> {
-            if (hidden)
+    return worldState_.entities->for_each_live(
+        [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
+            // The removal path performs the final live-event drain before destroy().
+            // Collectors may synthesize effects, so a queued death must not run both.
+            if (std::ranges::contains(toRemove, handle))
                 return {};
-            if (auto pending = registry.get<HiddenEntityAudio>(handle)) {
-                loops = std::move(pending->get().loops);
-                if (auto erased = registry.erase<HiddenEntityAudio>(handle); !erased)
-                    return erased;
+            // Offscreen entities still emit once per tick. Startup-hidden entities
+            // consume their queues without exposing effects before their spawn.
+            bool hidden = presentation_.hidden.contains(entity->entity_id());
+            // Collection can re-enter the world. Never lend a movable dense row to a callback.
+            List<std::shared_ptr<AudioInstance>> loops;
+            NullRenderCallback hiddenEvents(std::ref(loops));
+            presentation_.eventSink.clear();
+            auto collected = entity->collect_render_events(
+                hidden ? static_cast<RenderCallback&>(hiddenEvents)
+                       : static_cast<RenderCallback&>(presentation_.eventSink));
+            auto& registry = worldState_.entities->registry();
+            if (hidden && !loops.empty() && registry.contains(handle)) {
+                auto pending = registry.ensure<HiddenEntityAudio>(handle);
+                if (!pending)
+                    return std::unexpected(std::move(pending.error()));
+                auto& stored = pending->get().loops;
+                if (stored.empty())
+                    stored = std::move(loops);
+                else
+                    stored.append_range(std::move(loops));
             }
-            for (auto& audio : loops)
-                if (!audio->finished())
-                    presentation_.samples.push_back(std::move(audio));
-            presentation_.publish_events(presentation_.eventSink,
-                                         select_directive(directives, entity->entity_id()));
-            return {};
-        };
-        if (!collected && entity->entity_type() == EntityType::Projectile) {
-            if (auto published = publish(); !published)
-                return published;
-            if (entity->is_master())
-                return std::unexpected(std::move(collected.error()));
-            return report_projectile_effect_failure_(entity->entity_id(), collected.error());
-        }
-        if (!collected) {
-            if (entity->is_master())
-                return std::unexpected(std::move(collected.error()));
-            auto issue = Star::print_exception(collected.error(), true);
-            if (!entityExceptionsLogged_.insert(hash_of(issue)).second)
-                issue = collected.error().what();
-            auto logged = services().logger.error("WorldClient: Exception caught collecting "
-                                                  "entity {} presentation events: {}",
-                                                  entity->entity_id(), issue);
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
-        }
-        return publish();
-    });
+            auto publish = [&]() -> std::expected<void, StarException> {
+                if (hidden)
+                    return {};
+                if (auto pending = registry.get<HiddenEntityAudio>(handle)) {
+                    loops = std::move(pending->get().loops);
+                    if (auto erased = registry.erase<HiddenEntityAudio>(handle); !erased)
+                        return erased;
+                }
+                for (auto& audio : loops)
+                    if (!audio->finished())
+                        presentation_.samples.push_back(std::move(audio));
+                presentation_.publish_events(presentation_.eventSink,
+                                             select_directive(directives, entity->entity_id()));
+                return {};
+            };
+            if (!collected && entity->entity_type() == EntityType::Projectile) {
+                if (auto published = publish(); !published)
+                    return published;
+                if (entity->is_master())
+                    return std::unexpected(std::move(collected.error()));
+                return report_projectile_effect_failure_(entity->entity_id(), collected.error());
+            }
+            if (!collected) {
+                if (entity->is_master())
+                    return std::unexpected(std::move(collected.error()));
+                auto issue = Star::print_exception(collected.error(), true);
+                if (!entityExceptionsLogged_.insert(hash_of(issue)).second)
+                    issue = collected.error().what();
+                auto logged = services().logger.error("WorldClient: Exception caught collecting "
+                                                      "entity {} presentation events: {}",
+                                                      entity->entity_id(), issue);
+                if (!logged)
+                    return std::unexpected(std::move(logged.error()));
+            }
+            return publish();
+        });
 }
 
 std::expected<void, StarException>

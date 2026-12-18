@@ -643,10 +643,28 @@ const GameTestRegistration COASTING_FLIGHTS(
             body.set_rotation(0);
             body.set_collision_poly(PolyF(RectF(-1, -1, float(i), 2)));
         }
+        struct Display {
+            float speed = 0;
+        };
+        auto& registry = map.registry();
+        auto last = map.handle(shots.back()->entity_id());
+        auto adjacent = map.handle(shots[first + 64]->entity_id());
+        ASSERT_TRUE(registry.ensure<Display>(last));
+        registry.refresh_speeds<Display, &Display::speed>();
+        shots.back()->movement_controller().set_velocity({3, 4});
+        shots[first + 64]->movement_controller().set_velocity({0, 2});
         ASSERT_TRUE(map.remove_entity(shots[first + 63]->entity_id()));
         auto right = motion.column<MotionScalar::Right>();
         EXPECT_EQ(right[63], float(shots.size() - 1));
         EXPECT_EQ(right[64], float(first + 64));
+        registry.refresh_speeds<Display, &Display::speed>();
+        EXPECT_FLOAT_EQ(registry.get<Display>(last)->get().speed, 5);
+        EXPECT_TRUE(motion.revisions()[64].changed(MotionChange::Velocity));
+        ASSERT_TRUE(registry.ensure<Display>(adjacent));
+        registry.refresh_speeds<Display, &Display::speed>();
+        EXPECT_FLOAT_EQ(registry.get<Display>(adjacent)->get().speed, 2);
+        EXPECT_FALSE(motion.revisions()[63].changed(MotionChange::Velocity));
+        EXPECT_FALSE(motion.revisions()[64].changed(MotionChange::Velocity));
     });
 
 const GameTestRegistration PROJECTILE_FLIGHT_BATCH(

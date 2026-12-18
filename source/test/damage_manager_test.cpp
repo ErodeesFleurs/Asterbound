@@ -205,6 +205,19 @@ const GameTestRegistration COMPONENT_BATCH(
         auto replacement = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
         ASSERT_TRUE(replacement->init(**world, 2, EntityMode::Master));
         EntityCommands pending(registry);
+        pending.attach(c, 3L);
+        pending.attach(a, 1L);
+        ASSERT_TRUE(pending.flush());
+        std::vector<EntityId> joined;
+        registry.each<int, long>([&](EntityHandle handle, int& value, long const& input) {
+            EXPECT_EQ(value, input * 10);
+            joined.push_back(handle.id);
+            pending.erase<long>(handle);
+            EXPECT_FALSE(pending.flush());
+        });
+        EXPECT_EQ(joined, (std::vector<EntityId>{1, 3}));
+        ASSERT_TRUE(pending.flush());
+        EXPECT_FALSE(registry.get<long>(c));
         std::vector<EntityId> visited;
         registry.each<int>([&](EntityHandle handle, int& value) {
             visited.push_back(handle.id);
@@ -239,7 +252,7 @@ const GameTestRegistration COMPONENT_BATCH(
                     EXPECT_FALSE(pending.flush());
                     return remove(id);
                 });
-                pending.create(replacement, create); // duplicate registration
+                pending.create(replacement, create);  // duplicate registration
                 pending.destroy(map.handle(2), remove);
                 return std::unexpected(StarException("end visit"));
             });
@@ -284,21 +297,23 @@ const GameTestRegistration ENTITY_NESTED_BORROW(
             [&](EntityHandle handle, auto const& current) -> std::expected<void, StarException> {
                 ++outer;
                 EXPECT_EQ(handle.id, 1);
-                auto visited = map.for_each_entity(
-                    RectF(1020, 1020, 1028, 1028),
-                    [&](auto const& borrowed) -> std::expected<void, StarException> {
-                        ++inner;
-                        for (auto removed : {handle, second}) {
-                            auto owner = map.remove_entity(removed);
-                            if (!owner)
-                                return std::unexpected(StarException("missing registration"));
-                            if (auto result = owner->uninit(); !result)
-                                return result;
-                        }
-                        EXPECT_FALSE(first.expired());
-                        EXPECT_EQ(borrowed->entity_id(), NULL_ENTITY_ID);
-                        return insert(2);
-                    });
+                auto visited =
+                    map.for_each_entity(RectF(1020, 1020, 1028, 1028),
+                                        [&](auto const& borrowed)
+                                            -> std::expected<void, StarException> {
+                                            ++inner;
+                                            for (auto removed : {handle, second}) {
+                                                auto owner = map.remove_entity(removed);
+                                                if (!owner)
+                                                    return std::unexpected(
+                                                        StarException("missing registration"));
+                                                if (auto result = owner->uninit(); !result)
+                                                    return result;
+                                            }
+                                            EXPECT_FALSE(first.expired());
+                                            EXPECT_EQ(borrowed->entity_id(), NULL_ENTITY_ID);
+                                            return insert(2);
+                                        });
                 if (!visited)
                     return visited;
                 EXPECT_FALSE(first.expired());
@@ -306,7 +321,8 @@ const GameTestRegistration ENTITY_NESTED_BORROW(
                 EXPECT_FALSE(map.contains(second));
                 EXPECT_TRUE(map.contains(map.handle(2)));
                 return {};
-            }, [](auto const& a, auto const& b) { return a->entity_id() < b->entity_id(); });
+            },
+            [](auto const& a, auto const& b) { return a->entity_id() < b->entity_id(); });
         ASSERT_TRUE(updated) << updated.error().what();
         EXPECT_EQ(inner, 1);
         EXPECT_EQ(outer, 1);
@@ -364,20 +380,20 @@ const GameTestRegistration LIVE_SCAN_ORDER(
         ASSERT_EQ(observed, initial);
         auto retired = initial.back();
         observed.clear();
-        ASSERT_TRUE(map.for_each_live([&](EntityHandle h, auto const&)
-                                          -> std::expected<void, StarException> {
-            observed.push_back(h);
-            if (observed.size() != 1)
-                return {};
-            auto removed = map.remove_entity(retired);
-            if (!removed)
-                return std::unexpected(StarException("Lost pending registration"));
-            if (auto closed = removed->uninit(); !closed)
-                return closed;
-            if (auto added = insert(retired.id); !added)
-                return added;
-            return map.for_each_live(record(nested));
-        }));
+        ASSERT_TRUE(map.for_each_live(
+            [&](EntityHandle h, auto const&) -> std::expected<void, StarException> {
+                observed.push_back(h);
+                if (observed.size() != 1)
+                    return {};
+                auto removed = map.remove_entity(retired);
+                if (!removed)
+                    return std::unexpected(StarException("Lost pending registration"));
+                if (auto closed = removed->uninit(); !closed)
+                    return closed;
+                if (auto added = insert(retired.id); !added)
+                    return added;
+                return map.for_each_live(record(nested));
+            }));
         initial.pop_back();
         EXPECT_EQ(observed, initial);
         auto current = order();
@@ -432,7 +448,7 @@ const GameTestRegistration ORDERED_BOUNDS_REFRESH(
         mover->center[1] = 0x1p40f;  // Outside the sector coordinate range.
         EXPECT_FALSE(map.update_by_type({}));
         probe(2047, true);
-        EXPECT_FALSE(map.update_by_type({})); // Failed input cannot become the cached box.
+        EXPECT_FALSE(map.update_by_type({}));  // Failed input cannot become the cached box.
         mover->center = {15, 1024};
         ASSERT_TRUE(map.update_by_type({}));
         probe(2047, false);
@@ -468,11 +484,12 @@ const GameTestRegistration MOVING_PERCEPTION(
             for (auto const& actor : *all)
                 if (std::ranges::find(ids, actor->entity_id()) != ids.end())
                     expected.push_back(actor->entity_id());
-            auto hits = map.entity_query(bounds, [&](auto const& actor)
-                                                    -> std::expected<bool, StarException> {
-                visited.push_back(actor->entity_id());
-                return false;
-            });
+            auto hits =
+                map.entity_query(bounds,
+                                 [&](auto const& actor) -> std::expected<bool, StarException> {
+                                     visited.push_back(actor->entity_id());
+                                     return false;
+                                 });
             ASSERT_TRUE(hits) << hits.error().what();
             EXPECT_TRUE(hits->empty());
             EXPECT_EQ(visited, expected);
@@ -485,14 +502,14 @@ const GameTestRegistration MOVING_PERCEPTION(
         check(window, {3, 4, 5, 6});
         actors[3]->center[0] = 15;
         actors[6]->center[0] = 2;
-        actors[7]->center[0] = 45; // Unrelated movement.
-        actors[0]->bounds = RectF(0, 0, 4, 0); // Enter at x=1 from the opposite side.
+        actors[7]->center[0] = 45;              // Unrelated movement.
+        actors[0]->bounds = RectF(0, 0, 4, 0);  // Enter at x=1 from the opposite side.
         ASSERT_TRUE(map.update_by_type({}));
         check(window, {1, 3, 5, 6, 7});
         auto nearest = map.closest_entity({3, 1024}, 2);
         ASSERT_TRUE(nearest);
         EXPECT_EQ(*nearest, actors[4]);
-        actors[4]->center[1] += 3; // Live narrow phase changes before the next index refresh.
+        actors[4]->center[1] += 3;  // Live narrow phase changes before the next index refresh.
         nearest = map.closest_entity({3, 1024}, 2);
         ASSERT_TRUE(nearest);
         EXPECT_EQ(*nearest, actors[6]);
@@ -531,24 +548,29 @@ const GameTestRegistration NESTED_PERCEPTION(
         ASSERT_EQ(initial->size(), 3u);
         auto retired = map.handle(initial->back()->entity_id());
         std::vector<EntityHandle> outer, nested;
-        auto result = map.for_each_live_in(region, [&](EntityHandle handle, auto const&)
-                                                       -> std::expected<void, StarException> {
-            outer.push_back(handle);
-            if (outer.size() != 1)
-                return {};
-            auto removed = map.remove_entity(retired);
-            if (!removed)
-                return std::unexpected(StarException("Missing pending target"));
-            if (auto done = removed->uninit(); !done)
-                return done;
-            if (auto added = add(retired.id); !added)
-                return added;
-            return map.for_each_live_in(region, [&](EntityHandle h, auto const&)
-                                                  -> std::expected<void, StarException> {
-                nested.push_back(h);
-                return {};
-            });
-        });
+        auto result =
+            map.for_each_live_in(region,
+                                 [&](EntityHandle handle,
+                                     auto const&) -> std::expected<void, StarException> {
+                                     outer.push_back(handle);
+                                     if (outer.size() != 1)
+                                         return {};
+                                     auto removed = map.remove_entity(retired);
+                                     if (!removed)
+                                         return std::unexpected(
+                                             StarException("Missing pending target"));
+                                     if (auto done = removed->uninit(); !done)
+                                         return done;
+                                     if (auto added = add(retired.id); !added)
+                                         return added;
+                                     return map.for_each_live_in(region,
+                                                                 [&](EntityHandle h, auto const&)
+                                                                     -> std::expected<
+                                                                         void, StarException> {
+                                                                     nested.push_back(h);
+                                                                     return {};
+                                                                 });
+                                 });
         ASSERT_TRUE(result) << result.error().what();
         ASSERT_EQ(outer.size(), 2u);
         for (std::size_t i = 0; i < outer.size(); ++i)
@@ -564,13 +586,13 @@ const GameTestRegistration NESTED_PERCEPTION(
             EXPECT_EQ(map.resolve(nested[i]), (*fresh)[i]);
 
         std::vector<EntityId> prefix;
-        auto failed = map.find_entity(region, [&](auto const& actor)
-                                                -> std::expected<bool, StarException> {
-            prefix.push_back(actor->entity_id());
-            if (prefix.size() == 2)
-                return std::unexpected(StarException("selector failed"));
-            return false;
-        });
+        auto failed =
+            map.find_entity(region, [&](auto const& actor) -> std::expected<bool, StarException> {
+                prefix.push_back(actor->entity_id());
+                if (prefix.size() == 2)
+                    return std::unexpected(StarException("selector failed"));
+                return false;
+            });
         ASSERT_FALSE(failed);
         EXPECT_TRUE(std::string_view(failed.error().what()).contains("selector failed"));
         EXPECT_EQ(prefix, (std::vector<EntityId>{nested[0].id, nested[1].id}));
@@ -734,9 +756,12 @@ const GameTestRegistration NESTED_DAMAGE_QUERY(
         ASSERT_TRUE(result) << result.error().what();
         ASSERT_TRUE(first == 102 || first == 103);
         EXPECT_EQ((*world)->entity(first), replacement);
-        EXPECT_EQ(trace, (Trace{{Phase::Query, first, 101}, {Phase::Query, 104, 101},
-                                {Phase::Hit, 101, 104}, {Phase::Hit, 101, first},
-                                {Phase::Query, first, 101}, {Phase::Hit, 101, first}}));
+        EXPECT_EQ(trace, (Trace{{Phase::Query, first, 101},
+                                {Phase::Query, 104, 101},
+                                {Phase::Hit, 101, 104},
+                                {Phase::Hit, 101, first},
+                                {Phase::Query, first, 101},
+                                {Phase::Hit, 101, first}}));
     });
 
 const GameTestRegistration LINE_CANDIDATES(
@@ -777,18 +802,21 @@ const GameTestRegistration LINE_CANDIDATES(
         causing->sources.push_back(source);
         causing->onHit = [&](EntityId id) -> std::expected<void, StarException> {
             if (id == 200)
-                moving->center = {2046, 1023}; // Live position changed without reindexing.
+                moving->center = {2046, 1023};  // Live position changed without reindexing.
             return {};
         };
 
         Trace expected;
         auto appendScalar = [&]() -> std::expected<void, StarException> {
             auto begin = expected.size();
-            auto result = entities.for_each_entity_line(line.min(), line.max(), [&](auto const& e)
-                                                            -> std::expected<void, StarException> {
-                expected.emplace_back(Phase::Query, e->entity_id(), 101);
-                return {};
-            });
+            auto result =
+                entities.for_each_entity_line(line.min(), line.max(),
+                                              [&](auto const& e)
+                                                  -> std::expected<void, StarException> {
+                                                  expected.emplace_back(Phase::Query,
+                                                                        e->entity_id(), 101);
+                                                  return {};
+                                              });
             auto end = expected.size();
             for (auto i = begin; i < end; ++i) {
                 auto id = std::get<1>(expected[i]);

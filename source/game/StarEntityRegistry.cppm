@@ -8,6 +8,7 @@ import star.motion_storage;
 import star.simulation_boundary;
 import star.type_identity;
 import star.unique_function;
+import star.vector;
 
 namespace Star {
 
@@ -17,8 +18,8 @@ class EntityCommands;
 // Components move on growth and swap removal. Never persist a component address
 // across a structural change; the stable identity is the full registration.
 template <typename T>
-concept entity_component = std::movable<T> && std::same_as<T, std::remove_cvref_t<T>> &&
-                           (!std::same_as<T, bool>);
+concept entity_component =
+    std::movable<T> && std::same_as<T, std::remove_cvref_t<T>> && (!std::same_as<T, bool>);
 
 class EntityRegistry {
     friend class EntityMap;
@@ -105,19 +106,23 @@ class EntityRegistry {
     std::size_t denseDepth_ = 0;
     std::vector<std::unique_ptr<Storage>> pools_;
     MotionStorage motion_;
-
 public:
     EntityRegistry(EntityRegistry const&) = delete;
     EntityRegistry& operator=(EntityRegistry const&) = delete;
 
-    MotionStorage& motion() & noexcept { return motion_; }
-    MotionStorage const& motion() const& noexcept { return motion_; }
+    MotionStorage& motion() & noexcept {
+        return motion_;
+    }
+    MotionStorage const& motion() const& noexcept {
+        return motion_;
+    }
     bool acknowledge_motion(EntityHandle handle, std::uint64_t version, MotionChange consumed) {
         return motion_.acknowledge(handle, version, consumed);
     }
 
     [[nodiscard]] bool contains(EntityHandle handle) const noexcept {
-        return handle.generation && handle.slot < slots_.size() && slots_[handle.slot].handle == handle;
+        return handle.generation && handle.slot < slots_.size() &&
+               slots_[handle.slot].handle == handle;
     }
 
     template <entity_component T, typename Self>
@@ -163,12 +168,56 @@ public:
         return {};
     }
 
+    // Join changed physical velocity with a writable component field. No
+    // callbacks or structural edits between reading the columns and consuming
+    // their bits. Rows without the destination stay pending until attachment.
+    template <entity_component T, float T::* Speed>
+    void refresh_speeds() & {
+        auto found = pool_<T>();
+        if (!found)
+            return;
+        auto& pool = found->get();
+        auto vx = motion_.column<MotionScalar::Vx>();
+        auto vy = motion_.column<MotionScalar::Vy>();
+        for (std::size_t w = 0; w < motion_.activity_.size(); ++w) {
+            auto& pending = motion_.activity_[w].velocity;
+            for (auto bits = pending; bits; bits &= bits - 1) {
+                auto row = w * 64 + std::countr_zero(bits);
+                auto index = pool.index(motion_.handles_[row]);
+                if (index == NONE)
+                    continue;
+                pool.values[index].*Speed = Vec2F(vx[row], vy[row]).magnitude();
+                motion_.revisions_[row].mask &= ~std::to_underlying(MotionChange::Velocity);
+                pending &= ~MotionStorage::bit_(row);
+            }
+        }
+    }
+
+    // Drive an inner join in the writable pool's dense order. Resolve the
+    // read-only pool once and retain the same borrow/command boundary as each.
+    template <entity_component Write, entity_component Read, typename Visit>
+    requires(!std::same_as<Write, Read>)
+    auto each(Visit&& visit) -> std::invoke_result_t<Visit&, EntityHandle, Write&, Read const&> {
+        using Result = std::invoke_result_t<Visit&, EntityHandle, Write&, Read const&>;
+        auto source = std::as_const(*this).template pool_<Read>();
+        if (!source)
+            return Result();
+        auto const& pool = source->get();
+        return each<Write>([&](EntityHandle handle, Write& dest) -> Result {
+            auto index = pool.index(handle);
+            if (index == NONE)
+                return Result();
+            return std::invoke(visit, handle, dest, pool.values[index]);
+        });
+    }
+
     // Dense order is not simulation order. Use for independent per-row work;
     // enqueue structural edits and apply them after the traversal succeeds.
     template <entity_component T, typename Visit>
     auto each(Visit&& visit) -> std::invoke_result_t<Visit&, EntityHandle, T&> {
         using Result = std::invoke_result_t<Visit&, EntityHandle, T&>;
-        static_assert(std::is_void_v<Result> || std::same_as<Result, std::expected<void, StarException>>);
+        static_assert(std::is_void_v<Result> ||
+                      std::same_as<Result, std::expected<void, StarException>>);
         auto found = pool_<T>();
         if (!found)
             return Result();
@@ -203,42 +252,41 @@ public:
 
     template <entity_component T>
     void attach(EntityHandle handle, T value) {
-        pending_.emplace_back([handle, value = std::move(value)](EntityRegistry& registry) mutable
-                                  -> Result {
-            if (registry.contains(handle)) {
-                auto entry = registry.ensure<T>(handle, std::move(value));
-                if (!entry)
-                    return std::unexpected(std::move(entry.error()));
-            }
-            return {};
-        });
+        pending_.emplace_back(
+            [handle, value = std::move(value)](EntityRegistry& registry) mutable -> Result {
+                if (registry.contains(handle)) {
+                    auto entry = registry.ensure<T>(handle, std::move(value));
+                    if (!entry)
+                        return std::unexpected(std::move(entry.error()));
+                }
+                return {};
+            });
     }
 
     template <entity_component T>
     void erase(EntityHandle handle) {
-        pending_.emplace_back([handle](EntityRegistry& registry) {
-            return registry.erase<T>(handle);
-        });
+        pending_.emplace_back(
+            [handle](EntityRegistry& registry) { return registry.erase<T>(handle); });
     }
 
     template <typename Add>
     void create(std::shared_ptr<Entity> entity, Add add) {
-        pending_.emplace_back([entity = std::move(entity), add = std::move(add)](EntityRegistry&) mutable {
-            return std::invoke(add, entity);
-        });
+        pending_.emplace_back([entity = std::move(entity), add = std::move(add)](
+                                  EntityRegistry&) mutable { return std::invoke(add, entity); });
     }
 
     template <typename Remove>
     void destroy(EntityHandle handle, Remove remove) {
-        pending_.emplace_back([handle, remove = std::move(remove)](EntityRegistry& registry) mutable
-                                  -> Result {
-            return registry.contains(handle) ? std::invoke(remove, handle.id) : Result{};
-        });
+        pending_.emplace_back(
+            [handle, remove = std::move(remove)](EntityRegistry& registry) mutable -> Result {
+                return registry.contains(handle) ? std::invoke(remove, handle.id) : Result{};
+            });
     }
 
     [[nodiscard]] Result flush() {
         if (applying_ || registry_.denseDepth_)
-            return std::unexpected(StarException("Cannot flush during traversal or command playback"));
+            return std::unexpected(
+                StarException("Cannot flush during traversal or command playback"));
         applying_ = true;
         auto release = make_scope_exit([&] { applying_ = false; });
         // Reentrant submissions belong to the next flush, including on failure.
@@ -262,7 +310,8 @@ public:
 
     template <typename Remove>
     [[nodiscard]] static Result destroy_batch(EntityRegistry const& registry,
-                                              std::span<EntityHandle const> handles, Remove&& remove) {
+                                              std::span<EntityHandle const> handles,
+                                              Remove&& remove) {
         for (auto handle : handles)
             if (registry.contains(handle))
                 if (auto result = std::invoke(remove, handle.id); !result)
