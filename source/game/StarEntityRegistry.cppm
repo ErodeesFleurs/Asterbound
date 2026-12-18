@@ -6,6 +6,7 @@ import star.format;
 import star.game_types;
 import star.motion_storage;
 import star.simulation_boundary;
+import star.simulation_batches;
 import star.type_identity;
 import star.unique_function;
 import star.vector;
@@ -45,6 +46,17 @@ class EntityRegistry {
         std::vector<std::uint32_t> sparse;
         std::vector<EntityHandle> handles;
         std::vector<T> values;
+        bool projectsVelocity = false;
+
+        template <typename... Args>
+        T& append(EntityHandle handle, Args&&... args) {
+            if (handle.slot >= sparse.size())
+                sparse.resize(std::size_t(handle.slot) + 1, NONE);
+            values.emplace_back(std::forward<Args>(args)...);
+            sparse[handle.slot] = static_cast<std::uint32_t>(handles.size());
+            handles.push_back(handle);
+            return values.back();
+        }
 
         std::uint32_t index(EntityHandle handle) const {
             if (handle.slot >= sparse.size())
@@ -104,6 +116,7 @@ class EntityRegistry {
     mutable std::uint32_t retired_ = NONE;
     mutable std::size_t borrowDepth_ = 0;
     std::size_t denseDepth_ = 0;
+    std::size_t liveCount_ = 0;
     std::vector<std::unique_ptr<Storage>> pools_;
     MotionStorage motion_;
 public:
@@ -151,12 +164,7 @@ public:
         auto& pool = assure_<T>();
         if (auto i = pool.index(handle); i != NONE)
             return std::ref(pool.values[i]);
-        if (handle.slot >= pool.sparse.size())
-            pool.sparse.resize(std::size_t(handle.slot) + 1, NONE);
-        pool.values.emplace_back(std::forward<Args>(args)...);
-        pool.sparse[handle.slot] = static_cast<std::uint32_t>(pool.handles.size());
-        pool.handles.push_back(handle);
-        return std::ref(pool.values.back());
+        return std::ref(attach_(pool, handle, std::forward<Args>(args)...));
     }
 
     template <entity_component T>
@@ -168,29 +176,104 @@ public:
         return {};
     }
 
-    // Join changed physical velocity with a writable component field. No
-    // callbacks or structural edits between reading the columns and consuming
-    // their bits. Rows without the destination stay pending until attachment.
+private:
+    template <entity_component T, typename... Args>
+    T& attach_(Pool<T>& pool, EntityHandle handle, Args&&... args) {
+        // A replacement display needs an initial sample even if velocity has
+        // already been acknowledged. Do not manufacture a physics revision.
+        if (pool.projectsVelocity)
+            if (auto i = motion_.index(handle))
+                motion_.activity_[*i / 64].velocity |= MotionStorage::bit_(*i);
+        return pool.append(handle, std::forward<Args>(args)...);
+    }
+
+public:
+    // One default component per live registration. Only births or explicit
+    // erasure require reconciliation; retirements already compact every pool.
+    // The callback is owner-only and must not depend on entity update order.
+    template <entity_component T, typename Visit>
+    requires std::default_initializable<T>
+    [[nodiscard]] std::expected<void, StarException> each_registered(Visit&& visit) & {
+        if (denseDepth_)
+            return std::unexpected(StarException("Cannot populate during dense traversal"));
+        auto& pool = assure_<T>();
+        if (pool.handles.size() != liveCount_ || retired_ != NONE) {
+            if (liveCount_ > pool.handles.capacity()) {
+                auto capacity = std::max(liveCount_, 2 * pool.handles.capacity());
+                pool.handles.reserve(capacity);
+                pool.values.reserve(capacity);
+            }
+            if (pool.sparse.size() < slots_.size())
+                pool.sparse.resize(slots_.size(), NONE);
+            for (auto const& slot : slots_)
+                if (slot.handle.generation && pool.sparse[slot.handle.slot] == NONE)
+                    attach_(pool, slot.handle);
+        }
+        each<T>([&](EntityHandle handle, T& value) {
+            std::invoke(visit, *slots_[handle.slot].owner, value);
+        });
+        return {};
+    }
+
+    // One presentation sink consumes the velocity mask. A partition owns
+    // whole activity words and their unique destinations until the join.
     template <entity_component T, float T::* Speed>
-    void refresh_speeds() & {
+    void refresh_speeds(SimulationBatches batches = {}) & {
         auto found = pool_<T>();
         if (!found)
             return;
         auto& pool = found->get();
-        motion_.each_chunk<MotionScalar::Vx, MotionScalar::Vy>(
-            [&](std::size_t base, auto vx, auto vy) {
-                auto& pending = motion_.activity_[base / 64].velocity;
-                for (auto bits = pending; bits; bits &= bits - 1) {
-                    auto lane = std::countr_zero(bits);
+        pool.projectsVelocity = true;
+        auto project = [&](std::size_t first, std::size_t end, std::size_t)
+            -> std::expected<void, StarException> {
+            for (auto word = first; word < end; ++word) {
+                auto& pending = motion_.activity_[word].velocity;
+                if (!pending)
+                    continue;
+                auto base = word * 64;
+                auto const& tile = motion_.tile_(base);
+                auto const& vx = tile.scalars[std::to_underlying(MotionScalar::Vx)];
+                auto const& vy = tile.scalars[std::to_underlying(MotionScalar::Vy)];
+                auto publish = [&](std::size_t lane, float speed) {
                     auto row = base + lane;
                     auto index = pool.index(motion_.handles_[row]);
                     if (index == NONE)
-                        continue;
-                    pool.values[index].*Speed = Vec2F(vx[lane], vy[lane]).magnitude();
+                        return;
+                    pool.values[index].*Speed = speed;
                     motion_.revisions_[row].mask &= ~std::to_underlying(MotionChange::Velocity);
                     pending &= ~MotionStorage::bit_(row);
+                };
+                if (pending == ~std::uint64_t{}) {
+                    using Four = float __attribute__((vector_size(16)));
+                    for (std::size_t lane = 0; lane < 64; lane += 4) {
+                        Four x, y;
+                        std::memcpy(&x, std::addressof(vx[lane]), sizeof(x));
+                        std::memcpy(&y, std::addressof(vy[lane]), sizeof(y));
+                        auto speeds = __builtin_elementwise_sqrt(x * x + y * y);
+                        for (unsigned j = 0; j < 4; ++j)
+                            publish(lane + j, speeds[j]);
+                    }
+                } else {
+                    for (auto bits = pending; bits; bits &= bits - 1) {
+                        auto lane = std::countr_zero(bits);
+                        publish(lane, Vec2F(vx[lane], vy[lane]).magnitude());
+                    }
                 }
-            });
+            }
+            return {};
+        };
+        auto words = motion_.activity_.size();
+        constexpr std::size_t GRAIN = 64;
+        if (batches.parallel(words, GRAIN)) {
+            std::size_t dirty = 0;
+            for (auto const& word : motion_.activity_)
+                dirty += std::popcount(word.velocity);
+            if (dirty >= 2 * GRAIN * 64 && batches.run(words, GRAIN, project))
+                return;
+        }
+        // A rejected partition leaves its bits pending. Successful partitions
+        // have joined and are skipped by the serial pass.
+        (void)project(0, words, 0);
     }
 
     template <entity_component... T>

@@ -26,6 +26,7 @@ EntityRegistry::insert_(EntityId id, std::shared_ptr<Entity> owner) {
     auto& slot = slots_[index];
     slot.handle = {id, index, generation};
     slot.owner = std::move(owner);
+    ++liveCount_;
     return std::ref(slot);
 }
 
@@ -33,6 +34,7 @@ std::shared_ptr<Entity> EntityRegistry::retire_(Slot& slot) {
     auto index = slot.handle.slot;
     motion_.release_(slot.handle);
     slot.handle = {};
+    --liveCount_;
     if (borrowDepth_) {
         slot.next = std::exchange(retired_, index);
         return slot.owner;

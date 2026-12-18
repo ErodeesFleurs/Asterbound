@@ -197,6 +197,12 @@ const GameTestRegistration COMPONENT_BATCH(
         auto a = map.handle(1);
         auto b = map.handle(2);
         auto c = map.handle(3);
+        struct History {
+            EntityId previous = NULL_ENTITY_ID;
+        };
+        ASSERT_TRUE(registry.each_registered<History>([](Entity& entity, History& history) {
+            history.previous = entity.entity_id();
+        }));
         for (auto handle : {a, b, c})
             ASSERT_TRUE(registry.ensure<int>(handle, handle.id * 10));
         ASSERT_TRUE(registry.erase<int>(b));
@@ -258,6 +264,13 @@ const GameTestRegistration COMPONENT_BATCH(
         EXPECT_EQ(visited, (std::vector<EntityId>{1, 2}));
         ASSERT_TRUE(pending.flush());
         EXPECT_EQ(map.entity(2), replacement);
+        std::vector<EntityId> surviving;
+        ASSERT_TRUE(registry.each_registered<History>([&](Entity& entity, History& history) {
+            surviving.push_back(entity.entity_id());
+            EXPECT_EQ(history.previous, entity.entity_id() == 1 ? 1 : NULL_ENTITY_ID);
+        }));
+        std::ranges::sort(surviving);
+        EXPECT_EQ(surviving, (std::vector<EntityId>{1, 2}));
         EXPECT_FALSE(registry.ensure<int>(b, 11));
         EXPECT_FALSE(registry.get<int>(map.handle(2)));
         EXPECT_FALSE(registry.get<int>(a));

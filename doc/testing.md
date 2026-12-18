@@ -823,6 +823,10 @@ removal, slot reuse and deferred component edits. Use `game_benchmarks
 full scans separately from shuffled lookups. Each row reads the same pose
 epochs; world creation, registration and shuffling are outside the timer.
 These are storage costs, not whole-tick or rendering measurements.
+`LiveLookup` and `Registered` compare the same entity/pose join through the
+live map and a dense per-registration pool. `Game/Presentation/ChangedSpeed`
+and `SerialSpeed` compare adaptive and serial velocity projection by edit stride
+and entity count. Edits and final value checks are outside the wall timer.
 
 `game_benchmarks -bootconfig <private-config> --benchmark_filter='^Game/Motion/'`
 compares a position projection over 100, 1,000 and 10,000 bodies in AoS,

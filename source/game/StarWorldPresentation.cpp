@@ -48,6 +48,7 @@ import star.world;
 import star.world_client_state;
 import star.world_services;
 import star.world_simulation;
+import star.simulation_batches;
 import star.simulation_graph;
 import star.assets;
 import star.asset_source;
@@ -236,46 +237,34 @@ std::expected<void, StarException> WorldClient::WorldPresentation::begin_update(
     parallaxFadeTimer.tick(dt);
     if (parallaxFadeTimer.ready() && nextParallax_)
         currentParallax_ = std::move(nextParallax_);
-    return entities.for_each_live(
-        [&](EntityHandle handle,
-            std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-            auto entry = entities.registry().ensure<EntityPresentation>(handle);
-            if (!entry)
-                return std::unexpected(std::move(entry.error()));
-            auto& state = entry->get();
-            if (state.continues(*entity)) {
-                state.position.advance(entity->position());
+    return entities.registry().each_registered<EntityPresentation>(
+        [](Entity& entity, EntityPresentation& state) {
+            if (state.continues(entity)) {
+                state.position.advance(entity.position());
                 state.continuous = true;
             }
-            return {};
         });
 }
 
 std::expected<void, StarException>
 WorldClient::WorldPresentation::finish_update(EntityMap& entities, WorldGeometry const& geometry,
-                                              float dt) {
+                                              float dt, SimulationBatches batches) {
     auto& registry = entities.registry();
-    registry.refresh_speeds<EntityPresentation, &EntityPresentation::speed>();
-    return entities.for_each_live(
-        [&](EntityHandle handle,
-            std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-            auto entry = entities.registry().ensure<EntityPresentation>(handle);
-            if (!entry)
-                return std::unexpected(std::move(entry.error()));
-            auto& state = entry->get();
-            if (state.continues(*entity)) {
+    registry.refresh_speeds<EntityPresentation, &EntityPresentation::speed>(batches);
+    return registry.each_registered<EntityPresentation>(
+        [&](Entity& entity, EntityPresentation& state) {
+            if (state.continues(entity)) {
                 // Script-authored setPosition/translate may be continuous movement.
                 // Only unusually large unmarked corrections snap; high-speed entities
                 // retain an allowance derived from their actual velocity.
                 // Non-mobile registrations retain the default zero speed.
                 float continuityDistance = std::max(8.0f, 4.0f * dt * state.speed);
-                if (!state.position.finish(entity->position(), geometry, continuityDistance)) {
-                    entity->reset_presentation();
-                    state.epoch = entity->presentation_epoch();
+                if (!state.position.finish(entity.position(), geometry, continuityDistance)) {
+                    entity.reset_presentation();
+                    state.epoch = entity.presentation_epoch();
                     state.continuous = false;
                 }
             }
-            return {};
         });
 }
 

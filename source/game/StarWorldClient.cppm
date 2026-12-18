@@ -45,6 +45,7 @@ import star.lua_components;
 import star.world;
 import star.world_simulation;
 import star.simulation_boundary;
+import star.simulation_batches;
 import star.simulation_graph;
 import star.world_scripts;
 import star.world_structure;
@@ -640,7 +641,8 @@ private:
         [[nodiscard]] std::expected<void, StarException> begin_update(EntityMap& entities,
                                                                       float dt);
         [[nodiscard]] std::expected<void, StarException>
-        finish_update(EntityMap& entities, WorldGeometry const& geometry, float dt);
+        finish_update(EntityMap& entities, WorldGeometry const& geometry, float dt,
+                      SimulationBatches batches);
         void reset(std::shared_ptr<Sky> const& sky);
         EntityRenderSample sample(WorldGeometry const& geometry, EntityMap const& entities,
                                   Entity const& entity, PresentationContext context) const;

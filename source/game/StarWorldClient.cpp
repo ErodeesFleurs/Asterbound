@@ -1124,7 +1124,8 @@ std::expected<void, StarException> WorldClient::update(float dt) {
                     if (headless_)
                         return {};
                     return presentation_.finish_update(*worldState_.entities,
-                                                       worldState_.geometry(), dt);
+                                                       worldState_.geometry(), dt,
+                                                       root().simulation_batches());
                 }
             default:
                 std::unreachable();

@@ -665,6 +665,19 @@ const GameTestRegistration COASTING_FLIGHTS(
         EXPECT_FLOAT_EQ(registry.get<Display>(adjacent)->get().speed, 2);
         EXPECT_FALSE(motion.revisions()[63].changed(MotionChange::Velocity));
         EXPECT_FALSE(motion.revisions()[64].changed(MotionChange::Velocity));
+        auto version = motion.revisions()[63].version;
+        ASSERT_TRUE(registry.erase<Display>(last));
+        ASSERT_TRUE(registry.each_registered<Display>([](Entity&, Display&) {}));
+        registry.refresh_speeds<Display, &Display::speed>(fixture.root().simulation_batches());
+        EXPECT_FLOAT_EQ(registry.get<Display>(last)->get().speed, 5);
+        EXPECT_EQ(motion.revisions()[63].version, version);
+        auto vx = motion.column<MotionScalar::Vx>();
+        auto vy = motion.column<MotionScalar::Vy>();
+        for (std::size_t i = 0; i < motion.handles().size(); ++i) {
+            auto display = registry.get<Display>(motion.handles()[i]);
+            ASSERT_TRUE(display);
+            EXPECT_FLOAT_EQ(display->get().speed, Vec2F(vx[i], vy[i]).magnitude());
+        }
     });
 
 const GameTestRegistration PROJECTILE_FLIGHT_BATCH(
