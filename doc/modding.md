@@ -103,6 +103,7 @@ Physical names and metadata dependency names serve different purposes:
 | `assets/asterbound-legacy` | `asterbound-legacy.pak` | `opensb_base` |
 
 The compatibility source contains optional fixes and does not require any third-party mod to be installed. Distributions ship it beside the main pack; Nix packages install it as a sibling directory. Normal asset-directory scanning loads it automatically. Custom boot configurations using explicit `assetSources` must include it and use the current physical names. Do not keep duplicate old/new bundles in the same scanned directory.
+`asterbound_base` uses a priority lower than user sources and requires `base`, so `base` is loaded before any source that can be pulled in by another mod's `includes`. This prevents negative-priority translation sources such as `ErSchinese` (which includes `Elithian_Races_Mod`) from loading Elithian before `base` and silently dropping its patches to base assets.
 
 Owned virtual paths move from `/scripts/opensb/`, `/interface/opensb/`, `/humanoid/opensb/`, `/objects/opensb/`, `/projectiles/opensb/` and `/opensb/` to the corresponding `asterbound` segments. Root artwork is now `/asterbound/modicon.png`, and `/binds/opensb.binds` becomes `/binds/asterbound.binds`; the public input group remains `opensb`. External Mods must migrate imports, resource references and patches targeting these owned paths. No old-path aliases are shipped. Projectile/entity IDs, protocol fields, save identifiers and OpenStarbound Lua context names are unchanged.
 
