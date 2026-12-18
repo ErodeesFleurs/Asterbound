@@ -5,12 +5,7 @@ global AsterCompat, assets, jarray, sb
 local name <const>, version <const> = "Cyberpunk 77 UI and HUD", "1.1"
 if not AsterCompat.sources[name] then return end
 
-local function known(path, owner, release, size, expected, mode)
-  local source = assets.origin(path)
-  local meta = AsterCompat.metadata[source]
-  if not meta or meta.name ~= owner or (owner ~= "asterbound_base" and meta.version ~= release) then return end
-  return AsterCompat.verified(source, path, size, expected, mode)
-end
+local known <const> = AsterCompat.known
 
 local function adaptChat()
   local config <const> = "/interface/asterbound/chat/chat.config"
@@ -44,9 +39,8 @@ local function adaptOptions()
       or not known(prefix .. "header.png", name, version, 4434, 0xe5ec59df2b9b38c8, "raw")
       or not known(prefix .. "footer.png", name, version, 3889, 0x4ac4eed662faa447, "raw")
       or not known(body, name, version, 17140, 0x82d57a96d81067f6, "raw") then return end
-  local original = assets.image(body)
-  local size = original:size()
-  if size[1] ~= 236 or size[2] ~= 142 then return end
+  local original = AsterCompat.sizedImage(body, 236, 142)
+  if not original then return end
   -- The original 142-pixel body ends below the volume heading. Extend up to
   -- the Voice section without moving native controls or replacing the header.
   local taller = original:process("?crop=0;140;236;141?scalenearest=1;188")

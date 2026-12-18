@@ -20,13 +20,25 @@ local function daeSource(source)
       and meta.version == "1.0") or source:lower():match("ffs_dae victims%.pak$")
 end
 
+-- The installed source list is shared by all reads in this patch context.
+local hasDae
 local function daeType(path)
-  if daeSource(assets.origin(path)) then return true end
-  if path:lower():match("ffs_cultist_.*_dae%.monstertype$") then
+  if hasDae == false then return false end
+  if daeSource(assets.origin(path)) then
+    hasDae = true
+    return true
+  end
+  if not path:lower():match("ffs_cultist_.*_dae%.monstertype$") then return false end
+  if hasDae == nil then
+    hasDae = false
     for _, source in ipairs(assets.sourcePaths()) do
-      if daeSource(source) then return true end
+      if daeSource(source) then
+        hasDae = true
+        break
+      end
     end
   end
+  return hasDae
 end
 
 local function repairMonster(data, path)
@@ -165,12 +177,13 @@ end
 local function repairMap(map)
   if map.tilewidth ~= 8 or map.tileheight ~= 8 or type(map.layers) ~= "table"
       or type(map.tilesets) ~= "table" then return end
-  local changed, cache = false, {}
+  local changed, cache
   for _, layer in ipairs(map.layers) do
     if type(layer) == "table" and layer.type == "objectgroup" and type(layer.objects) == "table" then
       local kind, name
       if layer.properties ~= nil then kind, name = brush(layer.properties) end
       if kind ~= false then
+        cache = cache or {}
         for _, object in ipairs(layer.objects) do
           if type(object) == "table" and repairObject(map, cache, object, kind, name) then changed = true end
         end

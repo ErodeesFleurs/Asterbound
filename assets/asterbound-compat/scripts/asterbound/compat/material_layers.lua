@@ -1,20 +1,23 @@
--- Normalize the effective sort key on its consumer, not on a shared .config
--- that may also supply data to unrelated assets.
+if AsterCompat.bundledOnly then return end
+
+-- MaterialDatabase queues both catalogs in parallel. Inspect the merged
+-- consumers here so only actual repairs need a patch, and none need the Lua
+-- lock during the database load. Never rewrite a shared render template.
 local templateLayers, patches = {}, {}
+local arrayType <const> = getmetatable(jarray()).__typehint
 
 local function unsignedLayer(value)
-  if type(value) ~= "number" then return end
+  if type(value) ~= "number" or value >= 0 or value < -2147483648 then return end
   local n = math.tointeger(value)
-  if n and n >= -2147483648 and n < 0 then return n + 4294967296 end
+  if n then return n + 4294967296 end
 end
 
-local function inheritedLayer(template, path, extension)
+local function inheritedLayer(template, path, material)
   if type(template) == "table" then return unsignedLayer(template.zLevel) end
   if type(template) ~= "string" then return end
   if template:sub(1, 1) ~= "/" then
-    -- MaterialDatabase resolves material templates beside the material, but
-    -- relative matmod templates against the asset root.
-    template = (extension == "material" and path:match("^.*/") or "/") .. template
+    -- Material templates resolve beside the material; matmods use the root.
+    template = (material and path:match("^.*/") or "/") .. template
   end
   if templateLayers[template] == nil then
     local ok, data = pcall(assets.json, template)
@@ -23,25 +26,22 @@ local function inheritedLayer(template, path, extension)
   return templateLayers[template]
 end
 
-local function repair(path, extension)
+local function repair(path, material)
   local ok, data = pcall(assets.json, path)
   if not ok or type(data) ~= "table" or not data.renderTemplate then return end
   local params = data.renderParameters
-  if params ~= nil and type(params) ~= "table" then return end
-
   local layer
-  if params and params.zLevel ~= nil then
+  if type(params) == "table" and params.zLevel ~= nil then
     layer = unsignedLayer(params.zLevel)
   else
-    layer = inheritedLayer(data.renderTemplate, path, extension)
-    if not layer then return end
-    -- Explicit null inherits the template; missing parameters or an array
-    -- must still receive the native material diagnostic, not a new object.
+    -- JSON merge inherits through null (including an explicit null zLevel).
+    -- Missing parameters, arrays and scalars retain their native diagnostics.
     if params == nil then
-      if sb.jsonQuery(data, "renderParameters", false) == false then return end
-    elseif sb.printJson(params):sub(1, 1) ~= "{" then
+      if not getmetatable(data).__nils.renderParameters then return end
+    elseif type(params) ~= "table" or getmetatable(params).__typehint == arrayType then
       return
     end
+    layer = inheritedLayer(data.renderTemplate, path, material)
   end
   if not layer then return end
 
@@ -55,6 +55,5 @@ local function repair(path, extension)
   sb.logInfo("[Asterbound Compatibility] Normalized legacy zLevel on %s to %s", path, layer)
 end
 
-for _, extension in ipairs({"material", "matmod"}) do
-  for _, path in ipairs(assets.byExtension(extension)) do repair(path, extension) end
-end
+for _, path in ipairs(assets.scan(".material")) do repair(path, true) end
+for _, path in ipairs(assets.scan(".matmod")) do repair(path, false) end

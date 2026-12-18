@@ -35,22 +35,21 @@ local stations = {
   {"gico_magilocktable", 375, 0xc613eaec8ce765ca, "gico_gemstone"},
 }
 
-local pending, checked, uncertain = {}, {}, {}
+-- Only definitely missing IDs are eligible for removal. A failed read
+-- protects its ID just like a match, even if no other candidate turns up.
+local pending = {}
 local function checkDefinition(path, id, isObject)
-  if checked[path] then return end
-  checked[path] = true
   local ok, config = pcall(assets.json, path)
-  if not ok or type(config) ~= "table" then
-    uncertain[id] = true
-  elseif (isObject and config.objectName == id and config.hasObjectItem ~= false)
+  if not ok or type(config) ~= "table"
+      or (isObject and config.objectName == id and config.hasObjectItem ~= false)
       or (not isObject and config.itemName == id) then
     pending[id] = nil
   end
 end
 
 local function checkOtherworldsPath(dir, id, extension)
-  pending[id] = true
   local path = dir .. id .. "/" .. id .. extension
+  pending[id] = path
   if assets.exists(path) then checkDefinition(path, id, extension == ".object") end
 end
 
@@ -67,15 +66,15 @@ if not next(pending) then return end
 for _, extension in ipairs({"item", "object", "liqitem", "matitem", "miningtool", "flashlight", "wiretool",
     "beamaxe", "tillingtool", "painttool", "harvestingtool", "head", "chest", "legs", "back", "currency",
     "consumable", "blueprint", "inspectiontool", "instrument", "thrownitem", "unlock", "activeitem", "augment"}) do
-  for _, path in ipairs(assets.byExtension(extension)) do
-    local id = path:match("/(gico_[%w_]+)%.[^/.]+$")
-    if pending[id] then checkDefinition(path, id, extension == "object") end
+  local paths = extension == "matitem" and AsterCompat.byExtension(extension) or assets.scan("." .. extension)
+  for _, path in ipairs(paths) do
+    local start = path:find("/gico_", 1, true)
+    if start then
+      local id = path:match("/(gico_[%w_]+)%.[^/.]+$", start)
+      if pending[id] and pending[id] ~= path then checkDefinition(path, id, extension == "object") end
+    end
   end
   if not next(pending) then return end
-end
-
-local function missing(id)
-  return id and pending[id] and not uncertain[id]
 end
 
 local function known(path, size, expected)
@@ -98,14 +97,16 @@ end
 local conversion = "/recipes/WORKSTATION/MOD_MATERIAL_CONVERSION/"
 for _, row in ipairs(materials) do
   local material, base, size, reverseHash, forwardHash = table.unpack(row)
-  if missing("gico_" .. material) then
+  if pending["gico_" .. material] then
     disableRecipe(conversion .. "TO_BASE/gic_" .. base .. "_" .. material .. "_modconvert.recipe", size, reverseHash)
     disableRecipe(conversion .. "TO_OTHERWORLD/gico_" .. material .. "_modconvert.recipe", size, forwardHash)
   end
 end
+local missingStation = false
 for _, row in ipairs(stations) do
   local id, size, hash, input1, input2 = table.unpack(row)
-  if missing(id) or missing(input1) or missing(input2) then
+  if pending[id] then missingStation = true end
+  if pending[id] or pending[input1] or pending[input2] then
     disableRecipe("/recipes/WORKSTATION/CENTRAL_PLANNING/PRODUCTION/" .. id .. ".recipe", size, hash)
   end
 end
@@ -116,6 +117,7 @@ end
 -- Keep the conversion station and its recipe. Otherworlds declares the
 -- normal unlock in its own player.config.patch. Only prune the unavailable
 -- original pickup blueprints, preserving other mods' entries and order.
+if not missingStation then return end
 local station = "/objects/CRAFTING/WORKBENCH/gic_modmaterialconversion_workstation/gic_modmaterialconversion_workstation.object"
 if not known(station, 1662, 0xced89edb4077081e) then return end
 local ok, effective = pcall(assets.json, station)
@@ -126,7 +128,7 @@ local operations = {}
 for i = #blueprints, 1, -1 do
   local entry = blueprints[i]
   for _, row in ipairs(stations) do
-    if entry == row[1] and missing(entry) then
+    if entry == row[1] and pending[entry] then
       local path = "/learnBlueprintsOnPickup/" .. (i - 1)
       operations[#operations + 1] = {op = "test", path = path, value = entry}
       operations[#operations + 1] = {op = "remove", path = path}

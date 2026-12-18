@@ -50,6 +50,19 @@ GoogleTest case. Windows CI runs verbose CTest, writes
 `build/windows-release/test-results.xml`, and uploads it with `Testing/Temporary/`
 as `Windows-Test-Failure-Logs` on failure.
 
+### Compatibility rules
+
+Run `python3 scripts/ci/check-compat.py` without game assets. For the loader's
+batch isolation, raw versus normalized guards, duplicate registrations and
+later overrides, use an asset-enabled test build and an owned base pack:
+
+```sh
+python3 scripts/ci/smoke-compat.py build/linux-release/bin/game_tests /path/to/assets/packed.pak
+```
+
+This runs in temporary storage without Workshop subscriptions. A successful
+process exit without the fixture's completion marker does not count as a pass.
+
 ### Entity snapshot export
 
 `EntitySnapshot.*` exercises the production `world.entitySnapshot` binding:

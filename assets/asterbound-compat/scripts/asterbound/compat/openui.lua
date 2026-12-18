@@ -289,9 +289,8 @@ local function graphicsMenu()
   -- The native output column has no equivalent in the old skin. Keep the
   -- author's left pixel panel, extend its flat interior, and move only its
   -- right border/gutter. The bundled header/footer are already 472px wide.
-  local image = assets.image("/interface/graphicsmenu/body_improved_ui.png")
-  local size = image:size()
-  if size[1] ~= 236 or size[2] ~= 214 then return end
+  local image = AsterCompat.sizedImage("/interface/graphicsmenu/body_improved_ui.png", 236, 214)
+  if not image then return end
   local wide = image:process("?crop=20;0;21;214?scalenearest=472;1")
   wide:copyInto({0,0}, image:process("?crop=0;0;217;214"))
   wide:copyInto({453,0}, image:process("?crop=217;0;236;214"))

@@ -8,14 +8,8 @@ local sources = AsterCompat.sources
 if not sources[redone] and not (sources[arcana] and sources.bk3k_inventory) then return end
 
 local generator = "/interface/windowconfig/inventory_cosmetics_patch.lua"
-local base = assets.origin(generator)
-local meta = AsterCompat.metadata[base]
-if not meta or meta.name ~= "asterbound_base" or not AsterCompat.verified(base, generator, 1713, 0x3471f075cd13e4d7) then return end
-
-local function known(path, name, version, size, expected, mode)
-  local source = AsterCompat.provider(path, name, version)
-  return source and AsterCompat.verified(source, path, size, expected, mode)
-end
+local known <const> = AsterCompat.known
+if not known(generator, "asterbound_base", nil, 1713, 0x3471f075cd13e4d7) then return end
 
 local function knownPatch(name, version, size, expected)
   for _, source in ipairs(sources[name]) do
@@ -29,9 +23,8 @@ local function extend(prefix, id, name, version, width, height, size, hash, back
   local footer = prefix .. "inventoryfooter.png"
   if not known(footer, name, version, size, hash, "raw")
       or not known(prefix .. "backingimagesocial.png", name, version, backingSize, backingHash, "raw") then return end
-  local original = assets.image(footer)
-  local dimensions = original:size()
-  if dimensions[1] ~= width or dimensions[2] ~= height then return end
+  local original = AsterCompat.sizedImage(footer, width, height)
+  if not original then return end
   local expanded = original:process(("?crop=0;10;%d;11?scalenearest=1;%d"):format(width, height + 24))
   expanded:copyInto({0, 0}, original:process(("?crop=0;0;%d;2"):format(width)))
   expanded:copyInto({0, 24}, original)

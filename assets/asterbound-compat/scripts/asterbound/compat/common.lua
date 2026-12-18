@@ -21,6 +21,18 @@ end
 
 AsterCompat = {metadata = metadata, sources = sources}
 
+-- Only share scans whose membership is stable between postLoad consumers.
+local extensions = {}
+function AsterCompat.byExtension(extension)
+  local paths = extensions[extension]
+  if not paths then
+    -- A single dotted suffix uses the extension index without rebuilding a set.
+    paths = assets.scan("." .. extension)
+    extensions[extension] = paths
+  end
+  return paths
+end
+
 -- Only use this for ordinary assets. A registered patch or load script holds
 -- its own provider even when a later file shadows the virtual path.
 function AsterCompat.provider(path, name, version)
@@ -29,16 +41,20 @@ function AsterCompat.provider(path, name, version)
   if meta and meta.name == name and meta.version == version then return source end
 end
 
-local function matches(bytes, size, expected, mode)
-  if #bytes ~= size then return false end
+local function digest(bytes, mode)
+  local size = #bytes
   if mode == "fnv32" then
     -- Legacy translation pins describe raw bytes, including BOM and CRLF.
     local hash = 2166136261
     for i = 1, size do hash = ((hash ~ bytes:byte(i)) * 16777619) & 0xffffffff end
-    return hash == expected
+    return hash
   end
   local hash = 0xcbf29ce484222325
   for i = 1, size do hash = (hash ~ bytes:byte(i)) * 0x100000001b3 end
+  return hash
+end
+
+local function matches(hash, expected)
   if type(expected) == "string" then return string.format("%016x", hash) == expected end
   return hash == expected
 end
@@ -48,15 +64,56 @@ function AsterCompat.verified(source, path, size, expected, mode, variants)
   if not ok then return end
   local bytes = raw
   if not mode and raw:find("\r\n", 1, true) then bytes = raw:gsub("\r\n", "\n") end
-  if matches(bytes, size, expected, mode) then return bytes, raw end
+  local hash
+  if #bytes == size then
+    hash = digest(bytes, mode)
+    if matches(hash, expected) then return bytes, raw end
+  end
   -- Some Workshop and collection builds share a metadata version. Never mix
   -- one build's replacement counts with another build's fingerprint.
   if variants then
     for _, variant in ipairs(variants) do
-      if matches(bytes, variant.size, variant.hash, mode) then return bytes, raw, variant end
+      if #bytes == variant.size then
+        hash = hash or digest(bytes, mode)
+        if matches(hash, variant.hash) then return bytes, raw, variant end
+      end
     end
   end
   sb.logWarn("[Asterbound Compatibility] Source changed; left intact: %s (%s)", path, source)
+end
+
+-- Successful dependency pins only. Resolve the effective source before every
+-- lookup; never reuse bytes to edit an asset or carry pins across phases.
+local checked = {}
+function AsterCompat.checkGuard(source, guard)
+  local pins = checked[source]
+  local pin = pins and pins[guard.path]
+  if pin and pin.binary == guard.binary and pin.size == guard.size and pin.hash == guard.hash then
+    return true
+  end
+  if not AsterCompat.verified(source, guard.path, guard.size, guard.hash, guard.binary and "raw" or nil) then
+    return false
+  end
+  if not pins then
+    pins = {}
+    checked[source] = pins
+  end
+  pins[guard.path] = guard
+  return true
+end
+
+-- Themes depend on both the pinned source and the final, patched dimensions.
+function AsterCompat.known(path, owner, version, size, hash, mode)
+  local source = assets.origin(path)
+  local meta = metadata[source]
+  if not meta or meta.name ~= owner or (owner ~= "asterbound_base" and meta.version ~= version) then return end
+  return AsterCompat.verified(source, path, size, hash, mode)
+end
+
+function AsterCompat.sizedImage(path, width, height)
+  local image = assets.image(path)
+  local size = image:size()
+  if size[1] == width and size[2] == height then return image end
 end
 
 -- Match literals in the input, never in the replacement. The common single

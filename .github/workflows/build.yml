@@ -82,6 +82,8 @@ jobs:
         run: go test ./...
       - name: Check bundled asset versions
         run: cmake -P cmake/AsterboundVersion.cmake
+      - name: Check compatibility rules
+        run: python3 scripts/ci/check-compat.py
       - name: Check first-party C++ formatting and changed names
         if: github.event_name == 'pull_request'
         env:

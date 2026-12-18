@@ -176,7 +176,9 @@ This is not a complete campaign, multiplayer or native Windows/macOS acceptance 
 
 ### Large collection repairs
 
-The startup log reports how many collection groups were loaded, how many rules they contained and how many repairs applied. Only groups with an installed provider are read. Bundled UI adapters check the relevant Asterbound assets rather than requiring an old product version; a changed layout is not automatically trusted.
+The startup log summarizes collection repairs per mod and load phase. `unsupported` indicates a version or Workshop ID mismatch, `overridden` a different file owner, `unverified` unavailable or changed source bytes, and `dependency` a missing or changed prerequisite. `missing-slot` means that the provider's patch was not registered on that target. `divergent` means that two registrations were not proven equivalent, so both were kept. To see individual paths, set `verbose` to `true` in `/scripts/asterbound/compat/diagnostics.config` before loading the compatibility source, then restart.
+
+Only groups with an installed provider are read. Files sharing a rule still pass or fail independently. Bundled UI adapters check the relevant Asterbound assets rather than requiring an old product version; a changed layout is not automatically trusted. Before distributing custom rules, run `python3 scripts/ci/check-compat.py` from the repository root.
 
 The bundled `collection.lua` rules cover the inspected 840-PAK collection, including its **CN United Front GIC 3.1.1**, not just the separate official GIC release above. Each replacement requires its exact provider, exact metadata version (`version` or an explicit `versions` list of exact strings), complete source fingerprint and any declared dependency fingerprints. Text fingerprints accept CRLF/LF differences only; binary artwork guards use the original bytes. Patch and metadata-script replacements retain their owning source and registered order. A rule with an unmatched edit is not partially applied.
 

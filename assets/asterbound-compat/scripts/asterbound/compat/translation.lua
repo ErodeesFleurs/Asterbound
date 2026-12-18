@@ -12,11 +12,11 @@ local function repair(name, version, path, length, hash, change)
     if AsterCompat.metadata[source].version == version then
       -- Numeric legacy pins cover raw bytes. New hex strings use normalized FNV64.
       local bytes = AsterCompat.verified(source, path, length, hash, type(hash) == "number" and "fnv32" or nil)
-      if bytes and assets.exists(path:sub(1, -7)) then
+      local target = path:sub(1, -7)
+      if bytes and assets.exists(target) then
         local patch = sb.parseJson((bytes:gsub("^\239\187\191", "")))
-        local replacement, replacementTarget = change(patch, path:sub(1, -7))
+        local replacement, replacementTarget = change(patch, target)
         if replacement then
-          local target = path:sub(1, -7)
           local replacementPath = "/scripts/asterbound/compat/translation/" .. name:gsub("[^%w_]", "_") .. path
           if type(replacement) == "string" then replacementPath = replacementPath .. ".lua" end
           assets.add(replacementPath, replacement)
@@ -29,13 +29,27 @@ local function repair(name, version, path, length, hash, change)
   end
 end
 
+local function optionalFields(patch, first, last)
+  for i = first, last or first do
+    if not Patch.optional(patch[i]) then return end
+  end
+  return patch
+end
+
+-- Keep the original provider's registration slot. A redirect is valid only
+-- for the intended effective destination, not merely a file at the same path.
+local function redirect(patch, target, name, version, length, hash)
+  local source = provider(target, name, version)
+  if not source or (hash and not AsterCompat.verified(source, target, length, hash, "fnv32")) then return end
+  return patch, target
+end
+
 -- Official SChinese V108_241106_09 / UTC-241105-1953. The regex is an optional
 -- textbox property, not a required pre-existing field. Keep all 18 labels and
 -- the intended Unicode-capable 32-character constraint when a UI omits regex.
 -- https://github.com/sffxzzp/Starbound-Chinese/releases/tag/UTC-241105-1953
 repair("SChinese", "V108_241106_09", "/interface/windowconfig/charcreation.config.patch", 1714, 3687157494, function(patch)
-  if not Patch.optional(patch[17]) then return end
-  return patch
+  return optionalFields(patch, 17)
 end)
 
 -- Starforge V.1.2 builds tooltipFields afresh and then merges
@@ -44,7 +58,7 @@ end)
 -- Workshop 2431875552 + 2957520130, items/buildscripts/starforge-builduniqueweapon.lua:151.
 local function starforgeTooltip(patch)
   for _, operation in ipairs(patch) do
-    Patch.rename(operation, "/tooltipFields/subtitle", "/tooltipFieldsOverride/subtitle")
+    if operation.path == "/tooltipFields/subtitle" then operation.path = "/tooltipFieldsOverride/subtitle" end
   end
   return patch
 end
@@ -83,24 +97,19 @@ end
 -- published translations even when the English object relies on /description.
 repairStarforge({"/objects/dungeons/katahelruins/katahelthrone/katahelthrone.object.patch",
   406, 1274783404, 393, "55357d81427989a9", 568, "b3bd3f9cc6809225"}, function(patch)
-  patch[3].op = "add"
-  return patch
+  return optionalFields(patch, 3)
 end)
 
 repairStarforge({"/objects/yukai/other/yukaitidetuner/effigies/cephaloworm/cephalowormeffigy.object.patch",
   1310, 3530218408, 1267, "3c093f0c52fe7f83", 1749, "88ceb7a0bc4f548d"}, function(patch)
-  for i = 3, 9 do patch[i].op = "add" end
-  return patch
+  return optionalFields(patch, 3, 9)
 end)
 
 -- The forgemaster hut is no longer advertised by Starforge's cockpit patch.
 -- Guard only that obsolete entry, retaining the two translations after it.
 local cockpitPatch = "/interface/cockpit/cockpit.config.patch"
 local function starforgeCockpit(patch)
-  patch[4] = {
-    {op = "test", path = "/displayDungeons/starforge-yukaiforgemasterhut"},
-    patch[4]
-  }
+  patch[4] = Patch.whenExists(patch[4], "/displayDungeons/starforge-yukaiforgemasterhut")
   return patch
 end
 repair("StarforgeSchinese", "1.0", cockpitPatch, 1154, 2043294281, starforgeCockpit)
@@ -112,9 +121,7 @@ repair("StarforgeSchinese", "1.1", cockpitPatch, 1126, "5a635fb54d1d84d8", funct
   for _, source in ipairs(sources) do
     if AsterCompat.metadata[source].version == "V.1.2"
         and AsterCompat.verified(source, cockpitPatch, 6237, "f47672af4e85fac2") then
-      starforgeCockpit(patch)
-      table.insert(patch, 1, {op = "test", path = "/displayDungeons"})
-      return {patch}
+      return Patch.guardGroup(starforgeCockpit(patch), "/displayDungeons")
     end
   end
 end)
@@ -127,16 +134,14 @@ for _, entry in ipairs({
 }) do
   repair("Spardan ItemsCN", "1.0.0", entry[1], entry[2], entry[3], function(patch, target)
     if not provider(target, "Spardan", "1.2.4a") then return end
-    patch[3].op = "add"
-    return patch
+    return optionalFields(patch, 3)
   end)
 end
 
 -- Vanilla Fenerox has no effectDirectives field. Adding the published directive
 -- enables the intended beam tint rather than creating any species content.
 repair("TaehlTeleportBeams", "1.26", "/species/fenerox.species.patch", 108, 4114255077, function(patch)
-  patch[1].op = "add"
-  return patch
+  return optionalFields(patch, 1)
 end)
 
 -- RacEx88 uses vanilla's labelRandomise, not Xbawks' kawaRandomize.
@@ -159,7 +164,7 @@ end)
 -- 47 grid, portrait, equipment, stats and companion style operations.
 repair("deepwellhud", "1.2", "/interface/windowconfig/playerinventory.config.patch", 4910, 2351658595, function(patch)
   local last = #patch
-  patch[last] = {{op = "test", path = "/paneLayout/labelinventory"}, patch[last]}
+  patch[last] = Patch.whenExists(patch[last], "/paneLayout/labelinventory")
   return patch
 end)
 
@@ -174,9 +179,7 @@ end)
 -- asset. Relocate the entire published Disable Loot patch, including dev kit
 -- weights, to the real asset. Do not disable it or manufacture missing pools.
 repair("project45disableloot", "0.9", "/treasure/project45/project45gacha.treasurepools.patch", 3810, 3327710443, function(patch)
-  local target = "/treasure/project45/project45spawns.treasurepools"
-  if not provider(target, "aikiro42-project45", "v1.8.7b") then return end
-  return patch, target
+  return redirect(patch, "/treasure/project45/project45spawns.treasurepools", "aikiro42-project45", "v1.8.7b")
 end)
 
 -- Mkio 1.71 intentionally omits kitsune inspection overrides, and the lamp
@@ -191,7 +194,7 @@ for _, entry in ipairs({
   repair("mkiotntworkshop_cn", "2022.5.29-1.05", entry[1], entry[2], entry[3], function(patch, target)
     if not provider(target, "mkiotntworkshop", "1.71") then return end
     for _, operation in ipairs(patch) do
-      if operation.path:match("^/%a+Description$") then operation.op = "add" end
+      if operation.path:match("^/%a+Description$") then Patch.optional(operation) end
     end
     return patch
   end)
@@ -201,12 +204,10 @@ end
 -- terra_biomes.json (terra_biomespread.lua:init reads it directly). Move all
 -- three real Terraria biome definitions intact to that registry.
 repair("terrariamod", "1.7", "/stagehands/terra_biomespread.stagehand.patch", 12228, 4096373927, function(patch)
-  local target = "/terra_biomes.json"
-  if not provider(target, "terralib", "1.12") then return end
   for _, operation in ipairs(patch) do
     operation.path = operation.path:sub(#"/biomes" + 1)
   end
-  return patch, target
+  return redirect(patch, "/terra_biomes.json", "terralib", "1.12")
 end)
 
 local function knownJson(path, name, version, length, hash)
@@ -266,10 +267,20 @@ for _, entry in ipairs({
     if not reduced then return end
     for i = 8, 11 do
       local operation = patch[i]
-      patch[i] = {{op = "test", path = operation.path}, operation}
+      patch[i] = Patch.whenExists(operation, operation.path)
     end
     return patch
   end)
+end
+
+local function replaceBook(patch, title, description, pages)
+  patch[1].value = title
+  patch[2].value = description
+  local result = {patch[1], patch[2]}
+  for index, text in ipairs(pages) do
+    result[#result + 1] = {op = "replace", path = "/contentPages/" .. (index - 1), value = text}
+  end
+  return result
 end
 
 -- Shadow 0.9.1.9 rewrote these books (four and three pages respectively).
@@ -285,13 +296,7 @@ repair("EP's Shadow Expansion_SChinese_Patch", "beta.1.0.1", "/codex/epshadow/te
     "他们的陆地载具也有些像悬浮车。较小、较快的那种在他们的语言里叫作“奔影”（由于他们说话的方式，写下来的读音完全不同，不过我已经另写了一篇关于这件事的笔记）；另一种能升到高空的则叫作“救世主”。两者都使用零重力引擎，并以某种晶体作为燃料。",
     "这些载具虽然令人惊叹，甚至有些吓人，却都没有武器。“救世主”的控制器似乎还有某种反复出现的故障，连默影自己也无法修好。"
   }
-  patch[1].value = "默影的科技"
-  patch[2].value = "一位旅行者的部分笔记。"
-  local result = {patch[1], patch[2]}
-  for index, text in ipairs(pages) do
-    result[#result + 1] = {op = "replace", path = "/contentPages/" .. (index - 1), value = text}
-  end
-  return result
+  return replaceBook(patch, "默影的科技", "一位旅行者的部分笔记。", pages)
 end)
 
 repair("EP's Shadow Expansion_SChinese_Patch", "beta.1.0.1", "/codex/epshadow/silencesermon2alt.codex.patch", 1883, 3930369116, function(patch, target)
@@ -301,13 +306,7 @@ repair("EP's Shadow Expansion_SChinese_Patch", "beta.1.0.1", "/codex/epshadow/si
     "我留在他们的一座前哨附近观察。那是一大片平地上的大型工地，建造方式十分奇特：清晨，他们的飞船进入轨道，向下发射了几根金属柱，径直砸入地下。大地震动了数个小时。震动停止后，更多默影出现在地表，带着类似物质操纵器的工具。",
     "他们挖去了一层土地，接着开始为将来的建筑打地基。他们运来了足够建起一座小镇的货箱和材料，但这里其实是一座矿场，并不是定居点。我需要靠近调查，并尽可能避免与默影接触。"
   }
-  patch[1].value = "创始人的日记3"
-  patch[2].value = "列夫·托拉普所有。"
-  local result = {patch[1], patch[2]}
-  for index, text in ipairs(pages) do
-    result[#result + 1] = {op = "replace", path = "/contentPages/" .. (index - 1), value = text}
-  end
-  return result
+  return replaceBook(patch, "创始人的日记3", "列夫·托拉普所有。", pages)
 end)
 
 -- Multi-turrets 2.1 moved quest descriptions into scriptConfig and converted
@@ -328,14 +327,8 @@ repair("IWUniWardrobe", "0.2.1.4", "/npcs/marine.npctype.patch", 8759, 225982165
   local operation = patch[3][1]
   local back = "/items/override/0/1/0/back"
   patch[3] = {
-    {
-      {op = "test", path = back, inverse = true},
-      {op = "add", path = back, value = {{name = operation.value}}}
-    },
-    {
-      {op = "test", path = back .. "/0", inverse = true},
-      {op = "add", path = back .. "/-", value = {name = operation.value}}
-    },
+    Patch.whenMissing({op = "add", path = back, value = {{name = operation.value}}}, back),
+    Patch.whenMissing({op = "add", path = back .. "/-", value = {name = operation.value}}, back .. "/0"),
     operation
   }
   return patch
@@ -374,9 +367,8 @@ end)
 -- Move all 21 SChinese operations intact; never add fake title widgets to the
 -- quickbar or throw away the upgrade descriptions to suppress the exception.
 repair("SChinese", "V108_241106_09", "/interface/scripted/mmupgrade/mmupgradegui.config.patch", 2130, 1423650660, function(patch)
-  local target = "/interface/scripted/mmupgrade/mmupgradegui.original.config"
-  if not knownJson(target, "QuickbarMini", "Beta v0.1.5h-aa94060", 13269, 2784593246) then return end
-  return patch, target
+  return redirect(patch, "/interface/scripted/mmupgrade/mmupgradegui.original.config",
+    "QuickbarMini", "Beta v0.1.5h-aa94060", 13269, 2784593246)
 end)
 
 -- Black Armory 4.2.5 replaced the old eight-line default conversation with

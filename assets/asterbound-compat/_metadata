@@ -69,7 +69,6 @@
       "/scripts/asterbound/compat/duplicates.lua",
       "/scripts/asterbound/compat/content.lua",
       "/scripts/asterbound/compat/translation.lua",
-      "/scripts/asterbound/compat/gic.lua",
       "/scripts/asterbound/compat/openui.lua",
       "/scripts/asterbound/compat/cyberpunk_ui.lua",
       "/scripts/asterbound/compat/collection.lua",
@@ -81,13 +80,11 @@
       "/scripts/asterbound/compat/lua55.lua",
       "/scripts/asterbound/compat/duplicates.lua",
       "/scripts/asterbound/compat/collection.lua",
-      "/scripts/asterbound/compat/arcana.lua",
       "/scripts/asterbound/compat/futara.lua",
       "/scripts/asterbound/compat/gic_materials.lua",
       "/scripts/asterbound/compat/inventory_trays.lua",
       "/scripts/asterbound/compat/material_layers.lua",
       "/scripts/asterbound/compat/monster_team.lua",
-      "/scripts/asterbound/compat/mpguns.lua",
       "/scripts/asterbound/compat/ui_fonts.lua"
     ]
   }

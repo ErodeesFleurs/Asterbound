@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Run the collection loader and patch-slot regressions using game_tests and packed.pak."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+ASSETS = Path(__file__).resolve().parents[2] / 'assets'
+COMPAT = 'scripts/asterbound/compat'
+
+
+def put(root, path, data):
+    dest = root / path.lstrip('/')
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not isinstance(data, str):
+        data = json.dumps(data)
+    dest.write_bytes(data.encode())
+    return data
+
+
+def pin(path, text):
+    data = text.replace('\r\n', '\n').encode()
+    digest = 0xcbf29ce484222325
+    for byte in data:
+        digest = (digest ^ byte) * 0x100000001b3 & 0xffffffffffffffff
+    return dict(path=path, size=len(data), hash=f'{digest:016x}')
+
+
+def fixtures(tmp):
+    base, mod, overlay = (tmp / name for name in ('targets', 'source', 'overlay'))
+    compat = tmp / 'compat'
+    shutil.copytree(ASSETS / 'asterbound-compat', compat)
+    put(base, '_metadata', dict(name='targets', priority=-500))
+    put(mod, '_metadata', dict(name='source', priority=-400, requires=['targets']))
+    put(overlay, '_metadata', dict(name='overlay', priority=-300, requires=['source']))
+    # Both good files must survive the changed middle file. The same dependency
+    # checked as raw bytes must not hit a normalized fingerprint cache entry.
+    dep = '/dep.txt'
+    guard = dict(name='source', **pin(dep, put(mod, dep, 'a\r\nb')))
+    files = []
+    for name in ('first', 'changed', 'raw', 'last'):
+        path = f'/{name}.txt'
+        put(mod, path, 'input\r\n' if name != 'changed' else 'other\r\n')
+        files.append(pin(path, 'input\n'))
+    files[2]['guards'] = [dict(guard, binary=True)]
+    rules = [dict(kind='asset', name='source', files=files, guardSet='shared',
+                  edits=[dict(before='input\n', after='done\n', count=1)])]
+    # One wrapper has a real independent copy; a second pair differs. A later
+    # registration shadows the first patch path without replacing its slot.
+    for name in ('equal', 'different'):
+        wrapper, kept = f'/{name}.config', f'/{name}-original.config'
+        put(base, wrapper, {})
+        target = pin(kept, put(base, kept, {}))
+        raw = put(mod, wrapper + '.patch', {'fromSource': 1})
+        put(mod, kept + '.patch', raw if name == 'equal' else {'fromSource': 2})
+        put(overlay, wrapper + '.patch', {'later': True})
+        rules.append(dict(kind='patch', name='source', target=wrapper,
+                          suppressDuplicatePatch=kept + '.patch', guards=[dict(name='targets', **target)],
+                          **pin(wrapper + '.patch', raw)))
+    put(compat, f'{COMPAT}/collection.config', [dict(group='smoke', providers=['source'],
+                                                     guardSets={'shared': [guard]})])
+    put(compat, f'{COMPAT}/collection_smoke.config', rules)
+    probe = tmp / 'probe'
+    put(probe, '_metadata', dict(name='probe', priority=1900000000, requires=['asterbound_compat'],
+                                 scripts={'postLoad': ['/probe.lua']}))
+    put(probe, '/probe.lua', r'''
+assert(assets.bytes('/first.txt') == 'done\r\n' and assets.bytes('/last.txt') == 'done\r\n')
+assert(assets.bytes('/changed.txt') == 'other\r\n' and assets.bytes('/raw.txt') == 'input\r\n')
+assert(sb.jsonEqual(assets.json('/equal.config'), {later=true}))
+assert(sb.jsonEqual(assets.json('/equal-original.config'), {fromSource=1}))
+assert(sb.jsonEqual(assets.json('/different.config'), {fromSource=1,later=true}))
+assert(sb.jsonEqual(assets.json('/different-original.config'), {fromSource=2}))
+sb.logInfo('Compatibility fixtures passed')
+''')
+    return [base, mod, overlay, compat, probe]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('game_tests', type=Path)
+    parser.add_argument('packed', type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory).resolve()
+        sources = [args.packed.resolve(), ASSETS / 'asterbound', ASSETS / 'asterbound-legacy', *fixtures(tmp)]
+        (tmp / 'storage').mkdir()
+        (tmp / 'logs').mkdir()
+        put(tmp, 'sbinit.config', dict(assetSources=list(map(str, sources)), includeUGC=False,
+                                       storageDirectory=str(tmp / 'storage'), logDirectory=str(tmp / 'logs')))
+        env = dict(os.environ, HOME=directory, XDG_RUNTIME_DIR=directory, XDG_CONFIG_HOME=directory,
+                   XDG_CACHE_HOME=directory)
+        for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'ASTERBOUND_ASSETS', 'STAR_TEST_ASSETS', 'LD_PRELOAD', 'LD_LIBRARY_PATH'):
+            env.pop(key, None)
+        result = subprocess.run([args.game_tests.resolve(), '-bootconfig', tmp / 'sbinit.config',
+                                 '-verbose', '-loglevel', 'info',
+                                 '--gtest_filter=AssetsPatchReadTest.CollectionRepairsKeepUnknownContentAndRejectPartialEdits'],
+                                cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors='replace', timeout=30)
+        output = result.stdout
+        if result.returncode or 'Compatibility fixtures passed' not in output or '[Error]' in output:
+            raise SystemExit(output[-4000:] + '\nCompatibility fixtures failed or did not run')
+        print('Compatibility fixtures passed')
+
+
+if __name__ == '__main__':
+    main()

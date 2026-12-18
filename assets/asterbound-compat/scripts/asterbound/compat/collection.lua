@@ -1,22 +1,19 @@
--- Repairs are data, not a general Lua migration pass. Every entry identifies
--- an exact provider/version and complete original source fingerprint. Unknown
--- content is left intact; all edits for one asset must match before publishing.
-global AsterCompat, assets, sb, assert, ipairs, next, pairs, table, type
+-- A rule owns the policy. Each file retains its own source, fingerprint,
+-- guards and publication boundary, even in a batch or a shadowed patch slot.
+global AsterCompat, assets, sb, assert, ipairs, next, pairs, table
 local metadata, sources = AsterCompat.metadata, AsterCompat.sources
+local root <const> = "/scripts/asterbound/compat/"
 local empty <const> = {}
-local unlocks = {}
+local unlocks, reports = {}, {}
+local settings = root .. "diagnostics.config"
+local verbose = assets.exists(settings) and assets.json(settings).verbose
 local loaded, inspected, installed = 0, 0, 0
 
-local function version_allowed(singular, plural, version)
-  -- Rules accept one exact version string or an explicit list of exact
-  -- versions. Both forms keep version matching strict; never compare arbitrary
-  -- mod version strings numerically or by prefix.
-  if singular == nil and plural == nil then return version == nil end
-  if singular ~= nil and version == singular then return true end
-  if type(plural) == "table" then
-    for _, allowed in ipairs(plural) do
-      if version == allowed then return true end
-    end
+local function versionAllowed(singular, plural, version)
+  if not plural then return singular == version end
+  if singular and version == singular then return true end
+  for _, allowed in ipairs(plural) do
+    if version == allowed then return true end
   end
   return false
 end
@@ -24,36 +21,55 @@ end
 local function matches(source, rule)
   local meta = metadata[source]
   if not meta or meta.name ~= rule.name then return false end
-  -- First-party guards describe the exact input to an adapter, not a
-  -- product release. An absent version on an external mod still means nil.
+  -- First-party guards describe a layout, not a particular product release.
   if rule.name == "asterbound_base" and rule.size and rule.hash
       and not rule.version and not rule.versions then return true end
-  return version_allowed(rule.version, rule.versions, meta.version)
+  return versionAllowed(rule.version, rule.versions, meta.version)
+      and (not rule.steamContentId or meta.steamContentId == rule.steamContentId)
 end
 
 local function held(rule)
   return rule.kind == "patch" or rule.kind == "loadscript" or rule.kind == "recipes"
 end
 
-local function verified(source, rule)
-  return AsterCompat.verified(source, rule.path, rule.size, rule.hash, rule.binary and "raw" or nil, rule.variants)
+local function matchesGuard(source, guard)
+  return matches(source, guard) and (not guard.hash or AsterCompat.checkGuard(source, guard))
 end
 
-local function matchesGuard(source, rule)
-  return matches(source, rule) and (not rule.hash or verified(source, rule) ~= nil)
-end
-
-local function effectiveGuard(rule)
-  if not held(rule) then return matchesGuard(assets.origin(rule.path), rule) end
-  for _, source in ipairs(sources[rule.name] or empty) do
-    if matchesGuard(source, rule) then return true end
+local function effectiveGuard(guard)
+  if not held(guard) then return matchesGuard(assets.origin(guard.path), guard) end
+  for _, source in ipairs(sources[guard.name] or empty) do
+    if matchesGuard(source, guard) then return true end
   end
   return false
 end
 
--- Resolve shared edits only after provider, version and byte guards match.
+local function failedGuard(guards)
+  for _, guard in ipairs(guards) do
+    if not effectiveGuard(guard) then return guard.path end
+  end
+end
+
+local function checkDependencies(rule, file, source, shared)
+  for _, path in ipairs(rule.sameSource or empty) do
+    if assets.origin(path) ~= source then return path end
+  end
+  if rule.anyGuards then
+    local matched = false
+    for _, guard in ipairs(rule.anyGuards) do
+      if effectiveGuard(guard) then matched = true; break end
+    end
+    if not matched then return rule.anyGuards[1].path end
+  end
+  return failedGuard(rule.guardSet and assert(shared[rule.guardSet]) or empty)
+      or failedGuard(rule.guards or empty)
+      or (file ~= rule and failedGuard(file.guards or empty))
+end
+
+-- Resolve templates only after a match. Preserve the source line endings;
+-- never publish the prefix of a multi-edit repair.
 local templates
-local function editText(bytes, edits, crlf)
+local function editText(bytes, edits, crlf, rejectPatched)
   for _, edit in ipairs(edits) do
     local before, after = edit.before, edit.after
     if edit.lua55 then
@@ -61,7 +77,7 @@ local function editText(bytes, edits, crlf)
     elseif edit.effect then
       before, after = AsterCompat.effectEdit(edit)
     elseif edit.template then
-      templates = templates or assets.json("/scripts/asterbound/compat/edit_templates.config")
+      templates = templates or assets.json(root .. "edit_templates.config")
       local template = templates[edit.template]
       if not template then return end
       before, after = template.before, template.after
@@ -71,123 +87,151 @@ local function editText(bytes, edits, crlf)
       before = before:gsub("\n", "\r\n")
       after = after:gsub("\n", "\r\n")
     end
+    if rejectPatched and bytes:find(after, 1, true) then return nil, "already-patched" end
     bytes = AsterCompat.replaceExact(bytes, before, after, edit.count)
     if not bytes then return end
   end
   return bytes
 end
 
-local function repair(rule, id, source, suffix)
-  if not matches(source, rule) then return end
+local function publishRecipes(rule, recipes, suffix)
+  local prefix = "/recipes/asterbound-compat/collection/" .. rule.recipePrefix .. suffix .. "-"
+  for i, recipe in ipairs(recipes) do
+    if not recipe.existing then assets.add(prefix .. i .. ".recipe", recipe) end
+    if rule.unlockRecipes then unlocks[recipe.output.item] = true end
+  end
+end
+
+local function repair(rule, file, source, group, index, suffix)
+  local path, target = file.path, file.target or rule.target
+  if not matches(source, rule) then
+    local meta = metadata[source]
+    if not source then return "missing" end
+    if not meta or meta.name ~= rule.name then return "overridden" end
+    return "unsupported"
+  end
   if rule.targetName then
-    local targetSource = assets.origin(rule.target)
-    local target = metadata[targetSource]
-    if not target or target.name ~= rule.targetName or
-        not version_allowed(rule.targetVersion, rule.targetVersions, target.version) then
-      return
+    local meta = metadata[assets.origin(target)]
+    if not meta or meta.name ~= rule.targetName or
+        not versionAllowed(rule.targetVersion, rule.targetVersions, meta.version) then
+      return "target", target
     end
   end
-  for _, guard in ipairs(rule.guards or empty) do
-    if not effectiveGuard(guard) then return end
+  if rule.kind == "orphanPatch" and assets.exists(target) then return "already-patched" end
+  if (rule.kind == "patch" or rule.kind == "recipes") and not assets.exists(target) then
+    return "missing-target", target
   end
-  if rule.anyGuards then
-    local matched = false
-    for _, guard in ipairs(rule.anyGuards) do
-      if effectiveGuard(guard) then matched = true; break end
-    end
-    if not matched then return end
-  end
-  local normalized, original, variant = verified(source, rule)
-  if not normalized then return end
+  local normalized, original, variant = AsterCompat.verified(source, path, file.size, file.hash,
+      rule.binary and "raw" or nil, file.variants)
+  if not normalized then return "unverified" end
+  local failed = checkDependencies(rule, file, source, group.guardSets)
+  if failed then return "dependency", failed end
 
   if rule.kind == "orphanPatch" then
-    -- No slot exists to redirect when a legacy target is absent. Register the
-    -- fingerprinted effective patch itself so diagnostics retain its provider.
-    if assets.exists(rule.target) or not assets.patch(rule.replacementTarget, rule.path) then return end
+    if not assets.patch(rule.replacementTarget, path) then return "missing-target", rule.replacementTarget end
   elseif rule.kind == "erase" then
-    if not AsterCompat.removeDuplicate(rule, source, normalized, effectiveGuard) then return end
+    if not AsterCompat.removeDuplicate(rule, source, normalized, effectiveGuard) then return "divergent" end
   else
-    local bytes, recipes
+    local bytes, recipes, reason
     if rule.kind == "recipes" then
       recipes = AsterCompat.inlineRecipes(rule, normalized)
       if recipes then bytes = "[]" end
+    elseif rule.suppressDuplicatePatch then
+      -- Require the same normalized bytes, pin and actual owner for both
+      -- registrations. Leave the other target and all foreign slots intact.
+      local other = rule.suppressDuplicatePatch
+      if other == path or AsterCompat.verified(source, other, file.size, file.hash) ~= normalized then
+        return "divergent", other
+      end
+      bytes = "[]"
     elseif rule.operations then
       bytes = AsterCompat.patchOps.rewrite(normalized, rule.operations)
     else
-      bytes = editText(original, (variant or rule).edits, normalized ~= original)
+      bytes, reason = editText(original, (variant or rule).edits, normalized ~= original, rule.rejectPatched)
     end
-    if not bytes then
-      sb.logWarn("[Asterbound Compatibility] Collection repair site changed; left intact: %s", rule.path)
-      return
-    end
-    local patch = rule.kind == "patch" or rule.kind == "recipes"
-    if patch or rule.kind == "loadscript" then
-      local extension = patch and rule.path:sub(-4) ~= ".lua" and ".patch" or ".lua"
-      local replacement = "/scripts/asterbound/compat/collection/" .. id .. suffix .. extension
+    if not bytes then return reason or "site-changed" end
+    if held(rule) then
+      local script = rule.kind == "loadscript"
+      local extension = (script or path:sub(-4) == ".lua") and ".lua" or ".patch"
+      local replacement = root .. "collection/" .. group.group .. "-" .. index .. suffix .. extension
       assets.add(replacement, bytes)
-      if patch then
-        if not assets.patchReplace(rule.target, rule.path, source, replacement, rule.replacementTarget) then return end
-        -- Old inline recipes become real database entries with their authored
-        -- inputs, output parameters and matching crafting filter groups.
-        for i, recipe in ipairs(recipes or empty) do
-          -- Reuse guarded canonical recipes: native identity excludes groups.
-          if not recipe.existing then
-            assets.add("/recipes/asterbound-compat/collection/" .. rule.recipePrefix .. suffix .. "-" .. i .. ".recipe", recipe)
-          end
-          if rule.unlockRecipes then unlocks[recipe.output.item] = true end
-        end
-      else
-        if not assets.loadScriptReplace(source, rule.path, replacement) then return end
+      if script then
+        if not assets.loadScriptReplace(source, path, replacement) then return "missing-script" end
+      elseif not assets.patchReplace(target, path, source, replacement, rule.replacementTarget) then
+        return "missing-slot", target
+      elseif recipes then
+        publishRecipes(rule, recipes, suffix)
       end
     else
-      assets.add(rule.path, bytes)
+      assets.add(path, bytes)
     end
   end
   installed = installed + 1
-  sb.logInfo("[Asterbound Compatibility] Repaired collection asset %s (%s)", rule.path, rule.name)
+  return "repaired"
+end
+
+local function attempt(rule, file, source, group, index, suffix)
+  local status, detail = repair(rule, file, source, group, index, suffix)
+  local counts = reports[rule.name]
+  if not counts then counts = {}; reports[rule.name] = counts end
+  counts[status] = (counts[status] or 0) + 1
+  if status == "site-changed" then
+    sb.logWarn("[Asterbound Compatibility] Collection repair site changed; left intact: %s", file.path)
+  elseif verbose then
+    sb.logInfo("[Asterbound Compatibility] %s: %s %s (%s)%s", rule.name, status, file.path,
+        source or "no provider", detail and " -> " .. detail or "")
+  end
 end
 
 local function loadGroup(group)
-  local rules = assets.json("/scripts/asterbound/compat/collection_" .. group .. ".config")
-  ---@cast rules any[]
+  local rules = assets.json(root .. "collection_" .. group.group .. ".config")
+  local index = 0
   loaded = loaded + 1
-  inspected = inspected + #rules
-  for i, rule in ipairs(rules) do
+  for _, rule in ipairs(rules) do
     local candidates = sources[rule.name]
+    local count = rule.files and #rule.files or 1
     if candidates then
-      local id = group .. "-" .. i
-      if held(rule) then
-        -- Each registered slot keeps its own provider, even if shadowed.
-        for index, source in ipairs(candidates) do
-          repair(rule, id, source, index == 1 and "" or "-" .. index)
+      for i = 1, count do
+        local file = rule.files and rule.files[i] or rule
+        if held(rule) then
+          for n, source in ipairs(candidates) do
+            attempt(rule, file, source, group, index + i, n == 1 and "" or "-" .. n)
+          end
+        else
+          attempt(rule, file, assets.origin(file.path), group, index + i)
         end
-      else
-        repair(rule, id, assets.origin(rule.path))
       end
     end
+    index = index + count
   end
+  inspected = inspected + index
 end
 
-local groups = assets.json("/scripts/asterbound/compat/collection.config")
----@cast groups any[]
+local groups = assets.json(root .. "collection.config")
 for _, entry in ipairs(groups) do
   if entry.postLoad == AsterCompat.postLoad then
     for _, name in ipairs(entry.providers) do
-      if sources[name] then
-        loadGroup(entry.group)
-        break
-      end
+      if sources[name] then loadGroup(entry); break end
     end
   end
 end
 
-sb.logInfo("[Asterbound Compatibility] Collection: %s/%s groups, %s rules, %s repairs",
-    loaded, #groups, inspected, installed)
+local names = {}
+for name in pairs(reports) do names[#names + 1] = name end
+table.sort(names)
+for _, name in ipairs(names) do
+  local totals = {}
+  for status, count in pairs(reports[name]) do totals[#totals + 1] = status .. "=" .. count end
+  table.sort(totals)
+  sb.logInfo("[Asterbound Compatibility] %s: %s", name, table.concat(totals, ", "))
+end
+sb.logInfo("[Asterbound Compatibility] %s: %s groups, %s rules, %s repairs",
+    AsterCompat.postLoad and "postLoad" or "onLoad", loaded, inspected, installed)
 
 if next(unlocks) then
   local items = {}
   for item in pairs(unlocks) do items[#items + 1] = item end
   table.sort(items)
-  assets.add("/scripts/asterbound/compat/collection_blueprints.config", items)
-  assert(assets.patch("/player.config", "/scripts/asterbound/compat/collection_blueprints.patch.lua"))
+  assets.add(root .. "collection_blueprints.config", items)
+  assert(assets.patch("/player.config", root .. "collection_blueprints.patch.lua"))
 end

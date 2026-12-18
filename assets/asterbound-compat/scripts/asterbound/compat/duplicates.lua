@@ -8,7 +8,7 @@ end
 
 if not AsterCompat.postLoad then
   -- Neither malformed tenant can be parsed before the independent, pinned
-  -- syntax repair to the canonical file in collection_content.config.
+  -- syntax repair to the canonical file in collection_locales.config.
   local path = "/tenants/villager_emlos.tenant"
   local canonical = "/tenants/villager_ethereos.tenant"
   local source = AsterCompat.provider(path, "Dreamers race - Updated 2026", "3.5 - Young  Dreamer.")
