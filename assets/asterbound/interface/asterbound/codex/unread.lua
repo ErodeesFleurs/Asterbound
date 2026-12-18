@@ -1,5 +1,7 @@
 -- The domain owns unread ordering and read flags. Do not checkpoint an unread
 -- event: marking it read is the acknowledgment, including across live reload.
+global interface, player
+global CodexUnread
 CodexUnread = {}
 
 function CodexUnread.update(manager)

@@ -1,3 +1,8 @@
+global assert, error, ipairs, math, require, tostring
+global camera, interface, pane, player, root, sb, status, team, widget, world
+global ui, UiGeometry
+global init, update, inviteButton, showSelfMenu, showMemberMenu
+
 require "/interface/asterbound/ui/api.lua"
 require "/interface/asterbound/ui/geometry.lua"
 
@@ -7,24 +12,118 @@ require "/interface/asterbound/ui/geometry.lua"
 
 ---@type TeamBarStyle
 local style
-local cache
-local rows
+local cache, progress, visibility
+local rows, activeRows, portraitScale
 
 local function add(a, b)
   return {a[1] + b[1], a[2] + b[2]}
 end
 
-local float = UiGeometry.float32
+local float <const> = UiGeometry.float32
+local halfPi <const> = math.pi / 2
+local noMembers <const> = {}
 
-local function changed(key, value, apply)
-  if cache[key] ~= value then
-    cache[key] = value
-    apply(value)
+local function setVisible(path, visible)
+  if visibility[path] ~= visible then
+    widget.setVisible(path, visible)
+    visibility[path] = visible
+  end
+end
+
+local function setProgress(path, value)
+  if progress[path] ~= value then
+    widget.setProgress(path, value)
+    progress[path] = value
   end
 end
 
 local function resource(name)
-  return assert(status.resourcePercentage(name), "Missing required player resource '" .. name .. "'")
+  local value = status.resourcePercentage(name)
+  if not value then error("Missing required player resource '" .. name .. "'") end
+  return value
+end
+
+local function memberRow(index)
+  local path = "list." .. index
+  local y = (index == 0 and 0 or rows[index - 1].bottom) - style.memberSize
+  if not widget.getPosition(path) then
+    widget.addChild("list", {type = "container", children = style.entry}, tostring(index))
+  end
+  widget.setPosition(path, {0, y})
+  local row = {
+    path = path, bottom = y - style.memberSpacing,
+    menu = path .. ".showMemberMenu", leader = path .. ".leader",
+    portrait = path .. ".portrait", compass = path .. ".compass", offWorld = path .. ".compassoffworld",
+    health = path .. ".healthBar", energy = path .. ".energyBar"
+  }
+  rows[index] = row
+  return row
+end
+
+local function updateMember(row, index, member)
+  if row.uuid ~= member.uuid then
+    widget.setData(row.path, member.uuid)
+    widget.setData(row.menu, {uuid = member.uuid, row = index})
+    row.uuid, row.portraitRevision = member.uuid, nil
+  end
+  if row.portraitRevision ~= member.portraitRevision then
+    local portrait = assert(team.memberPortrait(member.uuid), "Missing team member portrait")
+    widget.setImageDrawables(row.portrait, portrait.portrait, portraitScale)
+    row.portraitRevision = portrait.revision
+  end
+  setVisible(row.leader, member.leader)
+  setProgress(row.health, member.healthPercentage)
+  setProgress(row.energy, member.energyPercentage)
+end
+
+local function updateCompass(row, member, origin, generation)
+  local position = world.entityPosition(member.entity) or member.position
+  if row.x == position[1] and row.y == position[2] and row.originX == origin[1] and row.originY == origin[2]
+      and row.worldGeneration == generation then return end
+  local direction = world.distance(position, origin)
+  local rotation = float(math.atan(direction[2], direction[1])) - halfPi
+  if row.rotation ~= rotation then
+    widget.setImageRotation(row.compass, rotation)
+    row.rotation = rotation
+  end
+  row.x, row.y, row.originX, row.originY = position[1], position[2], origin[1], origin[2]
+  row.worldGeneration = generation
+end
+
+local function updateRows(members, session)
+  local origin
+  local index = 0
+  for _, member in ipairs(members) do
+    if not member.self then
+      local row = rows[index] or memberRow(index)
+      updateMember(row, index, member)
+      local onWorld = member.onWorld and session.inWorld
+      setVisible(row.compass, onWorld)
+      setVisible(row.offWorld, not onWorld)
+      if onWorld then
+        origin = origin or player.position()
+        updateCompass(row, member, origin, session.worldGeneration)
+      end
+      if not activeRows or index >= activeRows then setVisible(row.path, true) end
+      index = index + 1
+    end
+  end
+  if activeRows == index then return end
+  if activeRows then
+    for i = index, activeRows - 1 do setVisible(rows[i].path, false) end
+  else
+    -- On reload the native list may still contain a longer previous roster.
+    local i = index
+    while widget.getPosition("list." .. i) do
+      setVisible("list." .. i, false)
+      i = i + 1
+    end
+  end
+  activeRows = index
+  local list = widget.getPosition("list")
+  local bottom = list[2] + (index == 0 and 0 or rows[index - 1].bottom)
+  widget.setPosition("inviteButton", {list[1], bottom - widget.getSize("inviteButton")[2]})
+  widget.setPosition("noInviteImage", {list[1], bottom - widget.getSize("noInviteImage")[2]})
 end
 
 function init()
@@ -32,39 +131,47 @@ function init()
   ---@cast teamStyle TeamBarStyle
   style = teamStyle
   style.foodBarFlashTime = float(style.foodBarFlashTime)
-  cache = {}
-  rows = {}
+  cache, progress, visibility = {}, {}, {}
+  rows, activeRows = {}, nil
+  portraitScale = {style.memberPortraitScale, style.memberPortraitScale}
   pane.setScissoringEnabled(false)
   update(0)
 end
 
 function update(_dt)
   local session = interface.session()
-  if not session.hasPlayer then
-    pane.hide()
-    return
+  if cache.hasPlayer ~= session.hasPlayer then
+    if session.hasPlayer then pane.show() else pane.hide() end
+    cache.hasPlayer = session.hasPlayer
   end
-  pane.show()
+  if not session.hasPlayer then return end
   -- The real PortraitWidget holds the live actor, including its animation and
   -- equipment. No player diskStore/portrait reconstruction enters the HUD loop.
   if cache.playerGeneration ~= session.playerGeneration or cache.worldGeneration ~= session.worldGeneration then
     widget.setPortraitEntity("portrait", interface.portraitEntity())
     cache.playerGeneration, cache.worldGeneration = session.playerGeneration, session.worldGeneration
   end
-  changed("health", resource("health"), function(v) widget.setProgress("healthBar", v) end)
-  changed("energy", resource("energy"), function(v) widget.setProgress("energyBar", v) end)
-  changed("name", player.name(), function(v) widget.setText("name", v) end)
+  setProgress("healthBar", resource("health"))
+  setProgress("energyBar", resource("energy"))
+  local name = player.name()
+  if cache.name ~= name then
+    widget.setText("name", name)
+    cache.name = name
+  end
   local hunger = player.hungerEnabled()
-  changed("hunger", hunger, function(v) widget.setVisible("foodBar", v) end)
+  setVisible("foodBar", hunger)
   if hunger then
     local food = resource("food")
-    changed("food", food, function(v) widget.setProgress("foodBar", v) end)
+    setProgress("foodBar", food)
     if not cache.foodLowThreshold then cache.foodLowThreshold = float(root.assetJson("/player.config:foodLowThreshold")) end
     local overlay = ""
     if food <= cache.foodLowThreshold and sb.monotonicTime() % (style.foodBarFlashTime * 2) < style.foodBarFlashTime then
       overlay = style.foodBarFlashOverlay
     end
-    changed("foodOverlay", overlay, function(v) widget.setProgressOverlay("foodBar", v) end)
+    if cache.foodOverlay ~= overlay then
+      widget.setProgressOverlay("foodBar", overlay)
+      cache.foodOverlay = overlay
+    end
   end
   local locked = status.resourceLocked("energy")
   local regen = locked and 0 or resource("energyRegenBlock")
@@ -79,65 +186,21 @@ function update(_dt)
 
   local invitationActive = interface.paneDisplayed("TeamInvitation")
   if not invitationActive and team.hasInvitationPending() then ui.open("TeamInvitation") end
-  local leader = team.isTeamLeader()
-  changed("leader", leader, function(v) widget.setVisible("leader", v) end)
-  if team.currentTeam() and not leader and interface.paneDisplayed("TeamInvite") then ui.close("TeamInvite") end
+  local inTeam = team.isMemberOfTeam()
+  local leader = inTeam and team.isTeamLeader()
+  setVisible("leader", leader)
+  local mayInvite = leader or not inTeam
+  if not mayInvite and interface.paneDisplayed("TeamInvite") then ui.close("TeamInvite") end
 
-  local members = team.members()
-  local index, y = 0, 0
-  for _, member in ipairs(members) do
-    if not member.self then
-      local path = "list." .. index
-      local row = rows[index]
-      if not widget.getPosition(path) then
-        widget.addChild("list", {type = "container", children = style.entry}, tostring(index))
-        row = nil
-      end
-      if not row or row.uuid ~= member.uuid then row = {}; rows[index] = row end
-      y = y - style.memberSize
-      widget.setPosition(path, {0, y})
-      widget.setVisible(path, true)
-      widget.setData(path, member.uuid)
-      widget.setData(path .. ".showMemberMenu", {uuid = member.uuid, row = index})
-      widget.setVisible(path .. ".leader", member.leader)
-      if row.uuid ~= member.uuid or row.portraitRevision ~= member.portraitRevision then
-        local portrait = assert(team.memberPortrait(member.uuid), "Missing team member portrait")
-        widget.setImageDrawables(path .. ".portrait", portrait.portrait, {style.memberPortraitScale, style.memberPortraitScale})
-        row.uuid, row.portraitRevision = member.uuid, portrait.revision
-      end
-      local onWorld = member.onWorld and session.inWorld
-      widget.setVisible(path .. ".compass", onWorld)
-      widget.setVisible(path .. ".compassoffworld", not onWorld)
-      if onWorld then
-        local position = world.entityPosition(member.entity) or member.position
-        local direction = world.distance(position, player.position())
-        widget.setImageRotation(path .. ".compass", float(math.atan(direction[2], direction[1])) - math.pi / 2)
-      end
-      if row.health ~= member.healthPercentage then
-        widget.setProgress(path .. ".healthBar", member.healthPercentage)
-        row.health = member.healthPercentage
-      end
-      if row.energy ~= member.energyPercentage then
-        widget.setProgress(path .. ".energyBar", member.energyPercentage)
-        row.energy = member.energyPercentage
-      end
-      y = y - style.memberSpacing
-      index = index + 1
-    end
+  local members = inTeam and team.members() or noMembers
+  if inTeam or activeRows ~= 0 then updateRows(members, session) end
+  local couldInvite = mayInvite and #members < root.getConfiguration("maxTeamSize")
+  setVisible("inviteButton", couldInvite)
+  setVisible("noInviteImage", not couldInvite)
+  if cache.invitationActive ~= invitationActive then
+    widget.setButtonEnabled("inviteButton", not invitationActive)
+    cache.invitationActive = invitationActive
   end
-  local nextRow = index
-  while widget.getPosition("list." .. nextRow) do
-    widget.setVisible("list." .. nextRow, false)
-    nextRow = nextRow + 1
-  end
-  local offset = add(widget.getPosition("list"), {0, y})
-  for _, name in ipairs({"inviteButton", "noInviteImage"}) do
-    widget.setPosition(name, {offset[1], offset[2] - widget.getSize(name)[2]})
-  end
-  local couldInvite = (not team.currentTeam() or leader) and #members < root.getConfiguration("maxTeamSize")
-  widget.setVisible("inviteButton", couldInvite)
-  widget.setVisible("noInviteImage", not couldInvite)
-  widget.setButtonEnabled("inviteButton", not invitationActive)
 end
 
 function inviteButton()

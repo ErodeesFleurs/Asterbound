@@ -1,4 +1,14 @@
-local essentialNames = {"beamaxe", "wiretool", "painttool", "inspectiontool"}
+global assert, ipairs, math, pairs, table, tonumber, type
+global config, interface, pane, player, root, storage, widget
+global init, update, customClick, customRight, essentialClick, pickupToActionBar, swapCustomBar
+global onInput, cursorOverride, tooltipItem
+
+local essentialNames <const> = {"beamaxe", "wiretool", "painttool", "inspectiontool"}
+local empty <const> = {}
+local normal <const> = {durability = true, count = true, secondaryIcon = false, highlight = false}
+local vacant <const> = {durability = true, count = true, secondaryIcon = false, highlight = true}
+local preview <const> = {durability = false, count = false, secondaryIcon = false, highlight = false}
+local secondaryIcon <const> = {durability = false, count = false, secondaryIcon = true, highlight = false}
 
 ---@class ActionBarStyle
 ---@field countMidAnchor Vec2F
@@ -6,122 +16,157 @@ local essentialNames = {"beamaxe", "wiretool", "painttool", "inspectiontool"}
 ---@field sounds table<string, string[]>
 ---@field [string] any
 
-local view, hover, dirty
+-- Unbound until the first update with a player; nil revision requests a full view.
+local view
 ---@type ActionBarStyle
 local style
-local itemStates, overlays = {}, {}
+local custom, essentials, hover, pickupChecked
 
-local function within(name, screenPosition)
+local function within(slot, x, y)
+  return x >= slot.x and x <= slot.right and y >= slot.y and y <= slot.top
+end
+
+local function hitSlot(screenPosition, tooltip)
   local origin = pane.getScreenPosition()
-  local position, size = widget.getPosition(name), widget.getSize(name)
-  local x, y = screenPosition[1] - origin[1] - position[1], screenPosition[2] - origin[2] - position[2]
-  return x >= 0 and y >= 0 and x <= size[1] and y <= size[2]
-end
-
-local function setOverlay(name, visible)
-  if overlays[name] ~= visible then
-    overlays[name] = visible
-    widget.setVisible(name, visible)
+  local x, y = screenPosition[1] - origin[1], screenPosition[2] - origin[2]
+  -- Higher indexes win overlaps. Tooltips prefer essentials, then right
+  -- hands; link previews ignore essentials and prefer left hands.
+  if tooltip then
+    for i = #essentialNames, 1, -1 do
+      local slot = essentials[i]
+      if within(slot, x, y) then return slot end
+    end
+  end
+  for i = view.indexes * 2, 2, -2 do
+    local first, second = custom[i - 1], custom[i]
+    if tooltip then first, second = second, first end
+    if within(first, x, y) then return first end
+    if within(second, x, y) then return second end
   end
 end
 
-local function setSlot(name, item, durability, count, secondary, highlight)
-  local handle = item and item.handle
-  local state = itemStates[name]
-  if not state or state.handle ~= handle then widget.setItemSlotHandle(name, handle) end
-  if not state or state.durability ~= durability or state.count ~= count
-      or state.secondary ~= secondary or state.highlight ~= highlight then
-    widget.setItemSlotDisplay(name, {durability = durability, count = count, secondaryIcon = secondary, highlight = highlight})
+local function setSlot(slot, item, display, overlay)
+  if not slot.bound or slot.handle ~= item.handle then
+    widget.setItemSlotHandle(slot.name, item.handle)
+    slot.handle, slot.bound = item.handle, true
   end
-  itemStates[name] = {handle = handle, durability = durability, count = count, secondary = secondary, highlight = highlight}
+  -- Essential tools have no display override; keep their authored flags.
+  if slot.display ~= display then
+    widget.setItemSlotDisplay(slot.name, display)
+    slot.display = display
+  end
+  if slot.overlayVisible ~= overlay then
+    widget.setVisible(slot.overlay, overlay)
+    slot.overlayVisible = overlay
+  end
 end
 
-local function refresh()
-  if not interface.session().hasPlayer then return end
-  local changed = player.actionBarView(view and view.revision)
-  if changed then view, dirty = changed, true end
-  if not view or not dirty then return end
-  dirty = false
-  local selected = view.selected
-  widget.setVisible("customSelect", type(selected) == "number")
+local function refreshPair(i, swap)
+  local left, right = custom[i * 2 - 1], custom[i * 2]
+  local primary, secondary = view.items[i * 2 - 1], view.items[i * 2]
+  local primaryPreview, secondaryPreview = false, false
+  if swap.handle and hover and hover.index == i then
+    if hover == left or swap.twoHanded then
+      if not primary.handle and swap.identity == secondary.identity then secondary = empty end
+      primary, primaryPreview = swap, true
+    else
+      if primary.twoHanded or (not secondary.handle and swap.identity == primary.identity) then primary = empty end
+      secondary, secondaryPreview = swap, true
+    end
+  end
+  local emptyDisplay = swap.handle and vacant or normal
+  setSlot(left, primary, primaryPreview and preview or primary.handle and normal or emptyDisplay, primaryPreview)
+  if primary.twoHanded then
+    setSlot(right, primary, secondaryIcon, not primary.secondaryDrawables)
+  else
+    setSlot(right, secondary, secondaryPreview and preview or secondary.handle and normal or emptyDisplay, secondaryPreview)
+  end
+end
+
+local function refreshSelection(selected)
+  local isCustom = type(selected) == "number"
+  widget.setVisible("customSelect", isCustom)
   widget.setVisible("essentialSelect", type(selected) == "string")
-  local selectionWidget
-  if type(selected) == "number" then
-    selectionWidget = "customBar" .. selected .. "L"
+  local slot
+  if isCustom then
+    slot = custom[selected * 2 - 1]
   else
     for i, name in ipairs(essentialNames) do
-      if name == selected then selectionWidget = "essentialBar" .. i end
+      if name == selected then slot = essentials[i]; break end
     end
   end
-  if selectionWidget then
-    local p = widget.getPosition(selectionWidget)
-    widget.setPosition(type(selected) == "number" and "customSelect" or "essentialSelect",
-      {p[1] + style.actionBarSelectOffset[1], p[2] + style.actionBarSelectOffset[2]})
+  if slot then
+    local offset = style.actionBarSelectOffset
+    widget.setPosition(isCustom and "customSelect" or "essentialSelect", {slot.x + offset[1], slot.y + offset[2]})
   end
-  local swap = view.items[view.indexes * 2 + #essentialNames + 1]
-  for i = 1, view.indexes do
-    local primary, secondary = view.items[i * 2 - 1], view.items[i * 2]
-    local primaryPreview, secondaryPreview = false, false
-    if swap.handle and hover and hover.index == i then
-      if hover.primary or swap.twoHanded then
-        if not primary.handle and swap.identity == secondary.identity then secondary = {} end
-        primary, primaryPreview = swap, true
-      else
-        if primary.twoHanded then primary = {} end
-        if not secondary.handle and swap.identity == primary.identity then primary = {} end
-        secondary, secondaryPreview = swap, true
-      end
+end
+
+local function refresh(screenPosition)
+  local previous, oldHover = view, hover
+  local changed = player.actionBarView(view and view.revision)
+  if changed then view = changed end
+  if screenPosition then hover = hitSlot(screenPosition, false) end
+  if not changed and hover == oldHover then return end
+  local swap = view.items[#view.items]
+  if not changed then
+    if swap.handle then
+      if oldHover then refreshPair(oldHover.index, swap) end
+      if hover and (not oldHover or oldHover.index ~= hover.index) then refreshPair(hover.index, swap) end
     end
-    local left, right = "customBar" .. i .. "L", "customBar" .. i .. "R"
-    setSlot(left, primary, not primaryPreview, not primaryPreview, false, not primary.handle and swap.handle ~= nil)
-    setOverlay(left .. "Overlay", primaryPreview)
-    if primary.twoHanded then
-      setSlot(right, primary, false, false, true, false)
-      setOverlay(right .. "Overlay", not primary.secondaryDrawables)
-    else
-      setSlot(right, secondary, not secondaryPreview, not secondaryPreview, false, not secondary.handle and swap.handle ~= nil)
-      setOverlay(right .. "Overlay", secondaryPreview)
-    end
+    return
   end
+  if not previous or previous.selected ~= view.selected then refreshSelection(view.selected) end
+  for i = 1, view.indexes do refreshPair(i, swap) end
   for i = 1, #essentialNames do
-    -- Essential slots keep their authored flags; only the real item changes.
-    local item = view.items[view.indexes * 2 + i]
-    widget.setItemSlotHandle("essentialBar" .. i, item.handle)
+    setSlot(essentials[i], view.items[view.indexes * 2 + i])
   end
-  widget.setChecked("swapCustomBar", view.group ~= 1)
+  if not previous or previous.group ~= view.group then widget.setChecked("swapCustomBar", view.group ~= 1) end
 end
 
 function init()
   local styleValue = config.getParameter("actionBar")
   ---@cast styleValue ActionBarStyle
   style = styleValue
-  view, hover, dirty = nil, nil, true
-  itemStates, overlays = {}, {}
+  view, hover, pickupChecked = nil, nil, nil
+  custom, essentials = {}, table.create(#essentialNames)
   local layout = config.getParameter("gui")
   ---@cast layout table
-  if config.getParameter("bottomActionBar", false) then
-    local height = config.getParameter("actionBarBodyHeight")
-    for name, member in pairs(layout) do
-      if member.type ~= "background" and member.type ~= "panefeature" then
-        local p = member.position or {0, 0}
-        widget.setPosition(name, {p[1], height - p[2] - widget.getSize(name)[2] + 1})
+  local bottom = config.getParameter("bottomActionBar", false)
+  local height = bottom and config.getParameter("actionBarBodyHeight")
+  local countDisplay = {countPosition = {position = style.countMidAnchor, horizontalAnchor = "mid", verticalAnchor = "bottom"}}
+  for name, member in pairs(layout) do
+    local size
+    if bottom and member.type ~= "background" and member.type ~= "panefeature" then
+      local p = member.position or {0, 0}
+      size = widget.getSize(name)
+      widget.setPosition(name, {p[1], height - p[2] - size[2] + 1})
+    end
+    local index, hand = name:match("^customBar(%d+)([LR])$")
+    local essential = name:match("^essentialBar(%d+)$")
+    if index or essential then
+      -- The layout is fixed in pane coordinates after the optional flip.
+      -- Rebuild on every init, including when native widgets are retained.
+      local p = widget.getPosition(name)
+      size = size or widget.getSize(name)
+      local slot = {name = name, x = p[1], y = p[2], right = p[1] + size[1], top = p[2] + size[2]}
+      if index then
+        slot.index, slot.overlay = tonumber(index), name .. "Overlay"
+        custom[slot.index * 2 - (hand == "L" and 1 or 0)] = slot
+        widget.setItemSlotDisplay(name, countDisplay)
+      else
+        essentials[tonumber(essential)] = slot
       end
     end
   end
-  for name in pairs(layout) do
-    if name:match("^customBar%d+[LR]$") then
-      widget.setItemSlotDisplay(name, {countPosition = {position = style.countMidAnchor, horizontalAnchor = "mid", verticalAnchor = "bottom"}})
-    end
-  end
-  refresh()
+  update()
 end
 
 function update()
-  refresh()
-  local pickup = root.getConfigurationPath("inventory.pickupToActionBar")
-  if pickup ~= storage.pickup then
-    storage.pickup = pickup
-    widget.setChecked("pickupToActionBar", pickup == true)
+  if interface.session().hasPlayer then refresh() end
+  local pickup = root.getConfigurationPath("inventory.pickupToActionBar") == true
+  if pickup ~= pickupChecked then
+    widget.setChecked("pickupToActionBar", pickup)
+    pickupChecked = pickup
   end
 end
 
@@ -151,28 +196,21 @@ function pickupToActionBar()
   root.setConfigurationPath("inventory.pickupToActionBar", widget.getChecked("pickupToActionBar"))
 end
 
-function swapCustomBar()
+local function changeGroup()
   local group, groups = player.actionBarGroup()
   player.setActionBarGroup(group % groups + 1)
+end
+
+function swapCustomBar()
+  changeGroup()
   refresh()
 end
 
 function onInput(event)
   if not interface.session().hasPlayer then return false end
-  refresh()
-  if event.type == "move" then
-    local nextHover
-    for i = 1, view.indexes do
-      if within("customBar" .. i .. "L", event.screenPosition) then nextHover = {index = i, primary = true}
-      elseif within("customBar" .. i .. "R", event.screenPosition) then nextHover = {index = i, primary = false} end
-    end
-    if (hover and hover.index) ~= (nextHover and nextHover.index)
-        or (hover and hover.primary) ~= (nextHover and nextHover.primary) then
-      hover, dirty = nextHover, true
-      refresh()
-    end
-  elseif event.type == "wheel" then
-    local count, half = view.indexes + #essentialNames, math.floor(view.indexes / 2)
+  refresh(event.type == "move" and event.screenPosition)
+  if event.type == "wheel" then
+    local count, half = view.indexes + #essentialNames, view.indexes // 2
     local index
     if view.selected == nil then
       index = event.direction < 0 and 0 or count - 1
@@ -195,9 +233,9 @@ function onInput(event)
     return true
   elseif event.type == "keyDown" then
     for _, action in ipairs(event.actions) do
-      local custom = tonumber(action:match("^InterfaceBar(%d+)$"))
+      local barIndex = tonumber(action:match("^InterfaceBar(%d+)$"))
       local essential = tonumber(action:match("^EssentialBar(%d+)$"))
-      if custom and custom <= view.indexes then player.setSelectedActionBarSlot(custom)
+      if barIndex and barIndex <= view.indexes then player.setSelectedActionBarSlot(barIndex)
       elseif essential then player.setSelectedActionBarSlot(essentialNames[essential])
       elseif action == "InterfaceDeselectHands" then
         local selected = player.selectedActionBarSlot()
@@ -208,7 +246,7 @@ function onInput(event)
           player.setSelectedActionBarSlot(storage.emptyHandsPrevious)
           storage.emptyHandsPrevious = nil
         end
-      elseif action == "InterfaceChangeBarGroup" then swapCustomBar() end
+      elseif action == "InterfaceChangeBarGroup" then changeGroup() end
     end
     refresh()
   end
@@ -218,20 +256,11 @@ function onInput(event)
 end
 
 function cursorOverride()
-  if hover and view and view.items[view.indexes * 2 + #essentialNames + 1].handle then return style.linkCursor end
+  if hover and view.items[#view.items].handle then return style.linkCursor end
 end
 
 function tooltipItem(screenPosition)
   if not view then return end
-  local item
-  for i = 1, view.indexes do
-    for _, hand in ipairs({"L", "R"}) do
-      local name = "customBar" .. i .. hand
-      if within(name, screenPosition) then item = itemStates[name].handle end
-    end
-  end
-  for i = 1, #essentialNames do
-    if within("essentialBar" .. i, screenPosition) then item = view.items[view.indexes * 2 + i].handle end
-  end
-  return item
+  local slot = hitSlot(screenPosition, true)
+  return slot and slot.handle
 end

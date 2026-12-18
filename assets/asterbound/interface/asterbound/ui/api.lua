@@ -1,6 +1,7 @@
 -- Public client-side UI policy requests. Requests are drained by the single
 -- controller after the calling script returns, never inside a pane callback.
 ---@diagnostic disable: duplicate-set-field
+global interface, ui
 ui = {}
 
 function ui.register(id, definition)

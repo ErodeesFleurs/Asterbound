@@ -1,5 +1,16 @@
 ---@meta
 
+--- Asterbound math extensions. With no sign argument, returns the magnitude.
+---@param magnitude number
+---@param sign? number
+---@return number
+function math.copysign(magnitude, sign) end
+
+--- Rounds halfway cases away from zero.
+---@param value number
+---@return number
+function math.round(value) end
+
 -- Engine globals (LuaEngine::create) and persistent script context tables.
 ---@type table
 shared = {}

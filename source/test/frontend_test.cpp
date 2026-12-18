@@ -9265,6 +9265,23 @@ void exercise_chat_history(GameTest& fixture, Application const& application) {
     assert(currentChat() == "draft")
     return true
   )LUA");
+    check(R"LUA(
+    addMessages({message(12)})
+    startChat()
+    setCurrentChat("A中文", true)
+    assert_drawn({12})
+    update(0.6)
+    assert_drawn({12})
+    assert(widget.getTextEditorState("input").cursor == 3)
+    assert(onPointer({type = "buttonDown", button = 0, position = {44, 14}}))
+    assert(onPointer({type = "move", position = {280, 14}}))
+    assert(onPointer({type = "buttonUp", button = 0, position = {280, 14}}))
+    local selection = widget.getTextEditorState("input")
+    assert(selection.anchor == 0 and selection.cursor == 3)
+    stopChat()
+    assert(currentChat() == "")
+    return true
+  )LUA");
     auto history = (*metadata)->get_metadata("chatHistory");
     EXPECT_EQ(history, (JsonArray{"sent", "previous", "earlier"}));
     ASSERT_TRUE(panes.dismiss_all_panes());
@@ -11975,6 +11992,19 @@ const GameTestRegistration UI_INPUT_AND_QUEUE(
         ASSERT_TRUE(events) << events.error().what();
         ASSERT_TRUE(*events);
         EXPECT_EQ(**events, Json(2));
+        // The first event echoes into the next batch. On failure the untouched
+        // tail must precede that echo; the failing operation must not replay.
+        auto recovery = controller.eval<Json>(R"LUA(
+    manager:enqueue("$ui", "missing", {})
+    manager:enqueue("b", "tail1", {})
+    manager:enqueue("b", "tail2", {})
+    local ok, err = pcall(manager.flush, manager)
+    assert(not ok and tostring(err):find("Unknown UI operation: missing", 1, true))
+    manager:flush()
+    return {storage.queue[1].event, storage.queue[2].event, storage.queue[3].event, #storage.queue}
+  )LUA");
+        ASSERT_TRUE(recovery && *recovery);
+        EXPECT_EQ(**recovery, (Json(JsonArray{"tail1", "tail2", "pulse", 3})));
         ASSERT_TRUE(controller.eval<Json>("manager:shutdown()"));
         ASSERT_TRUE(controller.uninit());
         EXPECT_TRUE(instances.empty());

@@ -1,6 +1,8 @@
 -- Workshop 3536001327 (1.1). Retain themed art while restoring presentation
 -- that the old native chat and the shorter stock Options layout used to own.
-local name, version = "Cyberpunk 77 UI and HUD", "1.1"
+global AsterCompat, assets, jarray, sb
+
+local name <const>, version <const> = "Cyberpunk 77 UI and HUD", "1.1"
 if not AsterCompat.sources[name] then return end
 
 local function known(path, owner, release, size, expected, mode)
@@ -11,38 +13,27 @@ local function known(path, owner, release, size, expected, mode)
 end
 
 local function adaptChat()
-  local legacyPatch = "/interface/chat/chat.config.patch"
-  if not known(legacyPatch, name, version, 288, 0x3441becdbdcdc669) then return end
-  local config = "/interface/asterbound/chat/chat.config"
-  local script = "/interface/asterbound/chat/chat.lua"
-  if not known(config, "asterbound_base", nil, 675, 0x451718c42cf4a8ad) then return end
-  local data = known(script, "asterbound_base", nil, 17846, 0x1341a261fdd6c116)
-  if not data then return end
-  for _, edit in ipairs({
-    {'inputStyle.color = "green"', 'inputStyle.color = "#fbe12a"'},
-    {'local green = {0, 255, 0, alpha}', 'local editorColor = {251, 225, 42, alpha}'},
-    {'}, 8, green)', '}, 8, {210, 67, 63, alpha})'},
-    {'textStyle.color = green', 'textStyle.color = editorColor'},
-    {', 9}, green)', ', 9}, editorColor)'}
-  }) do
-    data = AsterCompat.replaceExact(data, edit[1], edit[2], 1)
-    if not data then return end
-  end
+  local config <const> = "/interface/asterbound/chat/chat.config"
+  local script <const> = "/interface/asterbound/chat/chat.lua"
+  if not known("/interface/chat/chat.config.patch", name, version, 288, 0x3441becdbdcdc669)
+      or not known(config, "asterbound_base", nil, 780, 0xf323ebd4adf21dd3)
+      or not known(script, "asterbound_base", nil, 20049, 0x421f2a49810e8034) then return end
 
-  -- Install the script and geometry together, never recolor a different pane.
-  local private = "/scripts/asterbound/compat/cyberpunk_chat"
-  local patch = private .. ".config.patch"
-  assets.add(private .. ".lua", data)
+  -- Check the effective pane too. Another patch may replace or append scripts,
+  -- move the pane or supply its own colors. Keep the whole theme atomic.
+  local patch <const> = "/scripts/asterbound/compat/cyberpunk_chat.config.patch"
   assets.add(patch, jarray{
-    {op="test", path="/scripts/0", value=script},
+    {op="test", path="/scripts", value=jarray{script}},
+    {op="test", path="/gui/panefeature/anchor", value="BottomLeft"},
     {op="test", path="/gui/panefeature/offset", value={0,5}},
     {op="test", path="/gui/input/color", value="green"},
-    {op="replace", path="/scripts/0", value=private .. ".lua"},
+    {op="test", path="/chatColors", value={input={0,255,0}, label={0,255,0}, cursor={0,255,0}}},
     {op="replace", path="/gui/panefeature/offset", value={20,5}},
-    {op="replace", path="/gui/input/color", value="#fbe12a"}
+    {op="replace", path="/gui/input/color", value="#fbe12a"},
+    {op="replace", path="/chatColors", value={input={251,225,42}, label={210,67,63}, cursor={251,225,42}}}
   })
   if not assets.patch(config, patch) then return end
-  sb.logInfo("[Asterbound Compatibility] Adapted Cyberpunk chat appearance to the managed pane")
+  sb.logInfo("[Asterbound Compatibility] Registered Cyberpunk chat theme for the managed pane")
 end
 
 local function adaptOptions()

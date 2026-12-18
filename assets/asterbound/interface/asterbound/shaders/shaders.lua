@@ -1,13 +1,19 @@
-local PATH = "/interface/asterbound/shaders/"
-local GROUP_LIST = "groups.list"
-local OPTIONS = "options"
-local CONFIG = "postProcessGroups"
-local ROW_HEIGHT = 15
-local ROW_GAP = 5
-local CHOICES_PER_LINE = 3
-local CHOICE_X = 119
-local CHOICE_PITCH_X = 35
-local CHOICE_PITCH_Y = 16
+global assert, ipairs, math, next, pairs, string, table, tonumber, tostring
+global config, jobject, renderer, root, widget
+global init, resetOption, selectGroup, selectOptionPressed, sliderOptionModified, toggleGroupEnabled
+
+local PATH <const> = "/interface/asterbound/shaders/"
+local GROUP_LIST <const> = "groups.list"
+local OPTIONS <const> = "options"
+local CONFIG <const> = "postProcessGroups"
+local ROW_HEIGHT <const> = 15
+local ROW_GAP <const> = 5
+local CHOICES_PER_LINE <const> = 3
+local CHOICE_X <const> = 119
+local CHOICE_PITCH_X <const> = 35
+local CHOICE_PITCH_Y <const> = 16
+
+local optionBackground
 
 local groupsByMember = {}
 local activeGroup
@@ -20,7 +26,7 @@ end
 
 local function makeRow(caption, children, height)
   local y = height - ROW_HEIGHT
-  children.background = {type = "image", file = PATH .. "tab.png", position = {0, y}, zlevel = -1}
+  children.background = {type = "image", file = optionBackground, position = {0, y}, zlevel = -1}
   children.label = {
     type = "label", value = caption, fontSize = 8, wrapWidth = 114,
     hAnchor = "mid", vAnchor = "mid", position = {58, y + 7}
@@ -88,7 +94,7 @@ end
 
 local function choiceControls(values, index, value)
   local wrapHeight = ((#values - 1) // CHOICES_PER_LINE) * CHOICE_PITCH_Y
-  local buttons = {}
+  local buttons = table.create(#values)
   for i, caption in ipairs(values) do
     local id = i - 1
     local line = id // CHOICES_PER_LINE
@@ -203,7 +209,8 @@ function selectGroup()
 
   local saved = shaderConfig[group.id]
   local values = saved and saved.parameters or {}
-  local rows = {enabled = enabledRow(group)}
+  local rows = table.create(0, #options + 2)
+  rows.enabled = enabledRow(group)
   local height = ROW_HEIGHT
   for index, option in ipairs(options) do
     local value = values[option.name] or option.default or 0
@@ -220,7 +227,7 @@ function selectGroup()
   end
   for _, row in pairs(rows) do row.position[2] = row.position[2] + height end
   rows.banner = {
-    type = "image", file = PATH .. "tab.png", position = {0, height + 3},
+    type = "image", file = optionBackground, position = {0, height + 3},
     children = {title = {
       type = "label", value = tostring(group.bannerName or group.name), fontSize = 8,
       position = {112, 7}, hAnchor = "mid", vAnchor = "mid"
@@ -237,6 +244,7 @@ function selectGroup()
 end
 
 function init()
+  optionBackground = config.getParameter("optionBackground", PATH .. "tab.png")
   local saved = root.getConfiguration(CONFIG)
   ---@cast saved JsonObject?
   shaderConfig = saved or {}

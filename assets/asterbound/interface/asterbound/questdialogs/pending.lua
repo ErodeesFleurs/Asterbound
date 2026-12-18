@@ -1,7 +1,12 @@
 -- Acknowledgment belongs to the native quest; presentation and modal priority
 -- belong to Lua. The request/config survive controller and pane script reloads.
+global require, interface, player, root, assert, UiLayout
+global QuestDialogs
 QuestDialogs = {}
-local dialogPriority = {"preview", "failed", "complete", "offer"}
+
+require "/interface/asterbound/ui/layout.lua"
+
+local dialogPriority <const> = {"preview", "failed", "complete", "offer"}
 
 function QuestDialogs.update(manager)
   if not manager.state.session.hasPlayer or not manager.state.session.inWorld
@@ -14,26 +19,11 @@ function QuestDialogs.update(manager)
       or (request.kind == "complete" and "questComplete" or "questFailed")
   local source = assert(root.assetJson(request.guiConfig or defaults[key]))
   ---@cast source JsonObject
-  -- Legacy QuestPane bounds came from its background, not its children.
-  -- Some authored layouts deliberately park unused controls far outside it.
-  local size = {0, 0}
-  for _, member in pairs(source.paneLayout) do
-    if member.type == "background" then
-      size = {0, 0}
-      for _, field in ipairs({"fileHeader", "fileBody", "fileFooter"}) do
-        local image = member[field]
-        if image and image ~= "" then
-          local part = root.imageSize(image)
-          size[1], size[2] = math.max(size[1], part[1]), size[2] + part[2]
-        end
-      end
-    end
-  end
   local config = {
     scripts = {"/interface/asterbound/questdialogs/questdialog.lua"},
     scriptWidgetCallbacks = {"close", "btnDecline", "btnAccept"},
     gui = source.paneLayout,
-    size = size,
+    size = UiLayout.backgroundSize(source.paneLayout),
     onShowSound = source.onShowSound,
     questDialog = request
   }

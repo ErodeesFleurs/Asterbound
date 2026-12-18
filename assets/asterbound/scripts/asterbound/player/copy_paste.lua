@@ -1,11 +1,13 @@
-local module = {}
-modules.copy_paste = module
+global clipboard, entity, input, interface, modules, pcall, player, root, sb, string, tonumber, world
 
-local commands = modules.commands
+local commands <const> = modules.commands
+
 local function getItemName(item)
-  return item.parameters.shortdescription
-      or root.itemConfig(item.name).config.shortdescription
-      or item.name
+  if item.parameters and item.parameters.shortdescription then
+    return item.parameters.shortdescription
+  end
+  local config = root.itemConfig(item.name)
+  return config and config.config.shortdescription or item.name
 end
 
 local function popupError(prefix, msg)
@@ -17,7 +19,7 @@ end
 
 local function getClipboardText()
   local text = clipboard.hasText() and clipboard.getText()
-  return text and text:sub(1, 1) == "{" and text or nil
+  if text and text:sub(1, 1) == "{" then return text end
 end
 
 local function copyItem()
@@ -35,33 +37,27 @@ local function pasteItem()
   if not clipboard.available() then
     return interface.queueMessage("^#f00;Clipboard unavailable^reset;", 4, 0.5)
   end
-  local swap = player.swapSlotItem()
   local data = getClipboardText()
   if not data then return end
 
   local success, result = pcall(sb.parseJson, data)
-  if not success then
-    popupError("Error parsing clipboard item", result)
-  else
-    -- getClipboardText only accepts JSON objects (a leading '{').
-    ---@cast result JsonObject
-    if swap then
-      if swap.name == result.name and sb.jsonEqual(swap.parameters, result.parameters) then
-        result.count = (tonumber(result.count) or 1) + (tonumber(swap.count) or 1)
-      else
-        return interface.queueMessage("^#f00;Cursor is occupied^reset;", 4, 0.5)
-      end
+  if not success then return popupError("Error parsing clipboard item", result) end
+
+  ---@cast result JsonObject
+  local swap = player.swapSlotItem()
+  if swap then
+    if swap.name ~= result.name or not sb.jsonEqual(swap.parameters, result.parameters) then
+      return interface.queueMessage("^#f00;Cursor is occupied^reset;", 4, 0.5)
     end
-    local loaded, err = pcall(player.setSwapSlotItem, result)
-    if not loaded then popupError("Error loading clipboard item", err)
-    else
-      local message = string.format("Pasted ^cyan;%s^reset; from clipboard", getItemName(result))
-      interface.queueMessage(message, 4, 0.5)
-    end
+    result.count = (tonumber(result.count) or 1) + (tonumber(swap.count) or 1)
   end
+
+  local loaded, err = pcall(player.setSwapSlotItem, result)
+  if not loaded then return popupError("Error loading clipboard item", err) end
+  interface.queueMessage(string.format("Pasted ^cyan;%s^reset; from clipboard", getItemName(result)), 4, 0.5)
 end
 
-function module.update()
+local function updateClipboard()
   if entity.id() ~= world.mainPlayer() then return end
   if input.bindDown("opensb", "editingCopyItemJson") then
     copyItem()
@@ -71,6 +67,8 @@ function module.update()
     pasteItem()
   end
 end
+
+modules.copy_paste = {update = updateClipboard}
 
 commands.register("exportplayer", function()
   if not clipboard.available() then
@@ -87,10 +85,9 @@ commands.register("importplayer", function()
   if not data then return "Clipboard does not contain JSON" end
 
   local success, result = pcall(sb.parseJson, data)
-  if not success then
-    return "Error parsing player: " .. result
-  else
-    success, result = pcall(player.load, result)
-    return success and "Loaded player from clipboard" or "Error loading player: " .. result
-  end
+  if not success then return "Error parsing player: " .. result end
+
+  local loaded, err = pcall(player.load, result)
+  if not loaded then return "Error loading player: " .. err end
+  return "Loaded player from clipboard"
 end)

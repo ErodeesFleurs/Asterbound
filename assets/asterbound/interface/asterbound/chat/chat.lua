@@ -1,5 +1,13 @@
 -- Chat is an ordinary Lua-managed Pane using Canvas and the native text editor.
 -- Messages stay raw; wrapping/portrait layout is cached independently of storage.
+global assert, ipairs, pairs, math, table, utf8
+global root, config, widget, pane, client, storage, jarray, player, chat, sb
+global init, uninit, inputChanged, hasFocus, currentChat, setCurrentChat
+global startChat, startCommand, clearCurrentChat, stopChat, sendMode
+global addHistory, incrementIndex, decrementIndex, addMessages, receiveMessages, clear
+global visible, layoutHeight, scrollUp, scrollDown, scrollBottom
+global onAction, onPointerCancel, onPointer, onInput, update, render
+
 local state, chrome, log, inputPaint, layouts, images
 ---@type JsonObject
 local appearance
@@ -9,7 +17,16 @@ local style
 local inputStyle
 ---@type table
 local tabs
-local elapsed, dirty, lastAlpha, editorSnapshot, restoring, party, dragging, hover, clientStorage
+local elapsed, lastAlpha, lastCursor, editor, restoring, party, dragging, hover, clientStorage
+local chromeDirty, logDirty, inputDirty
+local scale, totalHeight, messageLimit, messageStyle, paintStyle, colors
+local widths, measuredBytes, selectionLeft, selectionRight
+local origin <const> = {position = {0, 0}}
+local tint <const> = {255, 255, 255, 255}
+local inactive <const> = {128, 128, 128, 255}
+local disabled <const> = {50, 50, 50, 255}
+local inputPosition <const> = {position = {0, 1}, horizontalAnchor = "left", verticalAnchor = "bottom"}
+local labelPosition <const> = {position = {24, 13}, horizontalAnchor = "left", verticalAnchor = "bottom"}
 
 local function copy(t)
   local result = {}
@@ -21,37 +38,37 @@ local function prefix(text, count)
   return text:sub(1, (utf8.offset(text, count + 1) or (#text + 1)) - 1)
 end
 
-local function formatMessage(template, tags)
-  local pieces, cursor = {}, 1
-  while cursor <= #template do
-    local first = template:find("<", cursor, true)
-    if not first then pieces[#pieces + 1] = template:sub(cursor); break end
-    pieces[#pieces + 1] = template:sub(cursor, first - 1)
-    if template:sub(first + 1, first + 1) == "<" then
-      pieces[#pieces + 1] = "<"
-      cursor = first + 2
-    else
-      local last = assert(template:find(">", first + 1, true), "Unclosed chat format tag")
-      local tag = template:sub(first + 1, last - 1)
-      pieces[#pieces + 1] = assert(tags[tag], "Unknown chat format tag: " .. tag)
-      cursor = last + 1
-    end
-  end
-  return table.concat(pieces)
+function hasFocus()
+  return widget.hasFocus("input") == true
 end
 
-local function checkpoint(editor)
-  if not state or restoring then return end
-  editor = editor or assert(widget.getTextEditorState("input"))
-  state.input = editor.text
-  state.cursor = editor.cursor
-  state.anchor = editor.anchor
-  state.focused = widget.hasFocus("input") == true
+local function syncEditor(focused)
+  local nextEditor = assert(widget.getTextEditorState("input"))
+  if not editor or editor.displayText ~= nextEditor.displayText then
+    widths = nil
+    selectionLeft, selectionRight = nil, nil
+    inputDirty = true
+  elseif editor.cursor ~= nextEditor.cursor or editor.anchor ~= nextEditor.anchor then
+    if editor.selectionStart ~= nextEditor.selectionStart then selectionLeft = nil end
+    if editor.selectionEnd ~= nextEditor.selectionEnd then selectionRight = nil end
+    inputDirty = true
+  elseif editor.cursorOffset ~= nextEditor.cursorOffset then
+    inputDirty = true
+  elseif editor.text == nextEditor.text and state.focused == focused then
+    return
+  end
+  editor = nextEditor
+  state.input, state.cursor, state.anchor = editor.text, editor.cursor, editor.anchor
+  state.focused = focused
 end
 
 local function wake()
   state.age = 0
-  dirty = true
+end
+
+local function inParty()
+  local members = player and player.teamMembers()
+  return members and #members > 0 or false
 end
 
 local function bodyHeight()
@@ -62,7 +79,7 @@ local function resize()
   widget.setSize("log", {262, bodyHeight() + 2})
   widget.setSize("chrome", {290, bodyHeight() + 28})
   pane.setSize({290, bodyHeight() + 28})
-  dirty = true
+  chromeDirty, logDirty = true, true
 end
 
 function init()
@@ -74,15 +91,28 @@ function init()
   ---@cast style TextStyle
   style.fontSize = style.fontSize or 8
   style.lineSpacing = appearance.lineHeight or 1
+  messageStyle = copy(style)
+  messageStyle.color = tint
+  messageLimit = math.max(0, math.floor(appearance.chatHistoryLimit))
+  colors = assert(config.getParameter("chatColors"))
+  ---@cast colors table
   local styleValue = assert(root.assetJson("/interface.config:textBoxTextStyle"))
   ---@cast styleValue TextStyle
   inputStyle = styleValue
   inputStyle.fontSize = 8
-  inputStyle.color = "green"
+  local nativeColor = config.getParameter("gui.input.color")
+  ---@cast nativeColor Color
+  inputStyle.color = nativeColor
+  paintStyle = copy(inputStyle)
+  paintStyle.color = colors.input
   tabs = original.gui.filterGroup.buttons
   ---@cast tabs table
-  images = {}
-  for _, name in ipairs({"header", "body", "footer", "chat", "up", "upOver", "down", "downOver", "bottom", "bottomOver", "atbottom"}) do
+  for _, tab in ipairs(tabs) do
+    tab.labelPosition = {position = {tab.position[1] + 20, tab.position[2] + 4}, horizontalAnchor = "mid", verticalAnchor = "mid"}
+  end
+  local imageNames <const> = {"header", "body", "footer", "chat", "up", "upOver", "down", "downOver", "bottom", "bottomOver", "atbottom"}
+  images = table.create(0, #imageNames)
+  for _, name in ipairs(imageNames) do
     local path = "/interface/chat/" .. name .. ".png"
     images[name] = {path = path, size = root.imageSize(path)}
   end
@@ -106,7 +136,7 @@ function init()
   state.draft = state.draft or ""
   state.age = state.age or 0
   state.expanded = state.expanded or false
-  layouts = {}
+  layouts, totalHeight, scale = {}, nil, pane.scale()
   chrome = widget.bindCanvas("chrome")
   log = widget.bindCanvas("log")
   inputPaint = widget.bindCanvas("inputPaint")
@@ -117,23 +147,21 @@ function init()
   widget.setTextSelection("input", state.anchor or 0, state.cursor or 0)
   if state.focused then widget.focus("input") else widget.blur("input") end
   restoring = false
-  elapsed, lastAlpha, dirty, editorSnapshot = 0, -1, true, {}
-  party = player and #(player.teamMembers() or {}) > 0 or false
+  elapsed, lastAlpha, lastCursor = 0, -1, false
+  editor, dragging, hover = nil, nil, nil
+  syncEditor(hasFocus())
+  party = inParty()
   resize()
 end
 
 function uninit()
-  checkpoint()
+  if state and not restoring then syncEditor(hasFocus()) end
 end
 
 function inputChanged()
   if restoring or not state then return end
   wake()
-  checkpoint()
-end
-
-function hasFocus()
-  return widget.hasFocus("input") == true
+  syncEditor(hasFocus())
 end
 
 function currentChat()
@@ -141,28 +169,21 @@ function currentChat()
 end
 
 function setCurrentChat(text, moveCursor)
-  local before = assert(widget.getTextEditorState("input"))
+  local cursor = not moveCursor and widget.getCursorPosition("input")
   restoring = true
   widget.setText("input", text)
-  local actual = widget.getText("input")
-  local length = assert(utf8.len(actual))
-  if moveCursor then
-    widget.setCursorPosition("input", length)
-  else
-    widget.setCursorPosition("input", math.min(before.cursor, length))
-  end
+  -- The native editor clamps to the accepted text, including rejected writes.
+  widget.setCursorPosition("input", cursor or assert(utf8.len(widget.getText("input"))))
   restoring = false
-  dirty = true
-  checkpoint()
-  return actual == text
+  syncEditor(hasFocus())
+  return editor.text == text
 end
 
 function startChat()
   pane.show()
-  state.focused = true
   widget.focus("input")
   wake()
-  checkpoint()
+  syncEditor(hasFocus())
 end
 
 function startCommand()
@@ -170,20 +191,16 @@ function startCommand()
   startChat()
 end
 
-function stopChat()
-  state.focused = false
-  widget.blur("input")
-  state.historyIndex = 0
-  state.draft = ""
-  setCurrentChat("", true)
-  wake()
-  checkpoint()
-end
-
 function clearCurrentChat()
   state.historyIndex = 0
   state.draft = ""
   return setCurrentChat("", true)
+end
+
+function stopChat()
+  widget.blur("input")
+  clearCurrentChat()
+  wake()
 end
 
 function sendMode()
@@ -201,7 +218,6 @@ function addHistory(text)
   end
   state.historyIndex = 0
   wake()
-  checkpoint()
 end
 
 function incrementIndex()
@@ -221,9 +237,8 @@ end
 function addMessages(messages, showPane)
   local received = state.messages
   local size, incoming = #received, #messages
-  local limit = math.max(0, math.floor(appearance.chatHistoryLimit))
-  local append = math.min(incoming, limit)
-  local keep = math.min(size, limit - append)
+  local append = math.min(incoming, messageLimit)
+  local keep = math.min(size, messageLimit - append)
   if keep < size then
     for i = 1, size - keep do layouts[received[i]] = nil end
     table.move(received, size - keep + 1, size, 1)
@@ -232,12 +247,25 @@ function addMessages(messages, showPane)
   table.move(messages, incoming - append + 1, incoming, keep + 1, received)
   for i = keep + append + 1, size do received[i] = nil end
   if showPane ~= false then wake() end
-  dirty = true
-  checkpoint()
+  if append > 0 or keep < size then totalHeight, logDirty = nil, true end
 end
 
 function receiveMessages(event)
   addMessages(event.messages, event.showPane)
+end
+
+local function setScroll(value)
+  if state.scroll == value then return end
+  if state.scroll == 0 or value == 0 then chromeDirty = true end
+  state.scroll, logDirty = value, true
+end
+
+local function selectTab(index)
+  if state.tab ~= index then
+    state.tab, totalHeight = index, nil
+    chromeDirty, logDirty = true, true
+  end
+  setScroll(0)
 end
 
 function clear(count)
@@ -246,14 +274,18 @@ function clear(count)
     layouts[state.messages[i]] = nil
     state.messages[i] = nil
   end
-  state.scroll = 0
-  dirty = true
-  checkpoint()
+  setScroll(0)
+  if count > 0 then totalHeight, logDirty = nil, true end
+end
+
+local function opacity(focused)
+  if focused or state.age <= appearance.visTime then return 1 end
+  return math.max(0, math.min(1, 1 - (state.age - appearance.visTime) / appearance.fadeRate))
 end
 
 function visible()
-  if hasFocus() then return 1 end
-  return math.max(0, math.min(1, 1 - math.max(0, state.age - appearance.visTime) / appearance.fadeRate))
+  if state.age <= appearance.visTime then return 1 end
+  return opacity(hasFocus())
 end
 
 function layoutHeight()
@@ -271,7 +303,7 @@ local function messageLayout(message)
   if layouts[message] then return layouts[message] end
   local text = message.text
   if message.fromNick and not message.portrait then
-    text = formatMessage(appearance.chatFormatString, {fromNick = message.fromNick, text = text})
+    text = sb.formatTags(appearance.chatFormatString, {fromNick = message.fromNick, text = text})
   end
   local mode = message.context.mode
   local colorKey = mode:sub(1, 1):lower() .. mode:sub(2)
@@ -290,23 +322,29 @@ local function messageLayout(message)
 end
 
 local function scrollBy(amount)
-  local total = 0
-  for _, message in ipairs(state.messages) do if filtered(message) then total = total + messageLayout(message).height end end
-  state.scroll = math.max(0, math.min(math.max(0, total - style.fontSize), state.scroll + amount))
+  if not totalHeight then
+    local total = 0
+    for _, message in ipairs(state.messages) do
+      if filtered(message) then total = total + messageLayout(message).height end
+    end
+    totalHeight = total
+  end
+  setScroll(math.max(0, math.min(math.max(0, totalHeight - style.fontSize), state.scroll + amount)))
   wake()
-  checkpoint()
 end
 
 function scrollUp() scrollBy(style.fontSize * style.lineSpacing) end
 function scrollDown() scrollBy(-style.fontSize * style.lineSpacing) end
-function scrollBottom() state.scroll = 0; wake(); checkpoint() end
+function scrollBottom() setScroll(0); wake() end
 
 function onAction(action, pressed, event)
   if not pressed then return false end
-  if event and event.keyboardCaptured and not hasFocus() then return false end
-  if action == "begin" and not hasFocus() then startChat(); return true end
-  if action == "command" and not hasFocus() then startCommand(); return true end
-  if not hasFocus() then return false end
+  if not hasFocus() then
+    if event and event.keyboardCaptured then return false end
+    if action == "begin" then startChat(); return true end
+    if action == "command" then startCommand(); return true end
+    return false
+  end
   if action == "send" then
     local text = currentChat()
     if text ~= "" then
@@ -317,7 +355,6 @@ function onAction(action, pressed, event)
       end
       addHistory(text)
     end
-    clearCurrentChat()
     stopChat()
   elseif action == "stop" then stopChat()
   elseif action == "previous" then incrementIndex()
@@ -328,31 +365,41 @@ function onAction(action, pressed, event)
   return true
 end
 
-local function inside(p, rect)
-  return p[1] >= rect[1] and p[2] >= rect[2] and p[1] < rect[3] and p[2] < rect[4]
-end
-
 local function cursorAt(x)
-  local editor = assert(widget.getTextEditorState("input"))
   local target = x - 44 + math.max(0, editor.cursorOffset - 241)
   local text = editor.displayText
+  if not widths then widths, measuredBytes = {}, 0 end
+  -- A completed rich-text command can shrink the prefix. Keep the first
+  -- increase in distance as the stopping point, accepting every equal tie.
   local best, distance = 0, math.abs(target)
-  local position = {position = {0, 0}}
-  local i = 0
-  for byte in utf8.codes(text) do
-    i = i + 1
-    local nextByte = utf8.offset(text, 2, byte) or (#text + 1)
-    local bounds = chrome:measureText(text:sub(1, nextByte - 1), position, inputStyle)
-    local nextDistance = math.abs(bounds[3] - bounds[1] - target)
+  while true do
+    local i = best + 1
+    local width = widths[i]
+    if not width then
+      if measuredBytes == #text then break end
+      measuredBytes = (utf8.offset(text, 2, measuredBytes + 1) or (#text + 1)) - 1
+      local bounds = chrome:measureText(text:sub(1, measuredBytes), origin, inputStyle)
+      width = bounds[3] - bounds[1]
+      widths[i] = width
+    end
+    local nextDistance = math.abs(width - target)
     if nextDistance > distance then break end
     best, distance = i, nextDistance
   end
   return best
 end
 
+local function hoveredButton(x, y)
+  if x < 4 or x >= 20 then return end
+  local top = bodyHeight() + 25
+  if y >= top - images.up.size[2] and y < top then return "up" end
+  if y >= 22 and y < 22 + images.down.size[2] then return "down" end
+  if y >= 1 and y < 1 + images.bottom.size[2] then return "bottom" end
+end
+
 function onPointerCancel()
   dragging = nil
-  if hover then hover = nil; dirty = true end
+  if hover then hover, chromeDirty = nil, true end
 end
 
 function onPointer(event)
@@ -365,62 +412,64 @@ function onPointer(event)
   end
   if dragging and event.type == "move" then
     widget.setTextSelection("input", dragging, cursorAt(p[1]))
-    dirty = true
-    checkpoint()
+    syncEditor(hasFocus())
     return true
   end
-  local inChat = inside(p, {0, 0, 290, bodyHeight() + 28})
-  if hover and not inChat then hover = nil; dirty = true end
-  if not inChat or visible() == 0 then return false end
-  hover = p
+  local x, y = p[1], p[2]
+  local inChat = x >= 0 and x < 290 and y >= 0 and y < bodyHeight() + 28
+  if not inChat or visible() == 0 then
+    if hover then hover, chromeDirty = nil, true end
+    return false
+  end
+  local button = hoveredButton(x, y)
+  if hover ~= button then hover, chromeDirty = button, true end
   wake()
   if event.type == "wheel" then scrollBy(event.direction * style.fontSize * style.lineSpacing); return true end
   if event.type ~= "buttonDown" or event.button ~= 0 then return false end
-  if inside(p, {20, 10, 290, 24}) then
+  if x >= 20 and y >= 10 and y < 24 then
     startChat()
-    local cursor = cursorAt(p[1])
+    local cursor = cursorAt(x)
     dragging = cursor
     widget.setTextSelection("input", cursor, cursor)
-    checkpoint()
-  elseif p[2] < 10 and p[1] >= 20 then
+    syncEditor(state.focused)
+  elseif y < 10 and x >= 20 then
     for index, tab in ipairs(tabs) do
-      if p[1] >= tab.position[1] and p[1] < tab.position[1] + 40 then
-        if tab.data.sendMode ~= "Party" or party then state.tab = index; state.scroll = 0; checkpoint() end
+      if x >= tab.position[1] and x < tab.position[1] + 40 then
+        if tab.data.sendMode ~= "Party" or party then selectTab(index) end
         break
       end
     end
-  elseif p[1] < 20 then
-    if p[2] < 22 then scrollBottom()
-    elseif p[2] >= bodyHeight() + 20 then scrollUp()
+  elseif x < 20 then
+    if y < 22 then scrollBottom()
+    elseif y >= bodyHeight() + 20 then scrollUp()
     else scrollDown() end
-  elseif p[2] >= 25 then state.expanded = not state.expanded; resize(); checkpoint()
+  elseif y >= 25 then state.expanded = not state.expanded; resize()
   else return false end
   return true
 end
+
 function onInput(event)
   return onPointer(event)
 end
 
-
 function update(dt)
   elapsed = elapsed + dt
-  state.age = hasFocus() and 0 or state.age + dt
-  local nextParty = player and #(player.teamMembers() or {}) > 0 or false
-  if nextParty ~= party then
-    party = nextParty
-    if not party and sendMode() == "Party" then state.tab = 1; state.scroll = 0 end
-    dirty = true
-    checkpoint()
-  end
-  local editor = assert(widget.getTextEditorState("input"))
   local focused = hasFocus()
-  if editor.text ~= editorSnapshot.text or editor.cursor ~= editorSnapshot.cursor
-      or editor.anchor ~= editorSnapshot.anchor or focused ~= editorSnapshot.focused then
-    editorSnapshot.text, editorSnapshot.cursor = editor.text, editor.cursor
-    editorSnapshot.anchor, editorSnapshot.focused = editor.anchor, focused
-    dirty = true
-    checkpoint(editor)
+  state.age = focused and 0 or state.age + dt
+  local nextParty = inParty()
+  if nextParty ~= party then
+    party, chromeDirty = nextParty, true
+    if not party and sendMode() == "Party" then selectTab(1) end
   end
+  local nextScale = pane.scale()
+  if nextScale ~= scale then
+    scale, layouts, totalHeight = nextScale, {}, nil
+    widths, selectionLeft, selectionRight = nil, nil, nil
+    logDirty, inputDirty = true, true
+  end
+  -- Native key repeat and selection changes do not always call inputChanged.
+  -- An unfocused, empty editor has no movable selection; writes notify us.
+  if focused or state.focused or editor.text ~= "" then syncEditor(focused) end
 end
 
 local function image(name, position, color)
@@ -429,49 +478,47 @@ end
 
 local function drawChrome(alpha)
   chrome:clear()
-  local tint = {255, 255, 255, alpha}
   local h = bodyHeight() + 28
   image("footer", {0, 0}, tint)
   chrome:drawTiledImage(images.body.path, {0, 0}, {0, images.footer.size[2], 290, h - images.header.size[2]}, 1, tint)
   image("header", {0, h - images.header.size[2]}, tint)
   image("chat", {20, 10}, tint)
   local upY = bodyHeight() + 25 - images.up.size[2]
-  image(hover and inside(hover, {4, upY, 20, upY + images.up.size[2]}) and "upOver" or "up", {4, upY}, tint)
-  image(hover and inside(hover, {4, 22, 20, 22 + images.down.size[2]}) and "downOver" or "down", {4, 22}, tint)
+  image(hover == "up" and "upOver" or "up", {4, upY}, tint)
+  image(hover == "down" and "downOver" or "down", {4, 22}, tint)
   local bottomImage = state.scroll == 0 and "bottom" or "atbottom"
-  image(hover and inside(hover, {4, 1, 20, 1 + images.bottom.size[2]}) and "bottomOver" or bottomImage, {4, 1}, tint)
+  image(hover == "bottom" and "bottomOver" or bottomImage, {4, 1}, tint)
+  inactive[4], disabled[4], colors.label[4] = alpha, alpha, alpha
   for index, tab in ipairs(tabs) do
     chrome:drawImage(index == state.tab and tab.baseImageChecked or tab.baseImage, tab.position, 1, tint)
-    local color = index == state.tab and {255, 255, 255, alpha} or {128, 128, 128, alpha}
-    if tab.data.sendMode == "Party" and not party then color = {50, 50, 50, alpha} end
-    chrome:drawText(tab.text, {position = {tab.position[1] + 20, tab.position[2] + 4}, horizontalAnchor = "mid", verticalAnchor = "mid"}, 8, color)
+    local color = index == state.tab and tint or inactive
+    if tab.data.sendMode == "Party" and not party then color = disabled end
+    chrome:drawText(tab.text, tab.labelPosition, 8, color)
   end
-  local green = {0, 255, 0, alpha}
-  chrome:drawText("Say:", {position = {24, 13}, horizontalAnchor = "left", verticalAnchor = "bottom"}, 8, green)
+  chrome:drawText("Say:", labelPosition, 8, colors.label)
+end
+
+local function drawInput(alpha, cursor)
   inputPaint:clear()
-  local editor = assert(widget.getTextEditorState("input"))
-  local offset = math.max(0, editor.cursorOffset - 241)
-  local x = -offset
-  local textStyle = copy(inputStyle)
-  textStyle.color = green
+  local x = -math.max(0, editor.cursorOffset - 241)
   if editor.selectionStart ~= editor.selectionEnd then
-    local a = chrome:measureText(prefix(editor.displayText, editor.selectionStart), {position = {0, 0}}, inputStyle)
-    local b = chrome:measureText(prefix(editor.displayText, editor.selectionEnd), {position = {0, 0}}, inputStyle)
-    local left, right = math.max(0, x + a[3]), math.min(242, x + b[3])
+    selectionLeft = selectionLeft or chrome:measureText(prefix(editor.displayText, editor.selectionStart), origin, inputStyle)[3]
+    selectionRight = selectionRight or chrome:measureText(prefix(editor.displayText, editor.selectionEnd), origin, inputStyle)[3]
+    local left, right = math.max(0, x + selectionLeft), math.min(242, x + selectionRight)
     if right > left then inputPaint:drawRect({left, 0, right, 10}, {70, 100, 140, math.floor(alpha * 0.7)}) end
   end
-  inputPaint:drawText(editor.displayText, {position = {x, 1}, horizontalAnchor = "left", verticalAnchor = "bottom"}, textStyle)
-  if hasFocus() and elapsed % 1 < 0.5 then
-    inputPaint:drawRect({math.min(241, editor.cursorOffset), 0, 1 + math.min(241, editor.cursorOffset), 9}, green)
+  colors.input[4], inputPosition.position[1] = alpha, x
+  inputPaint:drawText(editor.displayText, inputPosition, paintStyle)
+  if cursor then
+    local caret = math.min(241, editor.cursorOffset)
+    colors.cursor[4] = alpha
+    inputPaint:drawRect({caret, 0, caret + 1, 9}, colors.cursor)
   end
 end
 
-local function drawLog(alpha)
+local function drawLog()
   log:clear()
   local y = 1 - state.scroll
-  local messageStyle = copy(style)
-  messageStyle.color = {255, 255, 255, alpha}
-  local tint = {255, 255, 255, alpha}
   for i = #state.messages, 1, -1 do
     local message = state.messages[i]
     if filtered(message) then
@@ -495,11 +542,18 @@ local function drawLog(alpha)
 end
 
 function render()
-  local alpha = math.floor(visible() * 255)
-  local blink = hasFocus() and math.floor(elapsed * 2) or 0
-  if dirty or alpha ~= lastAlpha or blink ~= state.lastBlink then
-    if alpha == 0 then chrome:clear(); log:clear(); inputPaint:clear()
-    else drawChrome(alpha); drawLog(alpha) end
-    dirty, lastAlpha, state.lastBlink = false, alpha, blink
+  local focused = hasFocus()
+  local alpha = math.floor(opacity(focused) * 255)
+  local cursor = focused and elapsed % 1 < 0.5
+  local faded = alpha ~= lastAlpha
+  if alpha == 0 then
+    if faded then chrome:clear(); log:clear(); inputPaint:clear() end
+  else
+    if faded then tint[4] = alpha end
+    if faded or chromeDirty then drawChrome(alpha) end
+    if faded or logDirty then drawLog() end
+    if faded or inputDirty or cursor ~= lastCursor then drawInput(alpha, cursor) end
   end
+  chromeDirty, logDirty, inputDirty = false, false, false
+  lastAlpha, lastCursor = alpha, cursor
 end

@@ -1,3 +1,7 @@
+global assert, ipairs, math, require, table
+global interface, pane, player, root, sb, storage, UiGeometry, widget
+global init, update, onInput
+
 require "/interface/asterbound/ui/geometry.lua"
 
 ---@class QuestTrackerStyle
@@ -9,10 +13,11 @@ require "/interface/asterbound/ui/geometry.lua"
 local style
 local previous, visible, layoutExpanded
 local frameHeight, progressPresent, compassPresent, progressValue, compassRotation
-local widgets = {"imgFrame", "imgFrameExpanded", "lblQuestObjectiveList", "imgProgressFrame",
+local widgets <const> = {"imgFrame", "imgFrameExpanded", "lblQuestObjectiveList", "imgProgressFrame",
     "questProgress", "imgCompassFrame", "imgCompass"}
 
-local float = UiGeometry.float32
+local float <const> = UiGeometry.float32
+local tau <const> = float(math.pi) * 2
 
 local function objectivesEqual(a, b)
   if a == nil or b == nil then return a == b end
@@ -43,7 +48,7 @@ local function layout(view)
       widget.setVisible("lblQuestObjectiveList", true)
       local text
       if storage.expanded then
-        local lines = {}
+        local lines = table.create(#objectives)
         for index, objective in ipairs(objectives) do lines[index] = formatObjective(objective) end
         text = table.concat(lines)
       else
@@ -76,8 +81,9 @@ local function layout(view)
     widget.setVisible("imgProgressFrame", hasProgress)
     if hasProgress then
       widget.setImage("imgProgressFrame", storage.expanded and style.expandedProgressFrameImage or style.progressFrameImage)
-      widget.setDrawingOffset("questProgress", {0, -height})
-      widget.setDrawingOffset("imgProgressFrame", {0, -height})
+      local offset = {0, -height}
+      widget.setDrawingOffset("questProgress", offset)
+      widget.setDrawingOffset("imgProgressFrame", offset)
     end
     widget.setVisible("imgCompass", hasCompass)
     widget.setVisible("imgCompassFrame", hasCompass)
@@ -99,16 +105,15 @@ local function compass(target)
   -- The native spring advances once per update, not by dt. Preserve float32
   -- intermediates, including the double-pi shortest-angle correction.
   local direction, speed = storage.compassDirection, storage.compassSpeed
-  local tau = float(math.pi) * 2
   local diff = float(target - direction)
   diff = float(diff - float(tau * math.floor(float(diff / tau))))
   if math.abs(diff) < style.compassAcceleration and math.abs(speed) < style.compassAcceleration then
     speed, direction = 0, target
   else
-    if math.abs(diff) > math.pi then diff = float(diff - (diff < 0 and -2 or 2) * math.pi) end
+    if math.abs(diff) > math.pi then diff = float(diff - math.copysign(2 * math.pi, diff)) end
     local ratio = float(math.abs(diff) / math.pi)
     local change = float(style.compassAcceleration * ratio)
-    speed = float(speed + (diff < 0 and -change or change))
+    speed = float(speed + change * math.copysign(1, diff))
     speed = float(speed - float(speed * style.compassFriction))
     direction = float(direction + speed)
   end

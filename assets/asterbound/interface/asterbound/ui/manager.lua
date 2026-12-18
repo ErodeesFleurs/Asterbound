@@ -1,5 +1,8 @@
 -- Instance lifetime, scope, event ordering and semantic actions live here.
 -- The native interface table only allocates, binds and displays real Panes.
+global assert, error, ipairs, pairs, pcall, setmetatable, table, tostring, type
+global interface, jarray, root
+global UiManager
 UiManager = {}
 UiManager.__index = UiManager
 
@@ -124,15 +127,19 @@ function UiManager:close(id, retain)
 end
 
 function UiManager:discardEvents(closed)
-  local retained = jarray()
-  for _, message in ipairs(self.state.queue) do
+  local queue = self.state.queue
+  local kept = 0
+  for _, message in ipairs(queue) do
     local target = message.id
     -- Registration declares session policy. Open/close requests are scoped to
     -- the instance they targeted and must not affect a replacement world UI.
     if target == "$ui" and message.event ~= "register" then target = message.payload.id end
-    if not closed[target] then retained[#retained + 1] = message end
+    if not closed[target] then
+      kept = kept + 1
+      queue[kept] = message
+    end
   end
-  self.state.queue = retained
+  for index = kept + 1, #queue do queue[index] = nil end
 end
 
 function UiManager:suspend(session)
@@ -155,40 +162,45 @@ function UiManager:enqueue(id, event, payload)
   self.state.queue[#self.state.queue + 1] = {id = id, event = event, payload = payload}
 end
 
-function UiManager:flush()
-  if self.flushing then return end
-  self.flushing = true
-  local pending = self.state.queue
-  self.state.queue = jarray()
-  local nextMessage = 1
-  local ok, failure = pcall(function()
-    for index, message in ipairs(pending) do
-      nextMessage = index + 1
-      if message.id == "$ui" then
-        if message.event == "register" then self:register(message.payload.id, message.payload.definition)
-        elseif message.event == "open" then self:open(message.payload.id)
-        elseif message.event == "close" then self:close(message.payload.id)
-        elseif message.event == "toggle" then self:toggle(message.payload.id)
-        else error("Unknown UI operation: " .. message.event) end
-      else
-        local definition = assert(self.definitions[message.id], "Unknown UI registration: " .. message.id)
-        if not self.state.open[message.id] then self:open(message.id) end
-        if self.state.open[message.id] then
-          local method = definition.events and definition.events[message.event]
-          if method then interface.callPane(message.id, method, {message.payload})
-          else interface.callPane(message.id, "onEvent", {message.event, message.payload}) end
-        end
-      end
-    end
-  end)
-  self.flushing = false
-  if not ok then
-    local retained = jarray()
-    for index = nextMessage, #pending do retained[#retained + 1] = pending[index] end
-    for _, message in ipairs(self.state.queue) do retained[#retained + 1] = message end
-    self.state.queue = retained
-    error(failure, 0)
+local function deliver(self, message)
+  local id, event, payload = message.id, message.event, message.payload
+  if id == "$ui" then
+    if event == "register" then self:register(payload.id, payload.definition)
+    elseif event == "open" then self:open(payload.id)
+    elseif event == "close" then self:close(payload.id)
+    elseif event == "toggle" then self:toggle(payload.id)
+    else error("Unknown UI operation: " .. event) end
+    return
   end
+
+  local definition = self.definitions[id]
+  if not definition then error("Unknown UI registration: " .. id) end
+  if not self.state.open[id] then self:open(id) end
+  if not self.state.open[id] then return end
+  local method = definition.events and definition.events[event]
+  if method then interface.callPane(id, method, {payload})
+  else interface.callPane(id, "onEvent", {event, payload}) end
+end
+
+function UiManager:flush()
+  local pending = self.state.queue
+  if self.flushing or #pending == 0 then return end
+  -- A handler can enqueue more work or try to flush recursively. Only the
+  -- snapshot belongs to this turn, including when a handler fails.
+  self.state.queue = jarray()
+  self.flushing = true
+  for index, message in ipairs(pending) do
+    local ok, failure = pcall(deliver, self, message)
+    if not ok then
+      self.flushing = false
+      local deferred = self.state.queue
+      local remaining = #pending - index
+      table.move(deferred, 1, #deferred, remaining + 1)
+      table.move(pending, index + 1, #pending, 1, deferred)
+      error(failure, 0)
+    end
+  end
+  self.flushing = false
 end
 
 function UiManager:dispatch(id, method, arguments)

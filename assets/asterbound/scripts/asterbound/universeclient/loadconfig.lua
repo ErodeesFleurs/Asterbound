@@ -1,35 +1,38 @@
--- Meant to manage loading various miscellaneous things from configuration, such as shader parameters.
+global modules, next, renderer, root
 
-local module = {}
-modules.config_loader = module
+local function applyGroup(group, config)
+  if group.enabledParameter then
+    -- Groups patching another effect can control their own enable switch.
+    local enabled = group.enabledDefault
+    if config then enabled = config.enabled end
+    for _, effect in next, group.enabledParameterEffects do
+      renderer.setEffectParameter(effect, group.enabledParameter, not not enabled)
+    end
+  end
 
-function module.init()
-	local shaderConfig = root.getConfiguration("postProcessGroups") or {}
-	local postProcessGroups = renderer.postProcessGroups()
-	for gname,group in next, postProcessGroups do
-		local cfg = shaderConfig[gname] or {enabled=group.enabledDefault}
-		if group.enabledParameter then
-			-- this group might need to handle enable/disabling itself, since maybe it patches another shader that can't be disabled
-			for _,e in next, group.enabledParameterEffects do
-				renderer.setEffectParameter(e,group.enabledParameter,not not cfg.enabled)
-			end
-		end
-		if cfg.parameters then
-			for k2,v2 in next, group.parameters do
-				local param = cfg.parameters[k2]
-				if param ~= nil then
-					if v2.isPasses then
-						-- this parameter controls passes
-						for _,l in next, v2.layers do
-							renderer.setPostProcessLayerPasses(l,param)
-						end
-					else
-						for _,e in next, v2.effects do
-							renderer.setEffectParameter(e,k2,param)
-						end
-					end
-				end
-			end
-		end
-	end
+  local parameters = config and config.parameters
+  if not parameters then return end
+  for name, parameter in next, group.parameters do
+    local value = parameters[name]
+    if value ~= nil then
+      if parameter.isPasses then
+        for _, layer in next, parameter.layers do
+          renderer.setPostProcessLayerPasses(layer, value)
+        end
+      else
+        for _, effect in next, parameter.effects do
+          renderer.setEffectParameter(effect, name, value)
+        end
+      end
+    end
+  end
 end
+
+local function loadConfig()
+  local config = root.getConfiguration("postProcessGroups")
+  for name, group in next, renderer.postProcessGroups() do
+    applyGroup(group, config and config[name])
+  end
+end
+
+modules.config_loader = {init = loadConfig}

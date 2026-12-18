@@ -78,6 +78,12 @@ filtering, portraits, scrolling, input history, expansion and fade. Messages
 retain their raw fields; text layout is a separate cache. `showPane = false`
 does not wake the display. Native logging does not depend on rendering.
 
+To theme the managed pane, patch `/interface/asterbound/chat/chat.config`.
+`chatColors.input`, `chatColors.label` and `chatColors.cursor` are RGB arrays
+for the draft, the “Say:” label and the caret. The pane applies fade opacity
+itself. Set `gui.input.color` to the matching editor color. A theme that only
+changes these colors or the pane offset does not need to replace the script.
+
 Input drafts and messages use the pane's standard `storage`, surviving script
 reload while that instance exists. Input history retains the existing
 PlayerStorage `"chatHistory"` metadata through the generic

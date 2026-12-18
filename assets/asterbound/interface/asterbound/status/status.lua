@@ -1,3 +1,11 @@
+global ipairs, math, require, string
+global pane, root, status, UiGeometry, widget
+global init, update, render, createTooltip
+
+require "/interface/asterbound/ui/geometry.lua"
+
+local float <const>, trunc <const> = UiGeometry.float32, UiGeometry.trunc
+local zero <const> = {0, 0}
 local canvas, offset, shift, darken
 local metadata, indicators, dirty
 
@@ -14,9 +22,9 @@ end
 
 local function layout()
   if #indicators == 0 then
-    pane.setAnchorOffset({0, 0})
-    pane.setSize({0, 0})
-    widget.setSize("icons", {0, 0})
+    pane.setAnchorOffset(zero)
+    pane.setSize(zero)
+    widget.setSize("icons", zero)
     canvas:clear()
     return
   end
@@ -26,11 +34,13 @@ local function layout()
   local minX, minY, maxX, maxY
   local x, y = offset[1], -offset[2]
   for _, indicator in ipairs(indicators) do
-    indicator.position = {x, y}
+    indicator.position[1], indicator.position[2] = x, y
+    local size = indicator.effect.size
+    local right, top = x + size[1], y + size[2]
     minX = math.min(minX or x, x)
     minY = math.min(minY or y, y)
-    maxX = math.max(maxX or (x + indicator.size[1]), x + indicator.size[1])
-    maxY = math.max(maxY or (y + indicator.size[2]), y + indicator.size[2])
+    maxX = math.max(maxX or right, right)
+    maxY = math.max(maxY or top, top)
     x, y = x + shift[1], y + shift[2]
   end
   for _, indicator in ipairs(indicators) do
@@ -51,25 +61,23 @@ local function refresh()
     if effect.icon then
       count = count + 1
       local indicator = indicators[count]
-      if not indicator or indicator.name ~= name then
-        indicator = {name = name, icon = effect.icon, label = effect.label, size = effect.size}
+      if not indicator or indicator.effect ~= effect then
+        indicator = {effect = effect, position = {0, 0}}
         indicators[count] = indicator
         changedLayout = true
       end
-      -- Preserve native float32 multiplication before truncation, including
-      -- non-power-of-two icon heights. nil has no mask; zero still masks row 0.
-      local row
-      if duration ~= nil then
-        local rows = string.unpack("f", string.pack("f", duration * effect.size[2]))
-        row = math.modf(rows)
-      end
-      if row ~= indicator.row or not indicator.image then
-        indicator.row = row
-        indicator.image = effect.icon
-        if row ~= nil then
-          indicator.image = indicator.image .. "?blendmult=" .. darken .. ";0;" .. string.format("%d", -row)
+      if indicator.duration ~= duration or not indicator.image then
+        indicator.duration = duration
+        -- Truncate only after float32 multiplication. nil has no mask; zero masks row 0.
+        local row = duration ~= nil and trunc(float(duration * effect.size[2])) or nil
+        if row ~= indicator.row or not indicator.image then
+          indicator.row = row
+          indicator.image = effect.icon
+          if row ~= nil then
+            indicator.image = indicator.image .. "?blendmult=" .. darken .. ";0;" .. string.format("%d", -row)
+          end
+          dirty = true
         end
-        dirty = true
       end
     end
   end
@@ -107,10 +115,10 @@ function createTooltip(screenPosition)
   local origin = pane.getScreenPosition()
   local x, y = screenPosition[1] - origin[1], screenPosition[2] - origin[2]
   for _, indicator in ipairs(indicators) do
-    local position, size = indicator.position, indicator.size
+    local position, size = indicator.position, indicator.effect.size
     if x >= position[1] and y >= position[2]
         and x <= position[1] + size[1] and y <= position[2] + size[2] then
-      if indicator.label ~= "" then return indicator.label end
+      if indicator.effect.label ~= "" then return indicator.effect.label end
     end
   end
 end

@@ -1,7 +1,10 @@
 -- One context per provider and load phase. onLoad can see future paths but
 -- not their metadata; take a fresh ordered snapshot again in postLoad.
-local metadata, sources = {}, {}
-for _, source in ipairs(assets.sourcePaths()) do
+global assets, ipairs, pcall, sb, string, table, type, AsterCompat
+local paths <const> = assets.sourcePaths()
+local metadata = table.create(0, #paths)
+local sources = table.create(0, #paths)
+for _, source in ipairs(paths) do
   local meta = assets.sourceMetadata(source)
   if meta then
     metadata[source] = meta
@@ -62,7 +65,8 @@ function AsterCompat.replaceExact(text, before, after, expected)
     if text:find(before, last + 1, true) then return end
     return text:sub(1, first - 1) .. after .. text:sub(last + 1)
   end
-  local chunks, start, count = {}, 1, 0
+  if expected <= 0 or expected > #text // #before then return end
+  local chunks, start, count = table.create(2 * expected + 1), 1, 0
   repeat
     count = count + 1
     if count > expected then return end

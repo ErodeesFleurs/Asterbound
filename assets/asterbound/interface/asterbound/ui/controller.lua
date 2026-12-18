@@ -1,8 +1,12 @@
+global require, assert, ipairs, root, storage, interface
+global UiManager, UiLayout, ActionBarLayout, QuestDialogs, CodexUnread
+global init, enqueue, dispatch, open, toggle, input, flush, pauseRequested
+global cursorOverride, update, suspend, shutdown
+
 require "/interface/asterbound/ui/manager.lua"
 require "/interface/asterbound/codex/unread.lua"
 require "/interface/asterbound/questdialogs/pending.lua"
-require "/interface/asterbound/escapemenu/layout.lua"
-require "/interface/asterbound/team/layout.lua"
+require "/interface/asterbound/ui/layout.lua"
 require "/interface/asterbound/actionbar/layout.lua"
 
 local manager
@@ -10,11 +14,9 @@ local manager
 function init()
   local definitions = assert(root.assetJson("/interface.config:panes"))
   ---@cast definitions table<string, any>
-  if definitions.EscapeDialog then
-    definitions.EscapeDialog.config = EscapeMenu.config(definitions.EscapeDialog.config)
-  end
-  for _, id in ipairs({"TeamInvite", "TeamInvitation", "TeamMemberMenu"}) do
-    if definitions[id] then definitions[id].config = Team.config(definitions[id].config) end
+  for _, id in ipairs({"EscapeDialog", "TeamInvite", "TeamInvitation", "TeamMemberMenu"}) do
+    local definition = definitions[id]
+    if definition then definition.config = UiLayout.withBackgroundSize(definition.config) end
   end
   if definitions.ActionBar then
     definitions.ActionBar.config = ActionBarLayout.config(definitions.ActionBar.config)
@@ -44,6 +46,7 @@ end
 function input(event)
   return manager:input(event)
 end
+
 function flush()
   manager:flush()
 end

@@ -30,8 +30,9 @@ end
 
 -- Test only the paths we style. An earlier overlay on an unrelated widget is
 -- kept; a conflicting layout is left entirely intact (one patch transaction).
-local function attach(name, path, baseline, ops)
+local function attach(name, path, baseline, ops, script)
   local checks, seen = jarray(), {}
+  if script then checks[1] = {op="test", path="/scripts/0", value=script} end
   for _, op in ipairs(ops) do
     if not seen[op.path] then
       seen[op.path] = true
@@ -71,7 +72,7 @@ local function bindings()
   local layout = bytes(base, target, 8773, "6cd62f728b78566d")
   local original = bytes(source, dir .. "bindings.config.patch", 1941, "09cafc31ae86ef51")
   if not layout or not original or not bytes(source, dir .. "bindings.lua", 10281, "5b0a8704b5a8af5d")
-      or not bytes(base, live .. "bindings/bindings.lua", 11281, "8514938b0bb34c63")
+      or not bytes(base, live .. "bindings/bindings.lua", 11627, "10bb49dbe6baa438")
       or not images(dir, {{"header",475,"d05973f856d6e33e"},{"body",2861,"12f3c942479d0adb"},{"footer",525,"b612e8c398263d0f"},
           {"bindname",201,"d973dab9eca4a030"},{"categoryback",201,"6f64a5872c0b9a40"},{"groupname",209,"60b40a1c0988f23e"},
           {"reset",157,"f8942e192b8bb2c4"}}) then return end
@@ -115,16 +116,14 @@ end
 local function shaders()
   local dir, target = old .. "shaders/", live .. "shaders/shaders.config"
   local layout = bytes(base, target, 5905, "d5f6a084d328dc94")
-  local script = bytes(base, live .. "shaders/shaders.lua", 9671, "13fc250e515fc7c0")
+  local script = live .. "shaders/shaders.lua"
   local original = bytes(source, dir .. "shaders.config.patch", 1915, "1e139e999fb1bc6c")
-  if not layout or not script or not original or not bytes(source, dir .. "shaders.lua", 10389, "7f63d39437ba6328")
+  if not layout or not original or not bytes(source, dir .. "shaders.lua", 10389, "7f63d39437ba6328")
+      or not bytes(base, script, 10132, "1c280bb9d49bc153")
       or not images(dir, {{"header",475,"d05973f856d6e33e"},{"body",2861,"12f3c942479d0adb"},{"footer",525,"b612e8c398263d0f"},
         {"groupback",201,"6f64a5872c0b9a40"},{"optionname",201,"d973dab9eca4a030"},{"select",156,"0a584134133ea219"}}) then return end
-  -- The current editor builds both the banner and the option rows at runtime.
-  -- Only reskin their backgrounds; OpenUI has no art for the new controls.
-  script = AsterCompat.replaceExact(script, 'PATH .. "tab.png"', '"' .. dir .. 'optionname.png"', 2)
-  if not script then return end
-  local ops, title = jarray(), {type="label", hAnchor="mid", fontSize=16}
+  local ops = jarray()
+  local title = {type="label", hAnchor="mid", fontSize=16}
   local parsed = sb.parseJson(original)
   ---@cast parsed any[]
   for _, op in ipairs(parsed) do
@@ -137,9 +136,8 @@ local function shaders()
   add(ops, "/gui/close/pressed", options .. "bigbuttonlonghover.png")
   add(ops, "/gui/noShadersMessage/position", {88,136})
   categoryList(ops, "groups", dir .. "groupback.png")
-  ops[#ops + 1] = {op="replace",path="/scripts/0",value=private .. "shaders.lua"}
-  assets.add(private .. "shaders.lua", script)
-  attach("shaders", target, sb.parseJson(layout), ops)
+  add(ops, "/optionBackground", dir .. "optionname.png")
+  attach("shaders", target, sb.parseJson(layout), ops, script)
 end
 
 local function voice()

@@ -1,104 +1,117 @@
-local module = {}
-modules.identity = module
-local commands = modules.commands
+global chat, modules, player, root, sb, string, type
 
-commands.register("identity", function(args)
-  local method, arg1, arg2 = chat.parseArguments(args)
-  if not method or method == "get" or method == "" then
-    local identity = player.humanoidIdentity()
-    if arg1 then
-      arg2 = identity[arg1]
-      if arg2 or arg1 == "imagePath" then
-        return type(arg2) == "string" and arg2 or sb.printJson(arg2, 1)
-      else
-        return string.format("%s is not a part of the identity", arg1)
-      end
-    end
-    return sb.printJson(player.humanoidIdentity(), 1)
-  elseif method == "set" and arg1 then
-    if type(arg1) == "table" then
-      player.setHumanoidIdentity(arg1)
-      return sb.printJson(player.humanoidIdentity(), 1)
-    end
-    local identity = player.humanoidIdentity()
-    local prev = identity[arg1]
-    if arg1 ~= "imagePath" then
-      if not prev then
-        return string.format("%s is not a part of the identity", arg1)
-      elseif type(prev) ~= type(arg2) then
-        return string.format("%s must be a %s", arg1, type(prev))
-      end
-    elseif type(arg2) ~= "nil" and type(arg2) ~= "string" then
+local commands <const> = modules.commands
+local savedPath <const> = "savedHumanoids."
+modules.identity = {}
+
+local function display(value)
+  if type(value) == "string" then return value end
+  return sb.printJson(value, 1)
+end
+
+local function setResult(name, value)
+  return string.format("Set %s to %s", name, display(value))
+end
+
+local function getIdentity(name)
+  local identity = player.humanoidIdentity()
+  if not name then return sb.printJson(identity, 1) end
+  if identity[name] == nil and name ~= "imagePath" then
+    return string.format("%s is not a part of the identity", name)
+  end
+  return display(identity[name])
+end
+
+local function setIdentity(name, value)
+  if type(name) == "table" then
+    player.setHumanoidIdentity(name)
+    return getIdentity()
+  end
+
+  local identity = player.humanoidIdentity()
+  local previous = identity[name]
+  if name == "imagePath" then
+    if value ~= nil and type(value) ~= "string" then
       return "imagePath must be null or a string"
     end
-    identity[arg1] = arg2
-    player.setHumanoidIdentity(identity)
-    return string.format("Set %s to %s", arg1, type(arg2) == "string" and arg2 or sb.printJson(arg2, 1))
+  elseif previous == nil then
+    return string.format("%s is not a part of the identity", name)
+  elseif type(previous) ~= type(value) then
+    return string.format("%s must be a %s", name, type(previous))
+  end
+  identity[name] = value
+  player.setHumanoidIdentity(identity)
+  return setResult(name, value)
+end
+
+local function applyIdentity(identity, parameters)
+  player.setHumanoidParameters(parameters)
+  player.setHumanoidIdentity(identity)
+  player.refreshHumanoidParameters()
+end
+
+local function saveIdentity(name)
+  if type(name) ~= "string" then return "You must provide a name for this identity" end
+  if name:find(".", 1, true) then return "Name cannot contain '.'" end
+  if not root.getConfigurationPath("savedHumanoids") then
+    root.setConfigurationPath("savedHumanoids", {})
+  end
+  local path = savedPath .. name
+  root.setConfigurationPath(path, {
+    identity = player.humanoidIdentity(),
+    parameters = player.getHumanoidParameters()
+  })
+  return "Saved identity to starbound.config:" .. path
+end
+
+local function loadIdentity(name)
+  if type(name) ~= "string" then return "You must provide a name to load from" end
+  local path = savedPath .. name
+  local humanoid = root.getConfigurationPath(path)
+  if not humanoid then return "No saved identity named " .. name end
+  applyIdentity(humanoid.identity, humanoid.parameters)
+  return "Loaded identity from starbound.config:" .. path
+end
+
+commands.register("identity", function(args)
+  local method, name, value = chat.parseArguments(args)
+  if not method or method == "get" or method == "" then
+    return getIdentity(name)
+  elseif method == "set" and name then
+    return setIdentity(name, value)
   elseif method == "randomize" then
-    ---@cast arg1 string?
-    local newIdentity, newParameters = root.generateHumanoidIdentity(arg1 or player.species(), nil, player.gender())
-    player.setHumanoidParameters(newParameters)
-    player.setHumanoidIdentity(newIdentity)
-    player.refreshHumanoidParameters()
+    ---@cast name string?
+    local identity, parameters = root.generateHumanoidIdentity(name or player.species(), nil, player.gender())
+    applyIdentity(identity, parameters)
     return "Randomized identity"
   elseif method == "save" then
-    if type(arg1) == "string" then
-      if arg1:find("%.") then
-        return "Name cannot contain '.'"
-      end
-        if not root.getConfigurationPath("savedHumanoids") then
-          root.setConfigurationPath("savedHumanoids", {})
-        end
-        root.setConfigurationPath("savedHumanoids." .. arg1, {identity = player.humanoidIdentity(), parameters = player.getHumanoidParameters()})
-      return "Saved identity to starbound.config:savedHumanoids."..arg1
-    else
-      return "You must provide a name for this identity"
-    end
+    return saveIdentity(name)
   elseif method == "load" then
-    if type(arg1) == "string" then
-      local humanoid = root.getConfigurationPath("savedHumanoids." .. arg1)
-      if humanoid then
-        player.setHumanoidParameters(humanoid.parameters)
-        player.setHumanoidIdentity(humanoid.identity)
-        player.refreshHumanoidParameters()
-        return "Loaded identity from starbound.config:savedHumanoids."..arg1
-      else
-        return "No saved identity named "..arg1
-      end
-    else
-      return "You must provide a name to load from"
-    end
-  else
-    return "Usage: /identity <get|set> [path] [value]\n/identity randomize [species]\n/identity <save|load> [name]"
+    return loadIdentity(name)
   end
+  return "Usage: /identity <get|set> [path] [value]\n/identity randomize [species]\n/identity <save|load> [name]"
 end)
 
-commands.register("humanoidParameters", function (args)
-  local method, arg1, arg2 = chat.parseArguments(args)
+commands.register("humanoidParameters", function(args)
+  local method, name, value = chat.parseArguments(args)
   if not method or method == "get" or method == "" then
-    if arg1 then
-      ---@cast arg1 string
-      return sb.printJson(player.getHumanoidParameter(arg1))
-    end
-    return sb.printJson(player.getHumanoidParameters(), 1)
-  elseif method == "set" and arg1 then
-    if type(arg1) == "table" then
-      player.setHumanoidParameters(arg1)
+    if not name then return sb.printJson(player.getHumanoidParameters(), 1) end
+    ---@cast name string
+    return sb.printJson(player.getHumanoidParameter(name))
+  elseif method == "set" and name then
+    if type(name) == "table" then
+      player.setHumanoidParameters(name)
       return sb.printJson(player.getHumanoidParameters(), 1)
     end
-    ---@cast arg1 string
-    player.setHumanoidParameter(arg1, arg2)
-    return string.format("Set %s to %s", arg1, type(arg2) == "string" and arg2 or sb.printJson(arg2, 1))
-  else
-    return "Usage: /humanoidParameters <get|set> [path] [value]"
+    ---@cast name string
+    player.setHumanoidParameter(name, value)
+    return setResult(name, value)
   end
+  return "Usage: /humanoidParameters <get|set> [path] [value]"
 end)
 
 commands.register("description", function(args)
-  if not args or args == "" then
-    return player.description()
-  else
-    player.setDescription(args)
-    return "Description set to " .. args .. ". Warp or rejoin for it to take effect."
-  end
+  if not args or args == "" then return player.description() end
+  player.setDescription(args)
+  return "Description set to " .. args .. ". Warp or rejoin for it to take effect."
 end)

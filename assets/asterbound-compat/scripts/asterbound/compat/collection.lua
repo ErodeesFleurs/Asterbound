@@ -1,7 +1,9 @@
 -- Repairs are data, not a general Lua migration pass. Every entry identifies
 -- an exact provider/version and complete original source fingerprint. Unknown
 -- content is left intact; all edits for one asset must match before publishing.
+global AsterCompat, assets, sb, assert, ipairs, next, pairs, table, type
 local metadata, sources = AsterCompat.metadata, AsterCompat.sources
+local empty <const> = {}
 local unlocks = {}
 local loaded, inspected, installed = 0, 0, 0
 
@@ -43,7 +45,7 @@ end
 
 local function effectiveGuard(rule)
   if not held(rule) then return matchesGuard(assets.origin(rule.path), rule) end
-  for _, source in ipairs(sources[rule.name] or {}) do
+  for _, source in ipairs(sources[rule.name] or empty) do
     if matchesGuard(source, rule) then return true end
   end
   return false
@@ -59,7 +61,7 @@ local function repair(rule, id, source)
       return
     end
   end
-  for _, guard in ipairs(rule.guards or {}) do
+  for _, guard in ipairs(rule.guards or empty) do
     if not effectiveGuard(guard) then return end
   end
   if rule.anyGuards then
@@ -81,7 +83,7 @@ local function repair(rule, id, source)
     if not canonical then return end
     if canonical ~= source then
       local guarded = false
-      for _, guard in ipairs(rule.guards or {}) do
+      for _, guard in ipairs(rule.guards or empty) do
         if guard.path == rule.canonical and guard.hash and guard.size and guard.kind ~= "patch" then
           guarded = true
           break
@@ -121,7 +123,7 @@ local function repair(rule, id, source)
         if not assets.patchReplace(rule.target, rule.path, source, replacement, rule.replacementTarget) then return end
         -- Old inline recipes become real database entries with their authored
         -- inputs, output parameters and matching crafting filter groups.
-        for i, recipe in ipairs(rule.recipes or {}) do
+        for i, recipe in ipairs(rule.recipes or empty) do
           -- Reuse guarded canonical recipes: native identity excludes groups.
           if not recipe.existing then
             assets.add("/recipes/asterbound-compat/collection/" .. id .. "-" .. i .. ".recipe", recipe)

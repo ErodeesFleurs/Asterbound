@@ -1,12 +1,11 @@
-local module = {}
-modules.messages = module
+global message, modules, tonumber, world
 
-function module.init()
-	message.setHandler("keepAlive", function(_, _, time)
-		return world.setExpiryTime(tonumber(time) or 0)
-	end)
+local function keepAlive(_, _, time)
+  return world.setExpiryTime(tonumber(time) or 0)
 end
 
-function module.update()
-
-end
+modules.messages = {
+  init = function()
+    message.setHandler("keepAlive", keepAlive)
+  end
+}

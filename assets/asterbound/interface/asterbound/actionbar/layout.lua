@@ -1,7 +1,11 @@
+global assert, ipairs, math, pairs, require, root, sb, UiLayout
+global ActionBarLayout
 ActionBarLayout = {}
 
+require "/interface/asterbound/ui/layout.lua"
+
 function ActionBarLayout.config(source)
-  local wrapper = type(source) == "string" and root.assetJson(source) or source
+  local wrapper = UiLayout.resolve(source)
   local original = assert(root.assetJson("/interface/windowconfig/actionbar.config"))
   ---@cast original JsonObject
   local bottom = root.getConfigurationPath("inventory.bottomActionBar") or false
@@ -20,17 +24,16 @@ function ActionBarLayout.config(source)
   local bodyHeight = 0
   for name, member in pairs(layout) do
     if member.type == "background" then
-      for _, field in ipairs({"fileHeader", "fileBody", "fileFooter"}) do
-        local image = member[field]
-        if image and image ~= "" then
-          local dimensions = root.imageSize(image)
-          size[1] = math.max(size[1], dimensions[1])
-          size[2] = size[2] + dimensions[2]
-          if field == "fileBody" then bodyHeight = dimensions[2] end
-          if bottom then member[field] = image .. "?flipy" end
+      local width, height, body = UiLayout.measureBackground(member)
+      size[1], size[2] = math.max(size[1], width), size[2] + height
+      bodyHeight = body or bodyHeight
+      if bottom then
+        for _, field in ipairs(UiLayout.parts) do
+          local image = member[field]
+          if image and image ~= "" then member[field] = image .. "?flipy" end
         end
+        member.fileHeader, member.fileFooter = member.fileFooter, member.fileHeader
       end
-      if bottom then member.fileHeader, member.fileFooter = member.fileFooter, member.fileHeader end
     elseif member.type == "panefeature" and bottom then
       member.anchor = "CenterBottom"
       local offset = member.offset or {0, 0}

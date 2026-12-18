@@ -1,6 +1,11 @@
-local LIST = "categories.list"
-local ROWS = "binds.rows"
-local gameCategories = {"player", "toolbar", "game"}
+global assert, ipairs, math, pairs, string, table, tonumber, tostring, type
+global config, gameBinds, input, jarray, jobject, pane, root, sb, widget
+global init, uninit, applyBind, eraseBind, resetBind, cancelGame, resetGame
+global onInput, selectCategory, createTooltip
+
+local LIST <const> = "categories.list"
+local ROWS <const> = "binds.rows"
+local gameCategories <const> = {"player", "toolbar", "game"}
 
 ---@class BindRow
 ---@field id? string
@@ -24,14 +29,14 @@ local gameCategories = {"player", "toolbar", "game"}
 
 -- KeyDown supplies the native KeyMod bitset. Lock states are not chord
 -- modifiers. The game and .binds encoders spell the GUI modifiers differently.
-local modifiers = {
+local modifiers <const> = {
   {"LShift", 0x0001}, {"RShift", 0x0002},
   {"LCtrl",  0x0040}, {"RCtrl",  0x0080},
   {"LAlt",   0x0100}, {"RAlt",   0x0200},
   {"LGui",   0x0400, "LMeta"}, {"RGui", 0x0800, "RMeta"},
   {"AltGr",  0x4000}
 }
-local modBits = {}
+local modBits = table.create(0, #modifiers)
 for _, mod in ipairs(modifiers) do modBits[mod[1]] = mod[2] end
 
 ---@type table<any, BindCategory>
@@ -61,8 +66,8 @@ local function getBinds(id)
 end
 
 local function describe(binds)
-  local descriptions = {}
-  for _, bind in ipairs(binds) do
+  local descriptions = table.create(#binds)
+  for i, bind in ipairs(binds) do
     local value = tostring(bind.value)
     if bind.type == "controller" then
       value = string.format("Pad %d: %s", bind.controller or 0, value)
@@ -70,7 +75,7 @@ local function describe(binds)
     if bind.mods and #bind.mods > 0 then
       value = table.concat(bind.mods, " + ") .. " + " .. value
     end
-    descriptions[#descriptions + 1] = value
+    descriptions[i] = value
   end
   return table.concat(descriptions, ", ")
 end
@@ -171,7 +176,7 @@ local function finishBind(kind, value, controller)
   end
   if not duplicate then
     local first = category.modId and 1 or math.max(1, #previous - maxBindings + 2)
-    for i = first, #previous do nextBinds[#nextBinds + 1] = previous[i] end
+    table.move(previous, first, #previous, 1, nextBinds)
   end
   if category.modId or maxBindings > 0 then nextBinds[#nextBinds + 1] = newBind end
   setBinds(id, nextBinds)
@@ -259,7 +264,7 @@ local function modRows(data)
     if #group.rows > 0 then
       if #sorted > 1 then rows[#rows + 1] = {name = group.name} end
       table.sort(group.rows, byName)
-      for _, row in ipairs(group.rows) do rows[#rows + 1] = row end
+      table.move(group.rows, 1, #group.rows, #rows + 1, rows)
     end
   end
   return rows
@@ -342,9 +347,10 @@ function init()
   widget.clearListItems(LIST)
   local first
   for _, id in ipairs(gameCategories) do
-    local rows = {}
-    for _, action in ipairs(menu.keyActions[id]) do
-      rows[#rows + 1] = {id = action.action, name = action.label}
+    local actions = menu.keyActions[id]
+    local rows = table.create(#actions)
+    for i, action in ipairs(actions) do
+      rows[i] = {id = action.action, name = action.label}
     end
     local member = addCategory({name = names[id], rows = rows})
     first = first or member

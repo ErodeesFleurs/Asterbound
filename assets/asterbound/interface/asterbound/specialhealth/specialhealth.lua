@@ -1,8 +1,13 @@
+global assert, ipairs, math, require, table, type
+global interface, pane, player, root, storage, UiGeometry, widget, world
+global specialHealthPresentation, init, update, render
+
 require "/interface/asterbound/ui/geometry.lua"
 
 ---@class SpecialHealthConfig
 ---@field background string
 ---@field fill string
+---@field fillWidth number
 ---@field fillTime number
 ---@field nameStyle? TextStyle
 ---@field nameSize? integer
@@ -16,34 +21,33 @@ require "/interface/asterbound/ui/geometry.lua"
 ---@field [string] any
 
 ---@class SpecialCandidate: DamageBarDiscovery
----@field difference Vec2F
----@field order integer
+---@field difference? Vec2F
+---@field order? integer
 
-local canvas, config, sizes, entries, textStyle
-local screen, scale, paintStyle, dirty, previousCount
-local renderViews, previousSlots
+local canvas, config, entries, textStyle, fillSpeed
+local backgroundSize, backgroundSource, fillSource
+local screen, scale, slotScale, paintStyle, layoutDirty, previousCount
+local live, slots
+---@type SpecialCandidate[]
+local incoming
 
-local float, viewportBounds = UiGeometry.float32, UiGeometry.bounds
-
-local function multiply(a, b)
-  return {float(a[1] * b), float(a[2] * b)}
-end
-
-local function add(a, b)
-  return {float(a[1] + b[1]), float(a[2] + b[2])}
-end
+local float <const> = UiGeometry.float32
+local add <const>, multiply <const> = UiGeometry.add, UiGeometry.multiply
 
 specialHealthPresentation = {}
 
-function specialHealthPresentation.interpolate(current, health, maximum, fillTime, dt)
+local function advanceFill(current, health, maximum, step)
   local target = float(health / maximum)
-  local speed = float(1 / float(fillTime))
+  if current == target and step > 0 then return target end
   local difference = float(target - current)
-  local step = float(speed * float(dt))
   if math.abs(difference) < step then return target end
-  -- std::copysign preserves a negative zero difference as well.
-  local sign = difference < 0 or (difference == 0 and 1 / difference < 0)
-  return float(current + (sign and -step or step))
+  -- Copy only the direction, preserving negative zero and nonpositive steps.
+  return float(current + step * math.copysign(1, difference))
+end
+
+function specialHealthPresentation.interpolate(current, health, maximum, fillTime, dt)
+  local speed = float(1 / float(fillTime))
+  return advanceFill(current, health, maximum, float(speed * float(dt)))
 end
 
 ---@param barConfig JsonObject
@@ -72,13 +76,28 @@ function specialHealthPresentation.layout(width, interfaceScale, count, barConfi
 end
 
 local function refreshLayout()
-  local nextScreen, nextScale = camera.screenSize(), interface.scale()
-  if screen and screen[1] == nextScreen[1] and screen[2] == nextScreen[2] and scale == nextScale then return end
-  screen, scale, dirty = nextScreen, nextScale, true
-  local bounds = viewportBounds(screen, scale)
-  pane.setSize(bounds)
-  widget.setSize("specialHealth", bounds)
-  paintStyle = sb.jsonMerge(textStyle, {fontSize = (math.modf(float((textStyle.fontSize or 8) * scale)))})
+  local size, nextScale = UiGeometry.refreshViewport("specialHealth", screen, scale)
+  if not size then return end
+  screen, scale, layoutDirty = size, nextScale, true
+  paintStyle = UiGeometry.scaledTextStyle(textStyle, scale)
+end
+
+local function layoutSlots(count)
+  local layout = specialHealthPresentation.layout(screen[1], scale, count, config)
+  slotScale = layout.hScale
+  local size = multiply(backgroundSize, scale)
+  size[1] = float(size[1] * slotScale)
+  local fillHeight = float(fillSource[4] * scale)
+  for index = 1, count do
+    local slot = slots[index] or {}
+    slots[index] = slot
+    local x = float(layout.center + float(float(layout.allOffset + float(layout.spacing * (index - 1))) * slotScale))
+    local bottom = {x, 0}
+    slot.background = UiGeometry.rect(add(bottom, layout.backgroundOffset), size)
+    local fill = add(bottom, layout.fillOffset)
+    slot.fillRect = {fill[1], fill[2], 0, float(fill[2] + fillHeight)}
+    slot.text = {position = add(bottom, layout.nameOffset), horizontalAnchor = "mid", verticalAnchor = "bottom"}
+  end
 end
 
 function init()
@@ -90,10 +109,13 @@ function init()
   for _, key in ipairs({"backgroundOffset", "fillOffset", "nameOffset"}) do
     for index, value in ipairs(config[key]) do config[key][index] = float(value) end
   end
-  config.fillTime = float(config.fillTime)
+  fillSpeed = float(1 / float(config.fillTime))
   if config.multibarSpacing then config.multibarSpacing = float(config.multibarSpacing) end
   if config.multibarScreenEdgeOffset then config.multibarScreenEdgeOffset = float(config.multibarScreenEdgeOffset) end
-  sizes = {background = root.imageSize(config.background), fill = root.imageSize(config.fill)}
+  backgroundSize = root.imageSize(config.background)
+  local fillSize = root.imageSize(config.fill)
+  backgroundSource = {0, 0, backgroundSize[1], backgroundSize[2]}
+  fillSource = {0, 0, fillSize[1], fillSize[2]}
   -- A present TextStyle replaces the earlier legacy nameColor/nameSize setters,
   -- including their defaults. It is not a partial merge with those setters.
   textStyle = config.nameStyle or {fontSize = config.nameSize, color = config.nameColor}
@@ -101,102 +123,110 @@ function init()
   storage.specialHealth = storage.specialHealth or {}
   entries = storage.specialHealth
   screen = nil
-  renderViews, previousSlots, previousCount = {}, {}, 0
+  live, incoming, slots, previousCount = {}, {}, {}, 0
+  for _, entry in ipairs(entries) do live[entry.id] = true end
   refreshLayout()
+end
+
+-- Native Vec2F order is lexicographic, NOT distance. Break ties by discovery order.
+local function candidateBefore(a, b)
+  local x, y = a.difference, b.difference
+  if x[1] ~= y[1] then return x[1] < y[1] end
+  if x[2] ~= y[2] then return x[2] < y[2] end
+  return a.order < b.order
+end
+
+local function discover(count, maximum)
+  local total = 0
+  for _, candidate in ipairs(world.damageBarEntities(nil, "Special")) do
+    if not live[candidate.id] then
+      total = total + 1
+      ---@cast candidate SpecialCandidate
+      incoming[total] = candidate
+    end
+  end
+  if total > 1 then
+    local position = player.position()
+    for index = 1, total do
+      local candidate = incoming[index]
+      candidate.difference = world.distance(candidate.position, position)
+      candidate.order = index
+    end
+    table.sort(incoming, candidateBefore)
+  end
+  for index = 1, total do
+    local id = incoming[index].id
+    incoming[index] = nil
+    if count < maximum and not live[id] then
+      count = count + 1
+      entries[count] = {id = id, fill = 0}
+      live[id] = true
+    end
+  end
 end
 
 function update(dt)
   refreshLayout()
+  local size = #entries
   if not interface.session().inWorld then
-    for index = #entries, 1, -1 do entries[index] = nil end
+    for index = size, 1, -1 do
+      live[entries[index].id] = nil
+      entries[index] = nil
+    end
     return
   end
-  local live = {}
-  local index = 1
-  while index <= #entries do
+  local count = 0
+  local step = size > 0 and float(fillSpeed * float(dt))
+  for index = 1, size do
     local entry = entries[index]
     local view = world.entityDamageBar(entry.id)
     if view and view.type == "Special" then
-      entry.fill = specialHealthPresentation.interpolate(entry.fill, view.health, view.maxHealth, config.fillTime, dt)
-      live[entry.id] = true
-      index = index + 1
+      entry.fill = advanceFill(entry.fill, view.health, view.maxHealth, step)
+      count = count + 1
+      if count ~= index then entries[count] = entry end
     else
-      table.remove(entries, index)
+      live[entry.id] = nil
     end
   end
+  for index = count + 1, size do entries[index] = nil end
   local maximum = config.maxCount or 10
-  if #entries < maximum and player.inWorld() then
-    local candidates = world.damageBarEntities(nil, "Special")
-    ---@cast candidates SpecialCandidate[]
-    local position = player.position()
-    for candidateIndex, candidate in ipairs(candidates) do
-      candidate.difference = world.distance(candidate.position, position)
-      candidate.order = candidateIndex
-    end
-    -- Native sorted Vec2F differences lexicographically, NOT by distance.
-    -- Preserve discovery order for equal keys; live entries keep stable slots.
-    table.sort(candidates, function(a, b)
-      local x, y = a.difference, b.difference
-      if x[1] ~= y[1] then return x[1] < y[1] end
-      if x[2] ~= y[2] then return x[2] < y[2] end
-      return a.order < b.order
-    end)
-    for _, candidate in ipairs(candidates) do
-      if not live[candidate.id] then
-        entries[#entries + 1] = {id = candidate.id, fill = 0}
-        live[candidate.id] = true
-        if #entries >= maximum then break end
-      end
-    end
-  end
+  if count < maximum and player.inWorld() then discover(count, maximum) end
 end
 
 function render()
   refreshLayout()
-  if not interface.session().inWorld then
-    canvas:clear()
-    dirty = true
-    return
-  end
   local count = #entries
-  dirty = dirty or count ~= previousCount
-  for index, entry in ipairs(entries) do
+  if count > 0 and not interface.session().inWorld then count = 0 end
+  local resized = layoutDirty or count ~= previousCount
+  if resized and count > 0 then layoutSlots(count) end
+  local dirty = resized
+  for index = 1, count do
+    -- Recheck presence at render time: a missing entity leaves its slot empty
+    -- until the next update. Neither lighting nor offscreen position filters it.
+    local entry, slot = entries[index], slots[index]
     local view = world.entityDamageBar(entry.id)
-    renderViews[index] = view or false
-    local previous = previousSlots[index]
-    if not previous or previous.id ~= entry.id or previous.fill ~= entry.fill
-        or previous.name ~= (view and view.name) or previous.present ~= (not not view) then
+    local name, present = view and view.name, not not view
+    if resized or slot.fill ~= entry.fill then
+      local width = float(float(config.fillWidth * entry.fill) * slotScale)
+      slot.fillRect[3] = float(slot.fillRect[1] + float(width * scale))
+      slot.fill = entry.fill
       dirty = true
-      previousSlots[index] = {id = entry.id, fill = entry.fill, name = view and view.name, present = not not view}
+    end
+    if slot.id ~= entry.id or slot.name ~= name or slot.present ~= present then
+      slot.id, slot.name, slot.present = entry.id, name, present
+      dirty = true
     end
   end
-  for index = count + 1, previousCount do
-    renderViews[index], previousSlots[index] = nil, nil
-  end
   if not dirty then return end
-  previousCount, dirty = count, false
+  for index = count + 1, previousCount do slots[index].name = nil end
+  previousCount, layoutDirty = count, false
   canvas:clear()
-  if count == 0 then return end
-  local layout = specialHealthPresentation.layout(screen[1], scale, count, config)
-  local backgroundSize = multiply(sizes.background, scale)
-  backgroundSize[1] = float(backgroundSize[1] * layout.hScale)
-  for index, entry in ipairs(entries) do
-    -- Count every entry, including one removed between update and render. A
-    -- missing entity leaves its slot empty until the NEXT update removes it.
-    -- Neither lighting nor offscreen position filters a special bar.
-    local view = renderViews[index]
-    if view then
-      local x = float(layout.center + float(float(layout.allOffset + float(layout.spacing * (index - 1))) * layout.hScale))
-      local bottom = {x, 0}
-      local background = add(bottom, layout.backgroundOffset)
-      canvas:drawImageRect(config.background, {0, 0, sizes.background[1], sizes.background[2]},
-          {background[1], background[2], float(background[1] + backgroundSize[1]), float(background[2] + backgroundSize[2])})
-      local fillSize = {float(float(config.fillWidth * entry.fill) * layout.hScale), sizes.fill[2]}
-      fillSize = multiply(fillSize, scale)
-      local fill = add(bottom, layout.fillOffset)
-      canvas:drawImageRect(config.fill, {0, 0, sizes.fill[1], sizes.fill[2]},
-          {fill[1], fill[2], float(fill[1] + fillSize[1]), float(fill[2] + fillSize[2])})
-      canvas:drawText(view.name, {position = add(bottom, layout.nameOffset), horizontalAnchor = "mid", verticalAnchor = "bottom"}, paintStyle)
+  for index = 1, count do
+    local slot = slots[index]
+    if slot.present then
+      canvas:drawImageRect(config.background, backgroundSource, slot.background)
+      canvas:drawImageRect(config.fill, fillSource, slot.fillRect)
+      canvas:drawText(slot.name, slot.text, paintStyle)
     end
   end
 end
