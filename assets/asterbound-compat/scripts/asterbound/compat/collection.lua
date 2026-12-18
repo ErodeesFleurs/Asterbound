@@ -110,10 +110,6 @@ local function repair(rule, id, source)
         return
       end
     end
-    if rule.kind == "fontSizes" and bytes:find('"fontSize" : %d+%..') then
-      sb.logWarn("[Asterbound Compatibility] Unmapped fractional font size; left intact: %s", rule.path)
-      return
-    end
     local patch = rule.kind == "patch" or rule.kind == "recipes"
     if patch or rule.kind == "loadscript" then
       local suffix = patch and rule.path:sub(-4) ~= ".lua" and ".patch" or ".lua"

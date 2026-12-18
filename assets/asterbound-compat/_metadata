@@ -5,7 +5,7 @@
   "version" : "0.1.6.3",
   "requires" : ["base", "asterbound_base"],
   "includes" : [
-    "SChinese", "Arcana", "NSIArcanaAddon", "advanced_teleporter_interface",
+    "SChinese", "Arcana", "NSIArcanaAddon", "ArcanaMultipass", "advanced_teleporter_interface",
     "geodecracker", "precursorracekrakoth",
     "Neia Race", "Elithian_Races_Mod", "ElithianRacesGoodGamesFixes", "Halloween", "Draconis Race(Humanoid Dragon Race)",
     "[Arcana]Automation Extension", "mwh_brewology", "landableships", "PropPack",
@@ -78,7 +78,8 @@
       "/scripts/asterbound/compat/inventory_trays.lua",
       "/scripts/asterbound/compat/material_layers.lua",
       "/scripts/asterbound/compat/monster_team.lua",
-      "/scripts/asterbound/compat/mpguns.lua"
+      "/scripts/asterbound/compat/mpguns.lua",
+      "/scripts/asterbound/compat/ui_fonts.lua"
     ]
   }
 }
