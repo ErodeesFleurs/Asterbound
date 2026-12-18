@@ -189,7 +189,7 @@ private:
     int frame_at_(float animationTime, float timeToLive) const;
     AssetPath const& drawable_frame_path_(int frame);
 
-    [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt);
+    [[nodiscard]] std::expected<void, StarException> tick_shared_(float dt, bool trace = false);
 
     [[nodiscard]] std::expected<void, StarException> setup_();
 
@@ -207,6 +207,9 @@ private:
     // Individual projectile parameters.  Defaults come from config_, but can be
     // overridden by parameters.
     ProjectileRow flight_;
+    bool const hasEmitters_;
+    bool const orientationLocked_;
+    bool const singleFrame_;
     float initialSpeed_;
     Json damageTeam_;
     String damageKind_;
@@ -303,14 +306,11 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> process_action_(Json const& action);
     [[nodiscard]] std::expected<void, StarException>
-    process_action_(Json const& action, ActionProgress& progress,
-                    ActionStack& active);
+    process_action_(Json const& action, ActionProgress& progress, ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
-    process_child_action_(Json const& action, ActionProgress& progress,
-                          ActionStack& active);
+    process_child_action_(Json const& action, ActionProgress& progress, ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
-    process_action_list_(JsonArray const& actions, ActionProgress& progress,
-                         ActionStack& active);
+    process_action_list_(JsonArray const& actions, ActionProgress& progress, ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
     process_action_parameter_(String const& name, JsonArray const& defaults,
                               std::unique_ptr<ActionProgress>& pending);

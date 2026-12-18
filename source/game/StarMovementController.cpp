@@ -53,6 +53,7 @@ import star.world;
 import star.physics_entity;
 import star.movement_controller;
 import star.motion_storage;
+import star.performance;
 import star.simulation_batches;
 import star.asset_source;
 import star.assets;
@@ -719,11 +720,16 @@ void MovementController::set_position(Vec2F position) {
     if (world_)
         position = world_->get().geometry().limit(position);
 
-    if (position[0] != xPosition_.get() || position[1] != yPosition_.get())
-        resting_ = false;
-
-    xPosition_.set(position[0]);
-    yPosition_.set(position[1]);
+    bool xChanged = position[0] != xPosition_.get();
+    bool yChanged = position[1] != yPosition_.get();
+    if (!xChanged && !yChanged)
+        return;
+    resting_ = false;
+    // Keep quantization and interpolation inside the network fields.
+    if (xChanged)
+        xPosition_.set(position[0]);
+    if (yChanged)
+        yPosition_.set(position[1]);
 }
 
 void MovementController::set_x_position(float xPosition) {
@@ -919,32 +925,65 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
 
     auto commitFreePosition = [&](Vec2F target) {
         set_position(target);
-        colliding_.set(false);
-        collisionStuck_.set(false);
-        nullColliding_.set(false);
-        stickingDirection_.set({});
-        onGround_.set(false);
+        if (colliding_.get())
+            colliding_.push(false);
+        if (collisionStuck_.get())
+            collisionStuck_.push(false);
+        if (nullColliding_.get())
+            nullColliding_.push(false);
+        if (stickingDirection_.get())
+            stickingDirection_.push({});
+        if (onGround_.get())
+            onGround_.push(false);
     };
 
-    // Only the owner publishes network fields. A validated free path already
-    // includes every substep. Horizontal motion excludes the rest transition;
-    // liquid and force queries must still observe the committed position.
-    if (predicted && !resting_ && zeroGravity && !*parameters().frictionEnabled &&
-        std::abs(initialVelocity[0] * dt) >= 0.0001 &&
-        std::holds_alternative<Vec2F>(predicted->path) &&
-        initialVelocity.magnitude() <= motion_.scalar_(MotionScalar::SpeedLimit)) {
+    auto effectiveGravity = [&](float gravity) {
+        float buoyancy = *parameters().liquidBuoyancy * liquidPercentage_ +
+                         *parameters().airBuoyancy * (1.0f - liquidPercentage_);
+        return gravity * motion_.scalar_(MotionScalar::GravityMultiplier) * (1.0f - buoyancy);
+    };
+    auto tryRest = [&](float movement, float gravity) {
+        if (movement * gravity <= 0.0 && std::abs(movement + collisionCorrection_[1]) < 0.0001) {
+            resting_ = true;
+            restTicks_ = parameters().restDuration.value_or(0);
+        }
+    };
+
+    // A staged free trajectory already includes all substeps. Only the owner
+    // may publish fields and sample the world at the resulting position.
+    auto commitFlight = [&](Vec2F target) -> std::expected<void, StarException> {
         motion_.record_direct_commit_();
+        resting_ = false;
         collisionCorrection_ = {};
         surfaceSlope_ = Vec2F(1, 0);
-        commitFreePosition(std::get<Vec2F>(predicted->path));
+        static thread_local std::uint32_t sequence = 0;
+        bool trace = Performance::enabled && sequence++ % 2053 == 0;
+        using Performance::Clock;
+        auto start = trace ? Clock::now() : Clock::time_point{};
+        commitFreePosition(target);
+        if (trace)
+            Performance::duration(Performance::Metric::FlightPublish, start, Clock::now());
         auto pos = position();
         auto bounds = collision_poly().empty() ? RectF(pos, pos) : collision_bound_box();
         if (auto result = sample_liquid_(worldRef, pos, bounds); !result)
             return result;
         surfaceMovingCollisionPosition_ = {};
         surfaceVelocity_ = {};
+        auto movement = initialVelocity * dt;
+        if (std::abs(movement[0]) < 0.0001) {
+            // Even zero-G controllers consult live gravity for the rest
+            // transition. Preserve its error boundary after liquid publication.
+            auto gravity = worldRef.gravity(pos);
+            if (!gravity)
+                return std::unexpected(std::move(gravity.error()));
+            tryRest(movement[1], effectiveGravity(*gravity));
+        }
         return apply_force_regions_(worldRef, pos, bounds);
-    }
+    };
+    if (predicted && zeroGravity && !*parameters().frictionEnabled &&
+        std::holds_alternative<Vec2F>(predicted->path) &&
+        initialVelocity.magnitude() <= motion_.scalar_(MotionScalar::SpeedLimit))
+        return commitFlight(std::get<Vec2F>(predicted->path));
 
     auto previousSurfacePos = surface_position(worldRef, previousSurfaceId);
     if (!previousSurfacePos)
@@ -1153,9 +1192,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             return std::unexpected(std::move(gravityValue.error()));
         if (passive && same(passive->input.gravity, *gravityValue))
             return passive->gravity;
-        float buoyancy = *parameters().liquidBuoyancy * liquidPercentage_ +
-                         *parameters().airBuoyancy * (1.0f - liquid_percentage());
-        return *gravityValue * motion_.scalar_(MotionScalar::GravityMultiplier) * (1.0f - buoyancy);
+        return effectiveGravity(*gravityValue);
     };
     std::optional<float> finalGravity;
 
@@ -1188,11 +1225,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
                 return std::unexpected(std::move(gravity.error()));
             finalGravity = *gravity;
         }
-        if (originalMovement[1] * *finalGravity <= 0.0 &&
-            std::abs(originalMovement[1] + collisionCorrection_[1]) < 0.0001) {
-            resting_ = true;
-            restTicks_ = parameters().restDuration.value_or(0);
-        }
+        tryRest(originalMovement[1], *finalGravity);
     }
 
     if ((*parameters().frictionEnabled)) {

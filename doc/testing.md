@@ -829,6 +829,10 @@ overlap planning with rebuilding the spatial snapshot. Within `entity.commit`,
 per traversal for native server flights, other callbacks and index publication.
 These are totals, not contiguous timeline intervals. Use untraced runs for
 throughput comparisons: attribution reads the clock between entities.
+`flight.motion` and `flight.shared` sample one in 2,053 master updates per
+thread, with `flight.effects` nested in shared work. `flight.publish` samples
+direct position/contact publication independently at the same interval.
+These are individual calls, not per-tick totals.
 `startup_max_ms` covers
 the first two updates, including sector activation. `warm_p50_ms` and
 `warm_p99_ms` use nearest ranks over the remaining updates. The trace and

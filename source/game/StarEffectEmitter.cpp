@@ -131,6 +131,8 @@ void EffectEmitter::set_base_velocity(Vec2F const& velocity) {
 }
 
 std::expected<void, StarException> EffectEmitter::tick(float dt, EntityMode mode) {
+    if (!collectsEvents_ && newSources_.empty() && activeSources_.get().empty())
+        return {};
     if (mode == EntityMode::Master) {
         if (activeSources_.get() != newSources_)
             activeSources_.push(std::move(newSources_));

@@ -165,9 +165,13 @@ std::size_t MotionStorage::prepare_range_(std::size_t first, std::size_t end, bo
         auto steps = step_count({u[0], v[0]}, dt, limit[i]);
         if (!steps || steps > 64)
             return false;
-        for (unsigned j = 1; j < 4; ++j)
+        for (unsigned j = 1; j < 4; ++j) {
+            // Coherent volleys share the same scalar substep decision.
+            if (u[j] == u[0] && v[j] == v[0] && limit[i + j] == limit[i])
+                continue;
             if (step_count({u[j], v[j]}, dt, limit[i + j]) != steps)
                 return false;
+        }
 
         float stepDt = dt / steps;
         Float4 dx = u * stepDt, dy = v * stepDt;

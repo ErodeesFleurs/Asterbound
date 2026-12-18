@@ -54,6 +54,7 @@ import star.scripted_entity;
 import star.status_effect_entity;
 import star.movement_controller;
 import star.motion_storage;
+import star.performance;
 import star.animation;
 import star.particle;
 import star.lua_components;
@@ -123,7 +124,13 @@ import star.math_common;
 namespace Star {
 
 Projectile::Projectile(ConstructionKey, Root& root, std::shared_ptr<ProjectileConfig const> config)
-    : Entity(root), config_(std::move(config)) {}
+    : Entity(root),
+      config_(std::move(config)),
+      hasEmitters_(!config_->emitters.empty()),
+      orientationLocked_(config_->orientationLocked),
+      singleFrame_(config_->frameNumber == 1 &&
+                   (!config_->animationLoops ||
+                    (config_->windupFrames == 0 && config_->winddownFrames == 0))) {}
 
 std::expected<std::shared_ptr<Projectile>, StarException>
 Projectile::create(Root& root, std::shared_ptr<ProjectileConfig const> const& config,
@@ -549,13 +556,16 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
     if (destroyPhase_ != DestroyPhase::Live)
         return {};
     capture_presentation_rotation(movementController_->rotation());
-    previousAnimationTime_ = flight_.get().elapsed;
-    previousTimeToLive_ = flight_.get().lifetime;
+    {
+        auto const& state = flight_.get();
+        previousAnimationTime_ = state.elapsed;
+        previousTimeToLive_ = state.lifetime;
+    }
     movementController_->set_timestep(dt);
 
     if (is_master()) {
         flight_.advance_lifetime(dt);
-        if (!config_->emitters.empty())
+        if (hasEmitters_)
             effectEmitter_->add_effect_sources("normal", config_->emitters);
 
         if (referenceVelocity_)
@@ -563,25 +573,39 @@ std::expected<void, StarException> Projectile::update(float dt, std::uint64_t) {
                                               *referenceVelocity_);
 
         if (scriptComponent_) {
-            auto result = recover_lua_script_error(scriptComponent_->update(scriptComponent_->update_dt(dt)));
+            auto result =
+                recover_lua_script_error(scriptComponent_->update(scriptComponent_->update_dt(dt)));
             if (!result)
                 return std::unexpected(std::move(result.error()));
         }
         float acceleration = flight_.get().acceleration;
         if (referenceVelocity_) {
-            movementController_->accelerate(movementController_->velocity().normalized() * acceleration);
-            movementController_->set_velocity(movementController_->velocity() + *referenceVelocity_);
+            movementController_->accelerate(movementController_->velocity().normalized() *
+                                            acceleration);
+            movementController_->set_velocity(movementController_->velocity() +
+                                              *referenceVelocity_);
         } else {
             movementController_->accelerate_projectile_(acceleration);
         }
 
+        static thread_local std::uint32_t sequence = 0;
+        bool trace = Performance::enabled && sequence++ % 2053 == 0;
+        using Performance::Clock;
+        auto start = trace ? Clock::now() : Clock::time_point{};
         if (auto result = movementController_->tick_master(dt); !result)
             return result;
+        if (trace) {
+            auto now = Clock::now();
+            Performance::duration(Performance::Metric::FlightMotion, start, now);
+            start = now;
+        }
         travelLine_.min() = travelLine_.max();
         travelLine_.max() = movementController_->position();
 
-        if (auto result = tick_shared_(dt); !result)
+        if (auto result = tick_shared_(dt, trace); !result)
             return result;
+        if (trace)
+            Performance::duration(Performance::Metric::FlightShared, start, Clock::now());
 
         if (trackSourceEntity_) {
             auto currentWorld = world();
@@ -764,8 +788,8 @@ MessageResponseResult Projectile::receive_message(ConnectionId sendingConnection
         return {};
     return recover_lua_script_error(
         scriptComponent_->handle_message(message,
-                                        sendingConnection == currentWorld->get().connection(),
-                                        args));
+                                         sendingConnection == currentWorld->get().connection(),
+                                         args));
 }
 
 std::expected<std::optional<LuaValue>, StarException>
@@ -960,8 +984,7 @@ std::expected<List<Particle>, StarException> Projectile::spark_block_(Root& root
 int Projectile::frame_at_(float animationTime, float timeToLive) const {
     auto const& config = *config_;
     auto frameCount = config.frameNumber;
-    if (frameCount == 1 &&
-        (!config.animationLoops || (config.windupFrames == 0 && config.winddownFrames == 0)))
+    if (singleFrame_)
         return 0;
 
     auto frameInPhase = [this](float elapsed, unsigned count) {
@@ -1025,9 +1048,9 @@ std::expected<void, StarException> Projectile::process_action_(Json const& actio
     return process_action_(action, progress, active);
 }
 
-std::expected<void, StarException>
-Projectile::process_child_action_(Json const& action, ActionProgress& progress,
-                                  ActionStack& active) {
+std::expected<void, StarException> Projectile::process_child_action_(Json const& action,
+                                                                     ActionProgress& progress,
+                                                                     ActionStack& active) {
     ActionProgress fresh;
     auto result = process_action_(action, progress.child ? *progress.child : fresh, active);
     if (result)
@@ -1037,9 +1060,9 @@ Projectile::process_child_action_(Json const& action, ActionProgress& progress,
     return result;
 }
 
-std::expected<void, StarException>
-Projectile::process_action_list_(JsonArray const& actions, ActionProgress& progress,
-                                 ActionStack& active) {
+std::expected<void, StarException> Projectile::process_action_list_(JsonArray const& actions,
+                                                                    ActionProgress& progress,
+                                                                    ActionStack& active) {
     for (; progress.index < actions.size(); ++progress.index) {
         if (auto result = process_child_action_(actions[progress.index], progress, active); !result)
             return result;
@@ -1098,8 +1121,7 @@ void queue_projectile_world_action(World& world, float delay, WorldAction action
 }  // namespace
 
 std::expected<void, StarException>
-Projectile::process_action_(Json const& action, ActionProgress& progress,
-                            ActionStack& active) {
+Projectile::process_action_(Json const& action, ActionProgress& progress, ActionStack& active) {
     // Prepared world operations own their inputs and any partial progress.
     if (progress.worldAction) {
         auto currentWorld = world();
@@ -1884,8 +1906,9 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
         auto point = parameters.get_bool("pointLight", true);
         if (!point)
             return std::unexpected(std::move(point.error()));
-        presentation_state_().pending.push_back(LightSource{position(), color->to_rgb_f(),
-                                                  *point ? LightType::Point : LightType::Spread});
+        presentation_state_().pending.push_back(
+            LightSource{position(), color->to_rgb_f(),
+                        *point ? LightType::Point : LightType::Spread});
 
     } else if (command == "option") {
         if (!progress.selected) {
@@ -1978,18 +2001,23 @@ Projectile::process_action_(Json const& action, ActionProgress& progress,
     return {};
 }
 
-std::expected<void, StarException> Projectile::tick_shared_(float dt) {
-    if (!config_->orientationLocked && !movementController_->sticking_direction()) {
+std::expected<void, StarException> Projectile::tick_shared_(float dt, bool trace) {
+    if (!orientationLocked_ && !movementController_->sticking_direction()) {
         auto apparentVelocity =
             movementController_->velocity() - referenceVelocity_.value_or(Vec2F{});
         if (apparentVelocity != Vec2F())
             movementController_->set_rotation(apparentVelocity.angle());
     }
 
-    flight_.get().elapsed += dt;
-    frame_ = frame_at_(flight_.get().elapsed, flight_.get().lifetime);
+    {
+        auto& state = flight_.get();
+        state.elapsed += dt;
+        frame_ = singleFrame_ ? 0 : frame_at_(state.elapsed, state.lifetime);
+    }
 
-    if (!config_->emitters.empty() || !is_master()) {
+    using Performance::Clock;
+    auto start = trace ? Clock::now() : Clock::time_point{};
+    if (hasEmitters_ || !is_master()) {
         effectEmitter_->set_source_position("normal", position());
         effectEmitter_->set_direction(get_angle_side(movementController_->rotation(), true).second);
     }
@@ -1997,11 +2025,17 @@ std::expected<void, StarException> Projectile::tick_shared_(float dt) {
     if (!result719)
         return std::unexpected(std::move(result719.error()));
 
+    if (trace)
+        Performance::duration(Performance::Metric::FlightEffects, start, Clock::now());
     // Preserve wire coalescing within a tick, but not across failed dispatches.
     if (collisionEvent_.pull_occurred())
         ++pendingCollisions_;
-    if (auto result = process_pending_collisions_(); !result)
-        return result;
+    if (pendingCollisions_) {
+        if (auto result = process_pending_collisions_(); !result)
+            return result;
+    }
+    if (periodicActions_.empty() && !periodicRetry_)
+        return {};
 
     auto dispatch = [&](Json const& action, bool repeat, ActionProgress& progress) {
         ActionStack active;
@@ -2192,8 +2226,12 @@ std::expected<void, StarException> Projectile::setup_() {
         }
         if (!config_->defaultMovement)
             return std::unexpected(config_->defaultMovement.error());
-        return MovementController::from_template(root(),
-            std::shared_ptr<MovementParameters const>(config_, std::addressof(*config_->defaultMovement)));
+        return MovementController::
+            from_template(root(),
+                          std::shared_ptr<MovementParameters const>(config_,
+                                                                    std::addressof(
+                                                                        *config_
+                                                                             ->defaultMovement)));
     }();
     if (!movement)
         return std::unexpected(std::move(movement.error()));
@@ -2264,8 +2302,9 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     });
     if (!result670)
         return std::unexpected(std::move(result670.error()));
-    auto result671 =
-        callbacks.register_callback("die", [&self = *this]() { self.flight_.get().lifetime = 0.0f; });
+    auto result671 = callbacks.register_callback("die", [&self = *this]() {
+        self.flight_.get().lifetime = 0.0f;
+    });
     if (!result671)
         return std::unexpected(std::move(result671.error()));
     auto result672 =
@@ -2282,8 +2321,9 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     });
     if (!result673)
         return std::unexpected(std::move(result673.error()));
-    auto result674 =
-        callbacks.register_callback("timeToLive", [&self = *this]() { return self.flight_.get().lifetime; });
+    auto result674 = callbacks.register_callback("timeToLive", [&self = *this]() {
+        return self.flight_.get().lifetime;
+    });
     if (!result674)
         return std::unexpected(std::move(result674.error()));
     auto result675 =
@@ -2302,8 +2342,9 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
         });
     if (!result677)
         return std::unexpected(std::move(result677.error()));
-    auto result678 =
-        callbacks.register_callback("power", [&self = *this]() { return self.flight_.get().power; });
+    auto result678 = callbacks.register_callback("power", [&self = *this]() {
+        return self.flight_.get().power;
+    });
     if (!result678)
         return std::unexpected(std::move(result678.error()));
     auto result679 = callbacks.register_callback("setPower", [&self = *this](float const& power) {
