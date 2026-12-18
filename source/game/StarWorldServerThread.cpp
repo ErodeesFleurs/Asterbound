@@ -17,6 +17,7 @@ import star.message_types;
 import star.net_compatibility;
 import star.net_packets;
 import star.owner_scheduler;
+import star.performance;
 import star.player;
 import star.root;
 import star.rpc_promise;
@@ -75,6 +76,7 @@ WorldServerThread::~WorldServerThread() {
 std::expected<void, StarException>
 WorldServerThread::record_error_(StarException const& error) const {
     errorOccurred_ = true;
+    Performance::Span diagnostic(Performance::Metric::WorldDiagnostic);
     auto logged = actor_.services().logger.error_exception("WorldServerThread error",
                                                            ExceptionDiagnostic(error));
     if (!logged)
@@ -389,13 +391,16 @@ std::optional<OwnerScheduler> WorldServerThread::simulation_scheduler() const {
 
 std::expected<void, StarException> WorldServerThread::run() {
     auto result = run_loop_();
-    if (auto drained = actor_.retire(false); !drained) {
-        if (result)
-            result = std::move(drained);
-        else
-            result = std::unexpected(
-                std::move(result.error())
-                    .with_related(drained.error(), "World message drain also failed"));
+    {
+        Performance::Span drain(Performance::Metric::WorldDrain);
+        if (auto drained = actor_.retire(false); !drained) {
+            if (result)
+                result = std::move(drained);
+            else
+                result = std::unexpected(
+                    std::move(result.error())
+                        .with_related(drained.error(), "World message drain also failed"));
+        }
     }
     if (!result) {
         if (auto logged = record_error_(result.error()); !logged)

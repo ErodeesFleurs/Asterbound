@@ -44,14 +44,44 @@ constexpr std::array names{"tick",
                            "flight.shared",
                            "flight.effects",
                            "flight.publish",
+                           "world.drain",
+                           "world.diagnostic",
+                           "thread.diagnostic",
+                           "sector.decode",
+                           "sector.activation",
                            "net.pending_bytes",
                            "tick.allocations",
                            "tick.scratch_peak_bytes",
                            "batch.helpers",
                            "batch.assisted",
                            "batch.utilization",
-                           "snapshot.hit"};
+                           "snapshot.hit",
+                           "prefetch.hit",
+                           "prefetch.miss",
+                           "prefetch.duplicate",
+                           "prefetch.cancelled",
+                           "world.resident_tile_bytes",
+                           "world.pending_tile_save_bytes",
+                           "prefetch.reserved_bytes",
+                           "world.resident_entities"};
 static_assert(names.size() == std::size_t(Metric::Count));
+
+constexpr std::string_view unit(Metric metric) {
+    switch (metric) {
+    case Metric::PendingBytes:
+    case Metric::ScratchBytes:
+    case Metric::ResidentTileBytes:
+    case Metric::PendingTileSaveBytes:
+    case Metric::PrefetchReservedBytes:
+        return "bytes";
+    case Metric::Allocations:
+        return "allocations";
+    case Metric::BatchUtilization:
+        return "permille";
+    default:
+        return metric < Metric::PendingBytes ? "ns" : "count";
+    }
+}
 
 // Each slot has one writer. Threads that exit leave their history for the final report.
 struct Recorder {
@@ -101,22 +131,19 @@ struct Recorder {
             << ",\"summary\":{";
         first = true;
         for (std::size_t i = 0; i < names.size(); ++i) {
-            auto& values = samples[i];
-            if (values.empty())
+            auto summary = summarize(static_cast<Metric>(i), samples[i]);
+            if (!summary)
                 continue;
-            std::ranges::sort(values);
             if (!std::exchange(first, false))
                 out << ',';
-            out << '"' << names[i] << "\":{\"count\":" << values.size() << ",\"unit\":\""
-                << (i < std::size_t(Metric::PendingBytes)        ? "ns"
-                    : i == std::size_t(Metric::Allocations)      ? "allocations"
-                    : i == std::size_t(Metric::BatchUtilization) ? "permille"
-                    : i >= std::size_t(Metric::BatchHelpers)     ? "count"
-                                                                 : "bytes")
-                << '"';
-            for (auto p : {50u, 95u, 99u})
-                out << ",\"p" << p << "\":" << values[(values.size() * p - 1) / 100];
-            out << ",\"max\":" << values.back() << '}';
+            out << '"' << summary->name << "\":{\"count\":" << summary->count << ",\"unit\":\""
+                << summary->unit << "\",\"sum\":";
+            if (summary->sum)
+                out << *summary->sum;
+            else
+                out << "null";
+            out << ",\"p50\":" << summary->p50 << ",\"p95\":" << summary->p95
+                << ",\"p99\":" << summary->p99 << ",\"max\":" << summary->max << '}';
         }
         out << "}}\n";
         if (!out.flush())
@@ -128,6 +155,30 @@ auto const tracePath = [] {
     return path ? std::string(path) : std::string{};
 }();
 }  // namespace
+
+std::optional<TraceSummary> summarize(Metric metric, std::span<std::int64_t> samples) {
+    if (samples.empty() || metric >= Metric::Count)
+        return {};
+    std::ranges::sort(samples);
+    auto percentile = [&](std::size_t p) { return samples[(samples.size() * p - 1) / 100]; };
+    using Limits = std::numeric_limits<std::int64_t>;
+    std::optional<std::int64_t> sum{0};
+    // Prefer the opposite sign so cancellation cannot cause an intermediate overflow.
+    auto remaining = samples;
+    while (!remaining.empty()) {
+        bool fromFront = *sum >= 0;
+        auto value = fromFront ? remaining.front() : remaining.back();
+        remaining = fromFront ? remaining.subspan(1) : remaining.first(remaining.size() - 1);
+        if ((value > 0 && *sum > Limits::max() - value) ||
+            (value < 0 && *sum < Limits::min() - value)) {
+            sum.reset();
+            break;
+        }
+        *sum += value;
+    }
+    return TraceSummary{names[std::size_t(metric)], unit(metric), samples.size(), sum,
+                        percentile(50), percentile(95), percentile(99), samples.back()};
+}
 
 bool const enabled = !tracePath.empty();
 void record(Event event) {

@@ -838,8 +838,7 @@ struct StorageFaultFile : File {
     bool failNextRead = false;
     bool failNextWriteAbsolute = false;
 
-    [[nodiscard]] std::expected<std::size_t, StarException>
-    read(std::span<char> data) override {
+    [[nodiscard]] std::expected<std::size_t, StarException> read(std::span<char> data) override {
         if (failNextRead) {
             failNextRead = false;
             return std::unexpected(IOException("Injected storage read failure"));
@@ -877,8 +876,7 @@ std::unique_ptr<StorageFaultFile> open_storage_fault_file(String const& path) {
 }
 
 const GameTestRegistration STORAGE_FAULT_RECOVERY(
-    "WorldStoragePersistence", "ReadDecompressWriteFaultsRollbackAndReopen",
-    [](GameTest& fixture) {
+    "WorldStoragePersistence", "ReadDecompressWriteFaultsRollbackAndReopen", [](GameTest& fixture) {
         auto& root = fixture.root();
         WorldServices services(root);
         constexpr Vec2U SIZE{500, 160};
@@ -919,8 +917,7 @@ const GameTestRegistration STORAGE_FAULT_RECOVERY(
             device->failNextRead = true;
             auto failed = WorldStorage::create(services, std::move(device), generator);
             ASSERT_FALSE(failed);
-            EXPECT_NE(std::string_view(failed.error().what())
-                          .find("Injected storage read failure"),
+            EXPECT_NE(std::string_view(failed.error().what()).find("Injected storage read failure"),
                       std::string_view::npos);
         }
 
@@ -973,8 +970,11 @@ const GameTestRegistration STORAGE_FAULT_RECOVERY(
         ASSERT_NE(found, saved->end());
         ASSERT_TRUE(found->second);
         auto intact = *found->second;
-        auto corruptWrite = WorldStorage::apply_world_chunks_update_to_file(
-            root.logger(), path, WorldChunks{{key, ByteArray::from_string("not compressed")}});
+        auto corruptWrite =
+            WorldStorage::apply_world_chunks_update_to_file(root.logger(), path,
+                                                            WorldChunks{
+                                                                {key, ByteArray::from_string(
+                                                                          "not compressed")}});
         ASSERT_TRUE(corruptWrite) << corruptWrite.error().what();
         {
             auto corruptFile = File::open(path, IOMode::ReadWrite);
@@ -986,8 +986,8 @@ const GameTestRegistration STORAGE_FAULT_RECOVERY(
         }
 
         // Repairing the stored chunk restores loading and the committed tile.
-        auto repair = WorldStorage::apply_world_chunks_update_to_file(
-            root.logger(), path, WorldChunks{{key, intact}});
+        auto repair = WorldStorage::apply_world_chunks_update_to_file(root.logger(), path,
+                                                                      WorldChunks{{key, intact}});
         ASSERT_TRUE(repair) << repair.error().what();
         auto repairedFile = File::open(path, IOMode::ReadWrite);
         ASSERT_TRUE(repairedFile) << repairedFile.error().what();
@@ -1027,17 +1027,28 @@ const GameTestRegistration CLOSE_DRAINS_QUEUED_PREFETCH(
         auto storage = std::move(*created);
         auto closeStorage = make_scope_exit([&] { EXPECT_TRUE(storage->close()); });
 
+        // Force the demand fallback to read persisted data rather than create
+        // a default sector. Neither speculative cancellation nor a late result
+        // may replace the committed tile.
+        ASSERT_TRUE(storage->load_sector(pending));
+        {
+            auto tiles = storage->tile_array()->sector_array(pending);
+            ASSERT_TRUE(tiles);
+            tiles->get()(1, 0).dungeonId = 73;
+        }
+        ASSERT_TRUE(storage->unload_all(true));
+        ASSERT_TRUE(storage->sync());
+        ASSERT_EQ(storage->sector_load_level(pending), SectorLoadLevel::None);
+
         // Partially generate the front sector so a later prefetch loop skips it
         // (it has a load level) while pre-reading the second queued sector.
         ASSERT_TRUE(storage->queue_sector_activation(active));
         ASSERT_TRUE(storage->generate_queue(1));
-        EXPECT_EQ(
-            storage->sector_generation_level(active).value_or(SectorGenerationLevel::None),
-            SectorGenerationLevel::BaseTiles);
+        EXPECT_EQ(storage->sector_generation_level(active).value_or(SectorGenerationLevel::None),
+                  SectorGenerationLevel::BaseTiles);
         ASSERT_NE(storage->sector_load_level(active), SectorLoadLevel::None);
-        EXPECT_EQ(
-            storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
-            SectorGenerationLevel::None);
+        EXPECT_EQ(storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
+                  SectorGenerationLevel::None);
         ASSERT_TRUE(storage->queue_sector_activation(pending));
         ASSERT_TRUE(storage->queue_sector_activation(active));
 
@@ -1062,9 +1073,27 @@ const GameTestRegistration CLOSE_DRAINS_QUEUED_PREFETCH(
         ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
 
         ASSERT_TRUE(storage->generate_queue(1));
-        EXPECT_EQ(
-            storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
-            SectorGenerationLevel::None);
+        EXPECT_EQ(storage->sector_generation_level(pending).value_or(SectorGenerationLevel::None),
+                  SectorGenerationLevel::None);
+
+        // A demand read must not join the queued speculative read. Keep the
+        // workers blocked through close to verify the cancelled job is pinned.
+        auto demand = std::async(std::launch::async, [&] { return storage->load_sector(pending); });
+        if (demand.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+            unblock.release();
+            release.count_down();
+            (void)blockers.join();
+            demand.wait();
+            FAIL() << "Demand load waited for the occupied IO pool";
+        }
+        auto loaded = demand.get();
+        ASSERT_TRUE(loaded) << loaded.error().what();
+        EXPECT_EQ(storage->sector_load_level(pending), SectorLoadLevel::Loaded);
+        {
+            auto tiles = storage->tile_array()->sector_array(pending);
+            ASSERT_TRUE(tiles);
+            EXPECT_EQ(tiles->get()(1, 0).dungeonId, 73);
+        }
 
         std::latch started{1};
         auto closed = std::async(std::launch::async, [&] {
@@ -1528,7 +1557,9 @@ const GameTestRegistration LIQUID_OVERLAP(
     "LiquidEngine", "OverlappingRegionsMatchPointQueueAcrossBlocksAndRepeatedTicks", [](GameTest&) {
         struct Basin final : CellularLiquidWorld<LiquidId> {
             mutable std::vector<Vec2I> reads;
-            Vec2I unique_location(Vec2I const& p) const override { return {p[0] & 63, p[1]}; }
+            Vec2I unique_location(Vec2I const& p) const override {
+                return {p[0] & 63, p[1]};
+            }
             std::expected<CellularLiquidCell<LiquidId>, StarException>
             cell(Vec2I const& p) const override {
                 reads.push_back(p);
@@ -1544,8 +1575,8 @@ const GameTestRegistration LIQUID_OVERLAP(
         for (int tick = 0; tick < 2; ++tick) {
             basin->reads.clear();
             HashSet<Vec2I> points;
-            for (auto region : {RectI(-3, -2, 64, 63), RectI(0, 0, 32, 32),
-                                RectI(23, -5, 67, 67), RectI(-3, -2, 64, 63)}) {
+            for (auto region : {RectI(-3, -2, 64, 63), RectI(0, 0, 32, 32), RectI(23, -5, 67, 67),
+                                RectI(-3, -2, 64, 63)}) {
                 engine.visit_region(region);
                 for (int x = region.x_min(); x < region.x_max(); ++x)
                     for (int y = region.y_min(); y < region.y_max(); ++y)
@@ -1554,7 +1585,8 @@ const GameTestRegistration LIQUID_OVERLAP(
             std::vector<Vec2I> expected;
             HashSet<Vec2I> seen;
             for (auto p : points) {
-                for (auto offset : {Vec2I{}, Vec2I{-1, 0}, Vec2I{1, 0}, Vec2I{0, -1}, Vec2I{0, 1}}) {
+                for (auto offset :
+                     {Vec2I{}, Vec2I{-1, 0}, Vec2I{1, 0}, Vec2I{0, -1}, Vec2I{0, 1}}) {
                     auto canonical = basin->unique_location(p + offset);
                     if (seen.add(canonical))
                         expected.push_back(canonical);
@@ -2341,57 +2373,58 @@ public:
     }
 };
 
-const GameTestRegistration LIQUID_IDLE_RECOVERY(
-    "LiquidEngine", "IdleStepsKeepCadenceAndRetireDryAndFailedCaches", [](GameTest&) {
-        auto basin = std::make_shared<BudgetLiquidBasin>();
-        LiquidCellEngine<LiquidId> engine(43, {}, basin);
-        LiquidCellEngine<LiquidId> idle(43, {}, basin);
-        constexpr LiquidId WATER{1};
-        engine.set_liquid_tick_delta(WATER, 3);
-        idle.set_liquid_tick_delta(WATER, 3);
-        auto compareIdle = [&] {
-            auto actual = engine.capture_replay_state();
-            auto expected = idle.capture_replay_state();
-            ASSERT_TRUE(actual && expected);
-            EXPECT_TRUE(*actual == *expected);
-        };
+const GameTestRegistration
+    LIQUID_IDLE_RECOVERY("LiquidEngine", "IdleStepsKeepCadenceAndRetireDryAndFailedCaches",
+                         [](GameTest&) {
+                             auto basin = std::make_shared<BudgetLiquidBasin>();
+                             LiquidCellEngine<LiquidId> engine(43, {}, basin);
+                             LiquidCellEngine<LiquidId> idle(43, {}, basin);
+                             constexpr LiquidId WATER{1};
+                             engine.set_liquid_tick_delta(WATER, 3);
+                             idle.set_liquid_tick_delta(WATER, 3);
+                             auto compareIdle = [&] {
+                                 auto actual = engine.capture_replay_state();
+                                 auto expected = idle.capture_replay_state();
+                                 ASSERT_TRUE(actual && expected);
+                                 EXPECT_TRUE(*actual == *expected);
+                             };
 
-        ASSERT_TRUE(engine.update());
-        RectI const region(0, 0, 1, 1);
-        engine.visit_region(region);
-        ASSERT_TRUE(engine.update());  // Dry halo, but nonempty read cache.
-        ASSERT_TRUE(engine.update());
-        for (int i = 0; i < 3; ++i)
-            ASSERT_TRUE(idle.update());
-        compareIdle();
+                             ASSERT_TRUE(engine.update());
+                             RectI const region(0, 0, 1, 1);
+                             engine.visit_region(region);
+                             ASSERT_TRUE(engine.update());  // Dry halo, but nonempty read cache.
+                             ASSERT_TRUE(engine.update());
+                             for (int i = 0; i < 3; ++i)
+                                 ASSERT_TRUE(idle.update());
+                             compareIdle();
 
-        basin->cells[0] = {WATER, 0.5f, 0.5f};
-        engine.visit_region(region);
-        ASSERT_TRUE(engine.update());  // Step 3 activates, not simulates.
-        ASSERT_TRUE(engine.is_active({0, 0}));
-        basin->readsBeforeFailure = 1;
-        ASSERT_TRUE(engine.update());
-        ASSERT_TRUE(engine.update());
-        ASSERT_EQ(basin->readsBeforeFailure, 1u);
-        auto due = engine.capture_replay_state();
-        ASSERT_TRUE(due);
-        // Step 6 retires the last cell, then fails on the first neighbor.
-        ASSERT_FALSE(engine.update());
-        EXPECT_EQ(engine.active_cells(), 0u);
-        EXPECT_FALSE(engine.capture_replay_state());
-        ASSERT_TRUE(engine.update());
-        for (int i = 3; i < 7; ++i)
-            ASSERT_TRUE(idle.update());
-        compareIdle();
+                             basin->cells[0] = {WATER, 0.5f, 0.5f};
+                             engine.visit_region(region);
+                             ASSERT_TRUE(engine.update());  // Step 3 activates, not simulates.
+                             ASSERT_TRUE(engine.is_active({0, 0}));
+                             basin->readsBeforeFailure = 1;
+                             ASSERT_TRUE(engine.update());
+                             ASSERT_TRUE(engine.update());
+                             ASSERT_EQ(basin->readsBeforeFailure, 1u);
+                             auto due = engine.capture_replay_state();
+                             ASSERT_TRUE(due);
+                             // Step 6 retires the last cell, then fails on the first neighbor.
+                             ASSERT_FALSE(engine.update());
+                             EXPECT_EQ(engine.active_cells(), 0u);
+                             EXPECT_FALSE(engine.capture_replay_state());
+                             ASSERT_TRUE(engine.update());
+                             for (int i = 3; i < 7; ++i)
+                                 ASSERT_TRUE(idle.update());
+                             compareIdle();
 
-        // Restoring the due tick must also write back a now-empty replacement.
-        ASSERT_TRUE(engine.restore_replay_state(*due));
-        basin->cells[0] = {std::nullopt, 0.5f, 1.0f};
-        ASSERT_TRUE(engine.update());
-        EXPECT_FLOAT_EQ(basin->cells[0].level, 0.0f);
-        EXPECT_FLOAT_EQ(basin->cells[0].pressure, 0.0f);
-        compareIdle();
-    });
+                             // Restoring the due tick must also write back a now-empty replacement.
+                             ASSERT_TRUE(engine.restore_replay_state(*due));
+                             basin->cells[0] = {std::nullopt, 0.5f, 1.0f};
+                             ASSERT_TRUE(engine.update());
+                             EXPECT_FLOAT_EQ(basin->cells[0].level, 0.0f);
+                             EXPECT_FLOAT_EQ(basin->cells[0].pressure, 0.0f);
+                             compareIdle();
+                         });
 
 const GameTestRegistration LIQUID_BUDGET_ORDERING(
     "LiquidEngine", "UnlimitedCellsAfterBudgetAndOverlappingRegions", [](GameTest& fixture) {
@@ -2742,8 +2775,7 @@ public:
 void expect_liquid_parity(LiquidCellEngine<LiquidId> const& serialEngine,
                           LiquidCellEngine<LiquidId> const& parallelEngine,
                           ParityLiquidBasin const& serialBasin,
-                          ParityLiquidBasin const& parallelBasin, LiquidId water,
-                          LiquidId lava) {
+                          ParityLiquidBasin const& parallelBasin, LiquidId water, LiquidId lava) {
     EXPECT_EQ(serialEngine.active_cells(), parallelEngine.active_cells());
     EXPECT_EQ(serialEngine.active_cells(water), parallelEngine.active_cells(water));
     EXPECT_EQ(serialEngine.active_cells(lava), parallelEngine.active_cells(lava));
@@ -2765,16 +2797,18 @@ void expect_liquid_parity(LiquidCellEngine<LiquidId> const& serialEngine,
             auto const& a = std::get<CellularLiquidFlowCell<LiquidId>>(left);
             auto const& b = std::get<CellularLiquidFlowCell<LiquidId>>(right);
             EXPECT_EQ(a.liquid, b.liquid) << i;
-            EXPECT_EQ(std::bit_cast<std::uint32_t>(a.level),
-                      std::bit_cast<std::uint32_t>(b.level)) << i;
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(a.level), std::bit_cast<std::uint32_t>(b.level))
+                << i;
             EXPECT_EQ(std::bit_cast<std::uint32_t>(a.pressure),
-                      std::bit_cast<std::uint32_t>(b.pressure)) << i;
+                      std::bit_cast<std::uint32_t>(b.pressure))
+                << i;
         } else if (std::holds_alternative<CellularLiquidSourceCell<LiquidId>>(left)) {
             auto const& a = std::get<CellularLiquidSourceCell<LiquidId>>(left);
             auto const& b = std::get<CellularLiquidSourceCell<LiquidId>>(right);
             EXPECT_EQ(a.liquid, b.liquid) << i;
             EXPECT_EQ(std::bit_cast<std::uint32_t>(a.pressure),
-                      std::bit_cast<std::uint32_t>(b.pressure)) << i;
+                      std::bit_cast<std::uint32_t>(b.pressure))
+                << i;
         }
     }
 }
@@ -2815,10 +2849,8 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
                         if ((x * 7 + y * 11) % 31 == 0)
                             continue;
                         auto liquid = x < WIDTH / 2 ? *water : *lava;
-                        float level =
-                            0.35f + static_cast<float>((x * 13 + y * 7) % 13) * 0.09f;
-                        float pressure =
-                            0.1f + static_cast<float>((x * 5 + y * 3) % 9) * 0.17f;
+                        float level = 0.35f + static_cast<float>((x * 13 + y * 7) % 13) * 0.09f;
+                        float pressure = 0.1f + static_cast<float>((x * 5 + y * 3) % 9) * 0.17f;
                         basin->cells[index] =
                             CellularLiquidFlowCell<LiquidId>{liquid, level, pressure};
                     }
@@ -2830,7 +2862,8 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
             auto serialBasin = makeBasin();
             auto parallelBasin = makeBasin();
             LiquidCellEngine<LiquidId> serialEngine(SEED, parameters, serialBasin);
-            LiquidCellEngine<LiquidId> parallelEngine(SEED, parameters, parallelBasin, batches, 128);
+            LiquidCellEngine<LiquidId> parallelEngine(SEED, parameters, parallelBasin, batches,
+                                                      128);
             serialEngine.set_liquid_tick_delta(*lava, 2);
             parallelEngine.set_liquid_tick_delta(*lava, 2);
             auto region = RectI(0, 1, WIDTH, HEIGHT);
@@ -2843,8 +2876,8 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
                 auto parallelUpdated = parallelEngine.update();
                 ASSERT_TRUE(parallelUpdated) << parallelUpdated.error().what();
                 EXPECT_GT(serialEngine.active_cells(), 512u);
-                expect_liquid_parity(serialEngine, parallelEngine, *serialBasin,
-                                     *parallelBasin, *water, *lava);
+                expect_liquid_parity(serialEngine, parallelEngine, *serialBasin, *parallelBasin,
+                                     *water, *lava);
             }
         }
 
@@ -2867,7 +2900,8 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
             auto serialBasin = makeBasin();
             auto parallelBasin = makeBasin();
             LiquidCellEngine<LiquidId> serialEngine(SEED, parameters, serialBasin);
-            LiquidCellEngine<LiquidId> parallelEngine(SEED, parameters, parallelBasin, batches, 128);
+            LiquidCellEngine<LiquidId> parallelEngine(SEED, parameters, parallelBasin, batches,
+                                                      128);
             auto region = RectI(0, 0, WIDTH, 1);
             serialEngine.visit_region(region);
             parallelEngine.visit_region(region);
@@ -2882,8 +2916,7 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
                     CellularLiquidFlowCell<LiquidId>{*water, 0.75f, 2.0f};
             }
             constexpr unsigned APPLIED_BEFORE_FAILURE = 271;
-            serialBasin->readsBeforeFailure =
-                static_cast<unsigned>(WIDTH) + APPLIED_BEFORE_FAILURE;
+            serialBasin->readsBeforeFailure = static_cast<unsigned>(WIDTH) + APPLIED_BEFORE_FAILURE;
             parallelBasin->readsBeforeFailure =
                 static_cast<unsigned>(WIDTH) + APPLIED_BEFORE_FAILURE;
             auto serialFailed = serialEngine.update();
@@ -2891,8 +2924,8 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
             auto parallelFailed = parallelEngine.update();
             ASSERT_FALSE(parallelFailed);
             EXPECT_EQ(serialFailed.error().what(), parallelFailed.error().what());
-            expect_liquid_parity(serialEngine, parallelEngine, *serialBasin, *parallelBasin,
-                                 *water, *lava);
+            expect_liquid_parity(serialEngine, parallelEngine, *serialBasin, *parallelBasin, *water,
+                                 *lava);
             // Only working cells have changed. No flows publish until finish_physics_.
             EXPECT_TRUE(serialBasin->writes.empty());
             EXPECT_TRUE(parallelBasin->writes.empty());
@@ -2907,8 +2940,8 @@ const GameTestRegistration LIQUID_PARALLEL_PARITY(
                 auto parallelRecovered = parallelEngine.update();
                 ASSERT_TRUE(parallelRecovered) << parallelRecovered.error().what();
                 EXPECT_GT(serialEngine.active_cells(), 256u);
-                expect_liquid_parity(serialEngine, parallelEngine, *serialBasin,
-                                     *parallelBasin, *water, *lava);
+                expect_liquid_parity(serialEngine, parallelEngine, *serialBasin, *parallelBasin,
+                                     *water, *lava);
             }
         }
     });
@@ -2955,8 +2988,7 @@ const GameTestRegistration LIQUID_PARALLEL_ORDERED_PRESSURE(
                 auto const& value = CASES[static_cast<std::size_t>(x / 2) % CASES.size()];
                 basin->cells[static_cast<std::size_t>(x)] =
                     CellularLiquidFlowCell<LiquidId>{*water, value.level, value.pressure};
-                basin->cells[static_cast<std::size_t>(x + 1)] =
-                    CellularLiquidCollisionCell{};
+                basin->cells[static_cast<std::size_t>(x + 1)] = CellularLiquidCollisionCell{};
             }
             return basin;
         };
@@ -2991,7 +3023,7 @@ const GameTestRegistration LIQUID_PARALLEL_ORDERED_PRESSURE(
                       std::bit_cast<std::uint32_t>(value.expectedPressure))
                 << x;
         }
-        expect_liquid_parity(serialEngine, parallelEngine, *serialBasin, *parallelBasin,
-                             *water, *lava);
+        expect_liquid_parity(serialEngine, parallelEngine, *serialBasin, *parallelBasin, *water,
+                             *lava);
     });
 }  // namespace

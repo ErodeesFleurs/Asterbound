@@ -15,7 +15,10 @@ public:
     // For a newly constructed, unpublished one-shot state, or under mutex_.
     [[nodiscard]] std::expected<void, StarException> launch();
     [[nodiscard]] std::expected<bool, StarException> start();
-    [[nodiscard]] std::expected<bool, StarException> join();
+    // Only the successful native joiner can consume per-run state. The callback
+    // runs under the lifecycle lock, before a restart can overwrite that state.
+    [[nodiscard]] std::expected<bool, StarException>
+    join(std::optional<std::reference_wrapper<Execute>> afterExit = {});
     bool is_joined() const noexcept {
         return phase_.load(std::memory_order_acquire) == Phase::Joined;
     }

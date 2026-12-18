@@ -47,6 +47,11 @@ enum class Metric : std::uint8_t {
     FlightShared,
     FlightEffects,
     FlightPublish,
+    WorldDrain,
+    WorldDiagnostic,
+    ThreadDiagnostic,
+    SectorDecode,
+    SectorActivation,
     PendingBytes,
     Allocations,
     ScratchBytes,
@@ -54,8 +59,30 @@ enum class Metric : std::uint8_t {
     BatchAssisted,
     BatchUtilization,
     SnapshotHit,
+    PrefetchHit,
+    PrefetchMiss,
+    PrefetchDuplicate,
+    PrefetchCancelled,
+    ResidentTileBytes,
+    PendingTileSaveBytes,
+    PrefetchReservedBytes,
+    ResidentEntities,
     Count
 };
+
+struct TraceSummary {
+    std::string_view name;
+    std::string_view unit;
+    std::size_t count;
+    std::optional<std::int64_t> sum;
+    std::int64_t p50;
+    std::int64_t p95;
+    std::int64_t p99;
+    std::int64_t max;
+};
+
+// Sorts the retained samples in place. A sum outside the signed range is reported as null.
+std::optional<TraceSummary> summarize(Metric metric, std::span<std::int64_t> samples);
 
 struct Event {
     Metric metric;

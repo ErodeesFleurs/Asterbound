@@ -74,6 +74,8 @@ public:
 
     // Returns true if joined here, false if already joined. A worker cannot join
     // itself. Native join failures leave the thread unjoined for a retry.
+    // A failed run starts its own diagnostic immediately; the successful joiner
+    // waits for its delivery before publishing the joined state.
     [[nodiscard]] std::expected<bool, StarException> join();
 
     // These observations never wait for a concurrent join. After run() returns,

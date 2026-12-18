@@ -20,6 +20,57 @@ TEST(PerformanceTrace, WrapRetainsRecentEventsInTimeOrder) {
     EXPECT_EQ(ring.overwritten(), 5u);
 }
 
+TEST(PerformanceTrace, StreamingSummariesDistinguishSamplesFromEventTotals) {
+    using Performance::Metric;
+    using Performance::summarize;
+    std::array<std::int64_t, 101> samples;
+    std::iota(samples.rbegin(), samples.rend(), 0);
+    auto hits = summarize(Metric::PrefetchHit, samples);
+    ASSERT_TRUE(hits);
+    EXPECT_EQ(hits->name, "prefetch.hit");
+    EXPECT_EQ(hits->unit, "count");
+    EXPECT_EQ(hits->count, 101u);
+    EXPECT_EQ(hits->sum, 5050);
+    EXPECT_EQ(hits->p50, 50);
+    EXPECT_EQ(hits->p95, 95);
+    EXPECT_EQ(hits->p99, 99);
+    EXPECT_EQ(hits->max, 100);
+
+    std::array<std::int64_t, 2> pair{4000, 2000};
+    for (auto metric : {Metric::WorldDrain, Metric::WorldDiagnostic, Metric::ThreadDiagnostic,
+                        Metric::SectorDecode, Metric::SectorActivation}) {
+        auto duration = summarize(metric, pair);
+        ASSERT_TRUE(duration);
+        EXPECT_EQ(duration->unit, "ns");
+        EXPECT_EQ(duration->p50, 2000);
+        EXPECT_EQ(duration->p99, 4000);
+    }
+    for (auto metric : {Metric::ResidentTileBytes, Metric::PendingTileSaveBytes,
+                        Metric::PrefetchReservedBytes}) {
+        auto bytes = summarize(metric, pair);
+        ASSERT_TRUE(bytes);
+        EXPECT_EQ(bytes->unit, "bytes");
+    }
+    for (auto metric : {Metric::PrefetchMiss, Metric::PrefetchDuplicate, Metric::PrefetchCancelled,
+                        Metric::ResidentEntities}) {
+        auto count = summarize(metric, pair);
+        ASSERT_TRUE(count);
+        EXPECT_EQ(count->unit, "count");
+    }
+    EXPECT_FALSE(summarize(Metric::PrefetchHit, {}));
+    pair = {1, std::numeric_limits<std::int64_t>::max()};
+    auto overflow = summarize(Metric::ResidentTileBytes, pair);
+    ASSERT_TRUE(overflow);
+    EXPECT_FALSE(overflow->sum);
+    EXPECT_EQ(overflow->max, pair.back());
+
+    auto min = std::numeric_limits<std::int64_t>::min();
+    std::array<std::int64_t, 3> deltas{min, -1, 1};
+    auto balanced = summarize(Metric::PrefetchHit, deltas);
+    ASSERT_TRUE(balanced);
+    EXPECT_EQ(balanced->sum, min);
+}
+
 TEST(PerformanceTrace, ScratchPeakIncludesRetainedArenaSpills) {
     TickContext tick(1, 0, 0.125f);
     auto initial = tick.scratch.peak_bytes();

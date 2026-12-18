@@ -102,17 +102,81 @@ namespace Star {
 struct WorldStorage::PrefetchState {
     // Only the owner changes the slots. Cancelled jobs retain their reservation
     // until completion; rapidly changing player windows cannot grow the queue.
+    enum class Phase { Loading, Ready, Retiring };
     struct Request {
         SectorHandle handle;
         std::uint64_t publication;
         std::stop_source stop;
+        // Either demand wins before dispatch, or the worker owns a DB read.
+        enum class Read { Queued, Issued, Superseded };
+        std::atomic<Read> read{Read::Queued};
+        bool claim(Read next) {
+            auto expected = Read::Queued;
+            return read.compare_exchange_strong(expected, next);
+        }
+        std::chrono::steady_clock::duration decodeTime{};
+        void retire() {
+            if (stop.request_stop())
+                Performance::counter(Performance::Metric::PrefetchCancelled, 1);
+        }
         std::optional<TileSectorStore> tiles;
         std::optional<TaskFuture<void>> completion;
+        Phase phase() const {
+            if (stop.stop_requested())
+                return Phase::Retiring;
+            return completion->done() ? Phase::Ready : Phase::Loading;
+        }
     };
     static constexpr std::size_t MAX_BYTES = 8 * 1024 * 1024;
-    static constexpr std::size_t SLOT_BYTES = MAX_BYTES / 8;
+    static constexpr std::size_t CAPACITY = 8;
+    static constexpr std::size_t SLOT_BYTES = MAX_BYTES / CAPACITY;
     static_assert(sizeof(TileArray) < SLOT_BYTES);
-    std::array<std::shared_ptr<Request>, 8> slots;
+    std::array<std::shared_ptr<Request>, CAPACITY> slots;
+    std::uint64_t residentBudget = 256u << 20;
+    // Owner-only history. Timing and worker availability may change IO
+    // speculation but must never choose which sectors simulate or unload.
+    unsigned window = 4;
+    unsigned uses = 0;
+    unsigned hits = 0;
+    unsigned costly = 0;
+    void observe(bool hit, std::chrono::steady_clock::duration decodeTime = {}) {
+        hits += hit;
+        costly += decodeTime > std::chrono::milliseconds(2);
+        if (++uses == 8) {
+            if (costly >= 4 && window > 2)
+                --window;
+            else if (hits >= 4 && window < CAPACITY)
+                ++window;
+            else if (hits < 2 && window > 2)
+                --window;
+            hits = uses = costly = 0;
+        }
+    }
+    std::size_t allowance(std::size_t resident, bool moving) const {
+        if (resident >= residentBudget)
+            return 0;
+        std::size_t busy = 0;
+        for (auto const& slot : slots)
+            if (slot && slot->phase() != Phase::Ready)
+                ++busy;
+        auto target = moving ? window : std::min(window, 3u);
+        if (busy >= CAPACITY / 2)
+            target = std::min(target, 3u);
+        return std::min<std::size_t>(target, (residentBudget - resident) / SLOT_BYTES);
+    }
+    // Only the owner retires slots. Even discarded reads count against the
+    // budget until their worker can no longer publish a decoded tile array.
+    void reconcile(std::span<Sector const> wanted, std::uint64_t publication) {
+        for (auto& slot : slots) {
+            if (!slot)
+                continue;
+            if (slot->publication != publication ||
+                std::ranges::find(wanted, slot->handle.sector) == wanted.end())
+                slot->retire();
+            if (slot->stop.stop_requested() && slot->completion->done())
+                slot.reset();
+        }
+    }
     std::uint64_t nextGeneration = 1;
     std::optional<ExecutionScope> scope;
     bool closed = false;
@@ -344,14 +408,14 @@ std::expected<void, StarException> WorldStorage::close() {
         return std::unexpected(std::move(drained.error()));
     if (db_.is_open()) {
         if (auto flushed = flush_pending_saves_(); !flushed)
-            return std::unexpected(invalidate_(std::move(flushed.error()),
-                                              "WorldStorage flush failed before close"));
+            return std::unexpected(
+                invalidate_(std::move(flushed.error()), "WorldStorage flush failed before close"));
         auto unloaded = unload_all(true);
         if (!unloaded)
             return std::unexpected(std::move(unloaded.error()));
         if (auto flushed = flush_pending_saves_(); !flushed)
-            return std::unexpected(invalidate_(std::move(flushed.error()),
-                                              "WorldStorage flush failed after unload"));
+            return std::unexpected(
+                invalidate_(std::move(flushed.error()), "WorldStorage flush failed after unload"));
         return db_.close(true);
     }
     return {};
@@ -465,10 +529,9 @@ std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector)
         else if (request->handle.sector == sector)
             return {};
     }
-    if (slot == state.slots.end())
+    // A hint must not force a synchronous flush of unrelated writes.
+    if (slot == state.slots.end() || !pendingTileSaves_.empty())
         return {};
-    if (auto flushed = flush_pending_saves_(); !flushed)
-        return flushed;
     if (!state.scope) {
         auto scheduler = services_.execution.scheduler(ExecutionDomain::Io);
         if (!scheduler || scheduler->is_current())
@@ -484,23 +547,29 @@ std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector)
     request->publication = snapshot.publication();
     // BTreeDatabase::find holds the database shared lock. The scope must
     // retire its database borrowers before close, rollback or destruction.
-    auto work = schedule<std::optional<TileSectorStore>>(
-        *state.scope, [this, key = std::move(*key), snapshot = std::move(snapshot),
-                       token = request->stop.get_token()](std::stop_token stop)
-                          -> TaskResult<std::optional<TileSectorStore>> {
-            if (stop.stop_requested() || token.stop_requested())
-                return std::nullopt;
-            auto found = db_.find(key);
-            if (!found || !*found || token.stop_requested() ||
-                (**found).size() > PrefetchState::SLOT_BYTES - sizeof(TileArray))
-                return std::nullopt;
-            auto binding = snapshot.bind();
-            SectorResources resources{binding.snapshot()};
-            auto decoded = read_tile_sector_(resources, **found);
-            if (!decoded)
-                return std::nullopt;
-            return std::move(*decoded);
-        });
+    auto work = schedule<std::optional<
+        TileSectorStore>>(*state.scope,
+                          [&database = db_, key = std::move(*key), snapshot = std::move(snapshot),
+                           request, token = request->stop.get_token()](
+                              std::stop_token stop) -> TaskResult<std::optional<TileSectorStore>> {
+                              if (stop.stop_requested() || token.stop_requested())
+                                  return std::nullopt;
+                              if (!request->claim(PrefetchState::Request::Read::Issued))
+                                  return std::nullopt;
+                              auto found = database.find(key);
+                              if (!found || !*found || stop.stop_requested() ||
+                                  token.stop_requested() ||
+                                  (**found).size() > PrefetchState::SLOT_BYTES - sizeof(TileArray))
+                                  return std::nullopt;
+                              auto binding = snapshot.bind();
+                              SectorResources resources{binding.snapshot()};
+                              auto start = std::chrono::steady_clock::now();
+                              auto decoded = read_tile_sector_(resources, **found);
+                              request->decodeTime = std::chrono::steady_clock::now() - start;
+                              if (!decoded)
+                                  return std::nullopt;
+                              return std::move(*decoded);
+                          });
     request->completion.emplace(PrefetchState::receive(std::move(work), request, request->handle));
     *slot = std::move(request);
     return {};
@@ -509,7 +578,7 @@ std::expected<void, StarException> WorldStorage::prefetch_sector_(Sector sector)
 void WorldStorage::cancel_prefetch_(Sector sector) {
     for (auto& request : prefetch_->slots) {
         if (request && request->handle.sector == sector) {
-            request->stop.request_stop();
+            request->retire();
             if (request->completion->done())
                 request.reset();
             return;
@@ -522,6 +591,9 @@ std::expected<void, StarException> WorldStorage::drain_prefetches_() {
     state.closed = true;
     if (!state.scope)
         return {};
+    for (auto& slot : state.slots)
+        if (slot)
+            slot->retire();
     state.scope->request_stop();
     auto joined = state.scope->join();
     state.scope.reset();
@@ -534,12 +606,23 @@ WorldStorage::take_prefetched_tile_sector_(Sector sector, std::uint64_t publicat
     for (auto& slot : prefetch_->slots) {
         if (!slot || slot->handle.sector != sector)
             continue;
-        if (slot->publication != publication || slot->stop.stop_requested()) {
+        // Never wait behind unrelated work on the shared IO pool. Demand
+        // falls through to the authoritative owner read, including errors.
+        if (slot->publication != publication || slot->phase() != PrefetchState::Phase::Ready) {
+            using Read = PrefetchState::Request::Read;
+            if (slot->read.exchange(Read::Superseded) == Read::Issued)
+                Performance::counter(Performance::Metric::PrefetchDuplicate, 1);
+            prefetch_->observe(false);
             cancel_prefetch_(sector);
             return {};
         }
         auto request = std::exchange(slot, {});
-        if (!request->completion->get())
+        auto completed = request->completion->get();
+        bool hit = completed && request->tiles.has_value();
+        prefetch_->observe(hit, request->decodeTime);
+        if (!hit && request->read.load() == PrefetchState::Request::Read::Issued)
+            Performance::counter(Performance::Metric::PrefetchDuplicate, 1);
+        if (!completed)
             return {};
         return std::move(request->tiles);
     }
@@ -728,32 +811,51 @@ std::expected<void, StarException> WorldStorage::generate_queue(
         // never generation order, TTL, or the number of levels committed.
         if (!generationQueue_.empty() && sectorGenerationLevelLimit.value_or(npos) != 0) {
             auto predictions = generationQueue_.size() > 1 && collectPredictions
-                                   ? collectPredictions() : GenerationPriorityPositions{};
+                                   ? collectPredictions()
+                                   : GenerationPriorityPositions{};
             WorldGeometry geometry(tileArray_->size());
-            std::optional<Sector> ahead;
-            float best = std::numeric_limits<float>::max();
-            std::size_t rank = 0;
+            auto capacity = prefetch_->allowance((tileArray_->loaded_sector_count() +
+                                                  pendingTileSaves_.size()) *
+                                                     sizeof(TileArray),
+                                                 !predictions.empty());
+            auto immediate = predictions.empty() ? capacity : std::min<std::size_t>(2, capacity);
+            std::array<Sector, PrefetchState::CAPACITY> plan;
+            std::array<float, PrefetchState::CAPACITY> scores;
+            std::size_t count = 0;
             for (auto const& [sector, entry] : generationQueue_) {
+                if (!capacity)
+                    break;
                 if (sector_load_level(sector) != SectorLoadLevel::None)
                     continue;
-                if (rank++ < 3) {
-                    if (auto read = prefetch_sector_(sector); !read)
-                        return read;
+                if (count < immediate) {
+                    plan[count++] = sector;
                     continue;
                 }
                 if (predictions.empty())
                     break;
                 auto center = RectF(tileArray_->sector_region(sector)).center();
-                for (auto const& prediction : predictions) {
-                    auto distance = vmag(geometry.diff(center, prediction));
-                    if (distance < best) {
-                        best = distance;
-                        ahead = sector;
+                float distance = std::numeric_limits<float>::max();
+                for (auto const& prediction : predictions)
+                    distance = std::min(distance, vmag_squared(geometry.diff(center, prediction)));
+                // Stable top-k, with no allocation or change to generation order.
+                auto index = count;
+                while (index > immediate && distance < scores[index - 1]) {
+                    if (index < capacity) {
+                        scores[index] = scores[index - 1];
+                        plan[index] = plan[index - 1];
                     }
+                    --index;
+                }
+                if (index < capacity) {
+                    scores[index] = distance;
+                    plan[index] = sector;
+                    count = std::min(count + 1, capacity);
                 }
             }
-            if (ahead)
-                if (auto read = prefetch_sector_(*ahead); !read)
+            auto wanted = std::span(plan).first(count);
+            prefetch_->reconcile(wanted, resources.content.publication());
+            for (auto sector : wanted)
+                if (auto read = prefetch_sector_(sector); !read)
                     return read;
         }
 
@@ -801,6 +903,20 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
             return true;
         });
 
+        auto resident = tileArray_->loaded_sector_count() * sizeof(TileArray);
+        auto pending = pendingTileSaves_.size() * sizeof(TileArray);
+        if (generationQueue_.empty() || resident + pending >= prefetch_->residentBudget)
+            prefetch_->reconcile({}, resources.content.publication());
+        if (Performance::enabled) {
+            using M = Performance::Metric;
+            Performance::counter(M::ResidentTileBytes, resident);
+            Performance::counter(M::PendingTileSaveBytes, pending);
+            Performance::counter(M::ResidentEntities, entityMap_->size());
+            Performance::counter(M::PrefetchReservedBytes,
+                                 std::ranges::count_if(prefetch_->slots, [](auto const& slot) {
+                                     return bool(slot);
+                                 }) * PrefetchState::SLOT_BYTES);
+        }
         // Unloads and entity callbacks may change later sectors. Keep this tick's
         // post-decrement metadata, but only for sectors that need inspection.
         auto candidates = std::move(tickCandidates_);
@@ -818,9 +934,7 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
                 return a[0] < b[0];
             return a[1] < b[1];
         };
-        candidates.sort([&](auto const& a, auto const& b) {
-            return sectorLess(a.first, b.first);
-        });
+        candidates.sort([&](auto const& a, auto const& b) { return sectorLess(a.first, b.first); });
         if (auto loaded = resources.load_factory(); !loaded)
             return std::unexpected(std::move(loaded.error()));
         unsigned unloaded = 0, skipped = 0;
@@ -829,8 +943,8 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
 
             bool keepAlive = false;
             List<std::shared_ptr<Entity>> zombieEntities;
-            auto inspect = [&](std::shared_ptr<Entity> const& entity)
-                -> std::expected<void, StarException> {
+            auto inspect =
+                [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
                 if (!belongs_in_sector_(sector, entity->position()))
                     return {};
                 if (!keepAlive) {
@@ -1042,8 +1156,9 @@ std::expected<void, StarException> WorldStorage::flush_pending_saves_() {
         auto& pending = pendingTileSaves_.front();
         auto encoded = pending.encoded.get();
         if (!encoded)
-            return std::unexpected(std::move(encoded.error()).with_context(
-                Star::format("Failed to save tile sector {}", pending.sector)));
+            return std::unexpected(
+                std::move(encoded.error())
+                    .with_context(Star::format("Failed to save tile sector {}", pending.sector)));
         // Tile edits may bypass explicit dirty tracking. Compare exact wire
         // bytes, not a hash or a subset of the mutable tile fields.
         auto previous = db_.find(pending.key);
@@ -1106,8 +1221,7 @@ std::expected<WorldChunks, StarException> WorldStorage::read_chunks() {
 std::expected<ByteArray, StarException> WorldStorage::capture_replay_state() const {
     DataStreamBuffer ds;
     auto writeSector = [&](Sector const& sector) -> std::expected<void, StarException> {
-        if (!std::in_range<std::uint32_t>(sector[0]) ||
-            !std::in_range<std::uint32_t>(sector[1]))
+        if (!std::in_range<std::uint32_t>(sector[0]) || !std::in_range<std::uint32_t>(sector[1]))
             return std::unexpected(
                 WorldStorageException("Sector coordinates exceed replay checkpoint range"));
         if (auto written = ds.write(static_cast<std::uint32_t>(sector[0])); !written)
@@ -1117,9 +1231,8 @@ std::expected<ByteArray, StarException> WorldStorage::capture_replay_state() con
         return {};
     };
     auto metadata = sectorMetadata_.pairs();
-    std::sort(metadata.begin(), metadata.end(), [](auto const& a, auto const& b) {
-        return a.first < b.first;
-    });
+    std::sort(metadata.begin(), metadata.end(),
+              [](auto const& a, auto const& b) { return a.first < b.first; });
     if (auto written = ds.write_vlq_u(metadata.size()); !written)
         return std::unexpected(std::move(written.error()));
     for (auto const& [sector, entry] : metadata) {
@@ -1241,6 +1354,7 @@ std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray 
         return std::unexpected(std::move(ended.error()));
     if (!*ended)
         return std::unexpected(WorldStorageException("Replay storage state has trailing bytes"));
+    prefetch_->reconcile({}, services_.content.capture().publication());
     sectorMetadata_ = std::move(metadata);
     generationQueue_ = std::move(queue);
     floatingDungeonWorld_ = floatingDungeon;
@@ -1249,8 +1363,8 @@ std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray 
     return {};
 }
 
-std::expected<void, StarException>
-WorldStorage::restore_replay_sectors(List<Sector> const& sectors, ByteArray const& state) {
+std::expected<void, StarException> WorldStorage::restore_replay_sectors(List<Sector> const& sectors,
+                                                                        ByteArray const& state) {
     auto current = tileArray_->loaded_sectors();
     auto target = sectors;
     auto less = [](Sector const& a, Sector const& b) {
@@ -1434,6 +1548,7 @@ std::expected<ByteArray, StarException> WorldStorage::tile_sector_key_(Sector co
 
 std::expected<WorldStorage::TileSectorStore, StarException>
 WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& data) {
+    Performance::Span decode(Performance::Metric::SectorDecode);
     // Validate both ID spaces and their replacements against one publication.
     if (!resources.tiles) {
         auto loaded = resources.content.snapshot<MaterialDatabase, LiquidsDatabase>();
@@ -1526,7 +1641,10 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
     // Bound retained snapshots while still letting the executor compress a
     // group of sectors in parallel.
     constexpr std::size_t MAX_PENDING_TILE_SAVES = 8;
-    if (pendingTileSaves_.size() >= MAX_PENDING_TILE_SAVES) {
+    if (pendingTileSaves_.size() >= MAX_PENDING_TILE_SAVES ||
+        (!pendingTileSaves_.empty() &&
+         (tileArray_->loaded_sector_count() + pendingTileSaves_.size() + 1) * sizeof(TileArray) >
+             prefetch_->residentBudget)) {
         if (auto flushed = flush_pending_saves_(); !flushed)
             return std::unexpected(std::move(flushed.error()));
     }
@@ -1534,8 +1652,8 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
     auto scheduler = services_.execution.scheduler();
     if (!scheduler)
         return std::unexpected(std::move(scheduler.error()));
-    auto encode = [snapshot = std::move(tiles), generationLevel](std::stop_token stop)
-                      -> TaskResult<ByteArray> {
+    auto encode = [snapshot = std::move(tiles),
+                   generationLevel](std::stop_token stop) -> TaskResult<ByteArray> {
         DataStreamBuffer ds;
         if (auto level = ds.vuwrite(generationLevel); !level)
             return std::unexpected(std::move(level.error()));
@@ -1554,11 +1672,12 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
     if (!saveScope_)
         saveScope_.emplace(*scheduler);
     // A world borrowed by a CPU job must not block waiting on its own pool.
-    auto task = scheduler->is_current()
-        ? Task<ByteArray>::defer([encode = std::move(encode)](TaskReceiver<ByteArray> done) {
-              (void)done(encode({}));
-          })
-        : schedule<ByteArray>(*saveScope_, std::move(encode));
+    auto task =
+        scheduler->is_current()
+            ? Task<ByteArray>::defer([encode = std::move(encode)](TaskReceiver<ByteArray> done) {
+                  (void)done(encode({}));
+              })
+            : schedule<ByteArray>(*saveScope_, std::move(encode));
     pendingTileSaves_.push_back({sector, std::move(*key), TaskFuture<ByteArray>(std::move(task))});
     return {};
 }
@@ -1726,6 +1845,10 @@ std::expected<void, StarException> WorldStorage::initialize_() {
     if (!configuredQueueLifetime)
         return std::unexpected(std::move(configuredQueueLifetime.error()));
     generationQueueTimeToLive_ = std::move((*configuredQueueLifetime));
+    auto budget = storageConfig.get_uint("residentTileBudgetBytes", 256u << 20);
+    if (!budget)
+        return std::unexpected(std::move(budget.error()));
+    prefetch_->residentBudget = *budget;
     return {};
 }
 
@@ -1852,6 +1975,7 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
     auto& metadata = sectorMetadata_[sector];
     if (metadata.loadLevel >= targetLoadLevel)
         return {};
+    Performance::Span activation(Performance::Metric::SectorActivation);
     auto metadatatimeToLiveResult1 = randomized_sector_ttl_();
     if (!metadatatimeToLiveResult1)
         return std::unexpected(std::move(metadatatimeToLiveResult1.error()));
@@ -1877,6 +2001,9 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
         if (currentLoad == SectorLoadLevel::Tiles) {
             std::optional<TileSectorStore> prefetched =
                 take_prefetched_tile_sector_(sector, resources.content.publication());
+            Performance::counter(prefetched ? Performance::Metric::PrefetchHit
+                                            : Performance::Metric::PrefetchMiss,
+                                 1);
             if (prefetched) {
                 tileArray_->load_sector(sector, std::move(prefetched->tiles));
                 world_impl::invalidate_collision_cache(*tileArray_,
@@ -2122,6 +2249,24 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
 
             if (metadata.loadLevel == SectorLoadLevel::Entities) {
                 metadata.loadLevel = SectorLoadLevel::Tiles;
+                // A neighbouring live entity can pin these tiles after their
+                // entities retire. Drop only rebuildable geometry, once per
+                // transition, without shortening TTL or breaking the pin.
+                if (entitiesOverlap && tileArray_->loaded_sector_count() * sizeof(TileArray) >=
+                                           prefetch_->residentBudget) {
+                    tileArray_->visit_loaded_sectors(tileArray_->sector_region(sector),
+                                                     [](TileArray& tiles, RectI const& window,
+                                                        Vec2I const&) {
+                                                         for (int x = window.x_min();
+                                                              x < window.x_max(); ++x)
+                                                             for (int y = window.y_min();
+                                                                  y < window.y_max(); ++y) {
+                                                                 auto& tile = tiles(x, y);
+                                                                 tile.collisionCache.clear();
+                                                                 tile.collisionCacheDirty = true;
+                                                             }
+                                                     });
+                }
                 {
                     auto operationResult1 =
                         generatorFacade_->sector_load_level_changed(*this, sector,
@@ -2221,8 +2366,8 @@ std::expected<void, StarException> WorldStorage::sync_sector_(SectorResources& r
         if constexpr (Star::DEBUG_ENABLED)
             Star::star_assert_failed(tiles);
         if (!tiles)
-            return std::unexpected(StarException(
-                WorldStorageException("Tile sector is marked loaded but missing")));
+            return std::unexpected(
+                StarException(WorldStorageException("Tile sector is marked loaded but missing")));
         return store_tile_sector_(sector, metadata.generationLevel, std::move(tiles));
     }
     return {};

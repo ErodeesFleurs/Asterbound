@@ -287,19 +287,28 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
     if (!limit)
         return std::unexpected(std::move(limit.error()));
     WorldStorage::GenerationPriorityPositions predictions;
-    return storage->generate_queue(*limit, [&] {
-        WorldStorage::GenerationPriorityPositions positions;
-        for (auto const& [id, client] : world.replication_.clients) {
-            if (auto player = world.get<Player>(client->clientState->player_id())) {
-                auto position = player->position();
-                positions.push_back(position);
-                auto velocity = player->velocity();
-                if (velocity != Vec2F{})
-                    predictions.push_back(position + velocity * 0.5f);
+    return storage->generate_queue(
+        *limit,
+        [&] {
+            WorldStorage::GenerationPriorityPositions positions;
+            for (auto const& [id, client] : world.replication_.clients) {
+                if (auto player = world.get<Player>(client->clientState->player_id())) {
+                    auto position = player->position();
+                    positions.push_back(position);
+                    auto velocity = player->velocity();
+                    // Bias fast travel towards both the next and following sector.
+                    // Recompute from the live pose; never extrapolate a teleport
+                    // from differences between two player positions.
+                    if (velocity != Vec2F{}) {
+                        predictions.push_back(position + velocity * 0.5f);
+                        if (vmag_squared(velocity) >= 64.f * 64.f)
+                            predictions.push_back(position + velocity);
+                    }
+                }
             }
-        }
-        return positions;
-    }, [&] { return std::move(predictions); });
+            return positions;
+        },
+        [&] { return std::move(predictions); });
 }
 
 }  // namespace Star

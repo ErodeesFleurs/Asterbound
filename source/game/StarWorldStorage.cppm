@@ -288,8 +288,7 @@ public:
 
     // Deterministic replay checkpoints for sector metadata and generation order.
     [[nodiscard]] std::expected<ByteArray, StarException> capture_replay_state() const;
-    [[nodiscard]] std::expected<void, StarException>
-    restore_replay_state(ByteArray const& state);
+    [[nodiscard]] std::expected<void, StarException> restore_replay_state(ByteArray const& state);
     [[nodiscard]] std::expected<void, StarException>
     restore_replay_sectors(List<Sector> const& sectors, ByteArray const& state);
 
@@ -423,7 +422,7 @@ private:
     void cancel_prefetch_(Sector sector);
     // Stop all prefetch work and wait for every tracked task to retire.
     [[nodiscard]] std::expected<void, StarException> drain_prefetches_();
-    // Wait for and consume a prefetched tile sector matching the content publication.
+    // Consume only a completed tile sector matching the content publication.
     [[nodiscard]] std::optional<TileSectorStore>
     take_prefetched_tile_sector_(Sector sector, std::uint64_t publication);
 

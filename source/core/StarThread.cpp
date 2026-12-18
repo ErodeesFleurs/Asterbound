@@ -6,6 +6,7 @@ import star.unique_function;
 import star.string;
 import star.logging;
 import star.output_proxy;
+import star.performance;
 
 namespace Star {
 
@@ -48,7 +49,8 @@ std::expected<bool, StarException> NativeThread::start() {
     return true;
 }
 
-std::expected<bool, StarException> NativeThread::join() {
+std::expected<bool, StarException>
+NativeThread::join(std::optional<std::reference_wrapper<Execute>> afterExit) {
     if (is_current_worker(*this))
         return std::unexpected(StarException("Cannot join the current thread"));
     std::lock_guard lock(mutex_);
@@ -57,6 +59,8 @@ std::expected<bool, StarException> NativeThread::join() {
     auto joined = join_native_();
     if (!joined)
         return std::unexpected(std::move(joined.error()));
+    if (afterExit)
+        afterExit->get()(*this);
     // Native exit, including the worker's final publication, precedes restart.
     phase_.store(Phase::Joined, std::memory_order_release);
     return true;
@@ -66,13 +70,38 @@ struct ThreadImpl final : NativeThread {
     ThreadImpl(Thread& owner, String const& name) : NativeThread(name, execute), owner(owner) {}
 
     static void execute(NativeThread& thread) {
-        auto result = static_cast<ThreadImpl&>(thread).owner.run();
-        if (!result)
-            EmergencyLog::error("Thread {} failed: {}", thread.name,
-                                Star::output_exception(ExceptionDiagnostic(result.error()), true));
+        auto& worker = static_cast<ThreadImpl&>(thread);
+        if (auto result = worker.owner.run(); !result) {
+            // The reporter owns the original frames and starts even if nobody
+            // is joining. Neither the worker nor its joiner resolves symbols.
+            auto report =
+                Thread::invoke("Thread diagnostic",
+                               [name = thread.name, failure = ExceptionDiagnostic(result.error())]()
+                                   -> std::expected<void, StarException> {
+                                   report_failure(name, failure);
+                                   return {};
+                               });
+            if (report)
+                worker.report = std::move(*report);
+            else
+                report_failure(thread.name, std::move(result.error())
+                                                .with_related(report.error(),
+                                                              "Failed to start diagnostic thread"));
+        }
+    }
+
+    static void report_failure(String const& name, ExceptionDiagnostic const& failure) {
+        Performance::Span diagnostic(Performance::Metric::ThreadDiagnostic);
+        EmergencyLog::error("Thread {} failed: {}", name, Star::output_exception(failure, true));
+    }
+
+    static void finish_report(NativeThread& thread) {
+        // Retire the owned one-shot before permitting another run.
+        static_cast<ThreadImpl&>(thread).report = {};
     }
 
     Thread& owner;
+    ThreadFunction<void> report;
 };
 
 Thread::Thread(String const& name) : impl_(std::make_unique<ThreadImpl>(*this, name)) {}
@@ -88,7 +117,7 @@ std::expected<bool, StarException> Thread::start() {
     return impl_->start();
 }
 std::expected<bool, StarException> Thread::join() {
-    return impl_->join();
+    return impl_->join(std::ref(ThreadImpl::finish_report));
 }
 bool Thread::is_joined() const noexcept {
     return impl_->is_joined();
@@ -114,7 +143,7 @@ struct ThreadFunctionImpl final : NativeThread {
     }
 
     TaskResult finish() {
-        auto joined = join();
+        auto joined = join(std::nullopt);
         if (!joined)
             return std::unexpected(std::move(joined.error()));
         if (!*joined)

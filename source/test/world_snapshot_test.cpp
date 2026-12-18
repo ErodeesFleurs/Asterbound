@@ -825,6 +825,8 @@ void check_world_worker_message_lifecycle(Root& root, bool workerFails) {
 
     if (workerFails) {
         ASSERT_TRUE(thread.stop());
+        EXPECT_TRUE(thread.is_joined());
+        EXPECT_TRUE(thread.server_error_occurred());
         thread.set_update_action({});
     }
     auto [fresh, freshKeeper] = RpcPromise<Json>::make_pair();

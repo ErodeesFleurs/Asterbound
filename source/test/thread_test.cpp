@@ -112,6 +112,30 @@ void exercise_restart() {
     }
 }
 
+void exercise_failed_restart() {
+    struct Worker final : Thread {
+        using Thread::Thread;
+        std::expected<void, StarException> run() override {
+            if (std::exchange(fail, false))
+                return std::unexpected(StarException("worker failed", false)
+                                           .with_related(StarException("drain failed", false),
+                                                         "Worker shutdown"));
+            return {};
+        }
+        bool fail = true;
+    };
+    Worker worker("failed-restart");
+    ASSERT_TRUE(worker.start().value_or(false));
+    while (worker.is_running())
+        std::this_thread::yield();
+    EXPECT_FALSE(worker.is_joined());
+    EXPECT_FALSE(worker.start().value_or(true));
+    EXPECT_TRUE(worker.join().value_or(false));
+    EXPECT_FALSE(worker.join().value_or(true));
+    ASSERT_TRUE(worker.start().value_or(false));
+    EXPECT_TRUE(worker.join().value_or(false));
+}
+
 void exercise_concurrent_join() {
     ProbeThread thread("self-join");
     std::latch entered(1), joining(1), check(1);
@@ -309,6 +333,13 @@ void exercise_destructor_replacement() {
 TEST(Thread, JoinedRunningAndStoppedBeforeRestart) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(run_bounded(exercise_restart), testing::ExitedWithCode(0), "");
+}
+
+TEST(Thread, FailedRunRetainsRelatedDiagnosticThroughJoinAndRestart) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    // The summary alone cannot reproduce this secondary error.
+    EXPECT_EXIT(run_bounded(exercise_failed_restart), testing::ExitedWithCode(0),
+                "Related error: .*drain failed");
 }
 
 TEST(Thread, ExternalJoinDoesNotBlockWorkerQueryOrSelfJoin) {
