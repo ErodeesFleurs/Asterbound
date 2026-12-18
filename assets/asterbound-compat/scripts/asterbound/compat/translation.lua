@@ -1,25 +1,16 @@
 -- Source-owned repairs for the published patches listed below. Do not read the
 -- patched target during onLoad: other mods may inspect it in their postLoad.
 -- Replacing the registered slot preserves both earlier and later overlays.
-local sources = {}
-for _, path in ipairs(assets.sourcePaths()) do
-  sources[path] = assets.sourceMetadata(path)
-end
 local installed = 0
-
-local function fingerprint(bytes)
-  local hash = 2166136261
-  for i = 1, #bytes do
-    hash = ((hash ~ bytes:byte(i)) * 16777619) & 0xffffffff
-  end
-  return hash
-end
+local provider = AsterCompat.provider
 
 local function repair(name, version, path, length, hash, change)
-  for source, metadata in pairs(sources) do
-    if metadata.name == name and metadata.version == version then
-      local ok, bytes = pcall(assets.sourceBytes, source, path)
-      if ok and #bytes == length and fingerprint(bytes) == hash and assets.exists(path:sub(1, -7)) then
+  local sources = AsterCompat.sources[name]
+  if not sources then return end
+  for _, source in ipairs(sources) do
+    if AsterCompat.metadata[source].version == version then
+      local bytes = AsterCompat.verified(source, path, length, hash, "fnv32")
+      if bytes and assets.exists(path:sub(1, -7)) then
         local patch = sb.parseJson((bytes:gsub("^\239\187\191", "")))
         local replacement, replacementTarget = change(patch, path:sub(1, -7))
         if replacement then
@@ -44,13 +35,6 @@ repair("SChinese", "V108_241106_09", "/interface/windowconfig/charcreation.confi
   patch[17].op = "add"
   return patch
 end)
-
-
-local function provider(path, name, version)
-  local source = assets.origin(path)
-  local metadata = source and assets.sourceMetadata(source)
-  return metadata and metadata.name == name and metadata.version == version
-end
 
 -- Starforge V.1.2 builds tooltipFields afresh and then merges
 -- tooltipFieldsOverride. Translate the latter instead of the discarded old
@@ -200,9 +184,10 @@ repair("terrariamod", "1.7", "/stagehands/terra_biomespread.stagehand.patch", 12
 end)
 
 local function knownJson(path, name, version, length, hash)
-  if not provider(path, name, version) then return end
-  local bytes = assets.sourceBytes(assert(assets.origin(path)), path)
-  if #bytes ~= length or fingerprint(bytes) ~= hash then return end
+  local source = provider(path, name, version)
+  if not source then return end
+  local bytes = AsterCompat.verified(source, path, length, hash, "fnv32")
+  if not bytes then return end
   return sb.parseJson((bytes:gsub("^\239\187\191", "")))
 end
 
@@ -245,10 +230,11 @@ for _, entry in ipairs({
     if not provider(target, "Diverse Weather", "1.3")
         and not knownJson(target, "OptimizedWeather", "0.0.1", entry[2], entry[3]) then return end
     local reduced = false
-    for source, metadata in pairs(sources) do
-      if metadata.name == "Diverse Weather NPW" and metadata.version == "1.0" then
-        local bytes = assets.sourceBytes(source, path)
-        reduced = #bytes == 191 and fingerprint(bytes) == 903916092
+    for _, source in ipairs(AsterCompat.sources["Diverse Weather NPW"] or {}) do
+      if AsterCompat.metadata[source].version == "1.0"
+          and AsterCompat.verified(source, path, 191, 903916092, "fnv32") then
+        reduced = true
+        break
       end
     end
     if not reduced then return end

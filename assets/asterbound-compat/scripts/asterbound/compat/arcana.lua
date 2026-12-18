@@ -8,27 +8,15 @@ local path = "/scripts/arcana_playereffects.lua"
 local source = assets.origin(path)
 if not source then return end
 
-local metadata = assets.sourceMetadata(source)
+local metadata = AsterCompat.metadata[source]
 if not metadata or metadata.name ~= "Arcana" then return end
 if metadata.version ~= "1.4.2.9" and metadata.version ~= "1.4.2.10" then
   sb.logWarn("[Asterbound Compatibility] Arcana playereffects has an unsupported version; left unchanged")
   return
 end
 
-local script = assets.bytes(path)
-local normalized = script:gsub("\r\n", "\n")
--- FNV-1a/64 plus length guards the entire known source, not just the offending
--- line. Only line-ending differences are accepted; preserve original bytes.
--- Original LF SHA-256: cfb4bee2fa92ccbf31988afb2c5c31a36ad3067180b164be2c599bce7606323e
-local fingerprint = 0xcbf29ce484222325
-for i = 1, #normalized do
-  fingerprint = (fingerprint ~ normalized:byte(i)) * 0x100000001b3
-end
-if #normalized ~= 3112 or fingerprint ~= 0x572143e963e8c4ad then
-  sb.logWarn("[Asterbound Compatibility] Arcana playereffects has unrecognized source bytes; left unchanged")
-  return
-end
-
+local _, script = AsterCompat.verified(source, path, 3112, 0x572143e963e8c4ad)
+if not script then return end
 local newline = script:find("\r\n", 1, true) and "\r\n" or "\n"
 local before = "      for k,v in pairs(o) do" .. newline
 local first, last = script:find(before, 1, true)

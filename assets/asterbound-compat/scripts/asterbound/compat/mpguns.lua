@@ -2,18 +2,14 @@
 -- of each cycle after all ordinary overrides, not just the installed package.
 local main = "/mpguns_core/main.lua"
 local source = assets.origin(main)
-local metadata = source and assets.sourceMetadata(source)
+local metadata = AsterCompat.metadata[source]
 if not metadata or metadata.name ~= "mpguns" or metadata.version ~= "alpha 25"
     or metadata.steamContentId ~= "1931428350" then return end
 
 local function known(path, size, expected)
   if assets.origin(path) ~= source then return end
-  local bytes = assets.sourceBytes(source, path)
-  local text = bytes:gsub("\r\n", "\n")
-  if #text ~= size then return end
-  local hash = 0xcbf29ce484222325
-  for i = 1, #text do hash = (hash ~ text:byte(i)) * 0x100000001b3 end
-  if hash == expected then return bytes end
+  local _, raw = AsterCompat.verified(source, path, size, expected)
+  return raw
 end
 
 if not known(main, 2261, 0x521493213b758826) then return end

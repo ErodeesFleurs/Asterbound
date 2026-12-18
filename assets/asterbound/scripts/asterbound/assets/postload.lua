@@ -1,45 +1,36 @@
--- Lua 5.5 makes for control variables read-only. Keep vanilla's fractional
--- scan bounds and floor each sample into a body-local instead.
-local flyingPath = "/scripts/actions/flying.lua"
-local flyingScript, flyingFixes = assets.bytes(flyingPath):gsub(
-  "(for y=groundLine%[1%]%[2%], groundPoint%[2%], %-1 do%s+)y = math%.floor%(y%)",
-  "%1local y = math.floor(y)",
-  1
-)
-if flyingFixes > 0 then
-  assets.add(flyingPath, flyingScript)
-end
+-- Lua 5.5 makes loop controls read-only. Only repair known vanilla sources;
+-- normalize line endings for the fingerprint but edit the original bytes.
+local function repairLoop(path, size, expected, pattern, replacement)
+  local source = assets.origin(path)
+  if not source then return end
+  local metadata = assets.sourceMetadata(source)
+  if not metadata or metadata.name ~= "base" then return end
 
--- Clamp the visible sample without assigning Lua 5.5's numeric loop control.
-local npcCombatPath = "/stagehands/coordinator/npccombat.lua"
-local npcCombatScript, npcCombatFixes = assets.bytes(npcCombatPath):gsub(
-  "(for range = math%.floor%(minRange%), math%.ceil%(maxRange%) do%s+)range = math%.max%(minRange, math%.min%(maxRange, range%)%)",
-  "%1local range = math.max(minRange, math.min(maxRange, range))",
-  1
-)
-if npcCombatFixes > 0 then
-  assets.add(npcCombatPath, npcCombatScript)
-end
-
--- Vanilla's fossil minigame uses a zero-based working index while its iterator
--- remains one-based. Only rewrite the verified base asset, not a mod override.
-local fossilPath = "/interface/games/fossilgame/tileset.lua"
-local fossilSource = assets.origin(fossilPath)
-local fossilMetadata = fossilSource and assets.sourceMetadata(fossilSource)
-if fossilMetadata and fossilMetadata.name == "base" then
-  local bytes = assets.sourceBytes(assert(fossilSource), fossilPath)
+  local bytes = assets.sourceBytes(source, path)
   local normalized = bytes:gsub("\r\n", "\n")
+  if #normalized ~= size then return end
   local hash = 0xcbf29ce484222325
   for i = 1, #normalized do
     hash = (hash ~ normalized:byte(i)) * 0x100000001b3
   end
-  if #normalized == 7167 and hash == 0x843c2874f21549c2 then
-    local repaired, count = bytes:gsub(
-      "for i,value in ipairs%(self%.tiles%) do(%s+)i = i %- 1",
-      "for originalIndex,value in ipairs(self.tiles) do%1local i = originalIndex - 1", 1)
-    if count == 1 then assets.add(fossilPath, repaired) end
-  end
+  if hash ~= expected then return end
+
+  local repaired, count = bytes:gsub(pattern, replacement)
+  if count == 1 then assets.add(path, repaired) end
 end
+
+-- Keep the fractional scan bounds and round or clamp only the sample.
+repairLoop("/scripts/actions/flying.lua", 9203, 0xf43a23f81add7511,
+  "(for y=groundLine%[1%]%[2%], groundPoint%[2%], %-1 do%s+)y = math%.floor%(y%)",
+  "%1local y = math.floor(y)")
+repairLoop("/stagehands/coordinator/npccombat.lua", 9214, 0xecffb7696e759933,
+  "(for range = math%.floor%(minRange%), math%.ceil%(maxRange%) do%s+)range = math%.max%(minRange, math%.min%(maxRange, range%)%)",
+  "%1local range = math.max(minRange, math.min(maxRange, range))")
+
+-- The fossil minigame uses a zero-based working index with a one-based iterator.
+repairLoop("/interface/games/fossilgame/tileset.lua", 7167, 0x843c2874f21549c2,
+  "for i,value in ipairs%(self%.tiles%) do(%s+)i = i %- 1",
+  "for originalIndex,value in ipairs(self.tiles) do%1local i = originalIndex - 1")
 
 -- Restore vanilla frame geometry when an SD cursor pack replaces our atlas.
 local cursorAtlas = "/cursors/cursors.png"
@@ -90,28 +81,28 @@ if count > 0 then
   sb.logInfo("Moved %s misplaced songs to /songs/", count)
 end
 
--- pre generating the 20 occupant slot animations so we're not wasting time generating the same thing multiple times later
+-- Generate each cosmetic slot once. Append digits rather than converting to
+-- numbers so custom templates keep their exact precision, including -0.0.
 local chestLegsSortOrder = { 14, 8, 2, 0, 15, 9, 3, 1, 4, 5, 6, 7, 10, 11, 12, 13, 16, 17, 18, 19 }
+local slotCount = #chestLegsSortOrder
+local suffix = {}
+for i = 0, slotCount do suffix[i] = string.format("%04d", i) end
+
 for _, path in ipairs(assets.scan("/humanoid/", "cosmetic.animation")) do
-  for i = 1, 20 do
-    assets.add(path .. "." .. i, assets.bytes(path):gsub(
-      '<slot>', tostring(i)
-    ):gsub(
-      '"zLevel"%s*:%s*(%d+%.%d+)', '"zLevel":%1'..string.format('%04d', i)
-    ):gsub(
-      '"flippedZLevel"%s*:%s*(%d+%.%d+)', '"flippedZLevel":%1'..string.format('%04d', i)
-    ):gsub(
-      '"zLevelChestLegs"%s*:%s*(%d+%.%d+)', '"zLevel":%1'..string.format('%04d', chestLegsSortOrder[i])
-    ):gsub(
-      '"flippedZLevelChestLegs"%s*:%s*(%d+%.%d+)', '"flippedZLevel":%1'..string.format('%04d', chestLegsSortOrder[i])
-    ):gsub(
-      '"zLevel"%s*:%s*(%-%d+%.%d+)', '"zLevel":%1'..string.format('%04d', 20-i)
-    ):gsub(
-      '"flippedZLevel"%s*:%s*(%-%d+%.%d+)', '"flippedZLevel":%1'..string.format('%04d', 20-i)
-    ):gsub(
-      '"zLevelChestLegs"%s*:%s*(%-%d+%.%d+)', '"zLevel":%1'..string.format('%04d', 20-chestLegsSortOrder[i])
-    ):gsub(
-      '"flippedZLevelChestLegs"%s*:%s*(%-%d+%.%d+)', '"flippedZLevel":%1'..string.format('%04d', 20-chestLegsSortOrder[i])
-    ))
+  local template = assets.bytes(path)
+  for slot = 1, slotCount do
+    local animation = template:gsub("<slot>", tostring(slot)):gsub('"([fz]%a*)"%s*:%s*((%-?)%d+%.%d+)', function(key, value, sign)
+      local order = slot
+      if key == "zLevelChestLegs" then
+        key, order = "zLevel", chestLegsSortOrder[slot]
+      elseif key == "flippedZLevelChestLegs" then
+        key, order = "flippedZLevel", chestLegsSortOrder[slot]
+      elseif key ~= "zLevel" and key ~= "flippedZLevel" then
+        return nil -- leave unrelated decimal fields untouched
+      end
+      if sign == "-" then order = slotCount - order end
+      return '"' .. key .. '":' .. value .. suffix[order]
+    end)
+    assets.add(path .. "." .. slot, animation)
   end
 end

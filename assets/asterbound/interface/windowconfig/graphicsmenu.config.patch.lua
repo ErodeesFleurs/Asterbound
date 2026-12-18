@@ -1,16 +1,14 @@
--- gadgets
-local function jcopy(base) return sb.jsonMerge(base, {}) end
-
-local function clone(base, a, b)
-  local copy = jcopy(base[a])
-  base[b] = copy
+local function clone(layout, source, name)
+  local copy = sb.jsonMerge(layout[source], {})
+  layout[name] = copy
   return copy
 end
 
-local function shift(thing, x, y)
-  thing.position[1] = thing.position[1] + (tonumber(x) or 0)
-  thing.position[2] = thing.position[2] + (tonumber(y) or 0)
-  return thing
+local function shift(widget, x, y)
+  local position = widget.position
+  position[1] = position[1] + x
+  position[2] = position[2] + (y or 0)
+  return widget
 end
 
 local function moveto(thing, otherthing)
@@ -19,7 +17,17 @@ local function moveto(thing, otherthing)
   return thing
 end
 
--- patch function, called by the game
+-- Offsets from the shifted multiTexture row: label X, checkbox X, shared Y.
+local toggles = {
+  {"antiAliasing", "SUPER-SAMPLED AA", 98, 99, 0},
+  {"newLighting", "NEW LIGHTING", 0, 0, -11},
+  {"hardwareCursor", "HARDWARE CURSOR", 98, 99, -11},
+  {"hdr", "FLOAT SCENE BUFFER", 0, 0, -22},
+  {"vsync", "VSYNC", 98, 99, -22},
+  {"enhancedLighting", "MATERIAL OPTICS", 236, 236, 22},
+  {"waterEffects", "WATER EFFECTS", 334, 335, 22}
+}
+
 function patch(config)
   local layout = config.paneLayout
   layout.panefeature.positionLocked = false
@@ -58,31 +66,16 @@ function patch(config)
   config.renderFpsList = {0, 30, 60, 75, 90, 120, 144, 165, 180, 240, 360}
 
   -- shift up all checkboxes
-  for _,k in next, {"fullscreen","borderless","monochrome","interactiveHighlight","speechBubble","textureLimit","multiTexture"} do
-    shift(layout[k.."Label"],0,upshift)
-    shift(layout[k.."Checkbox"],0,upshift)
+  for _, key in ipairs({"fullscreen", "borderless", "monochrome", "interactiveHighlight", "speechBubble", "textureLimit", "multiTexture"}) do
+    shift(layout[key .. "Label"], 0, upshift)
+    shift(layout[key .. "Checkbox"], 0, upshift)
   end
 
-  -- Create anti-aliasing toggle
-  shift(clone(layout, "multiTextureLabel", "antiAliasingLabel"), 98).value = "SUPER-SAMPLED AA"
-  shift(clone(layout, "multiTextureCheckbox", "antiAliasingCheckbox"), 99)
-  -- Create new lighting toggle
-  shift(clone(layout, "multiTextureLabel", "newLightingLabel"), 0, -11).value = "NEW LIGHTING"
-  shift(clone(layout, "multiTextureCheckbox", "newLightingCheckbox"), 0, -11)
-  -- Create hardware cursor toggle
-  shift(clone(layout, "multiTextureLabel", "hardwareCursorLabel"), 98, -11).value = "HARDWARE CURSOR"
-  shift(clone(layout, "multiTextureCheckbox", "hardwareCursorCheckbox"), 99, -11)
-  -- Legacy float scene storage is independent of display output encoding.
-  shift(clone(layout, "multiTextureLabel", "hdrLabel"), 0, -22).value = "FLOAT SCENE BUFFER"
-  shift(clone(layout, "multiTextureCheckbox", "hdrCheckbox"), 0, -22)
-  -- VSync is staged alongside the render limit; existing live toggles stay live.
-  shift(clone(layout, "hdrLabel", "vsyncLabel"), 98).value = "VSYNC"
-  shift(clone(layout, "hdrCheckbox", "vsyncCheckbox"), 99)
-  -- Optional native surface passes; these are staged until Apply.
-  shift(clone(layout, "hdrLabel", "enhancedLightingLabel"), 236, 44).value = "MATERIAL OPTICS"
-  shift(clone(layout, "hdrCheckbox", "enhancedLightingCheckbox"), 236, 44)
-  shift(clone(layout, "enhancedLightingLabel", "waterEffectsLabel"), 98).value = "WATER EFFECTS"
-  shift(clone(layout, "enhancedLightingCheckbox", "waterEffectsCheckbox"), 99)
+  for _, row in ipairs(toggles) do
+    local name, text, labelX, checkboxX, y = table.unpack(row)
+    shift(clone(layout, "multiTextureLabel", name .. "Label"), labelX, y).value = text
+    shift(clone(layout, "multiTextureCheckbox", name .. "Checkbox"), checkboxX, y)
+  end
 
   -- Create shader menu button
   shift(moveto(clone(layout, "accept", "showShadersMenu"), layout.interfaceScaleSlider), 112, -2).caption = "Shaders"
@@ -103,11 +96,10 @@ function patch(config)
     wrapWidth = 212, fontSize = 7, mouseTransparent = true, value = ""
   }
 
-
-  shift(layout.title, 0, 52+upshift)
+  shift(layout.title, 0, 52 + upshift)
   layout.title.position[1] = 236
-  shift(layout.resLabel, 0, 56+upshift)
-  shift(layout.resSlider, 0, 56+upshift)
-  shift(layout.resValueLabel, 0, 56+upshift)
+  shift(layout.resLabel, 0, 56 + upshift)
+  shift(layout.resSlider, 0, 56 + upshift)
+  shift(layout.resValueLabel, 0, 56 + upshift)
   return config
 end

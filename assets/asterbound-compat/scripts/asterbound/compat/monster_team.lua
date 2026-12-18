@@ -11,14 +11,14 @@ local SCRIPT = "/scripts/asterbound/compat/monster_team.patch.lua"
 
 local function targetSource(source)
   if not source then return false end
-  local metadata = assets.sourceMetadata(source)
+  local metadata = AsterCompat.metadata[source]
   if metadata and metadata.name == NAME and metadata.version == VERSION then return true end
   local lower = source:lower()
   return lower:find(SUFFIX, 1, true) ~= nil
 end
 
 local daeSources = {}
-for _, source in ipairs(assets.sourcePaths()) do
+for source in pairs(AsterCompat.metadata) do
   if targetSource(source) then daeSources[source] = true end
 end
 local installed = next(daeSources) ~= nil

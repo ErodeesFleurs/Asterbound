@@ -1,0 +1,6 @@
+[
+  {
+    "paths" : ["/interface/graphicsmenu/header.png", "/interface/graphicsmenu/footer.png"],
+    "patches" : ["/interface/graphicsmenu/headerfooter.patch.lua"]
+  }
+]

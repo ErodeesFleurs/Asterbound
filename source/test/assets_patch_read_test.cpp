@@ -1527,26 +1527,40 @@ const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
         auto known = File::relative_to(*directory, "known");
         auto future = File::relative_to(*directory, "future");
         auto foreign = File::relative_to(*directory, "foreign");
+        auto base = File::relative_to(*directory, "base");
         auto repair = File::relative_to(*directory, "repair");
         ASSERT_TRUE(
             write_patch_provider(known, {{"_metadata", R"({"name":"fixture_known","version":"1"})"},
                                          {"preload.config", "[]"},
                                          {"accepted.json", "{\r\n\"value\":1\r\n}"},
                                          {"changed.json", "{\n\"value\":3\n}"},
-                                         {"partial.json", "{\n\"value\":1\n}"}}));
+                                         {"partial.json", "{\n\"value\":1\n}"},
+                                         {"too-many.json", "{\n\"value\":1\n}"},
+                                         {"shadow.json", "{\n\"value\":1\n}"},
+                                         {"guarded.json", "{\n\"value\":1\n}"},
+                                         {"last.json", "{\n\"value\":1\n}"}}));
+        ASSERT_TRUE(write_patch_provider(base, {{"_metadata",
+                                                 R"({"name":"asterbound_base","version":"next"})"},
+                                                {"layout.json", "{\n\"value\":1\n}"},
+                                                {"custom.json", "{\n\"value\":3\n}"}}));
         ASSERT_TRUE(write_patch_provider(future, {{"_metadata",
                                                    R"({"name":"fixture_future","version":"2"})"},
                                                   {"future.json", "{\n\"value\":1\n}"}}));
         ASSERT_TRUE(write_patch_provider(foreign, {{"_metadata",
                                                     R"({"name":"fixture_foreign","version":"1"})"},
-                                                   {"foreign.json", "{\n\"value\":1\n}"}}));
+                                                   {"foreign.json", "{\n\"value\":1\n}"},
+                                                   {"shadow.json", "{\n\"value\":1\n}"}}));
         auto bundled = fixture.root().assets();
         ASSERT_TRUE(bundled);
+        auto common = (*bundled)->bytes("/scripts/asterbound/compat/common.lua");
         auto loader = (*bundled)->bytes("/scripts/asterbound/compat/collection.lua");
-        ASSERT_TRUE(loader);
+        ASSERT_TRUE(common && loader);
         ASSERT_TRUE(
             write_patch_provider(repair,
-                                 {{"_metadata", R"({"scripts":{"onLoad":["/repair.lua"]}})"},
+                                 {{"_metadata",
+                                   R"({"scripts":{"onLoad":["/common.lua","/repair.lua"]}})"},
+                                  {"common.lua",
+                                   String(std::string_view((*common)->begin(), (*common)->end()))},
                                   {"repair.lua", String(std::string_view((*loader)->begin(),
                                                                          (*loader)->end()))}}));
         for (std::string_view component :
@@ -1569,7 +1583,20 @@ const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
         JsonArray rules{makeRule("/accepted.json", "fixture_known"),
                         makeRule("/changed.json", "fixture_known"),
                         makeRule("/future.json", "fixture_future"),
-                        makeRule("/foreign.json", "fixture_known")};
+                        makeRule("/foreign.json", "fixture_known"),
+                        makeRule("/shadow.json", "fixture_known")};
+        auto excess = makeRule("/too-many.json", "fixture_known");
+        excess["edits"] = JsonArray{JsonObject{{"before", "\n"}, {"after", " "}, {"count", 1}}};
+        rules.push_back(std::move(excess));
+        auto layoutGuard = [&](String path) {
+            return JsonObject{{"path", path},
+                              {"name", "asterbound_base"},
+                              {"size", original.size()},
+                              {"hash", Star::format("{:016x}", hash)}};
+        };
+        auto guarded = makeRule("/guarded.json", "fixture_known");
+        guarded["guards"] = JsonArray{layoutGuard("/custom.json")};
+        rules.push_back(std::move(guarded));
         auto partial = makeRule("/partial.json", "fixture_known");
         partial["edits"] =
             JsonArray{JsonObject{{"before", "\"value\":1"}, {"after", "\"value\":2"}, {"count", 1}},
@@ -1582,23 +1609,33 @@ const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
         ASSERT_TRUE(
             File::write_file(*ruleText, File::relative_to(repair, "scripts/asterbound/compat/"
                                                                   "collection_runtime.config")));
-        for (std::string_view group : {"arcana", "lua", "content", "recipes", "duplicates"})
-            ASSERT_TRUE(
-                File::write_file(String("[]"),
-                                 File::relative_to(repair, Star::format("scripts/asterbound/compat/"
-                                                                        "collection_{}.config",
-                                                                        group))));
+        // The absent provider has no payload. Reading it would abort the
+        // script group after publishing the first repair but before the last.
+        ASSERT_TRUE(
+            File::write_file(String(R"([{"group":"runtime","providers":["fixture_known"]},
+                       {"group":"absent","providers":["fixture_missing"]},
+                       {"group":"durations","providers":["fixture_future","fixture_known"]}])"),
+                             File::relative_to(repair,
+                                               "scripts/asterbound/compat/collection.config")));
+        auto last = makeRule("/last.json", "fixture_known");
+        last["guards"] = JsonArray{layoutGuard("/layout.json")};
+        last["edits"] = JsonArray{JsonObject{{"before", "\n"}, {"after", "// %\n"}, {"count", 2}}};
+        auto finalRules = Json(JsonArray{std::move(last)}).repr();
+        ASSERT_TRUE(finalRules);
+        ASSERT_TRUE(File::write_file(*finalRules,
+                                     File::relative_to(repair, "scripts/asterbound/compat/"
+                                                               "collection_durations.config")));
         Logger logger;
         Assets::Settings settings{};
         settings.workerPoolSize = 1;
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
-                                     settings, {known, future, foreign, repair});
+                                     settings, {known, future, foreign, base, repair});
         ASSERT_TRUE(assets) << assets.error().what();
         auto accepted = (*assets)->json("/accepted.json");
         ASSERT_TRUE(accepted);
         EXPECT_EQ(*accepted, Json(JsonObject{{"value", 2}}));
-        for (std::string_view path :
-             {"/changed.json", "/future.json", "/foreign.json", "/partial.json"}) {
+        for (std::string_view path : {"/changed.json", "/future.json", "/foreign.json",
+                                      "/partial.json", "/shadow.json", "/guarded.json"}) {
             auto loaded = (*assets)->json(path);
             ASSERT_TRUE(loaded);
             EXPECT_EQ(*loaded, Json(JsonObject{{"value", path == "/changed.json" ? 3 : 1}}));
@@ -1607,6 +1644,13 @@ const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
         ASSERT_TRUE(bytes);
         EXPECT_EQ(String(std::string_view((*bytes)->begin(), (*bytes)->end())),
                   "{\r\n\"value\":2\r\n}");
+        auto excessBytes = (*assets)->bytes("/too-many.json");
+        ASSERT_TRUE(excessBytes);
+        EXPECT_EQ(std::string_view((*excessBytes)->begin(), (*excessBytes)->end()), original);
+        auto finalBytes = (*assets)->bytes("/last.json");
+        ASSERT_TRUE(finalBytes);
+        EXPECT_EQ(std::string_view((*finalBytes)->begin(), (*finalBytes)->end()),
+                  "{// %\n\"value\":1// %\n}");
     });
 
 const GameTestRegistration STAGED_PATCH_RESULTS(

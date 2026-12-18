@@ -1,33 +1,51 @@
-function patch(original)
-  local image = original:process("?crop=0;0;1;1?scalenearest=236;177")
-  image:copyInto({0, 39}, original)
-  image:copyInto({0, 0}, original:process("?crop=0;0;236;15")) -- bottom dark area (space for Back/Apply buttons)
-  local checkboxArea = original:process("?crop=0;15;236;26") -- checkbox space
-  image:copyInto({0, 26}, checkboxArea) -- original one
-  image:copyInto({0, 15}, checkboxArea) -- new row
-  image:copyInto({0, 37}, original:process("?crop=0;26;236;96")) -- rest of checkboxes up to zoom level
-  local checkbox = image:process("?crop=19;37;117;46")
-  image:copyInto({119, 37}, checkbox) -- Anti-Aliasing
-  image:copyInto({19, 26}, checkbox)  -- New Lighting
-  image:copyInto({119, 26}, checkbox) -- Hardware Cursor
-  image:copyInto({19, 15}, checkbox) -- Float scene buffer
-  image:copyInto({119, 15}, checkbox) -- VSync
+local columnWidth, border = 236, 24
+local buttonTop, checkboxHeight = 15, 11
+local sliderHeight, zoomTop = 28, 98
+local columnHeight = 177
+local width, height = columnWidth * 2, columnHeight + sliderHeight
 
-  image:copyInto({119, 79}, image:process("?crop=19;79;117;98")) -- Camera Pan Speed
+local function crop(image, left, bottom, right, top)
+  return image:process(string.format("?crop=%d;%d;%d;%d", left, bottom, right, top))
+end
+
+local function canvas(image, w, h)
+  return image:process(string.format("?crop=0;0;1;1?scalenearest=%d;%d", w, h))
+end
+
+function patch(original)
+  local image = canvas(original, columnWidth, columnHeight)
+  image:copyInto({0, sliderHeight + checkboxHeight}, original)
+  image:copyInto({0, 0}, crop(original, 0, 0, columnWidth, buttonTop))
+
+  local secondRow = buttonTop + checkboxHeight
+  local thirdRow = secondRow + checkboxHeight
+  local checkboxArea = crop(original, 0, buttonTop, columnWidth, secondRow)
+  image:copyInto({0, secondRow}, checkboxArea)
+  image:copyInto({0, buttonTop}, checkboxArea)
+  image:copyInto({0, thirdRow}, crop(original, 0, secondRow, columnWidth, 96))
+  local checkbox = crop(image, 19, thirdRow, 117, thirdRow + 9)
+  image:copyInto({119, thirdRow}, checkbox) -- Anti-Aliasing
+  image:copyInto({19, secondRow}, checkbox) -- New Lighting
+  image:copyInto({119, secondRow}, checkbox) -- Hardware Cursor
+  image:copyInto({19, buttonTop}, checkbox) -- Float scene buffer
+  image:copyInto({119, buttonTop}, checkbox) -- VSync
+
+  image:copyInto({119, 79}, crop(image, 19, 79, 117, zoomTop)) -- Camera Pan Speed
 
   -- Insert one slider row above zoom without moving any checkbox/button rows.
-  local expanded = image:process("?crop=0;0;1;1?scalenearest=236;205")
+  local expanded = canvas(image, columnWidth, height)
   expanded:copyInto({0, 0}, image)
-  expanded:copyInto({0, 126}, image:process("?crop=0;98;236;177"))
-  expanded:copyInto({0, 98}, image:process("?crop=0;70;236;98"))
+  expanded:copyInto({0, zoomTop + sliderHeight}, crop(image, 0, zoomTop, columnWidth, columnHeight))
+  expanded:copyInto({0, zoomTop}, crop(image, 0, zoomTop - sliderHeight, columnWidth, zoomTop))
   -- The FPS slider spans both columns, with its value on the right.
-  expanded:copyInto({19, 107}, original:process("?crop=55;108;181;126"))
+  expanded:copyInto({19, 107}, crop(original, 55, 108, 181, 126))
+
   -- Extend the backdrop without stretching pixels or retaining a center border.
-  local wide = expanded:process("?crop=0;0;1;1?scalenearest=472;205")
+  local wide = canvas(expanded, width, height)
   wide:copyInto({0, 0}, expanded)
-  local edge = original:size()[1] - 24
-  local panel = expanded:process(string.format("?crop=100;50;101;51?scalenearest=%d;205", 448 - edge))
+  local edge = original:size()[1] - border
+  local panel = expanded:process(string.format("?crop=100;50;101;51?scalenearest=%d;%d", width - border - edge, height))
   wide:copyInto({edge, 0}, panel)
-  wide:copyInto({448, 0}, expanded:process(string.format("?crop=%d;0;%d;205", edge, edge + 24)))
+  wide:copyInto({width - border, 0}, crop(expanded, edge, 0, edge + border, height))
   return wide
 end

@@ -1,13 +1,9 @@
 -- Repairs are data, not a general Lua migration pass. Every entry identifies
 -- an exact provider/version and complete original source fingerprint. Unknown
 -- content is left intact; all edits for one asset must match before publishing.
-local function fingerprint(bytes)
-  local hash = 0xcbf29ce484222325
-  for i = 1, #bytes do
-    hash = (hash ~ bytes:byte(i)) * 0x100000001b3
-  end
-  return string.format("%016x", hash)
-end
+local metadata, sources = AsterCompat.metadata, AsterCompat.sources
+local unlocks = {}
+local loaded, inspected, installed = 0, 0, 0
 
 local function version_allowed(singular, plural, version)
   -- Rules accept one exact version string or an explicit list of exact
@@ -24,75 +20,42 @@ local function version_allowed(singular, plural, version)
 end
 
 local function matches(source, rule)
-  local metadata = source and assets.sourceMetadata(source)
-  return metadata and metadata.name == rule.name and
-      version_allowed(rule.version, rule.versions, metadata.version)
+  local meta = metadata[source]
+  if not meta or meta.name ~= rule.name then return false end
+  -- First-party guards describe the exact input to an adapter, not a
+  -- product release. An absent version on an external mod still means nil.
+  if rule.name == "asterbound_base" and rule.size and rule.hash
+      and not rule.version and not rule.versions then return true end
+  return version_allowed(rule.version, rule.versions, meta.version)
 end
 
-local function known(bytes, rule)
-  local normalized = rule.binary and bytes or bytes:gsub("\r\n", "\n")
-  if #normalized == rule.size and fingerprint(normalized) == rule.hash then
-    return normalized
-  end
+local function held(rule)
+  return rule.kind == "patch" or rule.kind == "loadscript" or rule.kind == "recipes"
 end
 
-local sources = {}
-local unlocks = {}
-for _, source in ipairs(assets.sourcePaths()) do
-  local metadata = assets.sourceMetadata(source)
-  if metadata then sources[source] = metadata end
+local function verified(source, rule)
+  return AsterCompat.verified(source, rule.path, rule.size, rule.hash, rule.binary and "raw" or nil)
 end
 
-local function sourceFor(rule)
-  -- Patch slots and metadata scripts hold their original provider, regardless
-  -- of later sources shadowing the same virtual filename.
-  if rule.kind == "patch" or rule.kind == "loadscript" or rule.kind == "recipes" then
-    for source, metadata in pairs(sources) do
-      if metadata.name == rule.name and
-          version_allowed(rule.version, rule.versions, metadata.version) then
-        return source
-      end
-    end
-  else
-    return assets.origin(rule.path)
-  end
+local function matchesGuard(source, rule)
+  return matches(source, rule) and (not rule.hash or verified(source, rule) ~= nil)
 end
 
 local function effectiveGuard(rule)
-  local source = sourceFor(rule)
-  if not matches(source, rule) then return false end
-  if rule.hash then
-    local ok, bytes = pcall(assets.sourceBytes, source, rule.path)
-    return ok and known(bytes, rule) ~= nil
+  if not held(rule) then return matchesGuard(assets.origin(rule.path), rule) end
+  for _, source in ipairs(sources[rule.name] or {}) do
+    if matchesGuard(source, rule) then return true end
   end
-  return true
+  return false
 end
 
-local function replaceAll(bytes, edit)
-  local chunks, start, count = {}, 1, 0
-  if edit.before == "" then return end
-  while true do
-    local first, last = bytes:find(edit.before, start, true)
-    if not first then break end
-    count = count + 1
-    chunks[#chunks + 1] = bytes:sub(start, first - 1)
-    chunks[#chunks + 1] = edit.after
-    start = last + 1
-  end
-  if count ~= edit.count then return end
-  chunks[#chunks + 1] = bytes:sub(start)
-  return table.concat(chunks)
-end
-
-
-local function repair(rule, id)
-  local source = sourceFor(rule)
+local function repair(rule, id, source)
   if not matches(source, rule) then return end
   if rule.targetName then
     local targetSource = assets.origin(rule.target)
-    local metadata = targetSource and assets.sourceMetadata(targetSource)
-    if not metadata or metadata.name ~= rule.targetName or
-        not version_allowed(rule.targetVersion, rule.targetVersions, metadata.version) then
+    local target = metadata[targetSource]
+    if not target or target.name ~= rule.targetName or
+        not version_allowed(rule.targetVersion, rule.targetVersions, target.version) then
       return
     end
   end
@@ -106,13 +69,8 @@ local function repair(rule, id)
     end
     if not matched then return end
   end
-  local ok, original = pcall(assets.sourceBytes, source, rule.path)
-  if not ok then return end
-  local bytes = known(original, rule)
-  if not bytes then
-    sb.logWarn("[Asterbound Compatibility] Collection source changed; left intact: %s", rule.path)
-    return
-  end
+  local normalized, original = verified(source, rule)
+  if not normalized then return end
 
   if rule.kind == "orphanPatch" then
     -- No slot exists to redirect when a legacy target is absent. Register the
@@ -132,17 +90,28 @@ local function repair(rule, id)
       if not guarded then return end
     end
     local other = assets.sourceBytes(canonical, rule.canonical):gsub("\r\n", "\n")
-    if other ~= bytes then return end
-    assets.erase(rule.path)
+    if other ~= normalized or not assets.erase(rule.path) then return end
   else
+    -- Apply all edits on the original bytes, keeping unrelated line endings
+    -- and binary pins intact. Do not publish a partially matched repair.
+    local bytes = original
+    local crlf = normalized ~= original
     for _, edit in ipairs(rule.edits) do
-      bytes = replaceAll(bytes, edit)
+      local before, after = edit.before, edit.after
+      if crlf then
+        before = before:gsub("\n", "\r\n")
+        after = after:gsub("\n", "\r\n")
+      end
+      bytes = AsterCompat.replaceExact(bytes, before, after, edit.count)
       if not bytes then
         sb.logWarn("[Asterbound Compatibility] Collection repair site changed; left intact: %s", rule.path)
         return
       end
     end
-    if original:find("\r\n", 1, true) then bytes = bytes:gsub("\n", "\r\n") end
+    if rule.kind == "fontSizes" and bytes:find('"fontSize" : %d+%..') then
+      sb.logWarn("[Asterbound Compatibility] Unmapped fractional font size; left intact: %s", rule.path)
+      return
+    end
     local patch = rule.kind == "patch" or rule.kind == "recipes"
     if patch or rule.kind == "loadscript" then
       local suffix = patch and rule.path:sub(-4) ~= ".lua" and ".patch" or ".lua"
@@ -166,16 +135,44 @@ local function repair(rule, id)
       assets.add(rule.path, bytes)
     end
   end
+  installed = installed + 1
   sb.logInfo("[Asterbound Compatibility] Repaired collection asset %s (%s)", rule.path, rule.name)
 end
 
-for _, group in ipairs({"runtime", "durations", "arcana", "lua", "duplicates", "content", "recipes"}) do
+local function loadGroup(group)
   local rules = assets.json("/scripts/asterbound/compat/collection_" .. group .. ".config")
   ---@cast rules any[]
+  loaded = loaded + 1
+  inspected = inspected + #rules
   for i, rule in ipairs(rules) do
-    repair(rule, group .. "-" .. i)
+    local candidates = sources[rule.name]
+    if candidates then
+      local id = group .. "-" .. i
+      if held(rule) then
+        -- Each registered slot keeps its own provider, even if shadowed.
+        for index, source in ipairs(candidates) do
+          repair(rule, index == 1 and id or id .. "-" .. index, source)
+        end
+      else
+        repair(rule, id, assets.origin(rule.path))
+      end
+    end
   end
 end
+
+local groups = assets.json("/scripts/asterbound/compat/collection.config")
+---@cast groups any[]
+for _, entry in ipairs(groups) do
+  for _, name in ipairs(entry.providers) do
+    if sources[name] then
+      loadGroup(entry.group)
+      break
+    end
+  end
+end
+
+sb.logInfo("[Asterbound Compatibility] Collection: %s/%s groups, %s rules, %s repairs",
+    loaded, #groups, inspected, installed)
 
 if next(unlocks) then
   local items = {}

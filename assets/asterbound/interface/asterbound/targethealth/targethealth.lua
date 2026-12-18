@@ -149,11 +149,13 @@ function render()
     return
   end
   local nextPortrait = world.entityPortraitView(state.id, "Full", portraitRevision)
-  if nextPortrait then
+  if not nextPortrait then
+    portraitRevision, portrait, portraitBounds = nil, nil, nil
+  elseif nextPortrait.drawables then
+    -- A revision-only reply keeps the previous frame. Empty or uncropped
+    -- portraits have no usable bounds and must clear the old image.
     portraitRevision = nextPortrait.revision
-    if nextPortrait.drawables then
-      portrait, portraitBounds = nextPortrait.drawables, nextPortrait.bounds
-    end
+    portrait, portraitBounds = nextPortrait.drawables, nextPortrait.bounds
   end
   local blocks = targetHealthPresentation.blocks(view.health, view.maxHealth, config.progressChunks)
   if not dirty and previousId == state.id and previousName == view.name and previousBlocks == blocks
@@ -180,8 +182,8 @@ function render()
   for index = 0, blocks - 1 do
     canvas:drawImage(config.progressFilled, {float(bar[1] + float(step * index)), bar[2]}, scale)
   end
-  if portrait then
-    local bounds = assert(portraitBounds)
+  if portrait and portraitBounds and #portrait > 0 then
+    local bounds = portraitBounds
     local position = add(center, multiply(config.portraitOffset, scale))
     if state.portraitScale == 0 then
       state.portraitScale = targetHealthPresentation.fit(bounds, config.portraitMaxSize)

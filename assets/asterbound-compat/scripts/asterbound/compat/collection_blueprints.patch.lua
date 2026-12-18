@@ -3,7 +3,7 @@
 -- blueprint-filtered database UI; do not unlock unrelated station recipes.
 function patch(data)
   local tier = data.defaultBlueprints.tier1
-  local known = {}
+  local known, changed = {}, false
   for _, blueprint in ipairs(tier) do
     if type(blueprint) == "table" and blueprint.item
         and (not blueprint.parameters or next(blueprint.parameters) == nil) then
@@ -16,7 +16,8 @@ function patch(data)
     if not known[item] then
       tier[#tier + 1] = {item = item}
       known[item] = true
+      changed = true
     end
   end
-  return data
+  if changed then return data end
 end

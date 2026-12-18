@@ -4,7 +4,7 @@
 local function repair(path, size, expected, before, after, requiredAsset)
   local source = assets.origin(path)
   if not source then return end
-  local metadata = assets.sourceMetadata(source)
+  local metadata = AsterCompat.metadata[source]
   if not metadata or metadata.name ~= "Galaxy_in_Conflict" then return end
   if metadata.version ~= "v4.3.2a" then
     sb.logWarn("[Asterbound Compatibility] GIC %s has an unsupported version; left unchanged", path)
@@ -12,17 +12,8 @@ local function repair(path, size, expected, before, after, requiredAsset)
   end
   if requiredAsset and assets.origin(requiredAsset) ~= source then return end
 
-  local bytes = assets.sourceBytes(source, path)
-  local normalized = bytes:gsub("\r\n", "\n")
-  local fingerprint = 0xcbf29ce484222325
-  for i = 1, #normalized do
-    fingerprint = (fingerprint ~ normalized:byte(i)) * 0x100000001b3
-  end
-  if #normalized ~= size or fingerprint ~= expected then
-    sb.logWarn("[Asterbound Compatibility] GIC %s has unrecognized source bytes; left unchanged", path)
-    return
-  end
-
+  local _, bytes = AsterCompat.verified(source, path, size, expected)
+  if not bytes then return end
   local newline = bytes:find("\r\n", 1, true) and "\r\n" or "\n"
   before = before:gsub("\n", newline)
   after = after:gsub("\n", newline)

@@ -4,22 +4,15 @@
 local old, live = "/interface/opensb/", "/interface/asterbound/"
 local private = "/scripts/asterbound/compat/openui/"
 local options = "/interface/optionsmenu/"
-local source = assets.origin(old .. "bindings/bindings.config.patch")
-local metadata = source and assets.sourceMetadata(source)
-if not metadata or metadata.name ~= "open_ui" or metadata.version ~= "1.1.2" then return end
+local source = AsterCompat.provider(old .. "bindings/bindings.config.patch", "open_ui", "1.1.2")
+if not source then return end
 local base = assets.origin(live .. "bindings/bindings.config")
-local baseMeta = base and assets.sourceMetadata(base)
-if not baseMeta or baseMeta.name ~= "asterbound_base" or baseMeta.version ~= "0.1.4.0" then return end
+local baseMeta = AsterCompat.metadata[base]
+if not baseMeta or baseMeta.name ~= "asterbound_base" then return end
 
 local function bytes(owner, path, size, expected, held)
   if not held and assets.origin(path) ~= owner then return end
-  local ok, raw = pcall(assets.sourceBytes, owner, path)
-  if not ok then return end
-  local text = path:sub(-4) == ".png" and raw or raw:gsub("\r\n", "\n")
-  if #text ~= size then return end
-  local hash = 0xcbf29ce484222325
-  for i = 1, #text do hash = (hash ~ text:byte(i)) * 0x100000001b3 end
-  if string.format("%016x", hash) == expected then return raw end
+  return AsterCompat.verified(owner, path, size, expected, path:sub(-4) == ".png" and "raw" or nil)
 end
 
 local function images(dir, manifest)
@@ -63,12 +56,22 @@ local function chrome(ops, dir)
   end
 end
 
+local function categoryList(ops, name, image)
+  local schema = "/gui/" .. name .. "/children/list/schema/"
+  add(ops, schema .. "selectedBG", image .. "?multiply=0f0")
+  add(ops, schema .. "unselectedBG", image .. "?multiply=888")
+  add(ops, schema .. "hoverBG", image .. "?brightness=35")
+  add(ops, schema .. "listTemplate/background/file", image .. "?multiply=888")
+  add(ops, schema .. "memberSize", {130,16})
+  add(ops, schema .. "listTemplate/label/position", {65,8})
+end
+
 local function bindings()
   local dir, target = old .. "bindings/", live .. "bindings/bindings.config"
-  local layout = bytes(base, target, 8773, "88071559c9eb4efa")
+  local layout = bytes(base, target, 8773, "6cd62f728b78566d")
   local original = bytes(source, dir .. "bindings.config.patch", 1941, "09cafc31ae86ef51")
   if not layout or not original or not bytes(source, dir .. "bindings.lua", 10281, "5b0a8704b5a8af5d")
-      or not bytes(base, live .. "bindings/bindings.lua", 10104, "bc8151d79a396dce")
+      or not bytes(base, live .. "bindings/bindings.lua", 11281, "8514938b0bb34c63")
       or not images(dir, {{"header",475,"d05973f856d6e33e"},{"body",2861,"12f3c942479d0adb"},{"footer",525,"b612e8c398263d0f"},
           {"bindname",201,"d973dab9eca4a030"},{"categoryback",201,"6f64a5872c0b9a40"},{"groupname",209,"60b40a1c0988f23e"},
           {"reset",157,"f8942e192b8bb2c4"}}) then return end
@@ -96,12 +99,7 @@ local function bindings()
   end
   add(ops, "/gui/gameActionsLabel/position", {24,17})
   add(ops, "/gui/savePolicy/position", {217,17})
-  local schema = "/gui/categories/children/list/schema/"
-  for state, directive in pairs({selectedBG="?multiply=0f0",unselectedBG="?multiply=888",hoverBG="?brightness=35"}) do
-    add(ops, schema .. state, dir .. "categoryback.png" .. directive)
-  end
-  add(ops, schema .. "memberSize", {130,16})
-  add(ops, schema .. "listTemplate/label/position", {65,8})
+  categoryList(ops, "categories", dir .. "categoryback.png")
   add(ops, "/groupRow/file", dir .. "groupname.png")
   add(ops, "/actionRow/children/background/file", dir .. "bindname.png")
   for _, state in ipairs({"base","hover","pressed"}) do
@@ -116,26 +114,29 @@ end
 
 local function shaders()
   local dir, target = old .. "shaders/", live .. "shaders/shaders.config"
-  local layout = bytes(base, target, 5945, "e5c2f8bcd945919b")
-  local script = bytes(base, live .. "shaders/shaders.lua", 10227, "90f4b514df5a43d4")
+  local layout = bytes(base, target, 5905, "d5f6a084d328dc94")
+  local script = bytes(base, live .. "shaders/shaders.lua", 9671, "13fc250e515fc7c0")
   local original = bytes(source, dir .. "shaders.config.patch", 1915, "1e139e999fb1bc6c")
   if not layout or not script or not original or not bytes(source, dir .. "shaders.lua", 10389, "7f63d39437ba6328")
       or not images(dir, {{"header",475,"d05973f856d6e33e"},{"body",2861,"12f3c942479d0adb"},{"footer",525,"b612e8c398263d0f"},
         {"groupback",201,"6f64a5872c0b9a40"},{"optionname",201,"d973dab9eca4a030"},{"select",156,"0a584134133ea219"}}) then return end
-  -- Only port OpenUI's presentation. Keep signed slider ranges, group toggles
-  -- and the no-shaders state from the current editor.
-  local n, hover, banner
-  script, n = script:gsub('local PATH = "/interface/asterbound/shaders/"', 'local PATH = "' .. dir .. '"')
-  script, hover = script:gsub("%?brightness=%-25", "?brightness=50")
-  script, banner = script:gsub('(bannerOptions:drawText%([^\n]-}, )16%)', '%18)')
-  if n ~= 1 or hover ~= 2 or banner ~= 1 then return end
-  local ops = sb.parseJson(original)
+  -- The current editor builds both the banner and the option rows at runtime.
+  -- Only reskin their backgrounds; OpenUI has no art for the new controls.
+  script = AsterCompat.replaceExact(script, 'PATH .. "tab.png"', '"' .. dir .. 'optionname.png"', 2)
+  if not script then return end
+  local ops, title = jarray(), {type="label", hAnchor="mid", fontSize=16}
+  local parsed = sb.parseJson(original)
+  ---@cast parsed any[]
+  for _, op in ipairs(parsed) do
+    if op.path == "/gui/title/position" then title.position = op.value
+    elseif op.path == "/gui/title/value" then title.value = op.value
+    elseif op.path ~= "/gui/banner/rect" then ops[#ops + 1] = op end
+  end
+  add(ops, "/gui/title", title)
   chrome(ops, dir)
-  add(ops, "/gui/noShadersMessage/position", {38,96})
-  local schema = "/gui/groups/children/list/schema/"
-  add(ops, schema .. "selectedBG", dir .. "groupback.png?multiply=0f0")
-  add(ops, schema .. "unselectedBG", dir .. "groupback.png?multiply=222")
-  add(ops, schema .. "listTemplate/background/file", dir .. "groupback.png?multiply=222")
+  add(ops, "/gui/close/pressed", options .. "bigbuttonlonghover.png")
+  add(ops, "/gui/noShadersMessage/position", {88,136})
+  categoryList(ops, "groups", dir .. "groupback.png")
   ops[#ops + 1] = {op="replace",path="/scripts/0",value=private .. "shaders.lua"}
   assets.add(private .. "shaders.lua", script)
   attach("shaders", target, sb.parseJson(layout), ops)
@@ -143,36 +144,55 @@ end
 
 local function voice()
   local dir, dest = old .. "voicechat/", live .. "voicechat/"
-  local layout = bytes(base, dest .. "voicechat.config", 5523, "6a49a854d51533c8")
+  local layout = bytes(base, dest .. "voicechat.config", 7430, "a375628e9fe3b480")
+  local current = bytes(base, dest .. "voicechat.lua", 8686, "126bc26a2b8ed76b")
   local locale = bytes(base, dest .. "locale.json", 341, "ed47bbbd5ecf94f1")
   local original = bytes(source, dir .. "voicechat.config.patch", 5411, "e59ba790f3c974ee")
   local words = bytes(source, dir .. "locale.json.patch", 790, "f5675bb5dfa7015b")
   local script = bytes(source, dir .. "voicechat.lua", 8175, "1983e0c2c05fdce7")
-  if not layout or not locale or not original or not words or not script or not bytes(base, dest .. "voicechat.lua", 8122, "171c7ada1d0d3cc8")
+  if not layout or not current or not locale or not original or not words or not script
       or not images(dir, {{"header",366,"4b63adb4676dde85"},{"body",886,"947ef2197ac086d4"},{"footer",333,"92abb2e48d029919"},
         {"device",153,"6b4ebeb373f8c8f7"},{"deviceback",160,"1c79ec33ba7b71f1"}}) then return end
-  -- The authored script handles the 125px-wide meters. Point it at the real
-  -- locale/layout and remove the three image updates for widgets the theme removes.
-  local n
-  script, n = script:gsub('local PATH = "/interface/opensb/voicechat/"', 'local PATH = "' .. dest .. '"')
-  if n ~= 1 then return end
-  -- Format only the two meter captions; stored volume and dB stay untouched.
-  script, n = script:gsub('fmt%("%^shadow;%%s%%%%",', function() return 'fmt("^shadow;%.1f%%",' end)
-  if n ~= 1 then return end
-  script, n = script:gsub('fmt%("%^shadow;%%s dB",', function() return 'fmt("^shadow;%.1f dB",' end)
-  if n ~= 1 then return end
+  -- Keep the theme's 125px meters and the live editor's reset controls.
+  local reset = current:match("\n(function resetVoiceControl%(name%).-\nend)\n")
+  if not reset then return end
+  for _, edit in ipairs({
+    {'local PATH = "' .. dir .. '"', 'local PATH = "' .. dest .. '"'},
+    {'fmt("^shadow;%s%%",', 'fmt("^shadow;%.1f%%",'},
+    {'fmt("^shadow;%s dB",', 'fmt("^shadow;%.1f dB",'}
+  }) do
+    script = AsterCompat.replaceExact(script, edit[1], edit[2], 1)
+    if not script then return end
+  end
+  local removed = {}
   for _, widget in ipairs({"enableVoiceToggleBack","pushToTalkBack","voiceActivityBack"}) do
+    local n
     script, n = script:gsub('\twidget%.setImage%("' .. widget .. '",[^\n]*\n', '')
     if n ~= 1 then return end
+    removed["/gui/" .. widget] = true
   end
-  local ops = sb.parseJson(original)
-  chrome(ops, dir)
+  script = script .. "\n" .. reset .. "\n"
+  local ops = jarray()
   local schema = "/gui/devices/children/list/schema/"
-  add(ops, schema .. "unselectedBG", dir .. "deviceback.png?multiply=222")
-  add(ops, schema .. "listTemplate/background/file", dir .. "deviceback.png?multiply=222")
-  local button = schema .. "listTemplate/button/"
-  for k, v in pairs(sb.parseJson(layout).gui.devices.children.list.schema.listTemplate.button) do
-    if type(v) == "string" and v:sub(1,#dest) == dest then add(ops, button .. k, dir .. v:sub(#dest + 1)) end
+  local parsed = sb.parseJson(original)
+  ---@cast parsed any[]
+  for _, op in ipairs(parsed) do
+    if not removed[op.path] then
+      op.path = op.path:gsub("/press$", "/pressed")
+      if op.path == schema .. "selectedBG" or op.path == "/gui/close/caption" then op.op = "add" end
+      ops[#ops + 1] = op
+    end
+  end
+  chrome(ops, dir)
+  add(ops, "/gui/close/pressed", options .. "bigbuttonlonghover.png")
+  for i, name in ipairs({"resetInput", "resetOutput", "resetThreshold"}) do
+    add(ops, "/gui/" .. name .. "/position", {211, 148 - (i - 1) * 15})
+  end
+  local background = dir .. "deviceback.png?multiply=222"
+  add(ops, schema .. "unselectedBG", background)
+  add(ops, schema .. "listTemplate/background", {type="image", file=background, position={0,0}, zlevel=-1})
+  for _, state in ipairs({"base","hover","pressed"}) do
+    add(ops, schema .. "listTemplate/button/" .. state, dir .. "device.png")
   end
   ops[#ops + 1] = {op="replace",path="/scripts/0",value=private .. "voice.lua"}
   assets.add(private .. "voice.lua", script)
@@ -191,7 +211,7 @@ end
 
 local function vanilla(path, size, hash)
   local owner = assets.origin(path)
-  local meta = owner and assets.sourceMetadata(owner)
+  local meta = AsterCompat.metadata[owner]
   return meta and meta.name == "base" and bytes(owner, path, size, hash)
 end
 
@@ -228,7 +248,7 @@ local function graphicsMenu()
   local target = "/interface/windowconfig/graphicsmenu.config"
   local original = bytes(source, target .. ".patch", 8402, "0c342d67b125951e", true)
   if not original or not vanilla(target, 6730, "2d2955a2eed5bf53")
-      or not bytes(base, target .. ".patch.lua", 4628, "0094aa38b920704e", true)
+      or not bytes(base, target .. ".patch.lua", 4199, "ac6b4c0d4d796a89", true)
       or not images("/interface/graphicsmenu/", {{"body_improved_ui",1246,"95596d84f55a2fcf"},
           {"header",366,"4b63adb4676dde85"},{"footer",333,"92abb2e48d029919"}}) then return end
   -- The native output column has no equivalent in the old skin. Keep the
@@ -259,8 +279,15 @@ local function graphicsMenu()
     add(ops, "/paneLayout/" .. row .. "Slider/position", {266,y-4})
     add(ops, "/paneLayout/" .. row .. "ValueLabel/position", {420,y-4})
   end
-  add(ops, "/paneLayout/vsyncCheckbox/position", {274,67})
-  add(ops, "/paneLayout/vsyncLabel/position", {287,67})
+  -- Use the free cell beside Hardware Cursor for VSync. The two surface
+  -- toggles share the row between the lowest output slider and its status.
+  add(ops, "/paneLayout/vsyncCheckbox/position", {119,68})
+  add(ops, "/paneLayout/vsyncLabel/position", {131,68})
+  for i, toggle in ipairs({"enhancedLighting", "waterEffects"}) do
+    local x = 262 + (i - 1) * 98
+    add(ops, "/paneLayout/" .. toggle .. "Checkbox/position", {x,67})
+    add(ops, "/paneLayout/" .. toggle .. "Label/position", {x+12,67})
+  end
   add(ops, "/paneLayout/renderOutputStatusLabel/position", {354,52})
   assets.add(private .. "graphics-body.png", wide)
   replaceMenu(target, "graphics", ops)

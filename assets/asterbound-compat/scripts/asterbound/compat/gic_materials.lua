@@ -1,20 +1,17 @@
 -- Galaxy in Conflict 2754886445 v4.3.2a declares the material bridge, but
 -- the item definitions come from optional GiC: Otherworlds 3731148374.
 local source
-local unknownOtherworlds
-for _, path in ipairs(assets.sourcePaths()) do
-  local metadata = assets.sourceMetadata(path)
-  if metadata then
-    if metadata.name == "Galaxy_in_Conflict" and metadata.version == "v4.3.2a"
-        and metadata.steamContentId == "2754886445" then
-      source = path
-    elseif metadata.name == "GiC_Otherworlds" and metadata.version ~= "1.0.2" then
-      -- A different release may have moved definitions. Do not infer absence.
-      unknownOtherworlds = true
-    end
+for _, path in ipairs(AsterCompat.sources.Galaxy_in_Conflict or {}) do
+  local metadata = AsterCompat.metadata[path]
+  if metadata.version == "v4.3.2a" and metadata.steamContentId == "2754886445" then
+    source = path
   end
 end
-if not source or unknownOtherworlds then return end
+if not source then return end
+for _, path in ipairs(AsterCompat.sources.GiC_Otherworlds or {}) do
+  -- A different release may have moved definitions. Do not infer absence.
+  if AsterCompat.metadata[path].version ~= "1.0.2" then return end
+end
 
 -- Complete normalized byte count and FNV-1a/64 for each authored .recipe.
 -- Material rows list the core GIC material, then the reverse and forward hashes.
@@ -83,13 +80,7 @@ end
 
 local function known(path, size, expected)
   if assets.origin(path) ~= source then return end
-  local bytes = assets.sourceBytes(source, path):gsub("\r\n", "\n")
-  if #bytes ~= size then return end
-  local fingerprint = 0xcbf29ce484222325
-  for i = 1, #bytes do
-    fingerprint = (fingerprint ~ bytes:byte(i)) * 0x100000001b3
-  end
-  if fingerprint == expected then return bytes end
+  return AsterCompat.verified(source, path, size, expected)
 end
 
 local disabled = 0

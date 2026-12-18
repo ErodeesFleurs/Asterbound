@@ -1,57 +1,14 @@
--- Russian translation patches hide price labels with "fontSize": 0,
--- RPG_Growth and the Arcana-family tooltip/itemdescription layouts used
--- fractional label sizes, and Compact Crafting hides its crafting row labels
--- the same way. Asterbound requires positive integer label font sizes. Repair
--- only the exact published providers after verifying their complete source
--- bytes; leave unknown or later content untouched.
+-- Legacy layouts used zero-sized price and crafting labels to hide them.
+-- Change only the pinned patch slots, preserving adjacent translations.
 
-local sources = {}
-for _, source in ipairs(assets.sourcePaths()) do
-  local metadata = assets.sourceMetadata(source)
-  if metadata then sources[#sources + 1] = {source = source, metadata = metadata} end
-end
-
-local function fingerprint(bytes)
-  local hash = 0xcbf29ce484222325
-  for i = 1, #bytes do
-    hash = (hash ~ bytes:byte(i)) * 0x100000001b3
-  end
-  return string.format("%016x", hash)
-end
-
+local replaceCount = AsterCompat.replaceExact
 local function replaceOnce(bytes, before, after)
-  local first = bytes:find(before, 1, true)
-  if not first then return end
-  if bytes:find(before, first + #before, true) then return end
-  return bytes:sub(1, first - 1) .. after .. bytes:sub(first + #before)
-end
-
-local function replaceCount(bytes, before, after, expected)
-  local count = 0
-  local result = bytes
-  local start = 1
-  while true do
-    local first = result:find(before, start, true)
-    if not first then break end
-    count = count + 1
-    if count > expected then return end
-    result = result:sub(1, first - 1) .. after .. result:sub(first + #before)
-    start = first + #after
-  end
-  if count ~= expected then return end
-  return result
+  return replaceCount(bytes, before, after, 1)
 end
 
 local function verified(source, path, size, expected)
-  local ok, bytes = pcall(assets.sourceBytes, source, path)
-  if not ok then return end
-  local crlf = bytes:find("\r\n", 1, true) ~= nil
-  local normalized = bytes:gsub("\r\n", "\n")
-  if #normalized ~= size or fingerprint(normalized) ~= expected then
-    sb.logWarn("[Asterbound Compatibility] Legacy UI source changed; left intact: %s", path)
-    return
-  end
-  return normalized, crlf
+  local bytes, raw = AsterCompat.verified(source, path, size, expected)
+  return bytes, bytes ~= raw
 end
 
 local installed = 0
@@ -70,10 +27,8 @@ local function publishPatch(source, path, target, bytes, crlf)
 end
 
 local function repairPricePatches(name, version, files)
-  for _, entry in ipairs(sources) do
-    local metadata = entry.metadata
-    if metadata.name == name and metadata.version == version then
-      local source = entry.source
+  for _, source in ipairs(AsterCompat.sources[name] or {}) do
+    if AsterCompat.metadata[source].version == version then
       for _, row in ipairs(files) do
         local path = row[1]
         local bytes, crlf = verified(source, path, row[2], row[3])
@@ -256,10 +211,8 @@ local compactCraftingPatches = {
 }
 
 local function repairCompactCraftingPatches()
-  for _, entry in ipairs(sources) do
-    local metadata = entry.metadata
-    if metadata.name == "XRC_COMPACTCRAFTING" and metadata.version == "5" then
-      local source = entry.source
+  for _, source in ipairs(AsterCompat.sources.XRC_COMPACTCRAFTING or {}) do
+    if AsterCompat.metadata[source].version == "5" then
       for _, group in ipairs(compactCraftingPatches) do
         for _, path in ipairs(group.paths) do
           local bytes, crlf = verified(source, path, group.size, group.hash)
@@ -287,18 +240,17 @@ local function repairCompactCraftingPatches()
 end
 repairCompactCraftingPatches()
 
-for _, entry in ipairs(sources) do
-  local metadata = entry.metadata
-  if metadata.name == "RUS_Starbound_MrHimera" and metadata.version == "1.3.7.4.5" then
+for _, source in ipairs(AsterCompat.sources.RUS_Starbound_MrHimera or {}) do
+  if AsterCompat.metadata[source].version == "1.3.7.4.5" then
     local path = "/interface/windowconfig/editbookmark.config.patch"
-    local bytes, crlf = verified(entry.source, path, 1041, "b7f012f598403b74")
+    local bytes, crlf = verified(source, path, 1041, "b7f012f598403b74")
     if bytes then
       local repaired = replaceOnce(bytes, '"value": 0', '"value": false')
       repaired = repaired and replaceOnce(repaired,
         '"path": "/paneLayout/lblTitle/fontSize",\n    "op": "replace"',
         '"path": "/paneLayout/lblTitle/visible",\n    "op": "add"')
       if repaired then
-        publishPatch(entry.source, path, path:sub(1, -7), repaired, crlf)
+        publishPatch(source, path, path:sub(1, -7), repaired, crlf)
       else
         sb.logWarn(
             "[Asterbound Compatibility] Legacy UI repair site changed; left intact: %s",
@@ -307,132 +259,6 @@ for _, entry in ipairs(sources) do
     end
   end
 end
-
-local function repairConfig(path, name, version, size, expected, before, after)
-  local source = assets.origin(path)
-  local metadata = source and assets.sourceMetadata(source)
-  if not metadata or metadata.name ~= name or metadata.version ~= version then return end
-  local bytes, crlf = verified(source, path, size, expected)
-  if not bytes then return end
-  local repaired = replaceOnce(bytes, before, after)
-  if not repaired then
-    sb.logWarn(
-        "[Asterbound Compatibility] Legacy UI repair site changed; left intact: %s", path)
-    return
-  end
-  if crlf then repaired = repaired:gsub("\n", "\r\n") end
-  assets.add(path, repaired)
-  installed = installed + 1
-end
-
-local rpgGrowth = "RPG_Growth"
-local rpgVersion = "2.01HF"
-repairConfig("/interface/RPGskillbook/RPGskillbook.config", rpgGrowth, rpgVersion,
-             116919, "8ad22b588f1e516b", '"fontSize" : 6.9', '"fontSize" : 6')
-repairConfig("/interface/itemdescriptions/ivrpg_weapon.itemdescription", rpgGrowth, rpgVersion,
-             1345, "f90aa4fec1c5ad10", '"fontSize" : 4.5', '"fontSize" : 4')
-repairConfig("/interface/itemdescriptions/ivrpgjewelry.itemdescription", rpgGrowth, rpgVersion,
-             1206, "720d252c48432935", '"fontSize" : 6.5', '"fontSize" : 6')
-repairConfig("/interface/itemdescriptions/ivrpgweapon.itemdescription", rpgGrowth, rpgVersion,
-             1206, "720d252c48432935", '"fontSize" : 6.5', '"fontSize" : 6')
-
-local fractionalFontSizes = {
-  ["7.2"] = "7",
-  ["6.8"] = "6",
-  ["6.0"] = "6",
-  ["4.0"] = "4",
-}
-
-local function repairFractionalFontSizes(name, version, files)
-  for _, row in ipairs(files) do
-    local path, size, expected, edits = row[1], row[2], row[3], row[4]
-    local source = assets.origin(path)
-    local metadata = source and assets.sourceMetadata(source)
-    if metadata and metadata.name == name and metadata.version == version then
-      local bytes, crlf = verified(source, path, size, expected)
-      if bytes then
-        local repaired = bytes
-        for _, edit in ipairs(edits) do
-          local after = fractionalFontSizes[edit[1]]
-          if not after then
-            repaired = nil
-            break
-          end
-          repaired = replaceCount(repaired, '"fontSize" : ' .. edit[1],
-                                  '"fontSize" : ' .. after, edit[2])
-          if not repaired then break end
-        end
-        if repaired and repaired:find('"fontSize" : %d+%..') then repaired = nil end
-        if repaired then
-          if crlf then repaired = repaired:gsub("\n", "\r\n") end
-          assets.add(path, repaired)
-          installed = installed + 1
-        else
-          sb.logWarn(
-              "[Asterbound Compatibility] Legacy UI repair site changed; left intact: %s",
-              path)
-        end
-      end
-    end
-  end
-end
-
-local arcanaFractionalFontFiles = {
-  {"/interface/itemdescriptions/arcana_armorbig.itemdescription", 2122, "17bee01a73c6019a", {{"7.2", 2}}},
-  {"/interface/itemdescriptions/arcana_base_generic.itemdescription", 1203, "0cf250dc11003c94", {{"7.2", 1}}},
-  {"/interface/itemdescriptions/arcana_baseaugment.itemdescription", 1748, "a87f5003959bc211", {{"7.2", 3}, {"4.0", 1}}},
-  {"/interface/itemdescriptions/arcana_blastrifle.itemdescription", 3549, "882a3adb1de1356d", {{"7.2", 10}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/arcana_blueprint.itemdescription", 1661, "8b00e7b14b82894b", {{"7.2", 3}}},
-  {"/interface/itemdescriptions/arcana_bow.itemdescription", 5137, "f065bc39250dfa89", {{"7.2", 16}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/arcana_food.itemdescription", 1386, "28f0f735c0766725", {{"7.2", 3}}},
-  {"/interface/itemdescriptions/arcana_gun.itemdescription", 4573, "7a522b2b480a5f4f", {{"7.2", 14}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/arcana_gun_exousia.itemdescription", 4573, "7a522b2b480a5f4f", {{"7.2", 14}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/arcana_shield.itemdescription", 3129, "2fa9381e5c9dc984", {{"7.2", 8}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/arcana_staff.itemdescription", 3304, "507f9d2553e57c84", {{"7.2", 6}, {"6.0", 2}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/arcana_sword.itemdescription", 4052, "72f96c925c205c78", {{"7.2", 12}, {"4.0", 2}}},
-  {"/interface/tooltips/arcana_armorbig.tooltip", 1717, "1d95f07a0eba6eb8", {{"7.2", 2}}},
-  {"/interface/tooltips/arcana_base_generic.tooltip", 965, "7c5d0433a64d578d", {{"7.2", 1}}},
-  {"/interface/tooltips/arcana_base_item.tooltip", 945, "56e646df1c164fa4", {{"7.2", 1}}},
-  {"/interface/tooltips/arcana_blastrifle.tooltip", 1971, "5e520ece5c9e824e", {{"7.2", 7}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_bow.tooltip", 2584, "9e3253addfc4390b", {{"7.2", 11}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_food.tooltip", 1146, "704a9495841fc820", {{"7.2", 2}}},
-  {"/interface/tooltips/arcana_gun.tooltip", 3653, "1df3f6da753f3f68", {{"7.2", 13}, {"6.8", 3}, {"6.0", 2}}},
-  {"/interface/tooltips/arcana_gun_exousia.tooltip", 3865, "e610dac7f55abb2b", {{"7.2", 15}, {"6.8", 1}, {"6.0", 2}}},
-  {"/interface/tooltips/arcana_manu_gun.tooltip", 3297, "e7e6f3e55743a3a0", {{"7.2", 15}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_manu_gun_syntek.tooltip", 3304, "5f50d9a47196dca5", {{"7.2", 15}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_relic.tooltip", 1106, "3c95619f4a15ffff", {{"7.2", 2}}},
-  {"/interface/tooltips/arcana_seed.tooltip", 966, "7af960914a55cd81", {{"7.2", 1}}},
-  {"/interface/tooltips/arcana_shield.tooltip", 1966, "ba699a4809c0613d", {{"7.2", 7}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_spell_fire.tooltip", 1882, "469828de3a29cd47", {{"7.2", 7}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_spell_ice.tooltip", 1880, "65e7f1acc243147b", {{"7.2", 7}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_staff.tooltip", 2262, "d5cf501cc7dbfd4a", {{"7.2", 9}, {"6.8", 1}}},
-  {"/interface/tooltips/arcana_sword.tooltip", 3324, "b452ae36ff1afda4", {{"7.2", 11}, {"6.8", 3}, {"6.0", 2}}},
-}
-
-local nsiArcanaFractionalFontFiles = {
-  {"/interface/itemdescriptions/library_machine_staff.itemdescription", 3074, "2a1e80c6b4e04179", {{"7.2", 9}, {"6.0", 1}}},
-  {"/interface/itemdescriptions/library_star_timeless_weapon.itemdescription", 3074, "2a1e80c6b4e04179", {{"7.2", 9}, {"6.0", 1}}},
-  {"/interface/itemdescriptions/misc_golem_weapon.itemdescription", 3074, "2a1e80c6b4e04179", {{"7.2", 9}, {"6.0", 1}}},
-  {"/interface/itemdescriptions/northsea_bow.itemdescription", 5137, "f065bc39250dfa89", {{"7.2", 16}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/northsea_staff.itemdescription", 3304, "507f9d2553e57c84", {{"7.2", 6}, {"6.0", 2}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/northsea_weapon.itemdescription", 4572, "ce0a53b13d5ec5ff", {{"7.2", 14}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/northsea_weapon_t13.itemdescription", 3304, "507f9d2553e57c84", {{"7.2", 6}, {"6.0", 2}, {"4.0", 2}}},
-  {"/interface/itemdescriptions/yj_weapon.itemdescription", 3074, "2a1e80c6b4e04179", {{"7.2", 9}, {"6.0", 1}}},
-  {"/interface/tooltips/arcana_northsea_other.tooltip", 1192, "b289974ae624a8cc", {{"7.2", 3}}},
-  {"/interface/tooltips/library_machine_staff.tooltip", 2580, "30886e8770a52dd2", {{"7.2", 10}, {"6.8", 1}}},
-  {"/interface/tooltips/library_star_timeless_weapon.tooltip", 3210, "9b4d5a68550bed04", {{"7.2", 14}, {"6.8", 1}}},
-  {"/interface/tooltips/misc_golem_weapon.tooltip", 3166, "65b3f7fec736b05c", {{"7.2", 14}, {"6.8", 1}}},
-  {"/interface/tooltips/northsea_bow.tooltip", 2761, "2078ebb685d7368b", {{"7.2", 11}, {"6.8", 1}}},
-  {"/interface/tooltips/northsea_staff.tooltip", 2752, "1e7ad7686b120f6d", {{"7.2", 11}, {"6.8", 1}}},
-  {"/interface/tooltips/northsea_weapon.tooltip", 3955, "55d2d641510581d7", {{"7.2", 15}, {"6.8", 3}, {"6.0", 2}}},
-  {"/interface/tooltips/northsea_weapon_other.tooltip", 1658, "b0f2aad15e654efc", {{"7.2", 5}}},
-  {"/interface/tooltips/northsea_weapon_other_t13.tooltip", 1665, "de5de5a92791dbe5", {{"7.2", 5}}},
-  {"/interface/tooltips/northsea_weapon_t13.tooltip", 2545, "fac891d28bc7f12d", {{"7.2", 11}}},
-  {"/interface/tooltips/yj_weapon.tooltip", 3134, "019a35c692fc699c", {{"7.2", 14}, {"6.8", 1}}},
-}
-
-repairFractionalFontSizes("Arcana", "1.4.2.10", arcanaFractionalFontFiles)
-repairFractionalFontSizes("NSIArcanaAddon", "2.0", nsiArcanaFractionalFontFiles)
 
 if installed > 0 then
   sb.logInfo("[Asterbound Compatibility] Repaired %s legacy UI sources", installed)
