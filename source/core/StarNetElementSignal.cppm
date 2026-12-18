@@ -20,6 +20,10 @@ class NetElementSignal : public NetElement {
 public:
     NetElementSignal(std::size_t maxSignalQueue = 32);
 
+    DeltaTracking delta_tracking() const noexcept override {
+        return DeltaTracking::Field;
+    }
+
     void init_net_version(std::optional<std::reference_wrapper<NetElementVersion const>> version =
                               std::nullopt) override;
 
@@ -175,7 +179,7 @@ template <typename Signal>
 void NetElementSignal<Signal>::send(Signal signal) {
     if (maxSignalQueue_ == 0)
         return;
-    signals_.emplace_back(netVersion_ ? netVersion_->get().current() : 0, std::move(signal));
+    signals_.emplace_back(mark_net_update(netVersion_), std::move(signal));
     if (signals_.size() > maxSignalQueue_)
         signals_.pop_front();
     unreadCount_ = std::min(unreadCount_ + 1, signals_.size());

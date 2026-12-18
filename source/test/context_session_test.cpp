@@ -68,6 +68,10 @@ struct UniverseServerPersistenceTestAccess {
         std::shared_lock lock(server.clientsLock_);
         return server.clients_.value(id);
     }
+    static auto receive_batch(UniverseServer& server, ConnectionId id,
+                              std::shared_ptr<ClientSubWorldPackets> packet) {
+        return server.packets_received_(*server.connectionServer_, id, {std::move(packet)});
+    }
     static auto trigger_world(UniverseServer& server, WorldId const& id) {
         std::lock_guard mainLock(server.mainLock_);
         std::shared_lock clientsLock(server.clientsLock_);
@@ -146,8 +150,8 @@ struct LocalContextPeer {
 };
 
 std::expected<LocalContextPeer, StarException>
-connect_local_peer(UniverseServer& server, Uuid const& uuid,
-                   String playerName = "Persistence Test") {
+connect_local_peer(UniverseServer& server, Uuid const& uuid, String playerName = "Persistence Test",
+                   bool echoMainWorldBatch = false) {
     auto [serverSocket, clientSocket] = LocalPacketSocket::open_pair();
     UniverseConnection wire(std::move(clientSocket));
     auto accepted =
@@ -182,11 +186,17 @@ connect_local_peer(UniverseServer& server, Uuid const& uuid,
     auto allowed = as<ProtocolResponsePacket>(*response);
     if (!allowed || !allowed->allowed)
         return std::unexpected(StarException("Local context protocol rejected"));
-    response = exchange(
-        std::make_shared<ClientConnectPacket>(ByteArray{}, true, uuid, std::move(playerName),
-                                              "human", WorldChunks{}, ShipUpgrades{}, true, "",
-                                              JsonObject{
-                                                  {"openProtocolVersion", OPEN_PROTOCOL_VERSION}}));
+    JsonObject info{{"openProtocolVersion", OPEN_PROTOCOL_VERSION}};
+    if (echoMainWorldBatch) {
+        auto offered = allowed->info.get_bool(MAIN_WORLD_BATCH_CAPABILITY, false);
+        if (!offered)
+            return std::unexpected(std::move(offered.error()));
+        if (*offered)
+            info.try_emplace(MAIN_WORLD_BATCH_CAPABILITY, true);
+    }
+    response = exchange(std::make_shared<ClientConnectPacket>(
+        ByteArray{}, true, uuid, std::move(playerName), "human", WorldChunks{}, ShipUpgrades{},
+        true, "", std::move(info)));
     if (!response)
         return std::unexpected(std::move(response.error()));
     if (auto registered = accepted.get(); !registered)
@@ -196,6 +206,76 @@ connect_local_peer(UniverseServer& server, Uuid const& uuid,
         return std::unexpected(StarException("Local context login rejected"));
     return LocalContextPeer{std::move(wire), success->clientId};
 }
+
+const GameTestRegistration MAIN_WORLD_BATCH(
+    "UniverseConnections", "MainWorldBatchRequiresEchoAndOwnedFlatUpdates", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto& root = fixture.root();
+        auto directory = File::temporary_directory(root.random());
+        ASSERT_TRUE(directory) << directory.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE(File::remove_all(*directory)); });
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
+        auto& server = **universe;
+        auto native = connect_local_peer(server, Uuid(root.random()), "Batch echo", true);
+        ASSERT_TRUE(native) << native.error().what();
+        auto id = native->id;
+        auto space = connection_entity_space(id);
+        ASSERT_TRUE(space);
+        auto update = std::make_shared<EntityUpdateSetPacket>(id);
+        update->deltas[space->first] = ByteArray::from_string("delta");
+        auto destroy = std::make_shared<EntityDestroyPacket>(space->first, ByteArray{}, false);
+        auto batch = std::make_shared<ClientSubWorldPackets>(
+            MAIN_CLIENT_WORLD_ID, List<std::shared_ptr<Packet>>{
+                                      std::make_shared<StepUpdatePacket>(1.0), update, destroy});
+        ASSERT_TRUE(can_batch_main_world_updates(id, batch->packets));
+        DataStreamBuffer wire;
+        ASSERT_TRUE(batch->write(wire));
+        DataStreamReader reader(wire.data().span());
+        ClientSubWorldPackets decoded;
+        ASSERT_TRUE(decoded.read(reader));
+        ASSERT_EQ(reader.at_end(), true);
+        ASSERT_TRUE(can_batch_main_world_updates(id, decoded.packets));
+        ASSERT_EQ(decoded.packets.size(), 3u);
+        EXPECT_EQ(decoded.packets.front()->type(), PacketType::StepUpdate);
+        EXPECT_EQ(decoded.packets[1]->type(), PacketType::EntityUpdateSet);
+        EXPECT_EQ(decoded.packets.back()->type(), PacketType::EntityDestroy);
+        ASSERT_TRUE(Access::receive_batch(
+            server, id, std::make_shared<ClientSubWorldPackets>(decoded.subWorldId,
+                                                               std::move(decoded.packets))));
+
+        // Attempt each violation on the real negotiated session. Rejection must
+        // precede any transfer of the otherwise valid prefix to the world.
+        auto reject = [&] {
+            auto received = Access::receive_batch(server, id, batch);
+            EXPECT_FALSE(received);
+            EXPECT_EQ(batch->packets.size(), 3u);
+        };
+        destroy->entityId = 1;
+        reject();
+        destroy->entityId = space->first;
+        update->forConnection = SERVER_CONNECTION_ID;
+        reject();
+        update->forConnection = id;
+        update->deltas[1] = ByteArray{};
+        reject();
+        update->deltas.erase(1);
+        batch->packets.back() =
+            std::make_shared<WorldClientStateUpdatePacket>(ByteArray(65536, 'a'));
+        reject();
+        batch->packets.back() = std::make_shared<ClientSubWorldPackets>();
+        reject();
+        batch->packets.back() = std::make_shared<ClientDisconnectRequestPacket>();
+        reject();
+
+        // The same numeric version without an echo must retain the old
+        // behavior: world ID zero is not an attached subworld.
+        auto peer = connect_local_peer(server, Uuid(root.random()), "No batch echo");
+        ASSERT_TRUE(peer) << peer.error().what();
+        EXPECT_TRUE(Access::receive_batch(server, peer->id, batch));
+        EXPECT_EQ(batch->packets.size(), 3u);
+    });
 
 const GameTestRegistration
     ONLINE_MAP("UniverseMap", "OnlineReloadRollbackAndServerPartition", [](GameTest& fixture) {

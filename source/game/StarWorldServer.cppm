@@ -102,6 +102,7 @@ using WorldServerException = StarError<WorldServerExceptionTag, StarException>;
 enum class WorldServerFidelity { Minimum, Low, Medium, High };
 extern std::expected<EnumMap<WorldServerFidelity>, StarException> const WORLD_SERVER_FIDELITY_NAMES;
 
+struct EntityCreatePacket;
 class WorldServer : public World {
 public:
     void query_type(TypeQuery& query) const noexcept override {
@@ -581,6 +582,12 @@ private:
             HashSet<ConnectionId> observers;
             std::weak_ptr<Changes> open;
         };
+        // Retain identities, never entities, between simulation steps.
+        struct Visibility {
+            std::optional<RectI> region;
+            std::uint64_t revision;
+            std::vector<EntityHandle> handles;
+        };
         struct ClientInfo {
             [[nodiscard]] static std::expected<std::shared_ptr<ClientInfo>, StarException>
             create(Root& root, ConnectionId clientId, InterpolationTracker const& tracker);
@@ -604,6 +611,7 @@ private:
 
             // All slave entities for which the player should be knowledgable about.
             HashMap<EntityId, std::uint64_t> clientSlavesNetVersion;
+            std::shared_ptr<Visibility const> visibility;
 
             // One reference per dirty sector and subscription epoch, not per edit.
             List<std::shared_ptr<Changes>> pendingChanges;
@@ -631,12 +639,21 @@ private:
             HashMap<Vec2I, Delta> tiles;
             HashMap<Vec2I, Delta> liquids;
             HashMap<std::pair<Vec2I, TileLayer>, Delta> damage;
-            HashMap<std::pair<Vec2I, Vec2I>, HashSet<std::shared_ptr<Entity>>> candidates;
-            HashMap<NetCompatibilityRules, HashMap<EntityId,
-                std::pair<std::shared_ptr<Packet>, std::uint64_t>>> creates;
+            SimulationBatches batches;
+            struct Candidates {
+                std::shared_ptr<Visibility const> visibility;
+                std::vector<std::shared_ptr<Entity>> live;
+            };
+            HashMap<std::pair<Vec2I, Vec2I>, Candidates> candidates;
+            HashMap<List<std::pair<Vec2I, Vec2I>>, Candidates> unions;
+            HashMap<
+                NetCompatibilityRules,
+                HashMap<EntityId, std::pair<std::shared_ptr<EntityCreatePacket>, std::uint64_t>>>
+                creates;
             using Cursor = std::pair<EntityId, std::uint64_t>;
-            HashMap<NetCompatibilityRules, HashMap<ConnectionId,
-                HashMap<List<Cursor>, std::shared_ptr<Packet>>>> updates;
+            HashMap<NetCompatibilityRules,
+                    HashMap<ConnectionId, HashMap<List<Cursor>, std::shared_ptr<Packet>>>>
+                updates;
             List<ConnectionId> forwarding;
             std::shared_ptr<Packet> step;
             HashMap<ServerTileSectorArray::Sector, std::shared_ptr<TileArrayUpdatePacket>> sectors;
@@ -989,10 +1006,10 @@ struct WorldReplayAccess {
             auto active = weather.active_weather();
             if (!active)
                 return std::unexpected(std::move(active.error()));
-            return Json(JsonObject{
-                {"active", *active ? Json(**active) : Json()},
-                {"intensity", Json(static_cast<double>(weather.weather_intensity()))},
-                {"wind", Json(static_cast<double>(weather.wind()))}});
+            return Json(
+                JsonObject{{"active", *active ? Json(**active) : Json()},
+                           {"intensity", Json(static_cast<double>(weather.weather_intensity()))},
+                           {"wind", Json(static_cast<double>(weather.wind()))}});
         };
         JsonObject result;
         for (auto const& [name, domain] : world.weatherDomains_) {

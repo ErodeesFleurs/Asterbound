@@ -26,6 +26,11 @@ class WorldServerThread;
 class SystemWorldServerThread;
 class Root;
 struct ClientContextUpdatePacket;
+struct Packet;
+
+// Both endpoints apply this to a complete tick, never to a reordered subset.
+[[nodiscard]] bool can_batch_main_world_updates(ConnectionId clientId,
+                                                std::span<std::shared_ptr<Packet> const> packets);
 
 template <typename Sink>
 concept context_update_sink =
@@ -204,6 +209,7 @@ private:
     StringSet const validShipSpecies_;
     bool const canBecomeAdmin_;
     bool serverDebug_ = false;
+    bool mainWorldBatch_ = false;
 
     mutable std::mutex mutex_;
     std::mutex storageMutex_;
@@ -243,4 +249,5 @@ export namespace Star {
 using ::Star::WorldServerThread;
 using ::Star::SystemWorldServerThread;
 using ::Star::ServerClientContext;
+using ::Star::can_batch_main_world_updates;
 }  // namespace Star

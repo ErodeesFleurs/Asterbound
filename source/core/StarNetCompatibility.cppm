@@ -8,6 +8,8 @@ namespace Star {
 inline constexpr VersionNumber OPEN_PROTOCOL_VERSION = 18;
 inline constexpr char STATUS_EFFECT_NAMES_CAPABILITY[] = "asterboundStatusEffectNames";
 inline constexpr char SUB_WORLD_RETIREMENT_CAPABILITY[] = "asterboundSubWorldRetirement";
+// Inbound framing only; it must not partition the world's replicated entity cache.
+inline constexpr char MAIN_WORLD_BATCH_CAPABILITY[] = "asterboundMainWorldBatch";
 
 inline constexpr VersionNumber ANY_VERSION = 0xFFFFFFFF;
 inline constexpr VersionNumber LEGACY_VERSION = 0;
@@ -85,6 +87,7 @@ export namespace Star {
 using ::Star::OPEN_PROTOCOL_VERSION;
 using ::Star::STATUS_EFFECT_NAMES_CAPABILITY;
 using ::Star::SUB_WORLD_RETIREMENT_CAPABILITY;
+using ::Star::MAIN_WORLD_BATCH_CAPABILITY;
 using ::Star::ANY_VERSION;
 using ::Star::LEGACY_VERSION;
 using ::Star::NetCompatibilityRules;

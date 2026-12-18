@@ -21,6 +21,10 @@ public:
         return Star::type_name<NetElementSyncGroup>();
     }
 
+    DeltaTracking delta_tracking() const noexcept override {
+        return DeltaTracking::Untracked;
+    }
+
     [[nodiscard]] std::expected<void, StarException>
     enable_net_interpolation(float extrapolationHint = 0.0f) override;
     [[nodiscard]] std::expected<void, StarException> disable_net_interpolation() override;

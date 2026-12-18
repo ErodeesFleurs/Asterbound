@@ -37,7 +37,8 @@ import star.lua_components;
 import star.effect_emitter;
 
 import star.net_element_basic_fields;
-import star.net_element_system;
+import star.net_element_group;
+import star.net_element_top;
 
 import star.line;
 namespace Star {
@@ -230,7 +231,7 @@ private:
 
     List<std::tuple<GameTimer, bool, Json>> periodicActions_;
 
-    NetElementTopGroup netGroup_;
+    NetElementTop<NetElementGroup> netGroup_;
     std::shared_ptr<MovementController> movementController_;
     std::shared_ptr<EffectEmitter> effectEmitter_;
 

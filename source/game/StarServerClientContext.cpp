@@ -40,6 +40,51 @@ import star.world_storage;
 
 namespace Star {
 
+bool can_batch_main_world_updates(ConnectionId clientId,
+                                  std::span<std::shared_ptr<Packet> const> packets) {
+    // Bound the entire envelope well below a single transport frame. Charge
+    // worst-case VLQs rather than serializing every child twice.
+    if (packets.size() < 3 || packets.size() > 256)
+        return false;
+    std::size_t remaining = 64 * 1024 - sizeof(ClientSubWorldId) - sizeof(std::uint32_t);
+    auto charge = [&](std::size_t bytes) {
+        if (bytes > remaining)
+            return false;
+        remaining -= bytes;
+        return true;
+    };
+    for (auto const& packet : packets) {
+        // Child type, fixed fields and up to three ten-byte VLQs.
+        if (!charge(32) || packet->compression_mode() != PacketCompressionMode::Automatic)
+            return false;
+        if (is<StepUpdatePacket>(packet))
+            continue;
+        if (auto state = as_ref<WorldClientStateUpdatePacket>(*packet)) {
+            if (!charge(state->get().worldClientStateDelta.size()))
+                return false;
+        } else if (auto update = as_ref<EntityUpdateSetPacket>(*packet)) {
+            if (update->get().forConnection != clientId)
+                return false;
+            for (auto const& [id, delta] : update->get().deltas)
+                if (connection_for_entity(id) != clientId || !charge(20) || !charge(delta.size()))
+                    return false;
+        } else if (auto create = as_ref<EntityCreatePacket>(*packet)) {
+            if (connection_for_entity(create->get().entityId) != clientId ||
+                !charge(create->get().storeData.size()) ||
+                !charge(create->get().firstNetState.size()))
+                return false;
+        } else if (auto destroy = as_ref<EntityDestroyPacket>(*packet)) {
+            if (connection_for_entity(destroy->get().entityId) != clientId ||
+                !charge(destroy->get().finalNetState.size()))
+                return false;
+        } else {
+            // Never bypass universe dispatch or admit a nested envelope.
+            return false;
+        }
+    }
+    return true;
+}
+
 ServerClientContext::ServerClientContext(ConstructionToken, Root& root, ConnectionId clientId,
                                          std::optional<HostAddress> remoteAddress,
                                          NetCompatibilityRules netRules, Uuid playerUuid,

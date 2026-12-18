@@ -38,6 +38,10 @@ public:
     using ElementId = std::uint32_t;
     static ElementId const NULL_ELEMENT_ID = 0;
 
+    DeltaTracking delta_tracking() const noexcept override {
+        return DeltaTracking::Group;
+    }
+
     NetElementDynamicGroup()
     requires std::default_initializable<Element>
         : createElement_([]() -> std::expected<std::shared_ptr<Element>, StarException> {
@@ -325,7 +329,7 @@ void NetElementDynamicGroup<Element>::init_net_version(
 
     add_change_data_(Reset{});
     for (auto& pair : idMap_) {
-        pair.second->init_net_version(netVersion_);
+        bind_net_child(*pair.second, netVersion_);
         add_change_data_(Add{pair.first});
     }
 }
@@ -606,7 +610,7 @@ NetElementDynamicGroup<Element>::blank_net_delta(float interpolationTime) {
 
 template <dynamic_net_element Element>
 void NetElementDynamicGroup<Element>::add_change_data_(ElementChange change) {
-    changeData_.append(netVersion_ ? netVersion_->get().current() : 0, std::move(change));
+    changeData_.append(mark_net_update(netVersion_), std::move(change));
 }
 
 template <dynamic_net_element Element>
@@ -637,7 +641,7 @@ template <dynamic_net_element Element>
 NetElementDynamicGroup<Element>::ready_element_(std::shared_ptr<Element> const& element) {
     if (!element)
         return std::unexpected(IOException("Null dynamic net element"));
-    element->init_net_version(netVersion_);
+    bind_net_child(*element, netVersion_);
     if (interpolationEnabled_)
         return element->enable_net_interpolation(extrapolationHint_);
     return element->disable_net_interpolation();

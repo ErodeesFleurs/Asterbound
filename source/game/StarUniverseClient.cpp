@@ -181,6 +181,7 @@ import star.celestial_database;
 
 import star.player_storage;
 import star.client_context;
+import star.server_client_context;
 import star.statistics;
 import star.team_client;
 
@@ -350,6 +351,7 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
         VersionNumber peerVersion = LEGACY_VERSION;
         bool statusEffectNames = false;
         bool subWorldRetirement = false;
+        bool mainWorldBatch = false;
         bool legacyServer =
             forceLegacy || protocolResponse->compression_mode() != PacketCompressionMode::Enabled;
         auto socketResult = connection.packet_socket();
@@ -373,6 +375,10 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                 if (!retirement)
                     return std::unexpected(std::move(retirement.error()));
                 subWorldRetirement = *retirement;
+                auto batch = protocolResponse->info.get_bool(MAIN_WORLD_BATCH_CAPABILITY, false);
+                if (!batch)
+                    return std::unexpected(std::move(batch.error()));
+                mainWorldBatch = *batch && peerVersion >= 16;
                 auto compressionNameResult =
                     protocolResponse->info.get_string("compression", "None");
                 if (!compressionNameResult)
@@ -443,6 +449,13 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                 info.try_emplace(STATUS_EFFECT_NAMES_CAPABILITY, true);
             if (rules.supports_sub_world_retirement())
                 info.try_emplace(SUB_WORLD_RETIREMENT_CAPABILITY, true);
+            // Only streaming TCP frames each envelope separately. Other wire
+            // modes can coalesce it with an adjacent (possibly large) subworld.
+            auto tcp = as_ref<TcpPacketSocket>(socket);
+            mainWorldBatch = mainWorldBatch && (as_ref<LocalPacketSocket>(socket) ||
+                                                (tcp && tcp->get().compression_stream_enabled()));
+            if (mainWorldBatch)
+                info.try_emplace(MAIN_WORLD_BATCH_CAPABILITY, true);
             request->info = std::move(info);
         }
         auto operation8 = connection.push_single(std::move(request));
@@ -511,6 +524,7 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
             auto system = std::move(*systemResult);
             systemWorldClient_ = std::move(system);
             connection_ = std::move(connection);
+            mainWorldBatch_ = mainWorldBatch;
             auto operation15 =
                 root_.logger().info("UniverseClient: Joined {} server as client {}",
                                     legacyServer ? "Starbound" : "OpenStarbound-compatible",
@@ -780,9 +794,16 @@ std::expected<void, StarException> UniverseClient::update(float dt) {
                 return std::unexpected(std::move(operation51.error()));
         }
     }
-    auto operation52 = connection_->push(worldClient_->get_outgoing_packets());
-    if (!operation52)
-        return std::unexpected(std::move(operation52.error()));
+    auto worldPackets = worldClient_->get_outgoing_packets();
+    if (mainWorldBatch_ &&
+        can_batch_main_world_updates(clientContext_->connection_id(), worldPackets)) {
+        auto batch = std::make_shared<ClientSubWorldPackets>(MAIN_CLIENT_WORLD_ID,
+                                                             std::move(worldPackets));
+        if (auto sent = connection_->push_single(std::move(batch)); !sent)
+            return std::unexpected(std::move(sent.error()));
+    } else if (auto sent = connection_->push(std::move(worldPackets)); !sent) {
+        return std::unexpected(std::move(sent.error()));
+    }
     List<ClientSubWorldId> retiringSubWorlds;
     for (auto const& [id, slot] : subWorldSlots_) {
         if (slot.phase != SubWorldPhase::Started)
@@ -2825,6 +2846,7 @@ std::expected<void, StarException> UniverseClient::reset_(ContentSnapshot const&
     if (connection_)
         connection_->close();
     connection_.reset();
+    mainWorldBatch_ = false;
     std::unique_lock messageLocker(messageMutex_, std::defer_lock);
     lock_with_diagnostics(messageLocker);
     for (auto& message : universeMessages_) {

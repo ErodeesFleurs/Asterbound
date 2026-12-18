@@ -28,7 +28,7 @@ std::expected<void, StarException> NetElementGroup::add_net_element(NetElement& 
             [&element](GroupEntry const& p) { return &p.first.get() == &element; })));
     }
 
-    element.init_net_version(version_);
+    bind_net_child(element, version_);
     if (interpolationEnabled_ && propagateInterpolation) {
         auto result = element.enable_net_interpolation(extrapolationHint_);
         if (!result)
@@ -46,7 +46,7 @@ void NetElementGroup::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
     version_ = version;
     for (auto& p : elements_)
-        p.first.get().init_net_version(version_);
+        bind_net_child(p.first.get(), version_);
 }
 
 std::expected<void, StarException> NetElementGroup::net_store(DataStream& ds,
@@ -118,7 +118,7 @@ std::expected<void, StarException> NetElementGroup::tick_net_interpolation(float
 std::expected<bool, StarException>
 NetElementGroup::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
                                  NetCompatibilityRules rules) const {
-    if (!check_with_rules(rules))
+    if (!check_with_rules(rules) || (version_ && !version_->get().delta_mask(fromVersion)))
         return false;
 
     auto entries = visible_bounds_(rules);
@@ -135,6 +135,9 @@ NetElementGroup::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
         if (!element.check_with_rules(rules))
             continue;
         ++index;
+        // A preceding codec can publish another field during this traversal.
+        if (version_ && !(version_->get().delta_mask(fromVersion) & element.delta_mask()))
+            continue;
 
         auto written = element.write_net_delta(buffer_, fromVersion, rules);
         if (!written) {

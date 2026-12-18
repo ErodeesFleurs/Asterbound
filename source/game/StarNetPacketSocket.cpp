@@ -2,6 +2,7 @@ import std;
 import star.performance;
 import star.algorithm;
 import star.byte_array;
+import star.casting;
 import star.compression;
 import star.data_stream;
 import star.data_stream_devices;
@@ -33,32 +34,46 @@ using PacketList = List<std::shared_ptr<Packet>>;
 
 enum class PacketGrouping { Single, Type, TypeAndCompression };
 
-struct PacketGroup {
-    PacketType type;
-    PacketCompressionMode compressionMode;
-};
+std::expected<PreparedPacketBatch::Group, StarException>
+encode_packet_group(PacketList::const_iterator& next, PacketList::const_iterator end,
+                    PacketGrouping grouping, NetCompatibilityRules rules) {
+    PreparedPacketBatch::Group group;
+    group.type = (*next)->type();
+    group.compressionMode = grouping == PacketGrouping::TypeAndCompression
+                                ? (*next)->compression_mode()
+                                : PacketCompressionMode::Disabled;
+    auto joins = [&](auto it) {
+        return grouping != PacketGrouping::Single && it != end && (*it)->type() == group.type &&
+               (grouping != PacketGrouping::TypeAndCompression ||
+                (*it)->compression_mode() == group.compressionMode);
+    };
 
-std::expected<PacketGroup, StarException> encode_packet_group(PacketList::const_iterator& next,
-                                                              PacketList::const_iterator end,
-                                                              PacketGrouping grouping,
-                                                              DataStreamBuffer& payload) {
-    payload.clear();
-    PacketGroup group{(*next)->type(), grouping == PacketGrouping::TypeAndCompression
-                                           ? (*next)->compression_mode()
-                                           : PacketCompressionMode::Disabled};
+    // A singleton can keep the exact world-produced block through admission.
+    // Adjacent updates still form one legacy payload; write() appends their
+    // frozen images in order without iterating any of the delta maps again.
+    if (group.type == PacketType::EntityUpdateSet) {
+        auto update = as_ref<EntityUpdateSetPacket>(**next);
+        if (update && update->get().wire_snapshot() && !joins(std::next(next))) {
+            group.payload = update->get().wire_snapshot();
+            ++next;
+            return group;
+        }
+    }
+
+    DataStreamBuffer payload;
+    payload.set_stream_compatibility_version(rules);
     do {
         auto written = (*next++)->write(payload);
         if (!written)
             return std::unexpected(std::move(written.error()));
-    } while (grouping != PacketGrouping::Single && next != end && (*next)->type() == group.type &&
-             (grouping != PacketGrouping::TypeAndCompression ||
-              (*next)->compression_mode() == group.compressionMode));
+    } while (joins(next));
 
     if constexpr (DEBUG_ENABLED) {
         // Only legacy batching depends on each group containing data for its packet count.
         if (grouping == PacketGrouping::TypeAndCompression && payload.empty())
             return std::unexpected(StarPacketException("Packet contains no serialized data"));
     }
+    group.payload = payload.take_data();
     return group;
 }
 
@@ -85,22 +100,20 @@ prepare_packet_batch(PacketList packets, PacketGrouping grouping, bool streaming
                      NetCompatibilityRules rules, std::size_t headerCapacity) {
     PreparedPacketBatch batch;
     batch.streamCompression = streaming;
+    if (grouping == PacketGrouping::Single)
+        batch.groups.reserve(packets.size());
     auto next = packets.cbegin();
     auto end = packets.cend();
     while (next != end) {
-        PreparedPacketBatch::Group item;
-        item.payload.set_stream_compatibility_version(rules);
-        auto group = encode_packet_group(next, end, grouping, item.payload);
+        auto group = encode_packet_group(next, end, grouping, rules);
         if (!group)
             return std::unexpected(std::move(group.error()));
-        item.type = group->type;
-        item.compressionMode = group->compressionMode;
-        auto payloadSize = item.payload.size();
+        auto payloadSize = group->bytes().size();
         std::size_t reserved = headerCapacity + payloadSize;
         if (streaming || group->compressionMode != PacketCompressionMode::Disabled)
             reserved += payloadSize / 64 + 256;
         batch.reservedBytes += reserved;
-        batch.groups.push_back(std::move(item));
+        batch.groups.push_back(std::move(*group));
     }
     return batch;
 }
@@ -349,17 +362,18 @@ TcpPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool encodeStre
     Performance::Span span(Performance::Metric::Compress);
     if (batch.groups.empty())
         return {};
-    auto firstPlain = outputBuffer_.size();
-    auto firstCompressed = compressedOutputBuffer_.size();
+    auto& plain = outputBuffer_.bytes;
+    auto firstPlain = plain.size();
+    auto firstCompressed = compressedOutputBuffer_.bytes.size();
     auto rollback = make_scope_exit([&] {
-        outputBuffer_.resize(firstPlain);
-        compressedOutputBuffer_.resize(firstCompressed);
+        plain.resize(firstPlain);
+        compressedOutputBuffer_.bytes.resize(firstCompressed);
     });
     bool streaming = batch.streamCompression;
     HashMap<PacketType, std::size_t> sizes;
     for (auto const& group : batch.groups) {
         auto payload =
-            select_wire_payload(group.payload.span(), group.compressionMode, codecScratch);
+            select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
         if (!payload)
             return std::unexpected(std::move(payload.error()));
 
@@ -368,16 +382,14 @@ TcpPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool encodeStre
         auto size = static_cast<std::int64_t>(payload->bytes.size());
         auto headerSize =
             1 + write_vlq_i(payload->compressed ? -size : size, std::span(header).subspan<1>());
-        outputBuffer_.reserve(outputBuffer_.size() + headerSize + payload->bytes.size());
-        outputBuffer_.append(std::span(header).first(headerSize));
-        outputBuffer_.append(payload->bytes);
+        plain.reserve(plain.size() + headerSize + payload->bytes.size());
+        plain.append(std::span(header).first(headerSize));
+        plain.append(payload->bytes);
         sizes[group.type] += payload->bytes.size();
     }
-    if (encodeStreamNow && compression_stream_enabled() && !outputBuffer_.empty()) {
-        auto compressed = compressionStream->compress(outputBuffer_, compressedOutputBuffer_);
-        if (!compressed)
-            return std::unexpected(std::move(compressed.error()));
-        outputBuffer_.clear();
+    if (encodeStreamNow) {
+        if (auto prepared = prepare_write_(); !prepared)
+            return std::unexpected(std::move(prepared.error()));
     }
     outgoingStats_.mix(sizes, !streaming);
     rollback.release();
@@ -385,7 +397,7 @@ TcpPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool encodeStre
 }
 
 std::size_t TcpPacketSocket::pending_send_bytes() const {
-    return outputBuffer_.size() + compressedOutputBuffer_.size();
+    return outputBuffer_.span().size() + compressedOutputBuffer_.span().size();
 }
 
 std::expected<std::unique_ptr<TcpPacketSocket>, StarException>
@@ -527,20 +539,26 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::rec
 }
 
 bool TcpPacketSocket::sent_packets_pending() const {
-    return !outputBuffer_.empty() || !compressedOutputBuffer_.empty();
+    return pending_send_bytes() != 0;
 }
 
 std::expected<bool, StarException> TcpPacketSocket::write_data() {
+    return write_data_bounded(std::numeric_limits<std::size_t>::max());
+}
+
+std::expected<bool, StarException> TcpPacketSocket::write_data_bounded(std::size_t byteBudget) {
     return write_data_(
-        [](TcpSocket& socket, std::span<char const> bytes) { return socket.send(bytes); });
+        [](TcpSocket& socket, std::span<char const> bytes) { return socket.send(bytes); },
+        byteBudget);
 }
 
 std::expected<void, StarException> TcpPacketSocket::prepare_write_() {
-    if (compression_stream_enabled() && !outputBuffer_.empty()) {
-        auto compressed = compressionStream->compress(outputBuffer_, compressedOutputBuffer_);
+    auto plain = outputBuffer_.span();
+    if (compression_stream_enabled() && !plain.empty()) {
+        auto compressed = compressionStream->compress(plain, compressedOutputBuffer_.bytes);
         if (!compressed)
             return std::unexpected(std::move(compressed.error()));
-        outputBuffer_.clear();
+        outputBuffer_.consume(plain.size());
     }
     return {};
 }
@@ -548,12 +566,11 @@ std::expected<void, StarException> TcpPacketSocket::prepare_write_() {
 std::expected<bool, StarException>
 TcpPacketSocket::finish_write_(std::size_t compressedConsumed, std::size_t plainConsumed,
                                std::expected<void, StarException> written) {
-    // Commit successful sends even when a later send stops or fails. Compact
-    // each queue only once per drain, never after every partial native write.
+    // Commit successful sends even when a later send stops or fails.
     if (compressedConsumed)
-        compressedOutputBuffer_.remove_prefix(compressedConsumed);
+        compressedOutputBuffer_.consume(compressedConsumed);
     if (plainConsumed)
-        outputBuffer_.remove_prefix(plainConsumed);
+        outputBuffer_.consume(plainConsumed);
     if (!written) {
         if (written.error().is<SocketClosedException>()) {
             auto logged = logger_.debug("TcpPacketSocket socket closed: {}",
@@ -706,7 +723,7 @@ P2PPacketSocket::send_prepared(PreparedPacketBatch const& batch, bool) {
     HashMap<PacketType, std::size_t> sizes;
     for (auto const& group : batch.groups) {
         auto payload =
-            select_wire_payload(group.payload.span(), group.compressionMode, codecScratch);
+            select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
         if (!payload)
             return std::unexpected(std::move(payload.error()));
 
@@ -814,11 +831,18 @@ bool P2PPacketSocket::sent_packets_pending() const {
 }
 
 std::expected<bool, StarException> P2PPacketSocket::write_data() {
+    return write_data_bounded(std::numeric_limits<std::size_t>::max());
+}
+
+std::expected<bool, StarException> P2PPacketSocket::write_data_bounded(std::size_t byteBudget) {
     bool workDone = false;
-    while (socket_ && !outputMessages_.empty()) {
+    while (byteBudget && socket_ && !outputMessages_.empty()) {
         auto front = outputMessages_.first();
         if (!front)
             return std::unexpected(std::move(front.error()));
+        auto size = front->get().size();
+        if (workDone && size > byteBudget)
+            break;
         auto sent = socket_->send_message(front->get());
         if (!sent) {
             socket_.reset();
@@ -831,8 +855,9 @@ std::expected<bool, StarException> P2PPacketSocket::write_data() {
         }
         if (!*sent)
             break;
-        outgoingStats_.mix(front->get().size());
-        outputMessageBytes_ -= front->get().size();
+        outgoingStats_.mix(size);
+        outputMessageBytes_ -= size;
+        byteBudget -= std::min(size, byteBudget);
         auto removed = outputMessages_.pop_front_checked();
         if (!removed)
             return std::unexpected(std::move(removed.error()));

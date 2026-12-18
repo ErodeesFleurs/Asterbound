@@ -92,10 +92,9 @@ public:
     // sent.
     [[nodiscard]] std::expected<bool, StarException> send();
 
-    // Block, trying to send the entire send queue before the given timeout.
-    // Returns true if the entire send queue was sent before the timeout, false
-    // otherwise.
-    [[nodiscard]] std::expected<bool, StarException> send_all(unsigned timeout);
+    // Timeout or cancellation returns false and leaves the unsent tail in order.
+    [[nodiscard]] std::expected<bool, StarException> send_all(unsigned timeout,
+                                                              std::stop_token stop = {});
 
     // Receive all the data that we can without blocking, returns true if any
     // data was received.
@@ -103,8 +102,9 @@ public:
 
     // Block, trying to read at least one packet into the receive queue before
     // the timeout.  Returns true once any packets are on the receive queue,
-    // false if the timeout was reached with no packets receivable.
-    [[nodiscard]] std::expected<bool, StarException> receive_any(unsigned timeout);
+    // false on timeout or cancellation. Cancellation does not close the socket.
+    [[nodiscard]] std::expected<bool, StarException> receive_any(unsigned timeout,
+                                                                 std::stop_token stop = {});
 
     // Returns a reference to the packet socket.
     [[nodiscard]] std::expected<std::reference_wrapper<PacketSocket>, StarException>
@@ -119,7 +119,8 @@ private:
     friend class UniverseConnectionServer;
 
     UniverseConnection() = default;
-    [[nodiscard]] std::expected<void, StarException> flush_prepared_(PacketSocket& socket);
+    [[nodiscard]] std::expected<void, StarException> flush_prepared_(PacketSocket& socket,
+                                                                    std::stop_token stop = {});
 
     mutable std::mutex mutex_;
     std::unique_ptr<PacketSocket> packetSocket_;
@@ -147,10 +148,13 @@ public:
     // are replaced by actual socket bytes when compression commits them.
     struct SendLimits {
         constexpr SendLimits() : lowWatermarkBytes(1u << 20), highWatermarkBytes(4u << 20),
-                                 hardLimitBytes(16u << 20) {}
+                                 hardLimitBytes(16u << 20), writeBudgetBytes(256u << 10) {}
         std::size_t lowWatermarkBytes;
         std::size_t highWatermarkBytes;
         std::size_t hardLimitBytes;
+        // Per remote connection per shard pass. A first indivisible P2P
+        // datagram can exceed this quantum; TCP retains the unsent suffix.
+        std::size_t writeBudgetBytes;
     };
 
     [[nodiscard]] static std::expected<std::shared_ptr<UniverseConnectionServer>, StarException>
@@ -204,14 +208,19 @@ private:
         Deque<std::shared_ptr<Packet>> receiveQueue;
         Deque<PreparedPacketBatch> preparedQueue;
         std::size_t preparedBytes = 0;
-        bool compressionInFlight = false;
-        bool active = true;
+        // Retire this registration, not the numeric ID or transferred socket.
+        std::stop_source retirement;
+        enum class Encoder { Ready, Scheduled, Inline };
+        Encoder encoder = Encoder::Ready;
+        std::chrono::steady_clock::time_point retryWriteAt{};
         bool sendOverflowed = false;
         bool pausedForWatermark = false;
         std::optional<StarException> sendError;
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>
             lastActivityTime;
     };
+    void schedule_compression_(std::size_t shard, std::shared_ptr<Connection> const& connection);
+    [[nodiscard]] static std::expected<void, StarException> commit_head_(Connection& connection);
     [[nodiscard]] std::expected<void, StarException>
     submit_packets_(ConnectionId clientId, Connection& connection,
                     List<std::shared_ptr<Packet>> packets, bool transmitNow, bool requireOpen);

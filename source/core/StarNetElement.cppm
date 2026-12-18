@@ -14,8 +14,22 @@ class NetElementVersion {
 public:
     std::uint64_t current() const;
     std::uint64_t increment();
+
+    // The mask covers only the most recent change version. Older cursors still
+    // need each field's history; publishing to one peer never clears the mask.
+    std::uint32_t delta_mask(std::uint64_t fromVersion) const noexcept {
+        if (requiresVisit_ || !fromVersion || fromVersion < latestChange_)
+            return ~std::uint32_t{};
+        return fromVersion == latestChange_ ? changed_ : 0;
+    }
 private:
+    friend class NetElement;
+
     std::uint64_t version_ = 0;
+    mutable std::uint64_t latestChange_ = 0;
+    mutable std::uint32_t changed_ = 0;
+    mutable unsigned char nextBit_ = 0;
+    mutable bool requiresVisit_ = false;
 };
 
 // Primary interface for the composable network synchronizable element system.
@@ -74,11 +88,38 @@ public:
     [[nodiscard]] virtual std::expected<void, StarException>
     blank_net_delta(float interpolationTime);
 
+    // Only passive writers may be skipped. A writer that pulls external state
+    // or performs work even on a blank delta must remain untracked.
+    enum class DeltaTracking { Untracked, Field, Group };
+    virtual DeltaTracking delta_tracking() const noexcept {
+        return DeltaTracking::Untracked;
+    }
+    std::uint32_t delta_mask() const noexcept {
+        return deltaMask_;
+    }
+
     VersionNumber compatibility_version() const;
     void set_compatibility_version(VersionNumber version);
     bool check_with_rules(NetCompatibilityRules const& rules) const;
+protected:
+    static void bind_net_child(NetElement& element,
+                               std::optional<std::reference_wrapper<NetElementVersion const>> version);
+
+    std::uint64_t mark_net_update(
+        std::optional<std::reference_wrapper<NetElementVersion const>> const& version) const noexcept {
+        if (!version)
+            return 0;
+        auto const& clock = version->get();
+        if (clock.latestChange_ != clock.version_) {
+            clock.latestChange_ = clock.version_;
+            clock.changed_ = 0;
+        }
+        clock.changed_ |= deltaMask_;
+        return clock.version_;
+    }
 private:
     VersionNumber netCompatibilityVersion_ = ANY_VERSION;
+    std::uint32_t deltaMask_ = ~std::uint32_t{};
 };
 
 inline VersionNumber NetElement::compatibility_version() const {

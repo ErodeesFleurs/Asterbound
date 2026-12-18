@@ -37,6 +37,7 @@ import star.lua;
 import star.multi_array;
 import star.net_packets;
 import star.root;
+import star.simulation_batches;
 import star.sky;
 import star.tile_damage;
 import star.tile_sector_array;
@@ -131,9 +132,10 @@ void WorldServer::WorldReplication::unsubscribe_(ConnectionId client, Sector sec
         it->second.open.reset();
 }
 
-std::expected<void, StarException> WorldServer::WorldReplication::update_interest(
-    ClientInfo& client, ByteArray const& delta, EntityMap const& entities,
-    ServerTileSectorArray const& tiles) {
+std::expected<void, StarException>
+WorldServer::WorldReplication::update_interest(ClientInfo& client, ByteArray const& delta,
+                                               EntityMap const& entities,
+                                               ServerTileSectorArray const& tiles) {
     if (auto read = client.clientState->read_delta(delta); !read)
         return read;
     HashSet<Sector> next;
@@ -454,6 +456,7 @@ WorldServer::WorldReplication::flush(WorldServer& world, ContentSnapshot const& 
         // only queues future generation and refreshes sector TTLs.
         if (world.generatingDungeon_)
             batch = Batch{};
+        batch.batches = world.motionBatches_;
         if (auto queued = queue_update(world, content, id, sendRemoteUpdates, regions, batch);
             !queued)
             return queued;
@@ -594,15 +597,16 @@ WorldServer::WorldReplication::queue_tiles_(ClientInfo& client, WorldStorage con
             publish(batch.damage[key], [&] {
                 auto const& [pos, layer] = key;
                 auto const& tile = tiles.tile(pos);
-                auto const& damage = layer == TileLayer::Foreground ? tile.foregroundDamage
-                                                                   : tile.backgroundDamage;
+                auto const& damage =
+                    layer == TileLayer::Foreground ? tile.foregroundDamage : tile.backgroundDamage;
                 return std::make_shared<TileDamageUpdatePacket>(pos, layer, damage);
             });
     }
     for (auto const& changes : client.pendingChanges)
         for (auto pos : changes->liquids)
             publish(batch.liquids[pos], [&] {
-                return std::make_shared<TileLiquidUpdatePacket>(pos, tiles.tile(pos).liquid.net_update());
+                return std::make_shared<TileLiquidUpdatePacket>(pos, tiles.tile(pos)
+                                                                         .liquid.net_update());
             });
     client.pendingChanges.clear();
 
@@ -613,39 +617,100 @@ std::expected<void, StarException>
 WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapshot const& content,
                                                EntityMap& entities, bool sendRemoteUpdates,
                                                List<RectI> const& monitoringRegions, Batch& batch) {
-    HashSet<std::shared_ptr<Entity>> combined;
-    auto visible = std::cref(combined);
-    for (auto const& monitoredRegion : monitoringRegions) {
-        auto key = std::pair{monitoredRegion.min(), monitoredRegion.max()};
-        auto found = batch.candidates.find(key);
-        if (found == batch.candidates.end()) {
-            HashSet<std::shared_ptr<Entity>> candidates;
-            auto collected = entities.for_each_entity(
-                RectF(monitoredRegion), [&](std::shared_ptr<Entity> const& entity)
-                    -> std::expected<void, StarException> {
-                    candidates.add(entity);
-                    return {};
-                });
-            if (!collected)
-                return std::unexpected(std::move(collected.error()));
-            found = batch.candidates.insert(key, std::move(candidates)).first;
+    auto revision = entities.spatial_revision();
+    auto previous = std::exchange(client.visibility, {});
+    std::shared_ptr<Visibility const> current;
+    std::span<std::shared_ptr<Entity> const> monitoredEntities;
+    List<std::pair<Vec2I, Vec2I>> windows;
+    if (monitoringRegions.size() > 1) {
+        windows.reserve(monitoringRegions.size());
+        for (auto const& region : monitoringRegions)
+            windows.emplace_back(region.min(), region.max());
+    }
+    // Preserve the order of overlapping windows: it determines hash insertion
+    // order, hence the sequence of create packets and baseline cursors.
+    auto collect = [&]() -> std::expected<void, StarException> {
+        HashSet<std::shared_ptr<Entity>> combined;
+        for (auto const& region : monitoringRegions) {
+            auto key = std::pair{region.min(), region.max()};
+            auto& view = batch.candidates[key];
+            if (!view.visibility || view.visibility->revision != revision) {
+                view.live.clear();
+                if (windows.empty() && previous && previous->revision == revision &&
+                    previous->region == region) {
+                    view.live.reserve(previous->handles.size());
+                    for (auto handle : previous->handles) {
+                        auto entity = entities.resolve(handle);
+                        if (!entity)
+                            break;
+                        view.live.push_back(std::move(entity));
+                    }
+                    if (view.live.size() == previous->handles.size())
+                        view.visibility = previous;
+                }
+                if (!view.visibility || view.visibility->revision != revision) {
+                    // Keep the original hash iteration order for creates and deltas.
+                    HashSet<std::shared_ptr<Entity>> candidates;
+                    auto collected =
+                        entities.for_each_entity(RectF(region),
+                                                 [&](std::shared_ptr<Entity> const& entity)
+                                                     -> std::expected<void, StarException> {
+                                                     candidates.add(entity);
+                                                     return {};
+                                                 });
+                    if (!collected)
+                        return std::unexpected(std::move(collected.error()));
+                    view.live.assign(candidates.begin(), candidates.end());
+                    auto snapshot = std::make_shared<Visibility>();
+                    snapshot->region = region;
+                    snapshot->revision = revision;
+                    snapshot->handles.reserve(view.live.size());
+                    for (auto const& entity : view.live)
+                        snapshot->handles.push_back(entities.handle(entity->entity_id()));
+                    view.visibility = std::move(snapshot);
+                }
+            }
+            if (monitoringRegions.size() == 1) {
+                current = view.visibility;
+                monitoredEntities = view.live;
+            } else {
+                combined.insert_range(view.live);
+            }
         }
-        if (monitoringRegions.size() == 1)
-            visible = std::cref(found->second);
-        else
-            combined.insert_range(found->second);
+        if (!windows.empty()) {
+            auto& merged = batch.unions[windows];
+            merged.live.assign(combined.begin(), combined.end());
+            auto snapshot = std::make_shared<Visibility>();
+            snapshot->revision = revision;
+            snapshot->handles.reserve(merged.live.size());
+            for (auto const& entity : merged.live)
+                snapshot->handles.push_back(entities.handle(entity->entity_id()));
+            current = merged.visibility = std::move(snapshot);
+            monitoredEntities = merged.live;
+        }
+        return {};
+    };
+    auto cached = batch.unions.find(windows);
+    if (cached != batch.unions.end() && cached->second.visibility->revision == revision) {
+        current = cached->second.visibility;
+        monitoredEntities = cached->second.live;
+    } else if (auto result = collect(); !result) {
+        return result;
     }
-    auto const& monitoredEntities = visible.get();
 
-    auto outOfMonitoredRegionsEntities =
-        HashSet<EntityId>::from(client.clientSlavesNetVersion.keys());
-    for (auto const& monitoredEntity : monitoredEntities)
-        outOfMonitoredRegionsEntities.remove(monitoredEntity->entity_id());
-    for (auto entityId : outOfMonitoredRegionsEntities) {
-        client.outgoingPackets.push_back(
-            std::make_shared<EntityDestroyPacket>(entityId, ByteArray(), false));
-        client.clientSlavesNetVersion.remove(entityId);
+    // Movement inside a window changes the spatial revision but need not
+    // change any subscriptions. Never skip the actual per-client delta pass.
+    if (!current || !previous || (current != previous && current->handles != previous->handles)) {
+        auto departed = HashSet<EntityId>::from(client.clientSlavesNetVersion.keys());
+        for (auto const& entity : monitoredEntities)
+            departed.remove(entity->entity_id());
+        for (auto id : departed) {
+            client.outgoingPackets.push_back(
+                std::make_shared<EntityDestroyPacket>(id, ByteArray(), false));
+            client.clientSlavesNetVersion.remove(id);
+        }
     }
+    client.visibility = std::move(current);
 
     // An empty set is a heartbeat, not a missing update.
     HashMap<ConnectionId, List<Batch::Cursor>> updates;
@@ -657,6 +722,11 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
 
     // Retirement is negotiated at the universe layer; it does not change entity bytes.
     auto netRules = client.clientState->net_compatibility_rules().with_sub_world_retirement(false);
+    // Admit only a bounded prefix of new replicas per remote tick. Deferred
+    // entities have no baseline; the next live view retries their full state.
+    constexpr std::size_t CREATE_BUDGET = 4u << 20;
+    std::size_t createBytes = 0;
+    auto& cache = batch.netStates[netRules];
     for (auto const& monitoredEntity : monitoredEntities) {
         EntityId entityId = monitoredEntity->entity_id();
         auto owner = connection_for_entity(entityId);
@@ -664,7 +734,6 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
             if (auto version = client.clientSlavesNetVersion.find_ref(entityId)) {
                 if (auto cursors = updates.find_ref(*owner)) {
                     auto pair = std::make_pair(entityId, version->get());
-                    auto& cache = batch.netStates[netRules];
                     auto i = cache.find(pair);
                     if (i == cache.end()) {
                         auto result407 = monitoredEntity->write_net_state(version->get(), netRules);
@@ -677,7 +746,8 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                         cursors->get().push_back(pair);
                     version->get() = netState.second;
                 }
-            } else if (!monitoredEntity->master_only()) {
+            } else if ((client.local || createBytes < CREATE_BUDGET) &&
+                       !monitoredEntity->master_only()) {
                 if (!batch.entityFactory) {
                     auto loaded = content.get<EntityFactory>();
                     if (!loaded)
@@ -696,13 +766,24 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     auto store = batch.entityFactory->net_store_entity(monitoredEntity, netRules);
                     if (!store)
                         return std::unexpected(std::move(store.error()));
-                    auto packet = std::make_shared<EntityCreatePacket>(
-                        monitoredEntity->entity_type(), std::move(*store),
-                        std::move(initial->first), entityId);
-                    created = creates.insert(entityId, std::make_pair(
-                        std::move(packet), initial->second)).first;
+                    auto packet =
+                        std::make_shared<EntityCreatePacket>(monitoredEntity->entity_type(),
+                                                             std::move(*store),
+                                                             std::move(initial->first), entityId);
+                    created =
+                        creates.insert(entityId, std::make_pair(std::move(packet), initial->second))
+                            .first;
                 }
-                auto registered = client.clientSlavesNetVersion.add(entityId, created->second.second);
+                auto const& packet = created->second.first;
+                // Include both length prefixes, type, ID and framing allowance.
+                auto bytes = packet->storeData.size() + packet->firstNetState.size() + 64;
+                if (!client.local && createBytes && bytes > CREATE_BUDGET - createBytes) {
+                    createBytes = CREATE_BUDGET;
+                    continue;
+                }
+                createBytes += bytes;
+                auto registered =
+                    client.clientSlavesNetVersion.add(entityId, created->second.second);
                 if (!registered)
                     return std::unexpected(std::move(registered.error()));
                 client.outgoingPackets.push_back(created->second.first);
@@ -718,7 +799,9 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
         if (group == groups.end()) {
             auto packet = std::make_shared<EntityUpdateSetPacket>(owner);
             for (auto const& cursor : cursors)
-                packet->deltas[cursor.first] = batch.netStates[netRules].find(cursor)->second.first;
+                packet->deltas[cursor.first] = cache.find(cursor)->second.first;
+            if (!client.local)
+                packet->prepare_snapshot(batch.batches);
             group = groups.insert(std::move(cursors), std::move(packet)).first;
         }
         client.outgoingPackets.push_back(group->second);

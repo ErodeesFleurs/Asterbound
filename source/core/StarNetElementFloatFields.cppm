@@ -29,6 +29,10 @@ public:
     NetElementFloating(NetElementFloating&& other);
     NetElementFloating& operator=(NetElementFloating&& other);
 
+    DeltaTracking delta_tracking() const noexcept override {
+        return DeltaTracking::Field;
+    }
+
     T get() const;
     void set(T value);
 
@@ -145,7 +149,7 @@ void NetElementFloating<T, Storage>::set(T value) {
         // transmitted value.
         if (!fixedPointBase_ ||
             std::round(current / *fixedPointBase_) != std::round(value / *fixedPointBase_))
-            latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+            latestUpdateVersion_ = mark_net_update(netVersion_);
 
         store_value_(value);
 
@@ -229,7 +233,7 @@ NetElementFloating<T, Storage>::net_load(DataStream& ds, NetCompatibilityRules r
     if (!result)
         return std::unexpected(std::move(result.error()));
     store_value_(*result);
-    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    latestUpdateVersion_ = mark_net_update(netVersion_);
     if (interpolationDataPoints_) {
         interpolationDataPoints_->clear();
         interpolationDataPoints_->push_back({0.0f, *result});
@@ -266,7 +270,7 @@ NetElementFloating<T, Storage>::read_net_delta(DataStream& ds, float interpolati
         return std::unexpected(std::move(result.error()));
     T t = *result;
 
-    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    latestUpdateVersion_ = mark_net_update(netVersion_);
     if (interpolationDataPoints_) {
         if (interpolationTime < interpolationDataPoints_->back().first)
             interpolationDataPoints_->clear();

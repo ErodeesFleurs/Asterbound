@@ -40,6 +40,7 @@ import star.strong_typedef;
 import star.set;
 import star.worker_pool;
 import star.execution;
+import star.simulation_batches;
 import star.engine_kernel;
 
 import star.sector_array_2d;
@@ -378,18 +379,6 @@ struct SocketTestAccess {
     }
     static std::span<char const> pending_compressed(TcpPacketSocket const& socket) {
         return socket.compressedOutputBuffer_.span();
-    }
-    static auto write_prefix(TcpPacketSocket& socket, std::size_t budget) {
-        return socket.write_data_(
-            [&](TcpSocket& native,
-                std::span<char const> bytes) -> std::expected<std::size_t, StarException> {
-                if (budget == 0)
-                    return 0;
-                auto sent = native.send(bytes.first(std::min(bytes.size(), budget)));
-                if (sent)
-                    budget -= *sent;
-                return sent;
-            });
     }
     static void hold_outgoing_stats_window(TcpPacketSocket& socket) {
         socket.outgoingStats_.calculationWindow_ = std::chrono::duration<float>::max();
@@ -1934,6 +1923,83 @@ const GameTestRegistration
             EXPECT_EQ(copiedDelta.worldClientStateDelta, movedDelta.worldClientStateDelta);
         });
 
+const GameTestRegistration ENTITY_UPDATE_SNAPSHOT(
+    "UniverseConnections", "EntitySnapshotSharesWireAcrossBatchesAndPreservesOrder",
+    [](GameTest& fixture) {
+        auto pair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto transport = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->first));
+        ASSERT_TRUE(transport) << transport.error().what();
+        auto& socket = **transport;
+        ExecutionRuntime runtime("entity snapshot", 2);
+        SimulationBatches batches(runtime);
+
+        auto updates = std::make_shared<EntityUpdateSetPacket>(MIN_CLIENT_SUB_WORLD_CONNECTION_ID);
+        updates->set_compression_mode(PacketCompressionMode::Disabled);
+        for (EntityId id = -2050; id <= 2050; ++id)
+            updates->deltas[id] = ByteArray((id + 2050) % 131, static_cast<char>(id));
+        updates->deltas[std::numeric_limits<EntityId>::min()] = ByteArray(16384, 'a');
+        updates->deltas[std::numeric_limits<EntityId>::max()] = ByteArray();
+        DataStreamBuffer expected;
+        expected.set_stream_compatibility_version(LEGACY_VERSION);
+        ASSERT_TRUE(updates->write(expected));
+        updates->prepare_snapshot(batches);
+
+        socket.set_net_rules(LEGACY_VERSION);
+        auto legacy = socket.prepare_packets({updates});
+        ASSERT_TRUE(legacy);
+        ASSERT_EQ(legacy->groups.size(), 1u);
+        auto bytes = legacy->groups.front().bytes();
+        ASSERT_TRUE(std::ranges::equal(bytes, expected.span()));
+
+        socket.set_net_rules(OPEN_PROTOCOL_VERSION);
+        socket.set_compression_stream_enabled(true);
+        auto streamed = socket.prepare_packets({updates, updates});
+        ASSERT_TRUE(streamed);
+        ASSERT_EQ(streamed->groups.size(), 2u);
+        for (auto const& group : streamed->groups) {
+            EXPECT_EQ(group.bytes().data(), bytes.data());
+            EXPECT_TRUE(std::ranges::equal(group.bytes(), expected.span()));
+        }
+
+        auto heartbeat = std::make_shared<EntityUpdateSetPacket>(SERVER_CONNECTION_ID);
+        heartbeat->set_compression_mode(PacketCompressionMode::Disabled);
+        heartbeat->prepare_snapshot(batches);
+        socket.set_compression_stream_enabled(false);
+        auto joined = socket.prepare_packets({updates, heartbeat, updates});
+        ASSERT_TRUE(joined);
+        ASSERT_EQ(joined->groups.size(), 1u);
+        DataStreamReader reader(joined->groups.front().bytes());
+        EntityUpdateSetPacket decoded;
+        for (auto const& source : {updates, heartbeat, updates}) {
+            ASSERT_TRUE(decoded.read(reader));
+            EXPECT_EQ(decoded.forConnection, source->forConnection);
+            EXPECT_EQ(decoded.deltas, source->deltas);
+        }
+        EXPECT_EQ(reader.remaining(), 0u);
+
+        // No lane may be published when the runtime retires. The new batch
+        // must use this edit, but already accepted batches retain the old one.
+        ASSERT_TRUE(runtime.finish());
+        updates->deltas[7] = ByteArray(128, 'z');
+        updates->prepare_snapshot(batches);
+        auto fresh = socket.prepare_packets({updates});
+        ASSERT_TRUE(fresh);
+        ASSERT_EQ(fresh->groups.size(), 1u);
+        reader.reset(fresh->groups.front().bytes());
+        ASSERT_TRUE(decoded.read(reader));
+        EXPECT_EQ(decoded.deltas, updates->deltas);
+        EXPECT_EQ(reader.remaining(), 0u);
+        updates.reset();
+
+        ASSERT_TRUE(socket.send_prepared(*legacy));
+        DataStreamReader wire(SocketTestAccess::pending_plain(socket));
+        ASSERT_EQ(wire.read<PacketType>(), PacketType::EntityUpdateSet);
+        ASSERT_EQ(wire.read_vlq_i(), static_cast<std::int64_t>(expected.size()));
+        ASSERT_EQ(wire.remaining(), expected.size());
+        EXPECT_TRUE(std::ranges::equal(wire.span().last(expected.size()), expected.span()));
+    });
+
 const GameTestRegistration TCP_BATCH_PUBLICATION(
     "UniverseConnections", "TcpFailedBatchPreservesQueueAndStreamGrouping", [](GameTest& fixture) {
         for (bool streaming : {false, true}) {
@@ -2219,10 +2285,13 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_PARTIAL_DRAIN_PRESERVES_WIRE
         ASSERT_TRUE(expected.write_vlq_i(payload.size()));
         ASSERT_TRUE(expected.write_data(payload.span()));
         ASSERT_TRUE((*transport)->send_packets({parameters}));
-        ASSERT_EQ(SocketTestAccess::write_prefix(**transport, 128), true);
+        ASSERT_EQ((*transport)->write_data_bounded(0), false);
+        EXPECT_EQ((*transport)->pending_send_bytes(), expected.size());
+        ASSERT_EQ((*transport)->write_data_bounded(128), true);
         ASSERT_TRUE((*transport)->sent_packets_pending());
         auto pending = SocketTestAccess::pending_plain(**transport);
         ASSERT_LT(pending.size(), expected.size());
+        EXPECT_LE(expected.size() - pending.size(), 128u);
         ASSERT_FALSE(pending.empty());
         EXPECT_TRUE(std::ranges::equal(pending, expected.span().last(pending.size())));
 
@@ -2302,9 +2371,10 @@ const GameTestRegistration UNIVERSE_CONNECTIONS_TCP_COMPRESSED_TAIL_PRECEDES_NEW
         ASSERT_TRUE(encoded) << encoded.error().what();
         ByteArray expected = std::move(*encoded);
         auto compressedSize = expected.size();
-        ASSERT_EQ(SocketTestAccess::write_prefix(**transport, 128), true);
+        ASSERT_EQ((*transport)->write_data_bounded(128), true);
         ASSERT_TRUE((*transport)->sent_packets_pending());
         ASSERT_FALSE(SocketTestAccess::pending_compressed(**transport).empty());
+        EXPECT_LE(compressedSize - SocketTestAccess::pending_compressed(**transport).size(), 128u);
         EXPECT_TRUE(SocketTestAccess::pending_plain(**transport).empty());
 
         (*transport)->set_compression_stream_enabled(false);
@@ -2353,7 +2423,7 @@ const GameTestRegistration
             parameters->set_compression_mode(PacketCompressionMode::Disabled);
             ASSERT_TRUE((*transport)->send_packets({parameters}));
             ByteArray original(SocketTestAccess::pending_plain(**transport));
-            ASSERT_EQ(SocketTestAccess::write_prefix(**transport, 128), true);
+            ASSERT_EQ((*transport)->write_data_bounded(128), true);
             auto pending = SocketTestAccess::pending_plain(**transport);
             ASSERT_FALSE(pending.empty());
             ASSERT_LT(pending.size(), original.size());
@@ -2505,6 +2575,35 @@ const GameTestRegistration
             EXPECT_EQ(connection_test_version(receiver), 41u);
             EXPECT_EQ(receiver.receive_any(0), false);
         });
+
+const GameTestRegistration CANCELLED_CONNECTION_WAITS_PRESERVE_ORDER(
+    "UniverseConnections", "CancelledWaitsLeaveConnectionAndQueuedPacketsUsable", [](GameTest&) {
+        auto pair = LocalPacketSocket::open_pair();
+        UniverseConnection sender(std::move(pair.first));
+        UniverseConnection receiver(std::move(pair.second));
+        std::stop_source cancel;
+        std::promise<void> starting;
+        auto started = starting.get_future();
+        auto waiting = ConnectionTestAsync<bool>::create([&] {
+            starting.set_value();
+            return receiver.receive_any(5000, cancel.get_token());
+        });
+        ASSERT_TRUE(waiting) << waiting.error().what();
+        started.wait();
+        cancel.request_stop();
+        ASSERT_EQ((*waiting)->wait_for(std::chrono::seconds(1)), std::future_status::ready);
+        EXPECT_EQ((*waiting)->get(), false);
+
+        ASSERT_TRUE(sender.push_single(std::make_shared<ProtocolRequestPacket>(42)));
+        EXPECT_EQ(sender.send_all(5000, cancel.get_token()), false);
+        EXPECT_EQ(receiver.receive_any(0), false);
+        ASSERT_TRUE(sender.push_single(std::make_shared<ProtocolRequestPacket>(43)));
+        ASSERT_EQ(sender.send_all(0), true);
+        ASSERT_EQ(receiver.receive_any(0), true);
+        EXPECT_EQ(connection_test_version(receiver), 42u);
+        EXPECT_EQ(connection_test_version(receiver), 43u);
+        EXPECT_EQ(receiver.receive_any(0), false);
+    });
 
 const GameTestRegistration UNIVERSE_CONNECTIONS_LOCAL_DELIVERY_AND_PEER_CLOSE_WAKE_READINESS(
     "UniverseConnections", "LocalDeliveryAndPeerCloseWakeReadiness", [](GameTest&) {
@@ -2880,6 +2979,124 @@ const GameTestRegistration
             EXPECT_FALSE(sendTransport.sent_packets_pending());
         });
 
+const GameTestRegistration SHARD_SEND_BUDGET_ISOLATES_STALLED_DATAGRAMS(
+    "UniverseConnections", "ShardSendBudgetIsolatesStalledDatagrams", [](GameTest& fixture) {
+        PacketDatagramWire stalled;
+        stalled.sendLimit = 0;
+        PacketDatagramWire healthy;
+        healthy.sendLimit = 3;
+        List<List<std::shared_ptr<Packet>>> deliveries;
+        std::atomic<std::size_t> delivered = 0;
+        UniverseConnectionServer::SendLimits limits;
+        limits.writeBudgetBytes = 1;  // One complete oversize datagram, never a partial frame.
+        limits.highWatermarkBytes = 1;
+        limits.lowWatermarkBytes = 0;
+        limits.hardLimitBytes = 1024;
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [&](UniverseConnectionServer&, ConnectionId id,
+                List<std::shared_ptr<Packet>> packets) -> std::expected<void, StarException> {
+                if (id != 2)
+                    return std::unexpected(StarException("Stalled datagram was sent"));
+                deliveries.push_back(std::move(packets));
+                delivered += deliveries.back().size();
+                return {};
+            },
+            1, limits);
+        ASSERT_TRUE(server) << server.error().what();
+        auto slow = P2PPacketSocket::open(fixture.root().logger(),
+                                          std::make_unique<DatagramLoopback>(stalled));
+        ASSERT_TRUE(slow) << slow.error().what();
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*slow))));
+        ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(81)));
+        ASSERT_TRUE(wait_for_test_condition(
+            [&] {
+                auto status = (*server)->connection_status(1);
+                return status && status->open && status->sendPaused;
+            },
+            std::chrono::seconds(2)));
+        ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(82)));
+
+        // An already framed tail cannot bypass admission by arriving via
+        // handoff instead of enqueue_packet. The rejected ID remains usable.
+        auto oversized = P2PPacketSocket::open(fixture.root().logger(),
+                                               std::make_unique<DatagramLoopback>(healthy));
+        ASSERT_TRUE(oversized) << oversized.error().what();
+        auto large = std::make_shared<WorldParametersUpdatePacket>(ByteArray(2048, 'p'));
+        large->set_compression_mode(PacketCompressionMode::Disabled);
+        ASSERT_TRUE((*oversized)->send_packets({large}));
+        EXPECT_FALSE((*server)->add_connection(2, UniverseConnection(std::move(*oversized))));
+        EXPECT_FALSE((*server)->has_connection(2));
+
+        auto fast = P2PPacketSocket::open(fixture.root().logger(),
+                                          std::make_unique<DatagramLoopback>(healthy));
+        ASSERT_TRUE(fast) << fast.error().what();
+        // Pre-frame three independent messages, so one unrestricted poll
+        // would deliver all three in the same receive callback.
+        for (VersionNumber version : {91u, 92u, 93u})
+            ASSERT_TRUE((*fast)->send_packets({std::make_shared<ProtocolRequestPacket>(version)}));
+        ASSERT_EQ((*fast)->write_data_bounded(0), false);
+        ASSERT_TRUE((*server)->add_connection(2, UniverseConnection(std::move(*fast))));
+        ASSERT_TRUE(wait_for_test_condition([&] { return delivered == 3; },
+                                            std::chrono::seconds(2)));
+        auto returned = (*server)->remove_connection(1);
+        ASSERT_TRUE(returned) << returned.error().what();
+        ASSERT_TRUE((*server)->close());
+        ASSERT_EQ(deliveries.size(), 3u);
+        for (std::size_t i = 0; i < deliveries.size(); ++i) {
+            ASSERT_EQ(deliveries[i].size(), 1u);
+            auto packet = as<ProtocolRequestPacket>(deliveries[i].front());
+            ASSERT_TRUE(packet);
+            EXPECT_EQ(packet->requestProtocolVersion, 91u + i);
+        }
+
+        // Both the buffered wire tail and the paused, unframed batch
+        // transfer to the caller in their original order.
+        EXPECT_TRUE(stalled.messages.empty());
+        stalled.sendLimit = 2;
+        ASSERT_EQ(returned->send_all(0), true);
+        ASSERT_EQ(returned->receive_any(0), true);
+        EXPECT_EQ(connection_test_version(*returned), 81u);
+        EXPECT_EQ(connection_test_version(*returned), 82u);
+        EXPECT_EQ(returned->receive_any(0), false);
+    });
+
+const GameTestRegistration PREPARED_SEND_REJECTED_SCHEDULER(
+    "UniverseConnections", "StoppedEncoderPreservesAcceptedBatches", [](GameTest& fixture) {
+        ExecutionRuntime runtime("Retiring packet scheduler", 1);
+        auto scheduler = runtime.scheduler();
+        ASSERT_TRUE(scheduler) << scheduler.error().what();
+        auto server = UniverseConnectionServer::create(
+            fixture.root().logger(),
+            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
+                -> std::expected<void, StarException> { return {}; },
+            1, {}, *scheduler);
+        ASSERT_TRUE(server) << server.error().what();
+        auto pair = connection_test_tcp_pair(fixture.root().logger());
+        ASSERT_TRUE(pair) << pair.error().what();
+        auto sender = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->first));
+        auto receiver = TcpPacketSocket::open(fixture.root().logger(), std::move(pair->second));
+        ASSERT_TRUE(sender && receiver);
+        ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*sender))));
+        UniverseConnection client(std::move(*receiver));
+        // Admission on a retired execution runtime completes inline with
+        // Stopped. The head must not be lost or endlessly resubmitted.
+        ASSERT_TRUE(runtime.finish());
+        auto payload = ByteArray(4096, 'r');
+        ASSERT_TRUE((*server)->enqueue_packet(
+            1, std::make_shared<WorldParametersUpdatePacket>(payload)));
+        ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(97)));
+        ASSERT_EQ(client.receive_any(2000), true);
+        auto packet = client.pull_single();
+        ASSERT_TRUE(packet);
+        auto update = as<WorldParametersUpdatePacket>(*packet);
+        ASSERT_TRUE(update);
+        EXPECT_EQ(update->parametersData, payload);
+        ASSERT_EQ(client.receive_any(2000), true);
+        EXPECT_EQ(connection_test_version(client), 97u);
+        ASSERT_TRUE((*server)->close());
+    });
+
 const GameTestRegistration PREPARED_TCP_STREAM_COMPRESSION_PRESERVES_ORDER(
     "UniverseConnections", "PreparedTcpStreamCompressionPreservesOrder", [](GameTest& fixture) {
         auto scheduler = fixture.root().kernel().execution().scheduler(ExecutionDomain::Cpu);
@@ -3063,13 +3280,28 @@ const GameTestRegistration PREPARED_SEND_WATERMARKS_AND_HARD_LIMIT(
 
 const GameTestRegistration PREPARED_SEND_REMOVAL_DRAINS_IN_ORDER(
     "UniverseConnections", "PreparedSendRemovalDrainsInOrder", [](GameTest& fixture) {
-        auto scheduler = fixture.root().kernel().execution().scheduler(ExecutionDomain::Cpu);
+        ExecutionRuntime runtime("Queued connection encoder", 1);
+        auto scheduler = runtime.scheduler();
         ASSERT_TRUE(scheduler) << scheduler.error().what();
+        ExecutionScope blocker(*scheduler);
+        std::promise<void> release;
+        auto gate = release.get_future().share();
+        ASSERT_NE(blocker.submit([gate](std::stop_token) -> ExecutionResult {
+                      gate.wait_for(std::chrono::seconds(5));
+                      return ExecutionStatus::Succeeded;
+                  }),
+                  0u);
+        std::promise<void> visited;
+        auto firstPoll = visited.get_future();
         auto server = UniverseConnectionServer::create(
             fixture.root().logger(),
-            [](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
-                -> std::expected<void, StarException> { return {}; },
+            [&](UniverseConnectionServer&, ConnectionId, List<std::shared_ptr<Packet>>)
+                -> std::expected<void, StarException> {
+                visited.set_value();
+                return {};
+            },
             1, UniverseConnectionServer::SendLimits{}, *scheduler);
+        auto resume = make_scope_exit([&] { release.set_value(); });
         ASSERT_TRUE(server) << server.error().what();
         auto pair = connection_test_tcp_pair(fixture.root().logger());
         ASSERT_TRUE(pair) << pair.error().what();
@@ -3081,9 +3313,17 @@ const GameTestRegistration PREPARED_SEND_REMOVAL_DRAINS_IN_ORDER(
             TcpPacketSocket::open(fixture.root().logger(), std::move(clientSocket));
         ASSERT_TRUE(clientTransport) << clientTransport.error().what();
         UniverseConnection pending(std::move(*serverTransport));
+        UniverseConnection client(std::move(*clientTransport));
+        // A pre-read handshake provides a barrier after the first scheduling
+        // turn. Its outbound batch cannot start until the CPU lane is released.
+        ASSERT_TRUE(client.push_single(std::make_shared<ProtocolRequestPacket>(10)));
+        ASSERT_EQ(client.send_all(2000), true);
+        ASSERT_EQ(pending.receive_any(2000), true);
+        ByteArray prefix(4096, 'p');
+        ASSERT_TRUE(pending.push_single(std::make_shared<WorldParametersUpdatePacket>(prefix)));
         ASSERT_TRUE(pending.push_single(std::make_shared<ProtocolRequestPacket>(1)));
         ASSERT_TRUE((*server)->add_connection(1, std::move(pending)));
-        UniverseConnection client(std::move(*clientTransport));
+        ASSERT_EQ(firstPoll.wait_for(std::chrono::seconds(2)), std::future_status::ready);
         for (VersionNumber version = 2; version <= 8; ++version) {
             ASSERT_TRUE((*server)->send_packets(
                 1, {std::make_shared<ProtocolRequestPacket>(version)}));
@@ -3093,6 +3333,12 @@ const GameTestRegistration PREPARED_SEND_REMOVAL_DRAINS_IN_ORDER(
         auto sent = removed->send_all(5000);
         ASSERT_TRUE(sent) << sent.error().what();
         EXPECT_TRUE(*sent);
+        ASSERT_EQ(client.receive_any(2000), true);
+        auto first = client.pull_single();
+        ASSERT_TRUE(first);
+        auto update = as<WorldParametersUpdatePacket>(*first);
+        ASSERT_TRUE(update);
+        EXPECT_EQ(update->parametersData, prefix);
         for (VersionNumber version = 1; version <= 8; ++version) {
             ASSERT_EQ(client.receive_any(2000), true);
             auto packet = client.pull_single();
@@ -3101,7 +3347,18 @@ const GameTestRegistration PREPARED_SEND_REMOVAL_DRAINS_IN_ORDER(
             ASSERT_TRUE(request);
             EXPECT_EQ((*request)->requestProtocolVersion, version);
         }
+
+        // Reuse the same socket and ID while the retired task is still
+        // queued. Its cancellation must not suppress the new control packet.
+        ASSERT_TRUE((*server)->add_connection(1, std::move(*removed)));
+        ASSERT_TRUE((*server)->enqueue_packet(1, std::make_shared<ProtocolRequestPacket>(9)));
+        ASSERT_EQ(client.receive_any(1000), true);
+        EXPECT_EQ(connection_test_version(client), 9u);
+        release.set_value();
+        resume.release();
+        ASSERT_TRUE(blocker.join());
         ASSERT_TRUE((*server)->close());
+        EXPECT_EQ(client.receive_any(0), false);
     });
 
 const GameTestRegistration CONNECTION_STATUS_TRACKS_ACTIVITY_AND_LIFETIME(

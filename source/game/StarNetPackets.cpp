@@ -29,6 +29,8 @@ import star.net_compatibility;
 import std;
 import star.set;
 import star.worker_pool;
+import star.simulation_batches;
+import star.vlq;
 
 import star.sector_array_2d;
 import star.perlin;
@@ -1323,7 +1325,69 @@ EntityUpdateSetPacket::EntityUpdateSetPacket() : EntityUpdateSetPacket(SERVER_CO
 EntityUpdateSetPacket::EntityUpdateSetPacket(ConnectionId forConnection)
     : forConnection(forConnection) {}
 
+void EntityUpdateSetPacket::prepare_snapshot(SimulationBatches const& batches) {
+    snapshot_.reset();
+    auto const count = deltas.size();
+    if (!count)
+        return;  // The ordinary heartbeat only writes the owner and a zero count.
+
+    // The map's iteration order is the wire order. Locate each lane and its byte
+    // offset in one pass; no vector of entries or per-lane output buffers.
+    constexpr std::size_t GRAIN = 1024;
+    auto const lanes = batches.parallel(count, GRAIN)
+                           ? SimulationBatches::partition_count(count, GRAIN)
+                           : std::size_t{1};
+    auto cursor = std::as_const(deltas).begin();
+    struct Boundary {
+        decltype(cursor) entry;
+        std::size_t offset;
+    };
+    std::array<Boundary, SimulationBatches::MAX_PARTITIONS + 1> boundaries;
+    auto size = vlq_u_size(forConnection) + vlq_u_size(count);
+    for (std::size_t lane = 0; lane < lanes; ++lane) {
+        boundaries[lane] = {cursor, size};
+        auto width = count / lanes + (lane < count % lanes);
+        for (; width; --width, ++cursor) {
+            auto const& [id, delta] = *cursor;
+            size += vlq_u_size(zigzag_encode(id)) + vlq_u_size(delta.size()) + delta.size();
+        }
+    }
+    boundaries[lanes] = {cursor, size};
+
+    // Only the VLQ prefix actually written is touched. Leave enough unpublished
+    // tail for the last fixed-extent output span, even for a zero-length delta.
+    auto bytes = ByteArray::with_reserve(size + MAX_VLQ_BYTES - 1);
+    auto output = bytes.spare_capacity();
+    auto put = [](std::span<char>& dest, std::uint64_t value) {
+        dest = dest.subspan(write_vlq_u(value, dest.first<MAX_VLQ_BYTES>()));
+    };
+    auto header = output;
+    put(header, forConnection);
+    put(header, count);
+    auto encoded = batches.run(lanes, 1, [&](std::size_t first, std::size_t last,
+                                             std::size_t) -> std::expected<void, StarException> {
+        auto dest = output.subspan(boundaries[first].offset);
+        for (auto it = boundaries[first].entry; it != boundaries[last].entry; ++it) {
+            auto const& [id, delta] = *it;
+            put(dest, zigzag_encode(id));
+            put(dest, delta.size());
+            if (!delta.empty()) {
+                std::memcpy(dest.data(), delta.span().data(), delta.size());
+                dest = dest.subspan(delta.size());
+            }
+        }
+        return {};
+    });
+    // The world has already advanced its replication cursors. If the execution
+    // domain is retiring, discard every lane and let write() encode normally.
+    if (!encoded)
+        return;
+    bytes.resize(size);
+    snapshot_ = std::make_shared<ByteArray const>(std::move(bytes));
+}
+
 std::expected<void, StarException> EntityUpdateSetPacket::read(DataStream& ds) {
+    snapshot_.reset();
     {
         auto result = ds.vuread(forConnection);
         if (!result)
@@ -1344,6 +1408,8 @@ std::expected<void, StarException> EntityUpdateSetPacket::read(DataStream& ds) {
 }
 
 std::expected<void, StarException> EntityUpdateSetPacket::write(DataStream& ds) const {
+    if (snapshot_)
+        return ds.write_bytes(*snapshot_);
     {
         auto result = ds.vuwrite(forConnection);
         if (!result)

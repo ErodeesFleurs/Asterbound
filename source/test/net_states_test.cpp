@@ -20,6 +20,7 @@ import star.net_element_containers;
 import star.net_element_dynamic_group;
 import star.net_element_group;
 import star.net_element_signal;
+import star.net_element_sync_group;
 import star.net_element_system;
 import star.net_element_top;
 
@@ -296,6 +297,104 @@ TEST(NetElements, DeltaSize) {
 
     ASSERT_TRUE(slave.read_net_state(masterUpdate2->first));
     EXPECT_EQ(slaveField1.get(), 50);
+}
+
+TEST(NetElements, DirtyMaskPreservesFilteredAndLaggingCursors) {
+    NetElementTop<NetElementGroup> sender;
+    NetElementGroup nested;
+    NetElementFloat position;
+    position.set_fixed_point_base(0.25f);
+    NetElementUInt extended;
+    extended.set_compatibility_version(OPEN_PROTOCOL_VERSION);
+    std::array<NetElementUInt, 40> extra;
+    ASSERT_TRUE(nested.add_net_element(position));
+    ASSERT_TRUE(nested.add_net_element(extended));
+    ASSERT_TRUE(sender.add_net_element(nested));
+    for (auto& field : extra)
+        ASSERT_TRUE(sender.add_net_element(field));
+
+    NetCompatibilityRules legacy(LEGACY_VERSION), modern(OPEN_PROTOCOL_VERSION);
+    auto full = sender.write_net_state(0, modern);
+    ASSERT_TRUE(full);
+    auto initial = full->second;
+    position.set(0.1f);
+    EXPECT_EQ(position.get(), 0.1f);
+    auto blank = sender.write_net_state(initial, modern);
+    ASSERT_TRUE(blank);
+    EXPECT_TRUE(blank->first.empty());
+    EXPECT_EQ(blank->second, initial);
+
+    extended.set(7);
+    auto filtered = sender.write_net_state(initial, legacy);
+    ASSERT_TRUE(filtered);
+    EXPECT_TRUE(filtered->first.empty());
+    EXPECT_EQ(filtered->second, initial);
+    auto visible = sender.write_net_state(initial, modern);
+    ASSERT_TRUE(visible);
+    EXPECT_TRUE(std::ranges::equal(visible->first.span(), std::array<char, 6>{0, 1, 2, 7, 0, 0}));
+
+    position.set(0.25f);
+    extra.back().set(9);
+    auto recent = sender.write_net_state(visible->second, legacy);
+    ASSERT_TRUE(recent);
+    EXPECT_TRUE(std::ranges::equal(recent->first.span(), std::array<char, 6>{0, 1, 2, 41, 9, 0}));
+    auto caughtUp = sender.write_net_state(initial, modern);
+    ASSERT_TRUE(caughtUp);
+    EXPECT_TRUE(std::ranges::equal(caughtUp->first.span(),
+                                   std::array<char, 10>{0, 1, 1, 2, 2, 7, 0, 41, 9, 0}));
+    auto current = sender.write_net_state(recent->second, legacy);
+    ASSERT_TRUE(current);
+    EXPECT_TRUE(current->first.empty());
+    EXPECT_EQ(current->second, caughtUp->second);
+}
+
+TEST(NetElements, LateNestedStoreCallbackRunsOnBlankAndRetriesFailure) {
+    NetElementTop<NetElementGroup> sender;
+    NetElementGroup nested;
+    NetElementCallbackGroup sync;
+    NetElementUInt field;
+    ASSERT_TRUE(sender.add_net_element(nested));
+    auto full = sender.write_net_state();
+    ASSERT_TRUE(full);
+    ASSERT_TRUE(sync.add_net_element(field));
+    ASSERT_TRUE(nested.add_net_element(sync));
+    unsigned calls = 0;
+    sync.set_needs_store_callback([&]() -> std::expected<void, StarException> {
+        if (++calls == 1) {
+            field.set(42);
+            return std::unexpected(StarException("store failed"));
+        }
+        return {};
+    });
+
+    EXPECT_FALSE(sender.write_net_state(full->second));
+    auto retry = sender.write_net_state(full->second);
+    ASSERT_TRUE(retry);
+    EXPECT_EQ(retry->second, full->second + 1);
+    EXPECT_TRUE(std::ranges::equal(retry->first.span(), std::array<char, 2>{0, 42}));
+    auto blank = sender.write_net_state(retry->second);
+    ASSERT_TRUE(blank);
+    EXPECT_TRUE(blank->first.empty());
+    EXPECT_EQ(calls, 3u);
+}
+
+TEST(NetElements, EarlierCodecCanDirtyLaterFieldInSameDelta) {
+    NetElementTop<NetElementGroup> sender;
+    NetElementUInt later;
+    NetElementCustomData<std::uint8_t> first(
+        [](DataStream& ds, std::uint8_t& value) { return ds.read(value); },
+        [&](DataStream& ds, std::uint8_t const& value) {
+            later.set(value + 1);
+            return ds.write(value);
+        });
+    ASSERT_TRUE(sender.add_net_element(first));
+    ASSERT_TRUE(sender.add_net_element(later));
+    auto baseline = sender.write_net_state();
+    ASSERT_TRUE(baseline);
+    first.set(8);
+    auto delta = sender.write_net_state(baseline->second);
+    ASSERT_TRUE(delta);
+    EXPECT_TRUE(std::ranges::equal(delta->first.span(), std::array<char, 6>{0, 1, 8, 2, 9, 0}));
 }
 
 TEST(NetElements, GroupDeltaUsesCurrentlyVisibleFields) {

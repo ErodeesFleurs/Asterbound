@@ -98,6 +98,10 @@ template <std::derived_from<NetElement> BaseNetElement>
 [[nodiscard]] std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
 NetElementTop<BaseNetElement>::write_net_state(std::uint64_t fromVersion,
                                                NetCompatibilityRules rules) {
+    if (BaseNetElement::delta_tracking() != NetElement::DeltaTracking::Untracked &&
+        !netVersion_.delta_mask(fromVersion))
+        return std::pair<ByteArray, std::uint64_t>{ByteArray(), netVersion_.current()};
+
     DataStreamBuffer ds;
     ds.set_stream_compatibility_version(rules);
     if (fromVersion == 0) {

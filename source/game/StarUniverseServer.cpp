@@ -4103,7 +4103,15 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                 clientsLocker.unlock();
                 locker.unlock();
             } else if (auto cwtPackets = as<ClientSubWorldPackets>(packet)) {
-                if (auto currentWorld = clientContext->sub_world(cwtPackets->subWorldId))
+                if (cwtPackets->subWorldId == MAIN_CLIENT_WORLD_ID) {
+                    if (!clientContext->mainWorldBatch_)
+                        continue;
+                    if (!can_batch_main_world_updates(clientId, cwtPackets->packets))
+                        return std::unexpected(
+                            UniverseConnectionException("Invalid main world update batch"));
+                    if (auto currentWorld = clientContext->player_world())
+                        currentWorld->push_incoming_packets(clientId, std::move(cwtPackets->packets));
+                } else if (auto currentWorld = clientContext->sub_world(cwtPackets->subWorldId))
                     currentWorld->push_incoming_packets(main_to_sub_world_connection_id(clientId),
                                                         std::move(cwtPackets->packets));
             } else if (auto universeMessage = as<UniverseMessage>(packet)) {
@@ -4296,6 +4304,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             return {};
         }
         bool compressionStream = false;
+        bool offerMainWorldBatch = false;
         response->allowed = true;
         if (!legacyClient) {
             auto name = settings->get_string("compression", "None");
@@ -4311,10 +4320,15 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             auto modeName = NET_COMPRESSION_MODE_NAMES->get_right(mode);
             if (!modeName)
                 return std::unexpected(std::move(modeName.error()));
-            response->info = JsonObject{{"compression", modeName->get()},
-                                        {"openProtocolVersion", OPEN_PROTOCOL_VERSION},
-                                        {STATUS_EFFECT_NAMES_CAPABILITY, true},
-                                        {SUB_WORLD_RETIREMENT_CAPABILITY, true}};
+            offerMainWorldBatch = as_ref<LocalPacketSocket>(socket->get()) ||
+                                  (compressionStream && as_ref<TcpPacketSocket>(socket->get()));
+            JsonObject info{{"compression", modeName->get()},
+                            {"openProtocolVersion", OPEN_PROTOCOL_VERSION},
+                            {STATUS_EFFECT_NAMES_CAPABILITY, true},
+                            {SUB_WORLD_RETIREMENT_CAPABILITY, true}};
+            if (offerMainWorldBatch)
+                info.try_emplace(MAIN_WORLD_BATCH_CAPABILITY, true);
+            response->info = std::move(info);
         }
         if (auto pushed = connection.push_single(response); !pushed)
             return std::unexpected(std::move(pushed.error()));
@@ -4500,6 +4514,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 peerVersion = LEGACY_VERSION;
         }
         NetCompatibilityRules rules(peerVersion, administrator);
+        bool mainWorldBatch = false;
         if (!legacyClient && !rules.is_legacy() && connect->info) {
             auto capability = connect->info.get_bool(STATUS_EFFECT_NAMES_CAPABILITY, false);
             if (!capability)
@@ -4509,6 +4524,12 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             if (!retirement)
                 return std::unexpected(std::move(retirement.error()));
             rules = rules.with_sub_world_retirement(*retirement);
+            if (offerMainWorldBatch && peerVersion >= 16) {
+                auto echo = connect->info.get_bool(MAIN_WORLD_BATCH_CAPABILITY, false);
+                if (!echo)
+                    return std::unexpected(std::move(echo.error()));
+                mainWorldBatch = *echo;
+            }
         }
         socket->get().set_net_rules(rules);
         if (auto logged = root_.logger().log(LogLevel::Info, connectionLog.utf8()); !logged)
@@ -4550,6 +4571,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         if (!created)
             return std::unexpected(std::move(created.error()));
         auto client = std::move(*created);
+        client->mainWorldBatch_ = mainWorldBatch;
         if (auto handlers = client->register_rpc_handlers(
                 teamManager_->authenticated_rpc_handlers(client->player_uuid()));
             !handlers)

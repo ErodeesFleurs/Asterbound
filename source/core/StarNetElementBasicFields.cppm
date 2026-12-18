@@ -24,6 +24,10 @@ public:
     explicit NetElementBasicField(Storage storage) : storage_(std::move(storage)) {}
     ~NetElementBasicField() override = default;
 
+    DeltaTracking delta_tracking() const noexcept override {
+        return DeltaTracking::Field;
+    }
+
     T const& get() const;
 
     // Updates the value if the value is different than the existing value,
@@ -248,7 +252,7 @@ void NetElementBasicField<T, Storage>::push(T value) {
 template <typename T, typename Storage>
 void NetElementBasicField<T, Storage>::mark_local_update_() {
     updated();
-    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    latestUpdateVersion_ = mark_net_update(netVersion_);
     if (pendingInterpolatedValues_)
         pendingInterpolatedValues_->clear();
 }
@@ -348,7 +352,7 @@ NetElementBasicField<T, Storage>::net_load(DataStream& ds, NetCompatibilityRules
             return std::unexpected(std::move(result.error()));
         store_value_(std::move(value));
     }
-    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    latestUpdateVersion_ = mark_net_update(netVersion_);
     updated();
     if (pendingInterpolatedValues_)
         pendingInterpolatedValues_->clear();
@@ -383,7 +387,7 @@ NetElementBasicField<T, Storage>::read_net_delta(DataStream& ds, float interpola
         if (!result)
             return std::unexpected(std::move(result.error()));
     }
-    latestUpdateVersion_ = netVersion_ ? netVersion_->get().current() : 0;
+    latestUpdateVersion_ = mark_net_update(netVersion_);
     // A non-forward step replaces the visible value and cancels queued steps.
     if (pendingInterpolatedValues_ && interpolationTime > 0.0f &&
         (pendingInterpolatedValues_->empty() ||

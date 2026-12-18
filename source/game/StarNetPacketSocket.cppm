@@ -14,7 +14,6 @@ import star.type_identity;
 import star.p2p_networking_service;
 import star.byte_array;
 import star.map;
-import star.data_stream_devices;
 
 import star.zstd_compression;
 import star.net_compatibility;
@@ -56,14 +55,20 @@ private:
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> lastMixTime_;
 };
 
-// Serialized packet groups spanning one outgoing batch. prepare_packets writes
-// each group's payload on the caller thread so the sender can budget its bytes
-// before accepting it; send_prepared only compresses and frames the payloads.
+// Each group owns its serialized bytes or retains an immutable replication
+// snapshot. Admission budgets the entire wire cost per peer in either case.
 struct PreparedPacketBatch {
     struct Group {
         PacketType type{};
         PacketCompressionMode compressionMode{};
-        DataStreamBuffer payload;
+        using Snapshot = std::shared_ptr<ByteArray const>;
+        std::variant<ByteArray, Snapshot> payload;
+
+        std::span<char const> bytes() const& noexcept {
+            if (std::holds_alternative<ByteArray>(payload))
+                return std::get<ByteArray>(payload).span();
+            return std::get<Snapshot>(payload)->span();
+        }
     };
     List<Group> groups;
     bool streamCompression = false;
@@ -123,6 +128,14 @@ public:
     // Write all data possible without blocking, returns true if any data was
     // actually written.
     [[nodiscard]] virtual std::expected<bool, StarException> write_data() = 0;
+    // An occupied shard gives each remote peer one byte budget per turn.
+    // A datagram may exceed a nonzero budget only to send the first message.
+    [[nodiscard]] virtual std::expected<bool, StarException>
+    write_data_bounded(std::size_t byteBudget) {
+        if (!byteBudget)
+            return false;
+        return write_data();
+    }
     // Read all data available without blocking, returns true if any data was
     // actually received.
     [[nodiscard]] virtual std::expected<bool, StarException> read_data() = 0;
@@ -250,6 +263,8 @@ public:
     bool sent_packets_pending() const override;
 
     [[nodiscard]] std::expected<bool, StarException> write_data() override;
+    [[nodiscard]] std::expected<bool, StarException>
+    write_data_bounded(std::size_t byteBudget) override;
     [[nodiscard]] std::expected<bool, StarException> read_data() override;
     [[nodiscard]] std::expected<void, StarException>
     wait_for_data(bool writable, std::chrono::steady_clock::time_point deadline) override;
@@ -265,18 +280,21 @@ private:
                   std::expected<void, StarException> written);
 
     // A send consumes its returned prefix; zero means no more room this turn.
-    [[nodiscard]] std::expected<bool, StarException> write_data_(auto&& send) {
-        if (!is_open())
+    [[nodiscard]] std::expected<bool, StarException>
+    write_data_(auto&& send, std::size_t byteBudget = std::numeric_limits<std::size_t>::max()) {
+        if (!byteBudget || !is_open())
             return false;
-        auto drain = [&](ByteArray const& buffer, std::size_t& consumed,
+        auto drain = [&](std::span<char const> buffer, std::size_t& consumed,
                          bool compressed) -> std::expected<void, StarException> {
-            while (consumed < buffer.size()) {
-                auto written = send(*socket_, buffer.span().subspan(consumed));
+            while (byteBudget && consumed < buffer.size()) {
+                auto length = std::min(byteBudget, buffer.size() - consumed);
+                auto written = send(*socket_, buffer.subspan(consumed, length));
                 if (!written)
                     return std::unexpected(std::move(written.error()));
                 if (*written == 0)
                     break;
                 consumed += *written;
+                byteBudget -= *written;
                 if (compressed)
                     outgoingStats_.mix(*written);
             }
@@ -286,10 +304,10 @@ private:
         std::size_t plainConsumed = 0;
         auto written = prepare_write_();
         if (written)
-            written = drain(compressedOutputBuffer_, compressedConsumed, true);
+            written = drain(compressedOutputBuffer_.span(), compressedConsumed, true);
         // Even after a mode change, no plain byte may overtake the compressed tail.
-        if (written && compressedConsumed == compressedOutputBuffer_.size())
-            written = drain(outputBuffer_, plainConsumed, false);
+        if (written && compressedConsumed == compressedOutputBuffer_.span().size())
+            written = drain(outputBuffer_.span(), plainConsumed, false);
         return finish_write_(compressedConsumed, plainConsumed, std::move(written));
     }
 
@@ -298,9 +316,25 @@ private:
 
     PacketStatCollector incomingStats_;
     PacketStatCollector outgoingStats_;
-    ByteArray outputBuffer_;
+    // Repeated budgeted sends must not move the entire unsent tail every turn.
+    struct OutputBuffer {
+        ByteArray bytes;
+        std::size_t head = 0;
+
+        std::span<char const> span() const {
+            return bytes.span().subspan(head);
+        }
+        void consume(std::size_t count) {
+            head += count;
+            if (head >= bytes.size() - head) {
+                bytes.remove_prefix(head);
+                head = 0;
+            }
+        }
+    };
+    OutputBuffer outputBuffer_;
     ByteArray inputBuffer_;
-    ByteArray compressedOutputBuffer_;
+    OutputBuffer compressedOutputBuffer_;
     ByteArray compressedInput_;
     bool decompressionPending_ = false;
 };
@@ -339,6 +373,8 @@ public:
     bool sent_packets_pending() const override;
 
     [[nodiscard]] std::expected<bool, StarException> write_data() override;
+    [[nodiscard]] std::expected<bool, StarException>
+    write_data_bounded(std::size_t byteBudget) override;
     [[nodiscard]] std::expected<bool, StarException> read_data() override;
     [[nodiscard]] std::expected<void, StarException>
     wait_for_data(bool writable, std::chrono::steady_clock::time_point deadline) override;

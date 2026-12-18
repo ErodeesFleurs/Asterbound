@@ -219,11 +219,15 @@ public:
     }
 
     std::expected<bool, StarException> write_data() override {
-        if (control_->blockWrites.load(std::memory_order_acquire)) {
-            control_->blockedCalls.fetch_add(1, std::memory_order_relaxed);
+        if (blocked_())
             return false;
-        }
         return inner_->write_data();
+    }
+
+    std::expected<bool, StarException> write_data_bounded(std::size_t byteBudget) override {
+        if (blocked_())
+            return false;
+        return inner_->write_data_bounded(byteBudget);
     }
 
     std::expected<bool, StarException> read_data() override {
@@ -251,6 +255,12 @@ public:
         return inner_->net_rules();
     }
 private:
+    bool blocked_() const {
+        if (!control_->blockWrites.load(std::memory_order_acquire))
+            return false;
+        control_->blockedCalls.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
     std::unique_ptr<PacketSocket> inner_;
     std::shared_ptr<ThrottleControl> control_;
 };
@@ -441,6 +451,7 @@ struct NetworkFixture {
     std::uint64_t creates = 0;
     std::uint64_t destroys = 0;
     std::uint64_t deltas = 0;
+    std::uint64_t deltaBytes = 0;
     std::uint64_t sectors = 0;
     std::uint64_t liquids = 0;
     std::uint64_t stepPackets = 0;
@@ -633,6 +644,7 @@ std::expected<void, StarException> decode_delivered(StressClient& client, Networ
                 if (!read)
                     return std::unexpected(std::move(read.error()));
                 ++fixture.deltas;
+                fixture.deltaBytes += delta.size();
             }
         } else if (auto destroy = as<EntityDestroyPacket>(packet)) {
             if (client.entities.erase(destroy->entityId) != 1)
@@ -671,6 +683,10 @@ std::expected<void, StarException> consume_client(StressClient& client, NetworkF
         }
         if (client.pendingPackets == 0)
             break;
+        if (!client.connection->is_open())
+            return std::unexpected(
+                StarException::format("Client {} disconnected with {} packets outstanding",
+                                      client.id, client.pendingPackets));
         if (std::chrono::steady_clock::now() >= deadline)
             return std::unexpected(
                 StarException("Stress network client timed out draining packets"));
@@ -845,8 +861,15 @@ std::expected<void, StarException> prepare_stress_world(NetworkFixture& fixture,
         auto projectile = (*projectiles)->create_projectile("grenade", *projectileConfig);
         if (!projectile)
             return std::unexpected(std::move(projectile.error()));
-        (*projectile)
-            ->set_initial_position(stress_entity_position(config.mode, i, config.entities));
+        auto position = stress_entity_position(config.mode, i, config.entities);
+        // Keep large replication sweeps fully inside the same client window
+        // without changing the simulation-only benchmark's unit spacing.
+        if (config.clients && config.mode == StressNetworkMode::Entities &&
+            config.entities > 10000) {
+            Vec2F origin(910, 910);
+            position = origin + (position - origin) * 0.5f;
+        }
+        (*projectile)->set_initial_position(position);
         (*projectile)
             ->set_initial_velocity(config.movingStride && i % config.movingStride == 0
                                        ? stress_entity_velocity(config.mode)
@@ -907,17 +930,27 @@ std::expected<void, StarException> prepare_network_fixture(NetworkFixture& fixtu
     if (!preparedClients)
         return std::unexpected(std::move(preparedClients.error()));
 
-    auto updated = fixture.world->update(STRESS_DT);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
-    auto pushed = push_world_outgoing(fixture);
-    if (!pushed)
-        return std::unexpected(std::move(pushed.error()));
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    for (auto& client : fixture.clients) {
-        auto consumed = consume_client(client, fixture, deadline);
-        if (!consumed)
-            return std::unexpected(std::move(consumed.error()));
+    for (;;) {
+        auto before = fixture.creates;
+        auto updated = fixture.world->update(STRESS_DT);
+        if (!updated)
+            return std::unexpected(std::move(updated.error()));
+        auto pushed = push_world_outgoing(fixture);
+        if (!pushed)
+            return std::unexpected(std::move(pushed.error()));
+        for (auto& client : fixture.clients) {
+            auto consumed = consume_client(client, fixture, deadline);
+            if (!consumed)
+                return std::unexpected(std::move(consumed.error()));
+        }
+        if (config.mode != StressNetworkMode::Entities ||
+            std::ranges::all_of(fixture.clients, [&](auto const& client) {
+                return client.entities.size() == config.entities;
+            }))
+            break;
+        if (fixture.creates == before || std::chrono::steady_clock::now() >= deadline)
+            return std::unexpected(StarException("Initial replica admission stalled"));
     }
 
     if (config.mode == StressNetworkMode::CpuContention) {
@@ -928,6 +961,7 @@ std::expected<void, StarException> prepare_network_fixture(NetworkFixture& fixtu
             return std::unexpected(std::move(started.error()));
     }
 
+    fixture.deltaBytes = 0;
     fixture.packets = fixture.delivered = fixture.creates = fixture.destroys = fixture.deltas =
         fixture.sectors = fixture.liquids = fixture.stepPackets = fixture.entityUpdatePackets =
             fixture.tileUpdatePackets = fixture.otherPackets = fixture.clientPackets =
@@ -1521,6 +1555,7 @@ void configure_initial_throttles(NetworkFixture& fixture, NetworkStressConfig co
 void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSession& session,
                               NetworkStressConfig config) {
     state.SetLabel(std::string(mode_label(config.mode)));
+    std::uint64_t totalDeltaBytes = 0;
     std::uint64_t totalPackets = 0, totalDelivered = 0, totalCreates = 0, totalDestroys = 0,
                   totalDeltas = 0, totalSteps = 0, totalEntityUpdates = 0, totalSectors = 0,
                   totalLiquids = 0, totalTileUpdates = 0, totalOther = 0, totalClientPackets = 0,
@@ -1542,8 +1577,12 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
         if (fixture.cpuLoad)
             fixture.cpuLoad->start_measured();
         std::optional<StarException> apiError;
+        using Clock = std::chrono::steady_clock;
+        std::array<Clock::duration, STRESS_TICKS> times;
         for (unsigned tick = 0; tick < STRESS_TICKS; ++tick) {
+            auto start = Clock::now();
             auto ticked = perform_network_tick(fixture, session.root, config, tick);
+            times[tick] = Clock::now() - start;
             if (!ticked) {
                 apiError = std::move(ticked.error());
                 break;
@@ -1578,11 +1617,20 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
             session.fail(state, *apiError);
             break;
         }
+        std::ranges::sort(times);
+        auto ms = [](auto elapsed) {
+            return std::chrono::duration<double, std::milli>(elapsed).count();
+        };
+        state.counters["tick_p50_ms"] = ms(times[(STRESS_TICKS - 1) / 2]);
+        state.counters["tick_max_ms"] = ms(times.back());
+        for (unsigned rank = 0; rank < STRESS_TICKS; ++rank)
+            state.counters["tick_sample_ms_" + std::to_string(rank)] = ms(times[rank]);
         totalPackets += fixture.packets;
         totalDelivered += fixture.delivered;
         totalCreates += fixture.creates;
         totalDestroys += fixture.destroys;
         totalDeltas += fixture.deltas;
+        totalDeltaBytes += fixture.deltaBytes;
         totalSteps += fixture.stepPackets;
         totalEntityUpdates += fixture.entityUpdatePackets;
         totalSectors += fixture.sectors;
@@ -1612,6 +1660,9 @@ void benchmark_network_stress(benchmark::State& state, PerformanceBenchmarkSessi
         benchmark::Counter(double(totalCreates), benchmark::Counter::kAvgIterations);
     state.counters["entity_destroys"] =
         benchmark::Counter(double(totalDestroys), benchmark::Counter::kAvgIterations);
+    state.counters["delta_payload_bytes_per_client_tick"] =
+        benchmark::Counter(double(totalDeltaBytes) / (config.clients * STRESS_TICKS),
+                           benchmark::Counter::kAvgIterations);
     state.counters["entity_deltas"] =
         benchmark::Counter(double(totalDeltas), benchmark::Counter::kAvgIterations);
     state.counters["step_packets"] =
@@ -1779,8 +1830,8 @@ register_stress_network_benchmarks(PerformanceBenchmarkSession& session) {
         entities.Arg(static_cast<std::int64_t>(count));
         ticks.Arg(static_cast<std::int64_t>(count));
     }
-    // Keep the replication fixture independent of the simulation scale sweep.
     for (unsigned count : {50000u, 100000u}) {
+        entities.Arg(count);
         ticks.Arg(count);
         scalar.Arg(count);
     }

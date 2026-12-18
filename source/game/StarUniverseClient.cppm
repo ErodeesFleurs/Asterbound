@@ -374,6 +374,7 @@ private:
     std::shared_ptr<WorldClient> worldClient_;
     std::shared_ptr<SystemWorldClient> systemWorldClient_;
     std::optional<UniverseConnection> connection_;
+    bool mainWorldBatch_ = false;
     std::optional<ServerInfo> serverInfo_;
 
     std::shared_ptr<CelestialSlaveDatabase> celestialDatabase_;

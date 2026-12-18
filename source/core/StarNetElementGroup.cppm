@@ -24,6 +24,10 @@ public:
         return Star::type_name<NetElementGroup>();
     }
 
+    DeltaTracking delta_tracking() const noexcept override {
+        return DeltaTracking::Group;
+    }
+
     NetElementGroup() = default;
 
     NetElementGroup(NetElementGroup const&) = delete;

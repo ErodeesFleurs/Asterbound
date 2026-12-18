@@ -28,6 +28,10 @@ public:
     using mapped_type = typename BaseMap::mapped_type;
     using value_type = typename BaseMap::value_type;
 
+    DeltaTracking delta_tracking() const noexcept override {
+        return DeltaTracking::Field;
+    }
+
     void init_net_version(std::optional<std::reference_wrapper<NetElementVersion const>> version =
                               std::nullopt) override;
 
@@ -555,7 +559,7 @@ template <typename BaseMap>
 
 template <typename BaseMap>
 void NetElementMapWrapper<BaseMap>::add_change_data_(ElementChange change) {
-    changeData_.append(netVersion_ ? netVersion_->get().current() : 0, std::move(change));
+    changeData_.append(mark_net_update(netVersion_), std::move(change));
 }
 
 template <typename BaseMap>

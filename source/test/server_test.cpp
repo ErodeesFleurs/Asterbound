@@ -1090,6 +1090,25 @@ const GameTestRegistration FIRST_REPLICA_RETRY(
             return;
         collect();
         fixture.check(creates == 1, "observer receives exactly one creation after repair");
+        // No entity moved: a changed observer window alone must invalidate
+        // membership. A second empty snapshot must not repeat the retirement.
+        auto away = replica->position() + Vec2F(128, 0);
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            ASSERT_TRUE(WorldServerTestAccess::snapshot_region(**world, OBSERVER, away));
+            auto packets = (*world)->get_outgoing_packets(OBSERVER);
+            ASSERT_TRUE(packets);
+            unsigned exits = 0;
+            for (auto const& packet : *packets)
+                if (auto destroy = as<EntityDestroyPacket>(packet);
+                    destroy && destroy->entityId == id) {
+                    EXPECT_FALSE(destroy->death);
+                    ++exits;
+                }
+            EXPECT_EQ(exits, pass == 0 ? 1u : 0u);
+        }
+        ASSERT_TRUE(send());
+        collect();
+        EXPECT_EQ(creates, 2u);
     });
 
 const GameTestRegistration SERVER_BREAK_CLOCK(
@@ -2632,8 +2651,7 @@ struct LifecycleSectorPlacement {
 };
 
 std::optional<WorldStorage::Sector>
-lifecycle_far_fresh_sector(WorldStorage& storage,
-                           List<WorldStorage::Sector> const& occupied,
+lifecycle_far_fresh_sector(WorldStorage& storage, List<WorldStorage::Sector> const& occupied,
                            std::optional<WorldStorage::Sector> avoid = std::nullopt) {
     auto tiles = storage.tile_array();
     if (!tiles)
@@ -2752,9 +2770,9 @@ populate_lifecycle_sector(Root& root, WorldServer& world, WorldStorage& storage,
     auto objects = root.content().get<ObjectDatabase>();
     if (!objects)
         return std::unexpected(std::move(objects.error()));
-    auto chair = (*objects)->create_for_placement(
-        world, "woodenchair", position, Direction::Left,
-        JsonObject{{"keepAlive", false}, {"scripts", JsonArray{}}});
+    auto chair = (*objects)->create_for_placement(world, "woodenchair", position, Direction::Left,
+                                                  JsonObject{{"keepAlive", false},
+                                                             {"scripts", JsonArray{}}});
     if (!chair)
         return std::unexpected(std::move(chair.error()));
     if (!*chair)
@@ -2798,8 +2816,7 @@ verify_lifecycle_sector(WorldStorage& storage, LifecycleSectorPlacement const& p
 }
 
 const GameTestRegistration STORAGE_QUEUE_LIFECYCLE(
-    "WorldStorageLifecycle", "RepeatedQueueCoalescesAndGeneratesRealSector",
-    [](GameTest& fixture) {
+    "WorldStorageLifecycle", "RepeatedQueueCoalescesAndGeneratesRealSector", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto created = create_scheduling_world(root);
         ASSERT_TRUE(created) << created.error().what();
@@ -3133,8 +3150,7 @@ const GameTestRegistration FINALIZE_BIOME_LAYERS(
     });
 
 const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
-    "WorldGeneration", "ParallelBaseTilesFailureKeepsTilesAndRetrySucceeds",
-    [](GameTest& fixture) {
+    "WorldGeneration", "ParallelBaseTilesFailureKeepsTilesAndRetrySucceeds", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto materials = root.content().get<MaterialDatabase>();
         ASSERT_TRUE(materials) << materials.error().what();
@@ -3158,11 +3174,10 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
         };
         JsonArray selectors;
         selectors.push_back(selector("constant", JsonObject{{"value", 1.0f}}));
-        selectors.push_back(selector(
-            "perlin", JsonObject{{"function", "uninitialized"},
-                                 {"octaves", 1},
-                                 {"freq", 1},
-                                 {"amp", 1}}));
+        selectors.push_back(selector("perlin", JsonObject{{"function", "uninitialized"},
+                                                          {"octaves", 1},
+                                                          {"freq", 1},
+                                                          {"amp", 1}}));
 
         auto region = [](TerrainSelectorIndex index) {
             WorldRegion value;
@@ -3181,15 +3196,14 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
             } else {
                 cells.push_back(region(1));
             }
-            return JsonObject{
-                {"worldSize", JsonArray{128, 128}},
-                {"biomes", JsonArray{*biomeJson}},
-                {"terrainSelectors", selectors},
-                {"layers", JsonArray{JsonObject{{"yStart", 0},
-                                               {"boundaries", std::move(boundaries)},
-                                               {"cells", std::move(cells)}}}},
-                {"regionBlending", 1},
-                {"playerStartSearchRegions", JsonArray{}}};
+            return JsonObject{{"worldSize", JsonArray{128, 128}},
+                              {"biomes", JsonArray{*biomeJson}},
+                              {"terrainSelectors", selectors},
+                              {"layers", JsonArray{JsonObject{{"yStart", 0},
+                                                              {"boundaries", std::move(boundaries)},
+                                                              {"cells", std::move(cells)}}}},
+                              {"regionBlending", 1},
+                              {"playerStartSearchRegions", JsonArray{}}};
         };
 
         auto file = File::ephemeral_file(root.random());

@@ -906,6 +906,8 @@ struct EntityCreatePacket : TypedPacket<EntityCreatePacket, PacketType::EntityCr
     EntityId entityId;
 };
 
+class SimulationBatches;
+
 // All entity deltas will be sent at the same time for the same connection
 // where they are master, any entities whose master is from that connection can
 // be assumed to have produced a blank delta.
@@ -916,8 +918,17 @@ struct EntityUpdateSetPacket : TypedPacket<EntityUpdateSetPacket, PacketType::En
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
+    // Freeze the wire image after assembling deltas, before publishing this packet.
+    // A producer reusing the packet must prepare it again after editing the fields.
+    void prepare_snapshot(SimulationBatches const& batches);
+    std::shared_ptr<ByteArray const> const& wire_snapshot() const& noexcept {
+        return snapshot_;
+    }
+
     ConnectionId forConnection;
     HashMap<EntityId, ByteArray> deltas;
+private:
+    std::shared_ptr<ByteArray const> snapshot_;
 };
 
 struct EntityDestroyPacket : TypedPacket<EntityDestroyPacket, PacketType::EntityDestroy> {
