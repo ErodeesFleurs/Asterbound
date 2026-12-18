@@ -928,15 +928,21 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     // repack. Live gravity and immersion remain authoritative at commit.
     auto passive = predicted && (!zeroGravity || *parameters().frictionEnabled) ? motion_.passive_()
                                                                                 : std::nullopt;
-    zeroG_.set(zeroGravity);
+    // Read the packed row, not the scattered network field adapters. Only
+    // transitions need to touch interpolation queues and replication versions.
+    if (motion_.flag_(MotionFlag::ZeroG) != zeroGravity)
+        zeroG_.push(zeroGravity);
 
-    auto commitFreePosition = [&](Vec2F limited) {
-        publish_position_(limited);
-        colliding_.set(false);
-        collisionStuck_.set(false);
-        nullColliding_.set(false);
+    auto clearContacts = [&] {
+        if (motion_.flag_(MotionFlag::Colliding))
+            colliding_.push(false);
+        if (motion_.flag_(MotionFlag::Stuck))
+            collisionStuck_.push(false);
+        if (motion_.flag_(MotionFlag::NullColliding))
+            nullColliding_.push(false);
         stickingDirection_.set({});
-        onGround_.set(false);
+        if (motion_.flag_(MotionFlag::Grounded))
+            onGround_.push(false);
     };
 
     auto effectiveGravity = [&](float gravity) {
@@ -961,12 +967,18 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
         resting_ = false;
         collisionCorrection_ = {};
         surfaceSlope_ = Vec2F(1, 0);
+        auto publish = [&] {
+            // Already awake. The network setters compare before quantizing.
+            xPosition_.set(target[0]);
+            yPosition_.set(target[1]);
+            clearContacts();
+        };
         static thread_local std::uint32_t sequence = 0;
         if (Performance::enabled && sequence++ % 2053 == 0) [[unlikely]] {
             Performance::Span timing(Performance::Metric::FlightPublish);
-            commitFreePosition(target);
+            publish();
         } else {
-            commitFreePosition(target);
+            publish();
         }
         auto pos = position();
         auto bounds = environmentBounds(pos);
@@ -1046,8 +1058,9 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
 
         if (!checkCollision) {
             bool integrated = predicted && std::holds_alternative<Vec2F>(predicted->path);
-            commitFreePosition(integrated ? std::get<Vec2F>(predicted->path)
-                                          : geometry.limit(position() + movement));
+            publish_position_(integrated ? std::get<Vec2F>(predicted->path)
+                                         : geometry.limit(position() + movement));
+            clearContacts();
             if (integrated)
                 break;
         } else {
